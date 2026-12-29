@@ -18,6 +18,7 @@ import (
 	"kong/internal/client/prefs"
 	chat "kong/internal/ui/chat"
 	mediaui "kong/internal/ui/chat/media"
+	"kong/internal/ui/chat/sidebar"
 	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/workspace"
@@ -101,6 +102,20 @@ func (h *workspaceHost) RenderLinkTasks(c *ui.Context, t *ui.Theme, p kit.Palett
 	args.Place, args.W, args.H = a.Place, a.Width, a.Height
 	h.a.issuesUI().RenderAutomatic(c, args)
 }
+
+func (h *workspaceHost) MobileTasksFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem {
+	return h.a.issuesUI().PhoneFilter(c, issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)})
+}
+
+func (h *sidebarHost) PaletteTasks(query string, limit int) (out []sidebar.PaletteTask) {
+	for _, o := range h.a.issuesUI().Found(h.a.msg(), query, limit) {
+		out = append(out, sidebar.PaletteTask{ID: o.ID, Name: o.Name, Title: o.Title, Standing: o.Standing})
+	}
+	return out
+}
+
+func (h *sidebarHost) TasksRev() uint64   { return h.a.issuesUI().Rev() }
+func (h *sidebarHost) OpenTask(id string) { h.a.showTasks(id) }
 
 func (h *workspaceHost) RenderTaskChip(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, paneW, height float32) {
 	(&issuesUIHost{a: h.a}).renderChip(c, t, p, blk, paneW, height)

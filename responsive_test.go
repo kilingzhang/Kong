@@ -115,7 +115,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if len(tt.Menu()) > 0 {
 		t.Fatalf("phone pane overflow actions must use Kong bottom sheet instead of native popup menu, got %v", tt.Menu())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleDialog, sess.Title); !ok {
 		t.Fatal("expected compact pane overflow bottom sheet dialog")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.PaletteTitle()); !ok {
@@ -147,7 +147,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	} else {
 		a.chatCtrl().ApplyAgentIndex(snap)
 	}
-	a.wsCtrl().ShowPhoneSessions()
+	showAllPhoneSessions(a)
 	tx := a.msg()
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
@@ -194,16 +194,6 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Press(x, y)
-	tt.Move(x-45, y)
-	tt.Move(x-95, y)
-	tt.Release(x-95, y)
-	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentArchiveSession()); !ok {
-		t.Fatal("dragging the row with a mouse did not reveal the phone swipe actions")
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-phone-swipe-open", tt)
-	tt.ClickAt(r.X+24, y) // first click closes the revealed actions
 	if err := tt.Click(sess.Title); err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +753,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	a.wsCtrl().ShowPhoneSessions()
+	showAllPhoneSessions(a)
 	var focusPreserved bool
 
 	tt := ui.NewTesterWith(func(c *ui.Context) {

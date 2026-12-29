@@ -50,14 +50,13 @@ type phoneDockTabSpec struct {
 	badge string
 }
 
-// RenderPhoneHomePage renders the five-tab phone root home page with its bottom
-// Liquid Glass dock, floating orb for something new, and modal task sheet.
+// RenderPhoneHomePage renders the four-tab phone root home page with its bottom
+// Liquid Glass dock, the round buttons to search and for something new, and the
+// modal task sheet.
 func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
-
-	pending := w.host.MobileTotalPendingCount()
 
 	bg := kit.PhonePageCanvas(t.Dark, p)
 
@@ -89,8 +88,6 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		}
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
-			case kit.PhoneTabPulse:
-				w.RenderPhonePulseTab(c, t, p, headerH, pending)
 			case kit.PhoneTabUsage:
 				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
 			case kit.PhoneTabBots:
@@ -103,7 +100,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		})
 
 		if !kbOpen {
-			w.renderPhoneHomeDock(c, t, p, tx, pending, vp, hwBottom)
+			w.renderPhoneHomeDock(c, t, p, tx, vp, hwBottom)
 		}
 		w.RenderPhoneNewTaskSheet(c, t, p, m)
 		if underlayProg := kit.MaxPhoneModalUnderlayProgress(c); underlayProg > 0.005 {
@@ -120,7 +117,6 @@ func (w *Controller) renderPhoneHomeDock(
 	t *ui.Theme,
 	p kit.Palette,
 	tx locales.Messages,
-	pending int,
 	vp kit.ViewportProfile,
 	hwBottom float32,
 ) {
@@ -149,45 +145,18 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
-		// Pulse, which the home opens on, stands in the middle.
-		// The Bots tab counts what waits for the user, as the sidebar rows do.
+		// The tabs count what waits for the user: the Bots theirs, the sessions
+		// everything else. The one the home opens on is the nearest to a right
+		// thumb of the two in the middle.
 		_, botsAttention := w.host.MobileWaitingBots()
 		tabs := []phoneDockTabSpec{
-			{
-				key:   "phone-dock-tab-sessions",
-				tab:   kit.PhoneTabSessions,
-				label: tx.MobileTabSessions(),
-				icon:  kit.MobileSessionsIcon,
-			},
-			{
-				key:   "phone-dock-tab-bots",
-				tab:   kit.PhoneTabBots,
-				label: tx.MobileTabBots(),
-				icon:  kit.MobileBotsIcon,
-				badge: kit.MobileBadgeCountText(botsAttention),
-			},
-			{
-				key:   "phone-dock-tab-pulse",
-				tab:   kit.PhoneTabPulse,
-				label: tx.MobileTabPulse(),
-				icon:  kit.MobilePulseIcon,
-				badge: kit.MobileBadgeCountText(pending),
-			},
-			{
-				key:   "phone-dock-tab-tasks",
-				tab:   kit.PhoneTabTasks,
-				label: tx.IssuesTitle(),
-				icon:  kit.TaskIcon,
-			},
-			{
-				key:   "phone-dock-tab-usage",
-				tab:   kit.PhoneTabUsage,
-				label: tx.MobileTabUsage(),
-				icon:  kit.MobileUsageIcon,
-			},
+			{key: "phone-dock-tab-bots", tab: kit.PhoneTabBots, label: tx.MobileTabBots(), icon: kit.MobileBotsIcon, badge: kit.MobileBadgeCountText(botsAttention)},
+			{key: "phone-dock-tab-tasks", tab: kit.PhoneTabTasks, label: tx.IssuesTitle(), icon: kit.TaskIcon},
+			{key: "phone-dock-tab-sessions", tab: kit.PhoneTabSessions, label: tx.MobileTabSessions(), icon: kit.MobileSessionsIcon, badge: kit.MobileBadgeCountText(w.host.MobileWaitingCount(c))},
+			{key: "phone-dock-tab-usage", tab: kit.PhoneTabUsage, label: tx.MobileTabUsage(), icon: kit.MobileUsageIcon},
 		}
 
-		pillW := vp.WindowW - 28 - vp.SafeLeft - vp.SafeRight - 8 - dockH
+		pillW := vp.WindowW - 28 - vp.SafeLeft - vp.SafeRight - 2*(8+dockH)
 		if compact {
 			pillW = min(pillW, kit.PhoneDockCompactMaxWidth)
 		}
@@ -257,6 +226,7 @@ func (w *Controller) renderPhoneHomeDock(
 			}
 		})
 
+		w.renderPhoneDockSearch(c, p, dockH, disableMotion, tx.PaletteTitle())
 		// Every tab has the orb, so the dock stays as it is from tab to tab.
 		// On Bots it makes a Bot, on Tasks a task or a run of a Workflow, elsewhere
 		// a session.
@@ -360,8 +330,6 @@ func (w *Controller) renderPhoneHomeDockTab(
 		if prev == spec.tab {
 			w.TouchHapticLight(c)
 			switch spec.tab {
-			case kit.PhoneTabPulse:
-				w.scrollPhoneStateToTop(&w.PhoneShell.PulseScroll, disableMotion)
 			case kit.PhoneTabSessions:
 				w.host.ScrollSidebarListToTop(disableMotion)
 			case kit.PhoneTabBots:
@@ -435,4 +403,22 @@ func (w *Controller) openPhoneNewTask() {
 	if w.PhoneShell.NewTask.ProjectID != "" {
 		w.host.MobileEnsureEnginesForProject(w.PhoneShell.NewTask.ProjectID)
 	}
+}
+
+// renderPhoneDockSearch draws the round button that finds anything: sessions,
+// tasks, projects and commands.
+func (w *Controller) renderPhoneDockSearch(c *ui.Context, p kit.Palette, size float32, still bool, label string) {
+	btn := ui.ButtonBase(c.Key("phone-dock-search")).Size(size, size).Shrink(0).Radius(size / 2).Center().Label(label).Tooltip(label)
+	btn.Children(func() {
+		vis := ui.Box(c).Fill().Radius(size / 2).Center()
+		kit.ApplyMobileFloatingPillGlass(c, vis, kit.MobileFloatingPillOpts{
+			Palette: p, Radius: size / 2, Interactive: true, Desktop: w.IsDesktopPlatform(), GlassMaterial: w.host.Material() == 0,
+		})
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.90, still)
+		vis.Children(func() { kit.SearchIcon.DrawView(c, 18, p.Text.Mix(p.Muted, 0.25), 0, true) })
+	})
+	kit.BindTouchClick(c, btn, func() {
+		w.TouchHapticSelection(c)
+		w.host.OpenQuickPalette(false)
+	})
 }

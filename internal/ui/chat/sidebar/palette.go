@@ -78,44 +78,26 @@ func (s *Controller) buildQuickPaletteSectionsWithState(c *ui.Context, t *ui.The
 		q: q, ql: strings.ToLower(q), hasActiveSess: ws.HasActiveSession, cmdOnly: cmdOnly,
 	}
 	cmds := s.collectQuickPaletteCommands(c, pc)
-	var terminals, sessions, projects []PaletteEntry
+	var terminals, sessions, tasks, projects []PaletteEntry
 	if !cmdOnly {
 		terminals = s.collectQuickPaletteTerminals(pc)
 		sessions = s.collectQuickPaletteSessions(c, pc)
+		tasks = s.collectQuickPaletteTasks(pc)
 		projects = s.collectQuickPaletteProjects(pc)
 	}
-	var sections []PaletteSection
-	if cmdOnly {
-		if len(cmds) > 0 {
-			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
-		}
-	} else if s.palette.PalettePreferCommands {
-		if len(cmds) > 0 {
-			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
-		}
-		if len(terminals) > 0 {
-			sections = append(sections, PaletteSection{key: "terminals", title: tx.PaletteSectionTerminals(), entries: terminals})
-		}
-		if len(sessions) > 0 {
-			sections = append(sections, PaletteSection{key: "sessions", title: tx.PaletteSectionSessions(), entries: sessions})
-		}
-		if len(projects) > 0 {
-			sections = append(sections, PaletteSection{key: "projects", title: tx.PaletteSectionProjects(), entries: projects})
-		}
-	} else {
-		if len(terminals) > 0 {
-			sections = append(sections, PaletteSection{key: "terminals", title: tx.PaletteSectionTerminals(), entries: terminals})
-		}
-		if len(sessions) > 0 {
-			sections = append(sections, PaletteSection{key: "sessions", title: tx.PaletteSectionSessions(), entries: sessions})
-		}
-		if len(projects) > 0 {
-			sections = append(sections, PaletteSection{key: "projects", title: tx.PaletteSectionProjects(), entries: projects})
-		}
-		if len(cmds) > 0 {
-			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
-		}
+	commands := PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds}
+	all := []PaletteSection{
+		{key: "terminals", title: tx.PaletteSectionTerminals(), entries: terminals},
+		{key: "sessions", title: tx.PaletteSectionSessions(), entries: sessions},
+		{key: "tasks", title: tx.IssuesTitle(), entries: tasks},
+		{key: "projects", title: tx.PaletteSectionProjects(), entries: projects},
 	}
+	if s.palette.PalettePreferCommands {
+		all = append([]PaletteSection{commands}, all...)
+	} else {
+		all = append(all, commands)
+	}
+	sections := slices.DeleteFunc(all, func(sec PaletteSection) bool { return len(sec.entries) == 0 })
 
 	var flat []PaletteEntry
 	for _, sec := range sections {
@@ -257,9 +239,9 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-toggle-compact-rows", densityTitle, "", func() {
 			s.toggleCompactRows()
 		})
-		hideIdleTitle := tx.SidebarHideIdleEnable()
+		hideIdleTitle := tx.SidebarPulseOnly()
 		if s.isHideIdle() {
-			hideIdleTitle = tx.SidebarHideIdleDisable()
+			hideIdleTitle = tx.SidebarShowAllSessions()
 		}
 		addCmd("cmd-toggle-hide-idle", hideIdleTitle, "", func() {
 			s.toggleHideIdle()
@@ -587,6 +569,30 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 		})
 	}
 	return sessions
+}
+
+// PaletteTask is a task that the quick palette found.
+type PaletteTask struct {
+	ID, Name, Title string
+	// Standing is its stage, or how it ended.
+	Standing string
+}
+
+// paletteTaskLimit keeps a common word from filling the palette with tasks.
+const paletteTaskLimit = 20
+
+func (s *Controller) collectQuickPaletteTasks(pc paletteBuildCtx) []PaletteEntry {
+	if pc.q == "" {
+		return nil
+	}
+	var out []PaletteEntry
+	for _, t := range s.h.PaletteTasks(pc.q, paletteTaskLimit) {
+		out = append(out, PaletteEntry{
+			Key: "task-" + t.ID, Kind: PaletteEntryTask, Title: t.Title, tag: t.Name, badge: t.Standing,
+			Run: func() { s.h.OpenTask(t.ID) },
+		})
+	}
+	return out
 }
 
 func (s *Controller) collectQuickPaletteProjects(pc paletteBuildCtx) []PaletteEntry {

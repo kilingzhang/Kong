@@ -296,15 +296,15 @@ func TestMobileShortLandscapeComposer(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected compact composer attach button %q", tx.AgentAttachFiles())
 	}
-	sendBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
+	menuBtn, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutPaneActions())
 	if !ok {
-		t.Fatalf("expected Send button %q on 844x390 landscape", tx.AgentSend())
+		t.Fatalf("expected the chat's menu %q on 844x390 landscape", tx.LayoutPaneActions())
 	}
-	if attachBtn.Bounds.X < 47 || sendBtn.Bounds.X+sendBtn.Bounds.W > 844-47+1 {
-		t.Fatalf("landscape composer controls clipped safe area: attach=%+v send=%+v", attachBtn.Bounds, sendBtn.Bounds)
+	if attachBtn.Bounds.X < 47 || menuBtn.Bounds.X+menuBtn.Bounds.W > 844-47+1 {
+		t.Fatalf("landscape composer controls clipped safe area: attach=%+v menu=%+v", attachBtn.Bounds, menuBtn.Bounds)
 	}
-	if attachBtn.Bounds.Y+attachBtn.Bounds.H > 390-21+1 || sendBtn.Bounds.Y+sendBtn.Bounds.H > 390-21+1 {
-		t.Fatalf("landscape composer clipped bottom safe area: attach=%+v send=%+v", attachBtn.Bounds, sendBtn.Bounds)
+	if attachBtn.Bounds.Y+attachBtn.Bounds.H > 390-21+1 || menuBtn.Bounds.Y+menuBtn.Bounds.H > 390-21+1 {
+		t.Fatalf("landscape composer clipped bottom safe area: attach=%+v menu=%+v", attachBtn.Bounds, menuBtn.Bounds)
 	}
 }
 
@@ -660,6 +660,9 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatalf("expected left-edge swipe right to pop to standalone Session List (no drawer), onList=%v drawer=%v", a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 	}
+	showAllPhoneSessions(a)
+	tt.Frame()
+	tt.Frame()
 	drag(tt, 190, 620, 156, 260)
 	drag(tt, 190, 620, 158, 240)
 	if !a.wsCtrl().NavA.PhoneOnSessionList {

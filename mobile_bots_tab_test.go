@@ -111,7 +111,7 @@ func openPhoneBotsTab(t *testing.T, a *app, tt *ui.Tester) {
 	}
 }
 
-// TestMobileDockDropsLabelsTogether checks the five-tab dock: at
+// TestMobileDockDropsLabelsTogether checks the four-tab dock: at
 // normal text every label fits, and at large text every label drops at once.
 func TestMobileDockDropsLabelsTogether(t *testing.T) {
 	a, gw, tt, _ := newMobileHomeTestApp(t)
@@ -119,7 +119,7 @@ func TestMobileDockDropsLabelsTogether(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	labels := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}
+	labels := []string{tx.MobileTabBots(), tx.IssuesTitle(), tx.MobileTabSessions(), tx.MobileTabUsage()}
 
 	// A tab names itself through its label and, while the label shows, its
 	// visible text, so each shown label adds one occurrence to Texts.

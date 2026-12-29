@@ -28,7 +28,6 @@ type sidebarHeaderLayoutSpec struct {
 	fieldRadius   float32
 	headerPadH    float32
 	headerGap     float32
-	phoneRoot     bool
 	disableMotion bool
 }
 
@@ -55,18 +54,6 @@ func sidebarToggleOnTone(p kit.Palette, btn ui.Element) ui.Color {
 }
 
 func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
-	if spec.phoneRoot {
-		if active {
-			btn.Background(p.AccentContainer)
-			return p.Accent
-		}
-		if btn.Pressed() {
-			btn.Background(p.Text.Alpha(0.12))
-		} else if btn.Hovered() {
-			btn.Background(p.Text.Alpha(0.06))
-		}
-		return kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed() || active)
-	}
 	var tone ui.Color
 	if active {
 		tone = sidebarToggleOnTone(p, btn)
@@ -92,38 +79,18 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 	searchBox := ui.Row(c.Key("sidebar-search-box")).
 		Grow(1).MinWidth(0).Height(spec.searchH).Radius(spec.fieldRadius).
 		Gap(7).AlignItems(ui.Center)
-	if spec.phoneRoot {
-		searchBox.Padding(0, 5, 0, 14)
-	} else {
-		searchBox.Padding(0, 7)
-	}
+	searchBox.Padding(0, 7)
 	searchHovered := searchBox.Hovered()
 	if searchFocused {
-		if spec.phoneRoot {
-			if kit.ApplyMobileControlGlass(c, searchBox, p, kit.MobileControlGlassOpts{Radius: spec.fieldRadius, Interactive: false, Pressed: false, IsDesktop: s.h.IsDesktopPlatform(), GlassMaterial: s.h.Material() == 0}) {
-				searchBox.Border(1, p.Accent.Alpha(0.65))
+		focusBg := surf.RowHover
+		if !t.Dark {
+			if s.h.Material() == 0 {
+				focusBg = ui.RGBA(255, 255, 255, 0.78)
 			} else {
-				focusBg, _ := kit.PhoneCardSurface(t.Dark, p)
-				searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.60))
-				kit.ApplyPhoneCardElevation(searchBox, t.Dark)
+				focusBg = p.SurfaceRaised
 			}
-		} else {
-			focusBg := surf.RowHover
-			if !t.Dark {
-				if s.h.Material() == 0 {
-					focusBg = ui.RGBA(255, 255, 255, 0.78)
-				} else {
-					focusBg = p.SurfaceRaised
-				}
-			}
-			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 		}
-	} else if spec.phoneRoot {
-		if !kit.ApplyMobileControlGlass(c, searchBox, p, kit.MobileControlGlassOpts{Radius: spec.fieldRadius, Interactive: false, Pressed: false, IsDesktop: s.h.IsDesktopPlatform(), GlassMaterial: s.h.Material() == 0}) {
-			cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-			searchBox.Background(cardBg).Border(0.5, cardBorder)
-			kit.ApplyPhoneCardElevation(searchBox, t.Dark)
-		}
+		searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 	} else {
 		fieldBg := p.Text.Alpha(0.045)
 		if t.Dark && s.h.Material() == 0 {
@@ -141,14 +108,10 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			iconTone = p.Text
 		}
 		kit.AgentSearchIcon.StandardView(c, iconTone).Shrink(0)
-		searchFont := kit.FontReading
-		if spec.phoneRoot {
-			searchFont = kit.FontHeading
-		}
 		in := ui.TextInputBase(c.Key("sidebar-search-in"), s.searchQuery).
 			Bind(&s.search.SearchHandle).
 			Grow(1).FillHeight().MinWidth(0).
-			FontSize(searchFont).FontWeight(kit.WeightMedium).
+			FontSize(kit.FontReading).FontWeight(kit.WeightMedium).
 			TextColor(p.Text).PlaceholderColor(sideTones.Meta).
 			Placeholder(tx.SidebarSearchPlaceholder()).
 			Label(tx.SidebarSearchLabel())
@@ -213,11 +176,6 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 				s.search.SearchHandle.Focus()
 			})
 		}
-		if spec.phoneRoot {
-			s.renderSidebarFilterScopeChip(c, p, sideTones, tx, args.scopedProjects)
-			ui.Box(c).Size(0.5, 18).Background(p.Border.Alpha(0.65)).Shrink(0)
-			s.renderSidebarHeaderActionButtons(c, headerRow, args)
-		}
 	})
 }
 
@@ -260,13 +218,13 @@ func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sideb
 	btnSize, fieldRadius, disableMotion := spec.btnSize, spec.fieldRadius, spec.disableMotion
 
 	hideIdle := s.isHideIdle()
-	hideIdleLabel := tx.SidebarHideIdleEnable()
+	hideIdleTip := tx.SidebarPulseOnlyTooltip()
 	if hideIdle {
-		hideIdleLabel = tx.SidebarHideIdleDisable()
+		hideIdleTip = tx.SidebarPulseOnlyOnTooltip()
 	}
 	hideIdleBtn := ui.ButtonBase(c.Key("sidebar-hide-idle-toggle")).
 		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-		AccessSelected(hideIdle).Label(hideIdleLabel).Tooltip(hideIdleLabel)
+		AccessSelected(hideIdle).Label(tx.SidebarPulseOnly()).Tooltip(hideIdleTip)
 	hideIdleTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, hideIdleBtn, spec, hideIdle)
 	kit.ApplyTouchPressScale(c, hideIdleBtn, 0.92, disableMotion)
 	hideIdleBtn.Children(func() {
@@ -300,14 +258,10 @@ func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sideb
 
 func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
 	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
-	scopedProjects, spec := args.scopedProjects, args.spec
+	spec := args.spec
 	btnSize, fieldRadius := spec.btnSize, spec.fieldRadius
 	hasProjects := len(s.h.IndexProjects()) > 0 || s.h.HasRemoteHosts()
-	actionGap := float32(2)
-	if spec.phoneRoot {
-		actionGap = 2
-	}
-	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
 		if kit.UsesTouchControls(c) {
 			palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
@@ -327,42 +281,14 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			})
 		}
 		if hasProjects {
-			if !spec.phoneRoot {
-				s.renderSidebarHeaderDesktopToggles(c, args)
-			}
-			filterLabel := tx.SidebarProjectFilter()
-			if len(scopedProjects) == 1 {
-				filterLabel = tx.SidebarProjectFilterActive(kit.ProjectDisplayName(tx, scopedProjects[0]))
-			} else if len(scopedProjects) > 1 {
-				filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(scopedProjects)))
-			} else if len(s.search.ProjectFilterIDs) > 0 {
-				filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(s.search.ProjectFilterIDs)))
-			}
-			machineCount := len(s.search.MachineFilterIDs)
-			machineFiltered := machineCount > 0
-			if machineFiltered {
-				if machineCount == 1 {
-					machine := s.deviceName(tx, s.h.SingleMachineFilterID())
-					if len(s.search.ProjectFilterIDs) == 0 {
-						filterLabel = tx.SidebarShowingChatsFrom(machine)
-					} else {
-						filterLabel += " · " + machine
-					}
-				} else {
-					if len(s.search.ProjectFilterIDs) == 0 {
-						filterLabel = tx.SidebarShowingChatsFromCount(machineCount)
-					} else {
-						filterLabel += " · " + tx.SidebarFilterDeviceCount(machineCount)
-					}
-				}
-			}
-
+			s.renderSidebarHeaderDesktopToggles(c, args)
+			filterLabel, filtered := s.filterLabel(tx)
+			machineFiltered := len(s.search.MachineFilterIDs) > 0
 			filterBtn := ui.ButtonBase(c.Key("sidebar-project-filter")).
 				Bind(&s.search.ProjectFilterBtnHandle).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(filterLabel).Tooltip(filterLabel)
-			filterOn := s.search.ProjectFilterOpen || len(s.search.ProjectFilterIDs) > 0 || machineFiltered
-			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, filterOn)
+			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, filtered || s.search.ProjectFilterOpen)
 			filterBtn.Children(func() {
 				vis := ui.Box(c).Center()
 				kit.ApplyTouchPressScaleTarget(c, filterBtn, vis, 0.88, spec.disableMotion)
@@ -370,17 +296,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 					s.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
 				})
 			})
-			kit.BindTouchClick(c, filterBtn, func() {
-				s.h.TouchHapticSelection(c)
-				next := !s.search.ProjectFilterOpen
-				s.search.ProjectFilterOpen = next
-				if next {
-					s.search.MachineFilterPicking = false
-					s.search.ResetProjectFilterSearch()
-					s.search.ProjectFilterPendingFocus = true
-					s.search.ProjectFilterOpenedAt = c.Now()
-				}
-			})
+			kit.BindTouchClick(c, filterBtn, func() { s.toggleProjectFilter(c) })
 			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, tx: tx}, filterBtn, headerRow)
 		}
 
@@ -409,23 +325,57 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 	})
 }
 
+// filterLabel says whose sessions the list shows, and whether that leaves any
+// out.
+func (s *Controller) filterLabel(tx locales.Messages) (label string, on bool) {
+	projects := s.h.ScopedFilterProjects()
+	label = tx.SidebarProjectFilter()
+	if len(projects) == 1 {
+		label = tx.SidebarProjectFilterActive(kit.ProjectDisplayName(tx, projects[0]))
+	} else if len(projects) > 1 {
+		label = tx.SidebarProjectFilterMulti(strconv.Itoa(len(projects)))
+	} else if len(s.search.ProjectFilterIDs) > 0 {
+		label = tx.SidebarProjectFilterMulti(strconv.Itoa(len(s.search.ProjectFilterIDs)))
+	}
+	machineCount := len(s.search.MachineFilterIDs)
+	if machineCount > 0 {
+		if machineCount == 1 {
+			machine := s.deviceName(tx, s.h.SingleMachineFilterID())
+			if len(s.search.ProjectFilterIDs) == 0 {
+				label = tx.SidebarShowingChatsFrom(machine)
+			} else {
+				label += " · " + machine
+			}
+		} else {
+			if len(s.search.ProjectFilterIDs) == 0 {
+				label = tx.SidebarShowingChatsFromCount(machineCount)
+			} else {
+				label += " · " + tx.SidebarFilterDeviceCount(machineCount)
+			}
+		}
+	}
+	return label, machineCount > 0 || len(s.search.ProjectFilterIDs) > 0
+}
+
+func (s *Controller) toggleProjectFilter(c *ui.Context) {
+	s.h.TouchHapticSelection(c)
+	s.search.ProjectFilterOpen = !s.search.ProjectFilterOpen
+	if s.search.ProjectFilterOpen {
+		s.search.MachineFilterPicking = false
+		s.search.ResetProjectFilterSearch()
+		s.search.ProjectFilterPendingFocus = true
+		s.search.ProjectFilterOpenedAt = c.Now()
+	}
+}
+
 func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	phoneRoot := s.h.UsesPhoneSessionRoot()
 	spec := sidebarHeaderLayoutSpec{
 		searchH:       kit.WorkspaceControlSize(c, HeaderHeight),
 		btnSize:       kit.WorkspaceControlSize(c, 28),
 		fieldRadius:   6,
 		headerPadH:    2,
 		headerGap:     6,
-		phoneRoot:     phoneRoot,
 		disableMotion: kit.MotionDisabled(s.h.Motion(), c),
-	}
-	if phoneRoot {
-		spec.searchH = 42
-		spec.btnSize = 40
-		spec.fieldRadius = spec.searchH / 2
-		spec.headerPadH = 0
-		spec.headerGap = 8
 	}
 	args := sidebarHeaderActionsArgs{
 		t:              t,
@@ -444,10 +394,8 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 		AlignItems(ui.Center).MinWidth(0)
 	headerRow.Children(func() {
 		s.renderSidebarSearchInputBox(c, headerRow, args)
-		if !spec.phoneRoot {
-			s.renderSidebarFilterScopeChip(c, p, args.sideTones, tx, args.scopedProjects)
-			s.renderSidebarHeaderActionButtons(c, headerRow, args)
-		}
+		s.renderSidebarFilterScopeChip(c, p, args.sideTones, tx, args.scopedProjects)
+		s.renderSidebarHeaderActionButtons(c, headerRow, args)
 	})
 }
 

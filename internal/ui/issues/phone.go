@@ -2,7 +2,6 @@ package issues
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
@@ -29,51 +28,63 @@ type PhoneArgs struct {
 }
 
 const (
-	phoneFieldH = float32(42)
-	phoneTabsH  = float32(38)
-	phoneBandH  = float32(28)
-	phoneCardH  = float32(62)
-	phoneGap    = float32(6)
+	phoneBandH = float32(28)
+	phoneCardH = float32(62)
+	phoneGap   = float32(6)
 
 	menuPhoneFilter = "phone:filter"
 )
 
-// RenderPhoneTab draws the Tasks tab: the field to search in, the switch
-// between the open and the closed ones, and the tasks in their groups.
+// RenderPhoneTab draws the Tasks tab: the tabs between the open and the closed
+// ones, and the tasks in their groups. The dock's search finds a task by its
+// words, and its filters are in the top bar (PhoneFilter).
 func (ctl *Controller) RenderPhoneTab(c *ui.Context, a PhoneArgs) {
-	d, st := ctl.pen(c, a.Theme, a.Palette, a.Tx), &ctl.list
-	find := strings.TrimSpace(st.find)
-	s := ctl.shown(d.tx, st.tab, find)
+	st := &ctl.list
+	ctl.showTab(tab(st.pager.Turn(int(st.tab), a.Scroll)))
+	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
 	scroll := ui.Scroll(c.Key("tasks-scroll")).Absolute().Fill().TrackScroll(a.Scroll).ScrollbarAxes(false, true).Label(d.tx.IssuesTitle())
 	if a.Refresh != nil {
 		a.Refresh(scroll)
 	}
+	viewH := kit.ScrollViewH(c, scroll)
 	scroll.Children(func() {
-		content := ui.Column(c.Key("tasks-content")).FillWidth().MinWidth(0).Padding(4, a.Right, a.Bottom, a.Left).Gap(8)
-		if len(s.groups) == 0 {
-			content.MinHeight(kit.ScrollViewH(c, scroll))
-		}
-		content.Children(func() {
-			field := ui.Box(c.Key("field")).FillWidth().Shrink(0).Children(func() { d.phoneField(c, a) })
-			if find != "" {
-				// What is searched for stays in sight above what was found.
-				if field.Sticky().Top(0); a.Scroll.Y > 0 {
-					field.Background(a.Back)
+		ui.Column(c.Key("tasks-content")).FillWidth().MinWidth(0).MinHeight(viewH).Padding(kit.PhonePageTabsY, 0, a.Bottom, 0).Gap(kit.PhonePageGap).Children(func() {
+			var words []kit.PhonePageTab
+			for _, one := range d.tabWords() {
+				words = append(words, kit.PhonePageTab{Label: one.label, Count: one.count})
+			}
+			st.pager.Tabs(c, kit.PhonePageTabs{
+				Key: "tabs", Theme: d.th, Pal: d.p, Page: int(st.tab), Tabs: words, Scroll: a.Scroll, Left: a.Left, Right: a.Right,
+				Desktop: a.Desktop, Glass: ctl.host.Material() == 0, Still: d.still,
+				ToTop: func() { a.Scroll.ScrollTo(0, 0, kit.ScrollGlideAnim(ctl.host.Motion())) },
+			})
+			st.pager.Pages(c, kit.PhonePages{
+				Page: int(st.tab), Count: len(words), Scroll: a.Scroll, MinH: viewH - kit.PhonePagesY - a.Bottom, Still: d.still,
+			}, func(i int, page ui.Element, at *ui.ScrollState) {
+				page.Padding(0, a.Right, 0, a.Left)
+				s := ctl.shown(d.tx, tab(i), "")
+				switch {
+				case d.nothingYet():
+					d.empty(c)
+				case len(s.groups) == 0:
+					d.nothingHere(c, "", false)
+				default:
+					d.phoneList(c, at, tab(i), s, viewH)
 				}
-			} else {
-				d.phoneTabs(c, a)
-			}
-			switch {
-			case d.nothingYet():
-				d.empty(c)
-			case len(s.groups) == 0:
-				d.nothingHere(c, find, s.asking)
-			default:
-				d.phoneList(c, a, s, kit.ScrollViewH(c, scroll))
-			}
+			})
 		})
 	})
 	d.undoNotice(c, a.Bottom-12)
+}
+
+// PhoneFilter is the button in the top bar of the Tasks tab with the filters.
+func (ctl *Controller) PhoneFilter(c *ui.Context, a Args) kit.PhoneTopBarUtilityItem {
+	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
+	return kit.PhoneTopBarUtilityItem{
+		Key: "tasks-filter", Label: d.tx.IssuesFilter(), Icon: kit.AgentListFilterIcon, Active: len(ctl.prefs().Filters) > 0,
+		OnClick: func() { ctl.openMenu(menuPhoneFilter) },
+		Attach:  func(btn ui.Element) { d.phoneFilters(c, btn) },
+	}
 }
 
 // NewTask opens the sheet where a task is written down.
@@ -87,134 +98,30 @@ func (d *pen) phoneCard(el ui.Element, radius float32) ui.Element {
 	return el
 }
 
-func (d *pen) phoneGlass(c *ui.Context, el ui.Element, a PhoneArgs, radius float32) bool {
-	return kit.ApplyMobileControlGlass(c, el, d.p, kit.MobileControlGlassOpts{Radius: radius, IsDesktop: a.Desktop, GlassMaterial: d.ctl.host.Material() == 0})
-}
-
-// phoneField is the field to search in, with the filters at its end.
-func (d *pen) phoneField(c *ui.Context, a PhoneArgs) {
-	p, ctl, st := d.p, d.ctl, &d.ctl.list
-	focused := st.field.Focused(c)
-	box := ui.Row(c.Key("find-box")).FillWidth().MinHeight(phoneFieldH).Padding(0, 5, 0, 14).Gap(7).AlignItems(ui.Center)
-	if box.Radius(phoneFieldH / 2); !d.phoneGlass(c, box, a, phoneFieldH/2) {
-		d.phoneCard(box, phoneFieldH/2)
-	}
-	if focused {
-		box.Border(1, p.Accent.Alpha(.62))
-	}
-	box.Children(func() {
-		tone := d.side.Meta
-		if focused {
-			tone = p.Text
-		}
-		kit.AgentSearchIcon.StandardView(c, tone).Shrink(0)
-		in := ui.TextInputBase(c.Key("find"), &st.find).Bind(&st.field).Grow(1).FillHeight().MinWidth(0).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).
-			TextColor(p.Text).PlaceholderColor(d.side.Meta).Placeholder(d.tx.IssuesSearch()).Label(d.tx.IssuesSearch())
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape && st.find != "" {
-				st.find = ""
-				return true
-			}
-			return false
-		})
-		if st.find != "" {
-			d.iconButton(c, "end", crossIcon, 28, 10, d.tx.IssuesEndSearch(), d.side.Meta).KeepFocus().OnClick(func() { st.find = "" })
-		}
-		ui.Box(c.Key("line")).Size(.5, 18).Background(p.Border.Alpha(.65)).Shrink(0)
-		if d.touch {
-			d.iconButton(c, "palette", kit.AgentBoltOutlineIcon, 36, 0, d.tx.PaletteTitle(), d.side.Meta).OnClick(ctl.host.OpenPalette)
-		}
-		tone = d.side.Meta
-		if len(ctl.prefs().Filters) > 0 {
-			tone = p.Accent
-		}
-		filter := d.iconButton(c, "filter", kit.AgentListFilterIcon, 36, 0, d.tx.IssuesFilter(), tone).AccessSelected(len(ctl.prefs().Filters) > 0)
-		filter.OnClick(func() { ctl.openMenu(menuPhoneFilter) })
-		d.phoneFilters(c, filter)
-	})
-}
-
-// phoneTabs switches between the open tasks, all of them, and those that are
-// over.
-func (d *pen) phoneTabs(c *ui.Context, a PhoneArgs) {
-	p, st := d.p, &d.ctl.list
-	tabs := d.tabWords()
-	track := ui.Row(c.Key("tabs")).FillWidth().Height(phoneTabsH).Padding(3).Gap(2).Radius(phoneTabsH / 2).AlignItems(ui.Center).Shrink(0).
-		Role(ui.RoleTabList)
-	mark, edge, shade := ui.RGBA(255, 255, 255, .86), ui.RGBA(255, 255, 255, .92), ui.RGBA(0, 0, 0, .08)
-	if d.th.Dark {
-		mark, edge, shade = ui.RGBA(255, 255, 255, .16), ui.RGBA(255, 255, 255, .24), ui.RGBA(0, 0, 0, .28)
-	}
-	if !d.phoneGlass(c, track, a, phoneTabsH/2) {
-		track.Background(p.Text.Alpha(.06)).Border(.5, p.Text.Alpha(.05))
-	}
-	w := track.LayoutBounds().W
-	if w <= 40 {
-		w = a.W - a.Left - a.Right
-	}
-	segW := (w - 6 - 2*float32(len(tabs)-1)) / float32(len(tabs))
-	at := 3 + float32(st.tab)*(segW+2)
-	if d.still || c.Instant() {
-		at = track.Jump("at", at)
-	} else {
-		glide := kit.MotionSelectionGlideAnim(kit.MotionMode(d.ctl.host.Motion()))
-		glide.Spring.Precision = .2
-		at = track.AnimateTo("at", at, glide)
-	}
-	track.Children(func() {
-		ui.Box(c.Key("mark")).Absolute().Top(3).Bottom(3).Left(at).Width(segW).Radius(16).Background(mark).Border(.5, edge).Shadow(0, 1, 5, 0, shade).
-			PassThrough().IgnoreInput(true).AccessHidden(true)
-		for i, one := range tabs {
-			on := st.tab == tab(i)
-			b := ui.ButtonBase(c.Key(i)).Grow(1).Basis(0).MinWidth(0).FillHeight().Radius(16).Gap(5).Center().ZIndex(1).
-				Role(ui.RoleTab).AccessSelected(on).Label(one.label).FocusRing(false)
-			col, weight := d.side.Section, kit.WeightMedium
-			switch {
-			case on && d.th.Dark:
-				col, weight = p.Text, kit.WeightStrong
-			case on:
-				col, weight = p.Accent, kit.WeightStrong
-			case b.Pressed() || kit.TouchHover(c, b):
-				col = p.Text
-			}
-			b.Children(func() {
-				d.line(c, one.label, kit.FontBody, weight, col).MinWidth(0)
-				if one.count > 0 {
-					d.line(c, itoa(int64(one.count)), kit.FontBody, weight, col).FontFeatures("tnum").Shrink(0)
-				}
-			})
-			b.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				d.ctl.showTab(tab(i))
-			})
-		}
-	})
-}
-
 // phoneList draws the groups. Only the cards in and around the view are built.
-func (d *pen) phoneList(c *ui.Context, a PhoneArgs, s shown, viewH float32) {
+func (d *pen) phoneList(c *ui.Context, scroll *ui.ScrollState, at tab, s shown, viewH float32) {
 	ctl, st := d.ctl, &d.ctl.list
 	var lines []listLine
-	st.ids = st.ids[:0]
+	if at == st.tab {
+		st.ids = st.ids[:0]
+	}
 	for _, g := range s.groups {
 		if g.id != groupByNothing {
 			lines = append(lines, listLine{g: g})
 		}
 		for _, t := range g.tasks {
-			st.ids = append(st.ids, t.ID)
+			if at == st.tab {
+				st.ids = append(st.ids, t.ID)
+			}
 			lines = append(lines, listLine{g: g, t: t})
 		}
 		if g.more > 0 {
 			lines = append(lines, listLine{g: g, more: true})
 		}
 	}
-	listY := 4 + phoneFieldH + 8
-	if s.found == nil {
-		listY += phoneTabsH + 8
-	}
 	kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
-		CacheKey: "phone-tasks", KeySig: itoa(int64(st.tab)), Total: len(lines), ChunkSize: 8,
-		Scroll: a.Scroll, ListY: listY, ViewH: viewH, Gap: phoneGap, FillWidth: true,
+		CacheKey: "phone-tasks-" + itoa(int64(at)), Total: len(lines), ChunkSize: 8,
+		Scroll: scroll, ListY: kit.PhonePagesY, ViewH: viewH, Gap: phoneGap, FillWidth: true,
 		EstRowH: func(i int) float32 {
 			if lines[i].t == nil {
 				return phoneBandH
@@ -224,7 +131,7 @@ func (d *pen) phoneList(c *ui.Context, a PhoneArgs, s shown, viewH float32) {
 		RenderRow: func(i int) {
 			switch l := lines[i]; {
 			case l.t != nil:
-				d.phoneTask(c, l.t, s.found, st.find)
+				d.phoneTask(c, l.t)
 			case l.more:
 				b := ui.ButtonBase(c.Key(l.key())).FillWidth().Height(38).Center().Shrink(0).Label(d.tx.IssuesShowMore(min(closedStep, l.g.more)))
 				b.Children(func() {
@@ -243,7 +150,7 @@ func (d *pen) phoneList(c *ui.Context, a PhoneArgs, s shown, viewH float32) {
 
 // phoneTask is a task as a card of two lines: its mark, its title, and the
 // time; then its name, where it stands, and its agents.
-func (d *pen) phoneTask(c *ui.Context, t *task, found map[string]string, find string) {
+func (d *pen) phoneTask(c *ui.Context, t *task) {
 	p, ctl := d.p, d.ctl
 	name := ctl.name(t.IssueEntry)
 	card := ui.ButtonBase(c.Key("task:"+t.ID)).Column().FillWidth().MinHeight(phoneCardH).Padding(8, 12).Gap(4).Justify(ui.Center).AlignItems(ui.Stretch).Shrink(0).
@@ -260,7 +167,7 @@ func (d *pen) phoneTask(c *ui.Context, t *task, found map[string]string, find st
 			if t.over() {
 				tone = d.tones.Secondary
 			}
-			d.marked(c, "title", t.Title, find, kit.FontHeading, kit.WeightMedium, tone).Grow(1).MinWidth(0)
+			d.line(c, t.Title, kit.FontHeading, kit.WeightMedium, tone).Grow(1).MinWidth(0)
 			if t.act == actGone {
 				d.line(c, d.tx.IssuesDaysLeft(daysLeft(t, d.now)), kit.FontBody, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
 				d.small(c, "restore", d.tx.IssuesRestore(), true).OnClick(func() { ctl.restore(d.tx, []string{t.ID}) })
@@ -278,9 +185,9 @@ func (d *pen) phoneTask(c *ui.Context, t *task, found map[string]string, find st
 		})
 		ui.Row(c.Key("sub")).FillWidth().Padding(0, 0, 0, 25).Gap(6).AlignItems(ui.Center).Children(func() {
 			d.line(c, name, kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").MinWidth(0)
-			if line := d.quietLine(t, found); line != "" {
+			if line := d.quietLine(t, nil); line != "" {
 				d.line(c, "·", kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
-				d.marked(c, "line", line, find, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Shrink(100).MinWidth(0)
+				d.line(c, line, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Shrink(100).MinWidth(0)
 			} else {
 				ui.Spacer(c)
 			}
@@ -349,7 +256,7 @@ func (d *pen) phoneFilters(c *ui.Context, anchor ui.Element) {
 			level.Back, level.Under = back, part("")
 		}
 		kit.BackSwipe{Offset: &st.swipe}.Level(c, level, part(prop))
-		n := ctl.shown(d.tx, ctl.list.tab, strings.TrimSpace(ctl.list.find)).count()
+		n := ctl.shown(d.tx, ctl.list.tab, "").count()
 		show := ui.ButtonBase(c.Key("show")).FillWidth().Height(46).Margin(4, 0, 0, 0).Radius(14).Center().Shrink(0).Background(p.Accent).Label(d.tx.IssuesShowTasks(n))
 		if show.Pressed() {
 			show.Opacity(.85)

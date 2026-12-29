@@ -140,6 +140,7 @@ type Controller struct {
 	// profileOpen shows the profile beside the chats. pages keep what each
 	// Bot's shows, and workPreview is the work session kept live there.
 	profileOpen bool
+	pull        phonePull
 	pages       map[string]*pageState
 	workPreview string
 	// profileSwipe is how far a finger has taken the profile's page on the

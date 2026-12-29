@@ -65,9 +65,19 @@ func (h *shortcutsHost) OpenShortcutsSettings() {
 	h.a.settings.NavigateSubpage("shortcuts")
 	h.a.settingsCtrl().OpenOnPage()
 }
-func (h *shortcutsHost) ToggleSideColumn()        { h.a.wsCtrl().ToggleSideColumn() }
-func (h *shortcutsHost) ToggleSidebar()           { h.a.wsCtrl().ToggleSidebar() }
-func (h *shortcutsHost) FocusSidebarSearch() bool { return h.a.chatCtrl().FocusSidebarSearch() }
+func (h *shortcutsHost) ToggleSideColumn() { h.a.wsCtrl().ToggleSideColumn() }
+func (h *shortcutsHost) ToggleSidebar()    { h.a.wsCtrl().ToggleSidebar() }
+
+// FocusSidebarSearch starts a search. The phone's is the quick palette, in
+// reach of the thumb.
+func (h *shortcutsHost) FocusSidebarSearch() bool {
+	if h.a.wsCtrl().UsesPhoneSessionRoot() {
+		h.a.sidebarUI().OpenQuickPalette(false)
+		h.a.invalidateAllWindows()
+		return true
+	}
+	return h.a.chatCtrl().FocusSidebarSearch()
+}
 func (h *shortcutsHost) NavigateHistory(delta int) bool {
 	if h.a.navigateFocusedBrowserHistory(delta) {
 		return true

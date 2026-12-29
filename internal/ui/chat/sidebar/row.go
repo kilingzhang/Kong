@@ -168,7 +168,8 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	buildSessionRow := func(fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {
 		return s.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
 	}
-	if s.h.UseTouchUI(c) {
+	// On the phone a swipe turns the page, so a row's actions are in its menu.
+	if s.h.UseTouchUI(c) && !phoneRoot {
 		swipeSpec := kit.MobileSwipeRowSpec{
 			RowKey:      keyPrefix + sess.ID,
 			Sess:        sess,

@@ -1,10 +1,12 @@
 package workspace
 
 import (
+	"cmp"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"slices"
 	"strconv"
+	"time"
 )
 
 func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
@@ -177,6 +179,7 @@ func (w *Controller) RenderPhoneActionSheet(
 	surf := w.host.AgentSurfaces(t, p)
 	tones := w.host.AgentChatTones(t, p)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
+	items, quick := splitQuickActions(items)
 
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(_ ui.Element, _ bool) {
 		if title != "" {
@@ -302,5 +305,112 @@ func (w *Controller) RenderPhoneActionSheet(
 				}
 			})
 		})
+		w.renderQuickActions(c, p, key, open, quick, disableMotion)
 	})
+}
+
+// splitQuickActions takes the common actions out of a menu, for the big buttons
+// under it. One alone stays in the list.
+func splitQuickActions(items []kit.ActionSheetItem) (list, quick []kit.ActionSheetItem) {
+	for _, it := range items {
+		switch {
+		case it.Quick > 0:
+			quick = append(quick, it)
+		case it.Separator && (len(list) == 0 || list[len(list)-1].Separator):
+		default:
+			list = append(list, it)
+		}
+	}
+	if len(quick) < 2 {
+		return items, nil
+	}
+	if n := len(list); n > 0 && list[n-1].Separator {
+		list = list[:n-1]
+	}
+	slices.SortStableFunc(quick, func(a, b kit.ActionSheetItem) int { return a.Quick - b.Quick })
+	return list, quick
+}
+
+const quickActionH = float32(72)
+
+func (w *Controller) renderQuickActions(c *ui.Context, p kit.Palette, key string, open *bool, quick []kit.ActionSheetItem, still bool) {
+	if len(quick) == 0 {
+		return
+	}
+	ui.Row(c.Key(key+"-quick")).FillWidth().Gap(8).Padding(4, 0, 6, 0).Shrink(0).Children(func() {
+		for _, item := range quick {
+			btn := ui.ButtonBase(c.Key(key + "-quick-" + strconv.Itoa(item.Quick))).Grow(1).Basis(0).MinWidth(0).Height(quickActionH).Radius(16).
+				AlignItems(ui.Stretch).Label(item.Label).Disabled(item.Disabled)
+			btn.Children(func() {
+				vis := ui.Column(c).Fill().Radius(16).Gap(7).Padding(0, 4).Center().Background(p.SurfaceSubtle).Border(0.5, p.Border)
+				tone, icon := p.Text, p.Text.Alpha(0.82)
+				if item.Destructive {
+					tone, icon = p.Danger, p.Danger
+				}
+				if btn.Pressed() {
+					vis.Background(p.Pressed)
+				}
+				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.95, still)
+				vis.Children(func() {
+					if item.Icon != nil {
+						ui.Box(c).Size(24, 24).Center().Children(func() { item.Icon.DrawView(c, 19, icon, 0, true) })
+					}
+					ui.Text(c, cmp.Or(item.Short, item.Label)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine().Ellipsis("…")
+				})
+			})
+			btn.OnClick(func() {
+				if item.Destructive {
+					w.TouchHapticWarning(c)
+				} else {
+					w.TouchHapticSelection(c)
+				}
+				*open = false
+				w.runAfterSheet(c, item.Run, still)
+			})
+		}
+	})
+}
+
+// sheetGoneAfter is how long a menu takes to slide away.
+const sheetGoneAfter = 230 * time.Millisecond
+
+// afterSheet is what a menu does once it has slid away. The menu of a row goes
+// with its row, and settling a chat takes the row out of the list: done at once
+// it would cut the menu off.
+type afterSheet struct {
+	run func()
+	at  time.Time
+}
+
+func (w *Controller) runAfterSheet(c *ui.Context, run func(), still bool) {
+	w.finishSheet()
+	if run == nil {
+		return
+	}
+	if still {
+		run()
+		return
+	}
+	w.PhoneShell.after = afterSheet{run: run, at: c.Now().Add(sheetGoneAfter)}
+	c.Invalidate()
+}
+
+// finishSheet does what still waits for a menu to be gone.
+func (w *Controller) finishSheet() {
+	if run := w.PhoneShell.after.run; run != nil {
+		w.PhoneShell.after = afterSheet{}
+		run()
+	}
+}
+
+// tickAfterSheet runs in every frame of the phone's screens.
+func (w *Controller) tickAfterSheet(c *ui.Context) {
+	if after := w.PhoneShell.after; after.run != nil {
+		if c.Now().Before(after.at) {
+			c.AnimationFrame()
+			return
+		}
+		w.finishSheet()
+		c.Invalidate()
+	}
 }

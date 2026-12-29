@@ -44,6 +44,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 		}
 
 		showExpandToggle := !fc.isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() &&
+			(pv.CompFocus.ComposerExpanded || fc.chatMenu(a) == nil) && // the menu has its room
 			(pv.CompFocus.ComposerExpanded || strings.Count(pv.Draft, "\n") >= 2 || utf8.RuneCountInString(pv.Draft) >= 72)
 		if showExpandToggle {
 			expLabel := tx.AgentComposerExpandInput()

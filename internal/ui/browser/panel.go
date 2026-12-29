@@ -93,14 +93,29 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 	if touch {
 		barH, btnSz, inputH, urlFont = 44, 36, 34, 13.5
 	}
-	c.renderPanelToolbar(uc, page, opts, panelToolbar{
-		canBack: canBack, canForward: canForward,
-		touch: touch, phoneBar: phoneBar, disableMotion: disableMotion, compactBar: compactBar,
-		barPad: barPad, barH: barH, btnSz: btnSz, inputH: inputH, urlFont: urlFont,
-		submitAddress: submitAddress,
-	})
-	if opts.HeaderHairline.A > 0 {
-		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
+	line := func() {
+		if opts.HeaderHairline.A > 0 {
+			ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
+		}
+	}
+	toolbar := func() {
+		c.renderPanelToolbar(uc, page, opts, panelToolbar{
+			canBack: canBack, canForward: canForward,
+			touch: touch, phoneBar: phoneBar, disableMotion: disableMotion, compactBar: compactBar,
+			barPad: barPad, barH: barH, btnSz: btnSz, inputH: inputH, urlFont: urlFont,
+			submitAddress: submitAddress,
+		})
+	}
+	// On the phone the address stands at the bottom, over the tabs.
+	if phoneBar {
+		barH, inputH = barH+4, inputH+2
+		defer func() {
+			line()
+			toolbar()
+		}()
+	} else {
+		toolbar()
+		line()
 	}
 
 	if page.Remote != nil && page.BrowserURL != "" {

@@ -292,19 +292,12 @@ func (d *pen) makeSheet(c *ui.Context, shut func(), maxH float32) {
 	ready := strings.TrimSpace(st.Title) != "" && !st.busy
 	ui.Column(c.Key("sheet")).FillWidth().Padding(4, 14, 20, 14).Gap(8).MinHeight(0).Shrink(1).Children(func() {
 		ui.Row(c.Key("head")).FillWidth().Height(34).Padding(0, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			word := func(key, label string, weight int, col ui.Color, fn func()) ui.Element {
-				return ui.ButtonBase(c.Key(key)).MinWidth(64).FillHeight().AlignItems(ui.Center).KeepFocus().Label(label).
-					Children(func() { d.line(c, label, kit.FontHeading, weight, col) }).OnClick(fn)
-			}
-			word("cancel", d.tx.IssueCancel(), kit.WeightRegular, d.tones.Secondary, shut).Justify(ui.Start)
+			ui.ButtonBase(c.Key("cancel")).Width(64).FillHeight().AlignItems(ui.Center).Justify(ui.Start).KeepFocus().Label(d.tx.IssueCancel()).
+				Children(func() { d.line(c, d.tx.IssueCancel(), kit.FontHeading, kit.WeightRegular, d.tones.Secondary) }).OnClick(shut)
 			ui.Row(c.Key("title")).Grow(1).Justify(ui.Center).Children(func() {
 				d.line(c, d.tx.IssuesNew(), kit.FontHeading, kit.WeightStrong, p.Text)
 			})
-			tone := p.Accent
-			if !ready {
-				tone = d.tones.Tertiary
-			}
-			word("create", d.tx.IssueCreateShort(), kit.WeightStrong, tone, d.create).Justify(ui.End).Disabled(!ready)
+			ui.Box(c.Key("even")).Width(64).Shrink(0) // keeps the title in the middle
 		})
 		home := ui.ButtonBase(c.Key("home")).FillWidth().Height(46).Padding(0, 12, 0, 14).Radius(14).Gap(10).AlignItems(ui.Center).Shrink(0).
 			KeepFocus().Label(d.tx.IssueHome()).Background(p.Text.Alpha(.04))
@@ -320,15 +313,36 @@ func (d *pen) makeSheet(c *ui.Context, shut func(), maxH float32) {
 		})
 		home.OnClick(func() { d.ctl.openMenu("new:home") })
 		d.homePicker(c, home)
-		ui.Scroll(c.Key("text")).FillWidth().MinHeight(120).MaxHeight(max(120, maxH-230)).Shrink(1).Children(func() {
+		ui.Scroll(c.Key("text")).FillWidth().MinHeight(72).MaxHeight(max(120, maxH-230)).Shrink(1).Children(func() {
 			ui.Column(c.Key("col")).FillWidth().MinHeight(168).Padding(8, 4, 0, 4).Gap(8).Children(func() { d.makeFields(c, kit.FontTitle, kit.FontHeading) })
 		})
 		ui.Row(c.Key("props")).FillWidth().Padding(0, 2).Gap(6).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() { d.makeChips(c, 30, kit.FontLabel) })
 		d.makeError(c, 4)
-		if st.alone() {
-			ui.Box(c.Key("line")).FillWidth().Height(0.5).Margin(4, 0, 0, 0).Background(p.Text.Alpha(.10)).Shrink(0)
-			ui.Row(c.Key("talks")).FillWidth().Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() { d.talkButtons(c, 40, kit.FontHeading) })
+		ui.Box(c.Key("line")).FillWidth().Height(0.5).Margin(4, 0, 0, 0).Background(p.Text.Alpha(.10)).Shrink(0)
+		// Create stands over the keyboard, where the thumb is, and the other two
+		// beside it where their names leave the room.
+		label := d.tx.IssueCreateShort()
+		winW, _ := c.Size()
+		words, _ := c.MeasureText(0, ui.Span{Text: d.tx.IssueTalk() + d.tx.FlowHandOver(), Size: kit.FontHeading, Weight: kit.WeightMedium})
+		own, _ := c.MeasureText(0, ui.Span{Text: label, Size: kit.FontHeading, Weight: kit.WeightStrong})
+		beside := words+2*40+own+48+12 <= winW-28
+		if st.alone() && !beside {
+			ui.Row(c.Key("talks")).FillWidth().Wrap().AlignItems(ui.Center).Shrink(0).Children(func() { d.talkButtons(c, 36, kit.FontBody) })
 		}
+		ui.Row(c.Key("foot")).FillWidth().Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if st.alone() && beside {
+				d.talkButtons(c, 40, kit.FontHeading)
+			}
+			ui.Spacer(c)
+			create := ui.ButtonBase(c.Key("create")).Height(44).Padding(0, 24).Radius(22).Center().Shrink(0).KeepFocus().
+				Label(label).Background(p.Accent).Disabled(!ready)
+			if !ready {
+				create.Opacity(.45)
+			}
+			kit.ApplyTouchPressScale(c, create, .96, d.still)
+			create.Children(func() { d.line(c, label, kit.FontHeading, kit.WeightStrong, p.AccentOnSolid) }).OnClick(d.create)
+		})
+
 	})
 }
 

@@ -61,10 +61,6 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	w.NavA.PhoneOnSessionList = true
 	w.PhoneShell.Way = nil
 	w.PhoneShell.ActiveModal = kit.PhoneModalNone
-	if w.PhoneShell.EnteredFromPulse {
-		w.PhoneShell.Tab = kit.PhoneTabPulse
-		w.PhoneShell.EnteredFromPulse = false
-	}
 	if w.PhoneShell.Tab == kit.PhoneTabUsage {
 		w.host.MobileActivateUsageTab()
 	}
@@ -73,15 +69,6 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	} else {
 		w.host.InvalidateAllWindows()
 	}
-}
-
-// ShowPhoneSessions shows the Sessions tab of the phone's home.
-func (w *Controller) ShowPhoneSessions() {
-	if w.PhoneShell.Tab == kit.PhoneTabUsage {
-		w.host.MobileDeactivateUsageTab()
-	}
-	w.NavA.PhoneOnSessionList = true
-	w.PhoneShell.Tab = kit.PhoneTabSessions
 }
 
 // phoneTabOfSide returns the tab of the phone's home with the list of the side

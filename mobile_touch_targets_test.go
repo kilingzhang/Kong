@@ -130,13 +130,13 @@ func TestPhoneLandscapeKeepsClear(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "touch-landscape-badge", tt)
-	tab, ok := tt.AccessByRole(ui.RoleTab, tx.MobileTabPulse())
+	tab, ok := tt.AccessByRole(ui.RoleTab, tx.MobileTabSessions())
 	if !ok {
-		t.Fatalf("no Pulse tab; texts=%v", tt.Texts())
+		t.Fatalf("no Sessions tab; texts=%v", tt.Texts())
 	}
 	badge, ok := tt.Find("1")
 	if !ok {
-		t.Fatalf("no count on the Pulse tab; texts=%v", tt.Texts())
+		t.Fatalf("no count on the Sessions tab; texts=%v", tt.Texts())
 	}
 	// The icon and the name share the middle of the tab, the icon first: a
 	// count left of the middle by the width of the icon is clear of the name.

@@ -207,11 +207,11 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 	open := activeRP != nil
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	nav, pos := w.advancePhoneWorkspacePageNav(c, host, wl, activeRP, disableMotion)
-	w.PhoneShell.NavAnimating = nav.animating || nav.popOffset.X > 0.5 || w.NavB.PhoneRootPopOffset.X > 0.5
+	w.PhoneShell.NavAnimating = nav.animating || nav.popOffset.X > 0.5 || kit.AbsF(w.NavB.PhoneRootPopOffset.X) > 0.5
 
 	if !open && !nav.animating {
 		nav.popOffset = ui.Point{}
-		args.RenderThread(false)
+		w.renderPhoneOnward(c, nav, args)
 		return
 	}
 	if nav.animating {
@@ -283,10 +283,13 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 	var dragX, popFrac float32
 	if allowEdgePop {
 		dragW := max(float32(1), args.WindowW)
-		wsTopBarTotalH := args.TopInset + args.NavBarH
+		headTop, headBottom := args.TopInset+args.NavBarH, float32(0)
+		if w.rightPanelBarLow(true) {
+			headTop, headBottom = args.TopInset, args.NavBarH+args.ThreadBotPad
+		}
 		swipe := kit.BackSwipe{Offset: &nav.popOffset, Width: dragW}
 		if w.rightPanelTakesDrags(rp) {
-			swipe.Edge, swipe.Top = kit.BackSwipeEdge, wsTopBarTotalH
+			swipe.Edge, swipe.Top = kit.BackSwipeEdge, headTop
 		}
 		dragOpts := swipe.Options(c)
 		dragSrc := wsHost
@@ -295,7 +298,7 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 			wsHost.Draggable(&nav.popOffset, dragOpts)
 		} else {
 			edge = ui.Box(c.Key("phone-ws-edge-back")).Absolute().
-				Left(0).Top(wsTopBarTotalH).Bottom(0).
+				Left(0).Top(headTop).Bottom(headBottom).
 				Width(kit.GestureMouseEdgeWidth).ZIndex(5)
 			edge.Draggable(&nav.popOffset, dragOpts)
 			dragSrc = edge
@@ -415,7 +418,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 						ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).
 							Background(p.AccentContainer).Shrink(0).Children(func() {
 							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
-							ui.Text(c, tx.MobileFilterRunning()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
+							ui.Text(c, tx.SidebarWorkingShelf()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 						})
 					}
 				})

@@ -182,8 +182,9 @@ func (s *Controller) filterFamiliesBySession(pred func(agentproto.Session) bool,
 			parentSeen := seen[fam.Parent.ID]
 			seen[fam.Parent.ID] = true
 			// A room stays whole: its members fold under it, never beside it.
-			if _, room := s.roomRow(fam.Parent.ID); room {
-				if !parentSeen && (pred(fam.Parent) || slices.ContainsFunc(fam.Children, pred)) {
+			// A question of its own counts too, though none of them has it.
+			if r, room := s.roomRow(fam.Parent.ID); room {
+				if !parentSeen && (r.Waiting > 0 || pred(fam.Parent) || slices.ContainsFunc(fam.Children, pred)) {
 					out = append(out, fam)
 				}
 				for i := range fam.Children {
@@ -267,9 +268,13 @@ func (s *Controller) desktopAttentionFamilies(working, pinned, recents, schedule
 	return s.sortAttentionFamilies(cands)
 }
 
-func (s *Controller) desktopFocusedBuckets(now time.Time, working, pinned, recents, scheduled, older []SessionFamily) (attention, recentlyRead, running []SessionFamily) {
+// focusedBuckets sorts what the Pulse button of the desktop and the phone's
+// Pulse leave in the list: what needs the user, what was read a short while ago
+// and what is at work. Sessions skip names are left out, unless they belong to a
+// hive, which stays whole.
+func (s *Controller) focusedBuckets(now time.Time, skip func(agentproto.Session) bool, working, pinned, recents, scheduled, older []SessionFamily) (attention, recentlyRead, running []SessionFamily) {
 	focused := s.filterFamiliesBySession(func(sess agentproto.Session) bool {
-		return s.sessionIsFocusedAt(sess, now)
+		return (skip == nil || !skip(sess)) && s.sessionIsFocusedAt(sess, now)
 	}, pinned, working, recents, scheduled, older)
 	var attnCands, recentCands []SessionFamily
 	for _, fam := range focused {

@@ -18,6 +18,7 @@ func (w *Controller) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p ki
 }
 
 func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, shell ui.Element, args PhoneRootNavArgs) {
+	w.tickAfterSheet(c)
 	t, p, m, vp, windowW, h := args.Theme, args.Pal, args.Met, args.VP, args.WindowW, args.H
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	nav := ui.Local(shell, "phone-root-nav", func() phoneRootNavState {
@@ -209,7 +210,8 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 	var dragX, popFrac float32
 	if tr.allowEdgePop {
 		dragW := max(float32(1), tr.windowW)
-		swipe := kit.BackSwipe{Offset: &w.NavB.PhoneRootPopOffset, Width: dragW}
+		onward := w.phoneOnwardFrom(c)
+		swipe := kit.BackSwipe{Offset: &w.NavB.PhoneRootPopOffset, Width: dragW, Onward: onward.leads()}
 		dragOpts := swipe.Options(c)
 		// A finger that moves picks threadHost itself, but a mouse press
 		// belongs to the child under the pointer, so it never reaches
@@ -230,6 +232,12 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 			dragSrc = edge
 		}
 		dragX = dragSrc.DragOffset().X
+		if dragX < 0 {
+			// The page itself stays: what is in it moves (renderPhoneOnward).
+			threadHost.Translate(-dragX, 0)
+			onward.x, onward.there = min(-dragX, dragW), swipe.Reached(c, dragSrc)
+		}
+		w.followPhoneOnward(onward)
 		if swipe.Left(c, dragSrc) {
 			w.NavA.PhoneRootSkipAnim = true
 			w.TouchHapticLight(c)
@@ -250,6 +258,8 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 			edge.Translate(-dragX, 0)
 		}
 		popFrac = max(float32(0), min(float32(1), dragX/dragW))
+	} else {
+		w.followPhoneOnward(phoneOnward{made: w.PhoneShell.onward.made})
 	}
 	if popFrac > 0.005 {
 		w.renderPhoneBelow(c, tr).ZIndex(0).

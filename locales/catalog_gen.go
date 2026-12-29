@@ -5352,6 +5352,56 @@ func (msgs Messages) AgentNoSessionsHint() string {
 	return Catalog.Format(msgs.locale, "agentNoSessionsHint", nil)
 }
 
+// SessionMenuPin says "Pin"
+// in the language the app shows.
+func SessionMenuPin() string { return In(i18n.Locale()).SessionMenuPin() }
+
+// SessionMenuPin says "Pin"
+// in the language of msgs.
+func (msgs Messages) SessionMenuPin() string {
+	return Catalog.Format(msgs.locale, "sessionMenuPin", nil)
+}
+
+// SessionMenuUnpin says "Unpin"
+// in the language the app shows.
+func SessionMenuUnpin() string { return In(i18n.Locale()).SessionMenuUnpin() }
+
+// SessionMenuUnpin says "Unpin"
+// in the language of msgs.
+func (msgs Messages) SessionMenuUnpin() string {
+	return Catalog.Format(msgs.locale, "sessionMenuUnpin", nil)
+}
+
+// SessionMenuRead says "Read"
+// in the language the app shows.
+func SessionMenuRead() string { return In(i18n.Locale()).SessionMenuRead() }
+
+// SessionMenuRead says "Read"
+// in the language of msgs.
+func (msgs Messages) SessionMenuRead() string {
+	return Catalog.Format(msgs.locale, "sessionMenuRead", nil)
+}
+
+// SessionMenuUnread says "Unread"
+// in the language the app shows.
+func SessionMenuUnread() string { return In(i18n.Locale()).SessionMenuUnread() }
+
+// SessionMenuUnread says "Unread"
+// in the language of msgs.
+func (msgs Messages) SessionMenuUnread() string {
+	return Catalog.Format(msgs.locale, "sessionMenuUnread", nil)
+}
+
+// AgentArchivedToast says "Archived"
+// in the language the app shows.
+func AgentArchivedToast() string { return In(i18n.Locale()).AgentArchivedToast() }
+
+// AgentArchivedToast says "Archived"
+// in the language of msgs.
+func (msgs Messages) AgentArchivedToast() string {
+	return Catalog.Format(msgs.locale, "agentArchivedToast", nil)
+}
+
 // AgentPinSession says "Pin Session"
 // in the language the app shows.
 func AgentPinSession() string { return In(i18n.Locale()).AgentPinSession() }
@@ -9356,6 +9406,16 @@ func SidebarRecentsShelf() string { return In(i18n.Locale()).SidebarRecentsShelf
 // in the language of msgs.
 func (msgs Messages) SidebarRecentsShelf() string {
 	return Catalog.Format(msgs.locale, "sidebarRecentsShelf", nil)
+}
+
+// SidebarRecentlyReadShelf says "Just Read"
+// in the language the app shows.
+func SidebarRecentlyReadShelf() string { return In(i18n.Locale()).SidebarRecentlyReadShelf() }
+
+// SidebarRecentlyReadShelf says "Just Read"
+// in the language of msgs.
+func (msgs Messages) SidebarRecentlyReadShelf() string {
+	return Catalog.Format(msgs.locale, "sidebarRecentlyReadShelf", nil)
 }
 
 // SidebarScheduledShelf says "Scheduled"
@@ -45956,41 +46016,31 @@ func (msgs Messages) MobilePulseHeading() string {
 	return Catalog.Format(msgs.locale, "mobilePulseHeading", nil)
 }
 
-// MobilePulseUnreadHeading says "Unread"
+// MobilePulseLookHeading says "New for You"
 // in the language the app shows.
-func MobilePulseUnreadHeading() string { return In(i18n.Locale()).MobilePulseUnreadHeading() }
+func MobilePulseLookHeading() string { return In(i18n.Locale()).MobilePulseLookHeading() }
 
-// MobilePulseUnreadHeading says "Unread"
+// MobilePulseLookHeading says "New for You"
 // in the language of msgs.
-func (msgs Messages) MobilePulseUnreadHeading() string {
-	return Catalog.Format(msgs.locale, "mobilePulseUnreadHeading", nil)
+func (msgs Messages) MobilePulseLookHeading() string {
+	return Catalog.Format(msgs.locale, "mobilePulseLookHeading", nil)
 }
 
-// MobilePulseRunningHeading says "Running Live"
-// in the language the app shows.
-func MobilePulseRunningHeading() string { return In(i18n.Locale()).MobilePulseRunningHeading() }
-
-// MobilePulseRunningHeading says "Running Live"
-// in the language of msgs.
-func (msgs Messages) MobilePulseRunningHeading() string {
-	return Catalog.Format(msgs.locale, "mobilePulseRunningHeading", nil)
-}
-
-// MobilePulseEmptyTitle says "All Clear"
+// MobilePulseEmptyTitle says "Nothing needs you now"
 // in the language the app shows.
 func MobilePulseEmptyTitle() string { return In(i18n.Locale()).MobilePulseEmptyTitle() }
 
-// MobilePulseEmptyTitle says "All Clear"
+// MobilePulseEmptyTitle says "Nothing needs you now"
 // in the language of msgs.
 func (msgs Messages) MobilePulseEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "mobilePulseEmptyTitle", nil)
 }
 
-// MobilePulseEmptyDesc says "Running tasks, unread results, and command confirmations across your devices appear here."
+// MobilePulseEmptyDesc says "Sessions that wait for you, have something new or are at work appear here."
 // in the language the app shows.
 func MobilePulseEmptyDesc() string { return In(i18n.Locale()).MobilePulseEmptyDesc() }
 
-// MobilePulseEmptyDesc says "Running tasks, unread results, and command confirmations across your devices appear here."
+// MobilePulseEmptyDesc says "Sessions that wait for you, have something new or are at work appear here."
 // in the language of msgs.
 func (msgs Messages) MobilePulseEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobilePulseEmptyDesc", nil)
@@ -46036,86 +46086,6 @@ func (msgs Messages) MobileFilterAll() string {
 	return Catalog.Format(msgs.locale, "mobileFilterAll", nil)
 }
 
-// MobileFilterUnread says "Unread"
-// in the language the app shows.
-func MobileFilterUnread() string { return In(i18n.Locale()).MobileFilterUnread() }
-
-// MobileFilterUnread says "Unread"
-// in the language of msgs.
-func (msgs Messages) MobileFilterUnread() string {
-	return Catalog.Format(msgs.locale, "mobileFilterUnread", nil)
-}
-
-// MobileFilterRunning says "Running"
-// in the language the app shows.
-func MobileFilterRunning() string { return In(i18n.Locale()).MobileFilterRunning() }
-
-// MobileFilterRunning says "Running"
-// in the language of msgs.
-func (msgs Messages) MobileFilterRunning() string {
-	return Catalog.Format(msgs.locale, "mobileFilterRunning", nil)
-}
-
-// MobileFilterApproval says "Confirm"
-// in the language the app shows.
-func MobileFilterApproval() string { return In(i18n.Locale()).MobileFilterApproval() }
-
-// MobileFilterApproval says "Confirm"
-// in the language of msgs.
-func (msgs Messages) MobileFilterApproval() string {
-	return Catalog.Format(msgs.locale, "mobileFilterApproval", nil)
-}
-
-// MobileFilterSettled says "Settled"
-// in the language the app shows.
-func MobileFilterSettled() string { return In(i18n.Locale()).MobileFilterSettled() }
-
-// MobileFilterSettled says "Settled"
-// in the language of msgs.
-func (msgs Messages) MobileFilterSettled() string {
-	return Catalog.Format(msgs.locale, "mobileFilterSettled", nil)
-}
-
-// MobileFilterUnreadEmpty says "No unread sessions"
-// in the language the app shows.
-func MobileFilterUnreadEmpty() string { return In(i18n.Locale()).MobileFilterUnreadEmpty() }
-
-// MobileFilterUnreadEmpty says "No unread sessions"
-// in the language of msgs.
-func (msgs Messages) MobileFilterUnreadEmpty() string {
-	return Catalog.Format(msgs.locale, "mobileFilterUnreadEmpty", nil)
-}
-
-// MobileFilterUnreadEmptyDesc says "Sessions with new results you haven't read will appear here."
-// in the language the app shows.
-func MobileFilterUnreadEmptyDesc() string { return In(i18n.Locale()).MobileFilterUnreadEmptyDesc() }
-
-// MobileFilterUnreadEmptyDesc says "Sessions with new results you haven't read will appear here."
-// in the language of msgs.
-func (msgs Messages) MobileFilterUnreadEmptyDesc() string {
-	return Catalog.Format(msgs.locale, "mobileFilterUnreadEmptyDesc", nil)
-}
-
-// MobileFilterRunningEmpty says "No sessions are running"
-// in the language the app shows.
-func MobileFilterRunningEmpty() string { return In(i18n.Locale()).MobileFilterRunningEmpty() }
-
-// MobileFilterRunningEmpty says "No sessions are running"
-// in the language of msgs.
-func (msgs Messages) MobileFilterRunningEmpty() string {
-	return Catalog.Format(msgs.locale, "mobileFilterRunningEmpty", nil)
-}
-
-// MobileFilterApprovalEmpty says "Nothing is waiting for confirmation"
-// in the language the app shows.
-func MobileFilterApprovalEmpty() string { return In(i18n.Locale()).MobileFilterApprovalEmpty() }
-
-// MobileFilterApprovalEmpty says "Nothing is waiting for confirmation"
-// in the language of msgs.
-func (msgs Messages) MobileFilterApprovalEmpty() string {
-	return Catalog.Format(msgs.locale, "mobileFilterApprovalEmpty", nil)
-}
-
 // MobileFilterAllEmptyDesc says "Start a session and it will appear here."
 // in the language the app shows.
 func MobileFilterAllEmptyDesc() string { return In(i18n.Locale()).MobileFilterAllEmptyDesc() }
@@ -46124,50 +46094,6 @@ func MobileFilterAllEmptyDesc() string { return In(i18n.Locale()).MobileFilterAl
 // in the language of msgs.
 func (msgs Messages) MobileFilterAllEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterAllEmptyDesc", nil)
-}
-
-// MobileFilterAllEmptyActiveTitle says "No active sessions"
-// in the language the app shows.
-func MobileFilterAllEmptyActiveTitle() string {
-	return In(i18n.Locale()).MobileFilterAllEmptyActiveTitle()
-}
-
-// MobileFilterAllEmptyActiveTitle says "No active sessions"
-// in the language of msgs.
-func (msgs Messages) MobileFilterAllEmptyActiveTitle() string {
-	return Catalog.Format(msgs.locale, "mobileFilterAllEmptyActiveTitle", nil)
-}
-
-// MobileFilterAllEmptySettledDesc says "Settled sessions are under the Settled tab."
-// in the language the app shows.
-func MobileFilterAllEmptySettledDesc() string {
-	return In(i18n.Locale()).MobileFilterAllEmptySettledDesc()
-}
-
-// MobileFilterAllEmptySettledDesc says "Settled sessions are under the Settled tab."
-// in the language of msgs.
-func (msgs Messages) MobileFilterAllEmptySettledDesc() string {
-	return Catalog.Format(msgs.locale, "mobileFilterAllEmptySettledDesc", nil)
-}
-
-// MobileFilterRunningEmptyDesc says "Start a session and its progress will appear here."
-// in the language the app shows.
-func MobileFilterRunningEmptyDesc() string { return In(i18n.Locale()).MobileFilterRunningEmptyDesc() }
-
-// MobileFilterRunningEmptyDesc says "Start a session and its progress will appear here."
-// in the language of msgs.
-func (msgs Messages) MobileFilterRunningEmptyDesc() string {
-	return Catalog.Format(msgs.locale, "mobileFilterRunningEmptyDesc", nil)
-}
-
-// MobileFilterApprovalEmptyDesc says "Approval requests from running sessions will appear here."
-// in the language the app shows.
-func MobileFilterApprovalEmptyDesc() string { return In(i18n.Locale()).MobileFilterApprovalEmptyDesc() }
-
-// MobileFilterApprovalEmptyDesc says "Approval requests from running sessions will appear here."
-// in the language of msgs.
-func (msgs Messages) MobileFilterApprovalEmptyDesc() string {
-	return Catalog.Format(msgs.locale, "mobileFilterApprovalEmptyDesc", nil)
 }
 
 // MobileFilterSettledEmptyDesc says "Sessions you settle will appear here."
@@ -46706,6 +46632,36 @@ func (msgs Messages) SidebarShowAllSessions() string {
 	return Catalog.Format(msgs.locale, "sidebarShowAllSessions", nil)
 }
 
+// SidebarPulseOnly says "Pulse only"
+// in the language the app shows.
+func SidebarPulseOnly() string { return In(i18n.Locale()).SidebarPulseOnly() }
+
+// SidebarPulseOnly says "Pulse only"
+// in the language of msgs.
+func (msgs Messages) SidebarPulseOnly() string {
+	return Catalog.Format(msgs.locale, "sidebarPulseOnly", nil)
+}
+
+// SidebarPulseOnlyTooltip says "Pulse only: needs you, running, or read in the last 30 minutes"
+// in the language the app shows.
+func SidebarPulseOnlyTooltip() string { return In(i18n.Locale()).SidebarPulseOnlyTooltip() }
+
+// SidebarPulseOnlyTooltip says "Pulse only: needs you, running, or read in the last 30 minutes"
+// in the language of msgs.
+func (msgs Messages) SidebarPulseOnlyTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarPulseOnlyTooltip", nil)
+}
+
+// SidebarPulseOnlyOnTooltip says "Pulse only, on. Click again to see all"
+// in the language the app shows.
+func SidebarPulseOnlyOnTooltip() string { return In(i18n.Locale()).SidebarPulseOnlyOnTooltip() }
+
+// SidebarPulseOnlyOnTooltip says "Pulse only, on. Click again to see all"
+// in the language of msgs.
+func (msgs Messages) SidebarPulseOnlyOnTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarPulseOnlyOnTooltip", nil)
+}
+
 // SidebarGroupByProject says "Group by project"
 // in the language the app shows.
 func SidebarGroupByProject() string { return In(i18n.Locale()).SidebarGroupByProject() }
@@ -46744,26 +46700,6 @@ func SidebarRowsComfortable() string { return In(i18n.Locale()).SidebarRowsComfo
 // in the language of msgs.
 func (msgs Messages) SidebarRowsComfortable() string {
 	return Catalog.Format(msgs.locale, "sidebarRowsComfortable", nil)
-}
-
-// SidebarHideIdleEnable says "Only show active, attention & recently read"
-// in the language the app shows.
-func SidebarHideIdleEnable() string { return In(i18n.Locale()).SidebarHideIdleEnable() }
-
-// SidebarHideIdleEnable says "Only show active, attention & recently read"
-// in the language of msgs.
-func (msgs Messages) SidebarHideIdleEnable() string {
-	return Catalog.Format(msgs.locale, "sidebarHideIdleEnable", nil)
-}
-
-// SidebarHideIdleDisable says "Show idle sessions"
-// in the language the app shows.
-func SidebarHideIdleDisable() string { return In(i18n.Locale()).SidebarHideIdleDisable() }
-
-// SidebarHideIdleDisable says "Show idle sessions"
-// in the language of msgs.
-func (msgs Messages) SidebarHideIdleDisable() string {
-	return Catalog.Format(msgs.locale, "sidebarHideIdleDisable", nil)
 }
 
 // SidebarHideIdleEmpty says "No active, attention, or recently read sessions"

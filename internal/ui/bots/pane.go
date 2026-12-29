@@ -234,7 +234,30 @@ func (ctl *Controller) usedScreen(e agentchat.BotEntry) (agentproto.BotScreen, b
 	return list[0], e.State == agentproto.BotStateWorking || list[0].User || list[0].Ask != ""
 }
 
-// renderPhoneProfile is the profile as a page from below, over the whole window.
+// phonePull is the profile while a swipe to the left brings it in: how far it
+// is in, and whether it got there, for the page not to come up from below too.
+type phonePull struct {
+	x    float32
+	came bool
+}
+
+// HasPhoneProfile reports whether the shown chat's Bot has a profile to open.
+func (ctl *Controller) HasPhoneProfile() bool {
+	_, known := ctl.host.Bots().FindByChat(ctl.host.ShownChat())
+	return known && !ctl.profileOpen
+}
+
+// PullPhoneProfile shows the profile x into the screen from the right, and opens
+// it once it is there.
+func (ctl *Controller) PullPhoneProfile(x float32, there bool) {
+	ctl.pull = phonePull{x: x, came: there || ctl.pull.came}
+	if there {
+		ctl.SetProfileOpen(true)
+	}
+}
+
+// renderPhoneProfile is the profile as a page over the whole window, which a
+// button brings from below and a finger from the right.
 func (ctl *Controller) renderPhoneProfile(c *ui.Context, p kit.Palette) {
 	chat := ctl.host.ShownChat()
 	e, known := ctl.host.Bots().FindByChat(chat)
@@ -242,26 +265,37 @@ func (ctl *Controller) renderPhoneProfile(c *ui.Context, p kit.Palette) {
 	if ctl.profileOpen && known {
 		target = 1
 	}
-	_, winH := c.Size()
+	winW, winH := c.Size()
 	ui.Overlay(c, func() {
 		page := ui.Box(c.Key("bot-phone-profile")).Absolute().Left(0).Right(0).Top(0).Bottom(0)
 		at := target
 		if !kit.MotionDisabled(ctl.host.Motion(), c) {
 			at = page.AnimateTo("up", target, kit.MotionSheetAnimForMode(kit.MotionContextMode(c)))
 		}
-		if at < .002 || !known {
+		if ctl.pull.came {
+			at, ctl.pull = page.Jump("up", 1), phonePull{}
+		}
+		pull := ctl.pull.x
+		if at < .002 && pull < .5 || !known {
 			page.IgnoreInput(true)
 			return
 		}
 		vp := ctl.host.Viewport()
-		// The page itself takes the focus, so no field brings up the keyboard.
-		page.Modal().TabStop(false).FocusRing(false).Translate(0, winH*(1-at))
+		if at < .002 { // still under the finger
+			page.IgnoreInput(true).AccessHidden(true).Translate(winW-pull, 0).
+				Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*pull/max(1, winW)))
+		} else {
+			// The page itself takes the focus, so no field brings up the keyboard.
+			page.Modal().TabStop(false).FocusRing(false).Translate(0, winH*(1-at))
+		}
 		st, tx := ctl.page(e), ctl.host.Tx(c)
 		inside := func(el ui.Element) ui.Element {
 			return el.Background(p.Canvas).Padding(kit.PhoneTopSafeInset(vp, kit.PlatformDesktop), vp.SafeRight, 0, vp.SafeLeft)
 		}
 		page.Children(func() {
-			c.OnWindowShortcut(0, ui.KeyEscape, func() { ctl.SetProfileOpen(false) })
+			if at >= .002 {
+				c.OnWindowShortcut(0, ui.KeyEscape, func() { ctl.SetProfileOpen(false) })
+			}
 			// A swipe to the right goes back one page, and from the Bot itself
 			// to its chat.
 			shows := st.shows()

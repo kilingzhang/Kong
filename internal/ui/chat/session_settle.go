@@ -10,7 +10,10 @@ import (
 	"kong/internal/ui/kit"
 )
 
-const settleFamilyUndoToastID = "settle-family-undo"
+const (
+	settleFamilyUndoToastID = "settle-family-undo"
+	archiveUndoToastID      = "archive-undo"
+)
 
 type settleHostGroup struct {
 	sid string
@@ -233,7 +236,9 @@ func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
 		}
 	}
 	snaps := a.applyLocalSessionSettled(targetIDs, settled)
-	if settled && len(targetIDs) > 1 {
+	// A slip of the thumb is easier than one of the mouse: on the phone one chat can
+	// be taken back as well.
+	if settled && (len(targetIDs) > 1 || a.Host.UsesPhoneSessionRoot()) {
 		undone := false
 		a.Host.QueueToastSpec(ui.Toast{
 			ID:      settleFamilyUndoToastID,

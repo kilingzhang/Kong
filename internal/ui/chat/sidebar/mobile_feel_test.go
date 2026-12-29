@@ -54,7 +54,7 @@ func saveSidebarSnapshot(t *testing.T, name string, tt *ui.Tester) {
 	}
 }
 
-func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
+func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	pinnedMs := nowMs - 60_000
@@ -76,17 +76,15 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 			motion:   int(kit.MotionSnappy),
 			material: 0,
 		},
-		phoneRoot: true,
-		touchUI:   true,
+		touchUI: true,
 		vp: kit.ViewportProfile{
-			WindowW:     393,
-			WindowH:     852,
-			SafeTop:     59,
-			SafeBottom:  34,
-			HWBottom:    34,
-			UsableW:     393,
-			UsableH:     759,
-			PhoneLayout: true,
+			WindowW:    393,
+			WindowH:    852,
+			SafeTop:    59,
+			SafeBottom: 34,
+			HWBottom:   34,
+			UsableW:    393,
+			UsableH:    759,
 		},
 	}
 
@@ -97,56 +95,12 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 			tTheme := &ui.Theme{Dark: dark}
 			p := kit.Colors(dark)
 			m := kit.Metrics(false)
-			tx := host.Tx(c)
-			kit.SetWorkspacePresentation(c, true, false, true)
+			kit.SetWorkspacePresentation(c, false, false, true)
 			kit.SetMotionContext(c, kit.MotionSnappy)
 			ui.Box(c).Fill().Background(kit.PhonePageCanvas(dark, p)).Children(func() {
 				kit.RenderPhoneLiquidBackdrop(c, "test-liquid-backdrop", dark, p, true)
 				ui.Column(c).Fill().ZIndex(1).Children(func() {
-					ui.Row(c).FillWidth().Height(48).Padding(4, 14, 0, 14).AlignItems(ui.Center).Children(func() {
-						kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
-							Key: "test-title", Title: tx.MobileTabSessions(), Theme: tTheme, Palette: p, Running: true,
-						})
-						ui.Spacer(c)
-						kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
-							Theme: tTheme, Palette: p, Tx: tx, KeyPrefix: "test-top", ButtonSize: 44,
-						})
-					})
 					ctrl.RenderBody(c, tTheme, p, m, 0)
-				})
-				// Floating Liquid Glass bottom dock + tinted '+' orb over scrolled content.
-				ui.Row(c).Absolute().Left(14).Right(14).Bottom(16).Height(52).Gap(8).AlignItems(ui.Center).ZIndex(10).Children(func() {
-					dock := ui.Row(c.Key("test-glass-dock")).Grow(1).Height(52).Radius(26).Padding(4).Gap(2).AlignItems(ui.Center)
-					kit.ApplyMobileFloatingPillGlass(c, dock, kit.MobileFloatingPillOpts{
-						Palette: p, Radius: 26, Desktop: false, GlassMaterial: true,
-					})
-					dock.Children(func() {
-						labels := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}
-						icons := []kit.IconRef{kit.MobileSessionsIcon, kit.MobileBotsIcon, kit.MobilePulseIcon, kit.TaskIcon, kit.MobileUsageIcon}
-						for i := range labels {
-							tab := ui.Column(c).Grow(1).Height(44).Radius(22).Center().Gap(2)
-							fg := p.Text.Mix(p.Muted, 0.42)
-							if i == 0 {
-								fg = p.Accent
-								selBg := ui.RGBA(255, 255, 255, 0.72).Mix(p.Accent, 0.07)
-								selBorder := ui.RGBA(255, 255, 255, 0.90)
-								if dark {
-									selBg = ui.RGBA(255, 255, 255, 0.16).Mix(p.Accent, 0.14)
-									selBorder = ui.RGBA(255, 255, 255, 0.24)
-								}
-								tab.Background(selBg).Border(0.5, selBorder)
-							}
-							tab.Children(func() {
-								icons[i].StandardView(c, fg)
-								ui.Text(c, labels[i]).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
-							})
-						}
-					})
-					orb := ui.Box(c.Key("test-glass-orb")).Size(52, 52).Radius(26).Center()
-					kit.ApplyMobileTintedOrbGlass(c, orb, p.Accent, 26, false, false, true)
-					orb.Children(func() {
-						kit.NewTabIcon.DrawView(c, 20, ui.Hex("#ffffff"), 0, true)
-					})
 				})
 			})
 		}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: dark})
@@ -156,8 +110,8 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 		return ctrl, tt
 	}
 
-	ctrl, tt := renderMode(false)
-	saveSidebarSnapshot(t, "phone-sessions-light-rest.png", tt)
+	_, tt := renderMode(false)
+	saveSidebarSnapshot(t, "tablet-sessions-light-rest.png", tt)
 
 	rowRect, ok := tt.Find("Publish New Version")
 	if !ok {
@@ -186,7 +140,7 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSettleSession()); !ok {
 		t.Fatalf("expected Settle swipe tile after left drag; texts=%v", tt.Texts())
 	}
-	saveSidebarSnapshot(t, "phone-sessions-light-swiped.png", tt)
+	saveSidebarSnapshot(t, "tablet-sessions-light-swiped.png", tt)
 
 	// Press and drag partway closed: verify the sliding card stays crisp white
 	// and never turns translucent gray or leaks red archive pixels through.
@@ -196,7 +150,7 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 	tt.Frame()
 	tt.FingerMove(190, cy)
 	tt.Frame()
-	saveSidebarSnapshot(t, "phone-sessions-light-swiped-pressed.png", tt)
+	saveSidebarSnapshot(t, "tablet-sessions-light-swiped-pressed.png", tt)
 
 	img := tt.Image()
 	// Sample inside the sliding card near the right edge of the card (over the archive tile area).
@@ -214,28 +168,6 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 		tt.Frame()
 	}
 
-	// Switch filter pill from All -> Unread and verify filter state + list update.
-	unreadTab, ok := tt.AccessByRole(ui.RoleTab, tx.MobileFilterUnread())
-	if !ok {
-		t.Fatalf("missing Unread filter tab; texts=%v", tt.Texts())
-	}
-	tapX, tapY := unreadTab.Bounds.X+unreadTab.Bounds.W/2, unreadTab.Bounds.Y+unreadTab.Bounds.H/2
-	tt.FingerDown(tapX, tapY)
-	tt.Frame()
-	tt.Advance(20 * time.Millisecond)
-	tt.FingerUp(tapX, tapY)
-	for range 8 {
-		tt.Advance(30 * time.Millisecond)
-		tt.Frame()
-	}
-	if ctrl.search.PhoneStatusFilter != kit.PhoneFilterUnread {
-		t.Fatalf("expected PhoneFilterUnread after tap, got %v", ctrl.search.PhoneStatusFilter)
-	}
-	if !tt.HasText("动态页汇总未读与待关注任务") {
-		t.Fatalf("expected unread session under Unread filter; texts=%v", tt.Texts())
-	}
-	saveSidebarSnapshot(t, "phone-sessions-light-unread.png", tt)
-
 	// Render dark mode swiped snapshot for visual inspection.
 	_, ttDark := renderMode(true)
 	if darkRow, ok := ttDark.Find("Publish New Version"); ok {
@@ -252,6 +184,6 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 			ttDark.Advance(30 * time.Millisecond)
 			ttDark.Frame()
 		}
-		saveSidebarSnapshot(t, "phone-sessions-dark-swiped.png", ttDark)
+		saveSidebarSnapshot(t, "tablet-sessions-dark-swiped.png", ttDark)
 	}
 }

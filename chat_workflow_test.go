@@ -265,7 +265,7 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	a, tt, tx, flows := flowPhoneApp(t)
 	ws := a.wsCtrl()
 	settleTasks(tt)
-	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	showAllPhoneSessions(a)
 	settleTasks(tt)
 	box, ok := tt.Find("Fix the release script")
 	if !ok {

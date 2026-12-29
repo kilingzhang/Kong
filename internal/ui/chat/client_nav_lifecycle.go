@@ -601,10 +601,6 @@ func (a *Controller) AgentRegenerateSessionTitle(sessionID string) {
 	})
 }
 
-func (a *Controller) AgentArchiveSession(sessionID string) {
-	a.AgentArchiveSessions([]string{sessionID})
-}
-
 func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind AgentCreatedSessionBind) {
 	projectID, blockID, prompt := req.ProjectID, req.BlockID, req.Prompt
 	model, effort, sandboxMode := req.Model, req.Effort, req.SandboxMode

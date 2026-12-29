@@ -73,6 +73,13 @@ func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales
 	return a, gw, tt, a.msg()
 }
 
+// showAllPhoneSessions opens the page with every session on the phone's home.
+func showAllPhoneSessions(a *app) {
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	a.chatCtrl().State.SidebarSearch.PhonePage = kit.PhonePageAll
+}
+
 func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) ui.Rect {
 	t.Helper()
 	node, ok := tt.AccessByRole(role, label)
@@ -145,8 +152,7 @@ type respondRPCCapture struct {
 }
 
 // TestMobileHomeOpensOnPulse checks that the phone's home opens on Pulse, the
-// middle one of its five tabs, with nothing waiting there, and that what asks
-// for the sessions still gets them.
+// first page of the Sessions tab, and that a search opens the palette.
 func TestMobileHomeOpensOnPulse(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	ws := a.wsCtrl()
@@ -160,12 +166,14 @@ func TestMobileHomeOpensOnPulse(t *testing.T) {
 			tabs = append(tabs, info)
 		}
 	}
-	slices.SortFunc(tabs, func(a, b ui.AccessInfo) int { return cmp.Compare(a.Bounds.X, b.Bounds.X) })
+	slices.SortFunc(tabs, func(a, b ui.AccessInfo) int {
+		return cmp.Or(cmp.Compare(a.Bounds.Y, b.Bounds.Y), cmp.Compare(a.Bounds.X, b.Bounds.X))
+	})
 	var names []string
 	for _, tab := range tabs {
 		names = append(names, tab.Name)
 	}
-	if want := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}; !slices.Equal(names, want) {
+	if want := []string{tx.MobileTabPulse(), tx.MobileFilterAll(), tx.SidebarSettledShelf(), tx.MobileTabBots(), tx.IssuesTitle(), tx.MobileTabSessions(), tx.MobileTabUsage()}; !slices.Equal(names, want) {
 		t.Fatalf("the tabs are %q, want %q", names, want)
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-home-opens", tt)
@@ -180,12 +188,11 @@ func TestMobileHomeOpensOnPulse(t *testing.T) {
 		t.Fatalf("coming back from a thread changed the tab to %v", ws.PhoneShell.Tab)
 	}
 
-	// Searching the sessions by shortcut shows the tab with the search field.
-	ws.PhoneShell.Tab = kit.PhoneTabPulse
-	a.chatCtrl().FocusSidebarSearch()
+	// A search by shortcut opens the palette, with its field on the keyboard.
+	a.shortcuts().Execute("client.sidebar.filter.focus")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchLabel()); !ok || ws.PhoneShell.Tab != kit.PhoneTabSessions {
-		t.Fatalf("no search field after the shortcut: tab=%v", ws.PhoneShell.Tab)
+	if _, ok := tt.AccessByRole(ui.RoleTextField, tx.PaletteSearchPlaceholder()); !ok {
+		t.Fatalf("no search field after the shortcut: texts=%v", tt.Texts())
 	}
 }
 
@@ -207,7 +214,7 @@ func TestNarrowedDrawerBecomesItsTab(t *testing.T) {
 		tt.Frame()
 		tc.show()
 		ws.NavA.CompactSidebarOpen = true
-		ws.PhoneShell.Tab = kit.PhoneTabPulse
+		ws.PhoneShell.Tab = kit.PhoneTabUsage
 		tt.Frame()
 		tt.SetSize(400, 844)
 		tt.Frame()
@@ -261,36 +268,18 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	})
 
 	tt.Frame()
-	if got := a.wsCtrl().PhoneShell.Tab; got != kit.PhoneTabPulse {
-		t.Fatalf("expected the phone home to open on the Pulse tab, got %v", got)
-	}
-	for _, lbl := range []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()} {
+	for _, lbl := range []string{tx.MobileTabBots(), tx.IssuesTitle(), tx.MobileTabSessions(), tx.MobileTabUsage()} {
 		node, ok := tt.AccessByRole(ui.RoleTab, lbl)
 		if !ok || node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("dock tab %q touch target invalid: found=%v bounds=%+v", lbl, ok, node.Bounds)
 		}
-		if lbl == tx.MobileTabPulse() {
+		if lbl == tx.MobileTabSessions() {
 			bottomY := node.Bounds.Y + node.Bounds.H
 			if bottomY < 812 || bottomY > 834 {
 				t.Fatalf("expected bottom dock snug above home indicator (812..834 on 844pt viewport), got bottomY=%.1f bounds=%+v", bottomY, node.Bounds)
 			}
 		}
 	}
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.winLifecycle.fullScreen = true
-	tt.Frame()
-	if titleBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileTabSessions()); ok {
-		if search, okSearch := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchPlaceholder()); okSearch {
-			if gap := search.Bounds.Y - (titleBtn.Bounds.Y + titleBtn.Bounds.H); gap > 16 {
-				t.Fatalf("expected no macOS traffic-light spacer below Sessions header on mobile fullscreen, got gap=%.1f (title=%+v search=%+v)", gap, titleBtn.Bounds, search.Bounds)
-			}
-		}
-	} else {
-		t.Fatalf("expected unified phone Sessions header button %q; texts=%v", tx.MobileTabSessions(), tt.Texts())
-	}
-	a.winLifecycle.fullScreen = false
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	tt.Frame()
 	orb, ok := tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskOrb())
 	if !ok || orb.Bounds.W < kit.MinTouchTarget || orb.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("new task orb touch target invalid: found=%v bounds=%+v", ok, orb.Bounds)
@@ -317,7 +306,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 			orb = tx.IssuesNew()
 		}
 		var out []ui.Rect
-		for _, lbl := range []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()} {
+		for _, lbl := range []string{tx.MobileTabBots(), tx.IssuesTitle(), tx.MobileTabSessions(), tx.MobileTabUsage()} {
 			tab, _ := tt.AccessByRole(ui.RoleTab, lbl)
 			out = append(out, tab.Bounds)
 		}
@@ -332,16 +321,15 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	}
 	places := dockPlaces()
 
-	// Switch dock tabs and verify unified top-bar theme/settings utilities across all five tabs.
+	// Switch dock tabs and verify unified top-bar theme/settings utilities across all tabs.
 	for _, tc := range []struct {
 		lbl string
 		tab kit.PhoneRootTab
 	}{
-		{tx.MobileTabSessions(), kit.PhoneTabSessions},
 		{tx.MobileTabBots(), kit.PhoneTabBots},
 		{tx.IssuesTitle(), kit.PhoneTabTasks},
 		{tx.MobileTabUsage(), kit.PhoneTabUsage},
-		{tx.MobileTabPulse(), kit.PhoneTabPulse},
+		{tx.MobileTabSessions(), kit.PhoneTabSessions},
 	} {
 		clickAccessCenter(t, tt, ui.RoleTab, tc.lbl)
 		if a.wsCtrl().PhoneShell.Tab != tc.tab {
@@ -406,13 +394,12 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobilePulseOpenThread())
 	wl := a.wsCtrl().EnsureLayout()
 	activeBlk := a.chatCtrl().PrimaryChatBlockInWindow(wl.ActiveWindow())
-	if !a.wsCtrl().PhoneShell.EnteredFromPulse || a.wsCtrl().NavA.PhoneOnSessionList || activeBlk == nil || activeBlk.SessionID != "sess-pend" {
-		t.Fatalf("open thread from approval failed: enteredFromPulse=%v onList=%v blk=%+v",
-			a.wsCtrl().PhoneShell.EnteredFromPulse, a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
+	if a.wsCtrl().NavA.PhoneOnSessionList || activeBlk == nil || activeBlk.SessionID != "sess-pend" {
+		t.Fatalf("open thread from approval failed: onList=%v blk=%+v",
+			a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
 	}
 
 	// Open running session row from Pulse feed.
-	a.wsCtrl().PhoneShell.EnteredFromPulse = false
 	a.chatCtrl().State.EnsureSessionView("sess-pend").PendingRequests = nil
 	a.wsCtrl().ReturnToPhoneSessionList(nil)
 	tt.Frame()
@@ -421,9 +408,9 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	}
 	tt.Frame()
 	activeBlk = a.chatCtrl().PrimaryChatBlockInWindow(a.wsCtrl().EnsureLayout().ActiveWindow())
-	if !a.wsCtrl().PhoneShell.EnteredFromPulse || a.wsCtrl().NavA.PhoneOnSessionList || activeBlk == nil || activeBlk.SessionID != "sess-run" {
-		t.Fatalf("open running session from Pulse failed: enteredFromPulse=%v onList=%v blk=%+v",
-			a.wsCtrl().PhoneShell.EnteredFromPulse, a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
+	if a.wsCtrl().NavA.PhoneOnSessionList || activeBlk == nil || activeBlk.SessionID != "sess-run" {
+		t.Fatalf("open running session from Pulse failed: onList=%v blk=%+v",
+			a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
 	}
 
 	// Clear active items and confirm Pulse renders the centered empty state.
@@ -433,7 +420,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		Sessions: []agentproto.Session{{ID: "sess-run", ProjectID: "proj-1", Title: "Done", Status: "idle", UpdatedAt: nowMs}},
 	})
 	a.wsCtrl().ReturnToPhoneSessionList(nil)
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 	if _, ok := tt.Find(tx.MobilePulseEmptyTitle()); !ok {
 		t.Fatalf("missing Pulse empty title %q; texts=%v", tx.MobilePulseEmptyTitle(), tt.Texts())
@@ -447,7 +434,7 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
@@ -484,8 +471,8 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 	tt.Frame()
 
 	for _, want := range []string{
-		tx.MobilePulseUnreadHeading(), "Unread result", "Failed result", "Plan result",
-		tx.MobilePulseRunningHeading(), "Running now", "Stalled run",
+		tx.MobilePulseLookHeading(), "Unread result", "Failed result", "Plan result",
+		tx.SidebarWorkingShelf(), "Running now", "Stalled run",
 	} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("missing %q in Pulse; texts=%v", want, tt.Texts())
@@ -495,11 +482,11 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 		t.Fatalf("read session must not appear in Pulse; texts=%v", tt.Texts())
 	}
 
-	unreadHdr, ok := tt.Find(tx.MobilePulseUnreadHeading())
+	unreadHdr, ok := tt.Find(tx.MobilePulseLookHeading())
 	if !ok {
 		t.Fatal("missing unread section header")
 	}
-	runningHdr, ok := tt.Find(tx.MobilePulseRunningHeading())
+	runningHdr, ok := tt.Find(tx.SidebarWorkingShelf())
 	if !ok {
 		t.Fatal("missing running section header")
 	}
@@ -509,7 +496,7 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 
 	sawFailedLabel, sawPlanLabel, sawStalledLabel := false, false, false
 	for _, text := range tt.Texts() {
-		if strings.Contains(text, tx.MobileLiveActivityTurnFailed()) {
+		if strings.Contains(text, tx.SidebarUnreadFailure()) {
 			sawFailedLabel = true
 		}
 		if strings.Contains(text, tx.SidebarStatusPlanReady()) {
@@ -537,10 +524,10 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 	tt.Frame()
 	wl := a.wsCtrl().EnsureLayout()
 	activeBlk := a.chatCtrl().PrimaryChatBlockInWindow(wl.ActiveWindow())
-	if !a.wsCtrl().PhoneShell.EnteredFromPulse || a.wsCtrl().NavA.PhoneOnSessionList ||
+	if a.wsCtrl().NavA.PhoneOnSessionList ||
 		activeBlk == nil || activeBlk.SessionID != "sess-unread" {
-		t.Fatalf("open unread result from Pulse failed: enteredFromPulse=%v onList=%v blk=%+v",
-			a.wsCtrl().PhoneShell.EnteredFromPulse, a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
+		t.Fatalf("open unread result from Pulse failed: onList=%v blk=%+v",
+			a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
 	}
 }
 
@@ -549,7 +536,7 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
 	nowMs := time.Now().UnixMilli()
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	sessions := make([]agentproto.Session, 0, 14)
 	for i := 0; i < 14; i++ {
 		sessions = append(sessions, agentproto.Session{
@@ -595,12 +582,12 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-pull-refresh", tt)
 
-	a.wsCtrl().PhoneShell.PulseScroll.Y = 120
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 120
 	tt.Frame()
 	if rc.Refreshing {
 		t.Fatal("refresh indicator stayed pinned after the feed scrolled away from the top")
 	}
-	a.wsCtrl().PhoneShell.PulseScroll.Y = 0
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 0
 	settle()
 	if afterY := rowY(); afterY > restY+2 {
 		t.Fatalf("feed kept the refresh hold after finishing: rest y=%.1f after y=%.1f", restY, afterY)
@@ -613,261 +600,92 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	}
 }
 
-func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
+// TestPhoneSessionsPages turns through the three pages of the Sessions tab: what
+// is going on, all of the sessions, and the settled ones.
+func TestPhoneSessionsPages(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
-	settledMs := nowMs - 60_000
-	pinnedMs := nowMs - 10_000
-
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.chatCtrl().State.SidebarShelves.SettledExpanded = false
+	settledMs, pinnedMs := nowMs-60_000, nowMs-10_000
+	readMs, longAgoMs := nowMs-5*60_000, nowMs-40*60_000
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
-		Projects: []agentproto.Project{
-			{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"},
-		},
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
 		Sessions: []agentproto.Session{
-			{ID: "s-pin", ProjectID: "proj-1", Title: "Pinned Session", Status: "idle", HasUnread: true, PinnedAt: &pinnedMs, UpdatedAt: nowMs - 3000},
-			{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", UpdatedAt: nowMs},
+			{ID: "s-pin", ProjectID: "proj-1", Title: "Pinned Session", Status: "idle", PinnedAt: &pinnedMs, UpdatedAt: nowMs - 3000},
+			{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", LastReadAt: &longAgoMs, UpdatedAt: nowMs - 4000},
+			{ID: "s-read", ProjectID: "proj-1", Title: "Read Session", Status: "idle", LastReadAt: &readMs, UpdatedAt: nowMs - 4500},
 			{ID: "s-unread", ProjectID: "proj-1", Title: "Unread Session", Status: "idle", HasUnread: true, UpdatedAt: nowMs - 500},
 			{ID: "s-run", ProjectID: "proj-1", Title: "Running Session", Status: "running", UpdatedAt: nowMs - 1000},
 			{ID: "s-appr", ProjectID: "proj-1", Title: "Approval Session", Status: "idle", PendingCount: 1, UpdatedAt: nowMs - 2000},
 			{ID: "s-done", ProjectID: "proj-1", Title: "Settled Session", Status: "idle", SettledAt: &settledMs, UpdatedAt: settledMs},
 		},
 	})
-
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenUsage()); ok {
-		t.Fatal("legacy sidebar footer usage button must be hidden when bottom dock is active")
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarNewChat()); ok {
-		t.Fatal("duplicate top-right SidebarNewChat button must be hidden on mobile Sessions tab (use Floating Task Orb)")
-	}
-	prevScheme := a.prefs.Interface.Scheme
-	if themeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarToggleAppearance()); !ok || themeBtn.Bounds.W < kit.MinTouchTarget || themeBtn.Bounds.H < kit.MinTouchTarget {
-		t.Fatalf("expected touch-sized theme toggle button in Sessions header, ok=%v %+v", ok, themeBtn)
-	}
-	if settingsBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings()); !ok || settingsBtn.Bounds.W < kit.MinTouchTarget || settingsBtn.Bounds.H < kit.MinTouchTarget {
-		t.Fatalf("expected touch-sized settings button in Sessions header, ok=%v %+v", ok, settingsBtn)
-	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarToggleAppearance())
-	if a.prefs.Interface.Scheme == prevScheme {
-		t.Fatalf("expected Sessions header appearance toggle to flip scheme from %d", prevScheme)
-	}
-	a.prefs.Interface.Scheme = prevScheme
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarOpenSettings())
-	if !a.settings.Window.InWindowOpen {
-		t.Fatal("expected Sessions header settings button to open in-window settings")
-	}
-	a.settings.Window.InWindowOpen = false
 	tt.Frame()
-	for _, lbl := range []string{tx.MobileFilterAll(), tx.MobileFilterUnread(), tx.MobileFilterRunning(), tx.MobileFilterApproval(), tx.MobileFilterSettled()} {
-		if _, ok := tt.AccessByRole(ui.RoleTab, lbl); !ok {
-			t.Fatalf("missing session status filter pill %q; texts=%v", lbl, tt.Texts())
+	shows := func(page string, on, off []string) {
+		t.Helper()
+		if node, ok := tt.AccessByRole(ui.RoleTab, page); !ok || !node.Selected {
+			t.Fatalf("the page %q is not the one that shows", page)
+		}
+		for _, title := range on {
+			if !tt.HasText(title) {
+				t.Errorf("%s misses %q; texts=%v", page, title, tt.Texts())
+			}
+		}
+		for _, title := range off {
+			if tt.HasText(title) {
+				t.Errorf("%s lists %q", page, title)
+			}
 		}
 	}
-	if !tt.HasText(tx.SidebarPinnedShelf()) || !tt.HasText(tx.SidebarRecentsShelf()) {
-		t.Fatalf("expected Pinned and Recents sections under All; texts=%v", tt.Texts())
+	turn := func(page string) {
+		t.Helper()
+		clickAccessCenter(t, tt, ui.RoleTab, page)
+		tt.Frame()
+		tt.Frame()
 	}
-	for _, label := range []string{tx.SidebarWorkingShelf(), tx.SidebarSettledShelf()} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
-			t.Fatalf("expected %q drawer under All; texts=%v", label, tt.Texts())
+	shows(tx.MobileTabPulse(), []string{
+		tx.MobilePulseHeading(), "Approval Session", tx.MobilePulseLookHeading(), "Unread Session",
+		tx.SidebarRecentlyReadShelf(), "Read Session", tx.SidebarWorkingShelf(), "Running Session",
+	}, []string{"Pinned Session", "Idle Session", "Settled Session"})
+	var last float32
+	for _, title := range []string{"Approval Session", "Unread Session", "Read Session", "Running Session"} {
+		at, _ := tt.Find(title)
+		if at.Y <= last {
+			t.Errorf("%q stands at %.0f, not under the one before it", title, at.Y)
 		}
+		last = at.Y
 	}
-	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect empty %q section under All; texts=%v", hidden, tt.Texts())
-		}
-	}
-	for _, shown := range []string{"Pinned Session", "Idle Session", "Unread Session", "Approval Session"} {
-		if !tt.HasText(shown) {
-			t.Fatalf("expected %q in its section under All; texts=%v", shown, tt.Texts())
-		}
-	}
-	for _, hidden := range []string{"Running Session", "Settled Session"} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect %q before opening its drawer; texts=%v", hidden, tt.Texts())
-		}
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all", tt)
+	snapshotBothSchemes(t, a, tt, "phone-page-pulse")
 
+	turn(tx.MobileFilterAll())
+	shows(tx.MobileFilterAll(), []string{"Pinned Session", "Idle Session", "Read Session", "Unread Session", "Approval Session"}, []string{"Running Session", "Settled Session"})
+	snapshotBothSchemes(t, a, tt, "phone-page-all")
 	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
 	if !tt.HasText("Running Session") {
-		t.Fatalf("expected Running Session after opening Working drawer; texts=%v", tt.Texts())
-	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarSettledShelf())
-	if !tt.HasText("Settled Session") {
-		t.Fatalf("expected Settled Session after opening Settled drawer; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all-expanded", tt)
-
-	// Unread filter shows only sessions with unread results.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterUnread())
-	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterUnread {
-		t.Fatalf("expected PhoneFilterUnread, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
-	}
-	for _, shown := range []string{"Pinned Session", "Unread Session"} {
-		if !tt.HasText(shown) {
-			t.Fatalf("expected %q under unread filter; texts=%v", shown, tt.Texts())
-		}
-	}
-	for _, hidden := range []string{"Idle Session", "Running Session", "Approval Session", "Settled Session"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("did not expect %q under unread filter", hidden)
-		}
-	}
-	if countTestText(tt, tx.SidebarPinnedShelf()) != 1 || countTestText(tt, tx.SidebarRecentsShelf()) != 1 {
-		t.Fatalf("expected only populated Pinned and Recents sections under unread filter; texts=%v", tt.Texts())
-	}
-	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
-		t.Fatalf("did not expect an empty Working section under unread filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect empty %q section under unread filter; texts=%v", hidden, tt.Texts())
-		}
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-unread", tt)
-
-	// Running filter shows only Running Session.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterRunning())
-	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterRunning {
-		t.Fatalf("expected PhoneFilterRunning, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
-	}
-	if _, ok := tt.Find("Running Session"); !ok {
-		t.Fatalf("expected Running Session under running filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{"Idle Session", "Unread Session", "Approval Session", "Settled Session"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("did not expect %q under running filter", hidden)
-		}
-	}
-	if countTestText(tt, tx.SidebarWorkingShelf()) != 3 {
-		t.Fatalf("expected one Working section header plus its tab under running filter; texts=%v", tt.Texts())
-	}
-	if countTestText(tt, tx.SidebarRecentsShelf()) != 0 {
-		t.Fatalf("did not expect an empty Recents section under running filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect empty %q section under running filter; texts=%v", hidden, tt.Texts())
-		}
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running", tt)
-
-	// Approval filter shows only Approval Session.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterApproval())
-	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterApproval {
-		t.Fatalf("expected PhoneFilterApproval, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
-	}
-	if _, ok := tt.Find("Approval Session"); !ok {
-		t.Fatalf("expected Approval Session under approval filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{"Idle Session", "Unread Session", "Running Session", "Settled Session"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("did not expect %q under approval filter", hidden)
-		}
-	}
-	if countTestText(tt, tx.SidebarRecentsShelf()) != 1 {
-		t.Fatalf("expected the populated Recents section under approval filter; texts=%v", tt.Texts())
-	}
-	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
-		t.Fatalf("did not expect an empty Working section under approval filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect empty %q section under approval filter; texts=%v", hidden, tt.Texts())
-		}
+		t.Fatalf("the drawer of what runs does not open; texts=%v", tt.Texts())
 	}
 
-	// Settled filter shows Settled Session even with SettledExpanded == false.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterSettled())
-	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterSettled {
-		t.Fatalf("expected PhoneFilterSettled, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
-	}
-	if _, ok := tt.Find("Settled Session"); !ok {
-		t.Fatalf("expected Settled Session under settled filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{"Idle Session", "Unread Session", "Running Session", "Approval Session"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("did not expect %q under settled filter", hidden)
-		}
-	}
-	if countTestText(tt, tx.SidebarSettledShelf()) != 1 {
-		t.Fatalf("expected one Settled section header under settled filter; texts=%v", tt.Texts())
-	}
-	if countTestText(tt, tx.SidebarRecentsShelf()) != 0 {
-		t.Fatalf("did not expect an empty Recents section under settled filter; texts=%v", tt.Texts())
-	}
-	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
-		t.Fatalf("did not expect an empty Working section under settled filter; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect empty %q section under settled filter; texts=%v", hidden, tt.Texts())
-		}
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled", tt)
+	turn(tx.SidebarSettledShelf())
+	shows(tx.SidebarSettledShelf(), []string{"Settled Session"}, []string{"Pinned Session", "Idle Session", "Unread Session"})
+	snapshotBothSchemes(t, a, tt, "phone-page-settled")
 
-	// Back to All restores every populated section and its drawer.
-	a.chatCtrl().State.SidebarShelves.WorkingExpanded = false
-	a.chatCtrl().State.SidebarShelves.SettledExpanded = false
-	tt.Frame()
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
-	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterAll || a.chatCtrl().State.SidebarShelves.SettledExpanded {
-		t.Fatalf("unexpected state returning to All filter: filter=%v settledExpanded=%v",
-			a.chatCtrl().State.SidebarSearch.PhoneStatusFilter, a.chatCtrl().State.SidebarShelves.SettledExpanded)
-	}
-	for _, shown := range []string{"Pinned Session", "Idle Session", "Unread Session", "Approval Session"} {
-		if !tt.HasText(shown) {
-			t.Fatalf("expected %q restored under All filter; texts=%v", shown, tt.Texts())
-		}
-	}
-	for _, hidden := range []string{"Running Session", "Settled Session"} {
-		if tt.HasText(hidden) {
-			t.Fatalf("did not expect %q while its drawer is collapsed; texts=%v", hidden, tt.Texts())
-		}
-	}
-	for _, label := range []string{tx.SidebarWorkingShelf(), tx.SidebarSettledShelf()} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
-			t.Fatalf("expected %q drawer after returning to All; texts=%v", label, tt.Texts())
-		}
-	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	if !tt.HasText("Running Session") {
-		t.Fatalf("expected Running Session after reopening the Working drawer; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all-restored", tt)
-
-	// Empty filter results show the centered empty state without empty section headers.
+	// With nothing there every page says so, and Pulse leads on to all of them.
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 2,
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
 		Sessions: []agentproto.Session{{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", UpdatedAt: nowMs}},
 	})
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterUnread())
-	if _, ok := tt.Find(tx.MobileFilterUnreadEmpty()); !ok {
-		t.Fatalf("expected unread empty hint; texts=%v", tt.Texts())
+	tt.Frame()
+	if !tt.HasText(tx.AgentSettledEmpty()) {
+		t.Fatalf("no word on an empty page; texts=%v", tt.Texts())
 	}
-	if tt.HasText(tx.SidebarPinnedShelf()) || tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarSettledShelf()) {
-		t.Fatalf("did not expect section headers in the empty unread state; texts=%v", tt.Texts())
-	}
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterRunning())
-	if _, ok := tt.Find(tx.MobileFilterRunningEmpty()); !ok {
-		t.Fatalf("expected running empty hint; texts=%v", tt.Texts())
-	}
-	if tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarSettledShelf()) {
-		t.Fatalf("did not expect section headers in the empty running state; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running-empty", tt)
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterSettled())
-	if _, ok := tt.Find(tx.AgentSettledEmpty()); !ok {
-		t.Fatalf("expected settled empty hint; texts=%v", tt.Texts())
-	}
-	if tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarPinnedShelf()) {
-		t.Fatalf("did not expect section headers in the empty settled state; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled-empty", tt)
+	turn(tx.MobileTabPulse())
+	snapshotBothSchemes(t, a, tt, "phone-page-pulse-empty")
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarShowAllSessions())
+	tt.Frame()
+	tt.Frame()
+	shows(tx.MobileFilterAll(), []string{"Idle Session"}, nil)
 }
 
 type screensRecordingWorkspaceHost struct {
@@ -1213,7 +1031,7 @@ func TestMobileOpenSessionInThreadHydratesSession(t *testing.T) {
 		}, nil
 	})
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 
 	// 1. Clicking a running session row in Pulse must attach & hydrate immediately.
@@ -1394,7 +1212,7 @@ func TestMobilePulseHydratesPendingApprovalWithoutOpeningSession(t *testing.T) {
 		t.Fatalf("expected 1 approval card for unopened sess-pend, got %+v", items)
 	}
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 	if !tt.HasText("go test ./...") {
 		t.Fatalf("expected approval card command rendered in Pulse before opening thread, texts=%v", tt.Texts())
@@ -1584,10 +1402,9 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleTab, txEn.MobileTabUsage())
 
 	tabLabels := []string{
-		txEn.MobileTabSessions(),
 		txEn.MobileTabBots(),
-		txEn.MobileTabPulse(),
 		txEn.IssuesTitle(),
+		txEn.MobileTabSessions(),
 		txEn.MobileTabUsage(),
 	}
 	var prevBounds ui.Rect
@@ -1649,31 +1466,26 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		return kongproto.LimitsSnapshot{HostID: localServerID, ReadAt: time.Now().UTC().Format(time.RFC3339)}, nil
 	})
 
-	// 1. Phone Sessions search results must clear the bottom floating dock.
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.chatCtrl().State.SearchQuery = "Search Match"
+	// 1. The end of the list clears the bottom bar, and its tab leads back up.
+	list := &a.chatCtrl().State.SidebarShelves.SidebarListScroll
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
 	tt.Frame()
-	if a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY <= 0 {
-		t.Fatalf("expected scrollable search results, got MaxY=%v", a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY)
+	tt.Frame()
+	if list.MaxY <= 0 {
+		t.Fatalf("the list does not scroll: MaxY=%v", list.MaxY)
 	}
-	a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y = a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY
+	list.Y = list.MaxY
+	tt.Frame()
 	tt.Frame()
 	dockTab, dOk := tt.AccessByRole(ui.RoleTab, tx.MobileTabSessions())
-	lastSearchRect, lOk := tt.Find("Search Match 13")
-	if !dOk || !lOk {
-		t.Fatalf("missing dock tab or last search result: dOk=%v lOk=%v", dOk, lOk)
+	lastRow, lOk := tt.Find("Search Match 13")
+	if !dOk || !lOk || lastRow.Y+lastRow.H > dockTab.Bounds.Y {
+		t.Fatalf("the last session is under the bottom bar: row=%+v tab=%+v", lastRow, dockTab.Bounds)
 	}
-	if lastSearchRect.Y+lastSearchRect.H > dockTab.Bounds.Y {
-		t.Fatalf("expected scrolled bottom search result above dock (lastBottom=%.1f <= dockTop=%.1f)",
-			lastSearchRect.Y+lastSearchRect.H, dockTab.Bounds.Y)
-	}
-	// Re-tapping active Sessions tab scrolls search results back to top.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
-	if a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y != 0 {
-		t.Fatalf("expected active Sessions tab tap to scroll search results to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y)
+	if list.Y != 0 {
+		t.Fatalf("the tab does not lead back up: Y=%.1f", list.Y)
 	}
-	a.chatCtrl().State.SearchQuery = ""
-	tt.Frame()
 
 	// 2. OpenUsageModal / Cmd+U on Phone Home switches to PhoneTabUsage instead of stacking modal.
 	a.usage.OpenModal()
@@ -1681,7 +1493,7 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage || a.usage.Open {
 		t.Fatalf("OpenUsageModal from Phone Home must activate PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
 	}
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 	a.shortcuts().Execute("client.usage.open")
 	tt.Frame()
@@ -1689,17 +1501,17 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		t.Fatalf("client.usage.open shortcut on Phone Home must switch to PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
 	}
 
-	// Re-tapping active Usage and Pulse tabs scrolls each to top.
+	// Re-tapping the active tab scrolls its page to the top.
 	a.usage.Scroll.Y = 180
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
 	if a.usage.Scroll.Y != 0 {
 		t.Fatalf("expected active Usage tab tap to scroll to top, got Y=%.1f", a.usage.Scroll.Y)
 	}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 180
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
-	a.wsCtrl().PhoneShell.PulseScroll.Y = 180
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
-	if a.wsCtrl().PhoneShell.PulseScroll.Y != 0 {
-		t.Fatalf("expected active Pulse tab tap to scroll to top, got Y=%.1f", a.wsCtrl().PhoneShell.PulseScroll.Y)
+	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y != 0 {
+		t.Fatalf("expected a tap on the active page to scroll to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
 	}
 
 	// 3. Usage sub-dialog / filter sheet blocks navigation and clears on EnterPhoneThreadView;
@@ -1798,7 +1610,7 @@ func TestMobileHomePulseShowsBranchAndWorktree(t *testing.T) {
 		}, nil
 	})
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{
@@ -1884,7 +1696,9 @@ func TestMobileHomePulseShowsBranchAndWorktree(t *testing.T) {
 	tt.Frame()
 
 	// Verify Sessions tab also renders checkout metadata consistently.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
+	tt.Frame()
+	tt.Frame()
 	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
 	for _, want := range []string{"release/2.0", "feat/session-status", "wt-vote-service", "wt"} {
 		if _, ok := tt.Find(want); !ok {
@@ -1911,7 +1725,7 @@ func TestMobileHomePulseLayoutAlignmentAndLongTitleTruncation(t *testing.T) {
 			},
 		},
 	})
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{
@@ -1998,8 +1812,8 @@ func TestMobileHomePulseLayoutAlignmentAndLongTitleTruncation(t *testing.T) {
 	if diff := centerY(projVoice) - centerY(hostGame); diff < -1.5 || diff > 1.5 {
 		t.Fatalf("project and host centers misaligned: proj=%+v host=%+v diff=%.2f", projVoice, hostGame, diff)
 	}
-	if !(hostGame.X < projVoice.X && projVoice.X < branchDev.X) {
-		t.Fatalf("expected row 2 order device -> project -> branch, got host=%+v proj=%+v branch=%+v", hostGame, projVoice, branchDev)
+	if !(projVoice.X < branchDev.X && branchDev.X < hostGame.X) {
+		t.Fatalf("expected row 2 order project -> branch -> device, got host=%+v proj=%+v branch=%+v", hostGame, projVoice, branchDev)
 	}
 }
 
@@ -2023,6 +1837,8 @@ func TestMobileSessionsWorkingKeepsReturnedRunningSessionInWorkingDrawer(t *test
 	})
 	tt.Frame()
 
+	showAllPhoneSessions(a)
+	tt.Frame()
 	// Open row 2 in Recents (records SidebarRecentPosition=1), start it running, then return to list.
 	clickAccessCenter(t, tt, ui.RoleButton, "Kong Bots vs Grok")
 	if a.wsCtrl().NavA.PhoneOnSessionList {
@@ -2036,7 +1852,7 @@ func TestMobileSessionsWorkingKeepsReturnedRunningSessionInWorkingDrawer(t *test
 		}
 	}
 	a.chatCtrl().ApplyAgentIndex(idx)
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	showAllPhoneSessions(a)
 	tt.Frame()
 
 	if tt.HasText("Kong Bots vs Grok") {
@@ -2052,5 +1868,40 @@ func TestMobileSessionsWorkingKeepsReturnedRunningSessionInWorkingDrawer(t *test
 	if !okWork || !okRun1 || !okRun2 || run1Rect.Y <= workHdr.Y || run2Rect.Y <= workHdr.Y {
 		t.Fatalf("expected both running sessions under Working header (work=%.1f run1=%.1f run2=%.1f ok=%v,%v,%v)",
 			workHdr.Y, run1Rect.Y, run2Rect.Y, okWork, okRun1, okRun2)
+	}
+}
+
+// TestPulseQuestionIsAnsweredInItsChat checks that a question on Pulse offers
+// its chat and not a yes, which would answer nothing.
+func TestPulseQuestionIsAnsweredInItsChat(t *testing.T) {
+	a, _, tt, tx := newMobileHomeTestApp(t)
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{{
+			ID: "sess-ask", ProjectID: "proj-1", Title: "Pick a layout", Status: "running", PendingCount: 1,
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex}, UpdatedAt: time.Now().UnixMilli(),
+		}},
+	})
+	a.chatCtrl().State.EnsureSessionView("sess-ask").PendingRequests = []agentproto.PendingRequest{{
+		ID: "req-ask", SessionID: "sess-ask", Kind: agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Which layout should the page have?"}},
+	}}
+	tt.Frame()
+	tt.Advance(time.Second)
+	snapshotBothSchemes(t, a, tt, "pulse-question")
+	if !tt.HasText("Which layout should the page have?") {
+		t.Errorf("the card does not say what is asked; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobilePulseApprove()); ok {
+		t.Error("a question can be approved")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobilePulseReject()); !ok {
+		t.Error("a question cannot be turned down")
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.MobilePulseOpenThread())
+	tt.Advance(time.Second)
+	if a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Errorf("Open did not lead to the chat; texts=%v", tt.Texts())
 	}
 }

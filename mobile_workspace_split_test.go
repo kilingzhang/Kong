@@ -182,8 +182,8 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
-		t.Fatal("clicking overflow button did not open LayoutPaneActions sheet")
+	if _, ok := tt.AccessByRole(ui.RoleDialog, sess.Title); !ok {
+		t.Fatal("the button in the message box did not open the chat's menu")
 	}
 	for _, removed := range []string{
 		tx.LayoutSplitH(),

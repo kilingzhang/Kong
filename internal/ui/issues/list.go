@@ -27,8 +27,8 @@ type listState struct {
 	// limit is how many tasks a closed group shows, once the user asked for more.
 	limit map[string]int
 	rows  ui.ListState
-	// field is the field of the phone's search.
-	field ui.Handle
+	// pager turns the tabs of the phone.
+	pager kit.PhonePager
 	// ids are the tasks as they show, for the keys to move through.
 	ids  []string
 	line map[string]int

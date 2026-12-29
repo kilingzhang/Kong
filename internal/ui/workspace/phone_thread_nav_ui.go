@@ -176,10 +176,7 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 			break
 		}
 	}
-	meta.menuLayer = meta.tiledLayer
-	if meta.menuLayer == nil && len(win.Layers) > 0 {
-		meta.menuLayer = win.Layers[0]
-	}
+	meta.menuLayer = phoneMenuLayer(win)
 
 	meta.chatBlk = w.ResolveWorkspaceChatBlock(win, win.FocusedBlockID)
 	if meta.chatBlk == nil && meta.tiledLayer != nil {
@@ -364,7 +361,7 @@ func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette
 	if backBtn.Pressed() || kit.TouchHover(c, backBtn) {
 		backCol = p.Text
 	}
-	pending := w.host.MobileTotalPendingCount() > 0
+	pending := w.host.MobileWaitingCount(c) > 0
 	backBtn.Children(func() {
 		visSize := max(float32(36), backSize-6)
 		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
@@ -529,7 +526,11 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 		subW += namesW + extra
 	}
 	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
-	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
+	moreSize := w.TouchControlSize(c, 30)
+	if w.PhoneChatMenu(meta.menuBlk) != nil {
+		moreSize = 0
+	}
+	sideW := w.TouchControlSize(c, 32) + moreSize + 3*4
 	iconOnly := meta.rowW > 0 && meta.rowW-sideW-(labelW+22) < min(titleNeed, phoneNavMinTitleW)
 	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
 		Height(36).Radius(18).Center().Shrink(0).
@@ -578,11 +579,13 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 		c.Services().Invalidate()
 	})
 
+	if moreSize == 0 {
+		return
+	}
 	blkKey := win.ID
 	if meta.menuBlk != nil {
 		blkKey = meta.menuBlk.ID
 	}
-	moreSize := w.TouchControlSize(c, 30)
 	moreBtn := ui.ButtonBase(c.Key("phone-thread-nav-more-"+blkKey)).
 		Size(moreSize, moreSize).Radius(moreSize / 2).Center().Shrink(0).
 		Role(ui.RoleButton).Label(tx.LayoutPaneActions()).Tooltip(tx.LayoutPaneActions())
@@ -610,255 +613,6 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	w.AttachAdaptiveMenuButtonLazy(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), func() []kit.ActionSheetItem {
 		return w.buildPhoneNavOverflowActions(c, tx, wl, win, menuLayer, menuBlk)
 	})
-}
-
-func (w *Controller) buildPhoneNavOverflowActions(
-	c *ui.Context,
-	tx locales.Messages,
-	wl *kit.WorkspaceLayout,
-	win *kit.WorkspaceWindow,
-	layer *kit.WindowLayer,
-	blk *kit.UIBlock,
-) []kit.ActionSheetItem {
-	var items []kit.ActionSheetItem
-	appendSep := func() {
-		if len(items) > 0 && !items[len(items)-1].Separator {
-			items = append(items, kit.ActionSheetItem{Separator: true})
-		}
-	}
-	if w.NavA.PhoneWorkspace && layer != nil && layer.Layout != nil && wl != nil && win != nil {
-		var paneIDs []string
-		kit.CollectLeafBlockIDs(layer.Layout, &paneIDs)
-		var nonRP []*kit.UIBlock
-		for _, pid := range paneIDs {
-			if targetBlk := wl.Blocks[pid]; targetBlk != nil && targetBlk.Kind != kit.BlockKindRightPanel {
-				nonRP = append(nonRP, targetBlk)
-			}
-		}
-		if len(nonRP) > 1 {
-			focusedID := win.FocusedBlockID
-			for i, targetBlk := range nonRP {
-				targetID := targetBlk.ID
-				ic := w.phonePaneIcon(targetBlk)
-				items = append(items, kit.ActionSheetItem{
-					Label:    w.BlockTitle(tx, targetBlk),
-					Subtitle: tx.LayoutPaneNumberFmt(strconv.Itoa(i + 1)),
-					Icon:     &ic,
-					Checked:  targetID == focusedID,
-					Run: func() {
-						win.FocusedBlockID = targetID
-						if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
-							win.ZoomedBlockID = ""
-						}
-						w.host.SyncAgentAttachments()
-						w.host.RecordWorkspaceNav()
-						w.host.InvalidateAllWindows()
-					},
-				})
-			}
-		}
-	}
-	var roomLast []kit.ActionSheetItem
-	if blk != nil && blk.RoomID != "" {
-		roomItems, last := w.host.RoomPhoneActions(tx, blk.ID, blk.RoomID)
-		if roomLast = last; len(roomItems) > 0 {
-			appendSep()
-			items = append(items, roomItems...)
-		}
-	}
-	if wl != nil && win != nil && layer != nil && blk != nil {
-		if ctxItems := w.buildPhoneFocusedPaneOverflowActions(tx, blk); len(ctxItems) > 0 {
-			appendSep()
-			items = append(items, ctxItems...)
-		}
-		if w.phoneThreadDetailsBlock(blk) && (blk.SessionID != "" || blk.ProjectID != "") {
-			appendSep()
-			tdIc := kit.InfoIcon
-			targetBlkID := blk.ID
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.WorkspaceMenuTooltip(),
-				Icon:  &tdIc,
-				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, targetBlkID, "") },
-			})
-		}
-		if blk.SessionID != "" {
-			var threadItems []kit.ActionSheetItem
-			sess, hasSess := w.host.FindSession(blk.SessionID)
-			turnRunning := hasSess && sess.HasActiveWork()
-			if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
-				scIc := kit.AgentSideChatIcon
-				threadItems = append(threadItems, kit.ActionSheetItem{
-					Label: tx.AgentSideChatNew(),
-					Icon:  &scIc,
-					Run:   func() { w.host.StartSideChat(blk.ID, "") },
-				})
-			}
-			pinLbl := tx.AgentPinSession()
-			pinIc := kit.AgentPinIcon
-			if w.host.SessionPinned(blk.SessionID) {
-				pinLbl = tx.AgentUnpinSession()
-				pinIc = kit.AgentPinSlashIcon
-			}
-			sid := blk.SessionID
-			threadItems = append(threadItems, kit.ActionSheetItem{
-				Label: pinLbl,
-				Icon:  &pinIc,
-				Run:   func() { w.host.ToggleSessionPin(sid) },
-			})
-			renameIc := kit.WSEditIcon
-			curTitle := sess.Title
-			renameTitle := strings.TrimSpace(citation.PromptDisplayText(curTitle))
-			threadItems = append(threadItems, kit.ActionSheetItem{
-				Label: tx.AgentRenameSession(),
-				Icon:  &renameIc,
-				Run: func() {
-					rn := ui.Local(c.Root(), phoneNavRenameKey{}, func() phoneNavRenameState { return phoneNavRenameState{} })
-					rn.open = true
-					rn.sessionID = sid
-					// The sheet edits the title the user reads and keeps the
-					// stored value as the unchanged baseline.
-					rn.title = renameTitle
-					rn.origTitle = curTitle
-					rn.needFocus = true
-				},
-			})
-			regenLbl := tx.AgentRegenerateTitle()
-			if hasSess && sess.TitlePending {
-				regenLbl = tx.AgentRegeneratingTitle()
-			}
-			regenIc := kit.AgentSparkIcon
-			threadItems = append(threadItems, kit.ActionSheetItem{
-				Label:    regenLbl,
-				Icon:     &regenIc,
-				Disabled: turnRunning || (hasSess && sess.TitlePending),
-				Run:      func() { w.host.RegenerateSessionTitle(sid) },
-			})
-			refIc := kit.RefreshIcon
-			threadItems = append(threadItems, kit.ActionSheetItem{
-				Label: tx.WorkspaceForceRefreshTooltip(),
-				Icon:  &refIc,
-				Run:   func() { w.host.ForceRefreshSession(sid) },
-			})
-			if copyID := w.host.SessionCopyID(sid); copyID != "" {
-				copyIc := kit.CopyIcon
-				svcs := c.Services()
-				threadItems = append(threadItems, kit.ActionSheetItem{
-					Label: tx.AgentCopySessionID(),
-					Icon:  &copyIc,
-					Run: func() {
-						svcs.WriteClipboard(copyID)
-						w.host.QueueToast("success", tx.ServerCopied(), "")
-					},
-				})
-			}
-			if len(threadItems) > 0 {
-				appendSep()
-				items = append(items, threadItems...)
-			}
-		}
-	}
-	appendSep()
-	searchIc := kit.SearchIcon
-	items = append(items, kit.ActionSheetItem{
-		Label: tx.PaletteTitle(),
-		Icon:  &searchIc,
-		Run:   func() { w.host.OpenQuickPalette(false) },
-	})
-	if len(roomLast) > 0 {
-		appendSep()
-		items = append(items, roomLast...)
-	}
-	items = append(items, w.buildPhoneNavSessionFooterActions(tx, wl, win, layer, blk, len(items) > 0)...)
-	return items
-}
-
-func (w *Controller) buildPhoneNavSessionFooterActions(
-	tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow,
-	layer *kit.WindowLayer, blk *kit.UIBlock, hasItems bool,
-) []kit.ActionSheetItem {
-	var items []kit.ActionSheetItem
-	appendSep := func() {
-		if (hasItems || len(items) > 0) && (len(items) == 0 || !items[len(items)-1].Separator) {
-			items = append(items, kit.ActionSheetItem{Separator: true})
-		}
-	}
-	if wl != nil && win != nil && layer != nil && blk != nil && blk.SessionID != "" {
-		if sess, hasSess := w.host.FindSession(blk.SessionID); hasSess && !sess.HasActiveWork() && !sess.IsBotChat() {
-			appendSep()
-			archIc := kit.AgentArchiveIcon
-			sid := blk.SessionID
-			items = append(items, kit.ActionSheetItem{
-				Label:       tx.AgentArchiveSession(),
-				Icon:        &archIc,
-				Destructive: true,
-				Run:         func() { w.host.RequestArchiveWithCheck(sid) },
-			})
-		}
-	}
-	if wl != nil && win != nil && layer != nil && blk != nil {
-		primaryID := w.PhonePrimaryBlockID(win, layer)
-		if primaryID != "" && blk.ID != primaryID {
-			appendSep()
-			closeIc := kit.CloseIcon
-			targetID := blk.ID
-			items = append(items, kit.ActionSheetItem{
-				Label:       tx.LayoutClosePane(),
-				Icon:        &closeIc,
-				Destructive: true,
-				Run: func() {
-					wl.CloseBlock(targetID)
-					if wl.Blocks[win.FocusedBlockID] == nil && wl.Blocks[primaryID] != nil {
-						win.FocusedBlockID = primaryID
-					}
-					w.host.SyncAgentAttachments()
-					w.host.RecordWorkspaceNav()
-					w.host.InvalidateAllWindows()
-				},
-			})
-		}
-	}
-	return items
-}
-
-func (w *Controller) buildPhoneFocusedPaneOverflowActions(tx locales.Messages, blk *kit.UIBlock) []kit.ActionSheetItem {
-	if w == nil || blk == nil {
-		return nil
-	}
-	switch blk.Kind {
-	case kit.BlockKindTerminal:
-		findIc := kit.SearchIcon
-		clearIc := w.host.TerminalClearIcon()
-		return []kit.ActionSheetItem{
-			{
-				Label: tx.TerminalActionFind(),
-				Icon:  &findIc,
-				Run:   func() { w.host.TerminalOpenFind(blk.ID) },
-			},
-			{
-				Label: tx.TerminalActionClear(),
-				Icon:  &clearIc,
-				Run:   func() { w.host.TerminalClearBlock(blk.ID, blk.TerminalID) },
-			},
-		}
-	case kit.BlockKindGitChanges:
-		wrapIc := kit.WrapLinesIcon
-		refIc := kit.RefreshIcon
-		return []kit.ActionSheetItem{
-			{
-				Label:   tx.FilePreviewToggleWrap(),
-				Icon:    &wrapIc,
-				Checked: w.host.GitPanelSoftWrap(blk.ID),
-				Run:     func() { w.host.GitPanelToggleSoftWrap(blk.ID) },
-			},
-			{
-				Label: tx.ExplorerRefresh(),
-				Icon:  &refIc,
-				Run:   func() { w.host.GitPanelRefreshPane(blk.ID, true) },
-			},
-		}
-	default:
-		return nil
-	}
 }
 
 func (w *Controller) renderPhoneThreadNavRenameSheet(

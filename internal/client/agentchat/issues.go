@@ -95,8 +95,10 @@ type IssuesController struct {
 	servers map[string]*issueServer
 	rev     uint64
 	look    issueLook
-	search  issueSearch
-	now     func() time.Time
+	// searches are the last ones, the newest first: the list of the Tasks page and
+	// the quick palette can search for different words at the same time.
+	searches []*issueSearch
+	now      func() time.Time
 }
 
 // issueLook is what is worked out from all tasks, at rev.

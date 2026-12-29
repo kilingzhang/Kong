@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -46,6 +47,8 @@ type usageTopbarRenderArgs struct {
 }
 
 type usageBodyRenderArgs struct {
+	// pages stands the metrics beside each other, for a finger to turn.
+	pages          bool
 	t              *ui.Theme
 	p              kit.Palette
 	tx             locales.Messages
@@ -141,7 +144,7 @@ func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderAr
 		if args.compact {
 			bodyGap = 14
 		}
-		ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(bodyGap).Children(func() {
+		body := func() {
 			switch u.metric() {
 			case "limits":
 				u.renderUsageLimitsSection(c, t, p, tx, args.compact)
@@ -150,6 +153,20 @@ func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderAr
 			default:
 				u.renderUsageOverview(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: merged}, args.summaryLoading, args.compact)
 			}
+		}
+		if !args.pages {
+			ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(bodyGap).Children(body)
+			return
+		}
+		u.pager.Pages(c, kit.PhonePages{
+			Page: slices.Index(usageMetrics, u.metric()), Count: len(u.usageMetricLabels(tx)), Scroll: &u.Scroll,
+			MinH: kit.ScrollViewH(c, uScroll), Still: u.host.MotionDisabled(c),
+		}, func(i int, page ui.Element, _ *ui.ScrollState) {
+			page.Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(bodyGap)
+			// The page beside the one that shows is drawn as if it were chosen.
+			u.drawn = usageMetrics[i]
+			defer func() { u.drawn = "" }()
+			body()
 		})
 	})
 }
@@ -169,6 +186,11 @@ func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m
 	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
 
 	u.askNewMagpies()
+	if at := slices.Index(usageMetrics, u.metric()); at >= 0 {
+		if to := u.pager.Turn(at, &u.Scroll); to != at {
+			u.selectUsageMetric(usageMetrics[to])
+		}
+	}
 	u.syncUsageSegments()
 	tabRoot := ui.Column(c.Key("phone-usage-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	tabRoot.Children(func() {
@@ -184,7 +206,7 @@ func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m
 		})
 		u.renderUsageScrollBody(c, usageBodyRenderArgs{
 			t: t, p: p, tx: tx, win: win, merged: merged, summaryLoading: summaryLoading,
-			compact: true, padTop: 6, padRight: 14 + vp.SafeRight, padBottom: padBottom, padLeft: 14 + vp.SafeLeft,
+			compact: true, pages: true, padTop: 6, padRight: 14 + vp.SafeRight, padBottom: padBottom, padLeft: 14 + vp.SafeLeft,
 		})
 		u.renderUsageSubDialogs(c, t, p, tx, win, merged)
 	})
@@ -376,7 +398,11 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 				})
 				usageSegmented(c, "usage-metric-seg-phone", u.usageSegmentedAnim(), &u.MetricSeg, u.usageMetricLabels(tx)...).
 					FillWidth().OnChange(func() {
-					if u.MetricSeg >= 0 && u.MetricSeg < len(usageMetrics) {
+					switch {
+					case u.MetricSeg < 0 || u.MetricSeg >= len(usageMetrics):
+					case embedded:
+						u.pager.Show(c, u.MetricSeg)
+					default:
 						u.selectUsageMetric(usageMetrics[u.MetricSeg])
 					}
 				})

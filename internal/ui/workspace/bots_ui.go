@@ -20,6 +20,11 @@ type BotsHost interface {
 	// the chat with a new one.
 	MobileRenderBots(c *ui.Context, p kit.Palette)
 	MobileMeetBot()
+	// MobileBotHasProfile reports whether the shown chat's Bot has a profile to
+	// swipe to. MobilePullBotProfile shows it x into the screen from the right,
+	// and opens it once it is there.
+	MobileBotHasProfile() bool
+	MobilePullBotProfile(x float32, there bool)
 	// MobileWaitingBots counts the Bots with something new, and those that need
 	// the user. MobileRenderWaitingBots lists them.
 	MobileWaitingBots() (bots, attention int)

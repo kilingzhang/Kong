@@ -337,9 +337,44 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 	}
 }
 
+// chatMenu attaches the menu of the chat to a button of the message box. It is
+// nil where the box has none to show, and while the user types.
+func (fc *composerRenderCtx) chatMenu(a *Controller) composerChatMenu {
+	if fc.takesOver() || fc.look == composerLookPill || a.Host.Viewport().KeyboardOpen {
+		return nil
+	}
+	return a.Host.PhoneChatMenu(fc.Blk)
+}
+
+type composerChatMenu func(c *ui.Context, p kit.Palette, btn ui.Element)
+
+// renderComposerChatMenu draws the button for what can be done with the chat.
+// It has the place of Send while there is nothing to send.
+func (a *Controller) renderComposerChatMenu(c *ui.Context, fc *composerRenderCtx, size float32, attach composerChatMenu) {
+	label := fc.Tx.LayoutPaneActions()
+	btn := ui.ButtonBase(c.Key("composer-chat-menu-"+fc.Blk.ID)).Size(size, size).Radius(size / 2).Center().Shrink(0).
+		Role(ui.RoleButton).Label(label).Tooltip(label)
+	btn.Children(func() {
+		side := min(size, float32(36))
+		vis := ui.Box(c).Size(side, side).Radius(side / 2).Center()
+		if btn.Pressed() {
+			vis.Background(fc.P.Pressed)
+		} else if kit.TouchHover(c, btn) {
+			vis.Background(fc.Surf.RowHover)
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.9, fc.DisableMotion)
+		vis.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, fc.Tones.Secondary) })
+	})
+	attach(c, fc.P, btn)
+}
+
 func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, actionHeight float32, showSuggestionButtons, popupOpenNow bool) {
 	p, tones, surf, tx, blk, pv, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv, fc.Sv
 	hasContent := agentHasSendableContent(pv)
+	menu := fc.chatMenu(a)
+	if menu != nil && (hasContent || fc.Running) {
+		a.renderComposerChatMenu(c, fc, actionHeight, menu)
+	}
 	if fc.Running && !fc.takesOver() {
 		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
 			P: p, Tx: tx, Blk: blk, Pv: pv, local: fc.local,
@@ -395,6 +430,10 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		if !blockedByProvider {
 			btnTooltip = tx.FlowStart() + agentComposerSubmitHint(c)
 		}
+	}
+	if menu != nil && !hasContent && !showContinue {
+		a.renderComposerChatMenu(c, fc, actionHeight, menu)
+		return
 	}
 	fg := surf.SendDisabledFg
 	if btnEnabled {

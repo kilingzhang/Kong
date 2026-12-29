@@ -724,9 +724,7 @@ func (a *Controller) AgentSessionMatchesQuery(sess agentproto.Session, proj agen
 
 func (a *Controller) FocusSidebarSearch() bool {
 	a.AgentSessionSearchWarmUp()
-	if a.Host.UsesPhoneSessionRoot() {
-		a.Host.ShowPhoneSessions()
-	} else if a.Host.CompactWorkspace() {
+	if a.Host.CompactWorkspace() {
 		a.Host.SetCompactSidebarOpen(true)
 	} else if a.Host.SidebarCollapsed() {
 		a.Host.ToggleSidebar()

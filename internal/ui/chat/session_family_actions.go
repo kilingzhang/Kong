@@ -3,7 +3,9 @@ package chat
 import (
 	"context"
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 )
 
@@ -14,7 +16,9 @@ type unreadRollbackSnapshot struct {
 	prevSettled  *int64
 }
 
-func (a *Controller) archiveSessionHostGroup(group settleHostGroup) {
+// archiveSessionHostGroup archives sessions of one computer. done, when set, gets
+// those it archived.
+func (a *Controller) archiveSessionHostGroup(group settleHostGroup, done func(ids []string)) {
 	if len(group.ids) == 0 {
 		return
 	}
@@ -73,6 +77,9 @@ func (a *Controller) archiveSessionHostGroup(group settleHostGroup) {
 			}
 			if len(succeededIDs) > 0 {
 				a.deletePersistedSessionDrafts(succeededIDs...)
+				if done != nil {
+					done(succeededIDs)
+				}
 			}
 			if out.Index != nil {
 				a.gwMgr.RecordMutationAgentIndex(group.sid, out.Index)
@@ -87,8 +94,32 @@ func (a *Controller) archiveSessionHostGroup(group settleHostGroup) {
 	})
 }
 
+// AgentArchiveSession archives one session. The phone offers to take it back,
+// for there a thumb slips easily.
+func (a *Controller) AgentArchiveSession(sessionID string) {
+	var done func([]string)
+	if a.Host.UsesPhoneSessionRoot() {
+		done = func(ids []string) {
+			tx := a.Host.Msg()
+			undone := false
+			a.Host.QueueToastSpec(ui.Toast{
+				ID: archiveUndoToastID, Type: "success", Title: tx.AgentArchivedToast(), Action: tx.AgentUndoAction(), Timeout: 6 * time.Second,
+				OnAction: func() {
+					if !undone {
+						undone = true
+						a.AgentUnarchiveSessions(ids)
+					}
+				},
+			})
+		}
+	}
+	a.archiveSessions([]string{sessionID}, done)
+}
+
 // AgentArchiveSessions archives all specified sessions, grouped by owning host.
-func (a *Controller) AgentArchiveSessions(sessionIDs []string) {
+func (a *Controller) AgentArchiveSessions(sessionIDs []string) { a.archiveSessions(sessionIDs, nil) }
+
+func (a *Controller) archiveSessions(sessionIDs []string, done func(ids []string)) {
 	groups := buildSettleHostGroups(sessionIDs)
 	if len(groups) == 0 {
 		return
@@ -97,7 +128,7 @@ func (a *Controller) AgentArchiveSessions(sessionIDs []string) {
 		v.StopAllAudioAndRecording()
 	}
 	for _, group := range groups {
-		a.archiveSessionHostGroup(group)
+		a.archiveSessionHostGroup(group, done)
 	}
 }
 

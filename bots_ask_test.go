@@ -243,7 +243,7 @@ func TestBotWorkIsInNoList(t *testing.T) {
 		idx.Sessions[0].HasUnread = true
 		titles := seedBotWork(a)
 		tt.Frame()
-		for _, tab := range []string{tx.MobileTabPulse(), tx.MobileTabSessions()} {
+		for _, tab := range []string{tx.MobileTabPulse(), tx.MobileFilterAll()} {
 			clickNamed(t, tt, ui.RoleTab, tab)
 			absent(t, tt, tab, titles)
 		}

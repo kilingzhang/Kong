@@ -27,6 +27,9 @@ func (u *Controller) usageMetricLabels(tx locales.Messages) []string {
 // metric is the shown tab: the chosen one, or the limits in place of a Magpie
 // that is not there.
 func (u *Controller) metric() string {
+	if u.drawn != "" {
+		return u.drawn
+	}
 	if metric := u.host.UsagePrefs().Metric; metric != "magpie" || u.magpieShown() {
 		return metric
 	}
@@ -121,12 +124,15 @@ type DialogsState struct {
 
 // Controller manages Usage modal state, RPC fetching, and sub-dialog coordination.
 type Controller struct {
-	host                 Host
-	Open                 bool
-	HostData             HostSnapshotsState
-	Limits               map[string]kongproto.LimitsSnapshot
-	Refreshing           bool
-	Scroll               ui.ScrollState
+	host       Host
+	Open       bool
+	HostData   HostSnapshotsState
+	Limits     map[string]kongproto.LimitsSnapshot
+	Refreshing bool
+	Scroll     ui.ScrollState
+	// pager turns the metrics on the phone, and drawn is the one being drawn.
+	pager                kit.PhonePager
+	drawn                string
 	ChartPlotHandle      ui.Handle
 	ModelChartPlotHandle ui.Handle
 	ChartHoverIdx        int

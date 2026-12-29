@@ -146,7 +146,7 @@ func TestPhoneSessionListKeepsRunningSessionsInWorkingDrawer(t *testing.T) {
 		vp:        kit.ViewportProfile{WindowW: 393, WindowH: 852, UsableW: 393, UsableH: 759, PhoneLayout: true},
 	}
 	shelves := ShelfState{}
-	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+	ctrl := New(host, &SearchState{PhonePage: kit.PhonePageAll, ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {

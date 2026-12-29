@@ -63,8 +63,9 @@ func TestBackSwipeStripLeavesWebPage(t *testing.T) {
 }
 
 // TestBackSwipeSidewaysLeavesWideContent checks a page that scrolls both ways:
-// a swipe from the edge goes back, one elsewhere scrolls, and a button beside
-// the edge keeps its taps.
+// a swipe goes back from anywhere while the content stands at its start and from
+// the edge while it is scrolled, one elsewhere scrolls, and a button beside the
+// edge keeps its taps.
 func TestBackSwipeSidewaysLeavesWideContent(t *testing.T) {
 	var offset ui.Point
 	var scroll ui.ScrollState
@@ -117,12 +118,6 @@ func TestBackSwipeSidewaysLeavesWideContent(t *testing.T) {
 	if left != 0 || scroll.X < 60 {
 		t.Fatalf("a swipe on the content: left %d times, scrolled %v", left, scroll.X)
 	}
-	for range 3 {
-		drag(150, 500, 200, 2)
-	}
-	if left != 0 || scroll.X != 0 {
-		t.Fatalf("scrolling back to the start: left %d times, stands at %v", left, scroll.X)
-	}
 	drag(4, 500, 2, -160)
 	if left != 0 || scroll.Y < 100 {
 		t.Fatalf("a finger up the edge: left %d times, scrolled %v", left, scroll.Y)
@@ -131,12 +126,24 @@ func TestBackSwipeSidewaysLeavesWideContent(t *testing.T) {
 	if left != 1 {
 		t.Fatalf("a swipe from the edge left %d times", left)
 	}
-	// Content that fits needs no strip.
+	for range 5 {
+		if scroll.X > 0 {
+			drag(150, 500, 200, 2)
+		}
+	}
+	if left != 1 || scroll.X != 0 {
+		t.Fatalf("scrolling back to the start: left %d times, stands at %v", left, scroll.X)
+	}
+	drag(150, 500, 200, 2)
+	if left != 2 {
+		t.Fatalf("a swipe over content at its start left %d times", left-1)
+	}
+	// So it does over content that fits.
 	wide = 300
 	frames(4)
 	drag(200, 500, 240, 3)
-	if left != 2 {
-		t.Fatalf("a swipe over content that fits left %d times", left-1)
+	if left != 3 {
+		t.Fatalf("a swipe over content that fits left %d times", left-2)
 	}
 }
 

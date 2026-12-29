@@ -104,13 +104,11 @@ func (s *NewMobileTaskBranchState) ResetForProject(projectID string) {
 type PhoneShellState struct {
 	Tab                    kit.PhoneRootTab
 	ActiveModal            kit.PhoneModalKind
-	PulseScroll            ui.ScrollState
 	BotsScroll             ui.ScrollState
 	TasksScroll            ui.ScrollState
 	FlowsScroll            ui.ScrollState
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
-	EnteredFromPulse       bool
 	NavAnimating           bool
 	NewTaskProjectExpanded bool
 	// WorkflowsPage has the Tasks tab show its second page: the runs and the
@@ -122,6 +120,8 @@ type PhoneShellState struct {
 	Way     []PhoneStep
 	Leading bool
 	slide   phoneSlide
+	onward  phoneOnward
+	after   afterSheet
 }
 
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
@@ -550,14 +550,19 @@ type Host interface {
 	RDCloseIfEmbedded(rpID, surfID string, release bool)
 
 	MobilePendingApprovalItems(tx locales.Messages) []kit.MobileApprovalCardItem
-	MobileTotalPendingCount() int
+	// MobileWaitingCount is how much waits for the user.
+	MobileWaitingCount(c *ui.Context) int
+	// MobileSessionsFilter and MobileTasksFilter are the filter buttons of their
+	// tabs. MobileRenderSessionsScope names what the first one leaves.
+	MobileSessionsFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
+	MobileRenderSessionsScope(c *ui.Context, t *ui.Theme, p kit.Palette)
+	MobileTasksFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
 	MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision)
 	MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo
 	MobileOpenRemoteDesktopHost(hostID string)
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
 	MobileUserProjects() []agentproto.Project
-	MobileVisibleSessions() []agentproto.Session
 	MobileRefreshControl() *ui.RefreshState
 	MobileTriggerRefresh()
 	MobileServerLabel(serverID string) string
@@ -580,6 +585,8 @@ type Host interface {
 	RenameSession(sessionID, title string)
 	RegenerateSessionTitle(sessionID string)
 	RequestArchiveWithCheck(sessionID string)
+	SetSessionSettled(sessionID string, settled bool)
+	SetSessionUnread(sessionID string, unread bool)
 }
 
 // Controller manages workspace layout chrome, panes, splits, right panel tabs, and responsive navigation.

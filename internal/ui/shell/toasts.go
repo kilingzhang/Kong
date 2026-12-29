@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -151,6 +152,11 @@ func (ctl *Controller) RenderWindowPillToasts(c *ui.Context, p kit.Palette) {
 		rightPad := max(float32(16), vp.SafeRight+8)
 		bottomPad := max(float32(16), vp.SafeBottom+8)
 		leftPad := max(float32(16), vp.SafeLeft+8)
+		if vp.IsCompact() && slices.ContainsFunc(toasts, func(ts ui.Toast) bool { return ts.Action != "" }) {
+			// A notice with a button stands above the bottom bar, in reach of the thumb.
+			hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
+			pos, bottomPad = 4, kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)-4
+		}
 		viewport.Padding(topPad, rightPad, bottomPad, leftPad).Gap(8)
 		if pos < 3 {
 			viewport.Justify(ui.Start)

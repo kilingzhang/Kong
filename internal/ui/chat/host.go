@@ -212,7 +212,6 @@ type WorkspaceHost interface {
 	CompactSidebarOpen() bool
 	SetCompactSidebarOpen(open bool)
 	PhoneOnSessionList() bool
-	ShowPhoneSessions()
 	EnterPhoneThreadView()
 	ToggleSidebar()
 	UpdateViewportProfile(c *ui.Context) kit.ViewportProfile
@@ -227,6 +226,9 @@ type WorkspaceHost interface {
 	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)
 	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
 	AttachAdaptiveMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []kit.ActionSheetItem)
+	// PhoneChatMenu attaches the chat's menu to a button of the message box, or
+	// is nil where the box does not carry it.
+	PhoneChatMenu(blk *kit.UIBlock) func(c *ui.Context, p kit.Palette, btn ui.Element)
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool

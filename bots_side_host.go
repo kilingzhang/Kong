@@ -108,6 +108,10 @@ func (h *workspaceHost) MobileMeetBot() { h.a.botsUI().MeetNew() }
 func (h *workspaceHost) MobileRenderBots(c *ui.Context, p kit.Palette) {
 	h.a.botsUI().RenderPhoneHome(c, p)
 }
+func (h *workspaceHost) MobileBotHasProfile() bool { return h.a.botsUI().HasPhoneProfile() }
+func (h *workspaceHost) MobilePullBotProfile(x float32, there bool) {
+	h.a.botsUI().PullPhoneProfile(x, there)
+}
 func (h *workspaceHost) MobileWaitingBots() (bots, attention int) { return h.a.botsUI().Waiting() }
 func (h *workspaceHost) MobileRenderWaitingBots(c *ui.Context, p kit.Palette) {
 	h.a.botsUI().RenderWaiting(c, p)

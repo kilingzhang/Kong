@@ -158,15 +158,15 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 							}
 						},
 					})
+					w.host.MobileRenderSessionsScope(c, t, p)
 					ui.Spacer(c)
 					ui.Row(c.Key("phone-sessions-top-actions")).Gap(kit.PhoneTopBarActionGap).
 						Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-						w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", disableMotion)
+						w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", disableMotion, w.host.MobileSessionsFilter(c, t, p))
 					})
 				})
 				if w.host.SidebarListScrollY() > 2 {
 					kit.ApplyMobileTopBarFrostedGlass(c, titleBarBox, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), w.host.Material() == 0)
-					kit.PhoneHomeTopBarScrollHairline(c, "phone-root-nav-hairline", p)
 				}
 				return
 			}

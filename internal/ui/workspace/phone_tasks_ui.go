@@ -55,12 +55,17 @@ func (w *Controller) renderPhoneTasksTab(c *ui.Context, t *ui.Theme, p kit.Palet
 				c.Invalidate()
 			}
 		}
+		var leading []kit.PhoneTopBarUtilityItem
+		if !flows {
+			leading = append(leading, w.host.MobileTasksFilter(c, t, p))
+		}
 		w.renderPhoneTabTopBar(c, "phone-tasks", tx.IssuesTitle(), scroll, phoneTabTopBarArgs{
 			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: barHeight, disableMotion: kit.MotionDisabled(w.host.Motion(), c),
 			pages: []kit.PhoneHomeTopBarPage{
 				{Title: tx.IssuesTitle(), On: !flows, OnClick: turn(false)},
 				{Title: tx.FlowTitle(), On: flows, OnClick: turn(true)},
 			},
+			leading: leading,
 		})
 	})
 }
@@ -103,6 +108,8 @@ type phoneTabTopBarArgs struct {
 	// pages are the pages of a tab that has several: their names stand in
 	// place of the title.
 	pages []kit.PhoneHomeTopBarPage
+	// leading are the buttons of the tab itself.
+	leading []kit.PhoneTopBarUtilityItem
 }
 
 // renderPhoneTabTopBar is the top bar of a tab that has nothing of its own in
@@ -150,10 +157,40 @@ func (w *Controller) renderPhoneTabTopBar(c *ui.Context, key, title string, scro
 		ui.Spacer(c)
 		ui.Row(c.Key(key+"-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, key, disableMotion)
+			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, key, disableMotion, args.leading...)
 		})
 		if scrolled {
 			kit.PhoneHomeTopBarScrollHairline(c, key+"-topbar-hairline", p)
 		}
+	})
+}
+
+// renderPhoneHomeTopBarUtilities draws the buttons all tabs have, after those of
+// the tab itself.
+func (w *Controller) renderPhoneHomeTopBarUtilities(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	keyPrefix string,
+	disableMotion bool,
+	leading ...kit.PhoneTopBarUtilityItem,
+) {
+	kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
+		Theme:         t,
+		Palette:       p,
+		Tx:            tx,
+		KeyPrefix:     keyPrefix,
+		ButtonSize:    w.TouchControlSize(c, 44),
+		DisableMotion: disableMotion,
+		LeadingItems:  leading,
+		OnToggleTheme: func() {
+			w.TouchHapticSelection(c)
+			w.host.MobileToggleAppearance(c)
+		},
+		OnOpenSettings: func() {
+			w.TouchHapticSelection(c)
+			w.host.OpenSettings()
+		},
 	})
 }

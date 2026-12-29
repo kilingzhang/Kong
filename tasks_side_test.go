@@ -504,7 +504,7 @@ func TestPhoneNamesATaskFromThePlus(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
 	serveTasks(t, a, gw, tt)
 	settleTasks(tt)
-	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	showAllPhoneSessions(a)
 	settleTasks(tt)
 	press := func(text string) {
 		t.Helper()

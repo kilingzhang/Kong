@@ -31,6 +31,9 @@ func (r testSessionDragRef) SidebarDragIdentity() (string, string) {
 
 type testHost struct {
 	Host
+	cards           []string
+	tasks           []PaletteTask
+	openedTask      string
 	bots            *agentchat.BotsController
 	botCalls        []string
 	botPlaces       agentchat.BotPlaces
@@ -989,17 +992,6 @@ func TestSidebarRecentsChildClickAnchorsFamilyAndPhoneRunningFilter(t *testing.T
 	if len(anchored) < 2 || anchored[0].Parent.ID != "fam-a" || ctrl.shelves.SidebarRecentPosition != 0 {
 		t.Fatalf("expected fam-a anchored at position 0 on child click, got pos=%d top=%q", ctrl.shelves.SidebarRecentPosition, anchored[0].Parent.ID)
 	}
-
-	bgTask := SessionFamily{Parent: agentproto.Session{ID: "bg-task", Status: "idle", BackgroundTaskCount: 1}}
-	bgWake := SessionFamily{Parent: agentproto.Session{ID: "bg-wake", Status: "idle", BackgroundWakeupPending: true}}
-	plainIdle := SessionFamily{Parent: agentproto.Session{ID: "plain-idle", Status: "idle"}}
-	_, _, filtered, _, _, _ := ctrl.filterPhoneSessionBuckets(
-		kit.PhoneFilterRunning,
-		nil, nil, []SessionFamily{bgTask, bgWake, plainIdle}, nil, nil, nil,
-	)
-	if len(filtered) != 2 || filtered[0].Parent.ID != "bg-task" || filtered[1].Parent.ID != "bg-wake" {
-		t.Fatalf("expected PhoneFilterRunning to retain active background/wakeup sessions, got %+v", filtered)
-	}
 }
 
 func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
@@ -1312,3 +1304,13 @@ func TestSidebarFamilyMenuMarkAllRead(t *testing.T) {
 		t.Fatalf("standalone menu must not offer %q", tx.AgentMarkFamilyRead())
 	}
 }
+
+func (h *testHost) PulseApprovals(*ui.Context) []string                      { return h.cards }
+func (h *testHost) RenderPulseApprovals(*ui.Context, *ui.Theme, kit.Palette) {}
+func (h *testHost) PulseScreens() int                                        { return 0 }
+func (h *testHost) RenderPulseScreens(*ui.Context, *ui.Theme, kit.Palette)   {}
+func (h *testHost) PulseBots() (int, int)                                    { return 0, 0 }
+func (h *testHost) RenderPulseBots(*ui.Context, kit.Palette)                 {}
+func (h *testHost) PaletteTasks(string, int) []PaletteTask                   { return h.tasks }
+func (h *testHost) TasksRev() uint64                                         { return 0 }
+func (h *testHost) OpenTask(id string)                                       { h.openedTask = id }

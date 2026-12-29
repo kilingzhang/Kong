@@ -258,7 +258,7 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 			t.Fatalf("%s: the Bot's chat should stay as it was: %+v", how, bot)
 		}
 	}
-	clickNamed(t, tt, ui.RoleTab, tx.MobileTabPulse())
+	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
 	clickNamed(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
 	settle()
 	clickSheetButton(t, tt, tx.AgentNewSession())

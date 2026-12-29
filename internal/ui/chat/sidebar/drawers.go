@@ -106,7 +106,11 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 						})
 					}
 				}
-				s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf(), len(sec.families), settleAction)
+				label := sec.tx.SidebarRecentsShelf()
+				if s.isHideIdle() {
+					label = sec.tx.SidebarRecentlyReadShelf()
+				}
+				s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-recents-hdr", label, len(sec.families), settleAction)
 			}
 			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 		})

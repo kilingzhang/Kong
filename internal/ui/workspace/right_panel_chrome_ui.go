@@ -99,6 +99,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 			touch:               touch,
 			showBackBtn:         showBackBtn,
 			fullScreenPhonePage: opts.FullScreenPhonePage,
+			barLow:              w.rightPanelBarLow(opts.FullScreenPhonePage),
 		},
 	}
 	w.bindRightPanelWindowShortcuts(c, rc)
@@ -108,16 +109,27 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		rootCol.Opacity(0.75)
 	}
 	rootCol.Children(func() {
-		w.renderRightPanelTopBar(c, rc)
+		if !rc.flags.barLow {
+			w.renderRightPanelTopBar(c, rc)
+		}
 		if opts.FullScreenPhonePage {
+			top, bottom := float32(0), opts.BottomPad
+			if rc.flags.barLow {
+				top, bottom = opts.TopSafeInset, 0
+			}
 			ui.Column(c.Key("rp-phone-body-"+blk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).
-				Padding(0, opts.SafeRight, opts.BottomPad, opts.SafeLeft).Children(func() {
+				Padding(top, opts.SafeRight, bottom, opts.SafeLeft).Children(func() {
 				if rp.ActiveSurfaceID == "" {
 					w.renderRightPanelEmptyLauncher(c, rc)
 					return
 				}
 				w.renderRightPanelActiveSurface(c, rc)
 			})
+			// What is typed needs the room over the keyboard more than the tabs.
+			if rc.flags.barLow && !w.host.Viewport().KeyboardOpen {
+				w.renderRightPanelTopBar(c, rc)
+				ui.Box(c.Key("rp-phone-foot-" + blk.ID)).FillWidth().Height(opts.BottomPad).Shrink(0)
+			}
 			return
 		}
 		if rp.ActiveSurfaceID == "" {
@@ -126,6 +138,12 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		}
 		w.renderRightPanelActiveSurface(c, rc)
 	})
+}
+
+// rightPanelBarLow reports whether the panel's tabs stand at the bottom, where a
+// thumb reaches them. In a narrow window of a Mac they stay beside its buttons.
+func (w *Controller) rightPanelBarLow(fullScreenPhonePage bool) bool {
+	return fullScreenPhonePage && !w.IsDesktopPlatform()
 }
 
 func (w *Controller) resolveRightPanelPhoneBack(win *kit.WorkspaceWindow, blkID string, fullScreenPhonePage bool) (bool, string) {

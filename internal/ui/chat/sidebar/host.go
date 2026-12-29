@@ -147,6 +147,7 @@ type BotSourceInfo struct {
 
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
 type Host interface {
+	PulseHost
 	Tx(c *ui.Context) locales.Messages
 	EffectiveLocale(c *ui.Context) string
 	IsDesktopPlatform() bool
@@ -204,6 +205,11 @@ type Host interface {
 	SessionSearchHit(query, sessionID string) (agentproto.SessionSearchHit, bool)
 	SessionSearchSessions(query string) []agentproto.Session
 	SessionSearchRev() uint64
+	// PaletteTasks lists the tasks that a search finds, and TasksRev changes when
+	// it may find others.
+	PaletteTasks(query string, limit int) []PaletteTask
+	TasksRev() uint64
+	OpenTask(id string)
 	SessionSearchBusy() bool
 	SessionSearchNotice() string
 	IsMachineInScope(serverID string) bool

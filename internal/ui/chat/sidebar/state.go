@@ -43,7 +43,8 @@ type SearchState struct {
 	// ProjectFilterShown scrolls the highlighted row into view as the highlight moves to it.
 	ProjectFilterShown      string
 	ProjectFilterShownQuery string
-	PhoneStatusFilter       kit.PhoneSessionFilter
+	// PhonePage is the page the phone's Sessions tab shows.
+	PhonePage kit.PhoneSessionPage
 }
 
 // ResetProjectFilterSearch clears the project-filter query and keyboard highlight.
@@ -138,6 +139,8 @@ type ShelfState struct {
 	Triage                    DesktopTriageState
 	virtTopsBuf               []float32
 	virtHeightsBuf            []float32
+	phonePager                kit.PhonePager
+	phonePulse                phonePulse
 }
 
 // BucketsCacheState caches computed sidebar shelf buckets between unchanged renders.
@@ -159,14 +162,6 @@ type BucketsCacheState struct {
 	OlderFamilies      []SessionFamily
 	SettledFamilies    []SessionFamily
 	AnyRunning         bool
-	FilteredSig        uint64
-	FilterKind         kit.PhoneSessionFilter
-	FiltWorking        []SessionFamily
-	FiltPinned         []SessionFamily
-	FiltRecents        []SessionFamily
-	FiltScheduled      []SessionFamily
-	FiltOlder          []SessionFamily
-	FiltSettled        []SessionFamily
 	// The buckets with the open thread's family moved out of a folded
 	// drawer, cached so a running thread does not copy them every frame.
 	LiftKey     liftedFamilyKey
@@ -219,6 +214,7 @@ const (
 	PaletteEntrySession
 	PaletteEntryProject
 	PaletteEntryTerminal
+	PaletteEntryTask
 )
 
 // PaletteEntry represents a single executable row in the quick palette.
@@ -268,6 +264,7 @@ type QuickPaletteCacheState struct {
 	indexMutSeq     uint64
 	gwStateRev      uint64
 	searchRev       uint64
+	tasksRev        uint64
 	searchScope     agentproto.SessionSearchScope
 	semanticEnabled bool
 	sessionCount    int

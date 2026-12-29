@@ -183,10 +183,6 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 	if kit.UsesTouchControls(c) {
 		listPadBottom = 10
 	}
-	if s.h.PhoneBottomDockActive() {
-		hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
-		listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
-	}
 	renderSearchRow := func(i int) {
 		sess := matches[i]
 		hit, hasHit := s.h.SessionSearchHit(*s.searchQuery, sess.ID)

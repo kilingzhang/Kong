@@ -18,6 +18,7 @@ type rightPanelRenderFlags struct {
 	touch               bool
 	showBackBtn         bool
 	fullScreenPhonePage bool
+	barLow              bool // the bar stands at the bottom, by the thumb
 }
 
 type rpTitleBarChrome struct {
@@ -209,8 +210,10 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 	barPadTop := float32(0)
 	totalHdrH := hdrHeight
 	if fullPhone {
-		barPadTop = rc.topSafeInset
-		totalHdrH += rc.topSafeInset
+		if !rc.flags.barLow {
+			barPadTop = rc.topSafeInset
+			totalHdrH += rc.topSafeInset
+		}
 		barPadL = max(float32(8), rc.safeLeft+6)
 		barPadR = max(float32(10), rc.safeRight+8)
 		if w.IsDesktopPlatform() {
@@ -229,8 +232,13 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 	}
 	topBar.Children(func() {
 		if (len(rc.rp.Surfaces) > 0 || showBackBtn) && rc.surf.HeaderHairline.A > 0 {
-			ui.Box(c.Key("rp-topbar-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
+			line := ui.Box(c.Key("rp-topbar-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Height(0.5).
 				Background(rc.surf.HeaderHairline).IgnoreInput(true)
+			if rc.flags.barLow {
+				line.Top(0)
+			} else {
+				line.Bottom(0)
+			}
 		}
 		if rc.titleBar.showSidebarToggle && !showBackBtn && !fullPhone {
 			w.CompactSidebarToggle(c, p, false)

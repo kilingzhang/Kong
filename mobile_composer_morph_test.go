@@ -35,18 +35,18 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	tt.Frame()
 
 	// 1. Resting unfocused empty phone composer starts as a compact single-line capsule:
-	// [paperclip] and Send sit inline beside the text field, keeping composerH compact and
+	// [paperclip] and the chat's menu sit inline beside the text field, keeping composerH compact and
 	// concentric, and the single-line placeholder never wraps/clips vertically.
 	attachRest, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAttachFiles())
 	if !ok {
 		t.Fatal("expected attach button in compact resting composer")
 	}
-	sendRest, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
+	menuRest, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutPaneActions())
 	if !ok {
-		t.Fatal("expected Send button in compact resting composer")
+		t.Fatal("expected the chat's menu in compact resting composer")
 	}
-	if attachRest.Bounds.Y-sendRest.Bounds.Y > 2 || sendRest.Bounds.Y-attachRest.Bounds.Y > 2 {
-		t.Fatalf("expected attach and Send inline on single resting row: attach=%+v send=%+v", attachRest.Bounds, sendRest.Bounds)
+	if attachRest.Bounds.Y-menuRest.Bounds.Y > 2 || menuRest.Bounds.Y-attachRest.Bounds.Y > 2 {
+		t.Fatalf("expected attach and the menu inline on single resting row: attach=%+v menu=%+v", attachRest.Bounds, menuRest.Bounds)
 	}
 	restingH := pv.ComposerH
 	saveMobileRenderPNG(t, dir, "01-light-resting-idle", tt)

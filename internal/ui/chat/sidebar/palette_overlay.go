@@ -17,6 +17,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 	idxMutSeq := s.h.IndexMutationSeq()
 	gwRev := s.h.GatewayStateRev()
 	searchRev := s.h.SessionSearchRev()
+	tasksRev := s.h.TasksRev()
 	searchScope := s.h.SessionSearchScope()
 	semanticEnabled := s.h.SessionSearchSemanticEnabled()
 	sessCount := len(s.h.IndexSessions())
@@ -33,6 +34,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		cache.indexMutSeq == idxMutSeq &&
 		cache.gwStateRev == gwRev &&
 		cache.searchRev == searchRev &&
+		cache.tasksRev == tasksRev &&
 		cache.searchScope == searchScope &&
 		cache.semanticEnabled == semanticEnabled &&
 		cache.sessionCount == sessCount &&
@@ -58,6 +60,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		indexMutSeq:     idxMutSeq,
 		gwStateRev:      gwRev,
 		searchRev:       searchRev,
+		tasksRev:        tasksRev,
 		searchScope:     searchScope,
 		semanticEnabled: semanticEnabled,
 		sessionCount:    sessCount,
@@ -110,7 +113,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 		})
 
 		if s.palette.PalettePendingFocus {
-			if !touch {
+			if !touch || sheet {
 				s.palette.PaletteInputHandle.Focus(c)
 			}
 			s.palette.PalettePendingFocus = false
@@ -189,7 +192,12 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 		}
 	}
 	if sheet {
-		ui.Row(c.Key("quick-palette-search-row")).FillWidth().Padding(2, 14, 10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		// The field stands on the keyboard, under the results, where a thumb is.
+		padBottom := float32(10)
+		if vp := s.h.Viewport(); !vp.KeyboardOpen && vp.SafeBottom > 0 {
+			padBottom = vp.SafeBottom + 4
+		}
+		ui.Row(c.Key("quick-palette-search-row")).FillWidth().Shrink(0).Padding(8, 14, padBottom, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 			field := ui.Row(c.Key("quick-palette-search-field")).Grow(1).MinWidth(0).Height(40).
 				Padding(0, 12).Radius(10).Gap(8).AlignItems(ui.Center).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
@@ -228,7 +236,9 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 			}
 		})
 	}
-	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
+	if !sheet {
+		ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
+	}
 
 	if s.palette.PaletteQuery != prevQ {
 		s.palette.PaletteHighlight = 0
@@ -352,9 +362,6 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 		}
 		if strings.TrimSpace(s.palette.PaletteQuery) != "" {
 			listMaxH = max(float32(180), listMaxH-38)
-		}
-		if !s.h.Viewport().KeyboardOpen && s.h.Viewport().SafeBottom > 0 {
-			listPadBot = s.h.Viewport().SafeBottom + 8
 		}
 	}
 	palScroll := ui.Scroll(c.Key("quick-palette-scroll")).Grow(1).MinHeight(0).MaxHeight(listMaxH).TrackScroll(&s.palette.PaletteScroll).Clip()
@@ -521,6 +528,10 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
 				kit.TerminalIcon.StandardView(c, tones.Secondary)
 			})
+		case PaletteEntryTask:
+			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
+				kit.TaskIcon.StandardView(c, tones.Secondary)
+			})
 		case PaletteEntryProject:
 			if entry.Key == "proj-add" {
 				kit.AgentFolderPlusIcon.StandardView(c, tones.Secondary).Shrink(0)
@@ -675,6 +686,13 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 					idx := i
 					c.OnWindowShortcut(ui.Cmd, ui.Key1+ui.Key(idx), func() { runEntry(idx) })
 				}
+			}
+			if sheet {
+				s.renderQuickPaletteResultsList(c, qc)
+				ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
+				s.renderQuickPaletteSearchFilters(c, qc)
+				s.renderQuickPaletteSearchRow(c, qc)
+				return
 			}
 			inputFocused := s.renderQuickPaletteSearchRow(c, qc)
 			s.renderQuickPaletteSearchFilters(c, qc)

@@ -27,7 +27,12 @@ func showPhone(t *testing.T, a *fakeApp) *screen {
 			ui.Row(c.Key("bar")).FillWidth().Height(44).Shrink(0).Padding(0, 14).AlignItems(ui.Center).Children(func() {
 				if ctl.Shown() != "" {
 					ctl.RenderPhoneBar(c, args)
+					return
 				}
+				ui.Spacer(c)
+				kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
+					Theme: th, Palette: p, Tx: tx, KeyPrefix: "tasks", ButtonSize: 44, LeadingItems: []kit.PhoneTopBarUtilityItem{ctl.PhoneFilter(c, args)},
+				})
 			})
 			ui.Box(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				if ctl.Shown() != "" {
@@ -69,11 +74,6 @@ func TestPhoneLook(t *testing.T) {
 	s.settle()
 	s.shot("phone-new")
 	showPhone(t, newFakeApp()).shot("phone-empty")
-	s = showPhone(t, sampleTasks())
-	s.press(tx.IssuesSearch())
-	s.Type("登录")
-	s.settle()
-	s.shot("phone-search")
 }
 
 func TestPhoneList(t *testing.T) {
@@ -95,16 +95,34 @@ func TestPhoneList(t *testing.T) {
 	}
 }
 
-func TestPhoneSearch(t *testing.T) {
-	a := sampleTasks()
-	s := showPhone(t, a)
-	s.press(tx.IssuesSearch())
-	s.Type("T-126")
-	s.settle()
-	s.has("T-126 · dev-remote")
-	s.hasNot("T-128 · dev-remote", tx.IssuesClosed())
-	s.press(tx.IssuesEndSearch())
-	s.has("T-128 · dev-remote", tx.IssuesClosed())
+// TestPhoneFindsTasks checks what the search of the phone, the quick palette,
+// gets: open tasks first, and those that are over as well.
+func TestPhoneFindsTasks(t *testing.T) {
+	s := showPhone(t, sampleTasks())
+	names := func(search string) (out []string) {
+		for _, o := range s.ctl.Found(tx, search, 20) {
+			out = append(out, o.Name)
+		}
+		return out
+	}
+	if got := names("T-126"); !slices.Equal(got, []string{"T-126 · dev-remote"}) {
+		t.Fatalf("found %q", got)
+	}
+	over := false
+	all := s.ctl.Found(tx, "T-1", 20)
+	if len(all) < 3 {
+		t.Fatalf("found %+v", all)
+	}
+	for _, o := range all {
+		ended := s.ctl.look.byID[o.ID].over()
+		if over && !ended {
+			t.Fatalf("an open task stands under one that is over: %+v", all)
+		}
+		over = ended
+	}
+	if !over {
+		t.Fatalf("no task that is over: %+v", all)
+	}
 }
 
 func TestPhoneFilter(t *testing.T) {

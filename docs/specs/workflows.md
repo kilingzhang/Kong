@@ -238,7 +238,7 @@ Workflow is a side of the app beside Sessions, Bots, Tasks, and the scheduled ta
 - **How it does**: the runs are listed with their nodes, rounds, and time.
 - **A new one** starts from what the user says (4.8); from another; from a run that went well, made to fit all work like it; or by hand, from a beginning and an end.
 - **Narrow places** (a task, a chat, the phone) show a small map of the flow with where it stands, and under it what happened, in order. The map opens the canvas.
-- **On the phone** the five tabs stay, and Workflow is the second page of the Tasks tab, reached by its name in the top bar. A Workflow shows its small map and its nodes as a list. A node is changed in a sheet, and added from the list or in words. Which projects use a Workflow is set on the desktop; the phone has no such setting, and only a change to one of Kong's asks where it counts. Wires are dragged on the desktop only; on the phone a way out of a node is added in its sheet, and the canvas only shows the Workflow. A rule or a script is read there, and changed in words.
+- **On the phone** the four tabs stay, and Workflow is the second page of the Tasks tab, reached by its name in the top bar. A Workflow shows its small map and its nodes as a list. A node is changed in a sheet, and added from the list or in words. Which projects use a Workflow is set on the desktop; the phone has no such setting, and only a change to one of Kong's asks where it counts. Wires are dragged on the desktop only; on the phone a way out of a node is added in its sheet, and the canvas only shows the Workflow. A rule or a script is read there, and changed in words.
 
 ### 4.7 Starting one
 
@@ -820,7 +820,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 
 **On the phone**
 
-- The list is a page of the Tasks tab and keeps the five tabs. A run or a Workflow is a screen over them. Going back from it returns to the screen it was opened from, else to the tab the user was on; nothing switches tabs by itself.
+- The list is a page of the Tasks tab and keeps the four tabs. A run or a Workflow is a screen over them. Going back from it returns to the screen it was opened from, else to the tab the user was on; nothing switches tabs by itself.
 - **The phone remembers what led to what** (`internal/ui/workspace/phone_way.go`): a task that opened a run, a run that opened its task or the chat of a node, a chat that opened its run. Going back goes that way step by step, and a screen the user came through already is gone back to, not opened once more on top. Opening anything from a tab begins anew. The page below shows under the finger that swipes, and the screens slide as from the list.
 - A screen opens on the map and the list of nodes, never on the canvas. The nodes stand in the order of the drawing, left to right and then top to bottom.
 - A node that asks has its answers on its card and at the foot of its sheet, where they stay in view. The chip in the strip opens the sheet of the node the run stands at.

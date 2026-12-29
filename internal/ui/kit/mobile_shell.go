@@ -8,13 +8,12 @@ import (
 )
 
 // PhoneRootTab selects the active top-level phone home tab in the bottom dock,
-// which shows them in its own order with Pulse in the middle.
+// which shows them in its own order.
 type PhoneRootTab uint8
 
 const (
-	// PhoneTabPulse is the zero value: the phone's home opens on it.
-	PhoneTabPulse PhoneRootTab = iota
-	PhoneTabSessions
+	// PhoneTabSessions is the zero value: the phone's home opens on it.
+	PhoneTabSessions PhoneRootTab = iota
 	PhoneTabBots
 	PhoneTabTasks
 	PhoneTabUsage
@@ -28,27 +27,30 @@ const (
 	PhoneModalNewTask
 )
 
-// PhoneSessionFilter selects the active phone Sessions status filter pill.
-type PhoneSessionFilter uint8
+// PhoneSessionPage is one of the pages of the phone's Sessions tab, in the
+// order they stand beside each other.
+type PhoneSessionPage uint8
 
 const (
-	PhoneFilterAll PhoneSessionFilter = iota
-	PhoneFilterUnread
-	PhoneFilterRunning
-	PhoneFilterApproval
-	PhoneFilterSettled
+	// PhonePagePulse is the zero value: the tab opens on it.
+	PhonePagePulse PhoneSessionPage = iota
+	PhonePageAll
+	PhonePageSettled
+	PhonePageCount
 )
 
-// MobileApprovalCardItem summarizes one pending approval request across connected hosts for PhonePulseTab.
+// MobileApprovalCardItem summarizes one pending approval request across connected hosts for its card on Pulse.
 type MobileApprovalCardItem struct {
-	SessionID      string
-	SessionTitle   string
-	HostLabel      string
-	Branch         string
-	IsWorktree     bool
-	Engine         string
-	RequestID      string
-	Kind           string
+	SessionID    string
+	SessionTitle string
+	HostLabel    string
+	Branch       string
+	IsWorktree   bool
+	Engine       string
+	RequestID    string
+	Kind         string
+	// Asks says that it waits for an answer, not for a yes or no.
+	Asks           bool
 	Title          string
 	Summary        string
 	CommandPreview string
@@ -459,6 +461,10 @@ type PhoneTopBarUtilityItem struct {
 	OnClick func()
 	// Busy shows a spinner in place of the icon, and takes no press.
 	Busy bool
+	// Active marks an icon whose setting is on, such as a filter.
+	Active bool
+	// Attach hangs a menu on the button.
+	Attach func(btn ui.Element)
 }
 
 // PhoneHomeTopBarUtilitiesOpts configures the shared theme + settings utilities
@@ -497,39 +503,45 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		capsule.Radius(pillR).Background(cardBg).Border(0.5, cardBorder)
 		ApplyPhoneCardElevation(capsule, dark)
 	}
-	renderItem := func(key, label string, icon IconRef, busy bool, onClick func()) {
-		btn := ui.ButtonBase(c.Key(key)).Size(itemSize, itemSize).Radius(itemSize / 2).Center().Shrink(0).
-			Label(label).Tooltip(label).Disabled(busy)
+	renderItem := func(item PhoneTopBarUtilityItem) {
+		btn := ui.ButtonBase(c.Key(item.Key)).Size(itemSize, itemSize).Radius(itemSize / 2).Center().Shrink(0).
+			Label(item.Label).Tooltip(item.Label).Disabled(item.Busy).AccessSelected(item.Active)
 		fg := p.Muted
+		if item.Active {
+			fg = p.Accent
+		}
 		if btn.Pressed() {
-			fg = p.Text
 			btn.Background(p.Text.Alpha(0.12))
 		} else if TouchHover(c, btn) {
-			fg = p.Text
 			btn.Background(p.Text.Alpha(0.06))
+		}
+		if !item.Active && (btn.Pressed() || TouchHover(c, btn)) {
+			fg = p.Text
 		}
 		btn.Children(func() {
 			vis := ui.Box(c).Center()
 			ApplyTouchPressScaleTarget(c, btn, vis, 0.86, opts.DisableMotion)
 			vis.Children(func() {
-				if busy {
+				if item.Busy {
 					RenderPixelOrbitSpinner(c, 14, opts.Theme != nil && opts.Theme.Dark, p, opts.DisableMotion)
 					return
 				}
-				icon.StandardView(c, fg)
+				item.Icon.StandardView(c, fg)
 			})
 		})
-		if onClick != nil {
-			BindTouchClick(c, btn, onClick)
+		if item.OnClick != nil {
+			BindTouchClick(c, btn, item.OnClick)
+		}
+		if item.Attach != nil {
+			item.Attach(btn)
 		}
 	}
 	capsule.Children(func() {
-		for _, lead := range opts.LeadingItems {
-			item := lead
-			renderItem(item.Key, item.Label, item.Icon, item.Busy, item.OnClick)
+		for _, item := range opts.LeadingItems {
+			renderItem(item)
 		}
-		renderItem(opts.KeyPrefix+"-theme-toggle", opts.Tx.SidebarToggleAppearance(), themeIcon, false, opts.OnToggleTheme)
-		renderItem(opts.KeyPrefix+"-settings-btn", opts.Tx.SidebarOpenSettings(), SettingsIcon, false, opts.OnOpenSettings)
+		renderItem(PhoneTopBarUtilityItem{Key: opts.KeyPrefix + "-theme-toggle", Label: opts.Tx.SidebarToggleAppearance(), Icon: themeIcon, OnClick: opts.OnToggleTheme})
+		renderItem(PhoneTopBarUtilityItem{Key: opts.KeyPrefix + "-settings-btn", Label: opts.Tx.SidebarOpenSettings(), Icon: SettingsIcon, OnClick: opts.OnOpenSettings})
 	})
 }
 

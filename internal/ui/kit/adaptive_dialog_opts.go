@@ -38,6 +38,10 @@ type ActionSheetItem struct {
 	Checked     bool
 	Separator   bool
 	Run         func()
+	// Quick puts the item among the big buttons under the list of the phone's
+	// sheet, where the thumb is, in this order from 1. Short is its word there.
+	Quick int
+	Short string
 	// Reactions, when set, is a row of emoji to pick from in place of the item.
 	Reactions *ReactionPicker
 }

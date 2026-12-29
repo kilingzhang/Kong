@@ -133,6 +133,7 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 			Engine:         engLbl,
 			RequestID:      req.ID,
 			Kind:           string(req.Kind),
+			Asks:           agentproto.PendingRequestIsUserInput(req),
 			Title:          title,
 			Summary:        summary,
 			CommandPreview: cmdPreview,
@@ -170,6 +171,8 @@ func describeMobilePendingRequest(tx locales.Messages, transEnabled bool, readin
 	case agentproto.PendingRequestUserInput:
 		title = tx.AgentReqUserInputTitle()
 		summary = qSummary
+	case agentproto.PendingRequestMcpElicitation:
+		title, summary = tx.AgentReqMcpTitle(), rSummary
 	case agentproto.PendingRequestDynamicToolCall:
 		title = tx.AgentReqDynamicToolTitle()
 		cmdPreview = strings.TrimSpace(req.ToolName)
@@ -183,24 +186,29 @@ func describeMobilePendingRequest(tx locales.Messages, transEnabled bool, readin
 	return title, summary, cmdPreview, danger
 }
 
-func (h *workspaceHost) MobileTotalPendingCount() int {
-	if h == nil || h.a == nil {
-		return 0
-	}
-	total := 0
-	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil {
-			continue
-		}
-		if sv := h.a.chatCtrl().State.Sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > 0 {
-			total += len(sv.PendingRequests)
-			continue
-		}
-		if sess.PendingCount > 0 {
-			total += sess.PendingCount
-		}
-	}
-	return total
+func (h *workspaceHost) MobileWaitingCount(c *ui.Context) int { return h.a.sidebarUI().PhoneWaiting(c) }
+
+func (h *workspaceHost) MobileSessionsFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem {
+	return h.a.sidebarUI().PhoneFilterItem(c, t, p)
+}
+
+func (h *workspaceHost) MobileRenderSessionsScope(c *ui.Context, t *ui.Theme, p kit.Palette) {
+	h.a.sidebarUI().RenderPhoneFilterScope(c, t, p)
+}
+
+// What Pulse shows beside the sessions.
+
+func (h *sidebarHost) PulseApprovals(c *ui.Context) []string { return h.a.wsCtrl().PulseApprovals(c) }
+func (h *sidebarHost) RenderPulseApprovals(c *ui.Context, t *ui.Theme, p kit.Palette) {
+	h.a.wsCtrl().RenderPulseApprovals(c, t, p)
+}
+func (h *sidebarHost) PulseScreens() int { return h.a.wsCtrl().PulseScreens() }
+func (h *sidebarHost) RenderPulseScreens(c *ui.Context, t *ui.Theme, p kit.Palette) {
+	h.a.wsCtrl().RenderPulseScreens(c, t, p)
+}
+func (h *sidebarHost) PulseBots() (bots, attention int) { return h.a.wsCtrl().PulseBots() }
+func (h *sidebarHost) RenderPulseBots(c *ui.Context, p kit.Palette) {
+	h.a.wsCtrl().RenderPulseBots(c, p)
 }
 
 func (h *workspaceHost) MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision) {
@@ -326,13 +334,6 @@ func (h *workspaceHost) MobileUserProjects() []agentproto.Project {
 		return nil
 	}
 	return h.a.sidebarUI().ProjectsByRecentUse(h.a.chatCtrl().AgentUserProjects())
-}
-
-func (h *workspaceHost) MobileVisibleSessions() []agentproto.Session {
-	if h == nil || h.a == nil {
-		return nil
-	}
-	return h.a.chatCtrl().AgentVisibleSessions()
 }
 
 func (h *workspaceHost) MobileRefreshControl() *ui.RefreshState {
@@ -536,6 +537,14 @@ func (h *workspaceHost) RequestArchiveWithCheck(sessionID string) {
 		return
 	}
 	h.a.worktreeUI().RequestArchiveWithCheck(sessionID)
+}
+
+func (h *workspaceHost) SetSessionSettled(sessionID string, settled bool) {
+	h.a.chatCtrl().AgentSetSessionSettled(sessionID, settled)
+}
+
+func (h *workspaceHost) SetSessionUnread(sessionID string, unread bool) {
+	h.a.chatCtrl().AgentSetSessionUnread(sessionID, unread)
 }
 
 func (h *remoteDesktopHost) ActiveSessionReplyNotice(tx locales.Messages) (string, string, bool) {

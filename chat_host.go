@@ -200,7 +200,6 @@ func (h *chatHost) CompactWorkspace() bool                { return h.a.wsCtrl().
 func (h *chatHost) CompactSidebarOpen() bool              { return h.a.wsCtrl().NavA.CompactSidebarOpen }
 func (h *chatHost) SetCompactSidebarOpen(open bool)       { h.a.wsCtrl().NavA.CompactSidebarOpen = open }
 func (h *chatHost) PhoneOnSessionList() bool              { return h.a.wsCtrl().NavA.PhoneOnSessionList }
-func (h *chatHost) ShowPhoneSessions()                    { h.a.wsCtrl().ShowPhoneSessions() }
 func (h *chatHost) EnterPhoneThreadView()                 { h.a.wsCtrl().EnterPhoneThreadView() }
 func (h *chatHost) ToggleSidebar()                        { h.a.wsCtrl().ToggleSidebar() }
 func (h *chatHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
@@ -223,6 +222,9 @@ func (h *chatHost) AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, e
 }
 func (h *chatHost) AttachAdaptiveMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []kit.ActionSheetItem) {
 	h.a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, key, title, items)
+}
+func (h *chatHost) PhoneChatMenu(blk *kit.UIBlock) func(c *ui.Context, p kit.Palette, btn ui.Element) {
+	return h.a.wsCtrl().PhoneChatMenu(blk)
 }
 func (h *chatHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
 	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)

@@ -301,14 +301,16 @@ func (s *Controller) buildSidebarSessionRowElement(
 }
 
 func (s *Controller) buildSidebarSessionPinMenuItems(sess agentproto.Session, tx locales.Messages) []kit.ActionSheetItem {
-	pinLbl := tx.AgentPinSession()
+	pinLbl, pinShort := tx.AgentPinSession(), tx.SessionMenuPin()
 	pinMenuIc := kit.AgentPinIcon
 	if sess.PinnedAt != nil {
-		pinLbl = tx.AgentUnpinSession()
+		pinLbl, pinShort = tx.AgentUnpinSession(), tx.SessionMenuUnpin()
 		pinMenuIc = kit.AgentPinSlashIcon
 	}
 	items := []kit.ActionSheetItem{{
 		Label: pinLbl,
+		Quick: 3,
+		Short: pinShort,
 		Icon:  &pinMenuIc,
 		Run:   func() { s.h.ToggleSessionPin(sess.ID) },
 	}}
@@ -379,6 +381,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 		}
 		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
 			Label: settleLbl,
+			Quick: 1,
 			Icon:  &settleIc,
 			Run: func() {
 				s.h.ToggleSessionSettled(sess.ID)
@@ -397,14 +400,16 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 				})
 			}
 		} else {
-			unreadLbl := tx.AgentMarkSessionUnread()
+			unreadLbl, unreadShort := tx.AgentMarkSessionUnread(), tx.SessionMenuUnread()
 			unreadIc := kit.AgentMarkUnreadIcon
 			if sess.HasUnread {
-				unreadLbl = tx.AgentMarkSessionRead()
+				unreadLbl, unreadShort = tx.AgentMarkSessionRead(), tx.SessionMenuRead()
 				unreadIc = kit.AgentMarkReadIcon
 			}
 			sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
 				Label: unreadLbl,
+				Quick: 4,
+				Short: unreadShort,
 				Icon:  &unreadIc,
 				Run: func() {
 					s.h.ToggleSessionUnread(sess.ID)
@@ -524,6 +529,8 @@ func (s *Controller) buildSidebarSessionTailMenuItems(sess agentproto.Session, t
 			kit.ActionSheetItem{Separator: true},
 			kit.ActionSheetItem{
 				Label:       tx.AgentArchiveSession(),
+				Quick:       2,
+				Short:       tx.CatArchive(),
 				Icon:        &archiveIc,
 				Destructive: true,
 				Run: func() {
@@ -729,13 +736,15 @@ func (s *Controller) renderSidebarRowTitleEnd(c *ui.Context, rc *sidebarRowRende
 		}
 		if rc.work.hasPin {
 			pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
-		} else if rc.flags.phoneRoot {
-			ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-				kit.RenderDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
-			})
 		}
 		if rc.work.activelyRunning {
 			statusBadge()
+		}
+		if rc.flags.phoneRoot && !rc.work.hasPin {
+			// At the end of every row, so that they stand under each other.
+			ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+				kit.RenderDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
+			})
 		}
 	})
 	return pinSlot

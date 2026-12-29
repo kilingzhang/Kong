@@ -114,7 +114,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261226142135-fc04e7c1773a
+replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261229183306-85c3e9558750
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
 

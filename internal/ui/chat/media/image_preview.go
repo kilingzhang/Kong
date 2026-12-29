@@ -260,6 +260,7 @@ type imagePreviewToolbarArgs struct {
 	step          float32
 	white         ui.Color
 	whiteMuted    ui.Color
+	centered      bool
 	disableMotion bool
 }
 
@@ -272,8 +273,8 @@ type imagePreviewBodyArgs struct {
 	maxZoom    float32
 	white      ui.Color
 	whiteMuted ui.Color
-	// stageH, in a gallery, is the height every picture is centered in, so
-	// that the toolbar and caption stay put from one to the next.
+	// stageH, in a gallery and on a phone, is the height every picture is
+	// centered in, so that the toolbar and caption stay put.
 	stageH        float32
 	disableMotion bool
 }
@@ -400,7 +401,7 @@ func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewTool
 	st := &ctr.ImagePreview
 	tx := args.tx
 	head := ui.Row(c.Key("codex-image-preview-head")).Width(args.panelW).Justify(ui.End)
-	if st.gallery.Open != nil {
+	if args.centered {
 		// Centered, it stays put from one picture to the next.
 		head.Justify(ui.Center)
 	}
@@ -605,7 +606,9 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 	const arrowSize, arrowGap = float32(40), float32(12)
 	// A finger swipes the picture instead of pressing buttons beside it.
 	arrows := inGallery && !ctr.host.UseTouchUI(c)
-	if inGallery {
+	// On a phone the buttons stand at the bottom, by the thumb.
+	barLow := ctr.host.UseTouchUI(c) && kit.IsPhoneWorkspace(c)
+	if inGallery || barLow {
 		// A wide window keeps the side buttons clear of the picture; on a
 		// narrow one they lie over its edges.
 		if arrows && winW >= 600 {
@@ -693,15 +696,23 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 			return
 		}
 		panel.Children(func() {
-			ctr.renderPreviewToolbar(c, imagePreviewToolbarArgs{
-				p: p, tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
-				fit: fit, zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, step: step,
-				white: white, whiteMuted: whiteMuted, disableMotion: disableMotion,
-			}, setZoom)
+			toolbar := func() {
+				ctr.renderPreviewToolbar(c, imagePreviewToolbarArgs{
+					p: p, tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
+					fit: fit, zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, step: step,
+					white: white, whiteMuted: whiteMuted, disableMotion: disableMotion, centered: inGallery || barLow,
+				}, setZoom)
+			}
+			if !barLow {
+				toolbar()
+			}
 			ctr.renderPreviewViewportAndCaption(c, imagePreviewBodyArgs{
 				p: p, tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
 				white: white, whiteMuted: whiteMuted, stageH: stageH, disableMotion: disableMotion,
 			}, setZoomAt)
+			if barLow {
+				toolbar()
+			}
 		})
 		if arrows && st.Open {
 			// Beside the picture, and never off the window.

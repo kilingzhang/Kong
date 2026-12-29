@@ -20,8 +20,8 @@ const (
 
 // BackSwipe is a finger's swipe to the right that leaves a page for the one
 // its Back button leads to. It starts anywhere on the page, the header
-// included, as in the system's own Settings: what moves sideways itself, a
-// strip that scrolls or a control in KeepSidewaysDrag, keeps its drags. While
+// included, as in the system's own Settings: a control in KeepSidewaysDrag keeps
+// its drags, and what scrolls sideways does until it stands at its end. While
 // the keyboard is up it starts at the left edge alone, so that dragging in the
 // text being typed never leaves the page.
 //
@@ -37,6 +37,9 @@ type BackSwipe struct {
 	// computer's screen or a drawing. Top is where its header ends.
 	Edge float32
 	Top  float32
+	// Onward has a swipe to the left, from anywhere too, take the finger to the
+	// page after this one (Reached).
+	Onward bool
 }
 
 func (b BackSwipe) width(c *ui.Context) float32 {
@@ -64,10 +67,15 @@ func (b BackSwipe) Options(c *ui.Context) ui.DraggableOptions {
 	if !MotionContextDisabled(c) {
 		anim = MotionNavPushAnimForMode(MotionContextMode(c))
 	}
-	return ui.DraggableOptions{
+	opts := ui.DraggableOptions{
 		Axis: ui.Horizontal, Bounds: &ui.Rect{W: w}, StartBounds: &start, Rigid: true,
 		Snap: ui.Nearest(ui.Point{}, ui.Point{X: w}), Animation: anim,
 	}
+	if b.Onward {
+		opts.Bounds = &ui.Rect{X: -w, W: 2 * w}
+		opts.Snap = ui.Nearest(ui.Point{}, ui.Point{X: w}, ui.Point{X: -w})
+	}
+	return opts
 }
 
 // Follow has page follow the finger. It returns how far it has gone, and
@@ -112,6 +120,20 @@ func (b BackSwipe) Left(c *ui.Context, page ui.Element) bool {
 		return false
 	}
 	if !MotionContextDisabled(c) && page.Transitioning() && page.DragOffset().X < w*0.92 {
+		return false
+	}
+	*b.Offset = ui.Point{}
+	return true
+}
+
+// Reached reports whether the page after this one has come in whole, for the
+// caller to open it.
+func (b BackSwipe) Reached(c *ui.Context, page ui.Element) bool {
+	w := b.width(c)
+	if !b.Onward || page.Dragging() || b.Offset.X > -w*0.5 {
+		return false
+	}
+	if !MotionContextDisabled(c) && page.Transitioning() && page.DragOffset().X > -w*0.985 {
 		return false
 	}
 	*b.Offset = ui.Point{}
@@ -192,10 +214,11 @@ func BackSwipeStrip(c *ui.Context, key string, scroll *ui.ScrollState) {
 	drawBackSwipeStrip(c, key, backSwipeStrip, scroll)
 }
 
-// BackSwipeSideways is BackSwipeStrip over content that scrolls sideways, as
-// long as there is more of it than fits: a swipe elsewhere on it scrolls it.
+// BackSwipeSideways is BackSwipeStrip over content that is scrolled sideways: a
+// swipe elsewhere on it scrolls it back. At its start a swipe from anywhere on
+// it goes back, and needs no strip.
 func BackSwipeSideways(c *ui.Context, key string, scroll *ui.ScrollState) {
-	if scroll.MaxX > 0.5 {
+	if scroll.X >= 1 {
 		drawBackSwipeStrip(c, key, backSwipeNarrowStrip, scroll)
 	}
 }

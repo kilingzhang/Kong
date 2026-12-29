@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
 )
 
 func newSidebarRefreshTestApp(t *testing.T) (*app, *ui.Tester) {
@@ -60,7 +59,7 @@ func seedSidebarRefreshSessions(a *app) {
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
 		Sessions: sessions,
 	})
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	showAllPhoneSessions(a)
 }
 
 func settleSidebarRefreshFrame(tt *ui.Tester) {

@@ -169,7 +169,7 @@ func (r *roster) renderRowText(c *ui.Context, t rowText) {
 			}
 			ui.Text(c, t.line).FontSize(r.size.line).FontWeight(weight).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if t.unread {
-				r.renderDot(c, r.tx.MobileFilterUnread())
+				r.renderDot(c, r.tx.OverviewUnread())
 			}
 		})
 	})

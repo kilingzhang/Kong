@@ -92,7 +92,7 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 			front, x, back := page(tab).ZIndex(1), float32(0), false
 			swipe := kit.BackSwipe{Offset: &c.previewSwipe}
 			if tab.Remote != nil { // the page is a picture that takes the finger
-				swipe.Edge, swipe.Top = kit.BackSwipeEdge, vp.SafeTop+mobileBrowserBarHeight
+				swipe.Edge, swipe.Top = kit.BackSwipeEdge, vp.SafeTop
 			}
 			if canBack, _ := tab.navState(); !canBack {
 				x, back = swipe.Follow(uc, front)
@@ -123,7 +123,12 @@ func (c *Controller) renderMobileBrowser(
 		title = strings.TrimSpace(tab.BrowserURL)
 	}
 	ui.Column(uc.Key("mobile-internal-browser-shell")).Absolute().
-		Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(0).Children(func() {
+		Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(vp.SafeBottom).Children(func() {
+		ui.Column(uc.Key("mobile-internal-browser-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			c.renderPage(uc, t, p, tx, tab, canBack)
+		})
+		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
+		// The buttons stand at the bottom, where the thumb is.
 		ui.Row(uc.Key("mobile-internal-browser-bar")).FillWidth().Height(mobileBrowserBarHeight).Shrink(0).
 			Padding(0, 6).Gap(4).AlignItems(ui.Center).Background(p.Canvas).Children(func() {
 			renderMobileActionButton(uc, p, mobileActionOpts{
@@ -180,10 +185,6 @@ func (c *Controller) renderMobileBrowser(
 					click: func() { c.openExternal(tab, services) },
 				})
 			}
-		})
-		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-		ui.Column(uc.Key("mobile-internal-browser-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			c.renderPage(uc, t, p, tx, tab, canBack)
 		})
 	})
 }

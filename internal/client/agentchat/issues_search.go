@@ -1,6 +1,8 @@
 package agentchat
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,41 +23,51 @@ type issueSearch struct {
 func (c *IssuesController) Search(text string) (found map[string]string, asking bool) {
 	text = strings.Join(strings.Fields(text), " ")
 	if text == "" {
-		c.search = issueSearch{}
+		c.searches = nil
 		return nil, false
 	}
 	all := c.All()
-	if c.search.text != text {
-		c.search = issueSearch{text: text, found: map[string]string{}}
-		for sid, st := range c.servers {
-			if !st.connected {
-				continue
-			}
-			c.search.waiting++
-			var out agentproto.IssueSearchOutput
-			c.call(sid, "agent.issue.search", issueReadTimeout, agentproto.IssueSearchInput{Text: text}, &out, func(err error) {
-				if c.search.text != text {
-					return
-				}
-				c.search.waiting--
-				for _, f := range out.Found {
-					c.search.found[f.ID] = f.Text
-				}
-				c.rev++
-			})
-		}
-	}
-	found = map[string]string{}
-	for id, line := range c.search.found {
-		found[id] = line
-	}
+	search := c.searchFor(text)
+	found = maps.Clone(search.found)
 	words := strings.Fields(strings.ToLower(text))
 	for _, e := range all {
 		if holdsAll(strings.ToLower(IssueNumber(e.Number)+" "+e.Title), words) {
 			found[e.ID] = ""
 		}
 	}
-	return found, c.search.waiting > 0
+	return found, search.waiting > 0
+}
+
+// searchFor gives what the computers found for a text, and asks them the first
+// time.
+func (c *IssuesController) searchFor(text string) *issueSearch {
+	if i := slices.IndexFunc(c.searches, func(s *issueSearch) bool { return s.text == text }); i >= 0 {
+		s := c.searches[i]
+		if i > 0 {
+			c.searches = append([]*issueSearch{s}, slices.Delete(c.searches, i, i+1)...)
+		}
+		return s
+	}
+	s := &issueSearch{text: text, found: map[string]string{}}
+	c.searches = append([]*issueSearch{s}, c.searches[:min(len(c.searches), 1)]...)
+	for sid, st := range c.servers {
+		if !st.connected {
+			continue
+		}
+		s.waiting++
+		var out agentproto.IssueSearchOutput
+		c.call(sid, "agent.issue.search", issueReadTimeout, agentproto.IssueSearchInput{Text: text}, &out, func(err error) {
+			if !slices.Contains(c.searches, s) {
+				return
+			}
+			s.waiting--
+			for _, f := range out.Found {
+				s.found[f.ID] = f.Text
+			}
+			c.rev++
+		})
+	}
+	return s
 }
 
 func holdsAll(s string, words []string) bool {

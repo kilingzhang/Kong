@@ -1086,6 +1086,7 @@ func TestSidebarGlobalCompactAppliesToSearchDrawersAndDesktopOnly(t *testing.T) 
 	// Verify Phone layout hides header toggle and ignores desktop CompactRows.
 	searchQuery = ""
 	host.phoneRoot = true
+	ctrl.search.PhonePage = kit.PhonePageAll
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarRowsComfortable()); ok {
 		t.Fatal("expected phone sidebar header to omit desktop density toggle")
@@ -1251,7 +1252,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	tt.Frame()
 
 	// 1. Verify header placement: immediately left of density toggle, same Y, search box keeps positive width.
-	bHideIdle, okHide := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleEnable())
+	bHideIdle, okHide := tt.AccessByRole(ui.RoleButton, tx.SidebarPulseOnly())
 	bDensity, okDens := tt.AccessByRole(ui.RoleButton, tx.SidebarRowsCompact())
 	bSearch, okSearch := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchLabel())
 	if !okHide || !okDens || !okSearch {
@@ -1270,13 +1271,13 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 
 	// 2. Turn HideIdle ON in Status mode: verifies attention, recently read, and expanded working sessions shown;
 	// older/settled sessions hidden; idle parents dropped with active children promoted; active parent drops idle siblings.
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPulseOnly())
 	if !ctrl.shelves.Triage.HideIdle {
 		t.Fatal("expected HideIdle enabled after header toggle click")
 	}
 
 	bAttnHdr, okAttnHdr := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
-	recHdrRect, okRecHdr := tt.Find(tx.SidebarRecentsShelf())
+	recHdrRect, okRecHdr := tt.Find(tx.SidebarRecentlyReadShelf())
 	bWorkHdr := tt.HasText(tx.SidebarWorkingShelf())
 	if !okAttnHdr || !okRecHdr || !bWorkHdr {
 		t.Fatalf("expected attention rows, Recents shelf, and expanded Working shelf in HideIdle status mode; okAttn=%v okRec=%v hasWork=%v texts=%v",
@@ -1372,7 +1373,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 
 	// 4. Turning HideIdle ON from Running or Attention tab switches Filter back to DesktopFilterAll.
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByStatus())
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleDisable())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPulseOnly())
 	if ctrl.shelves.Triage.HideIdle {
 		t.Fatal("expected HideIdle disabled after clicking active toggle")
 	}
@@ -1380,7 +1381,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	if ctrl.shelves.Triage.Filter != DesktopFilterRunning {
 		t.Fatalf("expected Running filter before toggle, got %v", ctrl.shelves.Triage.Filter)
 	}
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPulseOnly())
 	if !ctrl.shelves.Triage.HideIdle || ctrl.shelves.Triage.Filter != DesktopFilterAll {
 		t.Fatalf("expected enabling HideIdle from Running tab to reset Filter=All, got hideIdle=%v filter=%v",
 			ctrl.shelves.Triage.HideIdle, ctrl.shelves.Triage.Filter)
@@ -1390,9 +1391,9 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	}
 
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleDisable())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPulseOnly())
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPulseOnly())
 	if !ctrl.shelves.Triage.HideIdle || ctrl.shelves.Triage.Filter != DesktopFilterAll {
 		t.Fatalf("expected enabling HideIdle from Attention tab to reset Filter=All, got hideIdle=%v filter=%v",
 			ctrl.shelves.Triage.HideIdle, ctrl.shelves.Triage.Filter)
@@ -1412,8 +1413,8 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	if toggleHideIdleCmd == nil {
 		t.Fatalf("expected cmd-toggle-hide-idle in quick palette commands; got %+v", paletteEntries)
 	}
-	if toggleHideIdleCmd.Title != tx.SidebarHideIdleDisable() {
-		t.Fatalf("expected palette command title %q while HideIdle active, got %q", tx.SidebarHideIdleDisable(), toggleHideIdleCmd.Title)
+	if toggleHideIdleCmd.Title != tx.SidebarShowAllSessions() {
+		t.Fatalf("expected palette command title %q while HideIdle active, got %q", tx.SidebarShowAllSessions(), toggleHideIdleCmd.Title)
 	}
 	toggleHideIdleCmd.Run()
 	tt.Frame()
@@ -1425,8 +1426,8 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	capturePalette = false
 	for _, e := range paletteEntries {
 		if e.Key == "cmd-toggle-hide-idle" {
-			if e.Title != tx.SidebarHideIdleEnable() {
-				t.Fatalf("expected palette command title %q while HideIdle inactive, got %q", tx.SidebarHideIdleEnable(), e.Title)
+			if e.Title != tx.SidebarPulseOnly() {
+				t.Fatalf("expected palette command title %q while HideIdle inactive, got %q", tx.SidebarPulseOnly(), e.Title)
 			}
 			e.Run()
 			break
@@ -1440,11 +1441,8 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	// 6. Phone layout omits the desktop toggle and ignores HideIdle.
 	host.phoneRoot = true
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleEnable()); ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarPulseOnly()); ok {
 		t.Fatal("expected phone header to omit hide-idle toggle")
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleDisable()); ok {
-		t.Fatal("expected phone header to omit active hide-idle toggle")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Idle Read Recent"); !ok {
 		t.Fatalf("expected phone sidebar to ignore HideIdle and still show idle recent sessions; texts=%v", tt.Texts())
@@ -1500,7 +1498,7 @@ func TestSidebarFocusedBucketsIncludeReadWithinThirtyMinutes(t *testing.T) {
 		{Parent: host.sessions[2]},
 	}
 
-	attention, recentlyRead, running := ctrl.desktopFocusedBuckets(now, nil, nil, recents, nil, nil)
+	attention, recentlyRead, running := ctrl.focusedBuckets(now, nil, nil, nil, recents, nil, nil)
 	if len(attention) != 0 {
 		t.Fatalf("expected no attention families, got %d", len(attention))
 	}
@@ -1531,7 +1529,7 @@ func TestSidebarFocusedBucketsIncludeRecentlyReadFromOlderBucket(t *testing.T) {
 		{Parent: host.sessions[1]},
 	}
 
-	attention, recentlyRead, running := ctrl.desktopFocusedBuckets(now, nil, nil, nil, nil, older)
+	attention, recentlyRead, running := ctrl.focusedBuckets(now, nil, nil, nil, nil, nil, older)
 	if len(attention) != 0 {
 		t.Fatalf("expected no attention families, got %+v", attention)
 	}

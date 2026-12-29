@@ -345,6 +345,35 @@ func (ctl *Controller) Called(tx locales.Messages, word string, project *agentpr
 	return out
 }
 
+// Found lists the tasks that a search finds, with their words, notes and
+// comments searched on every computer, the open ones first.
+func (ctl *Controller) Found(tx locales.Messages, search string, limit int) []Offer {
+	found, _ := ctl.issues().Search(search)
+	var all []*task
+	for _, t := range ctl.tasks(tx) {
+		if _, hit := found[t.ID]; hit && t.act != actGone {
+			all = append(all, t)
+		}
+	}
+	slices.SortStableFunc(all, func(a, b *task) int {
+		if a.over() != b.over() {
+			if a.over() {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Compare(b.movedMs, a.movedMs)
+	})
+	var out []Offer
+	for _, t := range all[:min(len(all), limit)] {
+		out = append(out, ctl.offer(tx, t, false))
+	}
+	return out
+}
+
+// Rev changes with the tasks and with what a search found.
+func (ctl *Controller) Rev() uint64 { return ctl.issues().Rev() }
+
 func (ctl *Controller) offer(tx locales.Messages, t *task, byNumber bool) Offer {
 	o := Offer{ID: t.ID, Name: ctl.name(t.IssueEntry), Title: t.Title, ByNumber: byNumber}
 	switch {

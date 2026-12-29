@@ -27,7 +27,12 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 		}
 	}
 	ui.Scroll(c.Key("rp-empty-launcher-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
+		col := ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center)
+		if rc.flags.barLow {
+			// A short list hangs over the thumb.
+			col.MinHeight(w.host.Viewport().UsableH - hdrHeight).Justify(ui.End)
+		}
+		col.Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(348).Gap(launchGap).Children(func() {
 				if rc.flags.fullScreenPhonePage {
 					ui.Text(c, tx.RpOpenASurface()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).
