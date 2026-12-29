@@ -103,6 +103,14 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	cmd := toHost.Text(in.Command)
 	argv := mountpath.Value(toHost, in.Argv)
 	env := mountpath.Value(toHost, in.Env)
+	if id := lease.Attachment.SessionID; id != "" {
+		// A server the command leaves behind belongs to this chat.
+		env = maps.Clone(env)
+		if env == nil {
+			env = make(map[string]string, 1)
+		}
+		env["KONG_SESSION_ID"] = id
+	}
 
 	var rawExec kongproto.RemoteExecInput
 	if len(argv) > 0 {

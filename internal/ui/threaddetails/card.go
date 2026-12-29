@@ -130,7 +130,11 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 
 	out.extraVis.set(cardExtraTasks, density == DensityFull && ctrl.host.IsItemVisible("tasks") && out.dataFlags.hasSession && out.sess.MayWorkOnIssue())
 	if density == DensityFull && ctrl.host.IsItemVisible("servers") && out.dataFlags.hasProj && out.root != "" {
-		out.servers = ctrl.CachedLocalDevServers(blk.ID)
+		for _, server := range ctrl.CachedLocalDevServers(blk.ID, blk.SessionID) {
+			if !server.Managed {
+				out.servers = append(out.servers, server)
+			}
+		}
 	}
 	out.extraVis.set(cardExtraServers, density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0)
 	if density == DensityFull && out.dataFlags.hasSession {
@@ -167,16 +171,12 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.extraVis.set(cardExtraAutomations, density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0))
 	out.extraVis.set(cardExtraLineage, density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0))
 	out.extraVis.set(cardExtraSideChats, density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat))
-	usageLimitsVis := ctrl.host.IsItemVisible("usageLimits")
-	out.extraVis.set(cardExtraUsageLimits, usageLimitsVis)
-	if usageLimitsVis {
-		ctrl.host.FetchUsageLimits(false)
-	}
+	out.extraVis.set(cardExtraUsageLimits, ctrl.host.IsItemVisible("usageLimits"))
 	contextWindowVis := ctrl.host.IsItemVisible("contextWindow")
 	out.extraVis.set(cardExtraContextWindow, contextWindowVis)
 
 	// Reset cached core density heights when the visible static item set changes.
-	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, usageLimitsVis, contextWindowVis, out.sess.HasRunningServices())
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, ctrl.host.IsItemVisible("usageLimits"), contextWindowVis, out.sess.HasRunningServices())
 	if st.Layout.CardCoreKey != coreKey {
 		st.Layout.CardCoreKey = coreKey
 		st.Layout.CardCoreFullH = 0

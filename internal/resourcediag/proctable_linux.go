@@ -36,6 +36,7 @@ func snapshotProcessTable(includeCommand bool) ([]ProcEntry, error) {
 			PPID:    ppid,
 			PGID:    pgid,
 			Started: startTicks,
+			Ended:   linuxProcEnded(pid),
 			Comm:    comm,
 		}
 		if includeCommand {
@@ -61,18 +62,15 @@ func processCommandLine(pid int) (string, bool) {
 	return comm, ok && comm != ""
 }
 
-func processHasEnvEntry(pid int, needle string) bool {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
-	if err != nil || len(data) == 0 {
-		return false
+func visitProcessEnv(pid int, visit func(entry []byte) bool) {
+	if data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ")); err == nil {
+		visitEnvBlock(data, visit)
 	}
-	want := []byte(needle)
-	for _, entry := range bytes.Split(data, []byte{0}) {
-		if bytes.Equal(entry, want) {
-			return true
-		}
-	}
-	return false
+}
+
+func processFolder(pid int) string {
+	dir, _ := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+	return dir
 }
 
 func readLinuxCmdline(pid int) (string, bool) {
@@ -88,6 +86,12 @@ func readLinuxCmdline(pid int) (string, bool) {
 	}
 	out := strings.TrimSpace(strings.Join(strs, " "))
 	return out, out != ""
+}
+
+func linuxProcEnded(pid int) bool {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	i := bytes.LastIndexByte(raw, ')')
+	return err == nil && i >= 0 && bytes.HasPrefix(raw[i+1:], []byte(" Z"))
 }
 
 func readLinuxProcStat(pid int) (ppid, pgid int, startTicks int64, comm string, ok bool) {

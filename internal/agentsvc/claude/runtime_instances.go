@@ -308,7 +308,9 @@ func (d *Driver) HandleClaudeRateLimitEventForInstance(providerInstanceID string
 	d.rt.mu.Unlock()
 
 	if svc != nil {
-		svc.NotifyRateLimitsUpdated(*current)
+		lim := *current
+		lim.InstanceIDs = []string{instID}
+		svc.NotifyRateLimitsUpdated(lim)
 	}
 }
 

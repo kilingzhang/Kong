@@ -302,6 +302,8 @@ type ThreadDetailsItemSpec struct {
 	DefaultVisible bool
 }
 
+// AllThreadDetailsItemSpecs lists the items of the thread details card. All show
+// by default except the servers and the context window.
 var AllThreadDetailsItemSpecs = []ThreadDetailsItemSpec{
 	{ID: "runContext", DefaultVisible: true},
 	{ID: "openIn", DefaultVisible: true},
@@ -310,10 +312,10 @@ var AllThreadDetailsItemSpecs = []ThreadDetailsItemSpec{
 	{ID: "gitActions", DefaultVisible: true},
 	{ID: "diff", DefaultVisible: true},
 	{ID: "tasks", DefaultVisible: true},
-	{ID: "servers", DefaultVisible: true},
+	{ID: "servers", DefaultVisible: false},
 	{ID: "automations", DefaultVisible: true},
 	{ID: "lineage", DefaultVisible: true},
 	{ID: "sideChats", DefaultVisible: true},
-	{ID: "usageLimits", DefaultVisible: false},
+	{ID: "usageLimits", DefaultVisible: true},
 	{ID: "contextWindow", DefaultVisible: false},
 }

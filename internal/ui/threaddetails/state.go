@@ -15,8 +15,7 @@ import (
 type BranchState struct {
 	WorkspacePopoverOpen     bool
 	WorkspacePopoverOpenedAt time.Time
-	WorkspacePopoverView     string // "", "env", "open_in", "script_form", "branches", "git_menu", "git_action"
-	EnvQuery                 string
+	WorkspacePopoverView     string // "", "open_in", "script_form", "branches", "git_menu", "git_action"
 	BranchQuery              string
 	Branches                 []kongrpc.FSGitBranchItem
 	BranchesLoading          bool
@@ -49,8 +48,7 @@ type CommitState struct {
 
 // MenusAState tracks open menu popovers inside the thread details card.
 type MenusAState struct {
-	OpenMenu           string // "", "env", "open_in", "scripts", "branch", "git_actions", "visibility"
-	EnvMenuOpen        bool
+	OpenMenu           string // "", "open_in", "scripts", "branch", "git_actions", "visibility"
 	OpenInMenuOpen     bool
 	ScriptsMenuOpen    bool
 	BranchMenuOpen     bool
@@ -112,7 +110,6 @@ func (s PaneState) CloseAllMenus() {
 		return
 	}
 	s.MenusA.OpenMenu = ""
-	s.MenusA.EnvMenuOpen = false
 	s.MenusA.OpenInMenuOpen = false
 	s.MenusA.ScriptsMenuOpen = false
 	s.MenusA.BranchMenuOpen = false
@@ -125,7 +122,7 @@ func (s PaneState) AnyMenuOpen() bool {
 	if s.MenusA == nil {
 		return false
 	}
-	return s.MenusA.EnvMenuOpen || s.MenusA.OpenInMenuOpen || s.MenusA.ScriptsMenuOpen ||
+	return s.MenusA.OpenInMenuOpen || s.MenusA.ScriptsMenuOpen ||
 		s.MenusA.BranchMenuOpen || s.MenusA.GitActionsMenuOpen || s.MenusA.VisibilityMenuOpen
 }
 
@@ -137,19 +134,25 @@ func (s PaneState) DismissTransient() {
 	}
 }
 
-// LocalDevServerEntry describes a listening localhost port detected for a project.
+// LocalDevServerEntry describes a listening localhost port of a chat.
 type LocalDevServerEntry struct {
 	PID     int
 	Port    int
 	Command string
+	// Managed servers are listed under Services, with their logs.
+	Managed bool
 }
 
-// LocalServersCacheState caches recent workspace port-listing RPC results.
+// LocalServersCacheState caches the servers of one chat in one folder.
 type LocalServersCacheState struct {
 	Loading   bool
 	CheckedAt time.Time
-	RootKey   string
-	Servers   []LocalDevServerEntry
+	// Status is the chat's when it was asked: a turn that ends may have left a
+	// server behind.
+	Status   string
+	Servers  []LocalDevServerEntry
+	Stopping map[int]bool // by PID
+	stops    int          // an answer from before a stop is out of date
 }
 
 // SessionServicesCacheState caches the managed service listing for one session.
@@ -166,13 +169,6 @@ type SessionServiceUIState struct {
 	LogsLoading map[string]bool
 	LogsErr     map[string]string
 	StopBusy    map[string]bool
-}
-
-// EnvOption describes an execution host environment entry.
-type EnvOption struct {
-	ServerID string
-	Label    string
-	IsLocal  bool
 }
 
 // OpenInApp describes a host application option for opening the project root.

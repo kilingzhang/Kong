@@ -65,8 +65,6 @@ type Host interface {
 	PaneState(blockID string, create bool) PaneState
 	BlockEffectiveServerAndRoot(blockID string) (sid, root string, proj agentproto.Project, hasProj bool)
 	FindProject(projectID string) (agentproto.Project, bool)
-	UserProjects() []agentproto.Project
-	ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string
 	FindSession(sessionID string) (agentproto.Session, bool)
 	SessionViewInfo(sessionID string) SessionViewInfo
 	SubagentsFor(sessionID string) []agentproto.Session
@@ -77,13 +75,11 @@ type Host interface {
 	RenderChatTasks(c *ui.Context, t *ui.Theme, p kit.Palette, blockID string, sess agentproto.Session, width float32)
 	CanShowThreadDetails(blockID string) bool
 	CanOpenInLocalHostShell(sid string) bool
-	HasRemoteHosts() bool
 	ServerLabel(sid string) string
 	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
 	LocalServerID() string
 	NormalizeServerID(sid string) string
-	SplitServerEntityID(id string) (sid, rawID string)
-	EnvOptions() []EnvOption
+	LocalDeviceLabel() string
 
 	ThreadDetailsOpen() bool
 	SetThreadDetailsOpen(open bool)
@@ -116,8 +112,8 @@ type Host interface {
 	PostHubUIUpdate(fn func())
 
 	HasGateway() bool
-	CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]LocalDevServerEntry, error)
-	CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error
+	CallNodeWorkspacePortsList(ctx context.Context, sid, root, sessionID string) ([]LocalDevServerEntry, error)
+	CallNodeWorkspacePortStop(ctx context.Context, sid, root, sessionID string, pid int) error
 	CallNodeSessionServicesList(ctx context.Context, sid, sessionID string) ([]agentproto.SessionService, error)
 	CallNodeSessionServiceStop(ctx context.Context, sid, sessionID, serviceID string) (agentproto.SessionService, error)
 	CallNodeSessionServiceLogs(ctx context.Context, sid, sessionID, serviceID string, tail int) (kongrpc.SessionServiceLogsOutput, error)
@@ -128,8 +124,6 @@ type Host interface {
 	ToastGitActionSuccess(out kongrpc.FSGitActionOutput, tx locales.Messages)
 	SetProjectScripts(projectID string, scripts []agentproto.ProjectScript, onDone func(error))
 	RunProjectScriptInTerminal(blockID string, script agentproto.ProjectScript)
-	SelectProjectForPane(blockID, projectID string)
-	OpenProjectPicker(blockID string)
 	CheckoutPRInWorktree(blockID, sid, root, projectID, sessionID, ref string)
 	RebindSessionToWorktree(blockID, sessionID, wtPath, branch string)
 	ForceRefreshSession(sessionID string)
@@ -153,15 +147,15 @@ type Host interface {
 	SetScheduledTaskEnabled(srvID, taskID string, enabled bool, onDone func(err error))
 	IsScheduledTaskBusy(taskKey string) bool
 	SetScheduledTaskBusy(taskKey string, busy bool)
-	FetchUsageLimits(force bool)
-	UsageLimitsSnapshot(sid string) kongproto.LimitsSnapshot
+	// ChatUsage returns the limits that count for the chat of a block, and reads
+	// them again when they are old.
+	ChatUsage(blockID string) []kongproto.ProviderAccountLimits
 	OrchestratorStatusLabel(tx locales.Messages, viewStatus, sessStatus string, hasItems bool, msgCount int, state *agentproto.OrchestratorState) string
 	SubagentStatusLabel(tx locales.Messages, status string) string
 	SubagentStatusTone(p kit.Palette, tones kit.AgentTones, status string) ui.Color
 	IsWorkflowSession(sub agentproto.Session) bool
 	RenderWorkflowLineageRow(c *ui.Context, args WorkflowLineageRowArgs)
 	RenderWorktreeRepoSwitcher(c *ui.Context, args WorktreeRepoSwitcherArgs)
-	RenderProjectMonogram(c *ui.Context, dark bool, p kit.Palette, name string)
 	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []MenuActionItem)
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptiveDialogPanelOpts)
@@ -171,7 +165,7 @@ type Host interface {
 // Controller manages thread-details card layout, workspace header controls, git actions, and modals.
 type Controller struct {
 	host                 Host
-	localServersCache    LocalServersCacheState
+	localServersCache    map[string]*LocalServersCacheState
 	sessionServicesCache map[string]*SessionServicesCacheState
 	sessionServiceUI     SessionServiceUIState
 }

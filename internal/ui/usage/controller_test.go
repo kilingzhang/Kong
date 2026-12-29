@@ -145,8 +145,8 @@ func TestProviderLabelsAndCursorWindowDetails(t *testing.T) {
 		kongproto.ProviderMuse:        "Muse Code",
 	}
 	for _, p := range kongproto.AllProviders {
-		if got := usageProviderDisplayName(p); got != wantNames[p] {
-			t.Fatalf("usageProviderDisplayName(%q) = %q, want %q", p, got, wantNames[p])
+		if got := kit.ProviderDisplayName(p); got != wantNames[p] {
+			t.Fatalf("kit.ProviderDisplayName(%q) = %q, want %q", p, got, wantNames[p])
 		}
 		if ic := usageProviderIcon(p); ic == (kit.IconRef{}) {
 			t.Fatalf("usageProviderIcon(%q) is empty", p)

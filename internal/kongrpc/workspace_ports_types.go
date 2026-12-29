@@ -5,10 +5,17 @@ type WorkspacePortEntry struct {
 	PID     int    `json:"pid"`
 	Port    int    `json:"port"`
 	Command string `json:"command"`
+	// SessionID is the chat that started the program, and ServiceID its
+	// managed service. Both are empty for what a person started.
+	SessionID string `json:"session_id,omitempty"`
+	ServiceID string `json:"service_id,omitempty"`
 }
 
 type WorkspacePortsListInput struct {
 	RootPath string `json:"root_path"`
+	// SessionID asks for the servers of one chat: what it started, wherever
+	// that runs, and what no chat started inside RootPath.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type WorkspacePortsListOutput struct {
@@ -16,8 +23,9 @@ type WorkspacePortsListOutput struct {
 }
 
 type WorkspacePortStopInput struct {
-	PID      int    `json:"pid"`
-	RootPath string `json:"root_path"`
+	PID       int    `json:"pid"`
+	RootPath  string `json:"root_path"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type LoopbackTicketInput struct {

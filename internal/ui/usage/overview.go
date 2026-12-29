@@ -148,7 +148,7 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 							usageProviderIcon(pt.Provider).StandardView(c, col)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, usageProviderDisplayName(pt.Provider)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+									ui.Text(c, kit.ProviderDisplayName(pt.Provider)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 									ui.Text(c, primary).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 								})
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -499,7 +499,7 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 		ui.Text(c, timeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(1).MinWidth(80)
 		if !compact {
 			for _, prov := range merged.ActiveProviders {
-				ui.Text(c, usageProviderDisplayName(prov)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+				ui.Text(c, kit.ProviderDisplayName(prov)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
 			}
 		}
 		ui.Text(c, tx.UsageColTotal()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(80).TextAlign(ui.End)

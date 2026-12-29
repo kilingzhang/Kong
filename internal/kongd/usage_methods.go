@@ -38,6 +38,14 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *clientState, method
 			}
 		}
 		snap := s.usage.Limits(ctx, in.Refresh)
+		if s.agent != nil {
+			for _, lim := range s.agent.CachedDriverUsageLimits() {
+				// The agent knows which of its logins uses which account.
+				if len(lim.InstanceIDs) > 0 {
+					snap.Accounts, _ = kongproto.UpsertProviderAccountLimit(snap.Accounts, lim)
+				}
+			}
+		}
 		s.mu.Lock()
 		s.recordAccountLimitsLocked(snap.Accounts...)
 		s.mu.Unlock()

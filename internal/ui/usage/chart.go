@@ -294,7 +294,7 @@ func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartToolt
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(col)
-				ui.Text(c, usageProviderDisplayName(prov)).FontSize(kit.FontCaption).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, kit.ProviderDisplayName(prov)).FontSize(kit.FontCaption).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
 				ui.Text(c, valStr).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 			})
 		}

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -184,6 +185,94 @@ func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
 	}
 	if got := gw.CallCount("agent.services.stop"); got != 1 {
 		t.Fatalf("stop RPC calls = %d, want 1", got)
+	}
+}
+
+func TestThreadDetailsServersAreTheOnesOfTheChat(t *testing.T) {
+	a := newApp()
+	defer a.term.Shutdown()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.ThreadDetailsOpen = true
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	gw := a.setTestAgentService(svc)
+	proj, _, err := svc.AddProject("demo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := svc.CreateSession(proj.ID, "Servers Test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var stopped kongrpc.WorkspacePortStopInput
+	gw.Handle("workspace.ports.list", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		var in kongrpc.WorkspacePortsListInput
+		if err := json.Unmarshal(raw, &in); err != nil || in.SessionID != sess.ID || in.RootPath == "" {
+			return nil, fmt.Errorf("asked for the servers of %+v", in)
+		}
+		ports := []kongrpc.WorkspacePortEntry{
+			{PID: 11, Port: 5173, Command: "node", SessionID: sess.ID},
+			{PID: 12, Port: 8765, Command: "Python", SessionID: sess.ID, ServiceID: "svc-1"},
+		}
+		if stopped.PID == 11 {
+			ports = ports[1:]
+		}
+		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
+	})
+	gw.Handle("workspace.ports.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return map[string]any{"stopped": true}, json.Unmarshal(raw, &stopped)
+	})
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s, texts=%v", what, tt.Texts())
+			}
+			tt.Frame()
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	saveWorkspaceSnapshot(t, tt, "td-defaults")
+	device := (&threadDetailsHost{a: a}).LocalDeviceLabel()
+	if !tt.HasText(device) {
+		t.Fatalf("the card does not name the computer %q, texts=%v", device, tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, device); ok {
+		t.Fatal("the computer is a button, but there is nothing to choose")
+	}
+	if got := gw.CallCount("workspace.ports.list"); got != 0 {
+		t.Fatalf("Servers are off by default, but were asked for %d times", got)
+	}
+
+	a.gwMgr().SetThreadDetailsItemVisible("servers", true)
+	wait("the server", func() bool { return tt.HasText(":5173 · node") })
+	if tt.HasText(":8765 · Python") {
+		t.Fatal("a managed service is listed under Servers too")
+	}
+	saveWorkspaceSnapshot(t, tt, "td-servers")
+	click(t, tt, a.msg().TdServerStop())
+	wait("the stopped server to leave", func() bool { return !tt.HasText(":5173 · node") })
+	mu.Lock()
+	defer mu.Unlock()
+	if stopped.PID != 11 || stopped.SessionID != sess.ID {
+		t.Fatalf("stopped %+v", stopped)
 	}
 }
 

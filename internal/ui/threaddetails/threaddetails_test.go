@@ -2,11 +2,14 @@ package threaddetails
 
 import (
 	"context"
+	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,4 +203,108 @@ func TestCachedSessionServicesRefreshesOnDemandAndAfterStop(t *testing.T) {
 
 	ctrl.StopSessionService("local", "sess-1", "svc-1")
 	waitFor(func() bool { return host.stopCalls.Load() == 1 && host.listCalls.Load() == 2 })
+}
+
+type serverListTestHost struct {
+	Host
+	mu      sync.Mutex
+	servers map[string][]LocalDevServerEntry // by session
+	fail    error
+	status  string
+	calls   int
+}
+
+func (h *serverListTestHost) HasGateway() bool                    { return true }
+func (h *serverListTestHost) NormalizeServerID(sid string) string { return sid }
+func (h *serverListTestHost) InvalidateAllWindows()               {}
+func (h *serverListTestHost) QueueErrorToast(error)               {}
+func (h *serverListTestHost) BlockEffectiveServerAndRoot(string) (string, string, agentproto.Project, bool) {
+	return "local", "/project", agentproto.Project{}, true
+}
+func (h *serverListTestHost) SessionViewInfo(string) SessionViewInfo {
+	return SessionViewInfo{Status: h.status}
+}
+func (h *serverListTestHost) PostHubUIUpdate(fn func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fn()
+}
+func (h *serverListTestHost) CallNodeWorkspacePortsList(_ context.Context, _, _, sessionID string) ([]LocalDevServerEntry, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls++
+	return slices.Clone(h.servers[sessionID]), h.fail
+}
+func (h *serverListTestHost) CallNodeWorkspacePortStop(_ context.Context, _, _, sessionID string, pid int) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.servers[sessionID] = slices.DeleteFunc(h.servers[sessionID], func(s LocalDevServerEntry) bool { return s.PID == pid })
+	return nil
+}
+
+func TestServersOfTwoChatsInOneFolderStayApart(t *testing.T) {
+	host := &serverListTestHost{servers: map[string][]LocalDevServerEntry{
+		"a": {{PID: 11, Port: 3000}}, "b": {{PID: 12, Port: 4000}},
+	}}
+	ctrl := NewController(host)
+	ports := func(session string) []int {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		var out []int
+		for _, server := range ctrl.CachedLocalDevServers("block-"+session, session) {
+			out = append(out, server.Port)
+		}
+		return out
+	}
+	calls := func() int {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		return host.calls
+	}
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); !cond(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("timed out: " + what)
+			}
+		}
+	}
+	// Both are on screen, so both are asked for in turn.
+	wait("both lists", func() bool {
+		a, b := ports("a"), ports("b")
+		if slices.Contains(a, 4000) || slices.Contains(b, 3000) {
+			t.Fatalf("a chat shows the other's server: %v %v", a, b)
+		}
+		return len(a) == 1 && len(b) == 1
+	})
+	for range 20 {
+		ports("a")
+		ports("b")
+	}
+	if got := calls(); got != 2 {
+		t.Fatalf("two chats side by side asked %d times, want 2", got)
+	}
+
+	// The end of a turn asks again, and a computer that does not answer
+	// takes nothing off the list.
+	host.mu.Lock()
+	host.status, host.fail = "idle", errors.New("away")
+	host.mu.Unlock()
+	ports("a")
+	wait("the list after a turn", func() bool { return calls() == 3 })
+	if got := ports("a"); !slices.Equal(got, []int{3000}) {
+		t.Fatalf("the list after a failed call = %v", got)
+	}
+
+	host.mu.Lock()
+	host.fail = nil
+	ctrl.StopWorkspaceDevServer("block-a", "a", 11)
+	if !ctrl.stoppingDevServer("block-a", "a", 11) {
+		t.Fatal("the button does not say that the server is stopping")
+	}
+	host.mu.Unlock()
+	wait("the stopped server to leave", func() bool { return len(ports("a")) == 0 })
+	if got := ports("b"); !slices.Equal(got, []int{4000}) {
+		t.Fatalf("stopping a server of one chat changed the other: %v", got)
+	}
 }

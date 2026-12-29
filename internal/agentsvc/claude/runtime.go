@@ -852,7 +852,9 @@ func (d *Driver) commitAndBroadcastClaudeStatus(ctx context.Context, instID, cac
 	d.rt.mu.Unlock()
 
 	if status.UsageLimits != nil && svc != nil {
-		svc.NotifyRateLimitsUpdated(*status.UsageLimits)
+		lim := *status.UsageLimits
+		lim.InstanceIDs = []string{instID}
+		svc.NotifyRateLimitsUpdated(lim)
 	}
 	if active {
 		d.broadcastClaudeStatus(status, refresh)

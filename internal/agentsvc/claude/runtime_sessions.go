@@ -13,7 +13,9 @@ import (
 	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -559,34 +561,36 @@ func (d *Driver) ClaudeConfigDirs() []string {
 }
 
 // ClaudeUsageLimitsSnapshots returns all cached Claude account rate-limit snapshots across instances
-// without spawning any subprocesses.
+// without spawning any subprocesses. Each names the instances signed in to it.
 func (d *Driver) ClaudeUsageLimitsSnapshots() []kongproto.ProviderAccountLimits {
 	d.rt.mu.Lock()
 	defer d.rt.mu.Unlock()
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	var out []kongproto.ProviderAccountLimits
-	add := func(lim *kongproto.ProviderAccountLimits) {
+	add := func(instID string, lim *kongproto.ProviderAccountLimits) {
 		if lim == nil {
 			return
 		}
 		key := lim.AccountKey + "\x00" + lim.WorkspaceID
-		if seen[key] {
+		if i, ok := seen[key]; ok {
+			if !slices.Contains(out[i].InstanceIDs, instID) {
+				out[i].InstanceIDs = append(out[i].InstanceIDs, instID)
+			}
 			return
 		}
-		seen[key] = true
-		cp := *lim
-		if len(lim.Windows) > 0 {
-			cp.Windows = append([]kongproto.LimitWindow(nil), lim.Windows...)
-		}
+		seen[key] = len(out)
+		cp := kongproto.CloneProviderAccountLimit(*lim)
+		cp.InstanceIDs = []string{instID}
 		out = append(out, cp)
 	}
-	for _, entry := range d.rt.probesByInstance {
-		if entry != nil {
-			add(entry.status.UsageLimits)
+	for _, instID := range slices.Sorted(maps.Keys(d.rt.probesByInstance)) {
+		if entry := d.rt.probesByInstance[instID]; entry != nil {
+			add(instID, entry.status.UsageLimits)
 		}
 	}
-	if d.rt.cachedProbe != nil {
-		add(d.rt.cachedProbe.UsageLimits)
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	if d.rt.cachedProbe != nil && d.rt.probesByInstance[activeID] == nil {
+		add(activeID, d.rt.cachedProbe.UsageLimits)
 	}
 	return out
 }

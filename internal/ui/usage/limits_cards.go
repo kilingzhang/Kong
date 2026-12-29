@@ -147,7 +147,7 @@ func (u *Controller) renderLimitCardHead(c *ui.Context, lc limitCardCtx, card li
 		ui.Box(c).Width(16).Center().Shrink(0).Children(func() {
 			usageProviderIcon(prov).StandardView(c, usageProviderSeriesColor(lc.t, p, prov))
 		})
-		ui.Text(c, cmp.Or(card.pool.Name, usageProviderDisplayName(prov))).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).
+		ui.Text(c, cmp.Or(card.pool.Name, kit.ProviderDisplayName(prov))).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).
 			TextColor(p.Text).SingleLine().Shrink(0)
 		ui.Text(c, name).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		if resets := account.ResetCredits; resets != nil && resets.AvailableCount > 0 {

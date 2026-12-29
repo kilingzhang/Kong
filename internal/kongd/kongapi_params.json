@@ -9416,6 +9416,10 @@
   "properties": {
    "root_path": {
     "type": "string"
+   },
+   "session_id": {
+    "description": "SessionID asks for the servers of one chat: what it started, wherever that runs, and what no chat started inside RootPath.",
+    "type": "string"
    }
   },
   "type": "object"
@@ -9426,6 +9430,9 @@
     "type": "integer"
    },
    "root_path": {
+    "type": "string"
+   },
+   "session_id": {
     "type": "string"
    }
   },

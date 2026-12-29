@@ -5,9 +5,11 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,17 +72,19 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 				stopSz := ctrl.host.TouchControlSize(c, 28)
 				stopBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-stop-%s-%d", blk.ID, entry.Port))).
 					Size(stopSz, stopSz).Radius(7).Center().Shrink(0).Label(tx.TdServerStop()).Tooltip(tx.TdServerStop())
-				if stopBtn.Hovered() {
+				stopping := ctrl.stoppingDevServer(blk.ID, blk.SessionID, entry.PID)
+				stopBtn.Disabled(stopping)
+				if stopBtn.Hovered() && !stopping {
 					stopBtn.Background(surf.RowHover)
 				}
 				stopBtn.Children(func() {
-					kit.TdStopIcon.StandardView(c, p.Danger)
+					tone := p.Danger
+					if stopping {
+						tone = tones.Tertiary
+					}
+					kit.TdStopIcon.StandardView(c, tone)
 				})
-				stopBtn.OnClick(func() {
-					ctrl.StopWorkspaceDevServer(blk.ID, entry.PID)
-					ctrl.localServersCache.CheckedAt = time.Time{}
-					c.Services().Invalidate()
-				})
+				stopBtn.OnClick(func() { ctrl.StopWorkspaceDevServer(blk.ID, blk.SessionID, entry.PID) })
 			})
 		}
 	})
@@ -861,26 +865,28 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 
 func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRenderCtx, visUsageLimits, visContextWindow bool) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, sv, sid := tc.blk, tc.sv, tc.sid
+	blk, sv := tc.blk, tc.sv
 	if visUsageLimits {
 		sec := tc.beginSection("td-sec-usage-" + blk.ID)
+		tc.trackDynamic(sec)
 		sec.Children(func() {
 			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.TdItemUsageLimits()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 			})
-			snap := ctrl.host.UsageLimitsSnapshot(sid)
 			shownAny := false
-			for _, acct := range snap.OwnAccounts() {
+			accounts := slices.DeleteFunc(ctrl.host.ChatUsage(blk.ID), func(a kongproto.ProviderAccountLimits) bool { return len(a.Windows) == 0 })
+			names := kit.LimitAccountNames(accounts)
+			for i, acct := range accounts {
+				top := float32(2)
+				if i > 0 {
+					top = 8
+				}
+				ui.Text(c, names[i]).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Padding(top, 8, 0, 8)
 				for _, w := range acct.Windows {
 					shownAny = true
 					pct := max(0.0, min(100.0, w.UsedPercent))
-					wLabel := w.Label
-					if wLabel == "" {
-						wLabel = string(w.Kind)
-					}
-					if acct.Driver != "" {
-						wLabel = string(acct.Driver) + " · " + wLabel
-					}
+					wLabel := kit.LimitWindowName(tx, w)
 					// A spend cap is read as money. An account without one has no
 					// percentage or bar to show.
 					valueText := fmt.Sprintf("%.0f%%", math.Round(pct))
@@ -919,9 +925,6 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 							})
 						}
 					})
-					if shownAny {
-						break
-					}
 				}
 			}
 			if !shownAny {

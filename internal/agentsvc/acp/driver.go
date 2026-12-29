@@ -170,6 +170,14 @@ func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSe
 		base.Env = agentsvc.ReplaceOrSetEnv(slices.Clone(base.Env), openCodeSettingsEnv, settings)
 	}
 
+	// Every program below the agent inherits this, which tells whose it is.
+	if cfg.SessionID != "" {
+		if len(base.Env) == 0 {
+			base.Env = os.Environ()
+		}
+		base.Env = agentsvc.ReplaceOrSetEnv(slices.Clone(base.Env), "KONG_SESSION_ID", cfg.SessionID)
+	}
+
 	return SpawnSpec{
 		Backend:        backend,
 		ExecutablePath: base.ExecutablePath,

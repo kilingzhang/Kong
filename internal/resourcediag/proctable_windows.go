@@ -5,6 +5,7 @@ package resourcediag
 import (
 	"fmt"
 	"strings"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,8 +20,8 @@ const (
 )
 
 var (
-	ntdllDLL                  = windows.NewLazySystemDLL("ntdll.dll")
-	procNtQueryInfoProcess    = ntdllDLL.NewProc("NtQueryInformationProcess")
+	ntdllDLL               = windows.NewLazySystemDLL("ntdll.dll")
+	procNtQueryInfoProcess = ntdllDLL.NewProc("NtQueryInformationProcess")
 )
 
 type winUnicodeString struct {
@@ -161,6 +162,60 @@ func ntQueryProcessCommandLine(h windows.Handle) (string, bool) {
 	return "", false
 }
 
-func processHasEnvEntry(_ int, _ string) bool {
-	return false
+// readWindowsParameters copies the start parameters out of another process of
+// this user. A 32-bit program shows those of its 64-bit side.
+func readWindowsParameters(pid int) (windows.Handle, *windows.RTL_USER_PROCESS_PARAMETERS) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
+	if err != nil {
+		return 0, nil
+	}
+	var basic windows.PROCESS_BASIC_INFORMATION
+	var peb windows.PEB
+	var params windows.RTL_USER_PROCESS_PARAMETERS
+	if windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), nil) == nil &&
+		readWindowsMemory(h, unsafe.Pointer(basic.PebBaseAddress), unsafe.Slice((*byte)(unsafe.Pointer(&peb)), unsafe.Sizeof(peb))) &&
+		readWindowsMemory(h, unsafe.Pointer(peb.ProcessParameters), unsafe.Slice((*byte)(unsafe.Pointer(&params)), unsafe.Sizeof(params))) {
+		return h, &params
+	}
+	_ = windows.CloseHandle(h)
+	return 0, nil
+}
+
+func readWindowsMemory(h windows.Handle, at unsafe.Pointer, buf []byte) bool {
+	if at == nil || len(buf) == 0 {
+		return false
+	}
+	var n uintptr
+	err := windows.ReadProcessMemory(h, uintptr(at), &buf[0], uintptr(len(buf)), &n)
+	return err == nil && n == uintptr(len(buf))
+}
+
+// maxWindowsEnvBytes bounds what is copied; Windows itself has no limit.
+const maxWindowsEnvBytes = 1 << 20
+
+func visitProcessEnv(pid int, visit func(entry []byte) bool) {
+	h, params := readWindowsParameters(pid)
+	if params == nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	units := make([]uint16, min(params.EnvironmentSize, maxWindowsEnvBytes)/2)
+	if len(units) == 0 || !readWindowsMemory(h, params.Environment, unsafe.Slice((*byte)(unsafe.Pointer(&units[0])), len(units)*2)) {
+		return
+	}
+	visitEnvBlock([]byte(string(utf16.Decode(units))), visit)
+}
+
+func processFolder(pid int) string {
+	h, params := readWindowsParameters(pid)
+	if params == nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	folder := params.CurrentDirectory.DosPath
+	units := make([]uint16, folder.Length/2)
+	if len(units) == 0 || !readWindowsMemory(h, unsafe.Pointer(folder.Buffer), unsafe.Slice((*byte)(unsafe.Pointer(&units[0])), len(units)*2)) {
+		return ""
+	}
+	return windows.UTF16ToString(units)
 }

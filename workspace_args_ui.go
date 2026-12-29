@@ -77,12 +77,6 @@ func (h *threadDetailsHost) BlockEffectiveServerAndRoot(blockID string) (string,
 func (h *threadDetailsHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(id)
 }
-func (h *threadDetailsHost) UserProjects() []agentproto.Project {
-	return h.a.chatCtrl().AgentUserProjects()
-}
-func (h *threadDetailsHost) ProjectDisplayName(tx locales.Messages, p agentproto.Project) string {
-	return kit.ProjectDisplayName(tx, p)
-}
 func (h *threadDetailsHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSession(id)
 }
@@ -144,35 +138,16 @@ func (h *threadDetailsHost) RenderAgentMarkdown(c *ui.Context, opts threaddetail
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }
-func (h *threadDetailsHost) HasRemoteHosts() bool                { return h.a.gwMgr().HasRemoteHosts() }
 func (h *threadDetailsHost) ServerLabel(sid string) string       { return h.a.gwMgr().ServerLabel(sid) }
 func (h *threadDetailsHost) LocalServerID() string               { return localServerID }
 func (h *threadDetailsHost) NormalizeServerID(sid string) string { return normalizeServerID(sid) }
-func (h *threadDetailsHost) SplitServerEntityID(id string) (string, string) {
-	return splitServerEntityID(id)
-}
-func (h *threadDetailsHost) EnvOptions() []threaddetails.EnvOption {
-	localLabel := h.a.gwMgr().ServerLabel(localServerID)
-	if hostName, err := os.Hostname(); err == nil {
-		hostName = strings.TrimSuffix(strings.TrimSpace(hostName), ".local")
-		if hostName != "" && h.a.prefs.Interface.Language != "zh-Hans" {
-			if lbl := kit.FirstDisplayHostLabel(hostName); lbl != "" {
-				localLabel = lbl
-			}
+func (h *threadDetailsHost) LocalDeviceLabel() string {
+	if hostName, err := os.Hostname(); err == nil && h.a.prefs.Interface.Language != "zh-Hans" {
+		if label := kit.FirstDisplayHostLabel(strings.TrimSuffix(strings.TrimSpace(hostName), ".local")); label != "" {
+			return label
 		}
 	}
-	out := []threaddetails.EnvOption{{ServerID: localServerID, Label: localLabel, IsLocal: true}}
-	for _, rec := range h.a.gwMgr().RemoteHostsSnapshot() {
-		if rec.Disabled {
-			continue
-		}
-		lbl := kit.HostRecordDisplayLabel(rec)
-		if lbl == "" {
-			lbl = rec.ID
-		}
-		out = append(out, threaddetails.EnvOption{ServerID: rec.ID, Label: lbl})
-	}
-	return out
+	return h.a.gwMgr().ServerLabel(localServerID)
 }
 func (h *threadDetailsHost) ThreadDetailsOpen() bool { return h.a.prefs.Interface.ThreadDetailsOpen }
 func (h *threadDetailsHost) SetThreadDetailsOpen(open bool) {
@@ -235,19 +210,22 @@ func (h *threadDetailsHost) Messages() locales.Messages { return h.a.msg() }
 func (h *threadDetailsHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
 func (h *threadDetailsHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn) }
 func (h *threadDetailsHost) HasGateway() bool           { return h.a.gateway() != nil }
-func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]threaddetails.LocalDevServerEntry, error) {
+func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid, root, sessionID string) ([]threaddetails.LocalDevServerEntry, error) {
 	var out kongrpc.WorkspacePortsListOutput
-	if err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root}, &out); err != nil {
+	if err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root, SessionID: rawSessionServiceEntityID(sessionID)}, &out); err != nil {
 		return nil, err
 	}
 	found := make([]threaddetails.LocalDevServerEntry, 0, len(out.Ports))
 	for _, p := range out.Ports {
-		found = append(found, threaddetails.LocalDevServerEntry{PID: p.PID, Port: p.Port, Command: p.Command})
+		if sessionID == "" && p.SessionID != "" {
+			continue // a chat that has not begun started nothing
+		}
+		found = append(found, threaddetails.LocalDevServerEntry{PID: p.PID, Port: p.Port, Command: p.Command, Managed: p.ServiceID != ""})
 	}
 	return found, nil
 }
-func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error {
-	_, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
+func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root, sessionID string, pid int) error {
+	_, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, SessionID: rawSessionServiceEntityID(sessionID), PID: pid})
 	return err
 }
 func (h *threadDetailsHost) CallNodeSessionServicesList(ctx context.Context, sid, sessionID string) ([]agentproto.SessionService, error) {
@@ -296,12 +274,6 @@ func (h *threadDetailsHost) SetProjectScripts(pid string, scripts []agentproto.P
 }
 func (h *threadDetailsHost) RunProjectScriptInTerminal(blockID string, script agentproto.ProjectScript) {
 	h.a.wsCtrl().RunProjectScriptInWorkspaceTerminal(blockID, script)
-}
-func (h *threadDetailsHost) SelectProjectForPane(blockID, pid string) {
-	h.a.chatCtrl().AgentSelectProjectForPane(blockID, pid)
-}
-func (h *threadDetailsHost) OpenProjectPicker(blockID string) {
-	h.a.chatCtrl().AgentOpenProjectPicker(blockID)
 }
 func (h *threadDetailsHost) CheckoutPRInWorktree(blockID, sid, root, pid, sessionID, ref string) {
 	h.a.worktreeUI().CheckoutPR(blockID, sid, root, pid, sessionID, ref)
@@ -398,9 +370,8 @@ func (h *threadDetailsHost) SetScheduledTaskBusy(taskKey string, busy bool) {
 	}
 	delete(h.a.settings.SchedTasks.BusyTaskKeys, taskKey)
 }
-func (h *threadDetailsHost) FetchUsageLimits(force bool) { h.a.usage.FetchLimits(force) }
-func (h *threadDetailsHost) UsageLimitsSnapshot(sid string) kongproto.LimitsSnapshot {
-	return h.a.usage.Limits[normalizeServerID(sid)]
+func (h *threadDetailsHost) ChatUsage(blockID string) []kongproto.ProviderAccountLimits {
+	return h.a.chatCtrl().ChatUsage(h.a.wsCtrl().EnsureLayout().Blocks[blockID])
 }
 func (h *threadDetailsHost) OrchestratorStatusLabel(
 	tx locales.Messages, viewStatus, sessStatus string, hasItems bool, msgCount int, state *agentproto.OrchestratorState,
@@ -435,9 +406,6 @@ func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(c *ui.Context, args threa
 		Palette: args.Palette, Tones: args.Tones, Surface: args.Surface, Tx: args.Tx,
 		BlockID: args.BlockID, Picker: picker, RepoPaths: args.RepoPaths,
 	})
-}
-func (h *threadDetailsHost) RenderProjectMonogram(c *ui.Context, dark bool, p kit.Palette, name string) {
-	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: dark, P: p, Name: name, Size: 17, Radius: 4})
 }
 func (h *threadDetailsHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []threaddetails.MenuActionItem) {
 	mapped := make([]kit.ActionSheetItem, len(items))

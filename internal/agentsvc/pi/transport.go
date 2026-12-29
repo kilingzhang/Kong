@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,6 +147,13 @@ func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
 }
 
 func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, error) {
+	// Every program below the agent inherits this, which tells whose it is.
+	if opts.SessionID != "" {
+		if len(opts.Spec.Env) == 0 {
+			opts.Spec.Env = os.Environ()
+		}
+		opts.Spec.Env = agentsvc.ReplaceOrSetEnv(slices.Clone(opts.Spec.Env), "KONG_SESSION_ID", opts.SessionID)
+	}
 	var pipes StdioPipes
 	var err error
 	if opts.Factory != nil {

@@ -10,6 +10,6 @@ func processCommandLine(_ int) (string, bool) {
 	return "", false
 }
 
-func processHasEnvEntry(_ int, _ string) bool {
-	return false
-}
+func visitProcessEnv(int, func([]byte) bool) {}
+
+func processFolder(int) string { return "" }

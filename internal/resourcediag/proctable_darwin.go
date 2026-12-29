@@ -35,6 +35,9 @@ func darwinPIDPath(pid int) string {
 	return string(bytes.TrimRight(buf[:n], "\x00"))
 }
 
+// procStatZombie is SZOMB of sys/proc.h.
+const procStatZombie = 5
+
 func snapshotProcessTable(includeCommand bool) ([]ProcEntry, error) {
 	table, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
@@ -56,6 +59,7 @@ func snapshotProcessTable(includeCommand bool) ([]ProcEntry, error) {
 			PPID:    int(item.Eproc.Ppid),
 			PGID:    int(item.Eproc.Pgid),
 			Started: processStart(*item),
+			Ended:   item.Proc.P_stat == procStatZombie,
 			Comm:    comm,
 		}
 		if includeCommand {
@@ -131,52 +135,52 @@ func readDarwinProcArgs(pid int) (string, bool) {
 	return strings.Join(args, " "), true
 }
 
-// processHasEnvEntry parses XNU's `kern.procargs2` environment vector following argv[argc-1].
-func processHasEnvEntry(pid int, needle string) bool {
+// visitProcessEnv reads the environment that follows argv[argc-1] in XNU's
+// `kern.procargs2` buffer. The system hides it for its own protected programs.
+func visitProcessEnv(pid int, visit func(entry []byte) bool) {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(raw) <= 4 {
-		return false
+		return
 	}
 	argc := int(int32(binary.LittleEndian.Uint32(raw[:4])))
 	if argc < 0 || argc > 4096 {
-		return false
+		return
 	}
-	buf := raw[4:]
-	execEnd := bytes.IndexByte(buf, 0)
-	if execEnd < 0 {
-		return false
+	_, rest, ok := bytes.Cut(raw[4:], []byte{0})
+	if !ok {
+		return
 	}
-	i := execEnd
-	for i < len(buf) && buf[i] == 0 {
-		i++
-	}
-	for skipped := 0; skipped < argc && i < len(buf); skipped++ {
-		end := bytes.IndexByte(buf[i:], 0)
-		if end < 0 {
-			return false
-		}
-		i += end + 1
-	}
-	want := []byte(needle)
-	for i < len(buf) {
-		for i < len(buf) && buf[i] == 0 {
-			i++
-		}
-		if i >= len(buf) {
-			break
-		}
-		end := bytes.IndexByte(buf[i:], 0)
-		var entry []byte
-		if end < 0 {
-			entry = buf[i:]
-			i = len(buf)
-		} else {
-			entry = buf[i : i+end]
-			i += end + 1
-		}
-		if bytes.Equal(entry, want) {
-			return true
+	rest = bytes.TrimLeft(rest, "\x00")
+	for range argc {
+		if _, rest, ok = bytes.Cut(rest, []byte{0}); !ok {
+			return
 		}
 	}
-	return false
+	visitEnvBlock(rest, visit)
+}
+
+const (
+	procPIDVnodePathInfo = 9
+	procVnodeInfoSize    = 152  // struct vnode_info
+	procVnodePathSize    = 1024 // MAXPATHLEN
+)
+
+var loadProcPIDInfo = sync.OnceValues(func() (func(int32, int32, uint64, *byte, int32) int32, error) {
+	var fn func(int32, int32, uint64, *byte, int32) int32
+	err := loadDarwinFunctions(map[string]any{"proc_pidinfo": &fn})
+	return fn, err
+})
+
+// processFolder reads the working folder out of struct proc_vnodepathinfo,
+// which holds the current and the root folder.
+func processFolder(pid int) string {
+	fn, err := loadProcPIDInfo()
+	if err != nil {
+		return ""
+	}
+	var buf [2 * (procVnodeInfoSize + procVnodePathSize)]byte
+	if fn(int32(pid), procPIDVnodePathInfo, 0, &buf[0], int32(len(buf))) != int32(len(buf)) {
+		return ""
+	}
+	return unix.ByteSliceToString(buf[procVnodeInfoSize : procVnodeInfoSize+procVnodePathSize])
 }

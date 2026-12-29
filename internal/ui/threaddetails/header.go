@@ -7,6 +7,8 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,73 +22,109 @@ const (
 	rpKindSideChat = "side-chat"
 )
 
-// CachedLocalDevServers queries listening TCP ports on the block's owning node on demand.
-func (ctrl *Controller) CachedLocalDevServers(blockID string) []LocalDevServerEntry {
-	if ctrl == nil || ctrl.host == nil || blockID == "" {
-		return nil
-	}
-	sid, root, _, _ := ctrl.host.BlockEffectiveServerAndRoot(blockID)
-	cleanRoot := strings.TrimSpace(root)
-	if cleanRoot == "" || !ctrl.host.HasGateway() {
-		return nil
-	}
-	cacheKey := ctrl.host.NormalizeServerID(sid) + "\x00" + cleanRoot
-	if ctrl.localServersCache.RootKey == cacheKey && !ctrl.localServersCache.CheckedAt.IsZero() && time.Since(ctrl.localServersCache.CheckedAt) < 8*time.Second {
-		return ctrl.localServersCache.Servers
-	}
-	if ctrl.localServersCache.Loading {
-		return ctrl.localServersCache.Servers
-	}
+const (
+	localServersCacheTTL    = 8 * time.Second
+	localServersCacheMax    = 32
+	localServersListTimeout = 4 * time.Second
+	// The computer gives a server 3 seconds to end by itself.
+	localServerStopTimeout = 10 * time.Second
+)
 
-	ctrl.localServersCache.Loading = true
-	ctrl.localServersCache.RootKey = cacheKey
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		found, err := ctrl.host.CallNodeWorkspacePortsList(ctx, sid, cleanRoot)
-		cancel()
-		if err != nil {
-			found = nil
+// localServers returns what is known about the servers of one chat, and where
+// to ask for them. Each chat has its own entry, so that two chats side by side
+// never show or replace each other's.
+func (ctrl *Controller) localServers(blockID, sessionID string) (entry *LocalServersCacheState, sid, root string) {
+	if ctrl == nil || ctrl.host == nil || blockID == "" {
+		return nil, "", ""
+	}
+	sid, root, _, _ = ctrl.host.BlockEffectiveServerAndRoot(blockID)
+	root = strings.TrimSpace(root)
+	if root == "" || !ctrl.host.HasGateway() {
+		return nil, "", ""
+	}
+	key := ctrl.host.NormalizeServerID(sid) + "\x00" + root + "\x00" + sessionID
+	entry = ctrl.localServersCache[key]
+	if entry == nil {
+		if ctrl.localServersCache == nil {
+			ctrl.localServersCache = make(map[string]*LocalServersCacheState)
 		}
-		ctrl.host.PostHubUIUpdate(func() {
-			ctrl.localServersCache.Loading = false
-			ctrl.localServersCache.CheckedAt = time.Now()
-			prevChanged := len(ctrl.localServersCache.Servers) != len(found)
-			if !prevChanged {
-				for i := range found {
-					if ctrl.localServersCache.Servers[i] != found[i] {
-						prevChanged = true
-						break
-					}
-				}
-			}
-			ctrl.localServersCache.Servers = found
-			if prevChanged {
-				ctrl.host.InvalidateAllWindows()
-			}
-		})
-	}()
-	return ctrl.localServersCache.Servers
+		if len(ctrl.localServersCache) >= localServersCacheMax {
+			maps.DeleteFunc(ctrl.localServersCache, func(_ string, old *LocalServersCacheState) bool {
+				return !old.Loading && len(old.Stopping) == 0 && time.Since(old.CheckedAt) > localServersCacheTTL
+			})
+		}
+		entry = &LocalServersCacheState{}
+		ctrl.localServersCache[key] = entry
+	}
+	return entry, sid, root
 }
 
-// StopWorkspaceDevServer terminates a listening dev server process on the workspace's owning node.
-func (ctrl *Controller) StopWorkspaceDevServer(blockID string, pid int) {
-	if ctrl == nil || ctrl.host == nil || blockID == "" || pid <= 1 {
-		return
+// CachedLocalDevServers returns the servers of a chat: what it started, and
+// what a person started in its folder. It asks the computer that has the
+// folder when the answer is old.
+func (ctrl *Controller) CachedLocalDevServers(blockID, sessionID string) []LocalDevServerEntry {
+	entry, sid, root := ctrl.localServers(blockID, sessionID)
+	if entry == nil {
+		return nil
 	}
-	sid, root, _, _ := ctrl.host.BlockEffectiveServerAndRoot(blockID)
-	cleanRoot := strings.TrimSpace(root)
-	if cleanRoot == "" || !ctrl.host.HasGateway() {
-		return
+	status := ctrl.host.SessionViewInfo(sessionID).Status
+	if entry.Loading || (time.Since(entry.CheckedAt) < localServersCacheTTL && entry.Status == status) {
+		return entry.Servers
 	}
+	entry.Loading, entry.Status = true, status
+	stops := entry.stops
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		err := ctrl.host.CallNodeWorkspacePortStop(ctx, sid, cleanRoot, pid)
+		ctx, cancel := context.WithTimeout(context.Background(), localServersListTimeout)
+		found, err := ctrl.host.CallNodeWorkspacePortsList(ctx, sid, root, sessionID)
 		cancel()
 		ctrl.host.PostHubUIUpdate(func() {
+			entry.Loading = false
+			if stops != entry.stops {
+				ctrl.host.InvalidateAllWindows()
+				return
+			}
+			entry.CheckedAt = time.Now()
+			// A computer that does not answer says nothing about its servers.
+			if err != nil || slices.Equal(entry.Servers, found) {
+				return
+			}
+			entry.Servers = found
+			ctrl.host.InvalidateAllWindows()
+		})
+	}()
+	return entry.Servers
+}
+
+func (ctrl *Controller) stoppingDevServer(blockID, sessionID string, pid int) bool {
+	entry, _, _ := ctrl.localServers(blockID, sessionID)
+	return entry != nil && entry.Stopping[pid]
+}
+
+// StopWorkspaceDevServer ends a server of the chat on the computer that has
+// its folder.
+func (ctrl *Controller) StopWorkspaceDevServer(blockID, sessionID string, pid int) {
+	entry, sid, root := ctrl.localServers(blockID, sessionID)
+	if entry == nil || pid <= 1 || entry.Stopping[pid] {
+		return
+	}
+	if entry.Stopping == nil {
+		entry.Stopping = make(map[int]bool)
+	}
+	entry.Stopping[pid] = true
+	ctrl.host.InvalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), localServerStopTimeout)
+		err := ctrl.host.CallNodeWorkspacePortStop(ctx, sid, root, sessionID, pid)
+		cancel()
+		ctrl.host.PostHubUIUpdate(func() {
+			delete(entry.Stopping, pid)
+			entry.stops++
+			entry.CheckedAt = time.Time{}
 			if err != nil {
 				ctrl.host.QueueErrorToast(err)
+			} else {
+				entry.Servers = slices.DeleteFunc(slices.Clone(entry.Servers), func(s LocalDevServerEntry) bool { return s.PID == pid })
 			}
-			ctrl.localServersCache.CheckedAt = time.Time{}
 			ctrl.host.InvalidateAllWindows()
 		})
 	}()
@@ -326,8 +364,6 @@ func (ctrl *Controller) OpenWorkspacePopover(c *ui.Context, blockID, subView str
 			if hasProj && root != "" {
 				ctrl.LoadWorkspacePopoverBranches(blockID, st, sid, root)
 			}
-		case "env":
-			st.MenusA.EnvMenuOpen = true
 		case "open_in":
 			st.MenusA.OpenInMenuOpen = true
 		case "git_menu":
@@ -449,17 +485,9 @@ func (ctrl *Controller) attachVisibilityContextMenu(c *ui.Context, p kit.Palette
 		itemID := spec.ID
 		vis := ctrl.host.IsItemVisible(itemID)
 		lbl := ItemLabel(tx, itemID)
-		desktopLbl := lbl
-		if !kit.IsPhoneWorkspace(c) {
-			if vis {
-				desktopLbl = "✓ " + lbl
-			} else {
-				desktopLbl = "   " + lbl
-			}
-		}
 		items = append(items, MenuActionItem{
-			Label:   desktopLbl,
-			Checked: vis && kit.IsPhoneWorkspace(c),
+			Label:   lbl,
+			Checked: vis,
 			Run:     func() { ctrl.host.SetItemVisible(itemID, !vis) },
 		})
 	}

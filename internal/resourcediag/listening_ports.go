@@ -4,13 +4,16 @@ package resourcediag
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,45 +22,47 @@ import (
 	"kong/internal/childproc"
 )
 
-// ListeningPort describes one local TCP listener owned by a workspace process.
+// ListeningPort describes one TCP listener and the process that holds it. A
+// socket shared by several processes has one entry for each.
 type ListeningPort struct {
 	PID     int
 	Port    int
 	Command string
+	// Localhost is whether an address of localhost reaches the listener.
+	Localhost bool
 }
 
-// DiscoverAllListeningPorts returns every non-Kong TCP listener on the host.
-// Discovery is best effort and returns nil when the platform has no supported
-// process-to-listener mapping.
+// DiscoverAllListeningPorts returns every non-Kong TCP listener on the host,
+// ordered by port. Discovery is best effort and returns nil when the platform
+// has no supported process-to-listener mapping.
 func DiscoverAllListeningPorts(ctx context.Context) []ListeningPort {
-	switch runtime.GOOS {
-	case "windows":
-		return discoverWindowsListeningPorts(ctx)
-	case "linux":
-		return discoverLinuxProcListeningPorts("", true)
-	default:
-		return discoverLsofListeningPorts(ctx, "")
-	}
+	ports, _ := discoverListeningPorts(ctx, false)
+	return ports
 }
 
-// DiscoverListeningPorts returns TCP listeners whose process cwd is
-// workspaceRoot or one of its descendants. This backs the workspace Servers
-// section and the idle-service safety net.
-func DiscoverListeningPorts(ctx context.Context, workspaceRoot string) []ListeningPort {
-	if workspaceRoot == "" {
-		return nil
-	}
-	if resolved, err := filepath.EvalSymlinks(workspaceRoot); err == nil && resolved != "" {
-		workspaceRoot = resolved
-	}
+func discoverListeningPorts(ctx context.Context, safetyProbe bool) (ports []ListeningPort, known bool) {
 	switch runtime.GOOS {
 	case "windows":
-		return discoverWindowsListeningPorts(ctx)
+		ports, known = discoverWindowsListeningPorts(ctx, safetyProbe)
 	case "linux":
-		return discoverLinuxProcListeningPorts(workspaceRoot, false)
+		ports, known = discoverLinuxProcListeningPorts(safetyProbe)
 	default:
-		return discoverLsofListeningPorts(ctx, workspaceRoot)
+		ports, known = discoverLsofListeningPorts(ctx, safetyProbe)
 	}
+	slices.SortStableFunc(ports, func(a, b ListeningPort) int {
+		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.PID, b.PID))
+	})
+	return ports, known
+}
+
+// localhostReaches reports whether a listener on host answers on localhost.
+func localhostReaches(host string) bool {
+	host = strings.Trim(host, "[]")
+	if host == "*" || host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsUnspecified() || ip.IsLoopback())
 }
 
 // ProbeListeningDescendantPIDs reports listening PIDs inside rootPID's process
@@ -73,7 +78,7 @@ func ProbeListeningDescendantPIDs(ctx context.Context, rootPID, minDepth int) (p
 	if err != nil || len(table) == 0 {
 		return nil, false
 	}
-	listeners, known := probeAllListeningPorts(ctx)
+	listeners, known := discoverListeningPorts(ctx, true)
 	if !known {
 		return nil, false
 	}
@@ -111,17 +116,6 @@ func matchListeningDescendantPIDs(table []ProcEntry, listeners []ListeningPort, 
 	}
 	sort.Ints(out)
 	return out
-}
-
-func probeAllListeningPorts(ctx context.Context) ([]ListeningPort, bool) {
-	switch runtime.GOOS {
-	case "windows":
-		return discoverWindowsListeningPortsWithStatus(ctx, true)
-	case "linux":
-		return discoverLinuxProcListeningPortsStatus("", true, true)
-	default:
-		return discoverLsofListeningPortsStatus(ctx, "", true)
-	}
 }
 
 func descendantPIDSetAtDepth(entries []ProcEntry, rootPID, minDepth int) map[int]bool {
@@ -203,12 +197,7 @@ func descendantPIDSet(entries []ProcEntry, rootPID int) map[int]bool {
 	return out
 }
 
-func discoverLsofListeningPorts(ctx context.Context, workspaceRoot string) []ListeningPort {
-	ports, _ := discoverLsofListeningPortsStatus(ctx, workspaceRoot, false)
-	return ports
-}
-
-func discoverLsofListeningPortsStatus(ctx context.Context, workspaceRoot string, safetyProbe bool) ([]ListeningPort, bool) {
+func discoverLsofListeningPorts(ctx context.Context, safetyProbe bool) ([]ListeningPort, bool) {
 	lsofBin, err := exec.LookPath("lsof")
 	if err != nil {
 		return nil, false
@@ -216,8 +205,7 @@ func discoverLsofListeningPortsStatus(ctx context.Context, workspaceRoot string,
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
-	var listenOut bytes.Buffer
-	var listenErr bytes.Buffer
+	var listenOut, listenErr bytes.Buffer
 	cmd := childproc.Command(ctx, lsofBin, "-Pan", "-iTCP", "-sTCP:LISTEN", "-Fpcn")
 	cmd.Stdout = &listenOut
 	cmd.Stderr = &listenErr
@@ -225,116 +213,58 @@ func discoverLsofListeningPortsStatus(ctx context.Context, workspaceRoot string,
 	if !lsofResultKnown(ctx, runErr, listenOut.Len(), listenErr.Len(), safetyProbe) {
 		return nil, false
 	}
+	return parseLsofListeners(listenOut.String(), os.Getpid(), safetyProbe), true
+}
 
-	type rawListener struct {
-		pid  int
-		comm string
-		port int
-	}
-	var listeners []rawListener
-	pidSet := make(map[int]bool)
-	selfPID := os.Getpid()
-	curPID := 0
-	curComm := ""
-	for _, line := range strings.Split(listenOut.String(), "\n") {
+// parseLsofListeners reads `lsof -Fpcn` output.
+func parseLsofListeners(out string, selfPID int, safetyProbe bool) []ListeningPort {
+	var listeners listenerSet
+	pid, comm := 0, ""
+	for line := range strings.SplitSeq(out, "\n") {
 		if len(line) < 2 {
 			continue
 		}
 		switch line[0] {
 		case 'p':
-			curPID, _ = strconv.Atoi(line[1:])
-			curComm = ""
+			pid, _ = strconv.Atoi(line[1:])
+			comm = ""
 		case 'c':
-			curComm = line[1:]
+			comm = line[1:]
 		case 'n':
-			if curPID <= 1 || curPID == selfPID || (!safetyProbe && (strings.EqualFold(curComm, "Kong") || strings.EqualFold(curComm, "kong"))) {
+			if pid <= 1 || pid == selfPID || (!safetyProbe && strings.EqualFold(comm, "kong")) {
 				continue
 			}
 			idx := strings.LastIndexByte(line, ':')
-			if idx < 0 {
+			if idx < 1 {
 				continue
 			}
-			port, pErr := strconv.Atoi(line[idx+1:])
-			if pErr != nil || port < minListeningPort(safetyProbe) || port > 65535 {
+			port, err := strconv.Atoi(line[idx+1:])
+			if err != nil || port < minListeningPort(safetyProbe) || port > 65535 {
 				continue
 			}
-			pidSet[curPID] = true
-			listeners = append(listeners, rawListener{pid: curPID, comm: curComm, port: port})
+			listeners.add(ListeningPort{PID: pid, Port: port, Command: path.Base(comm), Localhost: localhostReaches(line[1:idx])})
 		}
 	}
-	if len(listeners) == 0 {
-		return nil, true
-	}
-	if workspaceRoot == "" {
-		seenPorts := make(map[int]bool)
-		out := make([]ListeningPort, 0, len(listeners))
-		for _, listener := range listeners {
-			if seenPorts[listener.port] {
-				continue
-			}
-			seenPorts[listener.port] = true
-			out = append(out, ListeningPort{
-				PID:     listener.pid,
-				Port:    listener.port,
-				Command: path.Base(listener.comm),
-			})
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
-		return out, true
-	}
+	return listeners.ports
+}
 
-	var pidArg strings.Builder
-	first := true
-	for pid := range pidSet {
-		if !first {
-			pidArg.WriteByte(',')
-		}
-		first = false
-		pidArg.WriteString(strconv.Itoa(pid))
-	}
-	var cwdOut bytes.Buffer
-	var cwdErr bytes.Buffer
-	cwdCmd := childproc.Command(ctx, lsofBin, "-Pan", "-a", "-d", "cwd", "-p", pidArg.String(), "-Fn")
-	cwdCmd.Stdout = &cwdOut
-	cwdCmd.Stderr = &cwdErr
-	cwdRunErr := cwdCmd.Run()
-	if !lsofResultKnown(ctx, cwdRunErr, cwdOut.Len(), cwdErr.Len(), safetyProbe) {
-		return nil, false
-	}
+// listenerSet joins the addresses one process listens on under one port.
+type listenerSet struct {
+	ports []ListeningPort
+	index map[[2]int]int
+}
 
-	inWorkspace := make(map[int]bool)
-	cleanRoot := strings.TrimRight(workspaceRoot, "/")
-	curPID = 0
-	for _, line := range strings.Split(cwdOut.String(), "\n") {
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			curPID, _ = strconv.Atoi(line[1:])
-		case 'n':
-			dir := strings.TrimRight(line[1:], "/")
-			if curPID > 0 && (dir == cleanRoot || strings.HasPrefix(dir, cleanRoot+"/")) {
-				inWorkspace[curPID] = true
-			}
-		}
+func (s *listenerSet) add(entry ListeningPort) {
+	key := [2]int{entry.PID, entry.Port}
+	if at, ok := s.index[key]; ok {
+		s.ports[at].Localhost = s.ports[at].Localhost || entry.Localhost
+		return
 	}
-
-	seenPorts := make(map[int]bool)
-	var entries []ListeningPort
-	for _, listener := range listeners {
-		if !inWorkspace[listener.pid] || seenPorts[listener.port] {
-			continue
-		}
-		seenPorts[listener.port] = true
-		entries = append(entries, ListeningPort{
-			PID:     listener.pid,
-			Port:    listener.port,
-			Command: path.Base(listener.comm),
-		})
+	if s.index == nil {
+		s.index = make(map[[2]int]int)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Port < entries[j].Port })
-	return entries, true
+	s.index[key] = len(s.ports)
+	s.ports = append(s.ports, entry)
 }
 
 func lsofResultKnown(ctx context.Context, runErr error, stdoutLen, stderrLen int, strict bool) bool {
@@ -358,13 +288,12 @@ func lsofResultKnown(ctx context.Context, runErr error, stdoutLen, stderrLen int
 	return false
 }
 
-func discoverLinuxProcListeningPorts(workspaceRoot string, all bool) []ListeningPort {
-	ports, _ := discoverLinuxProcListeningPortsStatus(workspaceRoot, all, false)
-	return ports
-}
-
-func discoverLinuxProcListeningPortsStatus(workspaceRoot string, all, safetyProbe bool) ([]ListeningPort, bool) {
-	inodesToPort := make(map[string]int)
+func discoverLinuxProcListeningPorts(safetyProbe bool) ([]ListeningPort, bool) {
+	type socket struct {
+		port      int
+		localhost bool
+	}
+	sockets := make(map[string]socket) // by inode
 	readAny := false
 	for _, procNet := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		raw, err := os.ReadFile(procNet)
@@ -383,52 +312,36 @@ func discoverLinuxProcListeningPortsStatus(workspaceRoot string, all, safetyProb
 			if len(fields) < 10 || fields[3] != "0A" {
 				continue
 			}
-			_, portHex, ok := strings.Cut(fields[1], ":")
+			ipHex, portHex, ok := strings.Cut(fields[1], ":")
 			if !ok {
 				continue
 			}
-			port64, err := strconv.ParseInt(portHex, 16, 32)
-			if err != nil || port64 < int64(minListeningPort(safetyProbe)) || port64 > 65535 {
+			port, err := strconv.ParseInt(portHex, 16, 32)
+			if err != nil || port < int64(minListeningPort(safetyProbe)) || port > 65535 {
 				continue
 			}
-			inodesToPort[fields[9]] = int(port64)
+			sockets[fields[9]] = socket{port: int(port), localhost: procNetLocalhost(ipHex)}
 		}
 	}
 	if !readAny {
 		return nil, false
 	}
-	if len(inodesToPort) == 0 {
+	if len(sockets) == 0 {
 		return nil, true
 	}
-
-	cleanRoot := strings.TrimRight(workspaceRoot, "/")
 	procEntries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, false
 	}
 	selfPID := os.Getpid()
-	seenPorts := make(map[int]bool)
-	var out []ListeningPort
+	var out listenerSet
 	for _, ent := range procEntries {
-		if !ent.IsDir() {
+		pid, err := strconv.Atoi(ent.Name())
+		if err != nil || pid <= 1 || pid == selfPID {
 			continue
 		}
-		pid, pErr := strconv.Atoi(ent.Name())
-		if pErr != nil || pid <= 1 || pid == selfPID {
-			continue
-		}
-		if !all {
-			cwd, cErr := os.Readlink(filepath.Join("/proc", ent.Name(), "cwd"))
-			if cErr != nil {
-				continue
-			}
-			cwd = strings.TrimRight(cwd, "/")
-			if cwd != cleanRoot && !strings.HasPrefix(cwd, cleanRoot+"/") {
-				continue
-			}
-		}
-		fds, fErr := os.ReadDir(filepath.Join("/proc", ent.Name(), "fd"))
-		if fErr != nil {
+		fds, err := os.ReadDir(filepath.Join("/proc", ent.Name(), "fd"))
+		if err != nil {
 			continue
 		}
 		commBytes, _ := os.ReadFile(filepath.Join("/proc", ent.Name(), "comm"))
@@ -437,19 +350,25 @@ func discoverLinuxProcListeningPortsStatus(workspaceRoot string, all, safetyProb
 			continue
 		}
 		for _, fd := range fds {
-			target, tErr := os.Readlink(filepath.Join("/proc", ent.Name(), "fd", fd.Name()))
-			if tErr != nil || !strings.HasPrefix(target, "socket:[") {
+			target, err := os.Readlink(filepath.Join("/proc", ent.Name(), "fd", fd.Name()))
+			if err != nil || !strings.HasPrefix(target, "socket:[") {
 				continue
 			}
 			inode := strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")
-			if port, ok := inodesToPort[inode]; ok && !seenPorts[port] {
-				seenPorts[port] = true
-				out = append(out, ListeningPort{PID: pid, Port: port, Command: comm})
+			if found, ok := sockets[inode]; ok {
+				out.add(ListeningPort{PID: pid, Port: found.port, Command: comm, Localhost: found.localhost})
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
-	return out, true
+	return out.ports, true
+}
+
+// procNetLocalhost reads an address of /proc/net/tcp or tcp6, which is the
+// kernel's words in hex.
+func procNetLocalhost(ipHex string) bool {
+	return strings.Trim(ipHex, "0") == "" ||
+		(len(ipHex) == 8 && strings.HasSuffix(ipHex, "7F")) ||
+		ipHex == "00000000000000000000000001000000"
 }
 
 // minListeningPort keeps the Servers UI focused on user-level listeners while

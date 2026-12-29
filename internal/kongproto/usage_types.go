@@ -353,10 +353,12 @@ const SourceMagpie = "magpie"
 // DriverName names a provider that is not in AllProviders, and AccountName an
 // account that has no email.
 type ProviderAccountLimits struct {
-	Driver              ProviderKind    `json:"driver"`
-	DriverName          string          `json:"driverName,omitempty"`
-	AccountKey          string          `json:"accountKey"`
-	AccountName         string          `json:"accountName,omitempty"`
+	Driver      ProviderKind `json:"driver"`
+	DriverName  string       `json:"driverName,omitempty"`
+	AccountKey  string       `json:"accountKey"`
+	AccountName string       `json:"accountName,omitempty"`
+	// InstanceIDs are the agent's logins that use this account, such as "work".
+	InstanceIDs         []string        `json:"instanceIds,omitempty"`
 	Email               string          `json:"email,omitempty"`
 	WorkspaceID         string          `json:"workspaceId,omitempty"`
 	WorkspaceName       string          `json:"workspaceName,omitempty"`

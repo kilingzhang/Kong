@@ -325,7 +325,7 @@ func (u *Controller) renderUsageLimitsSection(
 }
 
 func usageAuthRequiredText(tx locales.Messages, prov kongproto.ProviderKind, hosts []string) string {
-	name := usageProviderDisplayName(prov)
+	name := kit.ProviderDisplayName(prov)
 	if len(hosts) == 1 {
 		return tx.UsageLimitsAuthExpiredOne(name, hosts[0])
 	}

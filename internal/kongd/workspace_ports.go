@@ -5,14 +5,17 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func (s *Server) registerWorkspacePortMethods() {
@@ -24,9 +27,12 @@ func (s *Server) registerWorkspacePortMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.RootPath) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "root_path is required")
 		}
-		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
-		if ports == nil {
-			ports = []kongrpc.WorkspacePortEntry{}
+		ports := []kongrpc.WorkspacePortEntry{}
+		for _, server := range s.workspaceServers(ctx, in.RootPath, in.SessionID) {
+			ports = append(ports, kongrpc.WorkspacePortEntry{
+				PID: server.PID, Port: server.Port, Command: server.Command,
+				SessionID: server.SessionID, ServiceID: server.ServiceID,
+			})
 		}
 		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
 	})
@@ -39,42 +45,71 @@ func (s *Server) registerWorkspacePortMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || in.PID <= 1 || strings.TrimSpace(in.RootPath) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "pid and root_path are required")
 		}
-		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
-		owned := false
-		for _, entry := range ports {
-			if entry.PID == in.PID {
-				owned = true
-				break
-			}
+		servers := s.workspaceServers(ctx, in.RootPath, in.SessionID)
+		at := slices.IndexFunc(servers, func(server resourcediag.WorkspaceServer) bool { return server.PID == in.PID })
+		if at < 0 {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "This server is not running any more.")
 		}
-		if !owned {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "pid is not a listening process inside root_path")
-		}
-		proc, err := os.FindProcess(in.PID)
-		if err != nil || proc == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "process not found")
-		}
-		if runtime.GOOS == "windows" {
-			_ = proc.Kill()
-		} else {
-			_ = proc.Signal(syscall.SIGTERM)
+		if err := stopWorkspaceServer(ctx, in.PID, servers[at].Started); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "The server could not be stopped: "+err.Error())
 		}
 		return map[string]any{"stopped": true, "pid": in.PID}, nil
 	})
 }
 
-func discoverWorkspaceListeningPorts(ctx context.Context, workspaceRoot string) []kongrpc.WorkspacePortEntry {
-	listeners := resourcediag.DiscoverListeningPorts(ctx, workspaceRoot)
-	if len(listeners) == 0 {
+func (s *Server) workspaceServers(ctx context.Context, root, sessionID string) []resourcediag.WorkspaceServer {
+	return resourcediag.DiscoverWorkspaceServers(ctx, resourcediag.ServerScope{
+		Root: filepath.Clean(strings.TrimSpace(root)), SessionID: strings.TrimSpace(sessionID),
+		Owners: s.resources.SessionOwners,
+	})
+}
+
+// workspaceServerGrace is how long a server may take to end by itself.
+const workspaceServerGrace = 3 * time.Second
+
+// stopWorkspaceServer returns once the process is gone, so a list asked for
+// afterwards no longer holds it. started guards against a reused number.
+func stopWorkspaceServer(ctx context.Context, pid int, started int64) error {
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	defer proc.Release()
+	end := func(signal os.Signal) error {
+		if !resourcediag.ProcessRuns(pid, started) {
+			return nil
+		}
+		if err := proc.Signal(signal); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
 		return nil
 	}
-	out := make([]kongrpc.WorkspacePortEntry, 0, len(listeners))
-	for _, listener := range listeners {
-		out = append(out, kongrpc.WorkspacePortEntry{
-			PID:     listener.PID,
-			Port:    listener.Port,
-			Command: listener.Command,
-		})
+	gone := func(within time.Duration) bool {
+		for deadline := time.Now().Add(within); time.Now().Before(deadline); {
+			if !resourcediag.ProcessRuns(pid, started) {
+				return true
+			}
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		return false
 	}
-	return out
+	if runtime.GOOS != "windows" { // which has no polite way for a program without a window
+		if err := end(syscall.SIGTERM); err != nil {
+			return err
+		}
+		if gone(workspaceServerGrace) {
+			return nil
+		}
+	}
+	if err := end(os.Kill); err != nil {
+		return err
+	}
+	if !gone(time.Second) {
+		return errors.New("it is still running")
+	}
+	return nil
 }

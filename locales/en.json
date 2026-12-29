@@ -5546,8 +5546,6 @@
   "tdItemUsageLimits": "Usage limits",
   "tdItemContextWindow": "Context window",
   "tdRunOnLabel": "Run on",
-  "tdWorkspaceLabel": "Workspace",
-  "tdCurrentCheckout": "Current checkout",
   "tdCopyFullPath": "Copy full path",
   "tdPathCopied": "Copied workspace path",
   "tdScriptIconLabel": "Icon",
@@ -5643,6 +5641,11 @@
   },
   "tdOpenSideChat": "New side chat",
   "tdUsageNoLimits": "No rate limit data yet",
+  "tdLimitHours": "{n}h",
+  "@tdLimitHours": {"placeholders": {"n": {"type": "int"}}},
+  "tdLimitDaily": "Daily",
+  "tdLimitWeekly": "Weekly",
+  "tdLimitMonthly": "Monthly",
   "tdContextTokensFormat": "{used} / {limit}",
   "@tdContextTokensFormat": {
     "placeholders": {

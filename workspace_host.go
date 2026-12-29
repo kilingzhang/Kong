@@ -681,7 +681,11 @@ func (h *workspaceHost) ThreadDetailsOpenWorkspacePopover(c *ui.Context, blockID
 	h.a.threadDetails().OpenWorkspacePopover(c, blockID, tab)
 }
 func (h *workspaceHost) CachedLocalDevServerPorts(chatBlockID string) []int {
-	raw := h.a.threadDetails().CachedLocalDevServers(chatBlockID)
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[chatBlockID]
+	if blk == nil {
+		return nil
+	}
+	raw := h.a.threadDetails().CachedLocalDevServers(blk.ID, blk.SessionID)
 	ports := make([]int, 0, len(raw))
 	for _, srv := range raw {
 		ports = append(ports, srv.Port)

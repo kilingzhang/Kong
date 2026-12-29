@@ -473,7 +473,7 @@ func (u *Controller) usageHiddenProvidersSet() map[kongproto.ProviderKind]bool {
 func (u *Controller) usageListedProviders() []kongproto.NamedProvider {
 	var out []kongproto.NamedProvider
 	for _, prov := range kongproto.AllProviders {
-		out = append(out, kongproto.NamedProvider{Kind: prov, Name: usageProviderDisplayName(prov)})
+		out = append(out, kongproto.NamedProvider{Kind: prov, Name: kit.ProviderDisplayName(prov)})
 	}
 	if u.metric() != "limits" {
 		return out
@@ -842,29 +842,6 @@ func (u *Controller) currentLimitPools() ([]kongproto.LimitPool, bool) {
 		now = time.Now()
 	}
 	return kongproto.CollectLimitPools(accounts, now), loading
-}
-
-func usageProviderDisplayName(p kongproto.ProviderKind) string {
-	switch p {
-	case kongproto.ProviderCodex:
-		return "Codex"
-	case kongproto.ProviderClaude:
-		return "Claude Code"
-	case kongproto.ProviderGrok:
-		return "Grok Build"
-	case kongproto.ProviderCursor:
-		return "Cursor"
-	case kongproto.ProviderOpenCode:
-		return "OpenCode"
-	case kongproto.ProviderAntigravity:
-		return "Antigravity"
-	case kongproto.ProviderPi:
-		return "Pi"
-	case kongproto.ProviderMuse:
-		return "Muse Code"
-	default:
-		return string(p)
-	}
 }
 
 func usageProviderIcon(p kongproto.ProviderKind) kit.IconRef {

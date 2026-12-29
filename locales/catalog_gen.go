@@ -27132,26 +27132,6 @@ func (msgs Messages) TdRunOnLabel() string {
 	return Catalog.Format(msgs.locale, "tdRunOnLabel", nil)
 }
 
-// TdWorkspaceLabel says "Workspace"
-// in the language the app shows.
-func TdWorkspaceLabel() string { return In(i18n.Locale()).TdWorkspaceLabel() }
-
-// TdWorkspaceLabel says "Workspace"
-// in the language of msgs.
-func (msgs Messages) TdWorkspaceLabel() string {
-	return Catalog.Format(msgs.locale, "tdWorkspaceLabel", nil)
-}
-
-// TdCurrentCheckout says "Current checkout"
-// in the language the app shows.
-func TdCurrentCheckout() string { return In(i18n.Locale()).TdCurrentCheckout() }
-
-// TdCurrentCheckout says "Current checkout"
-// in the language of msgs.
-func (msgs Messages) TdCurrentCheckout() string {
-	return Catalog.Format(msgs.locale, "tdCurrentCheckout", nil)
-}
-
 // TdCopyFullPath says "Copy full path"
 // in the language the app shows.
 func TdCopyFullPath() string { return In(i18n.Locale()).TdCopyFullPath() }
@@ -27582,6 +27562,46 @@ func TdUsageNoLimits() string { return In(i18n.Locale()).TdUsageNoLimits() }
 // in the language of msgs.
 func (msgs Messages) TdUsageNoLimits() string {
 	return Catalog.Format(msgs.locale, "tdUsageNoLimits", nil)
+}
+
+// TdLimitHours says "{n}h"
+// in the language the app shows.
+func TdLimitHours(n int) string { return In(i18n.Locale()).TdLimitHours(n) }
+
+// TdLimitHours says "{n}h"
+// in the language of msgs.
+func (msgs Messages) TdLimitHours(n int) string {
+	return Catalog.Format(msgs.locale, "tdLimitHours", map[string]any{"n": n})
+}
+
+// TdLimitDaily says "Daily"
+// in the language the app shows.
+func TdLimitDaily() string { return In(i18n.Locale()).TdLimitDaily() }
+
+// TdLimitDaily says "Daily"
+// in the language of msgs.
+func (msgs Messages) TdLimitDaily() string {
+	return Catalog.Format(msgs.locale, "tdLimitDaily", nil)
+}
+
+// TdLimitWeekly says "Weekly"
+// in the language the app shows.
+func TdLimitWeekly() string { return In(i18n.Locale()).TdLimitWeekly() }
+
+// TdLimitWeekly says "Weekly"
+// in the language of msgs.
+func (msgs Messages) TdLimitWeekly() string {
+	return Catalog.Format(msgs.locale, "tdLimitWeekly", nil)
+}
+
+// TdLimitMonthly says "Monthly"
+// in the language the app shows.
+func TdLimitMonthly() string { return In(i18n.Locale()).TdLimitMonthly() }
+
+// TdLimitMonthly says "Monthly"
+// in the language of msgs.
+func (msgs Messages) TdLimitMonthly() string {
+	return Catalog.Format(msgs.locale, "tdLimitMonthly", nil)
 }
 
 // TdContextTokensFormat says "{used} / {limit}"
