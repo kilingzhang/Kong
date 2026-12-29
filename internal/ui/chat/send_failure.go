@@ -238,3 +238,32 @@ func (a *Controller) renderFilesOffNotice(c *ui.Context, p kit.Palette, tx local
 	notice := agentPillNotice{key: "files-off-" + blk.ID, message: tx.ChatFilesOffFmt(device)}
 	a.renderFileAccessNotice(c, p, tx, notice, serverID, &sv.filesOffSetUp)
 }
+
+// renderOpenFilesNotice says that Kong on a computer the chat needs, the one it
+// lives on or the one with its files, has nearly used up the files it may have
+// open: soon no command starts there. It says so while there is still time to
+// do something about it.
+func (a *Controller) renderOpenFilesNotice(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, sess agentproto.Session) {
+	if blk == nil || sess.ID == "" {
+		return
+	}
+	for _, serverID := range []string{chatOwnerServerID(blk, sess), kit.SessionFilesServerID(sess)} {
+		card := a.nodeCard(serverID)
+		if card == nil || !card.Capabilities.OpenFilesLow {
+			continue
+		}
+		device := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID))
+		notice := agentPillNotice{key: "open-files-low-" + blk.ID, status: "warning", message: tx.ChatOpenFilesLowFmt(device)}
+		a.renderAgentPillNotice(c, p, notice, func() {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           notice.key + "-device-page",
+				Label:         tx.ChatDevicePage(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: a.Host.AgentMotionDisabled(c),
+				OnClick:       func() { a.Host.OpenDevicePage(serverID) },
+			})
+		})
+		return
+	}
+}

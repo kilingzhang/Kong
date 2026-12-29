@@ -7929,6 +7929,7 @@
   "devicesSharing": "Sharing",
   "devicesStatusOnline": "Online",
   "devicesStatusSlowLink": "Slow link",
+  "devicesStatusOpenFiles": "Too many open files",
   "devicesStatusOffline": "Offline",
   "devicesStatusOfflineSeen": "Offline · last seen {time}",
   "@devicesStatusOfflineSeen": {"placeholders": {"time": {"type": "String"}}},
@@ -8012,6 +8013,7 @@
   "networkAddressDetail": "Your other devices can reach this one at this address.",
   "devicesOfflineSentence": "It's turned off, asleep, or not on the internet.",
   "devicesSlowSentence": "A direct link is blocked, so Kong goes through a relay. Everything works, just slower.",
+  "devicesOpenFilesSentence": "It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them.",
   "devicesUpdateSentence": "It has an older Kong that can't work with this one. Update Kong on it.",
   "devicesNotRunningSentence": "Kong isn't running on this device, so your other devices can't reach it.",
   "devicesRefusedSentence": "It doesn't have this device in its list yet.",
@@ -8259,6 +8261,8 @@
       }
     }
   },
+  "chatOpenFilesLowFmt": "Kong on {device} has almost used up the files it may keep open. New commands there may soon fail.",
+  "@chatOpenFilesLowFmt": {"placeholders": {"device": {"type": "String"}}},
   "chatFilesOffFmt": "{device} can't open this project's files until file access is turned on there.",
   "@chatFilesOffFmt": {
     "placeholders": {

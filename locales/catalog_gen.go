@@ -42392,6 +42392,16 @@ func (msgs Messages) DevicesStatusSlowLink() string {
 	return Catalog.Format(msgs.locale, "devicesStatusSlowLink", nil)
 }
 
+// DevicesStatusOpenFiles says "Too many open files"
+// in the language the app shows.
+func DevicesStatusOpenFiles() string { return In(i18n.Locale()).DevicesStatusOpenFiles() }
+
+// DevicesStatusOpenFiles says "Too many open files"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusOpenFiles() string {
+	return Catalog.Format(msgs.locale, "devicesStatusOpenFiles", nil)
+}
+
 // DevicesStatusOffline says "Offline"
 // in the language the app shows.
 func DevicesStatusOffline() string { return In(i18n.Locale()).DevicesStatusOffline() }
@@ -43110,6 +43120,16 @@ func DevicesSlowSentence() string { return In(i18n.Locale()).DevicesSlowSentence
 // in the language of msgs.
 func (msgs Messages) DevicesSlowSentence() string {
 	return Catalog.Format(msgs.locale, "devicesSlowSentence", nil)
+}
+
+// DevicesOpenFilesSentence says "It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them."
+// in the language the app shows.
+func DevicesOpenFilesSentence() string { return In(i18n.Locale()).DevicesOpenFilesSentence() }
+
+// DevicesOpenFilesSentence says "It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them."
+// in the language of msgs.
+func (msgs Messages) DevicesOpenFilesSentence() string {
+	return Catalog.Format(msgs.locale, "devicesOpenFilesSentence", nil)
 }
 
 // DevicesUpdateSentence says "It has an older Kong that can't work with this one. Update Kong on it."
@@ -44262,6 +44282,16 @@ func ChatSendFilesDidNotOpenFmt(device string) string {
 // in the language of msgs.
 func (msgs Messages) ChatSendFilesDidNotOpenFmt(device string) string {
 	return Catalog.Format(msgs.locale, "chatSendFilesDidNotOpenFmt", map[string]any{"device": device})
+}
+
+// ChatOpenFilesLowFmt says "Kong on {device} has almost used up the files it may keep open. New commands there may soon fail."
+// in the language the app shows.
+func ChatOpenFilesLowFmt(device string) string { return In(i18n.Locale()).ChatOpenFilesLowFmt(device) }
+
+// ChatOpenFilesLowFmt says "Kong on {device} has almost used up the files it may keep open. New commands there may soon fail."
+// in the language of msgs.
+func (msgs Messages) ChatOpenFilesLowFmt(device string) string {
+	return Catalog.Format(msgs.locale, "chatOpenFilesLowFmt", map[string]any{"device": device})
 }
 
 // ChatFilesOffFmt says "{device} can't open this project's files until file access is turned on there."

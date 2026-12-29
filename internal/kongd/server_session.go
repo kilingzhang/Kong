@@ -482,6 +482,7 @@ func (s *Server) shouldExitEmptyLocked(now time.Time) bool {
 }
 
 func (s *Server) reapExpired() {
+	s.checkOpenFiles()
 	s.tickets.prune()
 	if s.remoteHost != nil {
 		s.remoteHost.Reap()

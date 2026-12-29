@@ -211,13 +211,35 @@ type deviceStatus struct {
 	// this device cannot tell whether it is online.
 	known bool
 	// problem names what is wrong, for the device page's sentence:
-	// "offline", "slow", "update", "stopped", "refused", or "paused".
+	// "offline", "slow", "files", "update", "stopped", "refused", or "paused".
 	problem string
 	online  bool
 	slow    bool
 }
 
 func (d *Controller) deviceItemStatus(tx locales.Messages, p kit.Palette, item deviceItem) deviceStatus {
+	st := d.deviceLinkStatus(tx, p, item)
+	if st.online && d.openFilesLow(item) {
+		// It matters more than a slow link: soon nothing starts there.
+		st.dot, st.problem = p.Warning, "files"
+		st.word = tx.DevicesStatusOnline() + " · " + tx.DevicesStatusOpenFiles()
+	}
+	return st
+}
+
+// openFilesLow reports whether Kong on the device says that it has nearly used
+// up the files it may have open.
+func (d *Controller) openFilesLow(item deviceItem) bool {
+	view := deviceNodeView{serverID: item.server, isIngress: item.server == localServerID}
+	if view.isIngress {
+		view.status = d.host.LocalServerSnapshot().Status
+	}
+	card := d.deviceNodeCard(view)
+	return card != nil && card.Capabilities.OpenFilesLow
+}
+
+// deviceLinkStatus is the status of a device by the link to it.
+func (d *Controller) deviceLinkStatus(tx locales.Messages, p kit.Palette, item deviceItem) deviceStatus {
 	now := time.Now()
 	switch {
 	case item.self:

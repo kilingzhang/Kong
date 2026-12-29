@@ -39,6 +39,7 @@ func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 		SupportsCreationMode:       isDarwin,
 		SupportsAttachedWorkspace:  access.files,
 		AttachedWorkspaceStatus:    access.filesStatus,
+		OpenFilesLow:               s.meshSync.openFiles.low.Load(),
 		Features:                   features,
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/childproc"
+	"kong/internal/fdlimit"
 	"kong/internal/kongproto"
 )
 
@@ -52,7 +53,9 @@ func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, b
 	configureRemoteExecProcess(cmd)
 
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
+	// Commands from other devices are how a computer without files left is
+	// looked into, so they may use the ones held back.
+	if err := fdlimit.WithSpare(cmd.Start); err != nil {
 		return out, fmt.Errorf("start command: %w", err)
 	}
 	timedOut := make(chan struct{})

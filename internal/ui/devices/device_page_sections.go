@@ -23,6 +23,8 @@ func (d *Controller) deviceProblem(tx locales.Messages, st deviceStatus) string 
 		return tx.DevicesOfflineSentence()
 	case "slow":
 		return tx.DevicesSlowSentence()
+	case "files":
+		return tx.DevicesOpenFilesSentence()
 	case "update":
 		return tx.DevicesUpdateSentence()
 	case "stopped":
@@ -47,6 +49,13 @@ func (d *Controller) renderDeviceProblemButton(c *ui.Context, p kit.Palette, tx 
 		kit.SettingsPrimaryButton(c, "device-start-"+item.id, p, tx.ServerStart()).
 			Disabled(snap.Ops.Connecting || snap.Ops.Stopping).
 			OnClick(d.host.ConnectServerAsync)
+	case "files":
+		if item.self {
+			snap := d.host.LocalServerSnapshot()
+			kit.SettingsButton(c, "device-restart-"+item.id, p, tx.ServerRestart()).
+				Disabled(snap.Ops.Busy || snap.Ops.Stopping).
+				OnClick(d.host.ConfirmRestartServer)
+		}
 	case "paused":
 		if item.rec != nil {
 			rec := *item.rec
@@ -387,6 +396,8 @@ func (d *Controller) renderStatusPopoverRow(c *ui.Context, p kit.Palette, tx loc
 	st := d.deviceItemStatus(tx, p, item)
 	word := st.word
 	switch {
+	case st.problem == "files":
+		word = tx.DevicesStatusOpenFiles()
 	case st.online && running > 0:
 		word = tx.DevicesRunningShort(running)
 	case st.online && st.slow:

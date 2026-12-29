@@ -305,3 +305,47 @@ func TestSavedComputersShowBeforeTheListArrives(t *testing.T) {
 		t.Fatalf("without the list the devices are %v, want the saved computers too", names)
 	}
 }
+
+// TestADeviceWhoseOpenFilesRunLowSaysSo: the list, the status popover's word
+// and the device's page say it, and this device offers to restart its server.
+func TestADeviceWhoseOpenFilesRunLowSaysSo(t *testing.T) {
+	h, d := devicePageFixture(t)
+	tx := h.Msg()
+	word := tx.DevicesStatusOnline() + " · " + tx.DevicesStatusOpenFiles()
+	tt := ui.NewTester(func(c *ui.Context) {
+		*c.Theme() = *ui.LightTheme()
+		p := kit.Colors(c.Theme().Dark)
+		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+		ui.Scroll(c.Key("devices-page-scroll")).Fill().Background(bg).Children(func() {
+			ui.Column(c).FillWidth().Padding(20, 24).Children(func() {
+				d.RenderDevicesSettings(c, p, card)
+			})
+		})
+	}, 680, 820)
+	tt.Frame()
+	if slices.Contains(tt.Texts(), word) {
+		t.Fatal("a device with files to spare counts as low")
+	}
+	h.remoteHosts[0].Card.Capabilities.OpenFilesLow = true
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), word) {
+		t.Fatalf("the list does not say it; texts=%v", tt.Texts())
+	}
+	saveDeviceRender(t, tt, "devices-open-files-low")
+	h.subpage = DevicePageSubpage("mini")
+	tt.Frame()
+	if texts := tt.Texts(); !slices.Contains(texts, tx.DevicesOpenFilesSentence()) || slices.Contains(texts, tx.ServerRestart()) {
+		t.Fatalf("another device's page is wrong; texts=%v", texts)
+	}
+	saveDeviceRender(t, tt, "device-page-open-files-low")
+
+	own := kongproto.NodeCard{}
+	own.Capabilities.OpenFilesLow = true
+	h.localSnap.Status.NodeCard = &own
+	h.subpage = DevicePageSubpage(localServerID)
+	tt.Frame()
+	if texts := tt.Texts(); !slices.Contains(texts, tx.DevicesOpenFilesSentence()) || !slices.Contains(texts, tx.ServerRestart()) {
+		t.Fatalf("this device's page is wrong; texts=%v", texts)
+	}
+	saveDeviceRender(t, tt, "this-device-open-files-low")
+}

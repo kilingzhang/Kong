@@ -281,3 +281,24 @@ func TestThisComputerSaysAtOnceThatItCannotOpenTheFiles(t *testing.T) {
 	d.a.chatCtrl().SwitchBlockSession(d.blk, own.ID)
 	d.showsNot(why)
 }
+
+// TestAChatSaysThatItsComputerRunsOutOfOpenFiles
+// (docs/incidents/2026-12-28-shared-folders-used-every-file-handle.md): while
+// there is still time, with the way to that computer's page.
+func TestAChatSaysThatItsComputerRunsOutOfOpenFiles(t *testing.T) {
+	d := newDevicePair(t)
+	tx := d.a.msg()
+	d.openRemoteWork()
+	why := tx.ChatOpenFilesLowFmt("build-box")
+	d.showsNot(why)
+	card := buildBoxCard(kongproto.AttachedWorkspaceStatusReady)
+	card.Capabilities.OpenFilesLow = true
+	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, card)
+	d.shows(why)
+	d.snapshot("open-files-low-chat")
+	if _, ok := d.tt.AccessByRole(ui.RoleButton, tx.ChatDevicePage()); !ok {
+		t.Fatalf("no way to the computer's page, texts=%v", d.tt.Texts())
+	}
+	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusReady))
+	d.showsNot(why)
+}

@@ -129,6 +129,7 @@ Reached from its row, from the chat chip's hover card, from the status popover, 
 | --- | --- | --- |
 | Offline | It's turned off, asleep, or not on the internet. | **Wake** when another of your devices can wake it, else none (none can yet) |
 | Slow link | A direct link is blocked, so Kong goes through a relay. Everything works, just slower. | **Check Network** |
+| Too many open files | It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them. | **Restart Server…** on this device, else none |
 | Needs update | It has an older Kong that can't work with this one. Update Kong on it. | None: a device that cannot talk to this one updates through its own updater (section 9) |
 | Not one of its devices | It doesn't have this device in its list yet. | **Add Device…** |
 | Kong isn't running (this device) | Kong isn't running on this device, so your other devices can't reach it. | **Start Server** |

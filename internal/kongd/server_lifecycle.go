@@ -134,6 +134,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.ExitEmpty {
 		reapInterval = s.exitEmptyPolicy().reapInterval
 	}
+	s.checkOpenFiles()
 	reapTicker := time.NewTicker(reapInterval)
 	defer reapTicker.Stop()
 

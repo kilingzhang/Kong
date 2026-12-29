@@ -536,6 +536,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			if !a.renderSendFailure(c, p, tx, blk, pv, sv) {
 				a.renderFilesOffNotice(c, p, tx, blk, sess, sv)
 			}
+			a.renderOpenFilesNotice(c, p, tx, blk, sess)
 			// Only a sent chat's messages wait in the outbox for its device.
 			offline := sess.ID != "" && a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
 				Palette: p, Tx: tx, CardBorder: tones.CardBorder, TextSecondary: tones.Secondary,

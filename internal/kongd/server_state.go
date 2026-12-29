@@ -29,6 +29,7 @@ type networkTransportRuntime struct {
 type meshSyncState struct {
 	device                  deviceInventoryState
 	access                  systemAccessState
+	openFiles               openFilesState
 	meshBackend             meshRegistrarBackend
 	meshRegistrar           *meshRegistrar
 	tailscaleMesh           *tailscaleMeshSync

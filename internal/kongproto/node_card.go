@@ -121,21 +121,24 @@ type WOLTarget struct {
 //
 //archlint:allow ARCH-STATE signed Ed25519 NodeCard JSON wire payload
 type NodeCapabilities struct {
-	OS                         string   `json:"os"`
-	Arch                       string   `json:"arch"`
-	Hostname                   string   `json:"hostname,omitempty"`
-	SupportsSSHOutbound        bool     `json:"supports_ssh_outbound"`
-	SupportsTailscale          bool     `json:"supports_tailscale"`
-	SupportsRemoteDesktop      bool     `json:"supports_remote_desktop"`
-	RemoteDesktopEnabled       bool     `json:"remote_desktop_enabled,omitempty"`
-	ScreenCaptureReady         bool     `json:"screen_capture_ready,omitempty"`
-	AccessibilityReady         bool     `json:"accessibility_ready,omitempty"`
-	SupportsResourceProtection bool     `json:"supports_resource_protection"`
-	SupportsKongCLI            bool     `json:"supports_kong_cli"`
-	SupportsCreationMode       bool     `json:"supports_creation_mode"`
-	SupportsAttachedWorkspace  bool     `json:"supports_attached_workspace,omitempty"`
-	AttachedWorkspaceStatus    string   `json:"attached_workspace_status,omitempty"`
-	Features                   []string `json:"features,omitempty"`
+	OS                         string `json:"os"`
+	Arch                       string `json:"arch"`
+	Hostname                   string `json:"hostname,omitempty"`
+	SupportsSSHOutbound        bool   `json:"supports_ssh_outbound"`
+	SupportsTailscale          bool   `json:"supports_tailscale"`
+	SupportsRemoteDesktop      bool   `json:"supports_remote_desktop"`
+	RemoteDesktopEnabled       bool   `json:"remote_desktop_enabled,omitempty"`
+	ScreenCaptureReady         bool   `json:"screen_capture_ready,omitempty"`
+	AccessibilityReady         bool   `json:"accessibility_ready,omitempty"`
+	SupportsResourceProtection bool   `json:"supports_resource_protection"`
+	SupportsKongCLI            bool   `json:"supports_kong_cli"`
+	SupportsCreationMode       bool   `json:"supports_creation_mode"`
+	SupportsAttachedWorkspace  bool   `json:"supports_attached_workspace,omitempty"`
+	AttachedWorkspaceStatus    string `json:"attached_workspace_status,omitempty"`
+	// OpenFilesLow is set while Kong there has nearly used up the files it may
+	// have open. Without any left it can start no program.
+	OpenFilesLow bool     `json:"open_files_low,omitempty"`
+	Features     []string `json:"features,omitempty"`
 }
 
 // MountStatus is whether the device can open another computer's project

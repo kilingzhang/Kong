@@ -3101,6 +3101,24 @@
        "routine": {
         "type": "string"
        },
+       "task": {
+        "description": "Task is the task that a chat or a Bot worked on when the run was started there. The run counts for that task as one of its own does.",
+        "properties": {
+         "device": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "number": {
+          "type": "integer"
+         },
+         "title": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
        "title": {
         "description": "Title is what the owner was called when the flow started.",
         "type": "string"
@@ -6325,6 +6343,10 @@
        "hostname": {
         "type": "string"
        },
+       "open_files_low": {
+        "description": "OpenFilesLow is set while Kong there has nearly used up the files it may have open. Without any left it can start no program.",
+        "type": "boolean"
+       },
        "os": {
         "type": "string"
        },
@@ -6533,6 +6555,10 @@
          },
          "hostname": {
           "type": "string"
+         },
+         "open_files_low": {
+          "description": "OpenFilesLow is set while Kong there has nearly used up the files it may have open. Without any left it can start no program.",
+          "type": "boolean"
          },
          "os": {
           "type": "string"

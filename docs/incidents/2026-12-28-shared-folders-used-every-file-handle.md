@@ -22,6 +22,8 @@ First, all watches of the process shared one budget of handles, and a folder tha
 
 Then the watch itself changed. On macOS all chats in a folder share one stream of FSEvents, which covers a whole tree without a handle for each file. Only the files a chat reads or writes are still watched one by one, with at most a quarter of the handles, because FSEvents says nothing about a file that a program keeps open.
 
+Last, a warning for whatever uses up the handles next. The server counts its open files every 10 seconds. From 80% on, the Devices page and the chats that need that computer say so. It holds 32 handles back for commands from other devices, so it can still be looked into when none is left.
+
 ## Guard
 
 - `TestWatchingLeavesHandlesForEverythingElse`
@@ -30,11 +32,16 @@ Then the watch itself changed. On macOS all chats in a folder share one stream o
 - `TestALogThatStaysOpenIsReported`
 - `TestCopiesOfTheProjectStayTrue`
 - `TestACommandNamesWhatItChangedLast`
+- `TestOthersLearnWhenOpenFilesRunLow`
+- `TestAFullComputerStillRunsCommandsFromOthers`
+- `TestAChatSaysThatItsComputerRunsOutOfOpenFiles`
 
 ## Not covered
 
 - A file that a program keeps open and that the chat has only seen in a listing shows its new size after up to 30 seconds, when the comparison with the disk finds it.
-- Something other than watching could still use up the handles.
+- Something other than watching could still use up the handles. Kong then warns, but frees nothing by itself.
+- Something that uses up a fifth of the handles within 10 seconds is faster than the warning.
+- When all programs of a computer together use up the files of the whole system, Kong neither warns nor has any held back.
 
 ## Lesson
 
