@@ -34,7 +34,8 @@ func TestBotUsageHasAnOwner(t *testing.T) {
 		t.Fatalf("TestBotRoutine: %v", err)
 	}
 	env.waitRuns(t, r.ID, 1)
-	env.clock.Advance(24 * time.Hour)
+	// The next day, but before the routine is due again: it would take the reply.
+	env.clock.Advance(16 * time.Hour)
 	env.driver.push(botTurnStep{reply: "Hi.", tokens: 50})
 	env.say(t, "Hi again")
 	env.svc.addBotUsage(env.bot.ID, agentproto.BotUsageWork, "", agentproto.ModelUse{Calls: 3, Tokens: 7})
