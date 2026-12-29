@@ -436,7 +436,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 
 ### 10.5 The task page
 
-**Top strip**: back to the list, "Tasks / T-128 · dev-remote", the place in the list ("1 / 9") with up and down to walk the list as it is filtered, and a menu with Copy name, Move to another device, and Delete.
+**Top strip**: back to the list, "Tasks / T-128 · dev-remote", the place in the list ("1 / 9") with up and down to walk the list as it is filtered, and a menu with New chat to work on it (while the home is in reach), Copy name, Move to another device, and Delete. On the phone the same menu is behind the dots in the bar.
 
 **Main column**, 700 pt wide:
 

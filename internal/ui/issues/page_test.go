@@ -315,6 +315,25 @@ func TestChatsOfATask(t *testing.T) {
 	}
 }
 
+// TestNewChatFromTheMenuOfATask: the dots at the top start a chat for the task,
+// as long as its home is in reach.
+func TestNewChatFromTheMenuOfATask(t *testing.T) {
+	s := open(t, "remote-128")
+	s.press(tx.IssuesMore())
+	s.press(tx.IssueStartChat())
+	if got := strings.Join(s.app.opened, ", "); got != "new chat for remote-128" || s.app.first != "" {
+		t.Errorf("opened %s with %q", got, s.app.first)
+	}
+	a := sampleTasks()
+	s = showPage(t, a, 1208, 1400)
+	a.away[devRemote] = true
+	s.ctl.openTask("remote-128")
+	s.settle()
+	s.press(tx.IssuesMore())
+	s.has(tx.IssueCopyName())
+	s.hasNot(tx.IssueStartChat())
+}
+
 func TestListByKeys(t *testing.T) {
 	s := showPage(t, sampleTasks(), 1208, 820)
 	s.app.takeCalls()

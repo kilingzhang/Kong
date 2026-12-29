@@ -229,11 +229,18 @@ func (d *pen) pageKeys(c *ui.Context, v *view) {
 // pageMenu is what the dots at the top of a task offer.
 func (d *pen) pageMenu(t *task) []item {
 	ctl, tx, ids := d.ctl, d.tx, []string{t.ID}
-	out := []item{{label: tx.IssueCopyName(), hint: ctl.host.ShortcutDisplayFor(ShortcutCopyName), do: func() { ctl.copyName(tx, ids) }}}
+	name := item{label: tx.IssueCopyName(), hint: ctl.host.ShortcutDisplayFor(ShortcutCopyName), do: func() { ctl.copyName(tx, ids) }}
 	if t.act == actGone {
-		return append(out, item{label: tx.IssuesRestore(), do: func() { ctl.restore(tx, ids) }})
+		return []item{name, {label: tx.IssuesRestore(), do: func() { ctl.restore(tx, ids) }}}
 	}
-	if whole, _ := t.Whole(); d.touch && whole != nil && ctl.issues().Reachable(t.IssueEntry) {
+	var out []item
+	reach := ctl.issues().Reachable(t.IssueEntry)
+	if reach {
+		// The "+" of the chats does the same, further down the page.
+		out = append(out, item{label: tx.IssueStartChat(), do: func() { ctl.host.StartChat(t.IssueEntry, "") }}, item{line: true})
+	}
+	out = append(out, name)
+	if whole, _ := t.Whole(); d.touch && whole != nil && reach {
 		// A press on the text does the same; nothing under a finger says so.
 		out = append(out, item{label: tx.IssueTextEdit(), do: func() { ctl.page("page", t.ID).write(whole.Description, whole.Description, "") }})
 	}
