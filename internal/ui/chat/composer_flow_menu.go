@@ -41,7 +41,7 @@ func (a *Controller) toggleFlowMenu(c *ui.Context, fc *composerRenderCtx) {
 		pv.Flow.menu.open = false
 		return
 	}
-	at := slices.IndexFunc(a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at), func(o agentchat.FlowOffer) bool { return o.FlowPick == fc.flow.offer.FlowPick })
+	at := slices.IndexFunc(a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at, pv.Flow.Pick), func(o agentchat.FlowOffer) bool { return o.FlowPick == fc.flow.offer.FlowPick })
 	pv.Flow.menu = flowMenuState{open: true, at: at, shown: -1, draft: pv.Draft}
 	if fc.vpFlags.touchTargets {
 		a.Host.BlurFocusedInputs(c)
@@ -63,7 +63,7 @@ func (a *Controller) handleFlowMenuKey(fc *composerRenderCtx, key ui.Key) bool {
 	if !m.open {
 		return false
 	}
-	offers := a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at)
+	offers := a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at, fc.Pv.Flow.Pick)
 	lines := len(offers) + 1
 	at := min(m.at, lines-1)
 	switch key {
@@ -108,7 +108,7 @@ func (a *Controller) renderFlowMenu(c *ui.Context, fc *composerRenderCtx, anchor
 				a.handleFlowMenuKey(fc, k)
 			}
 		}
-		d := flowMenuPen{composerRenderCtx: fc, a: a, offers: a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at), sheet: sheet, laid: panel.LayoutBounds().H > 0, rowH: 48}
+		d := flowMenuPen{composerRenderCtx: fc, a: a, offers: a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at, fc.Pv.Flow.Pick), sheet: sheet, laid: panel.LayoutBounds().H > 0, rowH: 48}
 		// A new chat says with its Worktree chip where the run works.
 		folder := fc.Blk.SessionID != "" && !a.AgentProjectLacksGit(fc.Proj)
 		scrolls, most := m.scroll.MaxY > 0, float32(math.MaxFloat32)

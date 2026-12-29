@@ -122,14 +122,35 @@ func (ctl *Controller) offersAt(tx locales.Messages, at agentchat.FlowPlace) []o
 }
 
 // FlowOffers are the Workflows a message can start in a project: the project's
-// own first.
-func (ctl *Controller) FlowOffers(tx locales.Messages, at agentchat.FlowPlace) []agentchat.FlowOffer {
-	all := ctl.offersAt(tx, at)
-	out := make([]agentchat.FlowOffer, len(all))
-	for i, o := range all {
-		out[i] = o.FlowOffer
+// own first. One that was picked and is not among them stands before them.
+func (ctl *Controller) FlowOffers(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) []agentchat.FlowOffer {
+	var out []agentchat.FlowOffer
+	if o, ok := ctl.brought(tx, at, pick); ok {
+		out = append(out, o.FlowOffer)
+	}
+	for _, o := range ctl.offersAt(tx, at) {
+		out = append(out, o.FlowOffer)
 	}
 	return out
+}
+
+// brought is a Workflow that was picked and is none of a project's: it counts in
+// another project, from where the user turned the message box to this one, or its
+// computer went away meanwhile. It stays the one that is picked.
+func (ctl *Controller) brought(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (offer, bool) {
+	t, ok := ctl.flows().Template(pick.ServerID, pick.ID)
+	if !ok || pick.Exact || t.BuiltIn || t.Base != "" ||
+		slices.ContainsFunc(ctl.offersAt(tx, at), func(o offer) bool { return o.FlowPick == pick }) {
+		return offer{}, false
+	}
+	o := ctl.offerOf(tx, pick, t)
+	if t.Project != nil {
+		o.About = withPlace(o.About, t.Project.Name)
+	}
+	if t.ServerID != at.ServerID {
+		o.About = withPlace(o.About, ctl.host.ServerLabel(t.ServerID))
+	}
+	return o, true
 }
 
 func (ctl *Controller) pickOffer(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (offer, bool) {
@@ -139,6 +160,9 @@ func (ctl *Controller) pickOffer(tx locales.Messages, at agentchat.FlowPlace, pi
 			return offer{}, false
 		}
 		return ctl.offerOf(tx, pick, t), true
+	}
+	if o, ok := ctl.brought(tx, at, pick); ok {
+		return o, true
 	}
 	all := ctl.offersAt(tx, at)
 	if len(all) == 0 {

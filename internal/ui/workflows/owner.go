@@ -227,11 +227,11 @@ func (d *pen) ownerActs(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
 		d.iconButton(c, "pause", pauseIcon, 24, 11, tx.FlowPause(), d.tones.Tertiary).OnClick(do(agentproto.FlowDoPause))
 	}
 	more := d.iconButton(c, "more", moreIcon, 24, 0, tx.FlowMore(), d.tones.Tertiary)
-	ctl.host.AttachMenu(c, d.p, more, "flow-part:"+a.Place+":"+a.Owner.ID, tx.FlowTitle(), func() []kit.ActionSheetItem {
-		return []kit.ActionSheetItem{
-			{Label: tx.FlowPhoneCanvas(), Run: func() { ctl.showRun(id, "") }},
-			{Separator: true},
-			{Label: tx.FlowEnd(), Destructive: true, Run: do(agentproto.FlowDoEnd)},
+	d.menu(c, more, "flow-part:"+a.Place+":"+a.Owner.ID, tx.FlowTitle(), func() []menuItem {
+		return []menuItem{
+			{icon: &kit.WorkflowIcon, label: tx.FlowPhoneCanvas(), run: func() { ctl.showRun(id, "") }},
+			{line: true},
+			{icon: &stopIcon, label: tx.FlowEnd(), danger: true, run: do(agentproto.FlowDoEnd)},
 		}
 	})
 }

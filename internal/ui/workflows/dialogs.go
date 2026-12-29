@@ -47,19 +47,17 @@ func (d *pen) field(c *ui.Context, key, label string, body func()) {
 	})
 }
 
-// choice is a button that shows what is picked and opens what it can be.
-func (d *pen) choice(c *ui.Context, key, title, word string, items func() []kit.ActionSheetItem) ui.Element {
+// choice is a button that shows what is picked, for a menu of what it can be.
+func (d *pen) choice(c *ui.Context, key, title, word string) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Height(kit.TouchReach(c, 28)).MaxWidth(320).Padding(0, 7, 0, 10).Radius(8).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).
 		KeepFocus().Label(title).Background(d.p.Text.Alpha(.06))
 	if kit.TouchHover(c, b) {
 		b.Background(d.p.Text.Alpha(.09))
 	}
-	b.Children(func() {
+	return b.Children(func() {
 		d.line(c, word, kit.FontLabel, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
 		pickIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 	})
-	d.ctl.host.AttachMenu(c, d.p, b, "flows-"+key, title, items)
-	return b
 }
 
 // confirmDialog asks before a run that is over is removed.

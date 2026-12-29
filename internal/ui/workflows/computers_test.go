@@ -17,22 +17,15 @@ import (
 
 // offers is what a menu offers, each with a star where it is picked.
 func (a *fakeApp) offers(key string) string {
-	build := a.menus[key]
-	if build == nil {
+	s := a.screen
+	if !s.opens(key) {
 		return ""
 	}
-	var out []string
-	for _, it := range build() {
-		word := it.Label
-		if it.Subtitle != "" {
-			word += " (" + it.Subtitle + ")"
-		}
-		if it.Checked {
-			word += "*"
-		}
-		out = append(out, word)
-	}
-	return strings.Join(out, " | ")
+	defer func() {
+		s.Key(0, ui.KeyEscape)
+		s.settle()
+	}()
+	return s.says()
 }
 
 // releaseThere keeps a Workflow of the user's own on the other computer, with
@@ -73,6 +66,7 @@ func showCarry(t *testing.T, a *fakeApp, at agentchat.FlowPlace, pick agentchat.
 		p := kit.Colors(th.Dark)
 		ui.Column(c.Key("root")).Fill().Padding(16).Background(p.Canvas).Children(func() { ctl.RenderFlowCarry(c, th, p, tx, at, pick) })
 	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
+	a.screen = s
 	s.settle()
 	return s
 }
@@ -87,7 +81,7 @@ func TestARunTakesAWorkflowFromAnotherComputer(t *testing.T) {
 	pick := agentchat.FlowPick{ServerID: devMac, ID: "wf_release"}
 	s := showCarry(t, a, at, pick)
 	var offered []string
-	for _, o := range s.ctl.FlowOffers(tx, at)[:3] {
+	for _, o := range s.ctl.FlowOffers(tx, at, agentchat.FlowPick{})[:3] {
 		offered = append(offered, o.Name+" ("+o.About+")")
 	}
 	if got := strings.Join(offered, " | "); !strings.HasPrefix(got, "写更新说明 (dev) | 发版 (打包，再传到 TestFlight · dev) | "+tx.FlowWordDevelopment()) {
@@ -179,7 +173,7 @@ func TestAChangeForEveryProjectCountsOnEveryComputer(t *testing.T) {
 		t.Fatalf("the page begins with %+v", s.ctl.at)
 	}
 	at := agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-kong"}
-	offers := s.ctl.FlowOffers(tx, at)
+	offers := s.ctl.FlowOffers(tx, at, agentchat.FlowPick{})
 	if offers[0].Name != tx.FlowWordDevelopment() || slices.ContainsFunc(offers[0].Steps, func(step agentchat.FlowStep) bool { return step.Name == tx.FlowWordReview() }) {
 		t.Fatalf("a chat on %s is offered %+v", devRemote, offers[0])
 	}
@@ -217,6 +211,39 @@ func TestAWorkflowThatCannotBeTakenAlong(t *testing.T) {
 	if id := a.send("发 0.3.0"); id == "" {
 		t.Fatalf("then nothing began: %q", a.toasts)
 	}
+}
+
+// A Workflow that was picked stays the one that starts, in a project it is not
+// kept for and when its computer goes away. Nobody else is offered it there.
+func TestThePickedWorkflowStays(t *testing.T) {
+	a := newFakeApp()
+	a.releaseThere()
+	own := a.homes[devRemote].keep(agentproto.FlowTemplate{Name: "发测试版", Project: kongProject, Drawing: flow.BuiltIn()[0].Drawing.Clone()})
+	s := showPage(t, a, 1280, 800)
+	kong, site := agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-kong"}, agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-site"}
+	stays := func(at agentchat.FlowPlace, pick agentchat.FlowPick, line string) {
+		t.Helper()
+		if o, ok := s.ctl.FlowOffer(tx, at, pick); !ok || o.FlowPick != pick {
+			t.Errorf("%s gives way to %q", line, o.Name)
+		}
+		lines := func(pick agentchat.FlowPick) (out []string) {
+			for _, o := range s.ctl.FlowOffers(tx, at, pick) {
+				out = append(out, o.Name+" ("+o.About+")")
+			}
+			return out
+		}
+		if got := lines(pick); got[0] != line {
+			t.Errorf("the picker begins with %q, not %q", got[0], line)
+		}
+		if got := lines(agentchat.FlowPick{}); at != kong && slices.Contains(got, line) {
+			t.Errorf("a new chat is offered %q", got)
+		}
+	}
+	stays(kong, agentchat.FlowPick{ServerID: devRemote, ID: own.ID}, "发测试版 ()")
+	stays(site, agentchat.FlowPick{ServerID: devRemote, ID: own.ID}, "发测试版 (Kong)")
+	a.away[devMac] = true
+	s.settle()
+	stays(site, agentchat.FlowPick{ServerID: devMac, ID: "wf_release"}, "发版 (打包，再传到 TestFlight · dev)")
 }
 
 // On which computer an agent of a node works is picked in the node's panel,
@@ -330,7 +357,7 @@ func TestWhichComputersAreOffered(t *testing.T) {
 	a.devices = a.devices[:1]
 	s = showPage(t, a, 1280, 900)
 	s.pressNode("build")
-	if s.hasNot(tx.FlowOnRuns()); a.menus["flow-on-who:build"] != nil {
+	if s.hasNot(tx.FlowOnRuns()); a.offers("flow-on-who:build") != "" {
 		t.Error("with one computer another one is offered")
 	}
 }
@@ -391,7 +418,7 @@ func TestANodeWhoseComputerIsAwayIsGivenToAnother(t *testing.T) {
 	}
 	s.shot("computers-run")
 	s.pressNode("build")
-	if a.menus["flow-give-build"] != nil {
+	if a.offers("flow-give-build") != "" {
 		t.Fatal("a node that works is offered to another computer")
 	}
 	// Waiting for the user is no reason to give it away either.

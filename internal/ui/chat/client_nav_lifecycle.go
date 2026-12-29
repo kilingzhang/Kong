@@ -392,6 +392,7 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 	blk := a.Host.EnsureLayout().Blocks[tabBlockID]
 	if blk != nil {
 		pv := a.State.EnsurePaneView(blk.ID)
+		a.leaveFlow(blk, pv)
 		pv.Issue, pv.ApartDraft = &ref, true
 		a.SwitchChatBlockToDraft(blk, projectID)
 		pv.TargetProjectID = projectID
@@ -401,7 +402,7 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 		return
 	}
 	pv := a.State.EnsurePaneView(blk.ID)
-	if pv.Flow = (FlowDraft{Pick: pv.Flow.Pick}); workflow {
+	if pv.Flow = (FlowDraft{}); workflow {
 		a.putFlowOn(blk, pv)
 	}
 	if first == "" {
@@ -476,12 +477,13 @@ func (a *Controller) startDraft(projectID, bindBlockID string, issue *agentproto
 	// Preserve existing unbound panes' target projects before updating the global default.
 	a.pinOtherUnboundPaneProjects(blk.ID)
 	pv := a.State.EnsurePaneView(blk.ID)
+	a.leaveFlow(blk, pv)
 	pv.Issue, pv.ApartDraft = issue, issue != nil
 	a.SwitchChatBlockToDraft(blk, projectID)
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
 	pv.PendingOrchestrationID = ""
-	pv.Flow = FlowDraft{Pick: pv.Flow.Pick} // a new chat is an ordinary one
+	pv.Flow = FlowDraft{} // a new chat is an ordinary one
 	pv.Cosmos = cosmos.DirectorState{}
 	pv.EmptyFluid = kit.PixelFluidState{}
 	pv.TargetProjectID = projectID

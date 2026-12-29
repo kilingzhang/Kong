@@ -511,7 +511,7 @@ func (d *pen) rows(c *ui.Context, m *listModel) {
 	}
 	if m.earlier > 0 {
 		word := d.tx.FlowListEarlier(m.earlier)
-		d.row(c, "earlier", word, 28, false, func() {
+		d.row(c, "earlier", word, 28, false, func(bool) {
 			d.line(c, word, kit.FontCaption, kit.WeightRegular, d.side.Meta)
 		}).OnClick(func() { st.more++ })
 	}
@@ -570,10 +570,12 @@ func (d *pen) groupHead(c *ui.Context, key, word string, at *placeName) (open bo
 	return !shut
 }
 
-// row is a line of the list; the one the page shows stands out.
-func (d *pen) row(c *ui.Context, key, label string, h float32, on bool, body func()) ui.Element {
+// row is a line of the list; the one the page shows stands out. body draws what
+// is in it, and is told whether the pointer is over it.
+func (d *pen) row(c *ui.Context, key, label string, h float32, on bool, body func(over bool)) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).FillWidth().Height(kit.TouchReach(c, h)).Padding(0, 9, 0, 10).Radius(8).Gap(8).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
 		KeepFocus().FocusRing(false).Label(label).AccessSelected(on)
+	over := kit.TouchHover(c, b)
 	switch {
 	case on && d.th.Dark:
 		b.Background(d.p.Text.Alpha(.10))
@@ -581,17 +583,17 @@ func (d *pen) row(c *ui.Context, key, label string, h float32, on bool, body fun
 		b.Background(d.p.Text.Alpha(.06))
 	case on:
 		b.Background(d.p.SurfaceRaised).Shadow(0, 1, 2, 0, ui.RGBA(23, 25, 38, .08))
-	case kit.TouchHover(c, b):
+	case over:
 		b.Background(d.p.Hover)
 	}
-	return b.Children(body)
+	return b.Children(func() { body(over) })
 }
 
 // runRow is a run: what it is for and how long it goes on, then its project,
 // its Workflow, the node it is at, and how far it has come.
 func (d *pen) runRow(c *ui.Context, r runRow) {
 	e, id := r.e, r.e.ID
-	row := d.row(c, "run-"+id, r.name, 44, d.ctl.at.run == id, func() {
+	row := d.row(c, "run-"+id, r.name, 44, d.ctl.at.run == id, func(bool) {
 		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				d.line(c, r.name, kit.FontBody, kit.WeightMedium, d.p.Text).Grow(1).MinWidth(0)
@@ -600,7 +602,11 @@ func (d *pen) runRow(c *ui.Context, r runRow) {
 			ui.Row(c.Key("meta")).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() { d.runMeta(c, r, kit.FontCaption) })
 		})
 	}).OnClick(func() { d.ctl.ShowRun(id) })
-	d.ctl.host.AttachContextMenu(c, d.p, row, "flow-run-"+id, r.name, func() []kit.ActionSheetItem { return d.runItems(e) })
+	menu := "flow-run-" + id
+	d.rowMenu(c, row, menu, r.name, func() []menuItem { return d.runItems(e) })
+	if d.ctl.rightMenu == menu && d.ctl.at.run != id {
+		row.Background(d.p.Hover) // the row the menu is of
+	}
 }
 
 // runTime says that a run waits for the user, how long it has gone on, or
@@ -676,28 +682,28 @@ func (d *pen) steps(c *ui.Context, steps string) {
 }
 
 // runItems are what can be done with a run from the list.
-func (d *pen) runItems(e *agentchat.FlowEntry) []kit.ActionSheetItem {
-	var items []kit.ActionSheetItem
+func (d *pen) runItems(e *agentchat.FlowEntry) []menuItem {
+	var items []menuItem
 	if owner, ok := d.owner(e); ok && !owner.gone {
-		items = append(items, kit.ActionSheetItem{Label: owner.open, Run: owner.show})
+		items = append(items, menuItem{icon: &owner.icon, label: owner.open, run: owner.show})
 	}
 	if !d.ctl.flows().Reachable(e) {
 		return items
 	}
 	if len(items) > 0 {
-		items = append(items, kit.ActionSheetItem{Separator: true})
+		items = append(items, menuItem{line: true})
 	}
 	id := e.ID
 	do := func(what string) func() { return func() { d.ctl.doRun(d.tx, id, what) } }
 	switch e.State {
 	case agentproto.FlowOver:
-		return append(items, kit.ActionSheetItem{Label: d.tx.FlowRemove(), Destructive: true, Run: func() { d.ctl.asked = id }})
+		return append(items, menuItem{icon: &trashIcon, label: d.tx.FlowRemove(), danger: true, run: func() { d.ctl.asked = id }})
 	case agentproto.FlowPaused:
-		items = append(items, kit.ActionSheetItem{Label: d.tx.FlowResume(), Run: do(agentproto.FlowDoResume)})
+		items = append(items, menuItem{icon: &playIcon, label: d.tx.FlowResume(), run: do(agentproto.FlowDoResume)})
 	default:
-		items = append(items, kit.ActionSheetItem{Label: d.tx.FlowPause(), Run: do(agentproto.FlowDoPause)})
+		items = append(items, menuItem{icon: &pauseIcon, label: d.tx.FlowPause(), run: do(agentproto.FlowDoPause)})
 	}
-	return append(items, kit.ActionSheetItem{Label: d.tx.FlowEnd(), Destructive: true, Run: do(agentproto.FlowDoEnd)})
+	return append(items, menuItem{icon: &stopIcon, label: d.tx.FlowEnd(), danger: true, run: do(agentproto.FlowDoEnd)})
 }
 
 // flowRow is a Workflow: its name and when it ran last, then what it does. The
@@ -708,14 +714,13 @@ func (d *pen) flowRow(c *ui.Context, r flowRow) {
 	sid, id := t.ServerID, t.ID
 	on := ctl.at.template == id && (t.BuiltIn || ctl.at.server == sid)
 	menu := "flow-row:" + sid + ":" + id
-	var row ui.Element
-	row = d.row(c, "tpl-"+sid+"-"+id, r.name, 42, on, func() {
+	row := d.row(c, "tpl-"+sid+"-"+id, r.name, 42, on, func(over bool) {
 		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c.Key("top")).FillWidth().Height(16).Gap(6).AlignItems(ui.Center).Children(func() {
 				d.line(c, r.name, kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
 				d.flowTag(c, r)
 				ui.Spacer(c)
-				if on || kit.TouchHover(c, row) || ctl.openMenu == menu {
+				if on || over || *d.slot() == menu || ctl.rightMenu == menu {
 					more := d.iconButton(c, "more", moreIcon, 20, 14, d.tx.FlowMore(), d.tones.Secondary).Margin(-2, -3)
 					d.menu(c, more, menu, r.name, func() []menuItem { return d.flowItems(t) })
 				} else if r.used > 0 {
@@ -726,7 +731,10 @@ func (d *pen) flowRow(c *ui.Context, r flowRow) {
 			d.line(c, about, kit.FontCaption, kit.WeightRegular, tone).MinWidth(0)
 		})
 	}).OnClick(func() { ctl.ShowWorkflow(sid, id) })
-	ctl.host.AttachContextMenu(c, d.p, row, menu, r.name, func() []kit.ActionSheetItem { return sheetItems(d.flowItems(t)) })
+	d.rowMenu(c, row, menu, r.name, func() []menuItem { return d.flowItems(t) })
+	if ctl.rightMenu == menu && !on {
+		row.Background(d.p.Hover)
+	}
 }
 
 // flowTag says that a Workflow comes with Kong, or which computer keeps it.

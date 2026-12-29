@@ -409,6 +409,7 @@ func (a *Controller) clearStaleChatBlockSession(blk *kit.UIBlock) {
 	}
 	prevSessionID := blk.SessionID
 	if pv := a.State.Panes[blk.ID]; pv != nil {
+		a.leaveFlow(blk, pv)
 		prevSV := a.State.EnsureSessionView(prevSessionID)
 		ApplyAgentPaneDraftToSession(prevSV, pv)
 		a.SavePersistedPaneDraft(blk, pv, "")
@@ -422,6 +423,7 @@ func (a *Controller) clearStaleChatBlockSession(blk *kit.UIBlock) {
 		pv.ComposerSelProject = ""
 		projID := a.agentDraftProjectIDForPane(blk, pv, "")
 		a.restorePersistedUnboundDraftToPane(projID, pv)
+		a.bringFlow(blk, pv)
 	}
 }
 
@@ -465,6 +467,8 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	// new one, leaves the room a block showed (docs/specs/hive.md 3).
 	blk.RoomID = a.chatGroupKey(blk, sessionID)
 	pv := a.State.EnsurePaneView(blk.ID)
+	a.leaveFlow(blk, pv)
+	defer a.bringFlow(blk, pv)
 	prevSessionID := blk.SessionID
 	prevOwnerKey := a.Host.ChatBlockOwnerKey(blk, prevSessionID, "")
 	nextOwnerKey := a.Host.ChatBlockOwnerKey(blk, sessionID, draftProjectID)

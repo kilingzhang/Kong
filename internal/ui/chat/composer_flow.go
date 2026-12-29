@@ -20,8 +20,9 @@ import (
 
 // FlowStart is what a message box knows of the Workflows it can start.
 type FlowStart interface {
-	// FlowOffers are the Workflows a run in a project can begin as.
-	FlowOffers(tx locales.Messages, at agentchat.FlowPlace) []agentchat.FlowOffer
+	// FlowOffers are the Workflows a run in a project can begin as, and the one
+	// that was picked where that is another project's.
+	FlowOffers(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) []agentchat.FlowOffer
 	// FlowOffer is the one that was picked, or the one to begin with for the
 	// zero pick or one that is gone.
 	FlowOffer(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentchat.FlowOffer, bool)
@@ -103,6 +104,47 @@ func (a *Controller) putFlowOff(pv *PaneView) {
 	pv.Flow = FlowDraft{Pick: pv.Flow.Pick}
 	pv.CompFocus.ComposerHandle.Focus()
 	a.Host.InvalidateAllWindows()
+}
+
+// The Workflow that is on belongs to a chat and what is being written there. A
+// message box that turns to another chat leaves it, and has it again when it
+// comes back.
+
+// leaveFlow takes the Workflow out of the message box of blk, which is about to
+// show another chat.
+func (a *Controller) leaveFlow(blk *kit.UIBlock, pv *PaneView) {
+	if key, _, _ := a.composerDraftKeyForPane(blk, pv, ""); key != "" && pv.Flow.On {
+		a.keepFlow(key, pv.Flow)
+	}
+	pv.Flow = FlowDraft{}
+}
+
+func (a *Controller) keepFlow(key string, flow FlowDraft) {
+	if a.flowsLeft == nil {
+		a.flowsLeft = make(map[string]FlowDraft)
+	}
+	flow.menu = flowMenuState{}
+	a.flowsLeft[key] = flow
+}
+
+// bringFlow gives the message box of blk the Workflow that was left in the chat
+// it shows now.
+func (a *Controller) bringFlow(blk *kit.UIBlock, pv *PaneView) {
+	key, _, _ := a.composerDraftKeyForPane(blk, pv, "")
+	pv.Flow = a.flowsLeft[key]
+	delete(a.flowsLeft, key)
+}
+
+// flowToTake is the Workflow of a message box that is turned to another
+// project. The one that shows goes along, also when nobody picked it.
+func (a *Controller) flowToTake(blk *kit.UIBlock, pv *PaneView) FlowDraft {
+	flow := pv.Flow
+	if at, ok := a.flowPlace(blk, pv); ok && flow.On {
+		if offer, ok := a.Host.FlowStart().FlowOffer(a.Host.Msg(), at, flow.Pick); ok {
+			flow.Pick = offer.FlowPick
+		}
+	}
+	return flow
 }
 
 // syncFlow turns a /workflow the user typed into the button that is on, and
@@ -415,7 +457,11 @@ func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
 		a.AgentRunMain(func() {
 			if err != nil {
 				if removeUnacceptedOptimisticAgentItem(sv, opt.ID) {
-					pv.Flow = kept
+					if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID == sessionID {
+						pv.Flow = kept
+					} else {
+						a.keepFlow(agentchat.SessionDraftKey(sessionID), kept)
+					}
 					a.RestoreAgentTurnDraftOnError(sessionID, blockID, req.Prompt, req.Attachments, req.Media, req.Skills, req.Mentions)
 				}
 				a.recordSendFailure(sv, sessionID, blockID, req.Prompt, false, err)
@@ -455,7 +501,10 @@ func (a *Controller) showFlowStart(blockID, sessionID string, opt *AgentRenderIt
 // finishFlowStart shows a new chat that was made for a run, with its message.
 func (a *Controller) finishFlowStart(plan createSessionTurnPlan, bindReq AgentTurnSubmitRequest, bind AgentCreatedSessionBind, run agentproto.Flow) {
 	flow := bindReq.Workflow
-	a.State.EnsurePaneView(bindReq.BlockID).Flow = FlowDraft{Pick: flow.Pick}
+	if blk := a.Host.EnsureLayout().Blocks[bindReq.BlockID]; blk == nil || blk.SessionID == "" {
+		a.State.EnsurePaneView(bindReq.BlockID).Flow = FlowDraft{}
+	}
+	delete(a.flowsLeft, agentchat.UnboundDraftKey(bindReq.ProjectID))
 	a.BindCreatedAgentSession(bindReq, bind)
 	a.Host.FlowStart().FlowBegan(flow.Place, flow.Pick, run)
 	a.Host.InvalidateAllWindows()

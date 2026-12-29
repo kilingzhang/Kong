@@ -180,10 +180,10 @@ func (d *pen) formField(c *ui.Context, id string, f agentproto.FlowField, values
 			if word == "" {
 				word = d.tx.FlowOwnChoose()
 			}
-			d.choice(c, key, name, word, func() []kit.ActionSheetItem {
-				var items []kit.ActionSheetItem
+			d.menu(c, d.choice(c, key, name, word), "flows-"+key, name, func() []menuItem {
+				var items []menuItem
 				for _, o := range f.Options {
-					items = append(items, kit.ActionSheetItem{Label: o, Checked: o == value, Run: func() { set(field, o) }})
+					items = append(items, menuItem{label: o, on: o == value, run: func() { set(field, o) }})
 				}
 				return items
 			})
@@ -652,11 +652,12 @@ func (d *pen) ownFields(c *ui.Context) {
 			ui.Column(c.Key(key)).FillWidth().Padding(6).Radius(10).Gap(6).Background(d.p.Text.Alpha(.035)).Children(func() {
 				ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					line("label", &f.Label, d.tx.FlowOwnFieldLabel())
-					d.choice(c, fmt.Sprintf("own-field-%d", key), d.tx.FlowOwnFieldKind(), fieldKindName(d.tx, f.Kind), func() []kit.ActionSheetItem {
-						var items []kit.ActionSheetItem
+					pick := fmt.Sprintf("own-field-%d", key)
+					d.menu(c, d.choice(c, pick, d.tx.FlowOwnFieldKind(), fieldKindName(d.tx, f.Kind)), "flows-"+pick, d.tx.FlowOwnFieldKind(), func() []menuItem {
+						var items []menuItem
 						for _, kind := range []string{agentproto.FlowFieldText, agentproto.FlowFieldLines, agentproto.FlowFieldChoice, agentproto.FlowFieldSwitch} {
 							was := f.Kind == kind || f.Kind == "" && kind == agentproto.FlowFieldText
-							items = append(items, kit.ActionSheetItem{Label: fieldKindName(d.tx, kind), Checked: was, Run: func() {
+							items = append(items, menuItem{label: fieldKindName(d.tx, kind), on: was, run: func() {
 								if !was {
 									f.Kind, f.Default = kind, ""
 								}

@@ -50,6 +50,7 @@ func showPhone(t *testing.T, a *fakeApp) *screen {
 		})
 		ctl.RenderDialogs(c, args)
 	}, phoneW, phoneH, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	a.screen = s
 	s.settle()
 	return s
 }

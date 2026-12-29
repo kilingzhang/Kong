@@ -47,7 +47,13 @@ func (a *fakeApp) menu(t *testing.T, key string) (out []string) {
 	t.Helper()
 	build := a.menus[key]
 	if build == nil {
-		t.Fatalf("no menu %q", key)
+		if !a.screen.opens(key) {
+			t.Fatalf("no menu %q", key)
+		}
+		out = a.screen.menuNames()
+		a.screen.Key(0, ui.KeyEscape)
+		a.screen.settle()
+		return out
 	}
 	for _, it := range build() {
 		if !it.Separator {

@@ -112,11 +112,20 @@ func TestTheListOfTheRuns(t *testing.T) {
 	s.press(tx.FlowListOnly(tx.FlowWordDevelopment()) + " " + tx.FlowListShowAll())
 
 	// What can be done with a run is on its row too.
-	if got := a.menu(t, "press:flow-run-run-1"); !slices.Equal(got, []string{tx.FlowOwnerOpenChat(), tx.FlowPause(), tx.FlowEnd()}) {
+	s.rightPress("Sign in with a passkey")
+	if got := s.menuNames(); !slices.Equal(got, []string{tx.FlowOwnerOpenChat(), tx.FlowPause(), tx.FlowEnd()}) {
 		t.Fatalf("a run under way offers %q", got)
 	}
-	a.pick(t, "press:flow-run-run-4", tx.FlowRemove())
+	s.shot("list-run-menu")
+	// Pressing another row takes its menu in place of that one.
+	s.rightPress("The menu closes too early")
+	if got := s.ctl.rightMenu; got != "flow-run-run-2" {
+		t.Fatalf("the menu of %q is open", got)
+	}
+	s.Key(0, ui.KeyEscape)
 	s.settle()
+	s.rightPress("Old news")
+	s.line(tx.FlowRemove())
 	s.has(tx.FlowRemoveTitle("Old news"))
 }
 
@@ -170,14 +179,44 @@ func TestTheListOfTheWorkflows(t *testing.T) {
 	s.shot("list-flows")
 
 	// Its menu is on its row as well, for the other button of the mouse.
-	at := "press:flow-row:" + devRemote + ":" + own.ID
-	if got := a.menu(t, at); !slices.Equal(got, []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}) {
+	// It opens at the pointer and is the one the button has, line by line.
+	x, y := s.rightPress(tx.FlowWordDevelopment())
+	if got := s.menuNames(); !slices.Equal(got, []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}) {
 		t.Fatalf("the row offers %q", got)
 	}
-	// Renaming puts the caret into its name.
+	first := s.menuItems()[0].Bounds
+	if first.X < x || first.X > x+12 || first.Y < y || first.Y > y+12 {
+		t.Fatalf("pressed at %v, %v the menu begins at %+v", x, y, first)
+	}
+	right, wide := s.says(), first.W
+	s.shot("list-row-menu")
+	s.Key(0, ui.KeyEscape)
+	s.settle()
+	if got := s.menuNames(); len(got) > 0 || s.ctl.rightMenu != "" {
+		t.Fatalf("Escape leaves %q", got)
+	}
+	at := s.ctl.at
+	s.pressMore(tx.FlowWordDevelopment())
+	if got := s.says(); got != right || s.menuItems()[0].Bounds.W != wide {
+		t.Fatalf("the button has %q, the other button of the mouse %q", got, right)
+	}
+	s.shot("list-more-menu")
+	s.Key(0, ui.KeyEscape)
+	s.settle()
+	// So has the row of a Workflow that the page does not show.
+	s.pressMore("Tidy up")
+	if got := s.menuNames(); len(got) == 0 || s.ctl.at != at {
+		t.Fatalf("the other row offers %q, the page shows %+v", got, s.ctl.at)
+	}
+	s.Key(0, ui.KeyEscape)
+	s.settle()
+	// The keys move in it as well. Renaming puts the caret into its name.
 	s.ctl.ShowWorkflow(devRemote, flow.BuiltInResearch)
 	s.settle()
-	a.pick(t, at, tx.FlowMenuRename())
+	s.rightPress(tx.FlowWordDevelopment())
+	s.Key(0, ui.KeyDown)
+	s.settle()
+	s.Key(0, ui.KeyEnter)
 	s.settle()
 	s.Type("Ship Kong")
 	s.Key(0, ui.KeyEnter)
@@ -186,8 +225,8 @@ func TestTheListOfTheWorkflows(t *testing.T) {
 		t.Fatalf("it is called %q", got)
 	}
 	// Where it counts is said by the chip beside its name, whose menu opens.
-	a.pick(t, at, tx.FlowScopeTitle())
-	s.settle()
+	s.rightPress("Ship Kong")
+	s.line(tx.FlowScopeTitle())
 	if s.ctl.openMenu != scopeMenu {
 		t.Fatalf("the menu %q is open", s.ctl.openMenu)
 	}

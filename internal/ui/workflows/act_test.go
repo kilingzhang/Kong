@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/client/agentchat"
@@ -385,6 +386,28 @@ func TestANarrowWindowAndAComputerOutOfReach(t *testing.T) {
 	s.press(tx.FlowTitle())
 	s.has(tx.FlowListRuns(), tx.FlowListFlows(), tx.FlowListRunning())
 	s.shot("narrow-list")
+	s.press(tx.FlowListFlows())
+	// The menus of its rows open on top of it, and it stays.
+	want := []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowScopeTitle(), tx.FlowMenuRuns()}
+	s.rightPress(tx.FlowWordSmallFix())
+	if got := s.menuNames(); !slices.Equal(got, want) {
+		t.Fatalf("in the open list a row offers %q", got)
+	}
+	s.shot("narrow-row-menu")
+	s.Key(0, ui.KeyEscape)
+	s.settle()
+	if got := s.menuNames(); len(got) > 0 || s.ctl.openMenu != switchMenu {
+		t.Fatalf("after Escape %q and the list %q are open", got, s.ctl.openMenu)
+	}
+	s.pressMore(tx.FlowWordSmallFix())
+	if got := s.menuNames(); !slices.Equal(got, want) || s.ctl.openMenu != switchMenu {
+		t.Fatalf("in the open list the button offers %q, open %q", got, s.ctl.openMenu)
+	}
+	s.shot("narrow-more-menu")
+	s.line(tx.FlowMenuRuns())
+	if s.ctl.openMenu != switchMenu {
+		t.Fatal("picking in a row's menu shut the list")
+	}
 	s.press(tx.FlowListFlows())
 	s.press(tx.FlowWordSmallFix())
 	if s.ctl.openMenu != "" {

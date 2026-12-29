@@ -111,7 +111,7 @@ func (p *flowPicker) giveOwn(n int) []string {
 	var names []string
 	waitTasks(p.t, p.tt, "the user's own Workflows", func() bool {
 		names = nil
-		for _, o := range p.a.workflowsUI().FlowOffers(p.tx, agentchat.FlowPlace{ServerID: localServerID, ProjectID: "proj-1"}) {
+		for _, o := range p.a.workflowsUI().FlowOffers(p.tx, agentchat.FlowPlace{ServerID: localServerID, ProjectID: "proj-1"}, agentchat.FlowPick{}) {
 			names = append(names, o.Name)
 		}
 		return len(names) == n+len(flow.BuiltIn())

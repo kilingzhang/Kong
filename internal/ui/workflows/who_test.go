@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 )
@@ -53,15 +54,7 @@ func TestWhoDoesANodeIsPickedInItsPanel(t *testing.T) {
 
 	// The menu has the agent of the run, the agents of the computer, and the
 	// chats of the nodes before this one: Merge comes after it.
-	var items []string
-	for _, it := range a.menus["flow-who-build"]() {
-		word := it.Label
-		if it.Checked {
-			word += "*"
-		}
-		items = append(items, word)
-	}
-	if got, want := strings.Join(items, " | "), strings.Join([]string{tx.FlowWhoRunAgent() + "*", "Codex", "Claude", "Grok", tx.FlowWhoSame(tx.FlowWordPlan())}, " | "); got != want {
+	if got, want := a.offers("flow-who-build"), strings.Join([]string{tx.FlowWhoRunAgent() + "*", "Codex", "Claude", "Grok", tx.FlowWhoSame(tx.FlowWordPlan())}, " | "); got != want {
 		t.Fatalf("the menu offers %q, not %q", got, want)
 	}
 	a.pick(t, "flow-who-build", tx.FlowWhoSame(tx.FlowWordPlan()))
@@ -83,6 +76,12 @@ func TestWhoDoesANodeIsPickedInItsPanel(t *testing.T) {
 	kept("codex++grok")
 	s.has(tx.FlowWhoLeads("Codex", 3))
 	s.shot("who-hive")
+	if !s.opens("flow-who-build") {
+		t.Fatal("who does it opens no menu")
+	}
+	s.shot("menu-who")
+	s.Key(0, ui.KeyEscape)
+	s.settle()
 	a.pick(t, "flow-hive-build", "Claude")
 	a.pick(t, "flow-hive-build", "Claude")
 	s.settle()
@@ -122,10 +121,8 @@ func TestWhoDoesANodeIsPickedInItsPanel(t *testing.T) {
 	a.picking = false
 
 	// A judge is another chat than the one it judges, and no hive.
-	for _, it := range a.menus["flow-who-review"]() {
-		if strings.Contains(it.Label, tx.FlowWordBuild()) {
-			t.Errorf("the judge can be %q", it.Label)
-		}
+	if got := a.offers("flow-who-review"); strings.Contains(got, tx.FlowWordBuild()) {
+		t.Errorf("the judge can be %q", got)
 	}
 	s.has(tx.FlowPanelWho())
 	s.hasNot(tx.FlowWhoHiveAdd())

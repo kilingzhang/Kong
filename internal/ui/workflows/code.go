@@ -313,16 +313,16 @@ func (d *pen) grantRows(c *ui.Context, b *board, n *node, edit bool) {
 		kit.NewTabIcon.DrawView(c, 10, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 		d.line(c, label, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
 	})
-	d.ctl.host.AttachMenu(c, d.p, add, "flow-grant-add-"+id, label, func() []kit.ActionSheetItem {
+	d.menu(c, add, "flow-grant-add-"+id, label, func() []menuItem {
 		cur := b.node(id)
 		var g agentproto.FlowGrants
 		if cur != nil && cur.Script != nil {
 			g = cur.Script.Grants
 		}
-		items := []kit.ActionSheetItem{}
+		items := []menuItem{}
 		for _, l := range lists {
 			key := adding + ":" + l.list
-			items = append(items, kit.ActionSheetItem{Label: l.hint, Run: func() {
+			items = append(items, menuItem{label: l.hint, run: func() {
 				if !b.code.turned[key] {
 					b.code.turn(key)
 				}
@@ -333,7 +333,7 @@ func (d *pen) grantRows(c *ui.Context, b *board, n *node, edit bool) {
 			on          bool
 		}{{grantFiles, d.tx.FlowGrantFiles(), g.Files}, {grantTask, d.tx.FlowGrantTask(), g.Task}, {grantTell, d.tx.FlowGrantTell(), g.Tell}} {
 			if !sw.on {
-				items = append(items, kit.ActionSheetItem{Label: sw.label, Run: func() { set(func(g *agentproto.FlowGrants) { addGrant(g, sw.list, "") }) }})
+				items = append(items, menuItem{label: sw.label, run: func() { set(func(g *agentproto.FlowGrants) { addGrant(g, sw.list, "") }) }})
 			}
 		}
 		return items

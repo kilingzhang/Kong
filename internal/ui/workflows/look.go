@@ -66,11 +66,12 @@ type pen struct {
 	surf  kit.AgentSurfaceSpec
 	st    kit.SidebarSessionColors
 	now   time.Time
-	// still leaves out motion, and phone says the page is a screen of a
-	// phone.
-	still bool
-	touch bool
-	phone bool
+	// still leaves out motion, phone says the page is a screen of a phone, and
+	// nested that it is drawing the list that is open under a button.
+	still  bool
+	touch  bool
+	phone  bool
+	nested bool
 }
 
 func (ctl *Controller) pen(c *ui.Context, th *ui.Theme, p kit.Palette, tx locales.Messages) *pen {

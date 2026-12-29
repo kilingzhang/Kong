@@ -37,6 +37,7 @@ func showSchedule(t *testing.T, a *fakeApp, f *ScheduleArgs, run string) *screen
 			}
 		})
 	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
+	a.screen = s
 	s.settle()
 	return s
 }

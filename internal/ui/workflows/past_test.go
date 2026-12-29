@@ -161,8 +161,9 @@ func TestARunIsKeptAsAWorkflow(t *testing.T) {
 	if s.ctl.at.run != "run-1" {
 		t.Fatalf("the page shows %+v", s.ctl.at)
 	}
-	a.pick(t, "flow-run-more", tx.FlowKeepRun())
-	s.settle()
+	s.press(tx.FlowMore())
+	s.shot("menu-run")
+	s.line(tx.FlowKeepRun())
 	calls := a.takeCalls()
 	if len(calls) != 1 || !strings.HasPrefix(calls[0], "template.save ") || !strings.HasSuffix(calls[0], `"changed":"`+changedFromRun+`"}`) {
 		t.Fatalf("keeping the run called %v", calls)

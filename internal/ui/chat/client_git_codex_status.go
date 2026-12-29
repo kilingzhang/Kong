@@ -154,6 +154,8 @@ func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
 			pv.PickerUI.ModelPickerQuery = ""
 		}
 		blk := a.Host.EnsureLayout().Blocks[blockID]
+		flow := a.flowToTake(blk, pv)
+		pv.Flow = flow
 		needDraftSwitch := false
 		if blk != nil && blk.Kind == kit.BlockKindAgentChat {
 			if blk.SessionID != "" {
@@ -189,7 +191,11 @@ func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
 			reqOtherSelected := agentchat.CloneBoolMap(pv.ReqDeck.ReqOtherSelected)
 			reqOtherText := agentchat.CloneStringMap(pv.ReqDeck.ReqOtherText)
 			reqMultiSelect := agentchat.CloneBoolMap(pv.ReqDeck.ReqMultiSelect)
+			pv.Flow = FlowDraft{}
 			a.SwitchChatBlockToDraft(blk, projectID)
+			if hasCarried || flow.On {
+				pv.Flow = flow
+			}
 			if hasCarried {
 				pv.Draft = draft
 				pv.PickerUI.SandboxOverride = draftSandbox

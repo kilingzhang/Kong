@@ -24,6 +24,7 @@ type Controller struct {
 	botDrafts            map[string]*botDraftEdit  // by draft ID, while the user edits them
 	botSecrets           map[string]*botSecretEdit // by request ID, while the user enters them
 	botHandoverGone      map[string]bool           // by card ID: the page is no longer open
+	flowsLeft            map[string]FlowDraft      // by draft key, while no message box shows the chat
 	lastInterruptAt      map[string]time.Time
 	lastResyncAt         map[string]time.Time
 	lastLateGitRefreshAt map[string]time.Time

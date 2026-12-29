@@ -96,20 +96,20 @@ func (d *pen) askAgents(b *board, node, server string) {
 }
 
 // onItems are the computers an agent can work on: that of the run first.
-func (d *pen) onItems(on string, set func(id string)) []kit.ActionSheetItem {
+func (d *pen) onItems(on string, set func(id string)) []menuItem {
 	now, known := d.ctl.host.Computer(on)
-	items := []kit.ActionSheetItem{{Label: d.tx.FlowOnRuns(), Checked: on == "", Run: func() { set("") }}}
+	items := []menuItem{{label: d.tx.FlowOnRuns(), on: on == "", run: func() { set("") }}}
 	for _, dev := range d.ctl.host.Devices() {
 		if dev.ID == "" {
 			continue
 		}
-		items = append(items, kit.ActionSheetItem{Label: dev.Label, Checked: on != "" && known && now.ServerID == dev.ServerID, Run: func() {
+		items = append(items, menuItem{label: dev.Label, on: on != "" && known && now.ServerID == dev.ServerID, run: func() {
 			d.ctl.host.LoadAgents(dev.ServerID)
 			set(dev.ID)
 		}})
 	}
 	if on != "" && now.Away {
-		items = append(items, kit.ActionSheetItem{Label: now.Label, Subtitle: d.tx.FlowOnAway(), Checked: true})
+		items = append(items, menuItem{label: now.Label, end: d.tx.FlowOnAway(), on: true})
 	}
 	return items
 }
@@ -149,7 +149,7 @@ func (d *pen) onRow(c *ui.Context, key, on string, set func(id string)) {
 		}
 		pickIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 	})
-	d.ctl.host.AttachMenu(c, d.p, row, "flow-on-"+key, d.tx.FlowOnTitle(), func() []kit.ActionSheetItem { return d.onItems(on, set) })
+	d.menu(c, row, "flow-on-"+key, d.tx.FlowOnTitle(), func() []menuItem { return d.onItems(on, set) })
 }
 
 // awayAt is the computer a node waits for because it is out of reach.
@@ -195,14 +195,14 @@ func (d *pen) giveButton(c *ui.Context, b *board, n *node) {
 	for _, dev := range to {
 		d.askAgents(b, n.ID, dev.ServerID)
 	}
-	d.ctl.host.AttachMenu(c, d.p, btn, "flow-give-"+n.ID, d.tx.FlowDoGive(), func() []kit.ActionSheetItem {
-		var items []kit.ActionSheetItem
+	d.menu(c, btn, "flow-give-"+n.ID, d.tx.FlowDoGive(), func() []menuItem {
+		var items []menuItem
 		for _, dev := range to {
 			hint := ""
 			if dev.ServerID == b.home() {
 				hint = d.tx.FlowOnRuns()
 			}
-			items = append(items, kit.ActionSheetItem{Label: dev.Label, Subtitle: hint, Run: func() {
+			items = append(items, menuItem{label: dev.Label, end: hint, run: func() {
 				who := agentproto.FlowAgent{Computer: dev.ID}
 				if was := b.engineOf(n); was != "" {
 					if a := d.ctl.agentOn(agentproto.FlowAgent{Agent: was}, dev.ServerID); a.Agent != was {

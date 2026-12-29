@@ -321,15 +321,15 @@ func (d *pen) wayAdd(c *ui.Context, b *board, n *node) {
 		kit.NewTabIcon.DrawView(c, 10, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 		d.line(c, label, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
 	})
-	d.ctl.host.AttachMenu(c, d.p, add, "flow-way-add-"+from, label, func() []kit.ActionSheetItem {
+	d.menu(c, add, "flow-way-add-"+from, label, func() []menuItem {
 		a := b.node(from)
 		if a == nil {
 			return nil
 		}
-		var items []kit.ActionSheetItem
+		var items []menuItem
 		for _, to := range b.reach(a) {
 			exit, _ := b.wayOut(a, to.ID, b.leadsBack(from, to.ID))
-			items = append(items, kit.ActionSheetItem{Label: say(d.tx, to.Name), Subtitle: exitName(d.tx, a.FlowNode, exit), Run: func() { d.ctl.connect(b, d.tx, from, to.ID) }})
+			items = append(items, menuItem{label: say(d.tx, to.Name), end: exitName(d.tx, a.FlowNode, exit), run: func() { d.ctl.connect(b, d.tx, from, to.ID) }})
 		}
 		return items
 	})
@@ -395,10 +395,10 @@ func (d *pen) wayRow(c *ui.Context, b *board, n *node, w agentproto.FlowWire, ex
 					d.wayMark(c, n, w.Exit, tone)
 					pickIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 				})
-				d.ctl.host.AttachMenu(c, d.p, pick, "flow-way-"+id, d.tx.FlowWayExit(), func() []kit.ActionSheetItem {
-					var items []kit.ActionSheetItem
+				d.menu(c, pick, "flow-way-"+id, d.tx.FlowWayExit(), func() []menuItem {
+					var items []menuItem
 					for _, exit := range exits {
-						items = append(items, kit.ActionSheetItem{Label: exitName(d.tx, n.FlowNode, exit), Checked: exit == w.Exit, Run: func() { d.ctl.setExit(b, d.tx, id, exit) }})
+						items = append(items, menuItem{label: exitName(d.tx, n.FlowNode, exit), on: exit == w.Exit, run: func() { d.ctl.setExit(b, d.tx, id, exit) }})
 					}
 					return items
 				})

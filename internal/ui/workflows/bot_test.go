@@ -155,6 +155,7 @@ func showRoutine(t *testing.T, a *fakeApp, f *RoutineArgs) *screen {
 		f.Set = func(next *agentproto.BotRoutineFlow) { f.Flow = next }
 		ui.Column(c.Key("root")).Fill().Padding(16).Gap(4).Background(p.Canvas).Children(func() { ctl.RenderRoutineField(c, *f) })
 	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
+	a.screen = s
 	s.settle()
 	return s
 }

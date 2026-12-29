@@ -144,6 +144,7 @@ type fakeApp struct {
 	agents  map[string][]string // the agents of a computer, where they are not the usual ones
 	picking bool                // a press in the picker of an agent leaves it open
 	menus   map[string]func() []kit.ActionSheetItem
+	screen  *screen
 	me      kit.UserPicture
 	// moves draws with motion, which most tests do without, and sides counts
 	// how often the app was turned to the Workflow side.
@@ -798,17 +799,119 @@ func (a *fakeApp) takeCalls() []string {
 // pick runs the item of a menu that a button opens.
 func (a *fakeApp) pick(t *testing.T, key, label string) {
 	t.Helper()
-	build := a.menus[key]
-	if build == nil {
+	if build := a.menus[key]; build != nil {
+		for _, it := range build() {
+			if it.Label == label && it.Run != nil {
+				it.Run()
+				return
+			}
+		}
+		t.Fatalf("menu %q has no %q", key, label)
+	}
+	s := a.screen
+	if s == nil || !s.opens(key) {
 		t.Fatalf("no menu %q, have %v", key, a.menus)
 	}
-	for _, it := range build() {
-		if it.Label == label && it.Run != nil {
-			it.Run()
+	s.line(label)
+}
+
+// opens has a menu of the page open, and reports whether there is one.
+func (s *screen) opens(key string) bool {
+	slot := &s.ctl.openMenu
+	if s.ctl.openMenu == switchMenu {
+		slot = &s.ctl.innerMenu
+	}
+	*slot = key
+	s.settle()
+	if len(s.menuItems()) > 0 {
+		return true
+	}
+	*slot = ""
+	s.settle()
+	return false
+}
+
+// menuItems are the lines of the menu that is open, from the top.
+func (s *screen) menuItems() []ui.AccessInfo {
+	var out []ui.AccessInfo
+	for _, n := range s.AccessAll() {
+		if n.Role == ui.RoleMenuItem && n.Bounds.W > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// line presses a line of the menu that is open.
+func (s *screen) line(label string) {
+	s.t.Helper()
+	for _, n := range s.menuItems() {
+		if n.Name == label && !n.Disabled {
+			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.settle()
 			return
 		}
 	}
-	t.Fatalf("menu %q has no %q", key, label)
+	s.t.Fatalf("the menu has no %q, it has %q", label, s.menuNames())
+}
+
+// says are those lines with what stands at their end, and a star at what is
+// picked.
+func (s *screen) says() string {
+	var out []string
+	for _, n := range s.menuItems() {
+		word := n.Name
+		if n.Description != "" {
+			word += " (" + n.Description + ")"
+		}
+		if n.Checked {
+			word += "*"
+		}
+		out = append(out, word)
+	}
+	return strings.Join(out, " | ")
+}
+
+func (s *screen) menuNames() []string {
+	var out []string
+	for _, n := range s.menuItems() {
+		out = append(out, n.Name)
+	}
+	return out
+}
+
+// inRow is where a row of the list stands.
+func (s *screen) inRow(name string) ui.Rect {
+	s.t.Helper()
+	for _, n := range s.AccessAll() {
+		if n.Role == ui.RoleButton && n.Name == name && n.Bounds.W > listW-30 {
+			return n.Bounds
+		}
+	}
+	s.t.Fatalf("the list has no row %q", name)
+	return ui.Rect{}
+}
+
+// rightPress presses a row of the list with the other button of the mouse, near
+// its left end, and returns where.
+func (s *screen) rightPress(name string) (x, y float32) {
+	s.t.Helper()
+	b := s.inRow(name)
+	x, y = b.X+40, b.Y+b.H/2
+	s.RightClickAt(x, y)
+	s.settle()
+	return x, y
+}
+
+// pressMore presses the button that a row of the list has at its end while the
+// pointer is over it.
+func (s *screen) pressMore(name string) {
+	s.t.Helper()
+	b := s.inRow(name)
+	s.Move(b.X+30, b.Y+b.H/2)
+	s.settle()
+	s.ClickAt(b.X+b.W-16, b.Y+13)
+	s.settle()
 }
 
 // screen is the Workflow side in a window.
@@ -903,6 +1006,7 @@ func showOwn(t *testing.T, a *fakeApp, id string, w, h int) *screen {
 	own := a.ofYours(id)
 	s := showPage(t, a, w, h)
 	s.ctl.ShowWorkflow(devRemote, own.ID)
+	a.screen = s
 	s.settle()
 	return s
 }
@@ -922,6 +1026,7 @@ func showPage(t *testing.T, a *fakeApp, w, h int) *screen {
 			ctl.RenderDialogs(c, args)
 		})
 	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
+	a.screen = s
 	s.settle()
 	return s
 }
@@ -951,13 +1056,7 @@ func (s *screen) menuLines(button string) []string {
 	if s.ctl.openMenu == "" {
 		s.press(button)
 	}
-	var out []string
-	for _, n := range s.AccessAll() {
-		if n.Role == ui.RoleMenuItem && n.Bounds.W > 0 {
-			out = append(out, n.Name)
-		}
-	}
-	return out
+	return s.menuNames()
 }
 
 // choose picks a line of the menu that a button opens.
@@ -966,14 +1065,7 @@ func (s *screen) choose(button, line string) {
 	if s.ctl.openMenu == "" {
 		s.press(button)
 	}
-	for _, n := range s.AccessAll() {
-		if n.Role == ui.RoleMenuItem && n.Name == line && !n.Disabled && n.Bounds.W > 0 {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
-			s.settle()
-			return
-		}
-	}
-	s.t.Fatalf("the menu %q has no %q, it has %q", s.ctl.openMenu, line, s.menuLines(button))
+	s.line(line)
 }
 
 // begin opens a chat for the Workflow that shows, writes what is wanted there,

@@ -275,8 +275,15 @@ func (d *pen) switcher(c *ui.Context, a PageArgs) {
 		panel.Column().Margin(5, 0, 0, 0).Width(listW+24).Height(max(260, min(560, a.H-70))).Radius(12).Clip().Background(d.surf.PopoverBg).Border(.5, d.p.Text.Alpha(.14)).
 			Shadow(0, 8, 28, 0, ui.RGBA(15, 18, 30, .18)).Label(d.tx.FlowTitle())
 		a.HeaderH, a.Lead = 0, nil
-		panel.Children(func() { d.list(c, a) })
+		panel.Children(func() {
+			in := *d
+			in.nested = true
+			in.list(c, a)
+		})
 	})
+	if !open {
+		ctl.innerMenu = ""
+	}
 	if !open && ctl.openMenu == switchMenu {
 		ctl.openMenu = ""
 	}
@@ -458,19 +465,19 @@ func (d *pen) runTop(c *ui.Context, b *board, tight bool) {
 	// A run that went well is kept as a Workflow of the user's own, with the
 	// nodes and wires it came to have.
 	more := d.iconButton(c, "more", moreIcon, 26, 14, d.tx.FlowMore(), d.tones.Secondary)
-	d.ctl.host.AttachMenu(c, d.p, more, "flow-run-more", d.tx.FlowMore(), func() []kit.ActionSheetItem {
+	d.menu(c, more, "flow-run-more", d.tx.FlowMore(), func() []menuItem {
 		name := d.templateName(e)
 		if name == "" {
 			name = d.runName(e)
 		}
-		items := []kit.ActionSheetItem{{Label: d.tx.FlowKeepRun(), Run: func() { d.ctl.keepRun(d.tx, e, f, name) }}}
+		items := []menuItem{{icon: &kit.WorkflowIcon, label: d.tx.FlowKeepRun(), run: func() { d.ctl.keepRun(d.tx, e, f, name) }}}
 		// What it used, and the number of tokens at which it asks.
-		items = append(items, kit.ActionSheetItem{Label: d.tx.FlowCostTitle(), Subtitle: d.costShort(f), Run: func() { d.ctl.openCost(b) }})
+		items = append(items, menuItem{icon: &kit.MobileUsageIcon, label: d.tx.FlowCostTitle(), end: d.costShort(f), run: func() { d.ctl.openCost(b) }})
 		if len(f.Fits) > 0 && tight {
-			items = append([]kit.ActionSheetItem{{Label: d.tx.FlowFitsTitle(), Subtitle: d.tx.FlowFitsCount(len(f.Fits)), Run: func() { d.ctl.openFits(b) }}}, items...)
+			items = append([]menuItem{{icon: &penIcon, label: d.tx.FlowFitsTitle(), end: d.tx.FlowFitsCount(len(f.Fits)), run: func() { d.ctl.openFits(b) }}}, items...)
 		}
 		if owned && !owner.gone && tight {
-			items = append(items, kit.ActionSheetItem{Label: owner.open, Run: owner.show})
+			items = append(items, menuItem{icon: &owner.icon, label: owner.open, run: owner.show})
 		}
 		return items
 	})

@@ -42,6 +42,7 @@ func showOwner(t *testing.T, a *fakeApp, w, h int, change func(*OwnerArgs)) *scr
 			ctl.RenderDialogs(c, args)
 		})
 	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
+	a.screen = s
 	s.settle()
 	return s
 }

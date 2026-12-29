@@ -40,10 +40,7 @@ func TestWorkflowNodeIsGivenToAHive(t *testing.T) {
 	}
 	choose := func(label string) {
 		t.Helper()
-		if err := tt.ChooseMenuItem(label); err != nil {
-			t.Fatalf("%v: %v", err, tt.Menu())
-		}
-		settleTasks(tt)
+		clickNamed(t, tt, ui.RoleMenuItem, label)
 	}
 	saved := func(words, has string) {
 		t.Helper()

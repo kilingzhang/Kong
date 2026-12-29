@@ -165,11 +165,15 @@ type Controller struct {
 	// and dropping the Workflow of the user's own that is about to be.
 	asked    string
 	dropping shown
-	// openMenu is the menu of the page that is open, menuAt the line of it that
-	// the keys or the pointer are on, and menuOf what the page showed when the
-	// list opened as one. alone says that the list has no room
-	// beside the canvas, and phone that the page is a screen of a phone.
+	// openMenu is the menu of the page that is open, innerMenu the one of the
+	// list while that is open as a menu, and rightMenu the one of a row at the
+	// pointer. menuAt is the line that the keys or the pointer are on, and
+	// menuOf what the page showed when the list opened as a menu. alone says
+	// that the list has no room beside the canvas, and phone that the page is a
+	// screen of a phone.
 	openMenu     string
+	innerMenu    string
+	rightMenu    string
 	menuAt       int
 	menuOf       shown
 	alone, phone bool

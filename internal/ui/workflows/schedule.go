@@ -123,13 +123,14 @@ func (d *pen) projectField(c *ui.Context, serverID, projectID, name string, off 
 		word = name
 	}
 	d.field(c, "project", tx.FlowBeginProject(), func() {
-		d.choice(c, "project", tx.FlowBeginProject(), word, func() []kit.ActionSheetItem {
+		pick := d.choice(c, "project", tx.FlowBeginProject(), word).Disabled(off)
+		d.ctl.host.AttachMenu(c, d.p, pick, "flows-project", tx.FlowBeginProject(), func() []kit.ActionSheetItem {
 			items := []kit.ActionSheetItem{{Label: tx.FlowBeginBotFolder(), Checked: projectID == "", Run: func() { set(Project{}) }}, {Separator: true}}
 			for _, p := range projects {
 				items = append(items, kit.ActionSheetItem{Label: p.Name, Checked: p.ID == projectID, Run: func() { set(p) }})
 			}
 			return items
-		}).Disabled(off)
+		})
 	})
 }
 

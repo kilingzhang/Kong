@@ -118,7 +118,7 @@ func (d *pen) formWho(c *ui.Context, b *board, n *node) {
 				d.line(c, word, kit.FontLabel, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
 				pickIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 			})
-			d.ctl.host.AttachMenu(c, d.p, pick, "flow-who-"+id, d.tx.FlowPanelWho(), func() []kit.ActionSheetItem { return d.whoItems(b, id) })
+			d.menu(c, pick, "flow-who-"+id, d.tx.FlowPanelWho(), func() []menuItem { return d.whoItems(b, id) })
 			if same == nil && who.Agent != "" {
 				d.agentField(c, "who:"+id, server, who.FlowAgent, func(a agentproto.FlowAgent) {
 					d.setWho(b, id, func(w *agentproto.FlowWorker) { w.FlowAgent = a })
@@ -146,7 +146,7 @@ func (d *pen) whoCard(c *ui.Context, key string) ui.Element {
 
 // whoItems are the agents a node can be done by: the one of the run, those
 // the computer it works on has, and the chat of an Agent node before it.
-func (d *pen) whoItems(b *board, id string) []kit.ActionSheetItem {
+func (d *pen) whoItems(b *board, id string) []menuItem {
 	n := b.node(id)
 	if n == nil {
 		return nil
@@ -165,9 +165,9 @@ func (d *pen) whoItems(b *board, id string) []kit.ActionSheetItem {
 			}
 		}
 	}
-	items := []kit.ActionSheetItem{{Label: d.tx.FlowWhoRunAgent(), Checked: who.Agent == "" && who.Same == "", Run: set(agentproto.FlowAgent{}, "")}}
+	items := []menuItem{{label: d.tx.FlowWhoRunAgent(), on: who.Agent == "" && who.Same == "", run: set(agentproto.FlowAgent{}, "")}}
 	for _, engine := range d.ctl.host.Agents(d.ctl.serverOf(who.Computer, b.home())) {
-		items = append(items, kit.ActionSheetItem{Label: kit.EngineName(engine), Checked: who.Agent == engine && who.Same == "", Run: set(agentproto.FlowAgent{Agent: engine}, "")})
+		items = append(items, menuItem{label: kit.EngineName(engine), on: who.Agent == engine && who.Same == "", run: set(agentproto.FlowAgent{Agent: engine}, "")})
 	}
 	if n.Kind != agentproto.FlowNodeAgent {
 		return items // a judge is another session than the one it judges
@@ -175,7 +175,7 @@ func (d *pen) whoItems(b *board, id string) []kit.ActionSheetItem {
 	behind := b.graph.Behind(id)
 	for _, o := range b.inOrder() {
 		if o.Kind == agentproto.FlowNodeAgent && behind[o.ID] {
-			items = append(items, kit.ActionSheetItem{Label: d.tx.FlowWhoSame(say(d.tx, o.Name)), Checked: who.Same == o.ID, Run: set(agentproto.FlowAgent{}, o.ID)})
+			items = append(items, menuItem{label: d.tx.FlowWhoSame(say(d.tx, o.Name)), on: who.Same == o.ID, run: set(agentproto.FlowAgent{}, o.ID)})
 		}
 	}
 	return items
@@ -242,15 +242,15 @@ func (d *pen) formHive(c *ui.Context, b *board, n *node) {
 		label = d.tx.FlowWhoHiveMore()
 	}
 	add := d.ghost(c, "hive-add", kit.NewTabIcon, label, d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6)
-	d.ctl.host.AttachMenu(c, d.p, add, "flow-hive-"+id, label, func() []kit.ActionSheetItem {
+	d.menu(c, add, "flow-hive-"+id, label, func() []menuItem {
 		with := func(a agentproto.FlowAgent) func() {
 			return func() {
 				d.setWho(b, id, func(w *agentproto.FlowWorker) { w.Hive = append(slices.Clone(w.Hive), a) })
 			}
 		}
-		items := []kit.ActionSheetItem{{Label: d.tx.FlowWhoHiveSame(), Run: with(agentproto.FlowAgent{})}}
+		items := []menuItem{{label: d.tx.FlowWhoHiveSame(), run: with(agentproto.FlowAgent{})}}
 		for _, engine := range d.ctl.host.Agents(server) {
-			items = append(items, kit.ActionSheetItem{Label: kit.EngineName(engine), Run: with(agentproto.FlowAgent{Agent: engine})})
+			items = append(items, menuItem{label: kit.EngineName(engine), run: with(agentproto.FlowAgent{Agent: engine})})
 		}
 		return items
 	})

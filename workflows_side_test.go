@@ -99,15 +99,20 @@ func (h *flowHome) begin(in agentproto.FlowBegin) (agentproto.Flow, error) {
 			break
 		}
 	}
-	if at < 0 || in.Template == "" {
+	var t agentproto.FlowTemplate
+	switch {
+	case in.Drawing != nil && in.TemplateHome != "":
+		t = agentproto.FlowTemplate{ID: in.Template, Version: in.Version, Name: in.Name} // it came with the start
+	case at < 0 || in.Template == "":
 		return agentproto.Flow{}, errors.New("no such Workflow")
+	default:
+		t = all[at]
 	}
-	t := all[at]
 	if in.Drawing != nil {
 		t.Drawing = *in.Drawing
 	}
 	start := agentproto.FlowStart{
-		Owner: in.Owner, Name: cmp.Or(in.Name, t.Name), Wanted: in.Wanted, Template: t.ID, Version: t.Version, Drawing: t.Drawing.Clone(), Who: in.Who, Mode: in.Mode,
+		Owner: in.Owner, Name: cmp.Or(in.Name, t.Name), Wanted: in.Wanted, Template: t.ID, TemplateHome: in.TemplateHome, Version: t.Version, Drawing: t.Drawing.Clone(), Who: in.Who, Mode: in.Mode,
 		Project: &agentproto.IssueProject{ID: in.ProjectID}, Folder: "/work/" + in.ProjectID, Worktree: in.Folder != agentproto.FlowFolderProject,
 	}
 	enter := agentproto.FlowEnter{Visit: "v1", Node: start.Drawing.Graph().Start(), Round: 1}

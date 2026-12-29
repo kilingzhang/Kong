@@ -80,7 +80,7 @@ func (ctl *Controller) RenderPhoneTab(c *ui.Context, a PhoneArgs) {
 			}
 			if m.earlier > 0 {
 				word := d.tx.FlowListEarlier(m.earlier)
-				d.row(c, "earlier", word, 36, false, func() {
+				d.row(c, "earlier", word, 36, false, func(bool) {
 					d.line(c, word, kit.FontLabel, kit.WeightRegular, d.side.Meta)
 				}).OnClick(func() { st.more++ })
 			}
@@ -128,7 +128,7 @@ func (d *pen) phoneRun(c *ui.Context, r runRow) {
 			ui.Row(c.Key("meta")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() { d.runMeta(c, r, kit.FontLabel) })
 		})
 	}).OnClick(func() { d.ctl.open(shown{run: id}) })
-	d.ctl.host.AttachContextMenu(c, d.p, card, "flow-run-"+id, r.name, func() []kit.ActionSheetItem { return d.runItems(e) })
+	d.rowMenu(c, card, "flow-run-"+id, r.name, func() []menuItem { return d.runItems(e) })
 }
 
 // phoneFlow is a Workflow as a card: its name and when it ran last, then what
@@ -149,7 +149,7 @@ func (d *pen) phoneFlow(c *ui.Context, r flowRow) {
 			d.line(c, about, kit.FontLabel, kit.WeightRegular, tone)
 		})
 	}).OnClick(func() { d.ctl.open(shown{server: sid, template: id}) })
-	d.ctl.host.AttachContextMenu(c, d.p, card, "flow-row:"+sid+":"+id, r.name, func() []kit.ActionSheetItem { return sheetItems(d.flowItems(t)) })
+	d.rowMenu(c, card, "flow-row:"+sid+":"+id, r.name, func() []menuItem { return d.flowItems(t) })
 }
 
 // inOrder are the nodes in the order the work takes: from left to right, and
