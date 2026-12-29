@@ -671,8 +671,18 @@ func TestATaskHasOneRunAtATime(t *testing.T) {
 		t.Fatalf("a second run of the task began: %v", err)
 	}
 	b.do(first.ID, agentproto.FlowDoEnd, "", "", "Not needed any more.")
-	if _, err := begin("three"); err != nil {
+	// A chat that works on the task starts the next one: it is the task's too.
+	task = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "chat", Task: agentproto.IssueRef{Device: "dev", ID: "issue_1"}}
+	next, err := begin("three")
+	if err != nil {
 		t.Fatalf("the task's next run: %v", err)
+	}
+	task = agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: "dev", ID: "issue_1", Title: "The door"}
+	if _, err := begin("four"); !errors.Is(err, flow.ErrRefused) || !strings.Contains(err.Error(), next.ID) {
+		t.Fatalf("a run beside that of the task's chat began: %v", err)
+	}
+	if got := b.fl.OfOwner(agentproto.FlowOwnerTask, "dev", "issue_1"); len(got) != 2 {
+		t.Fatalf("the task has %d runs", len(got))
 	}
 }
 

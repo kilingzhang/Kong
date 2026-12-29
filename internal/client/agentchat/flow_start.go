@@ -42,7 +42,4 @@ type FlowTurn struct {
 	Begin agentproto.FlowBegin
 	Place FlowPlace
 	Pick  FlowPick
-	// Page says that the message box stands on the Workflow page, which goes on
-	// to the run.
-	Page bool
 }

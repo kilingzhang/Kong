@@ -22,6 +22,7 @@ func TestATaskIsHandedToAWorkflow(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	flows := serveFlows(gw)
 	tasks := serveTasks(t, a, gw, tt)
+	serveFlowChats(a, gw, flows)
 	hear := func(event string, v any) {
 		t.Helper()
 		raw, _ := json.Marshal(v)
@@ -48,28 +49,31 @@ func TestATaskIsHandedToAWorkflow(t *testing.T) {
 	}
 	shotTasks(tt, "root-task-offer")
 
-	// The sheet opens over the Tasks side, with the task's project and the
-	// Workflow for development work.
+	// A press opens the message box of a chat of the task beside it, with the
+	// task's name in it and the Workflow for development work on. Return starts.
 	clickNamed(t, tt, ui.RoleButton, tx.FlowHandOver())
-	waitTasks(t, tt, "the sheet", func() bool { return flowButtonShows(tt, tx.FlowStart()) && tt.HasText(tx.FlowWordDevelopment()) })
+	waitTasks(t, tt, "the message box", func() bool {
+		pv := a.chatCtrl().State.Panes[a.wsCtrl().DraftBesideTasks()]
+		return pv != nil && pv.Flow.On && pv.Draft == title && flowButtonShows(tt, tx.FlowStart()) && tt.HasText(tx.FlowWordDevelopment())
+	})
 	shotTasks(tt, "root-task-hand-over")
 	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
-	began := flows.wait(t, "flow.begin")
+	began := flows.wait(t, "session.create")
 	for _, want := range []string{
-		`"owner":{"kind":"task","device":"` + taskTestDevice + `","id":"i1","title":"` + title + `"}`,
-		`"template":"` + flow.BuiltInDevelopment + `"`, `"wanted":"` + title + `"`, `"project_id":"proj-1"`,
+		`"issue":{"device":"` + taskTestDevice + `","id":"i1"`, `"template":"` + flow.BuiltInDevelopment + `"`, `"prompt":"` + title + `"`, `"project_id":"proj-1"`,
 	} {
 		if !strings.Contains(began, want) {
 			t.Fatalf("the start lacks %s: %s", want, began)
 		}
 	}
-	// The task shows the run: the app stays on its page.
+	// The task shows the run, and so does its chat beside it.
 	waitTasks(t, tt, "the run on the task", func() bool {
-		return flowButtonShows(tt, tx.FlowPhoneCanvas()) && flowButtonShows(tt, tx.FlowWordPlan())
+		return flowButtonShows(tt, tx.FlowPhoneCanvas()) && flowButtonShows(tt, tx.FlowWordPlan()) && flowButtonShows(tt, tx.FlowTitle()+" "+tx.FlowWordDevelopment())
 	})
 	if !layout().InTasks() || a.issuesUI().Shown() != "i1" || flowButtonShows(tt, tx.FlowHandOver()) {
 		t.Fatalf("after the start the app is on %q with task %q", layout().Side(), a.issuesUI().Shown())
 	}
+	shotTasks(tt, "root-task-chat")
 	id := ""
 	for run := range flows.runs {
 		id = run
@@ -135,6 +139,7 @@ func TestPhoneTaskShowsItsWorkflow(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
 	flows := serveFlows(gw)
 	serveTasks(t, a, gw, tt)
+	serveFlowChats(a, gw, flows)
 	flows.tell = func(s agentproto.FlowSummary) {
 		raw, _ := json.Marshal(s)
 		a.chatCtrl().HandleAgentServerEvent("agent_flow_changed", raw)
@@ -151,16 +156,23 @@ func TestPhoneTaskShowsItsWorkflow(t *testing.T) {
 	waitTasks(t, tt, "the offer", func() bool { return a.issuesUI().Shown() == "i1" && flowButtonShows(tt, tx.FlowHandOver()) })
 	shotTasks(tt, "phone-task-offer")
 	clickNamed(t, tt, ui.RoleButton, tx.FlowHandOver())
-	waitTasks(t, tt, "the sheet", func() bool { return flowButtonShows(tt, tx.FlowStart()) })
+	waitTasks(t, tt, "the message box", func() bool {
+		pv := a.chatCtrl().State.Panes[ws.DraftBesideTasks()]
+		return pv != nil && pv.Flow.On && pv.Draft != "" && flowButtonShows(tt, tx.FlowStart()) && tt.HasText(tx.FlowWordDevelopment())
+	})
 	shotTasks(tt, "phone-task-hand-over")
 	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
-	flows.wait(t, "flow.begin")
+	if began := flows.wait(t, "session.create"); !strings.Contains(began, `"id":"i1"`) {
+		t.Fatalf("the start names no task: %s", began)
+	}
+	line := tx.FlowTitle() + " " + tx.FlowWordDevelopment()
+	waitTasks(t, tt, "the run in its chat", func() bool { return flowButtonShows(tt, line) })
+	shotTasks(tt, "phone-task-chat")
+	// The way back leads to the task, which shows the run.
+	clickNamed(t, tt, ui.RoleButton, tx.NavBack())
 	waitTasks(t, tt, "the run on the task", func() bool {
 		return flowButtonShows(tt, tx.FlowPhoneCanvas()) && flowButtonShows(tt, tx.FlowWordPlan())
 	})
-	if ws.NavA.PhoneOnSessionList || !ws.EnsureLayout().InTasks() || a.issuesUI().Shown() != "i1" {
-		t.Fatalf("after the start the phone is on %q with task %q", ws.EnsureLayout().Side(), a.issuesUI().Shown())
-	}
 	shotTasks(tt, "phone-task-running")
 
 	// The map opens the run as a screen of the Workflow page.

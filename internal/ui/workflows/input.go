@@ -293,7 +293,7 @@ func (d *pen) askInto(b *board, id string) {
 // middle of what the canvas shows.
 func (d *pen) askAlone(b *board) {
 	wx, wy := b.view.World(b.rect.W/2, b.rect.H/2)
-	b.menu = &kindMenu{x: 62, y: b.rect.H - b.corner() - 48, wx: wx, wy: wy, at: true, low: true}
+	b.menu = &kindMenu{x: 62, y: b.rect.H - dockGap - 48, wx: wx, wy: wy, at: true, low: true}
 }
 
 // endPull is what letting a pulled wire go does: into a node it draws the
@@ -332,7 +332,7 @@ func (d *pen) release(b *board) {
 		// With the card open, a press on an earlier node picks that one.
 		b.aim(dr.key)
 	case dr.mode == "node" && b.starts() && b.isStart(dr.key):
-		d.ctl.host.FocusStart()
+		d.ctl.startOf(b.key)
 	case dr.mode == "node":
 		b.card = nil
 		if b.sel == dr.key {

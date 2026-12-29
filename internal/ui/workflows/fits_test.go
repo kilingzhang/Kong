@@ -319,7 +319,7 @@ func TestARunOfOneOfKongsWorkflowsGivesItsProjectAVersion(t *testing.T) {
 	if s.ctl.at.template != own.ID {
 		t.Fatalf("the page shows %+v", s.ctl.at)
 	}
-	if got, want := s.menuLines(tx.FlowMore()), []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuSchedule(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}; !slices.Equal(got, want) {
+	if got, want := s.menuLines(tx.FlowMore()), []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}; !slices.Equal(got, want) {
 		t.Fatalf("the project's version offers %v, not %v", got, want)
 	}
 	s.choose(tx.FlowMore(), tx.FlowVersions())

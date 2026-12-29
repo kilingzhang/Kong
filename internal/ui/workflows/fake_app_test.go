@@ -149,20 +149,20 @@ type fakeApp struct {
 	// how often the app was turned to the Workflow side.
 	moves bool
 	sides int
-	plain string // the project that has no Git
 	// written is the code the computer's model writes from words, and tried
 	// what a trial comes to.
 	written agentproto.FlowWritten
 	tried   agentproto.FlowTried
-	// ctl is the page, start the field of the message box under a Workflow
-	// with what stands in it, and at the project it stands on.
+	// ctl is the page, and at the project new chats go to. box and picked are
+	// the project and the Workflow of the new chat that was opened last, boxes
+	// counts them, and tasks are the tasks one was opened for.
 	ctl    *Controller
-	start  ui.Handle
-	wanted string
 	at     place
+	box    place
+	picked agentchat.FlowPick
+	boxes  int
+	tasks  []string
 	asks   int
-	// timed is the schedule that was opened for a Workflow.
-	timed string
 }
 
 func newFakeApp() *fakeApp {
@@ -663,16 +663,6 @@ func (a *fakeApp) Projects(sid string) []Project {
 	return []Project{{ID: "p-kong", Name: "Kong"}, {ID: "p-site", Name: "website"}}
 }
 
-func (a *fakeApp) LacksGit(_, project string) bool { return a.plain == project && project != "" }
-
-// ProjectAgent: the chats of Kong ran on Codex with a model of their own, and
-// those of the website on another agent.
-func (a *fakeApp) ProjectAgent(_, project string) agentproto.FlowAgent {
-	if project == "p-site" {
-		return agentproto.FlowAgent{Agent: agentproto.EngineAntigravity}
-	}
-	return agentproto.FlowAgent{Agent: agentproto.EngineCodex, Model: "gpt-test", Effort: "high"}
-}
 func (a *fakeApp) UserPicture() kit.UserPicture { return a.me }
 func (a *fakeApp) Moved()                       {}
 func (a *fakeApp) Settled()                     {}
@@ -720,42 +710,39 @@ func (a *fakeApp) AttachContextMenu(_ *ui.Context, _ kit.Palette, _ ui.Element, 
 	a.menus["press:"+key] = build
 }
 
-// RenderStart stands in for the message box of a new chat: a field for what is
-// wanted and a button that starts, as the box opens a chat with the run in it.
-func (a *fakeApp) RenderStart(c *ui.Context, args StartArgs) {
-	at := agentchat.FlowPlace{ServerID: a.at.server, ProjectID: a.at.project}
-	offer, ok := a.ctl.FlowOffer(args.Tx, at, args.Pick)
-	name := args.Tx.FlowBoxPlaceholderPage(offer.Name)
-	ui.Column(c.Key("start")).FillWidth().Height(112).Padding(12).Radius(16).Background(args.Palette.SurfaceRaised).Border(.5, args.Palette.Border).Justify(ui.SpaceBetween).Children(func() {
-		ui.TextInputBase(c.Key("wanted"), &a.wanted).Bind(&a.start).FillWidth().Label(name).Placeholder(name).FontSize(kit.FontReading)
-		ui.Row(c.Key("foot")).FillWidth().Justify(ui.End).Children(func() {
-			ui.ButtonBase(c.Key("send")).Height(28).Padding(0, 10).Label(args.Tx.FlowStart()).Disabled(!ok || offer.Broken != "").OnClick(func() { a.send(args, at) }).
-				Children(func() { ui.Text(c, args.Tx.FlowStart()).FontSize(kit.FontBody) })
-		})
-	})
+// StartRun stands in for opening a new chat: its message box is where send
+// writes.
+func (a *fakeApp) StartRun(serverID, projectID string, pick agentchat.FlowPick) {
+	a.box, a.picked = place{server: serverID, project: projectID}, pick
+	a.boxes++
 }
+func (a *fakeApp) StartTask(issueID string) { a.tasks = append(a.tasks, issueID) }
 
-// send opens a chat with a run in it.
-func (a *fakeApp) send(args StartArgs, at agentchat.FlowPlace) {
-	in, ready := a.ctl.FlowBegin(args.Tx, at, args.Pick)
-	if !ready || strings.TrimSpace(a.wanted) == "" {
-		return
+// send writes what is wanted into the message box that was opened last. A chat
+// opens with a run in it.
+func (a *fakeApp) send(wanted string) (run string) {
+	at := agentchat.FlowPlace{ServerID: a.box.server, ProjectID: a.box.project}
+	if a.box == (place{}) {
+		at = agentchat.FlowPlace{ServerID: a.at.server, ProjectID: a.at.project}
+	}
+	in, ready := a.ctl.FlowBegin(tx, at, a.picked)
+	if offer, ok := a.ctl.FlowOffer(tx, at, a.picked); !ready || !ok || offer.Broken != "" {
+		return ""
 	}
 	a.asks++
-	in.Change, in.Name, in.Wanted, in.ProjectID = fmt.Sprintf("chat%d", a.asks), a.wanted, a.wanted, at.ProjectID
-	in.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s-" + in.Change, Title: a.wanted}
+	in.Change, in.Name, in.Wanted, in.ProjectID = fmt.Sprintf("chat%d", a.asks), wanted, wanted, at.ProjectID
+	in.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s-" + in.Change, Title: wanted}
 	raw, _ := json.Marshal(in)
 	a.calls = append(a.calls, "chat "+string(raw))
 	home := a.homes[at.ServerID]
 	id, err := home.begin(in)
 	if err != nil {
 		a.QueueToast("error", "chat", err.Error())
-		return
+		return ""
 	}
-	a.wanted = ""
-	a.ctl.FlowBegan(at, args.Pick, home.view(id), true)
+	a.ctl.FlowBegan(at, a.picked, home.view(id))
+	return id
 }
-func (a *fakeApp) FocusStart() { a.start.Focus() }
 func (a *fakeApp) StartsIn() (string, Project) {
 	for _, p := range a.Projects(a.at.server) {
 		if p.ID == a.at.project {
@@ -763,12 +750,6 @@ func (a *fakeApp) StartsIn() (string, Project) {
 		}
 	}
 	return a.at.server, Project{}
-}
-func (a *fakeApp) StartIn(serverID, projectID string) {
-	a.at = place{server: serverID, project: projectID}
-}
-func (a *fakeApp) ScheduleWorkflow(serverID, projectID string, f agentproto.ScheduledFlow) {
-	a.timed = serverID + ":" + projectID + ":" + f.Template
 }
 
 func (a *fakeApp) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
@@ -995,15 +976,17 @@ func (s *screen) choose(button, line string) {
 	s.t.Fatalf("the menu %q has no %q, it has %q", s.ctl.openMenu, line, s.menuLines(button))
 }
 
-// begin writes what is wanted into the message box under the Workflow that
-// shows, and starts.
+// begin opens a chat for the Workflow that shows, writes what is wanted there,
+// and has the page show the run.
 func (s *screen) begin(wanted string) {
 	s.t.Helper()
 	s.ctl.Compose(tx)
+	id := s.app.send(wanted)
+	if id == "" {
+		s.t.Fatalf("no run began: %q", s.app.toasts)
+	}
+	s.ctl.ShowRun(id)
 	s.settle()
-	s.Type(wanted)
-	s.settle()
-	s.press(tx.FlowStart())
 }
 
 func (s *screen) has(texts ...string) {

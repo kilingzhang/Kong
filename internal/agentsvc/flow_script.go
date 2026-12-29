@@ -40,14 +40,10 @@ func (s *Service) flowAuthor(f agentproto.Flow) agentproto.IssueAuthor {
 	return agentproto.IssueAuthor{Kind: agentproto.IssueByKong, Device: s.thisComputer(), ID: f.ID, Name: f.Name}
 }
 
-// flowTaskOf is the task a run belongs to. A run inside a node of another
-// belongs to what that one belongs to.
+// flowTaskOf is the task a run counts for. A run inside a node of another
+// counts for the task of that one.
 func (s *Service) flowTaskOf(f agentproto.Flow) (agentproto.IssueRef, bool) {
-	o := s.flowOwnerOf(f)
-	if o.Kind != agentproto.FlowOwnerTask || o.ID == "" {
-		return agentproto.IssueRef{}, false
-	}
-	return agentproto.IssueRef{Device: o.Device, ID: o.ID, Title: o.Title}, true
+	return s.flowOwnerOf(f).ForTask()
 }
 
 // flowOwnerOf is what a run belongs to in the end: the owner of the run
@@ -113,15 +109,18 @@ func (s *Service) FlowTask(ctx context.Context, f agentproto.Flow, comment, chan
 
 // FlowTell passes what the script of a node says on to the user, where they
 // follow the run: the chat the run was started from, or that of its Bot, is
-// woken with it, and a task gets it as a comment. A run that belongs to none
-// of them shows it at its node only. The same change is told once while Kong runs.
+// woken with it, and the task it counts for gets it as a comment. A run that
+// has none of them shows it at its node only. The same change is told once
+// while Kong runs.
 func (s *Service) FlowTell(ctx context.Context, f agentproto.Flow, node, text, change string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil
 	}
 	if ref, ok := s.flowTaskOf(f); ok {
-		return s.writeOnFlowTask(ctx, f, ref, text, change)
+		if err := s.writeOnFlowTask(ctx, f, ref, text, change); err != nil {
+			return err
+		}
 	}
 	n := agentproto.FlowStands{Flow: f.FlowSummary, Said: &agentproto.FlowSaid{Node: node, Text: text, Change: change}}
 	n.Flow.Owner = s.flowOwnerOf(f)

@@ -27,7 +27,7 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 		}}
 	}
 	begin := func(sess agentproto.Session, projectID, words string, in agentproto.FlowBegin) (agentproto.Flow, error) {
-		in.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: sess.ID, Title: sess.Title}
+		in.Owner, _ = sess.FlowOwner()
 		in.From, in.ProjectID, in.Wanted = sess.ID, projectID, words
 		return h.begin(in)
 	}
@@ -38,6 +38,7 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 			ProjectID   string                `json:"project_id"`
 			Title       string                `json:"title"`
 			Workflow    *agentproto.FlowBegin `json:"workflow"`
+			Issue       *agentproto.IssueRef  `json:"issue"`
 			InitialTurn struct {
 				Prompt string `json:"prompt"`
 			} `json:"initial_turn"`
@@ -56,6 +57,9 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 		sess := agentproto.Session{
 			ID: fmt.Sprintf("sess-new-%d", h.chats), ProjectID: in.ProjectID, Title: in.Title, Status: "idle", MessageCount: 1, UpdatedAt: time.Now().UnixMilli(),
 			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex}, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		}
+		if in.Issue != nil {
+			sess.Issue = &agentproto.IssueBinding{IssueRef: *in.Issue}
 		}
 		f, err := begin(sess, in.ProjectID, in.InitialTurn.Prompt, *in.Workflow)
 		if err != nil {
@@ -140,9 +144,6 @@ func TestAChatHandsWorkToAWorkflow(t *testing.T) {
 	waitTasks(t, tt, "the Workflow in the message box", func() bool {
 		return pane.Flow.On && pane.Draft == "" && tt.HasText(tx.FlowWordDevelopment()) && tt.HasText(tx.FlowBoxPlaceholder(tx.FlowWordDevelopment()))
 	})
-	if tt.HasText(tx.FlowHandOver()) {
-		t.Fatalf("a chat opens the sheet: %v", tt.Texts())
-	}
 	tt.Type("Sign in with a passkey")
 	settleTasks(tt)
 	shotTasks(tt, "root-chat-hand-over")
@@ -199,7 +200,7 @@ func TestAChatHandsWorkToAWorkflow(t *testing.T) {
 // of a node that asks, and the line opened, all within the screen.
 func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
-	// The sheet asks the computer which agents it has.
+	// The message box asks the computer which agents it has.
 	gw.Handle("provider.status", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 		var in struct {
 			Driver string `json:"driver"`
@@ -252,6 +253,11 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	tt.Type("Sign in with a passkey")
 	settleTasks(tt)
 	shotTasks(tt, "phone-chat-hand-over")
+	// The button says which Workflow is on. Beside the hive's button there was
+	// no room for the name on a phone, only for an icon and an arrow.
+	if flowButtonShows(tt, tx.RoomOpenTitle()) {
+		t.Error("the hive's button takes the room of the Workflow's name")
+	}
 	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
 	if began := flows.wait(t, "flow.begin_in_chat"); !strings.Contains(began, `"session_id":"sess-1"`) || !strings.Contains(began, `"prompt":"Sign in with a passkey"`) {
 		t.Fatalf("the start sent %s", began)

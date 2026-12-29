@@ -51,7 +51,6 @@ type fakeChatHost struct {
 	runtimeReady      bool
 	nobodyHere        bool
 	tasks             []TaskOffer
-	workflows         []string
 	flows             FlowStart
 	invalidated       int
 	prefsChanged      int
@@ -98,7 +97,6 @@ func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit
 }
 func (h *fakeChatHost) RenderFlowLine(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, agentproto.Session, float32) {
 }
-func (h *fakeChatHost) StartBotWorkflow(blk *kit.UIBlock)                    { h.workflows = append(h.workflows, blk.ID) }
 func (h *fakeChatHost) FlowStart() FlowStart                                 { return h.flows }
 func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
 func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}

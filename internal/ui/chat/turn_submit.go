@@ -505,7 +505,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	if err == nil {
 		params := map[string]any{"server_id": plan.sid, "project_id": req.ProjectID, "attach": true}
 		if req.Workflow != nil {
-			params["workflow"], params["attach"] = req.Workflow.Begin, !req.Workflow.Page
+			params["workflow"] = req.Workflow.Begin
 		}
 		if plan.sid != plan.projectSID {
 			params["project_host"] = a.gwMgr.DeviceForServer(plan.projectSID)

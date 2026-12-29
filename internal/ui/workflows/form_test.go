@@ -307,7 +307,7 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 		t.Fatalf("the fields hold %q and %q", name, about)
 	}
 	// The menu says at the end of a line what it is now.
-	if got, want := s.menuLines(tx.FlowMore()), []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuSchedule(), tx.FlowMenuRuns(), tx.FlowEditDelete()}; !slices.Equal(got, want) {
+	if got, want := s.menuLines(tx.FlowMore()), []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuRuns(), tx.FlowEditDelete()}; !slices.Equal(got, want) {
 		t.Fatalf("one of the user's own offers %v, not %v", got, want)
 	}
 	s.has(tx.FlowVersionsCount(1), tx.FlowListAll())

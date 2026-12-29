@@ -29,8 +29,7 @@ func (a *app) workflowsUI() *workflowsui.Controller {
 
 func (h *chatHost) ShownFlow() string { return h.a.workflowsUI().Place() }
 
-// renderWorkflowDialogs draws the dialogs of Workflows over the app: the
-// sheet that starts a run opens from the Workflow side and from a task.
+// renderWorkflowDialogs draws the dialogs of Workflows over the app.
 func (a *app) renderWorkflowDialogs(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	a.workflowsUI().RenderDialogs(c, workflowsui.Args{Theme: t, Palette: p, Tx: a.tx(c)})
 }
@@ -55,56 +54,29 @@ func (h *chatHost) RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk
 // FlowStart is what the message box of a chat starts a Workflow with.
 func (h *chatHost) FlowStart() chat.FlowStart { return h.a.workflowsUI() }
 
-// StartBotWorkflow opens the sheet that starts a run for a Bot, which works as
-// the Bot's agent does. The user says its project there: the chat of a Bot
-// stands in none.
-func (h *chatHost) StartBotWorkflow(blk *kit.UIBlock) {
-	if blk == nil {
-		return
-	}
-	sess, ok := h.a.chatCtrl().AgentFindSession(blk.SessionID)
-	if !ok {
-		return
-	}
-	owner, ok := sess.FlowOwner()
-	if !ok || owner.Kind != agentproto.FlowOwnerBot {
-		return
-	}
-	sid, raw := splitServerEntityID(sess.ID)
-	sel := sess.EffectiveUserSelection()
-	h.a.workflowsUI().HandOver(workflowsui.OwnerArgs{
-		Owner: owner, ServerID: normalizeServerID(sid), From: raw, Mode: sess.RuntimeModeFor(""),
-		Who: agentproto.FlowAgent{Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Effort: sel.Effort, ServiceTier: sel.ServiceTier},
-	})
-}
-
 // The Workflow part of a task (docs/specs/tasks.md 10.5).
 
 func (h *issuesUIHost) OwnRun(issueID string, run agentproto.Resource) bool {
 	e, ok := h.a.flows().Get(run.ID)
-	return ok && e.Owner.Kind == agentproto.FlowOwnerTask && e.Owner.ID == issueID
+	if !ok {
+		return false
+	}
+	task, ok := e.Owner.ForTask()
+	return ok && task.ID == issueID
 }
 
 func (h *issuesUIHost) FlowWord(tx locales.Messages, text string) string {
 	return workflowsui.Say(tx, text)
 }
 
-// RenderWorkflow draws what a task shows of the Workflow it is handed to. A
-// new run goes to the computer of the task's project where that is in reach,
-// and to the task's home otherwise.
+// RenderWorkflow draws what a task shows of the Workflow it is handed to.
 func (h *issuesUIHost) RenderWorkflow(c *ui.Context, o issuesui.WorkflowOpts) {
 	e := o.Task
-	args := workflowsui.OwnerArgs{
+	h.a.workflowsUI().RenderOwner(c, workflowsui.OwnerArgs{
 		Args:  workflowsui.Args{Theme: o.Theme, Palette: o.Palette, Tx: o.Tx, W: o.W, H: o.H},
 		Place: o.Place, Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: e.Home, ID: e.ID, Title: e.Title},
-		Wanted: e.Title, ServerID: normalizeServerID(e.ServerID), Fixed: o.Fixed, Compact: o.Compact,
-	}
-	if p := e.Project; p != nil {
-		if sid := h.serverID(p.Device); sid != "" && h.a.gwMgr().HasControlBackendFor(sid) {
-			args.ServerID, args.ProjectID = sid, p.ID
-		}
-	}
-	h.a.workflowsUI().RenderOwner(c, args)
+		Fixed: o.Fixed, Compact: o.Compact,
+	})
 }
 
 // ShowWorkflowsPage turns to the Workflow page with what place names, or as
@@ -142,32 +114,31 @@ func (h *workspaceHost) MobileRenderWorkflows(c *ui.Context, t *ui.Theme, p kit.
 
 func (h *workspaceHost) MobileStartWorkflow() { h.a.workflowsUI().Compose(h.a.msg()) }
 
-// The message box of the Workflow page, which is that of a new chat.
+// A run starts in the message box of a chat, whatever it is started from.
 
-func (h *workflowsUIHost) RenderStart(c *ui.Context, a workflowsui.StartArgs) {
-	h.a.chatCtrl().RenderFlowPageBox(c, chat.FlowPageBox{Theme: a.Theme, Palette: a.Palette, Tx: a.Tx, Pick: a.Pick, Width: a.W})
+func (h *workflowsUIHost) StartRun(serverID, projectID string, pick agentchat.FlowPick) {
+	cc := h.a.chatCtrl()
+	id := qualifyServerEntityID(normalizeServerID(serverID), projectID)
+	if _, ok := cc.AgentFindProject(id); projectID == "" || !ok {
+		proj, _ := cc.AgentPreferredNewSessionProject()
+		id = proj.ID
+	}
+	cc.StartFlowChat(id, pick)
 }
 
-func (h *workflowsUIHost) FocusStart() { h.a.chatCtrl().FocusFlowPage() }
+func (h *workflowsUIHost) StartTask(issueID string) {
+	if e, ok := h.a.issues().Get(issueID); ok {
+		(&issuesUIHost{a: h.a}).startChat(e, e.Title, true)
+	}
+}
 
 func (h *workflowsUIHost) StartsIn() (string, workflowsui.Project) {
-	proj, ok := h.a.chatCtrl().FlowPageProject()
+	proj, ok := h.a.chatCtrl().AgentPreferredNewSessionProject()
 	if !ok {
 		return "", workflowsui.Project{}
 	}
 	sid, raw := splitServerEntityID(proj.ID)
 	return normalizeServerID(sid), workflowsui.Project{ID: raw, Name: kit.ProjectDisplayName(h.a.msg(), proj)}
-}
-
-func (h *workflowsUIHost) StartIn(serverID, projectID string) {
-	h.a.chatCtrl().SetFlowPageProject(qualifyServerEntityID(normalizeServerID(serverID), projectID))
-}
-
-// ScheduleWorkflow opens a new scheduled task that starts a Workflow.
-func (h *workflowsUIHost) ScheduleWorkflow(serverID, projectID string, f agentproto.ScheduledFlow) {
-	sid := normalizeServerID(serverID)
-	h.a.openScheduledTasks(sid, "")
-	h.a.settingsCtrl().OpenNewWorkflowSchedule(sid, projectID, f)
 }
 
 func (h *workflowsUIHost) Flows() *agentchat.FlowsController { return h.a.flows() }
@@ -231,29 +202,6 @@ func (h *workflowsUIHost) Projects(serverID string) []workflowsui.Project {
 	}
 	slices.SortStableFunc(out, func(x, y workflowsui.Project) int { return cmp.Compare(used[y.ID], used[x.ID]) })
 	return out
-}
-
-func (h *workflowsUIHost) LacksGit(serverID, projectID string) bool {
-	cc := h.a.chatCtrl()
-	proj, ok := cc.AgentFindProject(qualifyServerEntityID(normalizeServerID(serverID), projectID))
-	return ok && cc.AgentProjectLacksGit(proj)
-}
-
-// ProjectAgent is what the last chat of a project ran on: a node that names
-// no agent gets the same from its computer. Codex where no chat says.
-func (h *workflowsUIHost) ProjectAgent(serverID, projectID string) agentproto.FlowAgent {
-	pid := qualifyServerEntityID(normalizeServerID(serverID), projectID)
-	var last agentproto.Session
-	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
-		if sess.ProjectID == pid && sess.Lineage.Kind == agentproto.LineageKindRoot && sess.BotID == "" && sess.UpdatedAt > last.UpdatedAt {
-			last = sess
-		}
-	}
-	sel := last.EffectiveUserSelection()
-	if engine := agentproto.EngineForProfile(sel); last.ID != "" && engine != "" {
-		return agentproto.FlowAgent{Agent: engine, Model: sel.Model, Effort: sel.Effort, ServiceTier: sel.ServiceTier}
-	}
-	return agentproto.FlowAgent{Agent: agentproto.EngineCodex}
 }
 
 func (h *workflowsUIHost) UserPicture() kit.UserPicture { return h.a.userPicture() }

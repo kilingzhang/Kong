@@ -70,6 +70,28 @@ func (ctl *Controller) offerOf(tx locales.Messages, pick agentchat.FlowPick, run
 	return o
 }
 
+// offered are the Workflows a run on a computer can be started from: the
+// user's own there, those of the user's other computers where others says so,
+// and then those that come with Kong. A project's version of one is not among
+// them: it runs where that one is started in its project.
+func (ctl *Controller) offered(serverID string, others bool) []agentchat.FlowTemplateEntry {
+	var own, away, builtIn []agentchat.FlowTemplateEntry
+	for _, t := range ctl.flows().Templates() {
+		switch {
+		case t.Base != "":
+		case t.ServerID != serverID:
+			if others && !t.BuiltIn && ctl.flows().Connected(t.ServerID) {
+				away = append(away, t)
+			}
+		case t.BuiltIn:
+			builtIn = append(builtIn, t)
+		default:
+			own = append(own, t)
+		}
+	}
+	return slices.Concat(own, away, builtIn)
+}
+
 func (ctl *Controller) offersAt(tx locales.Messages, at agentchat.FlowPlace) []offer {
 	rev, hostRev := ctl.flows().Rev(), ctl.host.Rev()
 	if l := ctl.offers[at]; l != nil && l.rev == rev && l.hostRev == hostRev && l.tx == tx {
@@ -195,13 +217,10 @@ func (ctl *Controller) RenderFlowCarry(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 }
 
-// FlowBegan takes in a run that a message started, and shows it when its box
-// stands on the Workflow page.
-func (ctl *Controller) FlowBegan(at agentchat.FlowPlace, pick agentchat.FlowPick, run agentproto.Flow, show bool) {
-	e := ctl.flows().Began(at.ServerID, run)
-	if ctl.handed = pick.ID; show {
-		ctl.ShowRun(e.ID)
-	}
+// FlowBegan takes in a run that a message started.
+func (ctl *Controller) FlowBegan(at agentchat.FlowPlace, pick agentchat.FlowPick, run agentproto.Flow) {
+	ctl.flows().Began(at.ServerID, run)
+	ctl.handed = pick.ID
 }
 
 // HasFlows reports whether a chat has started runs.
@@ -213,8 +232,11 @@ func (ctl *Controller) HasFlows(chatID string) bool {
 // page and has not said yet where the change counts: a run started there runs
 // it. nil without one.
 func (ctl *Controller) unkept(pick agentchat.FlowPick) *agentproto.FlowDrawing {
-	b := ctl.board
-	if !pick.Exact || b == nil || !b.ed.open || b.key != (shown{server: pick.ServerID, template: pick.ID}) {
+	if !pick.Exact {
+		return nil
+	}
+	b := ctl.changedBoard(shown{server: pick.ServerID, template: pick.ID})
+	if b == nil {
 		return nil
 	}
 	d := b.drawing.Clone()

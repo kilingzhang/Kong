@@ -90,8 +90,8 @@ func (c flowCall) newGrants(tpl agentproto.FlowTemplate, at string, grants []age
 	return fmt.Sprintf("%q comes from %s, and its scripts would run on %s. In words for the user: %s", tpl.Name, c.computerName(tpl.Home), c.computerName(at), strings.Join(may, " "))
 }
 
-// startsFor says what a run is started for: the task the call names or the chat
-// works on, else the chat, or the bot whose chat it is.
+// startsFor says what a run is started for: another task that the call names,
+// else the chat, or the bot whose chat it is, with the task that chat works on.
 func (c flowCall) startsFor(begin *agentproto.FlowBegin) (task *agentproto.Issue, err error) {
 	var ref *agentproto.IssueRef
 	var holder *agentproto.Session
@@ -107,7 +107,7 @@ func (c flowCall) startsFor(begin *agentproto.FlowBegin) (task *agentproto.Issue
 			}
 		}
 		if b := h.Issue; b != nil {
-			ref = &b.IssueRef
+			ref, begin.Owner.Task = &b.IssueRef, b.IssueRef
 		}
 	}
 	if name := strings.TrimSpace(c.in.Task); name != "" {
@@ -115,17 +115,22 @@ func (c flowCall) startsFor(begin *agentproto.FlowBegin) (task *agentproto.Issue
 		if err != nil {
 			return nil, err
 		}
-		ref = &called
+		if ref = &called; !called.Is(begin.Owner.Task) {
+			begin.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: ref.Device, ID: ref.ID, Title: ref.Title}
+		}
 	}
 	if ref == nil {
 		return nil, nil
 	}
-	begin.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: ref.Device, ID: ref.ID, Title: ref.Title}
 	issue, err := c.readIssue(c.ctx, *ref, 0)
 	if err != nil {
 		return nil, nil // a task out of reach hears of its run later
 	}
-	begin.Owner.Title = issue.Title
+	if begin.Owner.Kind == agentproto.FlowOwnerTask {
+		begin.Owner.Title = issue.Title
+	} else {
+		begin.Owner.Task.Title = issue.Title
+	}
 	begin.Wanted = cmp.Or(begin.Wanted, issue.Title)
 	return &issue, nil
 }

@@ -348,10 +348,6 @@ func (a *Controller) composerDraftKeyForPane(blk *kit.UIBlock, pv *PaneView, fal
 	if blk != nil && blk.SessionID != "" {
 		return agentchat.SessionDraftKey(blk.SessionID), blk.SessionID, ""
 	}
-	if pv != nil && pv.Flow.Page {
-		// The text stays in the box whatever project it is turned to.
-		return agentchat.UnboundDraftKey(flowPageBlock), "", flowPageBlock
-	}
 	if pv != nil && pv.ApartDraft {
 		return "", "", ""
 	}

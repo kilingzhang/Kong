@@ -386,8 +386,9 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 
 // StartIssueChat opens a new chat that works on a task from its first message
 // on: in tabBlockID, the block of a Right Panel tab, or for "" where new chats
-// open. first is what its message box holds, and send sends that at once.
-func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlockID, first string, send bool) {
+// open. first is what its message box holds, and send sends that at once. With
+// workflow the first message starts a Workflow.
+func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlockID, first string, send, workflow bool) {
 	blk := a.Host.EnsureLayout().Blocks[tabBlockID]
 	if blk != nil {
 		pv := a.State.EnsurePaneView(blk.ID)
@@ -399,12 +400,25 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 	} else if blk = a.startDraft(projectID, "", &ref); blk == nil {
 		return
 	}
+	pv := a.State.EnsurePaneView(blk.ID)
+	if pv.Flow = (FlowDraft{Pick: pv.Flow.Pick}); workflow {
+		a.putFlowOn(blk, pv)
+	}
 	if first == "" {
 		return
 	}
 	a.State.EnsurePaneView(blk.ID).Draft = first
 	if send {
 		a.AgentSubmitOrSteer(blk.ID, first)
+	}
+}
+
+// StartFlowChat opens a new chat whose first message starts a Workflow.
+func (a *Controller) StartFlowChat(projectID string, pick agentchat.FlowPick) {
+	if blk := a.startDraft(projectID, "", nil); blk != nil {
+		pv := a.State.EnsurePaneView(blk.ID)
+		pv.Flow.Pick = pick
+		a.putFlowOn(blk, pv)
 	}
 }
 
@@ -467,6 +481,7 @@ func (a *Controller) startDraft(projectID, bindBlockID string, issue *agentproto
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
 	pv.PendingOrchestrationID = ""
+	pv.Flow = FlowDraft{Pick: pv.Flow.Pick} // a new chat is an ordinary one
 	pv.Cosmos = cosmos.DirectorState{}
 	pv.EmptyFluid = kit.PixelFluidState{}
 	pv.TargetProjectID = projectID

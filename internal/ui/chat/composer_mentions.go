@@ -306,7 +306,7 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 	// /btw opens a side chat instead of sending to this thread, even
 	// while the thread is running. A bot chat has no side chats, so there
 	// the text reaches the bot as it was typed.
-	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok && !a.isBotChatBlock(blk) && blockID != flowPageBlock {
+	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok && !a.isBotChatBlock(blk) {
 		a.Host.Companion().StartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}

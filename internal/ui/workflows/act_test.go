@@ -10,7 +10,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
-	"kong/internal/ui/kit"
+	"kong/internal/client/agentchat"
 )
 
 // tool holds the pointer over a node and presses a button of the bar that
@@ -306,62 +306,54 @@ func TestARunIsPausedEndedAndRemoved(t *testing.T) {
 	s.has(tx.FlowWordDevelopment(), tx.FlowStart())
 }
 
-// A Workflow is started by writing what is wanted into the message box under
-// its canvas, which opens a chat with the run in it. The page goes on to the
-// run.
-func TestAWorkflowIsStartedWithAMessage(t *testing.T) {
+// A Workflow is started in the message box of a new chat, whatever is pressed:
+// Start in the strip, the Start node, or the pen of the list. The page has no
+// box of its own, and shows the run once the user comes back to it.
+func TestAWorkflowIsStartedInAChat(t *testing.T) {
 	a := newFakeApp()
 	s := showPage(t, a, 1280, 800)
-	s.has(tx.FlowBoxPlaceholderPage(tx.FlowWordDevelopment()))
-
-	// The box stands on the canvas without covering a node, and a press on
-	// the Start node puts the caret into it.
-	b := s.ctl.board
-	if !b.stands.docked || b.stands.box.H <= 0 {
-		t.Fatalf("the box is not there: %+v", b.stands.box)
-	}
-	for _, n := range b.nodes {
-		if _, y := s.at(n.ID, .5, 1); y > b.stands.box.Y {
-			t.Errorf("%s reaches to %.0f, under the box at %.0f", n.ID, y, b.stands.box.Y)
+	opened := func(by, id string) {
+		t.Helper()
+		if want := (agentchat.FlowPick{ServerID: devRemote, ID: id}); a.boxes != 1 || a.picked != want || a.box != a.at {
+			t.Errorf("%s opened %d chats, the last for %+v in %+v", by, a.boxes, a.picked, a.box)
 		}
+		a.boxes = 0
 	}
-	if s.pressNode("start"); b.sel != "" {
-		t.Errorf("a press on Start opened the panel of %q", b.sel)
+	s.press(tx.FlowStart())
+	opened("Start", flow.BuiltInDevelopment)
+	if s.pressNode("start"); s.ctl.board.sel != "" {
+		t.Errorf("a press on the Start node opened the panel of %q", s.ctl.board.sel)
 	}
-	s.Type("Sign in with a passkey")
-	s.settle()
-	s.shot("start-box")
-
-	// Another Workflow of the list goes under the same words.
+	opened("the Start node", flow.BuiltInDevelopment)
 	s.press(tx.FlowWordSmallFix())
-	s.has(tx.FlowBoxPlaceholderPage(tx.FlowWordSmallFix()), "Sign in with a passkey")
+	s.press(tx.FlowListStart())
+	opened("the pen", flow.BuiltInSmallFix)
+	s.shot("start-buttons")
+
 	s.press(tx.FlowWordDevelopment())
 	s.press(tx.FlowStart())
+	id := a.send("Sign in with a passkey")
 	got := s.sent()
 	for _, want := range []string{`chat {`, `"template":"` + flow.BuiltInDevelopment + `"`, `"wanted":"Sign in with a passkey"`, `"project_id":"p-kong"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the start lacks %s: %s", want, got)
 		}
 	}
-	// The page shows the run, at its first node, and the list its runs.
+	s.ctl.ShowRun(id)
+	s.settle()
 	s.has(tx.FlowListRunning(), "Sign in with a passkey", tx.FlowPause())
-	s.hasNot(tx.FlowBoxPlaceholderPage(tx.FlowWordDevelopment()))
+	if s.offered(tx.FlowStart()) {
+		t.Error("a run offers to be started")
+	}
 	if got := s.states("plan"); got != "plan:running" {
 		t.Errorf("the new run stands at %s", got)
 	}
 	s.shot("run-just-started")
 
-	// The pen of the list leads back to the box, under the Workflow of the run
-	// that shows.
+	// To start one more, the pen takes the Workflow of the run that shows.
+	a.boxes = 0
 	s.press(tx.FlowListStart())
-	if s.ctl.at.template != flow.BuiltInDevelopment {
-		t.Fatalf("to start one more the page shows %+v", s.ctl.at)
-	}
-	s.Type("And on the phone")
-	s.settle()
-	if a.wanted != "And on the phone" {
-		t.Fatalf("the caret is not in the box, which holds %q", a.wanted)
-	}
+	opened("the pen beside a run", flow.BuiltInDevelopment)
 }
 
 // A window with no room for the list has it as a menu, and what a computer
@@ -410,64 +402,4 @@ func TestANarrowWindowAndAComputerOutOfReach(t *testing.T) {
 	a.store.Rev()
 	wide.settle()
 	wide.shot("home-out-of-reach")
-}
-
-// A task is handed to a Workflow in a sheet: it has no message box. A run of a
-// project without Git works in the project's folder: there is nothing to pick,
-// and nothing that would refuse the start.
-func TestTheSheetOfATaskPicksTheProjectAndItsFolder(t *testing.T) {
-	a := newFakeApp()
-	a.plain = "p-site"
-	s := showPage(t, a, 1280, 800)
-	task := OwnerArgs{Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, ID: "i1"}, ServerID: devRemote, ProjectID: "p-kong"}
-	s.ctl.HandOver(task)
-	s.settle()
-	s.has(tx.FlowBeginProject(), "Kong", tx.FlowBeginFolder(), tx.FlowBeginFolderOwn(), tx.FlowBeginAgent(), tx.FlowBeginNote())
-	s.hasNot(tx.FlowBeginFolderNoGit())
-	// The agent is the one the project's chats used last.
-	s.has("Codex gpt-test high")
-	s.shot("start-sheet")
-
-	// Nothing starts without saying what is wanted. The sheet lies over the
-	// page, so its button is the last one.
-	begin := func() { s.pressLast(tx.FlowStart()) }
-	begin()
-	s.has(tx.FlowBeginNoWanted())
-	if calls := a.takeCalls(); len(calls) != 0 {
-		t.Fatalf("started without a word: %v", calls)
-	}
-	s.Type("Tidy up\nThe phone first.")
-	s.settle()
-	a.pick(t, "flows-folder", tx.FlowBeginFolderProject())
-	s.settle()
-	s.has(tx.FlowBeginFolderProject())
-	a.pick(t, "flows-folder", tx.FlowBeginFolderOwn())
-	// By itself a run gets a worktree where it can: the start does not insist.
-	a.pick(t, "flows-project", "website")
-	s.settle()
-	s.has("website", tx.FlowBeginFolderNoGit())
-	s.hasNot(tx.FlowBeginFolderOwn())
-	s.shot("start-no-git")
-	// With another project the agent is that project's, until one is picked by
-	// hand: that one stays.
-	s.has(kit.EngineName(agentproto.EngineAntigravity))
-	s.press("agent-fields")
-	a.pick(t, "flows-project", "Kong")
-	s.settle()
-	s.has("Kong", "Codex")
-	s.hasNot("Codex gpt-test high")
-	a.pick(t, "flows-project", "website")
-	s.settle()
-	begin()
-	got := s.sent()
-	for _, want := range []string{`begin {`, `"owner":{"kind":"task","id":"i1"}`, `"template":"` + flow.BuiltInDevelopment + `"`,
-		`"wanted":"Tidy up\nThe phone first."`, `"project_id":"p-site"`, `"who":{"agent":"codex"}`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the start lacks %s: %s", want, got)
-		}
-	}
-	if strings.Contains(got, `"folder"`) {
-		t.Errorf("without Git the start names a folder: %s", got)
-	}
-	s.hasNot(tx.FlowBeginNote())
 }

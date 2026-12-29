@@ -30,12 +30,6 @@ type Host interface {
 	ServerLabel(serverID string) string
 	// Projects are the projects of a computer, the last used first.
 	Projects(serverID string) []Project
-	// LacksGit reports whether a project of a computer is known to have no
-	// Git: a run of it works in the project's folder.
-	LacksGit(serverID, projectID string) bool
-	// ProjectAgent is the agent the chats of a project used last, which a
-	// run starts with until the user picks another.
-	ProjectAgent(serverID, projectID string) agentproto.FlowAgent
 	// UserPicture is how the user looks.
 	UserPicture() kit.UserPicture
 
@@ -44,18 +38,17 @@ type Host interface {
 	Surfaces
 }
 
-// Starter is the message box under the canvas, which starts a run: the box of a
-// new chat. The app draws it and sends what is written in it.
+// Starter opens the message box that starts a run, which is that of a chat
+// (docs/specs/workflows.md 4.7).
 type Starter interface {
-	RenderStart(c *ui.Context, a StartArgs)
-	// FocusStart puts the caret into it.
-	FocusStart()
-	// StartsIn is the project it stands on, and StartIn turns it to one.
+	// StartRun opens a new chat whose first message starts the picked
+	// Workflow, in a project or in the one new chats go to.
+	StartRun(serverID, projectID string, pick agentchat.FlowPick)
+	// StartTask opens one that works on a task, with what the task is called
+	// in the box and a Workflow on.
+	StartTask(issueID string)
+	// StartsIn is the project new chats go to.
 	StartsIn() (serverID string, p Project)
-	StartIn(serverID, projectID string)
-	// ScheduleWorkflow opens a new schedule in a project whose runs start a
-	// Workflow.
-	ScheduleWorkflow(serverID, projectID string, f agentproto.ScheduledFlow)
 }
 
 // Actions are what the app does when something of a Workflow is pressed.
@@ -166,7 +159,6 @@ type Controller struct {
 	asides map[shown]*board
 	next   shown
 	list   listState
-	begin  beginState
 	// own is the sheet in which a node of the user's own is written.
 	own ownState
 	// asked is the run that is about to be removed, once the user says yes,
@@ -197,7 +189,7 @@ type Controller struct {
 	// parts are the canvases of the runs that their owners show as a small
 	// map and a list, by run. back is the node of the shown run that asked
 	// and heard "change it" elsewhere: the canvas asks where the work goes
-	// back to. handed is the Workflow an owner was handed to last.
+	// back to. handed is the Workflow that was started last.
 	parts  map[string]*board
 	back   string
 	handed string

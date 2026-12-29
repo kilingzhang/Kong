@@ -318,6 +318,19 @@ type FlowOwner struct {
 	// Bot that it is a run of.
 	Own     bool   `json:"own,omitempty"`
 	Routine string `json:"routine,omitempty"`
+	// Task is the task that a chat or a Bot worked on when the run was started
+	// there. The run counts for that task as one of its own does.
+	Task IssueRef `json:"task,omitzero"`
+}
+
+// ForTask is the task a run counts for: the one it belongs to, or the one that
+// its chat works on.
+func (o FlowOwner) ForTask() (IssueRef, bool) {
+	ref := o.Task
+	if o.Kind == FlowOwnerTask {
+		ref = IssueRef{Device: o.Device, ID: o.ID, Title: o.Title}
+	}
+	return ref, ref.ID != ""
 }
 
 // FlowFinding is one thing that does not hold.

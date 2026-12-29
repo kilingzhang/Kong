@@ -39,11 +39,6 @@ func (ctl *Controller) open(at shown) {
 	}
 	ctl.turn(at)
 	ctl.screen, ctl.list.flows, ctl.list.turned = true, at.run == "", true
-	if t, ok := ctl.flows().Template(at.server, at.template); ok && t.Project != nil {
-		// A project's Workflow is started in its project, until the user turns
-		// the message box to another one.
-		ctl.host.StartIn(t.ServerID, t.Project.ID)
-	}
 	ctl.host.Moved()
 }
 
@@ -199,6 +194,9 @@ func (d *pen) phoneBody(c *ui.Context, b *board) {
 			for i, n := range order {
 				if i == before {
 					d.phoneAdd(c, b)
+				}
+				if b.starts() && b.isStart(n.ID) {
+					continue // the button of the strip starts it
 				}
 				d.phoneNode(c, b, n)
 			}
@@ -444,10 +442,6 @@ func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
 			open.Background(d.p.Pressed)
 		}
 		open.OnClick(func() {
-			if b.starts() && b.isStart(id) {
-				d.ctl.host.FocusStart()
-				return
-			}
 			b.sel = id
 		})
 		open.Children(func() {

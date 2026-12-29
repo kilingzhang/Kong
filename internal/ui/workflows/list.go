@@ -413,10 +413,7 @@ func (d *pen) filterButton(c *ui.Context, m *listModel, size float32) {
 	d.menu(c, btn, "list-filter", d.tx.FlowListFilter(), func() []menuItem {
 		items := []menuItem{{label: d.tx.FlowListAll(), icon: &kit.AgentFolderIcon, on: st.in == (place{}), run: func() { st.in = place{} }}, {line: true}}
 		for _, p := range m.places {
-			items = append(items, menuItem{label: p.name, end: p.host, mono: p.name, on: st.in == p.place, run: func() {
-				st.in = p.place
-				d.ctl.host.StartIn(p.server, p.project)
-			}})
+			items = append(items, menuItem{label: p.name, end: p.host, mono: p.name, on: st.in == p.place, run: func() { st.in = p.place }})
 		}
 		return items
 	})

@@ -227,19 +227,8 @@ type board struct {
 	agentsAt  map[string]bool
 	menu      *kindMenu
 	pill      string
-	// stands is what stands on the canvas of a Workflow beside its panels.
-	stands stands
-}
-
-// stands is what stands on the canvas of a Workflow, as it was last drawn: the
-// message box of a new chat, the buttons for the zoom, and the question where a
-// change counts.
-type stands struct {
-	docked  bool
-	box     ui.Rect
-	cornerW float32
-	// placeH is the height of that question while it goes over an open panel,
-	// 0 where it stands beside one.
+	// placeH is the height of the question where a change counts while it goes
+	// over an open panel, 0 where it stands beside one.
 	placeH float32
 }
 
@@ -563,7 +552,7 @@ func (b *board) reveal(n *node, dur float32) {
 		}
 		return 0
 	}
-	dx, dy := by(x0, x1, edge, room-edge), by(y0, y1, edge+34, b.rect.H-b.under()-edge) // its bar stands over it
+	dx, dy := by(x0, x1, edge, room-edge), by(y0, y1, edge+34, b.rect.H-edge) // its bar stands over it
 	if dx != 0 || dy != 0 {
 		cx, cy := b.view.World(b.rect.W/2, b.rect.H/2)
 		b.view.GlideTo(b.view.Z, cx+dx/b.view.Z, cy+dy/b.view.Z, b.rect.W, b.rect.H, dur)
@@ -585,7 +574,7 @@ const readable = .8
 // size that can, the part a run is at, or where a Workflow begins.
 func (b *board) open() {
 	all := b.bounds(true)
-	z, cx, cy := kit.CanvasFit(all, b.rect.W, b.rect.H-b.under(), 70, 110, 1.1)
+	z, cx, cy := kit.CanvasFit(all, b.rect.W, b.rect.H, 70, 110, 1.1)
 	if z < readable && !all.Empty() {
 		z = readable
 		cx, cy = b.around(b.focus(), z)
@@ -613,13 +602,13 @@ func (b *board) bounds(target bool) kit.CanvasBounds {
 
 // fit glides to where all of it shows, or goes there at once for no time.
 func (b *board) fit(dur float32) {
-	z, cx, cy := kit.CanvasFit(b.bounds(true), b.rect.W, b.rect.H-b.under(), 70, 110, 1.1)
+	z, cx, cy := kit.CanvasFit(b.bounds(true), b.rect.W, b.rect.H, 70, 110, 1.1)
 	b.view.GlideTo(z, cx, cy+b.lift()/z, b.rect.W, b.rect.H, dur)
 }
 
 // lift is how far over the middle of the canvas the nodes stand: the ways back
-// are under them, and so is the message box.
-func (b *board) lift() float32 { return 14 + b.under()/3 }
+// are under them.
+func (b *board) lift() float32 { return 14 }
 
 // tidy asks the layout library where the nodes go. With glide they move
 // there; without, they are there.

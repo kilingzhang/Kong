@@ -127,8 +127,12 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 		if !a.Host.IsDesktopPlatform() {
 			// A phone has no room for the buttons a hive does not use, so what
 			// is on the left moves. Here the toggle stays under the finger.
+			// A Workflow that is on has the room of the hive's button, or its
+			// name would be cut away.
 			a.renderComposerFlowToggle(c, fc)
-			a.renderComposerHiveToggle(c, fc)
+			if !fc.flow.on {
+				a.renderComposerHiveToggle(c, fc)
+			}
 		}
 
 		if fc.vpFlags.shortKB {

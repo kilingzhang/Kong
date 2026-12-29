@@ -56,9 +56,9 @@ func (m *Module) make(ctx context.Context, by agentproto.IssueAuthor, said *agen
 	if f, found, err := m.flows.Begun(in.Change); err != nil || found {
 		return f, err
 	}
-	if o := start.Owner; o.Kind == agentproto.FlowOwnerTask {
+	if ref, ok := start.Owner.ForTask(); ok {
 		// A task has one run at a time, whoever starts it.
-		for _, sum := range m.flows.OfOwner(o.Kind, o.Device, o.ID) {
+		for _, sum := range m.flows.OfOwner(agentproto.FlowOwnerTask, ref.Device, ref.ID) {
 			if sum.State != agentproto.FlowOver {
 				return agentproto.Flow{}, fmt.Errorf("%w: the task has a run that is not over: %s (%s). End it first, or let it go on", flow.ErrRefused, sum.Name, sum.ID)
 			}

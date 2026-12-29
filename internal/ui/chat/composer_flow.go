@@ -30,9 +30,8 @@ type FlowStart interface {
 	FlowBegin(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentproto.FlowBegin, bool)
 	// RenderFlowCarry says what comes along with a Workflow of another computer.
 	RenderFlowCarry(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick)
-	// FlowBegan takes in a run that a message started, and shows it when its
-	// box stands on the Workflow page.
-	FlowBegan(at agentchat.FlowPlace, pick agentchat.FlowPick, run agentproto.Flow, show bool)
+	// FlowBegan takes in a run that a message started.
+	FlowBegan(at agentchat.FlowPlace, pick agentchat.FlowPick, run agentproto.Flow)
 	// HasFlows reports whether a chat, as its own computer calls it, has
 	// started runs.
 	HasFlows(chatID string) bool
@@ -45,10 +44,7 @@ type FlowDraft struct {
 	// InProject has the run of a chat that goes on work in the project's
 	// folder. A new chat says that with its Worktree chip.
 	InProject bool
-	// Page says that the box stands on the Workflow page, which picks the
-	// Workflow.
-	Page bool
-	menu flowMenuState
+	menu      flowMenuState
 }
 
 // composerFlow says whether the next message of a message box starts a
@@ -132,7 +128,7 @@ func (a *Controller) syncFlow(fc *composerRenderCtx) {
 }
 
 // takeWorkflowCommand takes a /workflow out of the message box once it is
-// typed: a chat puts the Workflow on, and a Bot's chat opens the sheet.
+// typed, and puts the Workflow on.
 func (a *Controller) takeWorkflowCommand(blk *kit.UIBlock, pv *PaneView) {
 	if pv.TriggerUI.PendingTextReplace != nil || !strings.HasPrefix(strings.TrimSpace(pv.Draft), "/") {
 		return
@@ -148,17 +144,13 @@ func (a *Controller) takeWorkflowCommand(blk *kit.UIBlock, pv *PaneView) {
 }
 
 // useWorkflowCommand does what /workflow does in blk, and reports whether it
-// does anything there.
+// does anything there. A Bot is told in words to start one.
 func (a *Controller) useWorkflowCommand(blk *kit.UIBlock, pv *PaneView) bool {
-	if _, ok := a.flowPlace(blk, pv); ok {
+	_, ok := a.flowPlace(blk, pv)
+	if ok {
 		a.putFlowOn(blk, pv)
-		return true
 	}
-	if a.isBotChatBlock(blk) {
-		a.Host.StartBotWorkflow(blk)
-		return true
-	}
-	return false
+	return ok
 }
 
 // flowReady reports whether what the message box holds can start the Workflow.
@@ -178,8 +170,6 @@ func (a *Controller) flowPlaceholder(fc *composerRenderCtx) string {
 		return fc.basePlaceholder
 	case fc.vpFlags.touchTargets:
 		return fc.Tx.FlowBoxPlaceholderTouch(name)
-	case fc.Pv.Flow.Page:
-		return fc.Tx.FlowBoxPlaceholderPage(name)
 	}
 	return fc.Tx.FlowBoxPlaceholder(name)
 }
@@ -189,12 +179,12 @@ func (a *Controller) flowPlaceholder(fc *composerRenderCtx) string {
 // chat says what it is; in a chat that goes on it is as quiet as the buttons
 // beside it until it is on.
 func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.flow.can || fc.hive.on || fc.Pv.Flow.Page {
+	if !fc.flow.can || fc.hive.on {
 		return
 	}
 	p, tx, blk, pv := fc.P, fc.Tx, fc.Blk, fc.Pv
 	on := fc.flow.on
-	word := on || fc.isDraft && a.Host.IsDesktopPlatform()
+	word := on || fc.isDraft
 	text, tip := tx.FlowTitle(), tx.FlowBoxHint()
 	key := "composer-flow-"
 	if on {
@@ -206,7 +196,13 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 	btn.Children(func() {
 		side := min(fc.iconTarget, 34)
 		tile := ui.Row(c.Key("tile")).Height(side).MinWidth(side).Radius(side / 4).Gap(6).AlignItems(ui.Center).Justify(ui.Center)
-		if word {
+		size := kit.FontBody
+		switch {
+		case word && !on && !a.Host.IsDesktopPlatform():
+			// The row of a phone is just wide enough for the word.
+			tile.Padding(0, 2).Gap(4)
+			size = kit.FontLabel
+		case word:
 			tile.Padding(0, 10, 0, 8)
 		}
 		tone, ink := fc.Tones.Secondary, fc.Tones.Secondary
@@ -227,7 +223,7 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 		tile.Children(func() {
 			kit.WorkflowIcon.DrawView(c, 15, tone, sfsymbols.Medium, true).Shrink(0)
 			if word {
-				kit.FadeIn(c, ui.Text(c.Key("word"), text).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(180), fc.DisableMotion)
+				kit.FadeIn(c, ui.Text(c.Key("word"), text).FontSize(size).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(180), fc.DisableMotion)
 			}
 			if on {
 				kit.RenderDisclosureChevron(c, 12, .8, 90, tone)
@@ -291,7 +287,7 @@ func (a *Controller) handleComposerFlowKey(fc *composerRenderCtx, k ui.TextKey) 
 	case k.Mods == 0 && a.handleFlowMenuKey(fc, k.Key):
 		return true
 	case k.Key == ui.KeyEscape:
-		if k.Mods != 0 || fc.Pv.Flow.Page {
+		if k.Mods != 0 {
 			return false
 		}
 		a.putFlowOff(fc.Pv)
@@ -337,7 +333,7 @@ func (a *Controller) submitFlow(blk *kit.UIBlock, prompt string) bool {
 		Engine: a.effectivePaneEngine(blk, pv), Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: tier,
 		Attachments: atts, Media: media, Skills: a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills),
 		Mentions: agentchat.PruneMentions(prompt, AgentMergeTypedFileMentions(prompt, proj.RootPath, pv.Mentions)), SkipTranslation: true,
-		Workflow: &agentchat.FlowTurn{Begin: begin, Place: at, Pick: offer.FlowPick, Page: pv.Flow.Page},
+		Workflow: &agentchat.FlowTurn{Begin: begin, Place: at, Pick: offer.FlowPick},
 	}
 	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 {
 		return true
@@ -427,7 +423,7 @@ func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
 				return
 			}
 			a.showFlowMessage(sessionID, out.Message)
-			a.Host.FlowStart().FlowBegan(req.Workflow.Place, req.Workflow.Pick, out.Flow, false)
+			a.Host.FlowStart().FlowBegan(req.Workflow.Place, req.Workflow.Pick, out.Flow)
 			a.Host.InvalidateAllWindows()
 		})
 	})
@@ -456,17 +452,11 @@ func (a *Controller) showFlowStart(blockID, sessionID string, opt *AgentRenderIt
 	a.showFlowMessage(sessionID, msg)
 }
 
-// finishFlowStart shows a new chat that was made for a run: the chat with its
-// message, or the run where the message box stands on the Workflow page.
+// finishFlowStart shows a new chat that was made for a run, with its message.
 func (a *Controller) finishFlowStart(plan createSessionTurnPlan, bindReq AgentTurnSubmitRequest, bind AgentCreatedSessionBind, run agentproto.Flow) {
 	flow := bindReq.Workflow
-	if flow.Page {
-		a.gwMgr.RecordMutationAgentIndex(plan.sid, bind.Index)
-		a.gwMgr.SetRememberedNewSessionProjectID(bindReq.ProjectID)
-	} else {
-		a.State.EnsurePaneView(bindReq.BlockID).Flow = FlowDraft{Pick: flow.Pick}
-		a.BindCreatedAgentSession(bindReq, bind)
-	}
-	a.Host.FlowStart().FlowBegan(flow.Place, flow.Pick, run, flow.Page)
+	a.State.EnsurePaneView(bindReq.BlockID).Flow = FlowDraft{Pick: flow.Pick}
+	a.BindCreatedAgentSession(bindReq, bind)
+	a.Host.FlowStart().FlowBegan(flow.Place, flow.Pick, run)
 	a.Host.InvalidateAllWindows()
 }

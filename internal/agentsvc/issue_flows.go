@@ -40,13 +40,11 @@ func (s *Service) flowChanged(sum agentproto.FlowSummary, records []agentproto.F
 	defer s.issues.mu.Unlock()
 	told := s.issues.flows[sum.ID]
 	if told == nil {
-		if sum.Owner.Kind != agentproto.FlowOwnerTask && !gone {
+		ref, ok := sum.Owner.ForTask()
+		if !ok && !gone {
 			return
 		}
-		told = &flowTold{}
-		if sum.Owner.Kind == agentproto.FlowOwnerTask {
-			told.ref = agentproto.IssueRef{Device: sum.Owner.Device, ID: sum.Owner.ID}
-		}
+		told = &flowTold{ref: ref}
 		// A run that began before Kong started is at its stage already: the
 		// task is moved when the run moves on, not when Kong comes back.
 		if !slices.ContainsFunc(records, func(r agentproto.FlowRecord) bool { return r.Kind == agentproto.FlowRecordStart }) {

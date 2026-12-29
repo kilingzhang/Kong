@@ -11,8 +11,8 @@ import (
 )
 
 // A change to a Workflow that comes with Kong asks where it is to count
-// (docs/specs/workflows.md 4.2): in the project that the message box stands on,
-// or in every one. Until the user says so the change is on the canvas alone: a
+// (docs/specs/workflows.md 4.2): in the project that a new chat goes to, or in
+// every one. Until the user says so the change is on the canvas alone: a
 // run started there takes it along, and going to look at something else keeps it.
 
 // ask notes what the canvas of one of Kong's Workflows has that Kong's own does
@@ -91,10 +91,22 @@ func (ctl *Controller) takeBack(b *board) {
 	delete(ctl.asides, b.key)
 }
 
-// startsIn is the project the message box stands on, on a computer that has
-// one of Kong's Workflows.
+// goesTo is the project that a run started here goes to: the one the list is
+// narrowed to, or the one of a new chat.
+func (ctl *Controller) goesTo() (serverID string, p Project) {
+	if in := ctl.list.in; in != (place{}) {
+		for _, p := range ctl.host.Projects(in.server) {
+			if p.ID == in.project {
+				return in.server, p
+			}
+		}
+	}
+	return ctl.host.StartsIn()
+}
+
+// startsIn is that project on a computer that has one of Kong's Workflows.
 func (ctl *Controller) startsIn(t agentchat.FlowTemplateEntry) (serverID string, p *agentproto.IssueProject) {
-	serverID, at := ctl.host.StartsIn()
+	serverID, at := ctl.goesTo()
 	if at.ID == "" {
 		return "", nil
 	}
@@ -111,7 +123,7 @@ const placeBarW = float32(500)
 // leaves it too little room it goes over the panel.
 func (d *pen) placeBar(c *ui.Context, b *board) {
 	if !b.asksPlace() || b.rect.W <= 0 {
-		b.stands.placeH = 0
+		b.placeH = 0
 		return
 	}
 	panel, room := b.clear()
@@ -121,8 +133,8 @@ func (d *pen) placeBar(c *ui.Context, b *board) {
 	}
 	ui.Row(c.Key("place-room")).Absolute().Left(0).Width(room).Top(14).Justify(ui.Center).PassThrough().Children(func() {
 		bar := ui.Row(c.Key("place"))
-		if b.stands.placeH = 0; over {
-			b.stands.placeH = max(38, bar.Bounds().H)
+		if b.placeH = 0; over {
+			b.placeH = max(38, bar.Bounds().H)
 		}
 		narrow := room < placeBarW
 		bar.MinHeight(38).MaxWidth(room-28).Radius(12).Gap(8).AlignItems(ui.Center).Padding(5, 6, 5, 14)
@@ -143,8 +155,8 @@ func (d *pen) placeBar(c *ui.Context, b *board) {
 // panelTop is where a panel over the canvas begins: under the question where a
 // change counts, when that goes over it.
 func (b *board) panelTop() float32 {
-	if b.stands.placeH > 0 {
-		return 14 + b.stands.placeH + 8
+	if b.placeH > 0 {
+		return 14 + b.placeH + 8
 	}
 	return 14
 }
@@ -153,7 +165,7 @@ func (b *board) panelTop() float32 {
 // change counts.
 func (b *board) asksPlace() bool { return b.run == nil && b.ed.open && !b.looksBack() }
 
-// placeButtons are the answers: the project of the message box, every project,
+// placeButtons are the answers: the project of a new chat, every project,
 // and taking the change back.
 func (d *pen) placeButtons(c *ui.Context, b *board, h float32) {
 	ctl, tx := d.ctl, d.tx
@@ -216,32 +228,15 @@ func (ctl *Controller) turn(at shown) *board {
 	return ctl.board
 }
 
-// Compose puts the caret into the message box that starts a run, under the
-// Workflow that shows, or else the one the shown run was of or the next to
-// begin with.
-func (ctl *Controller) Compose(tx locales.Messages) {
-	if ctl.at.template == "" {
-		at := ctl.last(tx)
-		if at == (shown{}) {
-			ctl.host.QueueToast("info", tx.FlowNewNoComputer(), "")
-			return
-		}
-		ctl.ShowWorkflow(at.server, at.template)
-	} else if !ctl.screen {
-		ctl.open(ctl.at)
-	}
-	ctl.host.FocusStart()
-}
-
 // last is the Workflow to start next: the one of the run that shows, or the one
-// a message in the box's project would start.
+// a new chat would start.
 func (ctl *Controller) last(tx locales.Messages) shown {
 	if e, ok := ctl.flows().Get(ctl.at.run); ok {
 		if t, server, has := ctl.flows().TemplateOf(e); has {
 			return shown{server: server, template: t.ID}
 		}
 	}
-	server, p := ctl.host.StartsIn()
+	server, p := ctl.goesTo()
 	if o, ok := ctl.pickOffer(tx, agentchat.FlowPlace{ServerID: server, ProjectID: p.ID}, agentchat.FlowPick{}); ok {
 		return shown{server: o.runs.ServerID, template: o.runs.ID}
 	}

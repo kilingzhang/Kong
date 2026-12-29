@@ -252,10 +252,18 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	}
 	b := func() *board { return s.ctl.board }
 	s.has(tx.FlowWordDevelopment(), tx.FlowStart(), tx.FlowPhoneCanvas())
-	if got, want := s.cards(), s.named("start", "plan", "agree", "build", "check"); !strings.HasPrefix(got, want) {
+	if got, want := s.cards(), s.named("plan", "agree", "build", "check"); !strings.HasPrefix(got, want) {
 		t.Fatalf("the nodes stand as %q, the work goes %q", got, want)
 	}
 	s.shot("phone-workflow")
+	// Which projects use it is not asked on a phone: neither in the strip nor
+	// in the menu, which would list every project there is.
+	if got, want := a.menu(t, "flow-more"), []string{tx.FlowUndo(), tx.FlowRedo(), tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowMenuRuns(), tx.FlowEditDelete()}; !slices.Equal(got, want) {
+		t.Fatalf("the menu has %q, want %q", got, want)
+	}
+	if s.offered(tx.FlowScopeTitle() + ": " + tx.FlowListAll()) {
+		t.Fatal("the strip of a phone asks where the Workflow counts")
+	}
 
 	// The sheet of a node is where it is written.
 	s.press(tx.FlowWordBuild())
@@ -297,7 +305,7 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	// away from its sheet.
 	s.Key(0, ui.KeyEscape)
 	s.settle()
-	if got, want := s.cards(), s.named("start", "plan", "agree", "build", added, "check"); !strings.HasPrefix(got, want) {
+	if got, want := s.cards(), s.named("plan", "agree", "build", added, "check"); !strings.HasPrefix(got, want) {
 		t.Fatalf("the nodes stand as %q, the work goes %q", got, want)
 	}
 	s.shot("phone-workflow-marked")
@@ -389,7 +397,7 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	if got := s.field(tx.FlowNameField()); !s.ctl.Opened() || got != tx.FlowWordNewWorkflow() {
 		t.Fatalf("the new Workflow shows as %q, opened: %v", got, s.ctl.Opened())
 	}
-	if got := s.cards(); got != s.named("start", "end") {
+	if got := s.cards(); got != s.named("end") {
 		t.Fatalf("the new Workflow has the nodes %q", got)
 	}
 	s.shot("phone-workflow-new")
@@ -406,7 +414,7 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	}
 	s.Key(0, ui.KeyEscape)
 	s.settle()
-	if got := s.cards(); got != s.named("start", asks, "end") {
+	if got := s.cards(); got != s.named(asks, "end") {
 		t.Fatalf("the Workflow has the nodes %q", got)
 	}
 	s.shot("phone-workflow-grown")

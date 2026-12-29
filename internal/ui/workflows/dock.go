@@ -1,27 +1,15 @@
 package workflows
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
+	"kong/locales"
 )
 
-// The message box under the canvas of a Workflow (docs/specs/workflows.md 4.6).
-// It is the box of a new chat, which the app draws: writing into it opens a
-// chat in a project, with a run of the Workflow the canvas shows.
+// A run is started with a message (docs/specs/workflows.md 4.7). Whatever starts
+// one here opens the message box of a new chat, with the Workflow on it.
 
-// StartArgs describe that box.
-type StartArgs struct {
-	Args
-	Pick agentchat.FlowPick
-}
-
-const (
-	dockW = float32(720)
-	// dockLeast is the least width of the box beside an open panel. A canvas
-	// with less room has the panel alone.
-	dockLeast = float32(380)
-	dockGap   = float32(14)
-)
+// dockGap is the room around what stands in a corner of the canvas.
+const dockGap = float32(14)
 
 // clear is the part of the canvas that no panel stands on, from its left edge.
 func (b *board) clear() (panel bool, w float32) {
@@ -35,53 +23,36 @@ func (b *board) clear() (panel bool, w float32) {
 // starts reports whether a run can be started from the page as it is.
 func (b *board) starts() bool { return b.run == nil && !b.looksBack() }
 
-// dock is the message box over the lower edge of the canvas.
-func (d *pen) dock(c *ui.Context, b *board) {
-	b.stands.docked = false
-	if !b.starts() || b.rect.W <= 0 {
-		if b.starts() {
-			b.stands.docked = true
-			c.Invalidate() // the canvas has no size yet
-		}
+// startOf opens the message box for a Workflow, in its own project where it is
+// one's.
+func (ctl *Controller) startOf(at shown) {
+	t, ok := ctl.flows().Template(at.server, at.template)
+	if !ok {
 		return
 	}
-	panel, room := b.clear()
-	w := min(dockW, room-60)
-	if w < dockLeast {
-		if panel {
+	pick := agentchat.FlowPick{ServerID: t.ServerID, ID: t.ID}
+	switch {
+	case ctl.changedBoard(at) != nil:
+		pick.Exact = true // with the change that is not kept yet
+	case t.Base != "":
+		pick.ID = t.Base // the project says which version runs
+	}
+	server, p := ctl.goesTo()
+	if t.Project != nil {
+		server, p.ID = t.ServerID, t.Project.ID
+	}
+	ctl.host.StartRun(server, p.ID, pick)
+}
+
+// Compose opens the message box for the Workflow that shows, or else the one
+// the shown run was of or the next to begin with.
+func (ctl *Controller) Compose(tx locales.Messages) {
+	at := ctl.at
+	if at.template == "" {
+		if at = ctl.last(tx); at == (shown{}) {
+			ctl.host.QueueToast("info", tx.FlowNewNoComputer(), "")
 			return
 		}
-		w = room - 2*dockGap
 	}
-	b.stands.docked = true
-	ui.Row(c.Key("dock-room")).Absolute().Left(0).Width(room).Bottom(dockGap).Justify(ui.Center).PassThrough().Children(func() {
-		box := ui.Column(c.Key("dock"))
-		b.stands.box = box.Bounds()
-		box.Width(w).Children(func() { d.startBox(c, b, w) })
-	})
-}
-
-// startBox draws the box itself.
-func (d *pen) startBox(c *ui.Context, b *board, w float32) {
-	d.ctl.host.RenderStart(c, StartArgs{Args: Args{Theme: d.th, Palette: d.p, Tx: d.tx, W: w}, Pick: agentchat.FlowPick{ServerID: b.key.server, ID: b.key.template, Exact: true}})
-}
-
-// under is the room at the lower edge that the message box takes.
-func (b *board) under() float32 {
-	if !b.stands.docked {
-		return 0
-	}
-	if h := b.stands.box.H; h > 0 {
-		return h + dockGap
-	}
-	return 154
-}
-
-// corner is how far the buttons for the zoom stand over the lower edge: over
-// the message box where that has no room beside them.
-func (b *board) corner() float32 {
-	if left, h := b.stands.box.X-b.rect.X, b.under(); h > 0 && b.stands.box.W > 0 && left < b.stands.cornerW+2*dockGap {
-		return h + 10
-	}
-	return dockGap
+	ctl.startOf(at)
 }

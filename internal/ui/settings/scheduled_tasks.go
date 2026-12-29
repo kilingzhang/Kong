@@ -407,18 +407,6 @@ func (s *Controller) OpenNewScheduledTaskEditor(serverID string) {
 	s.openScheduledTaskEditor(sid, newDefaultScheduledTaskDraft(s, sid))
 }
 
-// OpenNewWorkflowSchedule opens a new task of serverID whose runs start a
-// Workflow, in one of its projects where projectID names one.
-func (s *Controller) OpenNewWorkflowSchedule(serverID, projectID string, flow agentproto.ScheduledFlow) {
-	sid := kit.NormalizeServerID(serverID)
-	d := newDefaultScheduledTaskDraft(s, sid)
-	d.Flow = &flow
-	if projectID != "" {
-		d.ProjectID = projectID
-	}
-	s.openScheduledTaskEditor(sid, d)
-}
-
 func (s *Controller) OpenEditScheduledTaskEditor(serverID string, task agentproto.ScheduledTask) {
 	sid := kit.NormalizeServerID(serverID)
 	s.openScheduledTaskEditor(sid, scheduledTaskToDraft(sid, task))

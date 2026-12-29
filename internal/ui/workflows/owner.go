@@ -20,15 +20,6 @@ type OwnerArgs struct {
 	// Place tells the surfaces that show the same owner apart.
 	Place string
 	Owner agentproto.FlowOwner
-	// Wanted is what a new run is asked for until the user writes it anew,
-	// ServerID the computer it goes to first, and ProjectID the project it
-	// works in there, "" where none is known.
-	Wanted, ServerID, ProjectID string
-	// From is the chat of a Bot that a new run starts from, "" for none. Who
-	// is that chat's agent, and Mode its permission mode.
-	From string
-	Who  agentproto.FlowAgent
-	Mode string
 	// Fixed says that nothing can be started here, and Compact that the room
 	// is narrow: a line leaves out what it can do without.
 	Fixed, Compact bool
@@ -359,10 +350,10 @@ func (d *pen) ownerLine(c *ui.Context, key, label string) ui.Element {
 	return row
 }
 
-// ownerOffer is the line that hands the owner to a Workflow.
+// ownerOffer is the line that hands a task to a Workflow.
 func (d *pen) ownerOffer(c *ui.Context, a OwnerArgs) {
 	word := d.tx.FlowHandOver()
-	d.ownerLine(c, "hand-over", word).OnClick(func() { d.ctl.HandOver(a) }).Children(func() {
+	d.ownerLine(c, "hand-over", word).OnClick(func() { d.ctl.host.StartTask(a.Owner.ID) }).Children(func() {
 		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { playIcon.DrawView(c, 11, d.p.Accent, sfsymbols.Medium, true) })
 		d.line(c, word, kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(0)
 		if !a.Compact {

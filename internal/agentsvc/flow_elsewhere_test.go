@@ -549,7 +549,8 @@ func TestTheFolderARunStartsFrom(t *testing.T) {
 }
 
 // A run for a task is to reach what the task is called, unless the call says
-// it in other words.
+// it in other words. One for the task of its chat belongs to the chat and counts
+// for the task; one for another task belongs to that one.
 func TestWhatARunForATaskIsToReach(t *testing.T) {
 	p := newFlowPlaces(t)
 	made, err := p.Issues().Create("made", agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}, agentproto.IssueOpen{Title: "The app closes after signing in"})
@@ -564,8 +565,22 @@ func TestWhatARunForATaskIsToReach(t *testing.T) {
 		if err != nil || task == nil || begin.Wanted != want || begin.From != chat.ID {
 			t.Errorf("wanted %q: %+v, %v", given, begin, err)
 		}
-		if o := begin.Owner; o.Kind != agentproto.FlowOwnerTask || o.ID != made.ID || o.Title != made.Title {
+		if o := begin.Owner; o.Kind != agentproto.FlowOwnerChat || o.ID != chat.ID || o.Task != (agentproto.IssueRef{Device: "mac", ID: made.ID, Title: made.Title}) {
 			t.Errorf("it belongs to %+v", o)
+		}
+	}
+	other, err := p.Issues().Create("other", agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}, agentproto.IssueOpen{Title: "The list jumps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[agentproto.IssueRef]agentproto.FlowOwner{
+		made.Ref():  {Kind: agentproto.FlowOwnerChat, ID: chat.ID, Title: chat.Title, Task: agentproto.IssueRef{Device: "mac", ID: made.ID, Title: made.Title}},
+		other.Ref(): {Kind: agentproto.FlowOwnerTask, Device: "mac", ID: other.ID, Title: other.Title},
+	} {
+		var begin agentproto.FlowBegin
+		name := p.issueNameOf(ref)
+		if _, err := p.call(flowToolInput{Task: name}, &chat).startsFor(&begin); err != nil || begin.Owner.Kind != want.Kind || begin.Owner.ID != want.ID || begin.Owner.Task.ID != want.Task.ID {
+			t.Errorf("for the task %q it belongs to %+v, %v", name, begin.Owner, err)
 		}
 	}
 }

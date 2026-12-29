@@ -42,16 +42,20 @@ func (s *FlowSeat) Clone() *FlowSeat {
 // FlowOwner is what a run belongs to that is started in this chat: the chat,
 // or the Bot whose chat or helper it is. A chat that is part of another one,
 // that does a node of a run already, or whose Bot lives on another computer
-// starts none.
+// starts none. The task the chat works on goes along.
 func (s Session) FlowOwner() (FlowOwner, bool) {
+	var task IssueRef
+	if s.Issue != nil {
+		task = s.Issue.IssueRef
+	}
 	switch {
 	case s.ID == "" || s.Schedulers.Flow != nil || s.Lineage.Kind == LineageKindFlowNode:
 	case s.BotID != "":
 		if s.BotHost == "" && (s.IsBotChat() || s.MayWorkOnIssue()) {
-			return FlowOwner{Kind: FlowOwnerBot, ID: s.BotID, Title: s.Title}, true
+			return FlowOwner{Kind: FlowOwnerBot, ID: s.BotID, Title: s.Title, Task: task}, true
 		}
 	case s.MayWorkOnIssue():
-		return FlowOwner{Kind: FlowOwnerChat, ID: s.ID, Title: s.Title}, true
+		return FlowOwner{Kind: FlowOwnerChat, ID: s.ID, Title: s.Title, Task: task}, true
 	}
 	return FlowOwner{}, false
 }

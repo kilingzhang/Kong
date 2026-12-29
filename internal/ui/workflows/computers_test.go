@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/client/agentchat"
@@ -61,22 +62,38 @@ func (a *fakeApp) releaseThere() {
 	)
 }
 
+// showCarry draws what the message box of a chat says of a Workflow that comes
+// along from another computer.
+func showCarry(t *testing.T, a *fakeApp, at agentchat.FlowPlace, pick agentchat.FlowPick) *screen {
+	t.Helper()
+	ctl := newPage(a)
+	s := &screen{t: t, app: a, ctl: ctl, w: 520, h: 300}
+	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
+		th := c.Theme()
+		p := kit.Colors(th.Dark)
+		ui.Column(c.Key("root")).Fill().Padding(16).Background(p.Canvas).Children(func() { ctl.RenderFlowCarry(c, th, p, tx, at, pick) })
+	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
+	s.settle()
+	return s
+}
+
 // A run can begin as a Workflow that another computer keeps. It goes along
-// whole, and the sheet of a task says before the start what its scripts may use on the
-// computer that has not seen them yet.
+// whole, and the message box says before the start what its scripts may use on
+// the computer that has not seen them yet.
 func TestARunTakesAWorkflowFromAnotherComputer(t *testing.T) {
 	a := newFakeApp()
 	a.releaseThere()
-	s := showOwner(t, a, 760, 760, nil)
-	s.press(tx.FlowHandOver())
-	if got := a.offers("flows-workflow"); !strings.HasPrefix(got, "写更新说明 (dev) | 发版 (dev · 打包，再传到 TestFlight) | "+tx.FlowWordDevelopment()) {
-		t.Fatalf("the sheet offers %q", got)
+	at := agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-kong"}
+	pick := agentchat.FlowPick{ServerID: devMac, ID: "wf_release"}
+	s := showCarry(t, a, at, pick)
+	var offered []string
+	for _, o := range s.ctl.FlowOffers(tx, at)[:3] {
+		offered = append(offered, o.Name+" ("+o.About+")")
 	}
-	s.hasNot(tx.FlowCarryFrom(devMac))
-	a.pick(t, "flows-workflow", "发版")
-	s.settle()
+	if got := strings.Join(offered, " | "); !strings.HasPrefix(got, "写更新说明 (dev) | 发版 (打包，再传到 TestFlight · dev) | "+tx.FlowWordDevelopment()) {
+		t.Fatalf("the message box offers %q", got)
+	}
 	s.has(tx.FlowCarryFrom(devMac), tx.FlowCarryGrants(devRemote), tx.FlowCarryGrant("打包", kit.FlowGrantList(tx, agentproto.FlowGrants{Commands: []string{"./script/publish-release.sh *"}, Tell: true})))
-	s.write(tx.FlowBeginWanted(), "发 0.3.0")
 	s.shot("computers-carry")
 	// It is read once, and once more when it changes meanwhile.
 	if s.settle(); a.reads != 1 {
@@ -89,42 +106,42 @@ func TestARunTakesAWorkflowFromAnotherComputer(t *testing.T) {
 		t.Errorf("after a change it was read %d times", a.reads)
 	}
 	a.takeCalls()
-	s.press(tx.FlowStart())
+	a.StartRun(devRemote, "p-kong", pick)
+	id := a.send("发 0.3.0")
 	call := s.sent()
-	for _, want := range []string{`"template":"wf_release"`, `"template_home":"hostid:dev"`, `"version":5`, `"name":"发版"`, `"code":"return 1"`, `"project_id":"p-kong"`} {
+	for _, want := range []string{`"template":"wf_release"`, `"template_home":"hostid:dev"`, `"version":5`, `"code":"return 1"`, `"project_id":"p-kong"`} {
 		if !strings.Contains(call, want) {
 			t.Errorf("the start lacks %s: %s", want, call)
 		}
 	}
-	runs := a.store.Of(taskOwner.Kind, taskOwner.ID)
-	if len(runs) != 1 || runs[0].ServerID != devRemote || runs[0].TemplateHome != "hostid:dev" {
-		t.Fatalf("it began %+v", runs)
+	run, ok := a.store.Get(id)
+	if !ok || run.ServerID != devRemote || run.TemplateHome != "hostid:dev" {
+		t.Fatalf("it began %+v", run)
 	}
 
 	// On its canvas the run is called as its Workflow is there, the Workflow
 	// inside too, and what it changes goes into none.
 	page := showPage(t, a, 1280, 800)
-	page.ctl.ShowRun(runs[0].ID)
+	page.ctl.ShowRun(id)
 	page.settle()
 	if got, _ := page.ctl.board.does(page.ctl.board.node("notes"), &pen{ctl: page.ctl, tx: tx}); got != "写更新说明" {
 		t.Errorf("the Workflow inside is called %q", got)
 	}
-	if _, there, ok := a.store.Goal(runs[0]); there || ok {
+	if _, there, ok := a.store.Goal(run); there || ok {
 		t.Error("the Workflow of the other computer takes what the run changes")
 	}
 
-	// The message box under it starts it in a project of any computer: it is
-	// read first where another one keeps it, and one of Kong's is on every
-	// computer.
+	// Its page starts it in a project of any computer: it is read first where
+	// another one keeps it, and one of Kong's is on every computer.
 	a.takeCalls()
 	for _, c := range []struct {
 		id, server string
 		carried    bool
 	}{{"wf_release", devMac, false}, {"wf_release", devRemote, true}, {"wf_news", devRemote, true}, {flow.BuiltInDevelopment, devRemote, false}} {
 		page.ctl.ShowWorkflow(devMac, c.id)
-		a.StartIn(c.server, "p-site")
+		a.at = place{server: c.server, project: "p-site"}
 		page.settle()
-		page.ctl.FlowBegin(tx, agentchat.FlowPlace{ServerID: c.server, ProjectID: "p-site"}, agentchat.FlowPick{ServerID: devMac, ID: c.id, Exact: true})
+		page.ctl.FlowBegin(tx, agentchat.FlowPlace{ServerID: c.server, ProjectID: "p-site"}, agentchat.FlowPick{ServerID: devMac, ID: c.id})
 		page.begin("发 0.3.1")
 		call := page.sent()
 		if !strings.Contains(call, `"template":"`+c.id+`"`) || !strings.Contains(call, `"project_id":"p-site"`) || strings.Contains(call, `"template_home":"hostid:dev"`) != c.carried {
@@ -181,29 +198,25 @@ func TestAChangeForEveryProjectCountsOnEveryComputer(t *testing.T) {
 	}
 }
 
-// What cannot be read is said, and Start tries it again.
+// What cannot be read is said where the message is written, and read again with
+// a press. Until then nothing starts.
 func TestAWorkflowThatCannotBeTakenAlong(t *testing.T) {
 	a := newFakeApp()
 	a.releaseThere()
-	s := showOwner(t, a, 760, 760, nil)
-	s.press(tx.FlowHandOver())
 	a.unread = errors.New("the line went dead")
-	a.pick(t, "flows-workflow", "发版")
-	s.settle()
+	pick := agentchat.FlowPick{ServerID: devMac, ID: "wf_release"}
+	s := showCarry(t, a, agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-kong"}, pick)
 	s.has("the line went dead")
-	a.takeCalls()
-	s.press(tx.FlowStart())
-	if calls := a.takeCalls(); len(calls) != 0 {
-		t.Fatalf("it began without its Workflow: %v", calls)
+	a.StartRun(devRemote, "p-kong", pick)
+	if id := a.send("发 0.3.0"); id != "" {
+		t.Fatalf("it began without its Workflow: %q", a.takeCalls())
 	}
 	a.unread = nil
-	s.press(tx.FlowStart())
+	s.press(tx.AgentCardTryAgain())
 	s.has(tx.FlowCarryFrom(devMac))
-	s.press(tx.FlowStart())
-	if call := s.sent(); !strings.HasPrefix(call, "begin ") {
-		t.Fatalf("then it sent %q", call)
+	if id := a.send("发 0.3.0"); id == "" {
+		t.Fatalf("then nothing began: %q", a.toasts)
 	}
-
 }
 
 // On which computer an agent of a node works is picked in the node's panel,

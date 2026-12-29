@@ -64910,36 +64910,6 @@ func (msgs Messages) FlowBackNoOver() string {
 	return Catalog.Format(msgs.locale, "flowBackNoOver", nil)
 }
 
-// FlowBeginNote says "Runs until it is done and stops only where it asks you."
-// in the language the app shows.
-func FlowBeginNote() string { return In(i18n.Locale()).FlowBeginNote() }
-
-// FlowBeginNote says "Runs until it is done and stops only where it asks you."
-// in the language of msgs.
-func (msgs Messages) FlowBeginNote() string {
-	return Catalog.Format(msgs.locale, "flowBeginNote", nil)
-}
-
-// FlowBeginWanted says "What do you want done?"
-// in the language the app shows.
-func FlowBeginWanted() string { return In(i18n.Locale()).FlowBeginWanted() }
-
-// FlowBeginWanted says "What do you want done?"
-// in the language of msgs.
-func (msgs Messages) FlowBeginWanted() string {
-	return Catalog.Format(msgs.locale, "flowBeginWanted", nil)
-}
-
-// FlowBeginComputer says "Computer"
-// in the language the app shows.
-func FlowBeginComputer() string { return In(i18n.Locale()).FlowBeginComputer() }
-
-// FlowBeginComputer says "Computer"
-// in the language of msgs.
-func (msgs Messages) FlowBeginComputer() string {
-	return Catalog.Format(msgs.locale, "flowBeginComputer", nil)
-}
-
 // FlowBeginProject says "Project"
 // in the language the app shows.
 func FlowBeginProject() string { return In(i18n.Locale()).FlowBeginProject() }
@@ -64948,26 +64918,6 @@ func FlowBeginProject() string { return In(i18n.Locale()).FlowBeginProject() }
 // in the language of msgs.
 func (msgs Messages) FlowBeginProject() string {
 	return Catalog.Format(msgs.locale, "flowBeginProject", nil)
-}
-
-// FlowBeginNoProjects says "No project"
-// in the language the app shows.
-func FlowBeginNoProjects() string { return In(i18n.Locale()).FlowBeginNoProjects() }
-
-// FlowBeginNoProjects says "No project"
-// in the language of msgs.
-func (msgs Messages) FlowBeginNoProjects() string {
-	return Catalog.Format(msgs.locale, "flowBeginNoProjects", nil)
-}
-
-// FlowBeginFolder says "Folder"
-// in the language the app shows.
-func FlowBeginFolder() string { return In(i18n.Locale()).FlowBeginFolder() }
-
-// FlowBeginFolder says "Folder"
-// in the language of msgs.
-func (msgs Messages) FlowBeginFolder() string {
-	return Catalog.Format(msgs.locale, "flowBeginFolder", nil)
 }
 
 // FlowBeginFolderOwn says "A worktree of its own"
@@ -64998,46 +64948,6 @@ func FlowBeginFolderProject() string { return In(i18n.Locale()).FlowBeginFolderP
 // in the language of msgs.
 func (msgs Messages) FlowBeginFolderProject() string {
 	return Catalog.Format(msgs.locale, "flowBeginFolderProject", nil)
-}
-
-// FlowBeginFolderProjectHint says "Works right in the project. Starting over is not possible."
-// in the language the app shows.
-func FlowBeginFolderProjectHint() string { return In(i18n.Locale()).FlowBeginFolderProjectHint() }
-
-// FlowBeginFolderProjectHint says "Works right in the project. Starting over is not possible."
-// in the language of msgs.
-func (msgs Messages) FlowBeginFolderProjectHint() string {
-	return Catalog.Format(msgs.locale, "flowBeginFolderProjectHint", nil)
-}
-
-// FlowBeginAgent says "Agent"
-// in the language the app shows.
-func FlowBeginAgent() string { return In(i18n.Locale()).FlowBeginAgent() }
-
-// FlowBeginAgent says "Agent"
-// in the language of msgs.
-func (msgs Messages) FlowBeginAgent() string {
-	return Catalog.Format(msgs.locale, "flowBeginAgent", nil)
-}
-
-// FlowBeginNoWanted says "Say what you want done"
-// in the language the app shows.
-func FlowBeginNoWanted() string { return In(i18n.Locale()).FlowBeginNoWanted() }
-
-// FlowBeginNoWanted says "Say what you want done"
-// in the language of msgs.
-func (msgs Messages) FlowBeginNoWanted() string {
-	return Catalog.Format(msgs.locale, "flowBeginNoWanted", nil)
-}
-
-// FlowBeginNoProject says "Pick a project"
-// in the language the app shows.
-func FlowBeginNoProject() string { return In(i18n.Locale()).FlowBeginNoProject() }
-
-// FlowBeginNoProject says "Pick a project"
-// in the language of msgs.
-func (msgs Messages) FlowBeginNoProject() string {
-	return Catalog.Format(msgs.locale, "flowBeginNoProject", nil)
 }
 
 // FlowWordStart says "Start"
@@ -68882,16 +68792,6 @@ func (msgs Messages) BotsRoutineFlowHint() string {
 	return Catalog.Format(msgs.locale, "botsRoutineFlowHint", nil)
 }
 
-// FlowBeginFolderNoGit says "The project folder, it has no Git"
-// in the language the app shows.
-func FlowBeginFolderNoGit() string { return In(i18n.Locale()).FlowBeginFolderNoGit() }
-
-// FlowBeginFolderNoGit says "The project folder, it has no Git"
-// in the language of msgs.
-func (msgs Messages) FlowBeginFolderNoGit() string {
-	return Catalog.Format(msgs.locale, "flowBeginFolderNoGit", nil)
-}
-
 // FlowFactCall says "A call from outside comes in"
 // in the language the app shows.
 func FlowFactCall() string { return In(i18n.Locale()).FlowFactCall() }
@@ -69358,18 +69258,6 @@ func (msgs Messages) FlowBoxPlaceholderTouch(name string) string {
 	return Catalog.Format(msgs.locale, "flowBoxPlaceholderTouch", map[string]any{"name": name})
 }
 
-// FlowBoxPlaceholderPage says "What should “{name}” get done? Write it down, and Return starts"
-// in the language the app shows.
-func FlowBoxPlaceholderPage(name string) string {
-	return In(i18n.Locale()).FlowBoxPlaceholderPage(name)
-}
-
-// FlowBoxPlaceholderPage says "What should “{name}” get done? Write it down, and Return starts"
-// in the language of msgs.
-func (msgs Messages) FlowBoxPlaceholderPage(name string) string {
-	return Catalog.Format(msgs.locale, "flowBoxPlaceholderPage", map[string]any{"name": name})
-}
-
 // FlowBoxHint says "Have a Workflow do what you write: step by step, with checks, until it is done"
 // in the language the app shows.
 func FlowBoxHint() string { return In(i18n.Locale()).FlowBoxHint() }
@@ -69718,16 +69606,6 @@ func FlowMenuRename() string { return In(i18n.Locale()).FlowMenuRename() }
 // in the language of msgs.
 func (msgs Messages) FlowMenuRename() string {
 	return Catalog.Format(msgs.locale, "flowMenuRename", nil)
-}
-
-// FlowMenuSchedule says "Run on a schedule…"
-// in the language the app shows.
-func FlowMenuSchedule() string { return In(i18n.Locale()).FlowMenuSchedule() }
-
-// FlowMenuSchedule says "Run on a schedule…"
-// in the language of msgs.
-func (msgs Messages) FlowMenuSchedule() string {
-	return Catalog.Format(msgs.locale, "flowMenuSchedule", nil)
 }
 
 // FlowMenuRuns says "Show its runs"

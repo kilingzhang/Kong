@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
-	"kong/internal/client/agentchat"
+	chat "kong/internal/ui/chat"
 	"kong/locales"
 )
 
@@ -34,54 +34,34 @@ func flowStartApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales.Message
 	return a, gw, tt, tx, h
 }
 
-// TestTheBoxOfTheWorkflowPageKeepsItsText writes into the message box under the
-// canvas: what is written stays there whatever project the box is turned to,
-// is there after a restart, is no draft of a new chat, comes back when the start
-// fails, and is gone once the run is there.
-func TestTheBoxOfTheWorkflowPageKeepsItsText(t *testing.T) {
+// TestAWorkflowOfThePageStartsInAChat presses Start on the page: a new chat
+// opens with that Workflow on. A start that the computer refuses leaves the
+// words and the Workflow in the message box, with the reason.
+func TestAWorkflowOfThePageStartsInAChat(t *testing.T) {
 	a, _, tt, tx, h := flowStartApp(t)
-	const block, words = "workflow-start", "Write the release notes"
-	cc := a.chatCtrl()
-	pane := func() string { return cc.State.EnsurePaneView(block).Draft }
+	const words = "Write the release notes"
+	wl := a.wsCtrl().EnsureLayout
+	pane := func() *chat.PaneView {
+		return a.chatCtrl().State.EnsurePaneView(wl().ActiveWindow().FocusedBlockID)
+	}
 	clickNamed(t, tt, ui.RoleTab, tx.FlowTitle())
-	waitTasks(t, tt, "the message box", func() bool { return tt.HasText(tx.FlowBoxPlaceholderPage(tx.FlowWordDevelopment())) })
-	cc.FocusFlowPage()
-	settleTasks(tt)
-	tt.Type(words)
-	settleTasks(tt)
-
-	// Another project, and another Workflow.
-	(&workflowsUIHost{a: a}).StartIn(localServerID, "proj-2")
-	settleTasks(tt)
+	waitTasks(t, tt, "the Workflows", func() bool { return tt.HasText(tx.FlowWordWriting()) })
 	clickNamed(t, tt, ui.RoleButton, tx.FlowWordWriting())
 	settleTasks(tt)
-	if pane() != words || !tt.HasText("Website") {
-		t.Fatalf("in the other project the box has %q: %v", pane(), tt.Texts())
-	}
-	for _, id := range []string{"proj-1", "proj-2"} {
-		if d, ok := cc.GetPersistedComposerDraft(agentchat.UnboundDraftKey(id)); ok {
-			t.Errorf("a new chat of %s begins with %q", id, d.Draft)
-		}
-	}
-
-	// The app starts again: only what it kept is left.
-	cc.FlushComposerDraftsNow()
-	delete(cc.State.Panes, block)
-	delete(a.wsCtrl().EnsureLayout().Blocks, block)
+	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
+	waitTasks(t, tt, "the message box", func() bool { return wl().Side() == "" && tt.HasText(tx.FlowBoxPlaceholder(tx.FlowWordWriting())) })
+	tt.Type(words)
 	settleTasks(tt)
-	if pane() != words {
-		t.Fatalf("after a restart the box has %q", pane())
-	}
+	shotTasks(tt, "start-from-page")
 
-	// The computer refuses the start: the words are back, and the box says why.
 	h.mu.Lock()
 	h.refuse = errors.New("the disk is full")
 	h.mu.Unlock()
 	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
 	h.wait(t, "session.create")
 	waitTasks(t, tt, "the reason", func() bool { return strings.Contains(strings.Join(tt.Texts(), "\n"), "the disk is full") })
-	if pane() != words || !strings.HasPrefix(a.workflowsUI().Place(), "workflow\n") {
-		t.Fatalf("after the refusal the box has %q at %q", pane(), a.workflowsUI().Place())
+	if pv := pane(); pv.Draft != words || !pv.Flow.On || pv.Flow.Pick.ID != flow.BuiltInWriting {
+		t.Fatalf("after the refusal the box has %q with %+v", pv.Draft, pv.Flow)
 	}
 	shotTasks(tt, "start-refused")
 
@@ -92,9 +72,18 @@ func TestTheBoxOfTheWorkflowPageKeepsItsText(t *testing.T) {
 	if call := h.wait(t, "session.create"); !strings.Contains(call, `"template":"`+flow.BuiltInWriting+`"`) {
 		t.Fatalf("the start sent %s", call)
 	}
-	waitTasks(t, tt, "the run", func() bool { return strings.HasPrefix(a.workflowsUI().Place(), "run\n") })
-	if d, ok := cc.GetPersistedComposerDraft(agentchat.UnboundDraftKey(block)); ok || pane() != "" {
-		t.Fatalf("after the start the box has %q and keeps %q", pane(), d.Draft)
+	waitTasks(t, tt, "the chat with its run", func() bool { return flowButtonShows(tt, tx.FlowTitle()+" "+tx.FlowWordWriting()) })
+
+	// An ordinary new chat begins without a Workflow, also after one that was
+	// opened for a Workflow and left.
+	clickNamed(t, tt, ui.RoleTab, tx.FlowTitle())
+	waitTasks(t, tt, "the page again", func() bool { return wl().InWorkflows() && flowButtonShows(tt, tx.FlowListStart()) })
+	clickNamed(t, tt, ui.RoleButton, tx.FlowListStart())
+	waitTasks(t, tt, "the Workflow on", func() bool { return wl().Side() == "" && pane().Flow.On })
+	a.chatCtrl().AgentCreateSession("proj-1", "")
+	settleTasks(tt)
+	if pane().Flow.On || !flowButtonShows(tt, tx.FlowTitle()) {
+		t.Fatalf("an ordinary new chat begins with a Workflow: %v", tt.Texts())
 	}
 }
 
@@ -149,29 +138,4 @@ func TestANewChatStartsAWorkflow(t *testing.T) {
 	if tt.HasText(tx.FlowWordQuestions()) || !flowButtonShows(tt, tx.FlowTitle()) {
 		t.Fatalf("the next chat begins with a Workflow: %v", tt.Texts())
 	}
-}
-
-// TestAWorkflowIsSetOnAScheduleFromItsMenu opens a new scheduled task from the
-// menu of a Workflow, with the Workflow and the project of the page in it.
-func TestAWorkflowIsSetOnAScheduleFromItsMenu(t *testing.T) {
-	a, gw, tt, tx, _ := flowStartApp(t)
-	serveDependencies(gw)
-	clickNamed(t, tt, ui.RoleTab, tx.FlowTitle())
-	waitTasks(t, tt, "the message box", func() bool { return tt.HasText(tx.FlowBoxPlaceholderPage(tx.FlowWordDevelopment())) })
-	(&workflowsUIHost{a: a}).StartIn(localServerID, "proj-2")
-	clickNamed(t, tt, ui.RoleButton, tx.FlowWordReport())
-	settleTasks(tt)
-	clickNamed(t, tt, ui.RoleButton, tx.FlowMore())
-	settleTasks(tt)
-	clickNamed(t, tt, ui.RoleMenuItem, tx.FlowMenuSchedule())
-	waitTasks(t, tt, "the editor", func() bool { return a.settings.SchedTasks.EditorUI.EditorOpen })
-	settleTasks(tt)
-	d := a.settings.SchedTasks.EditorUI.Draft
-	if d.EditingID != "" || d.Flow == nil || d.Flow.Template != flow.BuiltInReport || !strings.HasSuffix(d.ProjectID, "proj-2") || !a.wsCtrl().EnsureLayout().InSchedules() {
-		t.Fatalf("the editor has %+v on %q", d, a.wsCtrl().EnsureLayout().Side())
-	}
-	if !tt.HasText(tx.SchedTaskFlowHint()) {
-		t.Fatalf("the editor shows no Workflow: %v", tt.Texts())
-	}
-	shotTasks(tt, "schedule-from-menu")
 }

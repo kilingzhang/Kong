@@ -143,6 +143,49 @@ func TestAMessageStartsAWorkflowInAChat(t *testing.T) {
 	eventually(t, "the chat to show that nothing asks", func() bool { return waiting() == 0 })
 }
 
+// TestAWorkflowFromTheChatOfATaskCountsForTheTask: a task is handed to a
+// Workflow in the message box of a chat that works on it. The run belongs to
+// the chat, which shows what it asks, and counts for the task: the task links
+// it, is at its stage, and takes no second one beside it.
+func TestAWorkflowFromTheChatOfATaskCountsForTheTask(t *testing.T) {
+	b := newFlowBench(t)
+	b.hs.engine.setHold(true)
+	var made agentproto.IssueOutput
+	callInto(t, b.ctx, b.hs.rpc, "agent.issue.create", agentproto.IssueCreateInput{Change: "make-1", Open: agentproto.IssueOpen{Title: "The title has a typo"}}, &made)
+	ref := agentproto.IssueRef{ID: made.Issue.ID, Title: made.Issue.Title}
+	params := smallFixMessage(b, "The title has a typo", map[string]any{"issue": ref})
+	var began startedByMessage
+	callInto(t, b.ctx, b.hs.rpc, "agent.session.create", params, &began)
+	chat, f := began.Session, b.run(began.Flow.ID)
+	if task, ok := f.Owner.ForTask(); f.Owner.Kind != agentproto.FlowOwnerChat || f.Owner.ID != chat.ID || !ok || task.ID != ref.ID {
+		t.Fatalf("the run belongs to %+v", f.Owner)
+	}
+	task := func() agentproto.Issue {
+		var out agentproto.IssueOutput
+		callInto(t, b.ctx, b.hs.rpc, "agent.issue.get", agentproto.IssueGetInput{ID: ref.ID}, &out)
+		return out.Issue
+	}
+	links := func(kind, id string) bool {
+		return slices.ContainsFunc(task().Links, func(l agentproto.ResourceLink) bool {
+			return l.Kind == kind && l.ID == id && l.Relation == agentproto.RelationWorksOn
+		})
+	}
+	eventually(t, "the task to link the run and be at its stage", func() bool {
+		return links(agentproto.ResourceFlow, f.ID) && task().Stage == agentproto.IssueStageBuild
+	})
+	builder, _, ok := b.hs.agent.Store().FindSession(b.working(f.ID, "build", 1))
+	if !ok || builder.Lineage.SpawnedBySessionID != chat.ID || builder.Issue == nil || builder.Issue.ID != ref.ID {
+		t.Fatalf("the chat of the node: %+v", builder)
+	}
+	params["workflow"] = agentproto.FlowBegin{Template: flow.BuiltInSmallFix, Folder: agentproto.FlowFolderOwn, Change: "msg-2"}
+	if _, err := b.hs.rpc.CallRaw(b.ctx, "agent.session.create", params); err == nil || !strings.Contains(err.Error(), f.ID) {
+		t.Fatalf("a second run beside it: %v", err)
+	}
+	if got := b.hs.agent.Flows().OfOwner(agentproto.FlowOwnerTask, "", ref.ID); len(got) != 1 {
+		t.Fatalf("the task has %d runs", len(got))
+	}
+}
+
 // TestAWorkflowThatCannotStartLeavesNoChat: what the user wrote goes back to
 // their message box, and no empty chat stays behind.
 func TestAWorkflowThatCannotStartLeavesNoChat(t *testing.T) {

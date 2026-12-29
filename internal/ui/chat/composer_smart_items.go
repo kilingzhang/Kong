@@ -180,10 +180,9 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 			scope.hiddenChild = sess.IsHiddenChild()
 		}
 	}
-	scope.rootWork = a.isRootChatPane(blk) && !a.isBotChatBlock(blk) && !scope.page()
+	scope.rootWork = a.isRootChatPane(blk) && !a.isBotChatBlock(blk)
 	_, scope.hive = a.hivePlace(blk, pv)
 	_, scope.workflow = a.flowPlace(blk, pv)
-	scope.workflow = scope.workflow && !scope.page()
 	defs := make([]agentSlashDef, 0, 16)
 	for _, cmd := range agentSlashCommands {
 		if cmd.offered != nil && !cmd.offered(scope) {

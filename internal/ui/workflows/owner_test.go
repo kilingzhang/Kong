@@ -3,6 +3,7 @@
 package workflows
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func showOwner(t *testing.T, a *fakeApp, w, h int, change func(*OwnerArgs)) *scr
 				col := min(float32(s.w)-32, 700)
 				ui.Column(c.Key("col")).Width(col).Margin(0, 0, 0, (float32(s.w)-col)/2).Padding(24, 0, 40, 0).Shrink(0).Children(func() {
 					ui.Text(c, taskOwner.Title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text)
-					o := OwnerArgs{Args: args, Place: "page", Owner: taskOwner, Wanted: taskOwner.Title, ServerID: devRemote, ProjectID: "p-kong", Compact: s.w < 600}
+					o := OwnerArgs{Args: args, Place: "page", Owner: taskOwner, Compact: s.w < 600}
 					if change != nil {
 						change(&o)
 					}
@@ -95,38 +96,22 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 	}
 	s.shot("task-offer")
 
-	// The sheet starts with what the task is called, in its project, with the
-	// Workflow for development work; another one can be picked.
+	// A press opens the message box of a chat of the task. A run that a chat of
+	// the task starts is the task's, which shows it: the app stays where it is.
 	s.press(tx.FlowHandOver())
-	s.shot("task-hand-over")
-	st := &s.ctl.begin
-	if !st.open || st.wanted != taskOwner.Title || st.server != devRemote || st.project != "p-kong" || st.tpl.ID != flow.BuiltInDevelopment {
-		t.Fatalf("the sheet has %q on %s in %s with %s, open=%v", st.wanted, st.server, st.project, st.tpl.ID, st.open)
+	if !slices.Equal(a.tasks, []string{taskOwner.ID}) || a.sides != 0 {
+		t.Fatalf("handing it over opened chats for %q, and turned the app %d times", a.tasks, a.sides)
 	}
-	a.pick(t, "flows-workflow", tx.FlowWordSmallFix())
+	at := agentchat.FlowPlace{ServerID: devRemote, ProjectID: "p-kong"}
+	in, _ := s.ctl.FlowBegin(tx, at, agentchat.FlowPick{})
+	in.Change, in.Wanted, in.ProjectID = "c1", taskOwner.Title, at.ProjectID
+	in.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s1", Task: agentproto.IssueRef{Device: taskOwner.Device, ID: taskOwner.ID}}
+	begun, err := a.homes[devRemote].begin(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ctl.FlowBegan(at, agentchat.FlowPick{ID: in.Template}, a.homes[devRemote].view(begun))
 	s.settle()
-	if st.tpl.ID != flow.BuiltInSmallFix {
-		t.Fatalf("the sheet has %s after another was picked", st.tpl.ID)
-	}
-	a.pick(t, "flows-workflow", tx.FlowWordDevelopment())
-	s.settle()
-
-	// The run belongs to the task and is called after its Workflow. The task
-	// shows it: the app stays where it is.
-	a.takeCalls()
-	s.press(tx.FlowStart())
-	call := s.sent()
-	for _, want := range []string{`"owner":{"kind":"task","device":"hostid:dev-remote","id":"T-128","title":"手机端登录后闪退"}`, `"template":"builtin:development"`, `"wanted":"手机端登录后闪退"`, `"project_id":"p-kong"`} {
-		if !strings.Contains(call, want) {
-			t.Errorf("the start lacks %s: %s", want, call)
-		}
-	}
-	if strings.Contains(call, `"name"`) {
-		t.Errorf("the run of a task has a name of its own: %s", call)
-	}
-	if a.sides != 0 || s.ctl.at.run != "" || s.ctl.begin.open {
-		t.Fatalf("after the start the app turned %d times, shows %q, sheet open=%v", a.sides, s.ctl.at.run, s.ctl.begin.open)
-	}
 	id := s.taskRun()
 	s.settle()
 
@@ -263,7 +248,7 @@ var chatOwner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s-chat
 // node that asks also while it is shut. The run lives where the chat does.
 func TestAChatShowsItsWorkflowAsALineOverItsMessageBox(t *testing.T) {
 	a := newFakeApp()
-	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, ServerID: devRemote, Fixed: true, Compact: true, Fold: true}
+	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: true, Compact: true, Fold: true}
 	s := showOwner(t, a, 760, 700, func(o *OwnerArgs) { line.Args = o.Args; *o = line })
 	fold := tx.FlowTitle() + " " + tx.FlowWordDevelopment()
 	if s.offered(fold) || s.offered(tx.FlowHandOver()) {
@@ -283,7 +268,7 @@ func TestAChatShowsItsWorkflowAsALineOverItsMessageBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ctl.FlowBegan(at, offer.FlowPick, home.view(id), false)
+	s.ctl.FlowBegan(at, offer.FlowPick, home.view(id))
 	s.settle()
 	if runs := a.store.Of(chatOwner.Kind, chatOwner.ID); len(runs) != 1 || runs[0].ID != id || a.sides != 0 || !s.ctl.HasFlows(chatOwner.ID) {
 		t.Fatalf("the chat has %d runs, the app turned %d times", len(runs), a.sides)
@@ -358,7 +343,7 @@ func TestTheLineOfAChatOnAPhone(t *testing.T) {
 	a.homes[devRemote].start("run-1", agentproto.FlowStart{Owner: chatOwner, Name: "Development", Wanted: "Fix the crash", Template: flow.BuiltInDevelopment, Version: 1,
 		Drawing: flow.BuiltIn()[0].Drawing.Clone(), Project: kongProject, Folder: "/work/kong-wf", Worktree: true, Who: agentproto.FlowAgent{Agent: agentproto.EngineCodex}},
 		play().asking("agree"))
-	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, ServerID: devRemote, ProjectID: "p-kong", From: chatOwner.ID, Fixed: true, Compact: true, Fold: true}
+	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: true, Compact: true, Fold: true}
 	s := showOwner(t, a, phoneW, phoneH, func(o *OwnerArgs) { line.Args = o.Args; *o = line })
 	s.settle()
 	within := func(when string) {

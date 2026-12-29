@@ -98,7 +98,7 @@ func (ctl *Controller) RenderRoutineField(c *ui.Context, a RoutineArgs) {
 	if a.Flow == nil {
 		return
 	}
-	d.projectField(c, a.ServerID, a.Flow.ProjectID, a.Flow.Project, true, a.Disabled, func(p Project) {
+	d.projectField(c, a.ServerID, a.Flow.ProjectID, a.Flow.Project, a.Disabled, func(p Project) {
 		next := a.Flow.Clone()
 		next.ProjectID, next.Project = p.ID, p.Name
 		a.Set(next)
@@ -110,26 +110,21 @@ func (ctl *Controller) RenderRoutineField(c *ui.Context, a RoutineArgs) {
 	})
 }
 
-// projectField is the line that picks the project a run works in, or, for what
-// a Bot starts, none: then it works in the Bot's own folder. name is what the
-// project was called when the list does not have it.
-func (d *pen) projectField(c *ui.Context, serverID, projectID, name string, ofBot, off bool, set func(Project)) {
+// projectField is the line that picks the project a run of a Bot works in, or
+// none: then it works in the Bot's own folder. name is what the project was
+// called when the list does not have it.
+func (d *pen) projectField(c *ui.Context, serverID, projectID, name string, off bool, set func(Project)) {
 	tx, projects := d.tx, d.ctl.host.Projects(serverID)
-	word := tx.FlowBeginNoProjects()
+	word := tx.FlowBeginBotFolder()
 	switch i := slices.IndexFunc(projects, func(p Project) bool { return p.ID == projectID }); {
 	case i >= 0:
 		word = projects[i].Name
 	case projectID != "" && name != "":
 		word = name
-	case ofBot:
-		word = tx.FlowBeginBotFolder()
 	}
 	d.field(c, "project", tx.FlowBeginProject(), func() {
 		d.choice(c, "project", tx.FlowBeginProject(), word, func() []kit.ActionSheetItem {
-			var items []kit.ActionSheetItem
-			if ofBot {
-				items = []kit.ActionSheetItem{{Label: tx.FlowBeginBotFolder(), Checked: projectID == "", Run: func() { set(Project{}) }}, {Separator: true}}
-			}
+			items := []kit.ActionSheetItem{{Label: tx.FlowBeginBotFolder(), Checked: projectID == "", Run: func() { set(Project{}) }}, {Separator: true}}
 			for _, p := range projects {
 				items = append(items, kit.ActionSheetItem{Label: p.Name, Checked: p.ID == projectID, Run: func() { set(p) }})
 			}

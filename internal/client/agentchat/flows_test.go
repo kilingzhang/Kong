@@ -279,6 +279,11 @@ func TestActingOnARun(t *testing.T) {
 	if f, _ := began.Whole(); f == nil {
 		t.Fatal("a started run comes whole")
 	}
+	// One that a chat of the task started is the task's and the chat's.
+	c.Begin("b", agentproto.FlowBegin{Change: "c2", Name: "Again", Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s1", Task: agentproto.IssueRef{ID: "issue_1"}}}, nil)
+	if task, chat := c.Of(agentproto.FlowOwnerTask, "issue_1"), c.Of(agentproto.FlowOwnerChat, "s1"); len(task) != 2 || len(chat) != 1 {
+		t.Fatalf("the task has %d runs, its chat %d", len(task), len(chat))
+	}
 
 	var after *FlowEntry
 	c.Act(agentproto.FlowAct{Flow: "r1", Do: agentproto.FlowDoPause, Text: "Lunch."}, func(e *FlowEntry, err error) { after = e })

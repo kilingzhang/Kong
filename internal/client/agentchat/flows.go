@@ -322,11 +322,15 @@ func (c *FlowsController) Runs() []*FlowEntry {
 }
 
 // Of lists the runs of an owner, such as a task or a chat, the last changed
-// first.
+// first. Those of a task are also the ones that its chats started.
 func (c *FlowsController) Of(kind, id string) []*FlowEntry {
 	var out []*FlowEntry
 	for _, e := range c.Runs() {
-		if e.Owner.Kind == kind && e.Owner.ID == id {
+		o := e.Owner
+		if ref, ok := o.ForTask(); ok && kind == agentproto.FlowOwnerTask {
+			o.Kind, o.ID = kind, ref.ID
+		}
+		if o.Kind == kind && o.ID == id {
 			out = append(out, e)
 		}
 	}

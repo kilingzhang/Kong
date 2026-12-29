@@ -85,11 +85,14 @@ func TestTheListOfTheRuns(t *testing.T) {
 	s.Key(0, ui.KeyEscape)
 	s.settle()
 
-	// One project alone: the message box turns to it as well.
+	// One project alone: what is started then goes there as well.
 	s.choose(tx.FlowListFilter(), "website")
 	s.has(tx.FlowListOnly("website"))
-	if got := s.inList(); strings.Join(got, " | ") != "New front page | Old news" || a.at.project != "p-site" {
-		t.Fatalf("the website has %q, the box starts in %q", got, a.at.project)
+	if got := s.inList(); strings.Join(got, " | ") != "New front page | Old news" {
+		t.Fatalf("the website has %q", got)
+	}
+	if s.press(tx.FlowListStart()); a.box.project != "p-site" {
+		t.Fatalf("the pen starts in %+v", a.box)
 	}
 	s.shot("list-one-project")
 	s.press(tx.FlowListOnly("website") + " " + tx.FlowListShowAll())
@@ -168,12 +171,8 @@ func TestTheListOfTheWorkflows(t *testing.T) {
 
 	// Its menu is on its row as well, for the other button of the mouse.
 	at := "press:flow-row:" + devRemote + ":" + own.ID
-	if got := a.menu(t, at); !slices.Equal(got, []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuSchedule(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}) {
+	if got := a.menu(t, at); !slices.Equal(got, []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowVersions(), tx.FlowScopeTitle(), tx.FlowMenuRuns(), tx.FlowMenuRestore()}) {
 		t.Fatalf("the row offers %q", got)
-	}
-	a.pick(t, at, tx.FlowMenuSchedule())
-	if a.timed != devRemote+":p-kong:"+flow.BuiltInDevelopment {
-		t.Errorf("the schedule is of %q", a.timed)
 	}
 	// Renaming puts the caret into its name.
 	s.ctl.ShowWorkflow(devRemote, flow.BuiltInResearch)

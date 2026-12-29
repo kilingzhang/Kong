@@ -265,6 +265,9 @@ func (c flowCall) shown(sum agentproto.FlowSummary) flowShown {
 	default:
 		out.For = strings.TrimSpace(o.Kind + " " + firstNonEmptyString(o.Title, o.ID))
 	}
+	if ref, ok := sum.Owner.ForTask(); ok && sum.Owner.Kind != agentproto.FlowOwnerTask {
+		out.For += ", for task " + c.issueNameOf(ref)
+	}
 	if at := c.otherDevice(sum.Home); at != "" {
 		out.Computer = c.computerName(at)
 	}

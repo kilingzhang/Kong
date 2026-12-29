@@ -142,8 +142,8 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	}
 	// It has nothing to judge by yet: it is marked, and the Workflow cannot
 	// be started until it has.
-	if got := codes(b().marks); got != agentproto.FlowMarkNoCondition {
-		t.Fatalf("the marks are %q", got)
+	if got := codes(b().marks); got != agentproto.FlowMarkNoCondition || s.offered(tx.FlowStart()) {
+		t.Fatalf("the marks are %q, and it can be started: %v", got, s.offered(tx.FlowStart()))
 	}
 	if s.offered(tx.FlowStart()) {
 		t.Error("a Workflow that does not add up can be started")

@@ -23,7 +23,7 @@ var schemaFlow = json.RawMessage(`{"type":"object","properties":{` +
 	`"name":{"type":"string","description":"start: what the run is called. save_template: the Workflow's name."},` +
 	`"about":{"type":"string","description":"save_template: one line on what it is for."},` +
 	`"wanted":{"type":"string","description":"start: what the work is to reach, in the person's words."},` +
-	`"task":{"type":"string","description":"start: the task the run is for, by its name such as T-128 dev-remote. Left out: the task this chat works on, else this chat."},` +
+	`"task":{"type":"string","description":"start: the task the run is for, by its name such as T-128 dev-remote. Left out: this chat, and the task it works on."},` +
 	`"project_id":{"type":"string","description":"start: the project it works in, on any computer; this chat's by default. save_template: the project the Workflow is for."},` +
 	`"everywhere":{"type":"boolean","description":"save_template with workflow: it counts in every project from now on. Of a Workflow that comes with Kong that is a version that runs in its place."},` +
 	`"folder":{"type":"string","enum":["own","project"],"description":"start: own is a worktree of the run's own, which a project with Git gets by default; project is the project's folder."},` +

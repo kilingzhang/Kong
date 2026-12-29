@@ -47,8 +47,8 @@ func (b *board) placeWord(d *pen, ref string) string {
 
 // withPlace puts the computer an agent works on behind its words.
 func withPlace(words, place string) string {
-	if place == "" {
-		return words
+	if words == "" || place == "" {
+		return words + place
 	}
 	return words + " · " + place
 }

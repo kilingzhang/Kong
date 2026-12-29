@@ -42,15 +42,13 @@ func (ctl *Controller) forAll(base string) (agentchat.FlowTemplateEntry, bool) {
 // scopeMenu is the menu of the chip that says where a Workflow counts.
 const scopeMenu = "flow-scope"
 
-// scope is that chip, in the strip of a Workflow. A tight strip has no room
-// for more than the name of the project.
-func (d *pen) scope(c *ui.Context, t agentchat.FlowTemplateEntry, tight bool) {
+// scope is that chip, in the strip of a Workflow. The phone has none: its list
+// stands by project, and where a Workflow counts is set on the desktop.
+func (d *pen) scope(c *ui.Context, t agentchat.FlowTemplateEntry) {
 	word, whose := d.tx.FlowListAll(), ""
 	if t.Project != nil {
 		whose = d.projectName(t.ServerID, t.Project)
-		if word = d.tx.FlowPlaceOnly(whose); tight {
-			word = whose
-		}
+		word = d.tx.FlowPlaceOnly(whose)
 	}
 	chip := ui.ButtonBase(c.Key("scope")).Height(kit.TouchReach(c, 24)).Padding(0, 7).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(0).MaxWidth(220).FocusRing(false).
 		Label(d.tx.FlowScopeTitle() + ": " + word).Tooltip(d.tx.FlowScopeTitle()).Background(d.p.Text.Alpha(.05))
@@ -158,13 +156,15 @@ func (d *pen) flowItems(t agentchat.FlowTemplateEntry) []menuItem {
 		// Every change to one of the user's own is a version of it.
 		items = append(items, menuItem{icon: &clockIcon, label: tx.FlowVersions(), end: tx.FlowVersionsCount(t.Version), run: here(ctl.openPast)})
 	}
-	where := tx.FlowListAll()
-	if t.Project != nil {
-		where = d.projectName(t.ServerID, t.Project)
+	items = append(items, menuItem{line: true})
+	if !d.phone {
+		where := tx.FlowListAll()
+		if t.Project != nil {
+			where = d.projectName(t.ServerID, t.Project)
+		}
+		items = append(items, menuItem{icon: &kit.AgentFolderIcon, label: tx.FlowScopeTitle(), end: where, run: here(func(*board) { ctl.openMenu, ctl.menuAt = scopeMenu, -1 })})
 	}
-	items = append(items, menuItem{line: true},
-		menuItem{icon: &kit.AgentFolderIcon, label: tx.FlowScopeTitle(), end: where, run: here(func(*board) { ctl.openMenu, ctl.menuAt = scopeMenu, -1 })},
-		menuItem{icon: &kit.TdAutomateIcon, label: tx.FlowMenuSchedule(), run: func() { ctl.schedule(t) }},
+	items = append(items,
 		menuItem{icon: &kit.WorkflowIcon, label: tx.FlowMenuRuns(), run: func() { ctl.showRunsOf(at) }})
 	if t.BuiltIn {
 		return items
@@ -181,21 +181,6 @@ func (d *pen) flowItems(t agentchat.FlowTemplateEntry) []menuItem {
 func (ctl *Controller) ofKongs(t agentchat.FlowTemplateEntry) bool {
 	base, ok := ctl.flows().Template(t.ServerID, t.Base)
 	return ok && base.BuiltIn
-}
-
-// schedule opens a new schedule whose runs start a Workflow. A version stands
-// in for what it is one of, so that one is named.
-func (ctl *Controller) schedule(t agentchat.FlowTemplateEntry) {
-	named, project := t.FlowTemplate, ""
-	if base, ok := ctl.flows().Template(t.ServerID, t.Base); ok {
-		named = base.FlowTemplate
-	}
-	if t.Project != nil {
-		project = t.Project.ID
-	} else if server, p := ctl.host.StartsIn(); server == t.ServerID {
-		project = p.ID
-	}
-	ctl.host.ScheduleWorkflow(t.ServerID, project, agentproto.ScheduledFlow{Template: named.ID, Name: named.Name})
 }
 
 // showRunsOf has the list show the runs of one Workflow.

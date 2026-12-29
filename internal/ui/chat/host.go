@@ -162,10 +162,7 @@ type SubsystemHost interface {
 	// its message box, and nothing for a chat with no run under way.
 	RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32)
 	// FlowStart is what a message box knows of the Workflows; nil without them.
-	// StartBotWorkflow opens the sheet that hands work of a Bot, whose chat
-	// blk shows, to one (docs/specs/workflows.md 7).
 	FlowStart() FlowStart
-	StartBotWorkflow(blk *kit.UIBlock)
 	// RenderRoomPane draws the room a chat block shows.
 	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
 	// RenderRoomMemberLine names the room a session is a member of, if any.

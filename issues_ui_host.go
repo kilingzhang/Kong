@@ -433,7 +433,10 @@ func (h *issuesUIHost) OpenChat(sessionID string) {
 
 // StartChat opens a new chat for a task, in the task's project when that is in
 // reach and otherwise in the one new chats go to.
-func (h *issuesUIHost) StartChat(e *agentchat.IssueEntry, first string) {
+func (h *issuesUIHost) StartChat(e *agentchat.IssueEntry, first string) { h.startChat(e, first, false) }
+
+// startChat opens it, and with workflow has its first message start a Workflow.
+func (h *issuesUIHost) startChat(e *agentchat.IssueEntry, first string, workflow bool) {
 	cc := h.a.chatCtrl()
 	projectID := ""
 	if e.Project != nil {
@@ -454,7 +457,7 @@ func (h *issuesUIHost) StartChat(e *agentchat.IssueEntry, first string) {
 		ws.OpenRightPanelSurface(blk.ID, workspace.RPKindChat, "")
 		block = ws.DraftBesideTasks()
 	}
-	cc.StartIssueChat(e.Ref(), projectID, block, first, known)
+	cc.StartIssueChat(e.Ref(), projectID, block, first, known && !workflow, workflow)
 }
 
 // SetDraftTask names the task of the new chat in a pane. One that has begun by

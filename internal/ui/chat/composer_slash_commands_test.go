@@ -319,16 +319,11 @@ func TestSlashWorkflowPutsAWorkflowOn(t *testing.T) {
 	}
 	pv := &PaneView{}
 	cmd.run(ctrl, nil, AgentComposerTriggerArgs{Blk: blk, Pv: pv, Tx: tx})
-	if !pv.Flow.On || len(host.workflows) != 0 {
-		t.Fatalf("choosing /workflow: on=%v, the app was asked for %v", pv.Flow.On, host.workflows)
+	if !pv.Flow.On {
+		t.Fatal("choosing /workflow does not put the Workflow on")
 	}
-	bot := &kit.UIBlock{ID: "blk-bot", Kind: kit.BlockKindAgentChat, SessionID: "sess-bot"}
-	if !offered(bot) {
-		t.Fatal("the chat of a Bot does not offer /workflow")
-	}
-	pv = &PaneView{}
-	cmd.run(ctrl, nil, AgentComposerTriggerArgs{Blk: bot, Pv: pv, Tx: tx})
-	if pv.Flow.On || len(host.workflows) != 1 || host.workflows[0] != "blk-bot" {
-		t.Fatalf("choosing /workflow for a Bot: on=%v, the app was asked for %v", pv.Flow.On, host.workflows)
+	// A Bot is told in words to start one.
+	if offered(&kit.UIBlock{ID: "blk-bot", Kind: kit.BlockKindAgentChat, SessionID: "sess-bot"}) {
+		t.Fatal("the chat of a Bot offers /workflow")
 	}
 }

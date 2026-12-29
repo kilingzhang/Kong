@@ -249,13 +249,15 @@ func (m *Module) newChat(ctx context.Context, st *flow.State, node agentproto.Fl
 	}
 	folder := worksIn(st, v)
 	c.Folder, c.Branch = folder.Path, folder.Branch
-	switch owner := m.ownerOf(start.Owner); owner.Kind {
+	owner := m.ownerOf(start.Owner)
+	if ref, ok := owner.ForTask(); ok {
+		c.Issue = &ref
+	}
+	switch owner.Kind {
 	case agentproto.FlowOwnerChat:
 		c.Under = agentproto.SessionRef{Device: owner.Device, SessionID: owner.ID}
 	case agentproto.FlowOwnerBot:
 		c.Bot, c.BotHost = owner.ID, owner.Device
-	case agentproto.FlowOwnerTask:
-		c.Issue = &agentproto.IssueRef{Device: owner.Device, ID: owner.ID, Title: owner.Title}
 	}
 	sess, err := m.chats.Start(ctx, c)
 	return chat{SessionRef: agentproto.SessionRef{Device: at, SessionID: sess.ID}, agent: engineOf(sess)}, err

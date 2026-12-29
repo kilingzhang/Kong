@@ -177,10 +177,6 @@ func (ctl *Controller) RenderPage(c *ui.Context, a PageArgs) {
 					d.stage(c, b)
 				}
 			})
-			if list && b.starts() {
-				// The box keeps clear of the keys of the phone, as a chat's.
-				ui.Column(c.Key("phone-dock")).FillWidth().Shrink(0).Padding(6, 10, 8, 10).Background(a.Back).Children(func() { d.startBox(c, b, a.W-20) })
-			}
 		})
 	})
 	if a.Phone && b != nil {
@@ -250,7 +246,7 @@ func (d *pen) top(c *ui.Context, a PageArgs, b *board, alone bool) {
 		case b.run != nil:
 			d.runTop(c, b, room < tightW)
 		default:
-			d.templateTop(c, b, a.Phone)
+			d.templateTop(c, b)
 		}
 	})
 	d.rule(c, "top-line")
@@ -287,9 +283,9 @@ func (d *pen) switcher(c *ui.Context, a PageArgs) {
 }
 
 // templateTop is the strip of a Workflow: its name, where it counts and what it
-// is for, what keeps it from being started, and what can be done with it. A
-// tight strip leaves out what it is for.
-func (d *pen) templateTop(c *ui.Context, b *board, tight bool) {
+// is for, what keeps it from being started, and what can be done with it. On a
+// phone it leaves out where it counts and what it is for.
+func (d *pen) templateTop(c *ui.Context, b *board) {
 	t, ok := d.ctl.flows().Template(b.key.server, b.key.template)
 	if !ok {
 		ui.Spacer(c)
@@ -303,9 +299,11 @@ func (d *pen) templateTop(c *ui.Context, b *board, tight bool) {
 	} else {
 		d.line(c, say(d.tx, now.Name), kit.FontReading, kit.WeightStrong, d.p.Text).Shrink(1).MinWidth(40)
 	}
-	d.scope(c, t, tight)
+	if !d.phone {
+		d.scope(c, t)
+	}
 	switch {
-	case tight:
+	case d.phone:
 		ui.Spacer(c)
 	case b.ed.can:
 		d.aboutField(c, b, now)
@@ -320,6 +318,7 @@ func (d *pen) templateTop(c *ui.Context, b *board, tight bool) {
 	if len(b.marks) > 0 {
 		d.marksChip(c, b)
 	}
+	kit.PageSolidButton(c, "start", d.p, d.tx.FlowStart(), 26, kit.FontLabel, false).Disabled(len(b.marks) > 0).OnClick(func() { d.ctl.startOf(b.key) })
 	d.templateMenu(c, b, t)
 }
 
@@ -506,9 +505,6 @@ func (d *pen) stage(c *ui.Context, b *board) {
 		canvas.Cursor(ui.CursorPointer)
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) { d.draw(p, r, b) })
-	if !d.phone {
-		d.dock(c, b)
-	}
 	d.controls(c, b)
 	if b.run != nil {
 		d.minimap(c, b)
@@ -656,8 +652,7 @@ func (d *pen) kindList(c *ui.Context, b *board, m *kindMenu, rowH float32) {
 // controls is the corner with the zoom and fitting.
 func (d *pen) controls(c *ui.Context, b *board) {
 	box := ui.Row(c.Key("controls"))
-	b.stands.cornerW = box.Bounds().W
-	d.float(box.Absolute().Left(dockGap).Bottom(b.corner()).Height(36).Padding(0, 4).Radius(11).Gap(1).AlignItems(ui.Center)).Children(func() {
+	d.float(box.Absolute().Left(dockGap).Bottom(dockGap).Height(36).Padding(0, 4).Radius(11).Gap(1).AlignItems(ui.Center)).Children(func() {
 		d.iconButton(c, "minus", minusIcon, 28, 13, d.tx.FlowZoomOut(), d.tones.Secondary).OnClick(func() { b.view.ZoomStep(1/1.25, b.rect.W, b.rect.H) })
 		ui.Box(c.Key("zoom")).Width(40).Center().Children(func() {
 			d.line(c, fmt.Sprintf("%.0f%%", b.view.Z*100), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).FontFeatures("tnum")

@@ -300,10 +300,14 @@ func (m *Module) Unfinished() []agentproto.FlowSummary {
 }
 
 // OfOwner returns the runs of an owner, the last changed first. A task has
-// one that is not over at a time; the earlier ones are its history.
+// one that is not over at a time, whether it belongs to the task or to a chat
+// that works on it; the earlier ones are its history.
 func (m *Module) OfOwner(kind, device, id string) []agentproto.FlowSummary {
 	return slices.DeleteFunc(m.Flows(), func(s agentproto.FlowSummary) bool {
 		o := s.Owner
+		if ref, ok := o.ForTask(); ok && kind == agentproto.FlowOwnerTask {
+			o = agentproto.FlowOwner{Kind: kind, Device: ref.Device, ID: ref.ID}
+		}
 		return o.Kind != kind || o.ID != id || cmp.Or(o.Device, m.device()) != cmp.Or(device, m.device())
 	})
 }

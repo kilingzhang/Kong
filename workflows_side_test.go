@@ -429,32 +429,36 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 	}
 	shotTasks(tt, "side-workflow")
 
-	// The message box under the canvas is that of a new chat in a project: one
-	// sentence starts the Workflow the page shows, and the run shows as it
-	// began, with its chat among the others of the project.
-	if !tt.HasText(tx.FlowBoxPlaceholderPage(tx.FlowWordDevelopment())) || !tt.HasText("Kong") {
-		t.Fatalf("no message box under the canvas: %v", tt.Texts())
-	}
-	a.chatCtrl().FocusFlowPage()
-	settleTasks(tt)
+	// Start opens a new chat of a project with the Workflow on: one sentence
+	// starts it there, and the run is a line of its chat, which leads back to
+	// the page.
+	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
+	waitTasks(t, tt, "the message box of a new chat", func() bool {
+		return layout().Side() == "" && tt.HasText(tx.FlowBoxPlaceholder(tx.FlowWordDevelopment())) && tt.HasText("Kong")
+	})
 	tt.Type("Sign in with a passkey")
 	settleTasks(tt)
 	shotTasks(tt, "side-start")
 	tt.Key(0, ui.KeyEnter)
 	began := h.wait(t, "session.create")
-	for _, want := range []string{`"template":"` + flow.BuiltInDevelopment + `"`, `"version":`, `"prompt":"Sign in with a passkey"`, `"project_id":"proj-1"`} {
+	for _, want := range []string{`"template":"` + flow.BuiltInDevelopment + `"`, `"prompt":"Sign in with a passkey"`, `"project_id":"proj-1"`} {
 		if !strings.Contains(began, want) {
 			t.Fatalf("the start lacks %s: %s", want, began)
 		}
 	}
-	waitTasks(t, tt, "the run", func() bool { return tt.HasText("Sign in with a passkey") && tt.HasText(tx.FlowPause()) })
+	line := tx.FlowTitle() + " " + tx.FlowWordDevelopment()
+	waitTasks(t, tt, "the chat with its run", func() bool { return tt.HasText("Sign in with a passkey") && flowButtonShows(tt, line) })
 	id := h.onlyRun(t)
 	if o := h.state(id).Owner; o.Kind != agentproto.FlowOwnerChat || o.ID != "sess-new-1" {
 		t.Fatalf("the run belongs to %+v", o)
 	}
-	if _, ok := a.chatCtrl().AgentFindSession("sess-new-1"); !ok || layout().Blocks[layout().SessionWindows()[0].FocusedBlockID].SessionID == "sess-new-1" {
-		t.Fatalf("the chat of the run is in the list %v, or was opened over the chat the user has", ok)
+	if got := layout().Blocks[layout().ActiveWindow().FocusedBlockID].SessionID; got != "sess-new-1" {
+		t.Fatalf("after the start the app shows the chat %q", got)
 	}
+	clickNamed(t, tt, ui.RoleButton, line)
+	waitTasks(t, tt, "the opened line", func() bool { return flowButtonShows(tt, tx.FlowPhoneCanvas()) })
+	clickNamed(t, tt, ui.RoleButton, tx.FlowPhoneCanvas())
+	waitTasks(t, tt, "the run on the canvas", func() bool { return layout().InWorkflows() && tt.HasText(tx.FlowPause()) })
 	if got := a.workflowsUI().Place(); got != "run\n"+id {
 		t.Fatalf("the page shows %q", got)
 	}
@@ -492,8 +496,8 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 		t.Error("a chat that is gone opened")
 	}
 
-	// Back and forward walk what the page showed: the run, the Workflow it
-	// was started from, and the chats the app opened on.
+	// Back and forward walk what the app showed: the run, the chat it was
+	// started in, and the Workflow before that.
 	where := func() string {
 		if settleTasks(tt); !layout().InWorkflows() {
 			return "chats"
@@ -501,7 +505,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 		return strings.ReplaceAll(a.workflowsUI().Place(), "\n", " ")
 	}
 	shelf := "workflow " + localServerID + " " + flow.BuiltInDevelopment
-	for _, want := range []string{shelf, "chats"} {
+	for _, want := range []string{"chats", shelf} {
 		if !a.chatCtrl().NavigateHistory(-1) {
 			t.Fatal("there is no way back")
 		}
@@ -509,7 +513,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 			t.Fatalf("back at %q, want %q", got, want)
 		}
 	}
-	for _, want := range []string{shelf, "run " + id} {
+	for _, want := range []string{"chats", "run " + id} {
 		if !a.chatCtrl().NavigateHistory(1) {
 			t.Fatal("there is no way forward")
 		}
@@ -596,7 +600,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 		// A run opens as a screen again, and a Workflow does too.
 		clickNamed(t, tt, ui.RoleButton, tx.FlowWordResearch())
 		waitTasks(t, tt, "a Workflow as a screen", func() bool {
-			return tt.HasText(tx.FlowPhoneCanvas()) && tt.HasText(tx.FlowBoxPlaceholderTouch(tx.FlowWordResearch()))
+			return tt.HasText(tx.FlowPhoneCanvas()) && flowButtonShows(tt, tx.FlowStart())
 		})
 		if ws.NavA.PhoneOnSessionList || !layout().InWorkflows() {
 			t.Fatalf("the Workflow did not open as a screen: %v", tt.Texts())
@@ -786,7 +790,7 @@ drag:
 	})
 	shotTasks(tt, "side-new")
 	pressNamed(tx.FlowMore())
-	for _, name := range []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowMenuSchedule(), tx.FlowEditDelete()} {
+	for _, name := range []string{tx.FlowMenuRename(), tx.FlowCopy(), tx.FlowMenuRuns(), tx.FlowEditDelete()} {
 		if _, ok := tt.AccessByRole(ui.RoleMenuItem, name); !ok {
 			t.Fatalf("the menu of the Workflow lacks %q: %v", name, tt.Texts())
 		}

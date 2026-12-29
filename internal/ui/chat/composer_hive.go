@@ -45,7 +45,7 @@ type composerHive struct {
 // hivePlace is where a hive would start from the message box of blk. A Bot's
 // chat, a side chat, a member's own work, and a chat with no project have none.
 func (a *Controller) hivePlace(blk *kit.UIBlock, pv *PaneView) (kit.HivePlace, bool) {
-	if blk == nil || pv == nil || a.Host.HiveStart() == nil || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) || pv.Flow.Page {
+	if blk == nil || pv == nil || a.Host.HiveStart() == nil || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) {
 		return kit.HivePlace{}, false
 	}
 	proj, ok := a.AgentPaneProject(blk)
@@ -226,7 +226,7 @@ func (a *Controller) renderComposerHiveToggle(c *ui.Context, fc *composerRenderC
 		return
 	}
 	p, tx, blk := fc.P, fc.Tx, fc.Blk
-	word := fc.isDraft || fc.hive.on && a.Host.IsDesktopPlatform()
+	word := (fc.isDraft || fc.hive.on) && a.Host.IsDesktopPlatform()
 	label, tip := tx.RoomOpenTitle(), tx.RoomOpenTitle()
 	switch {
 	case fc.hive.on:

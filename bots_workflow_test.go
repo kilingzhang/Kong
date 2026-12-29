@@ -16,13 +16,14 @@ import (
 	"kong/internal/agentsvc/flow"
 )
 
-// began has the Bot start a Workflow by itself, as its computer does.
-func (h *flowHome) began(t *testing.T, id, name string) {
+// began has the Bot start a Workflow as its computer does: by itself with own,
+// else as the user asked it to.
+func (h *flowHome) began(t *testing.T, id, name, template string, own bool) {
 	t.Helper()
-	report := flow.BuiltIn()[slices.IndexFunc(flow.BuiltIn(), func(t agentproto.FlowTemplate) bool { return t.ID == flow.BuiltInReport })]
+	tpl := flow.BuiltIn()[slices.IndexFunc(flow.BuiltIn(), func(t agentproto.FlowTemplate) bool { return t.ID == template })]
 	start := agentproto.FlowStart{
-		Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerBot, ID: "b1", Title: "Assistant", Own: true}, Name: name, Wanted: name,
-		Template: report.ID, Version: report.Version, Drawing: report.Drawing.Clone(), Project: &agentproto.IssueProject{ID: "proj-1"}, Folder: "/work/proj-1", Worktree: true,
+		Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerBot, ID: "b1", Title: "Assistant", Own: own}, Name: name, Wanted: name,
+		Template: tpl.ID, Version: tpl.Version, Drawing: tpl.Drawing.Clone(), Project: &agentproto.IssueProject{ID: "proj-1"}, Folder: "/work/proj-1", Worktree: true,
 	}
 	enter := agentproto.FlowEnter{Visit: "v1", Node: start.Drawing.Graph().Start(), Round: 1}
 	h.mu.Lock()
@@ -37,9 +38,10 @@ func (h *flowHome) began(t *testing.T, id, name string) {
 	h.tell(h.state(id).FlowSummary)
 }
 
-// TestABotHandsWorkToAWorkflow starts a Workflow from the message box of a
-// Bot's chat, sees it beside one the Bot began by itself, answers it there,
-// and goes to its canvas and back (docs/specs/workflows.md 7).
+// TestABotHandsWorkToAWorkflow: a Bot is told in words to start a Workflow, so
+// its chat has no command for it. The runs it starts show over its message box,
+// are answered there, and lead to the canvas and back (docs/specs/workflows.md
+// 7).
 func TestABotHandsWorkToAWorkflow(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	flows := serveFlows(gw)
@@ -61,36 +63,16 @@ func TestABotHandsWorkToAWorkflow(t *testing.T) {
 	settleTasks(tt)
 	tt.Type("/workflow")
 	settleTasks(tt)
-	if !tt.HasText(tx.AgentSlashWorkflowDesc()) {
-		t.Fatalf("the commands of a Bot's chat lack /workflow: %v", tt.Texts())
+	if tt.HasText(tx.AgentSlashWorkflowDesc()) {
+		t.Fatalf("a Bot's chat offers /workflow: %v", tt.Texts())
 	}
-	tt.Key(0, ui.KeyEnter)
-	waitTasks(t, tt, "the sheet", func() bool { return flowButtonShows(tt, tx.FlowStart()) && tt.HasText(tx.FlowHandOver()) })
-	if texts := tt.Texts(); !slices.Contains(texts, tx.FlowBeginBotFolder()) || slices.Contains(texts, tx.FlowBeginComputer()) || slices.Contains(texts, tx.FlowBeginFolder()) {
-		t.Fatalf("the sheet of a Bot shows %v", texts)
-	}
-	tt.Type("Sort the invoices")
-	settleTasks(tt)
-	shotTasks(tt, "root-bot-hand-over")
-	clickNamed(t, tt, ui.RoleButton, tx.FlowStart())
-	call := flows.wait(t, "flow.begin")
-	for _, want := range []string{
-		`"owner":{"kind":"bot","id":"b1","title":"Assistant"}`, `"from":"chat-b1"`, `"name":"Sort the invoices"`,
-		`"wanted":"Sort the invoices"`, `"folder":"project"`, `"who":{"agent":"codex"`,
-	} {
-		if !strings.Contains(call, want) {
-			t.Fatalf("the start lacks %s: %s", want, call)
-		}
-	}
+	const id = "run-asked"
+	flows.began(t, id, "Sort the invoices", flow.BuiltInDevelopment, false)
 	waitTasks(t, tt, "the line of the run", func() bool { return flowButtonShows(tt, line) })
-	id := ""
-	for run := range flows.runs {
-		id = run
-	}
 
 	// The Bot begins one by itself: it has a line of its own. The one that
 	// asks comes first and has its answers in sight.
-	flows.began(t, "run-own", "Weekly report")
+	flows.began(t, "run-own", "Weekly report", flow.BuiltInReport, true)
 	waitTasks(t, tt, "the line of the Bot's own run", func() bool { return flowButtonShows(tt, tx.FlowTitle()+" Weekly report") })
 	flows.finish(t, id, "Two items.")
 	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowExitAgree()) })
@@ -174,7 +156,7 @@ func TestARoutineOfABotStartsAWorkflow(t *testing.T) {
 	}
 	runs = []agentproto.BotRoutineRun{{ID: "run_1", Cause: agentproto.BotTriggerSchedule, Status: agentproto.BotRunRunning, StartedAtMs: time.Now().Add(-2 * time.Minute).UnixMilli(), FlowID: "run-own"}}
 	mu.Unlock()
-	flows.began(t, "run-own", "Morning brief")
+	flows.began(t, "run-own", "Morning brief", flow.BuiltInReport, true)
 	bot.Routines[0] = r
 	a.bots().ApplyList(localServerID, agentproto.BotListResult{Bots: []agentproto.BotView{bot}})
 	a.botsUI().SetProfileOpen(false)

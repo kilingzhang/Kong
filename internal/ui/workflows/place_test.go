@@ -162,9 +162,9 @@ func TestAProjectIsGivenItsOwnVersion(t *testing.T) {
 	}
 	s.has(tx.FlowDiffSame(), tx.FlowPlaceOnly("website"))
 	s.shot("project-version-new")
-	// The box under it stands on that project now.
-	if a.at.project != "p-site" {
-		t.Errorf("the box starts in %q", a.at.project)
+	// It starts in that project.
+	if s.press(tx.FlowStart()); a.box.project != "p-site" || a.picked.ID != flow.BuiltInDevelopment {
+		t.Errorf("Start opened %+v in %+v", a.picked, a.box)
 	}
 	s.ctl.ShowWorkflow(devRemote, flow.BuiltInDevelopment)
 	s.settle()
@@ -176,12 +176,12 @@ func TestAProjectIsGivenItsOwnVersion(t *testing.T) {
 		t.Fatalf("the project has a version, and the page shows %+v", s.ctl.at)
 	}
 
-	// Its page runs it in its project, and from Kong's the project gets it too.
+	// Its page starts Kong's in its project, whose computer runs the version there.
 	s.begin("Ship the new page")
-	if call := s.sent(); !strings.Contains(call, `"template":"`+own.ID+`"`) || !strings.Contains(call, `"project_id":"p-site"`) {
+	if call := s.sent(); !strings.Contains(call, `"template":"`+flow.BuiltInDevelopment+`"`) || !strings.Contains(call, `"project_id":"p-site"`) {
 		t.Fatalf("the start sent %s", call)
 	}
-	// The Workflows a task is handed to are not listed twice.
+	// What a message can start is not listed twice.
 	for _, offered := range s.ctl.offered(devRemote, false) {
 		if offered.Base != "" {
 			t.Fatalf("a project's version is offered to start from: %s", offered.ID)
