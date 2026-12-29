@@ -38,7 +38,13 @@ tmp="$(mktemp "$DEST_DIR/.download.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
 echo "==> Downloading ${WINFSP_FILE}"
-curl --fail --silent --show-error --location --max-time 300 --output "$tmp" "$WINFSP_URL"
+fetch() { "$@" --fail --silent --show-error --location --max-time 300 --output "$tmp" "$WINFSP_URL"; }
+# macOS's curl refuses an SSL_CERT_FILE that holds one certificate twice. The
+# checksum below decides either way.
+if ! fetch curl && ! { [ -n "${SSL_CERT_FILE:-}" ] && fetch env -u SSL_CERT_FILE curl; }; then
+  echo "error: could not download ${WINFSP_FILE}" >&2
+  exit 1
+fi
 
 got="$(sha256_of "$tmp")"
 if [ "$got" != "$WINFSP_SHA256" ]; then

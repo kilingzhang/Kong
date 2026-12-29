@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 START_SECONDS=$SECONDS
+export KONG_WINFSP_REQUIRED=1 # build-windows.sh then fails without the installer
 
 SIGN_ID="${KONG_SIGN_IDENTITY:-}"
 DEFAULT_KEY_FILE="${MYGO_UPDATER_PRIVATE_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/mygo-update.key}"
@@ -1150,6 +1151,10 @@ go tool mygo i18n check .
 go tool mygo generate .
 go tool mygo vet .
 go run ./script/archlint --root "$REPO_ROOT"
+if [ "$SKIP_WINDOWS" -eq 0 ]; then
+  # Fetched here, so that a failed download stops the release at once.
+  "$SCRIPT_DIR/fetch-winfsp.sh"
+fi
 
 SERVER_LIBS_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-release-server-libs.XXXXXX")"
 SERVER_LIBS="$SERVER_LIBS_WORK/libs"
