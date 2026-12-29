@@ -2023,15 +2023,6 @@
     }
   },
   "overviewTitle": "Session Overview",
-  "overviewSessionsCountFmt": "{count, plural, one {# session} other {# sessions}}",
-  "@overviewSessionsCountFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "overviewJumpHint": "Click a session to open it",
   "overviewClose": "Close overview",
   "overviewEmptyTitle": "No sessions yet",
   "overviewEmptyBody": "Start a conversation or open a session to see its live event stream.",
@@ -2049,6 +2040,20 @@
   "overviewFilterEmptyBody": "Choose another status or show all sessions.",
   "overviewShowAll": "Show all sessions",
   "overviewNoActivity": "No live output yet",
+  "overviewLayoutAuto": "Even",
+  "overviewLayoutFocus": "Focus",
+  "overviewQuickSend": "Reply",
+  "overviewQuickSendPlaceholder": "Send a message…",
+  "overviewQuickSendAction": "Send",
+  "overviewOpenAction": "Open",
+  "overviewCardZoom": "Enlarge",
+  "overviewCardUnzoom": "Back to all",
+  "overviewCardDismiss": "Take off the wall",
+  "overviewAllProjects": "All projects",
+  "overviewProjectsHeading": "Projects",
+  "overviewNotShown": "Not on the wall",
+  "overviewPutUp": "Put on the wall",
+  "overviewNextPage": "Next page",
   "agentBackgroundTasksNoOutput": "{count, plural, one {# background task · No output for {duration}} other {# background tasks · No output for {duration}}}",
   "@agentBackgroundTasksNoOutput": {
     "placeholders": {

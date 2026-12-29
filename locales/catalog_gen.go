@@ -11032,28 +11032,6 @@ func (msgs Messages) OverviewTitle() string {
 	return Catalog.Format(msgs.locale, "overviewTitle", nil)
 }
 
-// OverviewSessionsCountFmt says "{count, plural, one {# session} other {# sessions}}"
-// in the language the app shows.
-func OverviewSessionsCountFmt(count int) string {
-	return In(i18n.Locale()).OverviewSessionsCountFmt(count)
-}
-
-// OverviewSessionsCountFmt says "{count, plural, one {# session} other {# sessions}}"
-// in the language of msgs.
-func (msgs Messages) OverviewSessionsCountFmt(count int) string {
-	return Catalog.Format(msgs.locale, "overviewSessionsCountFmt", map[string]any{"count": count})
-}
-
-// OverviewJumpHint says "Click a session to open it"
-// in the language the app shows.
-func OverviewJumpHint() string { return In(i18n.Locale()).OverviewJumpHint() }
-
-// OverviewJumpHint says "Click a session to open it"
-// in the language of msgs.
-func (msgs Messages) OverviewJumpHint() string {
-	return Catalog.Format(msgs.locale, "overviewJumpHint", nil)
-}
-
 // OverviewClose says "Close overview"
 // in the language the app shows.
 func OverviewClose() string { return In(i18n.Locale()).OverviewClose() }
@@ -11222,6 +11200,146 @@ func OverviewNoActivity() string { return In(i18n.Locale()).OverviewNoActivity()
 // in the language of msgs.
 func (msgs Messages) OverviewNoActivity() string {
 	return Catalog.Format(msgs.locale, "overviewNoActivity", nil)
+}
+
+// OverviewLayoutAuto says "Even"
+// in the language the app shows.
+func OverviewLayoutAuto() string { return In(i18n.Locale()).OverviewLayoutAuto() }
+
+// OverviewLayoutAuto says "Even"
+// in the language of msgs.
+func (msgs Messages) OverviewLayoutAuto() string {
+	return Catalog.Format(msgs.locale, "overviewLayoutAuto", nil)
+}
+
+// OverviewLayoutFocus says "Focus"
+// in the language the app shows.
+func OverviewLayoutFocus() string { return In(i18n.Locale()).OverviewLayoutFocus() }
+
+// OverviewLayoutFocus says "Focus"
+// in the language of msgs.
+func (msgs Messages) OverviewLayoutFocus() string {
+	return Catalog.Format(msgs.locale, "overviewLayoutFocus", nil)
+}
+
+// OverviewQuickSend says "Reply"
+// in the language the app shows.
+func OverviewQuickSend() string { return In(i18n.Locale()).OverviewQuickSend() }
+
+// OverviewQuickSend says "Reply"
+// in the language of msgs.
+func (msgs Messages) OverviewQuickSend() string {
+	return Catalog.Format(msgs.locale, "overviewQuickSend", nil)
+}
+
+// OverviewQuickSendPlaceholder says "Send a message…"
+// in the language the app shows.
+func OverviewQuickSendPlaceholder() string { return In(i18n.Locale()).OverviewQuickSendPlaceholder() }
+
+// OverviewQuickSendPlaceholder says "Send a message…"
+// in the language of msgs.
+func (msgs Messages) OverviewQuickSendPlaceholder() string {
+	return Catalog.Format(msgs.locale, "overviewQuickSendPlaceholder", nil)
+}
+
+// OverviewQuickSendAction says "Send"
+// in the language the app shows.
+func OverviewQuickSendAction() string { return In(i18n.Locale()).OverviewQuickSendAction() }
+
+// OverviewQuickSendAction says "Send"
+// in the language of msgs.
+func (msgs Messages) OverviewQuickSendAction() string {
+	return Catalog.Format(msgs.locale, "overviewQuickSendAction", nil)
+}
+
+// OverviewOpenAction says "Open"
+// in the language the app shows.
+func OverviewOpenAction() string { return In(i18n.Locale()).OverviewOpenAction() }
+
+// OverviewOpenAction says "Open"
+// in the language of msgs.
+func (msgs Messages) OverviewOpenAction() string {
+	return Catalog.Format(msgs.locale, "overviewOpenAction", nil)
+}
+
+// OverviewCardZoom says "Enlarge"
+// in the language the app shows.
+func OverviewCardZoom() string { return In(i18n.Locale()).OverviewCardZoom() }
+
+// OverviewCardZoom says "Enlarge"
+// in the language of msgs.
+func (msgs Messages) OverviewCardZoom() string {
+	return Catalog.Format(msgs.locale, "overviewCardZoom", nil)
+}
+
+// OverviewCardUnzoom says "Back to all"
+// in the language the app shows.
+func OverviewCardUnzoom() string { return In(i18n.Locale()).OverviewCardUnzoom() }
+
+// OverviewCardUnzoom says "Back to all"
+// in the language of msgs.
+func (msgs Messages) OverviewCardUnzoom() string {
+	return Catalog.Format(msgs.locale, "overviewCardUnzoom", nil)
+}
+
+// OverviewCardDismiss says "Take off the wall"
+// in the language the app shows.
+func OverviewCardDismiss() string { return In(i18n.Locale()).OverviewCardDismiss() }
+
+// OverviewCardDismiss says "Take off the wall"
+// in the language of msgs.
+func (msgs Messages) OverviewCardDismiss() string {
+	return Catalog.Format(msgs.locale, "overviewCardDismiss", nil)
+}
+
+// OverviewAllProjects says "All projects"
+// in the language the app shows.
+func OverviewAllProjects() string { return In(i18n.Locale()).OverviewAllProjects() }
+
+// OverviewAllProjects says "All projects"
+// in the language of msgs.
+func (msgs Messages) OverviewAllProjects() string {
+	return Catalog.Format(msgs.locale, "overviewAllProjects", nil)
+}
+
+// OverviewProjectsHeading says "Projects"
+// in the language the app shows.
+func OverviewProjectsHeading() string { return In(i18n.Locale()).OverviewProjectsHeading() }
+
+// OverviewProjectsHeading says "Projects"
+// in the language of msgs.
+func (msgs Messages) OverviewProjectsHeading() string {
+	return Catalog.Format(msgs.locale, "overviewProjectsHeading", nil)
+}
+
+// OverviewNotShown says "Not on the wall"
+// in the language the app shows.
+func OverviewNotShown() string { return In(i18n.Locale()).OverviewNotShown() }
+
+// OverviewNotShown says "Not on the wall"
+// in the language of msgs.
+func (msgs Messages) OverviewNotShown() string {
+	return Catalog.Format(msgs.locale, "overviewNotShown", nil)
+}
+
+// OverviewPutUp says "Put on the wall"
+// in the language the app shows.
+func OverviewPutUp() string { return In(i18n.Locale()).OverviewPutUp() }
+
+// OverviewPutUp says "Put on the wall"
+// in the language of msgs.
+func (msgs Messages) OverviewPutUp() string {
+	return Catalog.Format(msgs.locale, "overviewPutUp", nil)
+}
+
+// OverviewNextPage says "Next page"
+// in the language the app shows.
+func OverviewNextPage() string { return In(i18n.Locale()).OverviewNextPage() }
+
+// OverviewNextPage says "Next page"
+// in the language of msgs.
+func (msgs Messages) OverviewNextPage() string {
+	return Catalog.Format(msgs.locale, "overviewNextPage", nil)
 }
 
 // AgentBackgroundTasksNoOutput says "{count, plural, one {# background task · No output for {duration}} other {# background tasks · No output for {durat…"

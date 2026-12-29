@@ -1222,15 +1222,6 @@
   "agentReqOutcomeAnswered": "已回答",
   "agentBackgroundTasksRunning": "{count} 个后台任务运行中",
   "overviewTitle": "会话总览",
-  "overviewSessionsCountFmt": "{count} 个会话",
-  "@overviewSessionsCountFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "overviewJumpHint": "点击会话即可打开",
   "overviewClose": "关闭总览",
   "overviewEmptyTitle": "还没有会话",
   "overviewEmptyBody": "开始对话或打开会话后，这里会显示完整的实时事件流。",
@@ -1248,6 +1239,20 @@
   "overviewFilterEmptyBody": "换个状态筛选，或查看全部会话。",
   "overviewShowAll": "查看全部会话",
   "overviewNoActivity": "暂无实时输出",
+  "overviewLayoutAuto": "均分",
+  "overviewLayoutFocus": "聚焦",
+  "overviewQuickSend": "发消息",
+  "overviewQuickSendPlaceholder": "输入指令，回车发送…",
+  "overviewQuickSendAction": "发送",
+  "overviewOpenAction": "去处理",
+  "overviewCardZoom": "放大",
+  "overviewCardUnzoom": "回到全部",
+  "overviewCardDismiss": "移出总览",
+  "overviewAllProjects": "全部项目",
+  "overviewProjectsHeading": "项目",
+  "overviewNotShown": "没有显示的会话",
+  "overviewPutUp": "放进总览",
+  "overviewNextPage": "下一页",
   "agentBackgroundTasksNoOutput": "{count} 个后台任务 · 已 {duration} 无输出",
   "agentJumpToBackgroundTask": "查看后台任务",
   "agentBackgroundTaskStalledTooltip": "已 {duration} 无输出",

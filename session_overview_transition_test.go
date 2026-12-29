@@ -34,7 +34,7 @@ func TestSessionOverviewTransitionKeepsLiveThoughtScrollHandlesSeparate(t *testi
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText(a.msg().OverviewTitle()) {
+	if _, ok := tt.AccessByRole(ui.RoleRegion, a.msg().OverviewTitle()); !ok {
 		t.Fatalf("overview did not stay visible after the transition: %v", tt.Texts())
 	}
 	if !tt.HasText("Running go test ./internal/ui/overview") {

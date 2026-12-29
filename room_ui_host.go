@@ -316,14 +316,14 @@ func (a *app) roomOverviewCard(tx locales.Messages, e *agentchat.RoomEntry, acti
 	waiting := a.roomUI().NeedsYou(e, tx)
 	card := overviewui.SessionCard{
 		ID: e.Key, Title: kit.FirstNonEmptyString(e.Title, tx.RoomOpenTitle()), Project: project,
-		Host:   kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr().ServerLabel(e.ServerID)),
-		Engine: tx.RoomSidebarMetaFmt(members), Active: e.Key == activeID,
+		Engine: kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr().ServerLabel(e.ServerID)) + " · " + tx.RoomSidebarMetaFmt(members),
+		Active: e.Key == activeID,
 	}
 	if len(e.Tasks) > 0 {
 		card.Elapsed = tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(len(e.Tasks)))
 	}
 	if waiting > 0 {
-		card.PendingLabel = tx.RoomSidebarWaitingFmt(waiting)
+		card.Ask = tx.RoomSidebarWaitingFmt(waiting)
 	}
 	switch {
 	case e.State == agentproto.RoomStateEnded:

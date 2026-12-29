@@ -64,11 +64,9 @@ func (a *app) closeSessionOverview() {
 }
 
 func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, windowW, windowH float32, bar ui.TitleBar) overviewui.RenderArgs {
-	var toggleMods ui.Modifiers
-	var toggleKey ui.Key
-	var hasToggle bool
-	if mods, key, ok := shortcutsui.Parse(shortcutsui.Key(a.prefs.Shortcuts, "session.overview")); ok {
-		toggleMods, toggleKey, hasToggle = mods, key, true
+	shortcut := func(action string) overviewui.Shortcut {
+		mods, key, ok := shortcutsui.Parse(shortcutsui.Key(a.prefs.Shortcuts, action))
+		return overviewui.Shortcut{Mods: mods, Key: key, Set: ok}
 	}
 	return overviewui.RenderArgs{
 		Theme:          t,
@@ -80,9 +78,8 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, win
 		WindowH:        windowH,
 		TitleBar:       bar,
 		MotionDisabled: a.agentMotionDisabled(c),
-		ToggleMods:     toggleMods,
-		ToggleKey:      toggleKey,
-		HasToggle:      hasToggle,
+		Toggle:         shortcut("session.overview"),
+		Sidebar:        shortcut("client.sidebar.toggle"),
 		OnClose:        a.closeSessionOverview,
 		OnSelect: func(sessionID string) {
 			a.closeSessionOverview()
@@ -97,9 +94,22 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, win
 		},
 		OnFilterChange: func(filter overviewui.StatusFilter) {
 			ctrl := a.overviewCtrl()
-			ctrl.Filter = filter
-			ctrl.Scroll.Y = 0
+			ctrl.SetFilter(filter)
 			a.refreshMain()
+		},
+		OnQuickSend: func(sessionID, prompt string) {
+			if _, ok := a.rooms().Room(sessionID); ok {
+				return
+			}
+			a.chatCtrl().SubmitOverviewPrompt(sessionID, prompt)
+			a.refreshMain()
+		},
+		OnAnswer: func(sessionID, requestID string, allow bool) {
+			action := "decline"
+			if allow {
+				action = "accept"
+			}
+			a.chatCtrl().AgentRespondRequest(sessionID, requestID, agentproto.RequestDecision{Action: action, HandlerAttribution: "user"})
 		},
 		RenderTranscript: func(previewCtx *ui.Context, sessionID string, width, height float32) {
 			if _, ok := a.rooms().Room(sessionID); ok {
@@ -192,9 +202,13 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 	if sess.BackgroundTaskCount > 0 {
 		backgroundLabel = tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
 	}
-	pendingLabel := ""
-	if pending > 0 {
-		pendingLabel = tx.AgentSidebarPendingBadge(pending)
+	ask, askID := "", ""
+	if statusKind == overviewui.StatusWaiting {
+		preview := a.chatCtrl().AgentSessionPreviewInfo(sess.ID)
+		ask = preview.Snippet
+		if preview.CanQuickApprove && pending <= 1 && !a.chatCtrl().State.ReqInFlight[preview.PendingRequestID] {
+			askID = preview.PendingRequestID
+		}
 	}
 	return overviewui.SessionCard{
 		ID:              sess.ID,
@@ -205,9 +219,11 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 		StatusKind:      statusKind,
 		Elapsed:         elapsed,
 		BackgroundLabel: backgroundLabel,
-		PendingLabel:    pendingLabel,
+		Ask:             ask,
+		AskID:           askID,
 		Active:          sess.ID == activeID,
 		HasUnread:       sess.HasUnread,
+		CanQuickSend:    !sess.IsProviderNativeSubagent(),
 		Quiet:           !chat.SessionOverviewPreviewHasActivity(sess, sv),
 		RefreshAfter:    overviewRefreshAfter(sess, sv, now),
 	}

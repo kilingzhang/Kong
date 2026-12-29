@@ -77,16 +77,16 @@ func TestFilterSessionCardsKeepsOrder(t *testing.T) {
 		{ID: "third", StatusKind: StatusFailed, HasUnread: true},
 		{ID: "fourth", StatusKind: StatusRunning},
 	}
-	shown := filterSessionCards(cards, FilterWorking)
+	shown := matching(cards, FilterWorking)
 	if len(shown) != 2 || shown[0].ID != "first" || shown[1].ID != "fourth" {
-		t.Fatalf("filterSessionCards(FilterWorking) = %+v", shown)
+		t.Fatalf("matching(FilterWorking) = %+v", shown)
 	}
-	shown = filterSessionCards(cards, FilterUnread)
+	shown = matching(cards, FilterUnread)
 	if len(shown) != 2 || shown[0].ID != "second" || shown[1].ID != "third" {
-		t.Fatalf("filterSessionCards(FilterUnread) = %+v", shown)
+		t.Fatalf("matching(FilterUnread) = %+v", shown)
 	}
-	if got := filterSessionCards(cards, FilterAll); len(got) != len(cards) {
-		t.Fatalf("filterSessionCards(FilterAll) = %+v", got)
+	if got := matching(cards, FilterAll); len(got) != len(cards) {
+		t.Fatalf("matching(FilterAll) = %+v", got)
 	}
 }
 
@@ -198,4 +198,14 @@ func TestNextRefreshTakesSoonestChange(t *testing.T) {
 	if got := nextRefresh(cards); got != 15*time.Second {
 		t.Fatalf("nextRefresh = %v, want 15s", got)
 	}
+}
+
+func matching(cards []SessionCard, filter StatusFilter) []SessionCard {
+	var out []SessionCard
+	for _, card := range cards {
+		if filter.Matches(card) {
+			out = append(out, card)
+		}
+	}
+	return out
 }

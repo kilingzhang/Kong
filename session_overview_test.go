@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,11 +111,8 @@ func TestSessionOverviewShowsAllSessionsWithLiveTranscripts(t *testing.T) {
 	if previewBlock == nil {
 		t.Fatal("session overview did not render a chat transcript block")
 	}
-	if !tt.HasText(tx.OverviewTitle()) {
-		t.Fatalf("missing overview title %q", tx.OverviewTitle())
-	}
-	if !tt.HasText(tx.OverviewSessionsCountFmt(4)) {
-		t.Fatalf("missing session count %q", tx.OverviewSessionsCountFmt(4))
+	if _, ok := tt.AccessByRole(ui.RoleRegion, tx.OverviewTitle()); !ok {
+		t.Fatalf("missing overview region %q", tx.OverviewTitle())
 	}
 	for _, want := range []string{
 		"Running Alpha",
@@ -140,17 +138,15 @@ func TestSessionOverviewShowsAllSessionsWithLiveTranscripts(t *testing.T) {
 	backgroundCard, _ := tt.AccessByRole(ui.RoleButton, "Background Beta")
 	waitingCard, _ := tt.AccessByRole(ui.RoleButton, "Waiting Delta")
 	idleCard, _ := tt.AccessByRole(ui.RoleButton, "Idle Gamma")
-	if math.Abs(float64(runningCard.Bounds.Y-backgroundCard.Bounds.Y)) > 1 ||
-		math.Abs(float64(runningCard.Bounds.Y-waitingCard.Bounds.Y)) > 1 ||
-		math.Abs(float64(runningCard.Bounds.Y-idleCard.Bounds.Y)) > 1 {
-		t.Fatalf("four cards did not render in one row: running=%v background=%v waiting=%v idle=%v",
-			runningCard.Bounds, backgroundCard.Bounds, waitingCard.Bounds, idleCard.Bounds)
-	}
-	if !(waitingCard.Bounds.X < runningCard.Bounds.X &&
-		runningCard.Bounds.X < backgroundCard.Bounds.X &&
-		backgroundCard.Bounds.X < idleCard.Bounds.X) {
-		t.Fatalf("needs-you session was not first: waiting=%v running=%v background=%v idle=%v",
-			waitingCard.Bounds, runningCard.Bounds, backgroundCard.Bounds, idleCard.Bounds)
+	// The session that waits for the user comes first, and four tiles fill the
+	// window in two rows of two. Between the rows are the message box, the seam
+	// and the title line.
+	near := func(a, b float32) bool { return math.Abs(float64(a-b)) <= 2 }
+	w, r, b, i := waitingCard.Bounds, runningCard.Bounds, backgroundCard.Bounds, idleCard.Bounds
+	if !near(w.Y, r.Y) || !near(b.Y, i.Y) || !near(w.X, b.X) || !near(r.X, i.X) ||
+		w.X >= r.X || w.Y >= b.Y || !near(w.X, 0) || !near(r.X+r.W, 1440) ||
+		!near(w.Y+w.H, b.Y-73) || !near(b.Y+b.H, 900-38) {
+		t.Fatalf("four tiles do not fill the window in two rows: waiting=%v running=%v background=%v idle=%v", w, r, b, i)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeRender(t, dir, "session-overview.png", tt)
@@ -223,16 +219,21 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	filterAccessLabel := func(filter overviewui.StatusFilter) string {
 		return tx.OverviewFilter() + ": " + filter.Label(tx)
 	}
+	press := func(role ui.Role, name string) {
+		t.Helper()
+		info, ok := tt.AccessByRole(role, name)
+		if !ok {
+			t.Fatalf("missing %q", name)
+		}
+		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
 	clickFilter := func(filter overviewui.StatusFilter) {
 		t.Helper()
-		tab, ok := tt.AccessByRole(ui.RoleTab, filterAccessLabel(filter))
-		if !ok {
-			t.Fatalf("missing overview filter %q", filterAccessLabel(filter))
-		}
-		tt.ClickAt(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
-		tt.Frame()
-		tab, ok = tt.AccessByRole(ui.RoleTab, filterAccessLabel(filter))
-		if !ok || !tab.Selected {
+		press(ui.RoleButton, tx.OverviewFilter())
+		press(ui.RoleTab, filterAccessLabel(filter))
+		if a.overviewCtrl().Filter != filter || a.overviewCtrl().Panel {
 			t.Fatalf("overview filter %q was not selected", filterAccessLabel(filter))
 		}
 	}
@@ -260,7 +261,7 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 				t.Fatalf("filtered overview leaked %q while showing %v", title, want)
 			}
 		}
-		if !tt.HasText(tx.OverviewSessionsCountFmt(len(want))) {
+		if !tt.HasText(strconv.Itoa(len(want))) {
 			t.Fatalf("filtered overview is missing its %d-session count", len(want))
 		}
 	}
@@ -270,11 +271,7 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 			t.Fatalf("all-sessions overview is missing %q", title)
 		}
 	}
-	if !tt.HasText(tx.OverviewSessionsCountFmt(len(titles))) {
-		t.Fatalf("all-sessions overview is missing count %q",
-			tx.OverviewSessionsCountFmt(len(titles)))
-	}
-	if tab, ok := tt.AccessByRole(ui.RoleTab, filterAccessLabel(overviewui.FilterAll)); !ok || !tab.Selected {
+	if a.overviewCtrl().Filter != overviewui.FilterAll || !tt.HasText(tx.OverviewFilterAll()) {
 		t.Fatal("All filter was not selected by default")
 	}
 	saveSnapshot(t, tt, "session-overview-filter-all")
@@ -317,8 +314,8 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 		remaining = append(remaining, sess)
 	}
 	a.chatCtrl().State.Index.Sessions = remaining
+	a.overviewCtrl().SetFilter(overviewui.FilterUnread)
 	tt.Frame()
-	clickFilter(overviewui.FilterUnread)
 	if !tt.HasText(tx.OverviewFilterEmptyTitle()) || !tt.HasText(tx.OverviewShowAll()) {
 		t.Fatal("empty filter state did not explain the filter or offer a reset")
 	}
@@ -332,7 +329,7 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	if !tt.HasText("Running Alpha") {
 		t.Fatal("show-all did not restore the unfiltered overview")
 	}
-	if tab, ok := tt.AccessByRole(ui.RoleTab, filterAccessLabel(overviewui.FilterAll)); !ok || !tab.Selected {
+	if a.overviewCtrl().Filter != overviewui.FilterAll {
 		t.Fatal("show-all did not select the All filter")
 	}
 
@@ -340,8 +337,8 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	zh := a.msg()
-	if !tt.HasText(zh.OverviewTitle()) || !tt.HasText(zh.OverviewFilterAll()) {
-		t.Fatal("Chinese overview is missing its localized title or filters")
+	if _, ok := tt.AccessByRole(ui.RoleRegion, zh.OverviewTitle()); !ok || !tt.HasText(zh.OverviewFilterAll()) {
+		t.Fatal("Chinese overview is missing its localized name or filter")
 	}
 	saveSnapshot(t, tt, "session-overview-filter-all-zh")
 }
@@ -567,7 +564,7 @@ func TestSessionOverviewKeepsServerUpdatePromptVisible(t *testing.T) {
 	tt.Frame()
 
 	tx := a.msg()
-	if !tt.HasText(tx.OverviewTitle()) {
+	if !tt.HasText("Idle Gamma") {
 		t.Fatal("overview is not visible behind the update prompt")
 	}
 	if !tt.HasText(tx.ServerUpdatePendingDetail()) {
@@ -758,112 +755,45 @@ func TestOverviewRefreshAfter(t *testing.T) {
 	}
 }
 
-func TestSessionOverviewResponsiveAndDarkLayouts(t *testing.T) {
+// Every tile of the page is there in full at every size of the window, message
+// box included, and the wall begins at the top edge.
+func TestSessionOverviewShowsWholeTilesAtEverySize(t *testing.T) {
 	a, _, _ := overviewTestApp(t)
 	tx := a.msg()
 	a.ToggleSessionOverview()
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
-	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	saveSnapshot(t, tt, "session-overview-three-columns")
-
-	tt.SetSize(680, 760)
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	background, okBackground := tt.AccessByRole(ui.RoleButton, "Background Beta")
-	running, okRunning := tt.AccessByRole(ui.RoleButton, "Running Alpha")
-	waiting, okWaiting := tt.AccessByRole(ui.RoleButton, "Waiting Delta")
-	if !okBackground || !okRunning || !okWaiting {
-		t.Fatal("narrow overview did not render session cards")
-	}
-	if math.Abs(float64(running.Bounds.X-waiting.Bounds.X)) > 1 ||
-		math.Abs(float64(background.Bounds.X-waiting.Bounds.X)) > 1 ||
-		waiting.Bounds.Y >= running.Bounds.Y || running.Bounds.Y >= background.Bounds.Y {
-		t.Fatalf("narrow overview was not a single column: running=%v waiting=%v",
-			running.Bounds, waiting.Bounds)
-	}
-	if waiting.Bounds.W < 400 || waiting.Bounds.W > 480.5 || waiting.Bounds.H < 200 {
-		t.Fatalf("narrow overview cards were too small: waiting=%v", waiting.Bounds)
-	}
-	for _, filter := range []overviewui.StatusFilter{
-		overviewui.FilterAll,
-		overviewui.FilterNeedsYou,
-		overviewui.FilterStalled,
-		overviewui.FilterFailed,
-		overviewui.FilterInterrupted,
-		overviewui.FilterUnread,
-		overviewui.FilterWorking,
-		overviewui.FilterBackground,
-		overviewui.FilterIdle,
-	} {
-		label := tx.OverviewFilter() + ": " + filter.Label(tx)
-		tab, ok := tt.AccessByRole(ui.RoleTab, label)
-		if !ok {
-			t.Fatalf("narrow overview lost status filter %q", label)
-		}
-		if tab.Bounds.X < 0 || tab.Bounds.Y < 0 ||
-			tab.Bounds.X+tab.Bounds.W > 680 || tab.Bounds.Y+tab.Bounds.H > 760 {
-			t.Fatalf("narrow overview clipped status filter %q: %v", label, tab.Bounds)
-		}
-	}
-	saveSnapshot(t, tt, "session-overview-one-column")
-
-	a.prefs.Interface.Scheme = 2
-	tt.SetSize(1100, 760)
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	saveSnapshot(t, tt, "session-overview-three-columns-dark")
-}
-
-func TestSessionOverviewFourColumnsAtWideWidth(t *testing.T) {
-	a, _, _ := overviewTestApp(t)
-	started := time.Now().Add(-time.Minute).UnixMilli()
-	a.chatCtrl().State.Index.Sessions = append(a.chatCtrl().State.Index.Sessions, agentproto.Session{
-		ID: "sess-review", ProjectID: "proj-kong", Title: "Review Epsilon",
-		Status: "running", TurnStartedAt: &started, UpdatedAt: started + 4000,
-	})
-	sv := a.chatCtrl().State.EnsureSessionView("sess-review")
-	sv.Status = "running"
-	sv.ActiveTurnID = "turn-review"
-	sv.Items = []*chat.AgentRenderItem{{
-		ID: "r4", TurnID: "turn-review", Kind: "assistant",
-		Text:   "Reviewing the final diff before handoff.",
-		Status: "running", StartedAtMs: started + 100,
-	}}
-	a.ToggleSessionOverview()
-
 	tt := testpreview.NewTester(t, a.view, 1440, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-
-	cards := make([]ui.AccessInfo, 0, 4)
-	for _, title := range []string{"Waiting Delta", "Review Epsilon", "Running Alpha", "Background Beta"} {
-		card, ok := tt.AccessByRole(ui.RoleButton, title)
-		if !ok {
-			t.Fatalf("missing four-column card %q", title)
+	for _, size := range [][2]int{{1921, 1071}, {1440, 900}, {1280, 720}, {1100, 760}, {680, 760}} {
+		tt.SetSize(size[0], size[1])
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		w, h := float32(size[0]), float32(size[1])
+		top := h
+		for _, title := range []string{"Waiting Delta", "Running Alpha", "Background Beta", "Idle Gamma"} {
+			card, ok := tt.AccessByRole(ui.RoleButton, title)
+			if !ok {
+				t.Fatalf("%v: %q is missing", size, title)
+			}
+			r := card.Bounds
+			if r.X < 0 || r.X+r.W > w+0.5 || r.Y+r.H > h+0.5 || r.W < 300 || r.H < 160 {
+				t.Fatalf("%v: %q is cut off or too small: %+v", size, title, r)
+			}
+			top = min(top, r.Y)
 		}
-		cards = append(cards, card)
-	}
-	for i := 1; i < len(cards); i++ {
-		if math.Abs(float64(cards[0].Bounds.Y-cards[i].Bounds.Y)) > 1 || cards[i].Bounds.X <= cards[i-1].Bounds.X {
-			t.Fatalf("wide overview did not render four columns: %+v", cards)
+		if top > 36 {
+			t.Fatalf("%v: something takes room above the first tiles: %v", size, top)
 		}
+		for _, name := range []string{
+			tx.OverviewQuickSend() + ": Running Alpha",
+			tx.OverviewOpenAction() + ": Waiting Delta",
+		} {
+			line, ok := tt.AccessByRole(ui.RoleButton, name)
+			if !ok || line.Bounds.Y+line.Bounds.H > h {
+				t.Fatalf("%v: %q is cut off: %+v", size, name, line.Bounds)
+			}
+		}
+		saveSnapshot(t, tt, "session-overview-"+strconv.Itoa(size[0]))
 	}
-	saveSnapshot(t, tt, "session-overview-four-columns")
-
-	tt.SetSize(1280, 900)
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	running, okRunning := tt.AccessByRole(ui.RoleButton, "Running Alpha")
-	background, okBackground := tt.AccessByRole(ui.RoleButton, "Background Beta")
-	if !okRunning || !okBackground || math.Abs(float64(running.Bounds.Y-background.Bounds.Y)) > 1 ||
-		running.Bounds.W < 280 {
-		t.Fatalf("four-column breakpoint is too cramped: running=%v background=%v",
-			running.Bounds, background.Bounds)
-	}
-	saveSnapshot(t, tt, "session-overview-four-columns-1280")
 }
 
 func TestSessionOverviewRichWorkingStreams(t *testing.T) {

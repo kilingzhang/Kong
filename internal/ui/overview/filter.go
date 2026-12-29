@@ -120,13 +120,13 @@ func (f StatusFilter) Label(tx locales.Messages) string {
 	}
 }
 
-func filterSessionCards(cards []SessionCard, filter StatusFilter) []SessionCard {
-	if filter == FilterAll {
+func filterByProject(cards []SessionCard, project string) []SessionCard {
+	if project == "" {
 		return cards
 	}
 	out := make([]SessionCard, 0, len(cards))
 	for i := range cards {
-		if filter.Matches(cards[i]) {
+		if cards[i].Project == project {
 			out = append(out, cards[i])
 		}
 	}
@@ -144,6 +144,36 @@ func filterCounts(cards []SessionCard) map[StatusFilter]int {
 		}
 	}
 	return counts
+}
+
+type projectCount struct {
+	Name  string
+	Count int
+}
+
+func overviewProjectCounts(cards []SessionCard) []projectCount {
+	if len(cards) == 0 {
+		return nil
+	}
+	byName := make(map[string]int)
+	for i := range cards {
+		name := strings.TrimSpace(cards[i].Project)
+		if name == "" {
+			continue
+		}
+		byName[name]++
+	}
+	out := make([]projectCount, 0, len(byName))
+	for name, cnt := range byName {
+		out = append(out, projectCount{Name: name, Count: cnt})
+	}
+	slices.SortFunc(out, func(a, b projectCount) int {
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 // SortSessions puts the cards that need the user first, in the order of the

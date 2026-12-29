@@ -1,10 +1,7 @@
 package overview
 
 import (
-	"image/png"
-	"math"
-	"os"
-	"path/filepath"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,506 +10,412 @@ import (
 	"kong/locales"
 )
 
-func TestOverviewColumns(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		width int
-		want  int
-	}{
-		{1920, 4},
-		{1280, 4},
-		{1279, 3},
-		{1000, 3},
-		{999, 2},
-		{720, 2},
-		{719, 1},
-		{480, 1},
-	} {
-		if got := overviewColumns(float32(tc.width)); got != tc.want {
-			t.Fatalf("overviewColumns(%d) = %d, want %d", tc.width, got, tc.want)
-		}
-	}
+var macBar = ui.TitleBar{Height: 36, Left: 74, Bottom: 32}
+
+type wallBench struct {
+	*ui.Tester
+	t        *testing.T
+	ctrl     *Controller
+	cards    []SessionCard
+	selected []string
+	sent     []string
+	answered []string
+	closed   int
 }
 
-// Every card keeps one shape: a fixed portrait ratio, capped by the room
-// below the header on a short window.
-func TestOverviewCardSizeKeepsAspect(t *testing.T) {
-	t.Parallel()
-	headerH := overviewHeaderHeight(1440, ui.TitleBar{})
-	for _, tc := range []struct {
-		name    string
-		windowW float32
-		windowH float32
-		count   int
-		wantW   float32
-		wantH   float32
-	}{
-		{name: "four fill a 1440 window", windowW: 1440, windowH: 900, count: 4, wantW: 339.5, wantH: 373.45},
-		{name: "more sessions keep the column width", windowW: 1440, windowH: 900, count: 9, wantW: 339.5, wantH: 373.45},
-		{name: "one session keeps the column width", windowW: 1440, windowH: 900, count: 1, wantW: 339.5, wantH: 373.45},
-		{name: "three sessions keep the column width", windowW: 1440, windowH: 900, count: 3, wantW: 339.5, wantH: 373.45},
-		{name: "ultrawide keeps the grid cap", windowW: 2560, windowH: 1200, count: 4, wantW: 409.5, wantH: 450.45},
-		{name: "narrow window is one column", windowW: 640, windowH: 760, count: 5, wantW: 480, wantH: 528},
-		{name: "short window caps the height", windowW: 1440, windowH: 500, count: 4, wantW: 339.5, wantH: 368},
-	} {
-		width, height := overviewCardSize(tc.windowW, tc.windowH, headerH)
-		if math.Abs(float64(width-tc.wantW)) > 0.01 || math.Abs(float64(height-tc.wantH)) > 0.01 {
-			t.Fatalf("%s: overviewCardSize = %v x %v, want %v x %v",
-				tc.name, width, height, tc.wantW, tc.wantH)
+func testCards(count int) []SessionCard {
+	projects := []string{"Atlas", "Garden", "Kong", "Radio"}
+	cards := make([]SessionCard, count)
+	for i := range cards {
+		cards[i] = SessionCard{
+			ID: fmt.Sprintf("sess-%d", i), Title: fmt.Sprintf("Session %c", rune('A'+i)), Project: projects[i%len(projects)],
+			StatusKind: StatusRunning, StatusLabel: "Working", Elapsed: fmt.Sprintf("%dm", i+1), CanQuickSend: true, Active: i == 0,
 		}
-		room := tc.windowH - headerH - overviewTopPad - overviewBottomPad
-		if height < room && math.Abs(float64(height/width-overviewCardAspect)) > 0.001 {
-			t.Fatalf("%s: card ratio drifted from %v: %v x %v", tc.name, overviewCardAspect, width, height)
-		}
-	}
-}
-
-func TestOverviewHeaderInsets(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		bar     ui.TitleBar
-		wantL   float32
-		wantR   float32
-		wantTop float32
-	}{
-		{name: "macOS traffic lights", bar: ui.TitleBar{Height: 36, Left: 74, Bottom: 32}, wantL: 82, wantR: 20, wantTop: 0},
-		{name: "no window controls", bar: ui.TitleBar{}, wantL: 20, wantR: 20, wantTop: 0},
-		{name: "caption buttons on the right", bar: ui.TitleBar{Height: 32, Right: 138}, wantL: 20, wantR: 146, wantTop: 0},
-		{name: "controls fill the band", bar: ui.TitleBar{Height: 32}, wantL: 20, wantR: 20, wantTop: 32},
-		{name: "narrow controls keep the page inset", bar: ui.TitleBar{Height: 36, Left: 6, Right: 6}, wantL: 20, wantR: 20, wantTop: 0},
-	} {
-		left, right, top := overviewHeaderInsets(tc.bar)
-		if left != tc.wantL || right != tc.wantR || top != tc.wantTop {
-			t.Fatalf("%s: overviewHeaderInsets = %v, %v, %v, want %v, %v, %v",
-				tc.name, left, right, top, tc.wantL, tc.wantR, tc.wantTop)
-		}
-	}
-}
-
-func overviewTestCards(count int) []SessionCard {
-	cards := make([]SessionCard, 0, count)
-	kinds := overviewStateKinds()
-	for i := 0; i < count; i++ {
-		title := string(rune('A'+i)) + " session"
-		cards = append(cards, SessionCard{
-			ID:          title,
-			Title:       title,
-			Project:     "Kong",
-			Engine:      "Codex",
-			StatusKind:  kinds[i%len(kinds)],
-			StatusLabel: "Working",
-			Elapsed:     "12s",
-		})
 	}
 	return cards
 }
 
-func overviewTestArgs(cards []SessionCard, windowW, windowH float32) RenderArgs {
-	theme := &ui.Theme{Dark: false}
+func newWallBench(t *testing.T, cards []SessionCard, w, h int, bar ui.TitleBar) *wallBench {
+	t.Helper()
+	b := &wallBench{t: t, ctrl: New(), cards: cards}
+	b.ctrl.Start(time.Unix(0, 0))
+	theme := &ui.Theme{}
 	palette := kit.Colors(false)
-	return RenderArgs{
-		Theme:          theme,
-		Palette:        palette,
-		Tones:          kit.AgentChatTones(1, theme, palette),
-		Messages:       locales.In("en"),
-		Sessions:       cards,
-		WindowW:        windowW,
-		WindowH:        windowH,
-		MotionDisabled: true,
-		OnClose:        func() {},
-		OnFilterChange: func(StatusFilter) {},
-		RenderTranscript: func(c *ui.Context, _ string, _, _ float32) {
-			ui.Column(c).Fill().Padding(10).Children(func() {
-				for i := 0; i < 8; i++ {
-					ui.Text(c, "Live event line for the overview transcript preview.").
-						FontSize(11).TextColor(palette.Text).MaxLines(2)
-				}
-			})
-		},
-	}
-}
-
-// overviewNamedRect returns the box of the text or control called name. The
-// overview region carries the title as its label too, so the smallest box
-// with that name is the visible text.
-func overviewNamedRect(t *testing.T, tt *ui.Tester, name string) ui.Rect {
-	t.Helper()
-	var best ui.Rect
-	for _, info := range tt.AccessAll() {
-		if info.Name != name || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
-			continue
-		}
-		if best.W == 0 || info.Bounds.W < best.W {
-			best = info.Bounds
-		}
-	}
-	if best.W == 0 {
-		t.Fatalf("overview element %q is missing", name)
-	}
-	return best
-}
-
-func saveOverviewSnapshot(t *testing.T, tt *ui.Tester, name string) {
-	t.Helper()
-	dir := os.Getenv("KONG_RENDER_DIR")
-	if dir == "" {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Create(filepath.Join(dir, name+".png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := png.Encode(f, tt.Image()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func newOverviewTester(t *testing.T, ctrl *Controller, cards []SessionCard, width, height int, dark bool) *ui.Tester {
-	t.Helper()
-	ctrl.Start(time.Unix(0, 0))
-	return ui.NewTesterWith(func(c *ui.Context) {
-		args := overviewTestArgs(cards, float32(width), float32(height))
-		args.TitleBar = c.TitleBar()
-		args.OnClose = func() { ctrl.Stop(c.Now()) }
-		args.OnFilterChange = func(filter StatusFilter) {
-			ctrl.Filter = filter
-			ctrl.Scroll.Y = 0
-		}
-		if dark {
-			args.Theme = &ui.Theme{Dark: true}
-			args.Palette = kit.Colors(true)
-			args.Tones = kit.AgentChatTones(1, args.Theme, args.Palette)
-		}
-		c.Root().Background(args.Palette.Canvas)
-		ctrl.Render(c, args)
-	}, width, height, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-		Dark:        dark,
-		Now:         time.Unix(0, 0),
-	})
-}
-
-// The heading and the filters start beside the traffic lights, and the close
-// button ends inside the page, never under the window controls.
-func TestOverviewHeaderClearsWindowControls(t *testing.T) {
-	t.Parallel()
-	ctrl := New()
-	tt := newOverviewTester(t, ctrl, overviewTestCards(4), 1440, 900, false)
-	tt.SetTitleBar(ui.TitleBar{Height: 36, Left: 74, Bottom: 32})
-	tt.Frame()
-
-	tx := locales.In("en")
-	title := overviewNamedRect(t, tt, tx.OverviewTitle())
-	if title.X < 82 {
-		t.Fatalf("overview title sits under the traffic lights: X=%v", title.X)
-	}
-	if title.Y < 0 || title.Y+title.H > 36 {
-		t.Fatalf("overview title is not inside the title bar band: %+v", title)
-	}
-	for _, filter := range []StatusFilter{FilterAll, FilterUnread, FilterIdle} {
-		tab, ok := tt.AccessByRole(ui.RoleTab, tx.OverviewFilter()+": "+filter.Label(tx))
-		if !ok {
-			t.Fatalf("overview filter %q is missing", filter.Label(tx))
-		}
-		if tab.Bounds.X < 82 {
-			t.Fatalf("overview filter %q sits under the traffic lights: %+v", filter.Label(tx), tab.Bounds)
-		}
-	}
-	closeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.OverviewClose())
-	if !ok {
-		t.Fatal("overview close button is missing")
-	}
-	if right := closeBtn.Bounds.X + closeBtn.Bounds.W; math.Abs(float64(right-(1440-overviewSidePad))) > 1 {
-		t.Fatalf("overview close button is not inset from the window edge: %+v", closeBtn.Bounds)
-	}
-	saveOverviewSnapshot(t, tt, "overview-package-header-light")
-}
-
-// Focus stays where the user put it: clicking a filter keeps the keyboard
-// there, and Tab walks on to the next filter.
-func TestOverviewFilterClickKeepsFocus(t *testing.T) {
-	t.Parallel()
-	ctrl := New()
-	tt := newOverviewTester(t, ctrl, overviewTestCards(4), 1440, 900, false)
-	tt.SetTitleBar(ui.TitleBar{Height: 36, Left: 74, Bottom: 32})
-	tt.Frame()
-
-	tx := locales.In("en")
-	tab := func(filter StatusFilter) ui.AccessInfo {
-		t.Helper()
-		info, ok := tt.AccessByRole(ui.RoleTab, tx.OverviewFilter()+": "+filter.Label(tx))
-		if !ok {
-			t.Fatalf("overview filter %q is missing", filter.Label(tx))
-		}
-		return info
-	}
-	working := tab(FilterWorking)
-	tt.ClickAt(working.Bounds.X+working.Bounds.W/2, working.Bounds.Y+working.Bounds.H/2)
-	tt.Frame()
-	if got := tab(FilterWorking); !got.Selected {
-		t.Fatal("clicking a filter did not select it")
-	}
-	if got := tab(FilterWorking); !got.Focused {
-		t.Fatalf("clicking a filter did not keep the keyboard focus: %+v", got)
-	}
-	tt.Key(0, ui.KeyTab)
-	tt.Frame()
-	if got := tab(FilterBackground); !got.Focused {
-		t.Fatalf("Tab did not move from Working to Background: %+v", got)
-	}
-}
-
-// A card that changes with time asks for one more frame when it changes; a
-// card that does not asks for none.
-func TestOverviewSchedulesRefresh(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		refresh time.Duration
-		wait    time.Duration
-		want    int
-	}{
-		{name: "timed card", refresh: time.Second, wait: time.Second, want: 1},
-		{name: "static card", refresh: 0, wait: 5 * time.Second, want: 0},
-	} {
-		ctrl := New()
-		calls := 0
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			calls++
-			args := overviewTestArgs([]SessionCard{{
-				ID: "running", Title: "Running", StatusKind: StatusRunning, RefreshAfter: tc.refresh,
-			}}, 1200, 800)
-			c.Root().Background(args.Palette.Canvas)
-			ctrl.Render(c, args)
-		}, 1200, 800, ui.TesterOptions{
-			Preferences: ui.Preferences{ReduceMotion: true},
-			Now:         time.Unix(0, 0),
+	b.Tester = ui.NewTesterWith(func(c *ui.Context) {
+		ww, wh := c.Size()
+		b.ctrl.Render(c, RenderArgs{
+			Theme: theme, Palette: palette, Tones: kit.AgentChatTones(1, theme, palette), Messages: locales.In("en"),
+			Sessions: b.cards, WindowW: ww, WindowH: wh, TitleBar: c.TitleBar(), MotionDisabled: true,
+			OnClose:        func() { b.closed++ },
+			OnSelect:       func(id string) { b.selected = append(b.selected, id) },
+			OnFilterChange: func(StatusFilter) {},
+			OnQuickSend:    func(id, prompt string) { b.sent = append(b.sent, id+": "+prompt) },
+			OnAnswer: func(id, req string, allow bool) {
+				b.answered = append(b.answered, fmt.Sprint(id, " ", req, " ", allow))
+			},
+			RenderTranscript: func(c *ui.Context, id string, _, _ float32) {
+				ui.Text(c, "Transcript of "+id).SingleLine()
+			},
 		})
-		ctrl.Start(time.Unix(0, 0))
-		tt.Frame()
-		before := calls
-		tt.Advance(tc.wait)
-		if got := calls - before; got != tc.want {
-			t.Fatalf("%s: overview rebuilt %d times in %v, want %d", tc.name, got, tc.wait, tc.want)
+	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Now: time.Unix(0, 0)})
+	b.SetTitleBar(bar)
+	b.Frame()
+	return b
+}
+
+func (b *wallBench) rect(role ui.Role, name string) ui.Rect {
+	b.t.Helper()
+	info, ok := b.AccessByRole(role, name)
+	if !ok {
+		b.t.Fatalf("%q is missing", name)
+	}
+	return info.Bounds
+}
+
+func (b *wallBench) card(i int) ui.Rect { return b.rect(ui.RoleButton, b.cards[i].Title) }
+
+func (b *wallBench) press(role ui.Role, name string) {
+	b.t.Helper()
+	r := b.rect(role, name)
+	b.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	b.Frame()
+}
+
+// drag holds the pointer at one place and lets it go at another.
+func (b *wallBench) drag(x, y, tox, toy float32) {
+	b.Press(x, y)
+	b.Frame()
+	for i := 1; i <= 8; i++ {
+		k := float32(i) / 8
+		b.Move(x+(tox-x)*k, y+(toy-y)*k)
+		b.Frame()
+	}
+	b.Release(tox, toy)
+	b.Frame()
+}
+
+func (b *wallBench) title(i int) (x, y float32) {
+	r := b.card(i)
+	return r.X + r.W/2 - 40, r.Y - wallHeaderH/2
+}
+
+// The complaint this wall answers: the second row was cut off, and a bar with
+// title and filters took the room above the first.
+func TestEveryTileIsWholeAtEverySize(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	for _, win := range wallWindows {
+		for _, bar := range []ui.TitleBar{{}, macBar, {Height: 32, Right: 138}, {Height: 32}} {
+			w, h := win[0], win[1]
+			b := newWallBench(t, testCards(7), int(w), int(h), bar)
+			_, _, top := overviewHeaderInsets(bar)
+			_, page := wallShape(w, h-top, 7)
+			for i := range min(7, page) {
+				box := b.rect(ui.RoleButton, tx.OverviewQuickSend()+": "+b.cards[i].Title)
+				if box.Y+box.H > h || box.X < 0 || box.X+box.W > w {
+					t.Fatalf("%vx%v: the message box of tile %d is cut off: %+v", w, h, i, box)
+				}
+				if r := b.card(i); r.Y-wallHeaderH < top-0.5 || r.H < 100 {
+					t.Fatalf("%vx%v: tile %d has no room for its chat: %+v", w, h, i, r)
+				}
+			}
+			if first := b.card(0); first.X > 0.5 || first.Y > top+wallHeaderH+0.5 {
+				t.Fatalf("%vx%v: something takes room before the first tile: %+v", w, h, first)
+			}
 		}
 	}
 }
 
-// Cards of different transcripts share one size, start right below the
-// header, and wrap into rows that line up.
-func TestOverviewCardsShareSizeAndAlignTop(t *testing.T) {
+func TestTitleAndPillKeepClearOfWindowControls(t *testing.T) {
 	t.Parallel()
-	bar := ui.TitleBar{Height: 36, Left: 74, Bottom: 32}
-	for _, dark := range []bool{false, true} {
-		ctrl := New()
-		cards := overviewTestCards(6)
-		tt := newOverviewTester(t, ctrl, cards, 1440, 900, dark)
-		tt.SetTitleBar(bar)
-		tt.Frame()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(7), 1440, 900, macBar)
+	if r, ok := b.Find("Session A"); !ok || r.X < macBar.Left {
+		t.Fatalf("the first title is under the traffic lights: %+v", r)
+	}
+	title, _ := b.Find("Session D")
+	if menu := b.rect(ui.RoleButton, tx.OverviewFilter()); title.X+title.W > menu.X {
+		t.Fatalf("the title in the corner runs into the pill: %+v %+v", title, menu)
+	}
 
-		bounds := make([]ui.Rect, 0, len(cards))
-		for _, card := range cards {
-			info, ok := tt.AccessByRole(ui.RoleButton, card.Title)
-			if !ok {
-				t.Fatalf("overview card %q is missing", card.Title)
-			}
-			bounds = append(bounds, info.Bounds)
-		}
-		for i := 1; i < len(bounds); i++ {
-			if bounds[i].W != bounds[0].W || bounds[i].H != bounds[0].H {
-				t.Fatalf("overview cards differ in size: %+v", bounds)
-			}
-		}
-		if ratio := bounds[0].H / bounds[0].W; math.Abs(float64(ratio-overviewCardAspect)) > 0.01 {
-			t.Fatalf("overview card ratio = %v, want %v", ratio, overviewCardAspect)
-		}
-		headerH := overviewHeaderHeight(1440, bar)
-		if top := bounds[0].Y; math.Abs(float64(top-(headerH+overviewTopPad))) > 1 {
-			t.Fatalf("overview cards do not start below the header: Y=%v want %v", top, headerH+overviewTopPad)
-		}
-		for i := 1; i < 4; i++ {
-			if math.Abs(float64(bounds[i].Y-bounds[0].Y)) > 0.5 {
-				t.Fatalf("first overview row is not top-aligned: %+v", bounds[:4])
-			}
-			if bounds[i].X <= bounds[i-1].X {
-				t.Fatalf("first overview row is out of order: %+v", bounds[:4])
-			}
-		}
-		wantSecondY := bounds[0].Y + bounds[0].H + overviewGridGap
-		for i, second := range bounds[4:] {
-			if math.Abs(float64(second.Y-wantSecondY)) > 0.5 || second.X != bounds[i].X {
-				t.Fatalf("second overview row does not wrap under the first: %+v", bounds)
-			}
-		}
-		name := "overview-package-grid-light"
-		if dark {
-			name = "overview-package-grid-dark"
-		}
-		saveOverviewSnapshot(t, tt, name)
+	// With window buttons at the right, the pill lies in the other corner.
+	b = newWallBench(t, testCards(7), 1440, 900, ui.TitleBar{Height: 32, Right: 138})
+	if r, ok := b.Find("Session A"); !ok || r.X < b.rect(ui.RoleButton, tx.OverviewClose()+" · Esc").X+26 {
+		t.Fatalf("the first title is under the pill: %+v", r)
+	}
+	if r, ok := b.Find("Session D"); !ok || r.X+r.W > 1440-138-wallWindowGrip {
+		t.Fatalf("the title in the corner leaves no place to move the window by: %+v", r)
 	}
 }
 
-// Filtering down to one or two sessions must not inflate the remaining cards
-// or leave them pinned to the left edge of a wide window.
-func TestOverviewCentersIncompleteRows(t *testing.T) {
+func TestDraggingATileChangesPlaces(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		width   int
-		height  int
-		count   int
-		wantW   float32
-		wantGap float32
-	}{
-		{name: "two cards on a wide window", width: 1440, height: 900, count: 2, wantW: 339.5, wantGap: 353.5},
-		{name: "one card on a narrow window", width: 680, height: 760, count: 1, wantW: 480, wantGap: 80},
-	} {
-		ctrl := New()
-		cards := overviewTestCards(tc.count)
-		tt := newOverviewTester(t, ctrl, cards, tc.width, tc.height, false)
-		tt.Frame()
+	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
+	first, sixth := b.card(1), b.card(5)
+	x, y := b.title(1)
+	b.drag(x, y, sixth.X+sixth.W/2, sixth.Y+sixth.H/2)
+	if got := b.card(1); got != sixth {
+		t.Fatalf("the tile is at %+v, want %+v", got, sixth)
+	}
+	if got := b.card(5); got != first {
+		t.Fatalf("the other tile is at %+v, want %+v", got, first)
+	}
+	if len(b.selected) > 0 {
+		t.Fatalf("dragging opened %v", b.selected)
+	}
 
-		bounds := make([]ui.Rect, 0, len(cards))
-		for _, card := range cards {
-			info, ok := tt.AccessByRole(ui.RoleButton, card.Title)
-			if !ok {
-				t.Fatalf("%s: overview card %q is missing", tc.name, card.Title)
-			}
-			bounds = append(bounds, info.Bounds)
-		}
-		if math.Abs(float64(bounds[0].W-tc.wantW)) > 0.5 {
-			t.Fatalf("%s: card width = %v, want %v", tc.name, bounds[0].W, tc.wantW)
-		}
-		leftGap := bounds[0].X - overviewSidePad
-		rightGap := float32(tc.width) - overviewSidePad - (bounds[len(bounds)-1].X + bounds[len(bounds)-1].W)
-		if math.Abs(float64(leftGap-rightGap)) > 0.5 || math.Abs(float64(leftGap-tc.wantGap)) > 0.5 {
-			t.Fatalf("%s: row is not centered: left=%v right=%v want=%v bounds=%+v",
-				tc.name, leftGap, rightGap, tc.wantGap, bounds)
-		}
-		if tc.count > 1 && math.Abs(float64(bounds[0].Y-bounds[len(bounds)-1].Y)) > 0.5 {
-			t.Fatalf("%s: cards are not on one row: %+v", tc.name, bounds)
-		}
-		saveOverviewSnapshot(t, tt, "overview-package-centered-"+tc.name)
+	// At the end of the wall it gets the full height.
+	x, y = b.title(2)
+	b.drag(x, y, 6, 500)
+	if r := b.card(2); r.X > 0.5 || r.H < 1080-wallHeaderH-wallReplyH-1 {
+		t.Fatalf("the tile does not stand at full height: %+v", r)
+	}
+
+	// The user's own arrangement is there the next time, too.
+	b.ctrl.Stop(time.Unix(0, 0))
+	b.ctrl.Start(time.Unix(0, 0))
+	b.Frame()
+	if r := b.card(2); r.X > 0.5 || r.H < 1080-wallHeaderH-wallReplyH-1 {
+		t.Fatalf("the arrangement was lost: %+v", r)
 	}
 }
 
-// A filtered pair keeps the same card size as the full grid. The row also
-// offers a quiet show-all tile so it does not read as two orphan cards.
-func TestOverviewFilteredPairKeepsGridSize(t *testing.T) {
+func TestEveryViewKeepsItsOwnArrangement(t *testing.T) {
 	t.Parallel()
-	ctrl := New()
-	ctrl.Filter = FilterUnread
-	cards := []SessionCard{
-		{
-			ID: "failed", Title: "Failed Eta", Project: "Kong", Engine: "Codex",
-			StatusLabel: "Failed", StatusKind: StatusFailed, HasUnread: true,
-		},
-		{
-			ID: "unread", Title: "Unread Theta", Project: "Kong", Engine: "Codex",
-			StatusLabel: "Idle", StatusKind: StatusIdle, HasUnread: true,
-		},
-		{
-			ID: "running", Title: "Running Alpha", Project: "Kong", Engine: "Codex",
-			StatusLabel: "Working", StatusKind: StatusRunning,
-		},
-	}
-	tt := newOverviewTester(t, ctrl, cards, 1440, 1000, false)
-	tt.SetTitleBar(ui.TitleBar{Height: 36, Left: 74, Bottom: 32})
-	tt.Frame()
-
-	if tt.HasText("Running Alpha") {
-		t.Fatal("unread filter leaked a read session")
-	}
-	bounds := make([]ui.Rect, 0, 2)
-	for _, title := range []string{"Failed Eta", "Unread Theta"} {
-		info, ok := tt.AccessByRole(ui.RoleButton, title)
-		if !ok {
-			t.Fatalf("unread filter is missing %q", title)
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(20), 1440, 900, macBar)
+	second := b.card(1)
+	x, y := b.title(0)
+	b.drag(x, y, second.X+second.W/2, second.Y+second.H/2)
+	moved := func(when string) {
+		t.Helper()
+		if got := b.card(0); got != second {
+			t.Fatalf("%s: the tile is at %+v, want %+v", when, got, second)
 		}
-		bounds = append(bounds, info.Bounds)
 	}
-	if math.Abs(float64(bounds[0].W-339.5)) > 0.5 || math.Abs(float64(bounds[0].H-373.45)) > 0.5 {
-		t.Fatalf("filtered pair changed card size: %+v", bounds)
+	moved("after the drag")
+
+	b.press(ui.RoleButton, tx.OverviewNextPage())
+	if b.HasText("Session A") {
+		t.Fatal("still on the first page")
+	}
+	b.ctrl.Page = 0
+	b.Frame()
+	moved("back from the next page")
+
+	b.ctrl.SetFilter(FilterNeedsYou)
+	b.Frame()
+	b.ctrl.SetFilter(FilterAll)
+	b.Frame()
+	moved("back from another filter")
+
+	b.SetSize(500, 400)
+	b.Frame()
+	b.SetSize(1440, 900)
+	b.Frame()
+	moved("back from a small window")
+
+	b.ctrl.SetArrange(ArrangeEven)
+	b.Frame()
+	if got := b.card(1); got != second {
+		t.Fatalf("Even did not lay the tiles out again: %+v", got)
+	}
+}
+
+func TestSeamsMove(t *testing.T) {
+	t.Parallel()
+	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
+	before := b.card(0)
+	x := before.X + before.W + 0.5
+	b.drag(x, 300, x+150, 300)
+	if got := b.card(0).W - before.W; got < 145 || got > 155 {
+		t.Fatalf("the column grew by %v, want 150", got)
+	}
+	y := before.Y + before.H + wallReplyH + 0.5
+	b.drag(100, y, 100, y+120)
+	if got := b.card(0).H - before.H; got < 115 || got > 125 {
+		t.Fatalf("the row grew by %v, want 120", got)
+	}
+}
+
+func TestATileCanFillTheWall(t *testing.T) {
+	t.Parallel()
+	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
+	x, y := b.title(4)
+	b.ClickAt(x, y)
+	b.ClickAt(x, y)
+	b.Frame()
+	b.Frame()
+	if r := b.card(4); r.W < 1919 {
+		t.Fatalf("a double click did not enlarge the tile: %+v", r)
+	}
+	if b.HasText("Session B") {
+		t.Fatal("the tiles behind it are still drawn")
+	}
+	b.Key(0, ui.KeyEscape)
+	b.Frame()
+	if b.closed > 0 || !b.HasText("Session B") {
+		t.Fatalf("Escape did not go back to all tiles (closed %d times)", b.closed)
+	}
+	b.Key(0, ui.KeyEscape)
+	if b.closed != 1 {
+		t.Fatal("Escape did not close the overview")
+	}
+}
+
+func TestASessionStaysOnTheWallWhenItNeedsTheUser(t *testing.T) {
+	t.Parallel()
+	b := newWallBench(t, testCards(5), 1920, 1080, macBar)
+	b.ctrl.SetFilter(FilterWorking)
+	b.Frame()
+	place := b.card(3)
+	b.cards[3].StatusKind, b.cards[3].StatusLabel = StatusWaiting, "Needs you"
+	b.cards[3].Ask, b.cards[3].AskID = "$ git push origin main", "req-1"
+	SortSessions(b.cards)
+	b.Frame()
+	if got := b.card(0); b.cards[0].Title != "Session D" || got != place {
+		t.Fatalf("%s moved from %+v to %+v", b.cards[0].Title, place, got)
 	}
 	tx := locales.In("en")
-	tile, ok := tt.AccessByRole(ui.RoleButton, tx.OverviewShowAll())
-	if !ok {
-		t.Fatal("filtered pair has no show-all tile")
+	b.press(ui.RoleButton, tx.AgentReqAllowOnce()+": Session D")
+	b.press(ui.RoleButton, tx.AgentReqDecline()+": Session D")
+	if want := "[sess-3 req-1 true sess-3 req-1 false]"; fmt.Sprint(b.answered) != want {
+		t.Fatalf("answered %v, want %v", b.answered, want)
 	}
-	if math.Abs(float64(tile.Bounds.W-bounds[0].W)) > 0.5 ||
-		math.Abs(float64(tile.Bounds.H-bounds[0].H)) > 0.5 {
-		t.Fatalf("show-all tile does not match the card size: tile=%+v cards=%+v", tile.Bounds, bounds)
-	}
-	if tile.Bounds.X <= bounds[1].X || math.Abs(float64(tile.Bounds.Y-bounds[0].Y)) > 0.5 {
-		t.Fatalf("show-all tile is not the next slot in the row: tile=%+v cards=%+v", tile.Bounds, bounds)
-	}
-	leftGap := bounds[0].X - overviewSidePad
-	rightGap := 1440 - overviewSidePad - (tile.Bounds.X + tile.Bounds.W)
-	if math.Abs(float64(leftGap-rightGap)) > 0.5 {
-		t.Fatalf("filtered row is not centered: left=%v right=%v tile=%+v bounds=%+v",
-			leftGap, rightGap, tile.Bounds, bounds)
-	}
-	saveOverviewSnapshot(t, tt, "overview-package-filtered-pair")
-
-	tt.ClickAt(tile.Bounds.X+tile.Bounds.W/2, tile.Bounds.Y+tile.Bounds.H/2)
-	tt.Frame()
-	if ctrl.Filter != FilterAll {
-		t.Fatalf("show-all tile left filter at %v", ctrl.Filter)
-	}
-	if !tt.HasText("Running Alpha") {
-		t.Fatal("show-all tile did not restore the full session list")
+	// What needs more than a yes opens the chat.
+	b.cards[0].AskID = ""
+	b.Frame()
+	b.press(ui.RoleButton, tx.OverviewOpenAction()+": Session D")
+	if fmt.Sprint(b.selected) != "[sess-3]" {
+		t.Fatalf("opened %v", b.selected)
 	}
 }
 
-// A session without transcript content must not render the main chat pane's
-// empty-state call to action inside a card.
-func TestOverviewQuietCardSkipsTranscript(t *testing.T) {
+func TestFinishedSessionsLeaveOnceRoomIsShort(t *testing.T) {
 	t.Parallel()
-	ctrl := New()
-	ctrl.Start(time.Unix(0, 0))
-	called := false
-	args := overviewTestArgs([]SessionCard{{
-		ID: "quiet", Title: "Quiet session", Project: "Kong", Engine: "Codex",
-		StatusLabel: "Idle", StatusKind: StatusIdle, Quiet: true,
-	}}, 1440, 900)
-	args.RenderTranscript = func(*ui.Context, string, float32, float32) {
-		called = true
+	b := newWallBench(t, testCards(8), 1280, 720, macBar)
+	b.ctrl.SetFilter(FilterWorking)
+	b.Frame()
+	b.cards[2].StatusKind = StatusIdle
+	b.Frame()
+	if !b.HasText("Session C") {
+		t.Fatal("a finished session left although there was room")
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		c.Root().Background(args.Palette.Canvas)
-		ctrl.Render(c, args)
-	}, 1440, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-		Now:         time.Unix(0, 0),
-	})
-	tt.Frame()
-
-	if called {
-		t.Fatal("quiet overview card rendered a live transcript")
-	}
-	if !tt.HasText(locales.In("en").OverviewNoActivity()) {
-		t.Fatal("quiet overview card is missing its placeholder label")
+	fresh := testCards(9)[8]
+	b.cards = append(b.cards, fresh)
+	b.Frame()
+	if b.HasText("Session C") || !b.HasText("Session I") {
+		t.Fatal("the finished session did not make room for the new one")
 	}
 }
 
-func TestFocusRestoreWaitsForClose(t *testing.T) {
-	ctrl := New()
-	now := time.Now()
-	ctrl.Start(now)
-	ctrl.FocusHeld = true
-	if ctrl.TakeFocusRestore() {
-		t.Fatal("overview consumed the focus restore while still open")
+func TestWaitingSessionsOutOfViewAreCounted(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(5), 1920, 1080, macBar)
+	b.ctrl.SetFilter(FilterWorking)
+	b.Frame()
+	late := testCards(6)[5]
+	late.StatusKind = StatusWaiting
+	b.cards = append(b.cards, late)
+	b.Frame()
+	b.press(ui.RoleButton, tx.OverviewWaiting()+": 1")
+	if b.ctrl.Filter != FilterNeedsYou || !b.HasText("Session F") {
+		t.Fatalf("the badge did not lead to the waiting session: %v", b.ctrl.Filter)
 	}
-	ctrl.Stop(now)
-	if !ctrl.TakeFocusRestore() {
-		t.Fatal("closed overview did not hand the focus back")
+}
+
+func TestMessageBoxSendsAndKeepsWhatWasWritten(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(4), 1440, 900, macBar)
+	open := tx.OverviewQuickSend() + ": Session B"
+	b.press(ui.RoleButton, open)
+	b.Type("check the tests")
+	b.Frame()
+	b.Key(0, ui.KeyEscape)
+	b.Frame()
+	if b.closed > 0 || b.ctrl.ComposingID != "" || !b.HasText("check the tests") {
+		t.Fatal("Escape should only leave the message box and keep the text")
 	}
-	if ctrl.TakeFocusRestore() {
-		t.Fatal("focus restore fired more than once")
+	b.press(ui.RoleButton, open)
+	b.Key(0, ui.KeyEnter)
+	b.Frame()
+	if fmt.Sprint(b.sent) != "[sess-1: check the tests]" {
+		t.Fatalf("sent %q", b.sent)
 	}
+	if b.HasText("check the tests") {
+		t.Fatal("the message is still in the box")
+	}
+}
+
+func TestPanelChoosesSessionsAndLayout(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
+	b.cards[6].StatusKind = StatusIdle
+	b.ctrl.SetFilter(FilterWorking)
+	b.Frame()
+	b.press(ui.RoleButton, tx.OverviewFilter())
+	if _, ok := b.AccessByRole(ui.RoleTab, tx.OverviewFilter()+": "+tx.OverviewFailed()); ok {
+		t.Fatal("the panel lists a state no session is in")
+	}
+	b.press(ui.RoleButton, tx.OverviewPutUp()+": Session G")
+	b.Key(0, ui.KeyEscape)
+	b.Frame()
+	if b.ctrl.Panel || !b.HasText("Transcript of sess-6") {
+		t.Fatal("the session was not put on the wall")
+	}
+
+	b.press(ui.RoleButton, tx.OverviewFilter())
+	b.press(ui.RoleButton, tx.OverviewLayoutFocus())
+	if r := b.card(0); r.H < 1080-wallHeaderH-wallReplyH-1 {
+		t.Fatalf("Focus did not give the first tile the full height: %+v", r)
+	}
+
+	b.press(ui.RoleButton, tx.OverviewFilter())
+	b.press(ui.RoleTab, tx.OverviewFilter()+": "+tx.OverviewIdle())
+	if b.ctrl.Panel || b.HasText("Transcript of sess-0") || !b.HasText("Transcript of sess-6") {
+		t.Fatal("the panel did not filter by state")
+	}
+}
+
+func TestTileTakenOffLeavesItsRoomToTheNeighbors(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
+	before := b.card(5)
+	x, y := b.title(4)
+	b.Move(x, y)
+	b.Frame()
+	b.press(ui.RoleButton, tx.OverviewCardDismiss())
+	if b.HasText("Session E") || b.card(5).W < before.W+100 {
+		t.Fatalf("the neighbor did not grow: %+v to %+v", before, b.card(5))
+	}
+	if len(b.selected) > 0 || b.ctrl.tile.id != "" {
+		t.Fatal("taking a tile off also opened or held it")
+	}
+}
+
+func TestPagesShowEveryTileWhole(t *testing.T) {
+	t.Parallel()
+	tx := locales.In("en")
+	b := newWallBench(t, testCards(11), 1280, 720, macBar)
+	seen := map[string]bool{}
+	for range b.ctrl.pagesFor(11, 1280, 720) {
+		for _, card := range b.cards {
+			if b.HasText("Transcript of " + card.ID) {
+				seen[card.ID] = true
+			}
+		}
+		b.press(ui.RoleButton, tx.OverviewNextPage())
+	}
+	if len(seen) != 11 {
+		t.Fatalf("the pages show %d of 11 sessions", len(seen))
+	}
+}
+
+func (ctrl *Controller) pagesFor(n int, w, h float32) int {
+	_, size := wallShape(w, h, n)
+	return (n + size - 1) / size
 }
