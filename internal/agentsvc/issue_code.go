@@ -230,10 +230,13 @@ func (s *Service) recordWork(device string, in agentproto.IssueWork) bool {
 		}
 		work.Edits = append(work.Edits, e)
 	}
+	var noted bool
+	var err error
 	if len(work.Edits) == 0 && len(work.Changed) == 0 {
-		return false
+		err = s.issues.code.Committed(ctx, folder)
+	} else {
+		noted, err = s.issues.code.Record(ctx, work)
 	}
-	noted, err := s.issues.code.Record(ctx, work)
 	if err != nil && !s.isClosed() {
 		s.diagEvent("issues", "ledger_failed", map[string]any{"step": "record", "session_id": in.SessionID, "error": err.Error()})
 	}

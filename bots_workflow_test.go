@@ -75,14 +75,14 @@ func TestABotHandsWorkToAWorkflow(t *testing.T) {
 	flows.began(t, "run-own", "Weekly report", flow.BuiltInReport, true)
 	waitTasks(t, tt, "the line of the Bot's own run", func() bool { return flowButtonShows(tt, tx.FlowTitle()+" Weekly report") })
 	flows.finish(t, id, "Two items.")
-	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowExitAgree()) })
+	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowYesPlan()) })
 	shotTasks(tt, "root-bot-lines")
 	first, _ := tt.AccessByRole(ui.RoleButton, line)
 	second, _ := tt.AccessByRole(ui.RoleButton, tx.FlowTitle()+" Weekly report")
 	if first.Bounds.Y >= second.Bounds.Y {
 		t.Fatalf("the run that asks is under the other: %v, %v", first.Bounds, second.Bounds)
 	}
-	clickNamed(t, tt, ui.RoleButton, tx.FlowExitAgree())
+	clickNamed(t, tt, ui.RoleButton, tx.FlowYesPlan())
 	if act := flows.wait(t, "flow.act"); !strings.Contains(act, `"do":"answer"`) || !strings.Contains(act, `"flow":"`+id+`"`) {
 		t.Fatalf("the answer sent %s", act)
 	}

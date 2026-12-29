@@ -118,7 +118,7 @@ func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
 				KeepOpenOnAction: ev.KeepOpenOnAction,
 				HideClose:        ev.HideClose,
 				Lead:             lead,
-				Open:             ev.Bot,
+				Open:             ev.Message,
 				OnClose: func() {
 					ctl.Notices.Mu.Lock()
 					ctl.Notices.Toast = nil

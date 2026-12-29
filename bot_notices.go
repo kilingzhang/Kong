@@ -32,6 +32,7 @@ type botNoticeState struct {
 	inactive     bool // another app is in front
 	screenLocked bool
 	reportedChat string // the chat in front when presence was last reported
+	reportedRun  string // the Workflow run in front then
 	frontSince   time.Time
 	// active holds, newest in the lowest bit, whether the last presence
 	// ticks each saw keyboard or mouse input.
@@ -42,6 +43,7 @@ type botNoticeState struct {
 	idleWas      time.Duration
 	idleAt       time.Time
 	openWhenHere string // the bot whose notification was clicked before its host answered
+	openRun      string // and the run (flow_notices.go)
 }
 
 func (a *app) startBotNotices() {
@@ -89,11 +91,12 @@ func (a *app) noteChatInFront() {
 	if !st.started {
 		return
 	}
-	front := a.chatCtrl().VisibleChatID()
-	if front == st.reportedChat {
+	a.openNoticedRun()
+	front, run := a.chatCtrl().VisibleChatID(), a.runInFront()
+	if front == st.reportedChat && run == st.reportedRun {
 		return
 	}
-	if front != "" {
+	if front != "" && front != st.reportedChat {
 		a.chatCtrl().MarkVisibleActiveSessionRead()
 	}
 	a.reportBotPresence()
@@ -130,8 +133,8 @@ func (a *app) reportBotPresence() {
 		return
 	}
 	now := time.Now()
-	if front := a.chatCtrl().VisibleChatID(); front != st.reportedChat || st.frontSince.IsZero() {
-		st.reportedChat, st.frontSince = front, now
+	if front, run := a.chatCtrl().VisibleChatID(), a.runInFront(); front != st.reportedChat || run != st.reportedRun || st.frontSince.IsZero() {
+		st.reportedChat, st.reportedRun, st.frontSince = front, run, now
 	}
 	p := agentchat.BotPresence{ChatSessionID: st.reportedChat, Language: a.currentLocale(), Device: a.gwMgr().LocalDeviceName(), Front: a.chatInFront()}
 	if kit.PlatformDesktop {
@@ -150,9 +153,13 @@ func (a *app) reportBotPresence() {
 }
 
 // chatInFront is what the chat in front is about, as the computer it lives
-// on calls it. A bot's chat is named by its bot instead.
+// on calls it. A bot's chat is named by its bot instead, and the page of
+// Workflows by the run it shows.
 func (a *app) chatInFront() agentproto.UserFront {
 	st := &a.subsystems.botNotices
+	if e, ok := a.flows().Get(st.reportedRun); ok {
+		return agentproto.UserFront{Subject: agentproto.Subject(agentproto.SubjectFlow, e.ID), Title: strings.TrimSpace(e.Name), SinceMs: st.frontSince.UnixMilli()}
+	}
 	sess, ok := a.chatCtrl().AgentFindSession(st.reportedChat)
 	if !ok || sess.IsBotChat() {
 		return agentproto.UserFront{SinceMs: st.frontSince.UnixMilli()}
@@ -209,7 +216,7 @@ func (a *app) showBotNotice(n agentproto.BotNotice) {
 	}
 	tx := a.msg()
 	ev := shellui.ActivityEvent{
-		ID: id, Bot: true, Title: n.Title, Body: n.Text, Status: "done", KeepUntilCleared: true,
+		ID: id, Message: true, Bot: true, Title: n.Title, Body: n.Text, Status: "done", KeepUntilCleared: true,
 		ActionLabel: tx.BotsOpenChat(), OnAction: func() { a.openBotChat(n.ChatSessionID) },
 	}
 	if n.NeedsYou {
@@ -227,17 +234,25 @@ func (a *app) showBotNotice(n agentproto.BotNotice) {
 }
 
 // removeBotNotification takes a bot's notification out of Notification
-// Center. On the phone it is the relay's alert, which carries the bot's ID.
-func removeBotNotification(botID string) {
-	id := botID
+// Center.
+func removeBotNotification(botID string) { removeNotification(botNoticePrefix, botID) }
+
+// removeNotification takes the notification about id out of Notification Center.
+// On the phone it is the relay's alert, which carries the ID alone.
+func removeNotification(prefix, id string) {
 	if kit.PlatformDesktop {
-		id = shellui.SystemNotificationID(botNoticePrefix + botID)
+		id = shellui.SystemNotificationID(prefix + id)
 	}
 	mygo.NewNotification(mygo.NotificationOptions{ID: id}).Close()
 }
 
 // handleNotificationClick opens what a system notification is about.
 func (a *app) handleNotificationClick(id string) {
+	if run, ok := strings.CutPrefix(id, shellui.SystemNotificationID(flowNoticePrefix)); ok {
+		a.wsCtrl().OpenMainWindow()
+		a.openRunWhenHere(run)
+		return
+	}
 	botID, ok := strings.CutPrefix(id, shellui.SystemNotificationID(botNoticePrefix))
 	if !ok {
 		return

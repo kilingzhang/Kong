@@ -19,8 +19,8 @@ func (w *Controller) UsesPhoneSessionRoot() bool {
 	return w != nil && w.host.Viewport().PhoneLayout
 }
 
-// CanPopPhoneRoot reports whether a back gesture on the thread page returns to
-// the session list: the phone root is open, nothing overlays it, and no
+// CanPopPhoneRoot reports whether a back gesture on the thread page leaves it
+// for the screen that led there or the session list: the phone root is open, nothing overlays it, and no
 // secondary pane is there to leave first.
 func (w *Controller) CanPopPhoneRoot() bool {
 	return w != nil && w.UsesPhoneSessionRoot() && !w.NavA.PhoneOnSessionList &&
@@ -35,6 +35,7 @@ func (w *Controller) EnterPhoneThreadView() {
 		return
 	}
 	if w.NavA.PhoneOnSessionList {
+		w.PhoneShell.Way = nil
 		w.PhoneShell.ActiveModal = kit.PhoneModalNone
 		if w.PhoneShell.Tab == kit.PhoneTabUsage {
 			w.host.MobileDeactivateUsageTab()
@@ -58,6 +59,7 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	w.NavA.CompactSidebarOpen = false
 	w.NavB.PhoneRootPopOffset = ui.Point{}
 	w.NavA.PhoneOnSessionList = true
+	w.PhoneShell.Way = nil
 	w.PhoneShell.ActiveModal = kit.PhoneModalNone
 	if w.PhoneShell.EnteredFromPulse {
 		w.PhoneShell.Tab = kit.PhoneTabPulse
@@ -533,6 +535,6 @@ func (w *Controller) renderPhoneSessionListBack(c *ui.Context, p kit.Palette, bl
 	kit.BindTouchClick(c, backBtn, func() {
 		w.TouchHapticLight(c)
 		w.NavA.PhoneRootSkipAnim = false
-		w.ReturnToPhoneSessionList(c)
+		w.PopPhoneScreen(c)
 	})
 }

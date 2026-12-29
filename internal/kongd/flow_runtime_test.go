@@ -286,7 +286,7 @@ func TestAWorkflowRunsOnThisComputer(t *testing.T) {
 
 	// It says done though nothing changed: Kong looks at the files and sends
 	// it back with what it found.
-	if note := b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo."}).Note; !strings.Contains(note, "End your turn") {
+	if note := b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo.", "short": "The title is right."}).Note; !strings.Contains(note, "End your turn") {
 		t.Fatalf("told: %q", note)
 	}
 	b.hs.engine.endHeldTurn("completed")
@@ -301,7 +301,7 @@ func TestAWorkflowRunsOnThisComputer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.Folder, "title.txt"), []byte("Title\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo in title.txt."})
+	b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo in title.txt.", "short": "The title is right."})
 	b.hs.engine.endHeldTurn("completed")
 	eventually(t, "the person to be asked", func() bool { return b.run(f.ID).State == agentproto.FlowWaiting })
 	// The chat the run belongs to is told that the run asks, so that its
@@ -799,6 +799,7 @@ func TestAgentsWriteTryAndKeepScripts(t *testing.T) {
 	var begun agentproto.FlowOutput
 	callInto(t, b.ctx, b.hs.rpc, "agent.flow.begin", agentproto.FlowBegin{
 		Change: "tag-1", Drawing: &drawing, Name: "Release", Wanted: "1.5.0", From: chat.ID,
+		Mode:  agentproto.RuntimeModeWorkspaceWrite,
 		Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: chat.ID, Title: chat.Title},
 	}, &begun)
 	id := begun.Flow.ID
@@ -1001,7 +1002,8 @@ func TestCodeIsWrittenFromWords(t *testing.T) {
 		t.Fatalf("a rule was asked for grants:\n%s", m.asked)
 	}
 
-	// A script comes with what it has to be granted, and keeps its words.
+	// A script comes with what it has to be granted, no more than its code uses,
+	// and keeps its words.
 	node := agentproto.FlowNode{ID: "tag", Kind: agentproto.FlowNodeScript, Name: "Tag", Script: &agentproto.FlowScript{
 		Words: "Say which branch this is.", Code: "return 1;",
 	}}
@@ -1011,7 +1013,7 @@ func TestCodeIsWrittenFromWords(t *testing.T) {
 		t.Fatalf("the script: %+v, %v", got, err)
 	}
 	if s := got.Script; s.Words != "Say which branch this is." || !strings.HasPrefix(s.Code, "const out = await kong.run(") || strings.Contains(s.Code, "GRANTS") ||
-		!slices.Equal(s.Grants.Commands, []string{"git rev-parse --abbrev-ref HEAD"}) || !s.Grants.Files || s.Grants.Tell {
+		!slices.Equal(s.Grants.Commands, []string{"git rev-parse --abbrev-ref HEAD"}) || s.Grants.Files || s.Grants.Tell {
 		t.Fatalf("the script: %+v", *s)
 	}
 	for _, want := range []string{"the script of this node", "THE CODE AS IT IS NOW", "return 1;", "After the block"} {

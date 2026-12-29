@@ -381,6 +381,8 @@ type agentSessionCreatePayload struct {
 	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
 	// Issue is the task the user starts the session from.
 	Issue *agentproto.IssueRef `json:"issue"`
+	// FlowTalk is the Workflow or the run that is changed in it.
+	FlowTalk agentproto.FlowTalk `json:"flow_talk"`
 	// Workflow starts a run with InitialTurn as its message, in place of a turn.
 	Workflow *agentproto.FlowBegin `json:"workflow"`
 }
@@ -434,6 +436,10 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 		Lineage:         in.Lineage,
 		Role:            in.Role,
 		WorktreeLeaseID: in.WorktreeLeaseID,
+		Talk:            in.FlowTalk,
+	}
+	if s.IsLocalNodeID(createOpts.Talk.Home) {
+		createOpts.Talk.Home = ""
 	}
 	if s.IsLocalNodeID(createOpts.ProjectHost) {
 		createOpts.ProjectHost = ""

@@ -51,6 +51,9 @@ func (d *pen) draw(p *ui.Painter, r ui.Rect, b *board) {
 				k.wire(w, pass)
 			}
 		}
+		for _, w := range b.wires {
+			k.wireWord(w)
+		}
 		k.cardAim()
 		for _, n := range b.nodes {
 			k.node(n)
@@ -316,6 +319,11 @@ func (k *ink) size() {
 			n.w = max(float32(math.Ceil(float64(w/4)))*4, cardW)
 		}
 	}
+	for _, w := range b.wires {
+		if w.wide = 0; w.label != "" {
+			w.wide = k.width(w.label, kit.FontMicro, kit.WeightMedium) + 14
+		}
+	}
 	b.sized = true
 }
 
@@ -377,7 +385,7 @@ func (k *ink) wire(w *wire, pass int) {
 	switch {
 	case b.faulty(w.ID):
 		col, width = d.p.Danger.Alpha(.7+.3*w.hot), width+.5*k.kz*w.hot
-	case b.card != nil && b.card.wire == w:
+	case b.aims(w):
 		col, width = k.amber, width+.45*k.kz*w.hot
 	case b.run != nil && w.times == 0 && w.trip < 0:
 		col = col.Alpha(.5)
@@ -391,9 +399,6 @@ func (k *ink) wire(w *wire, pass int) {
 	default:
 		col = col.Mix(d.p.Text.Alpha(.8), w.hot)
 		width += .5 * k.kz * w.hot
-	}
-	if c := b.card; c != nil && c.wire != nil && c.wire != w && w.back {
-		col = col.Alpha(.35)
 	}
 	pts := w.pts
 	if w.back && !strong && w.stub > 0 && w.stub < len(pts)-1 {
@@ -414,9 +419,6 @@ func (k *ink) wire(w *wire, pass int) {
 	if w.born >= 1 && len(pts) == len(w.pts) {
 		k.head(w.pts, col, 5.6*k.kz)
 	}
-	if !w.back && w.label != "" && b.far < .5 {
-		k.wireWord(w)
-	}
 	if w.trip >= 0 {
 		run := d.st.Running
 		if w.back {
@@ -431,9 +433,13 @@ func (k *ink) wire(w *wire, pass int) {
 	}
 }
 
-// wireWord writes the answer a way forward stands for in its middle.
+// wireWord writes the answer a way forward stands for in its middle, over
+// every wire that crosses there.
 func (k *ink) wireWord(w *wire) {
 	d := k.d
+	if len(w.pts) < 2 || w.born <= 0 || w.back || w.label == "" || k.b.far >= .5 {
+		return
+	}
 	at := kit.CanvasAlong(w.pts, .5)
 	size := kit.FontMicro * k.z
 	tw := k.width(w.label, size, kit.WeightMedium)
@@ -443,35 +449,24 @@ func (k *ink) wireWord(w *wire) {
 	k.text(box.X+7*k.z, k.y(at.Y)-size*.66, w.label, size, kit.WeightMedium, d.tones.Secondary)
 }
 
-// cardAim shows on the canvas what the open card would do: the node the run
-// would go back to, and the way there.
+// aims reports whether the written words send the work back along a wire.
+func (b *board) aims(w *wire) bool {
+	return b.aim != "" && w.back && w.To == b.aim && w.From == b.ask.Node
+}
+
+// cardAim shows on the canvas where the run would go back to: by the open
+// card, or by what the user writes under its question.
 func (k *ink) cardAim() {
 	b := k.b
-	c := b.card
-	if c == nil {
-		return
+	at := b.aim
+	if b.card != nil {
+		at = b.card.to
 	}
-	to := b.node(c.to)
+	to := b.node(at)
 	if to == nil {
 		return
 	}
 	box := ui.Rect{X: k.x(to.x) - 5, Y: k.y(to.y) - 5, W: to.w*k.z + 10, H: to.h*k.z + 10}
 	k.p.Stroke(box, k.amber.Alpha(.22), 16*k.z+7, 4)
 	k.p.Stroke(box, k.amber, 16*k.z+5, 1.5)
-	from := b.node(c.from)
-	if from == nil || c.wire != nil {
-		return
-	}
-	// No drawn way leads there: one is shown under every drawn one.
-	lane := b.lane(min(from.x, to.x), max(from.x+from.w, to.x+to.w), max(from.edge(false), to.edge(false)), false)
-	for _, w := range b.wires {
-		if w.back && !w.up && len(w.pts) > 1 {
-			lane = max(lane, w.lane+laneStep)
-		}
-	}
-	pts, _ := kit.CanvasLane(from.down(true), to.down(false), lane)
-	path := k.line(pts)
-	path.Dash(0, 5*k.kz, 4.5*k.kz)
-	k.p.StrokePath(path, 1.8*k.kz, k.amber)
-	k.head(pts, k.amber, 6*k.kz)
 }

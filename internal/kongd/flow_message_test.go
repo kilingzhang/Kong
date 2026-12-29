@@ -4,7 +4,6 @@ package kongd
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -97,8 +96,10 @@ func TestAMessageStartsAWorkflow(t *testing.T) {
 	if context := say("How does it stand?"); !strings.Contains(context, "<kong_workflow>") || !strings.Contains(context, f.ID) || !strings.Contains(context, words) || !strings.Contains(context, "do not do it here") {
 		t.Fatalf("the agent is not told of the message:\n%s", context)
 	}
-	if context := say("And now?"); strings.Contains(context, "<kong_workflow>") {
-		t.Fatalf("the agent is told of it twice:\n%s", context)
+	if context := say("And now?"); strings.Contains(context, words) || strings.Contains(context, "do not do it here") {
+		t.Fatalf("the agent is told of the message twice:\n%s", context)
+	} else if !strings.Contains(context, "is under way") || !strings.Contains(context, f.ID) {
+		t.Fatalf("the agent does not know of the run while it is under way:\n%s", context)
 	}
 	if said := userWords(t, b.ctx, b.hs.rpc, chat.ID); !slices.Equal(said, []string{words, "How does it stand?", "And now?"}) {
 		t.Fatalf("the chat says %q", said)
@@ -234,10 +235,10 @@ func TestAMessageStartsAWorkflowElsewhere(t *testing.T) {
 	if said := userWords(t, ctx, p.chat.rpc, began.Session.ID); !slices.Contains(said, "Release the export.") {
 		t.Fatalf("the chat says %q", said)
 	}
-	raw, _ := json.Marshal(map[string]any{"action": "answer", "run": id, "node": "You accept", "exit": "ok"})
-	if _, err := p.project.agent.HandleFlowToolMCP(ctx, "", raw); err != nil {
-		t.Fatal(err)
-	}
+	callInto(t, ctx, p.chat.rpc, "agent.flow.answer_in_chat", map[string]any{
+		"session_id": began.Session.ID, "client_message_id": "msg-2", "message": map[string]any{"prompt": "Good."},
+		"answer": agentproto.FlowAnswerInChat{Home: p.project.hostID, Act: agentproto.FlowAct{Flow: id, Do: agentproto.FlowDoAnswer, Node: "accept", Exit: agentproto.FlowExitOK}},
+	}, nil)
 	p.run(t, hands, id, "the run to end", isOver)
 	eventually(t, "the chat to show that nothing asks", func() bool { return waiting() == 0 })
 }

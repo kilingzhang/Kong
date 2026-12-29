@@ -11,9 +11,18 @@ const TurnItemSourceFlowWake = "flow_wake"
 // turn of the chat's agent has it, so it cannot be rolled back to.
 const TurnItemSourceFlowStart = "flow_start"
 
+// TurnItemSourceFlowAnswer marks a message of the user that answered a run.
+const TurnItemSourceFlowAnswer = "flow_answer"
+
+// IsFlowMessageSource reports a message of the user that went to a run and not
+// to the chat's agent.
+func IsFlowMessageSource(source string) bool {
+	return source == TurnItemSourceFlowStart || source == TurnItemSourceFlowAnswer
+}
+
 // SchedulerModuleFlow keeps what Workflows add to the timeline of a chat:
-// FlowEventMessage is a message of the user that started a run. It stands in
-// the chat beside the turns of its agent.
+// FlowEventMessage is a message of the user that started or answered a run. It
+// stands in the chat beside the turns of its agent.
 const (
 	SchedulerModuleFlow = "flow"
 	FlowEventMessage    = "flow_message"
@@ -37,6 +46,18 @@ func (s *FlowSeat) Clone() *FlowSeat {
 	}
 	cp := *s
 	return &cp
+}
+
+// SessionFlowState is how a chat stands to runs of Workflows, as the computer
+// that keeps it tells the apps.
+type SessionFlowState struct {
+	// FlowsWaiting is how many runs started in this chat ask the user.
+	FlowsWaiting int `json:"flows_waiting,omitempty"`
+	// Doing is what the agent of a chat that does a node says it is doing.
+	Doing string `json:"doing,omitempty"`
+	// Talk says that the user says in this chat how a Workflow or a run is to
+	// be.
+	Talk FlowTalk `json:"flow_talk,omitzero"`
 }
 
 // FlowOwner is what a run belongs to that is started in this chat: the chat,

@@ -53,6 +53,9 @@ func timeline(is *agentproto.Issue) []happened {
 		if rewrites(out, e) {
 			continue
 		}
+		if toldByComment(e, is.Comments) {
+			continue
+		}
 		h := happened{IssueEvent: e}
 		if e.Kind == agentproto.IssueRecordComment {
 			i := slices.IndexFunc(is.Comments, func(o agentproto.IssueCommentView) bool { return o.ID == e.Comment })
@@ -507,9 +510,9 @@ func (v *view) comment(c *ui.Context, cm agentproto.IssueCommentView) {
 		if strings.TrimSpace(cm.Text) != "" {
 			v.commentText(c, card, cm)
 		}
-		if len(cm.Files) > 0 {
+		if others := v.commentPictures(c, card, cm.Files); len(others) > 0 {
 			ui.Row(c.Key("files")).FillWidth().Gap(6).Wrap().Shrink(0).Children(func() {
-				for _, f := range cm.Files {
+				for _, f := range others {
 					v.chip(c, f.Path, 24, f.Name, func() {
 						kit.FileDocIcon.DrawView(c, 12, v.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
 						v.line(c, f.Name, kit.FontCaption, kit.WeightMedium, v.tones.Secondary).MaxWidth(220)
@@ -528,6 +531,31 @@ func (v *view) comment(c *ui.Context, cm agentproto.IssueCommentView) {
 			v.menuItems(c, m, menu())
 		})
 	}
+}
+
+// commentPictures shows the pictures a comment carries, and returns its other
+// files.
+func (v *view) commentPictures(c *ui.Context, card ui.Element, files []agentproto.IssueFile) []agentproto.IssueFile {
+	var shots, others []agentproto.IssueFile
+	var small []kit.Picture
+	for _, f := range files {
+		p := kit.Picture{Gone: true}
+		if kit.IsImageFileExt(f.Name) {
+			p = v.ctl.host.IssuePicture(v.t.IssueEntry, f)
+		}
+		if p.Gone {
+			others = append(others, f)
+			continue
+		}
+		p.Name = f.Name
+		shots, small = append(shots, f), append(small, p)
+	}
+	room := card.LayoutBounds().W - 24
+	if room <= 0 {
+		room = 320 // the card has not been laid out yet
+	}
+	kit.PictureStrip(c, v.p, small, room, func(i int) { v.ctl.host.OpenIssuePictures(v.t.IssueEntry, shots, i) })
+	return others
 }
 
 // commentLow is how much of a long comment shows at first.
@@ -603,6 +631,9 @@ func (v *view) quote(c *ui.Context, q agentproto.IssueQuote) {
 func (v *view) commentMenu(cm agentproto.IssueCommentView, mine bool) []item {
 	tx, st := v.tx, v.st
 	out := []item{{label: tx.IssueCopyText(), do: func() { v.ctl.host.CopyText(cm.Text) }}}
+	if run, ok := v.ctl.host.Flows().Get(cm.By.ID); ok && cm.By.Kind == agentproto.IssueByKong {
+		out = append(out, item{label: tx.SchedTaskFlowOpenRun(), do: func() { v.ctl.openRun(run) }})
+	}
 	if v.fixed() {
 		return out
 	}

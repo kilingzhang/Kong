@@ -93,7 +93,7 @@ func TestTheRunsOfABotAreLinesOverItsChat(t *testing.T) {
 		t.Fatalf("with five runs the lines are %q", got)
 	}
 	// The one that asks shows its answers though its line is shut.
-	s.has(tx.FlowExitChange(), tx.FlowOwnerMore(2))
+	s.has(tx.FlowYesAnd(tx.FlowWordMerge()), tx.FlowOwnerMore(2))
 	s.shot("bot-five-lines")
 	s.press(tx.FlowOwnerMore(2))
 	if a.sides != 1 {

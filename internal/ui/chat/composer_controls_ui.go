@@ -885,7 +885,7 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		a.renderComposerHiveNote(c, fc)
 		a.renderComposerFlowNote(c, fc)
 
-		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running || fc.takesOver(), isDraft)
+		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running || fc.takesOver() || fc.answers(), isDraft)
 		fc.basePlaceholder = tx.AgentComposerPlaceholder()
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsSideChat() {
@@ -900,6 +900,10 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 			fc.basePlaceholder = a.Host.HiveStart().HivePlaceholder(tx, fc.hive.at)
 		} else if fc.flow.on {
 			fc.basePlaceholder = a.flowPlaceholder(fc)
+		} else if fc.answers() {
+			fc.basePlaceholder = fc.flow.ask.Placeholder
+		} else if words := a.talkPlaceholder(tx, blk); words != "" {
+			fc.basePlaceholder = words
 		}
 		fc.placeholderText = fc.basePlaceholder
 		if fc.offeredSuggestion != "" {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/transport/relay"
+	"kong/locales"
 	"net/http"
 	"strings"
 )
@@ -24,35 +25,52 @@ func (s *Server) sendBotAlert(ctx context.Context, n agentproto.BotNotice) (retr
 	return s.transports.liveActivity.sendBotAlert(ctx, n)
 }
 
-type botAlertJob struct {
+// sendFlowAlert tells the user's phones that a run needs them. The relay takes
+// links to chats only, so the phone finds the run by the ID its alerts are
+// gathered under (flowAlertLink).
+func (s *Server) sendFlowAlert(ctx context.Context, n agentproto.FlowNotice) (retry bool, err error) {
+	if s.transports.liveActivity == nil {
+		return false, nil
+	}
+	return s.transports.liveActivity.alertPhones(ctx, func(rec *liveActivityDeviceRecord) relay.APNSAlertRequest {
+		return relay.APNSAlertRequest{Title: n.Title, Body: locales.In(rec.Locale).FlowNotice(n.Paused, n.Says), CollapseID: n.Flow}
+	})
+}
+
+func (p *liveActivityPusher) sendBotAlert(ctx context.Context, n agentproto.BotNotice) (retry bool, err error) {
+	return p.alertPhones(ctx, func(rec *liveActivityDeviceRecord) relay.APNSAlertRequest {
+		text := n.Text
+		if text == "" {
+			text = stringsForLiveActivityLocale(rec.Locale).approvalLong
+		}
+		return relay.APNSAlertRequest{Title: n.Title, Body: text, Link: sessionDeepLink(rec.ServerID, n.ChatSessionID), CollapseID: n.BotID}
+	})
+}
+
+type phoneAlertJob struct {
 	deviceID, relayURL, relayTok string
 	req                          relay.APNSAlertRequest
 }
 
-func (p *liveActivityPusher) sendBotAlert(ctx context.Context, n agentproto.BotNotice) (retry bool, err error) {
-	var jobs []botAlertJob
+// alertPhones sends every phone that takes alerts what alert makes for it.
+func (p *liveActivityPusher) alertPhones(ctx context.Context, alert func(rec *liveActivityDeviceRecord) relay.APNSAlertRequest) (retry bool, err error) {
+	var jobs []phoneAlertJob
 	p.mu.Lock()
 	for _, rec := range p.devices {
 		if rec.AlertToken == "" || p.closed {
 			continue
 		}
-		text := n.Text
-		if text == "" {
-			text = stringsForLiveActivityLocale(rec.Locale).approvalLong
-		}
 		relayURL, relayTok := p.resolveRelayLocked(rec)
-		jobs = append(jobs, botAlertJob{
-			deviceID: rec.DeviceID, relayURL: strings.TrimSuffix(relayURL, "/live-activity") + "/alert", relayTok: relayTok,
-			req: relay.APNSAlertRequest{
-				Token: rec.AlertToken, Environment: rec.Environment, Title: n.Title, Body: text,
-				Link: sessionDeepLink(rec.ServerID, n.ChatSessionID), CollapseID: n.BotID,
-			},
-		})
+		job := phoneAlertJob{
+			deviceID: rec.DeviceID, relayURL: strings.TrimSuffix(relayURL, "/live-activity") + "/alert", relayTok: relayTok, req: alert(rec),
+		}
+		job.req.Token, job.req.Environment = rec.AlertToken, rec.Environment
+		jobs = append(jobs, job)
 	}
 	p.mu.Unlock()
 	reached := false
 	for _, job := range jobs {
-		again, sendErr := p.postBotAlert(ctx, job)
+		again, sendErr := p.postAlert(ctx, job)
 		reached = reached || sendErr == nil
 		retry = retry || again
 		err = errors.Join(err, sendErr)
@@ -61,7 +79,7 @@ func (p *liveActivityPusher) sendBotAlert(ctx context.Context, n agentproto.BotN
 	return retry && !reached, err
 }
 
-func (p *liveActivityPusher) postBotAlert(ctx context.Context, job botAlertJob) (retry bool, err error) {
+func (p *liveActivityPusher) postAlert(ctx context.Context, job phoneAlertJob) (retry bool, err error) {
 	body, err := json.Marshal(job.req)
 	if err != nil {
 		return false, err

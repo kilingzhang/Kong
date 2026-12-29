@@ -24,7 +24,12 @@ type FlowTemplate struct {
 	// Changed says what the last version changed.
 	Changed     string `json:"changed,omitempty"`
 	ChangedAtMs int64  `json:"changed_at_ms,omitempty"`
-	DeletedAtMs int64  `json:"deleted_at_ms,omitempty"`
+	// By is the chat whose agent made the last version, nil where the user
+	// did, and News the nodes that agent added or changed, by ID, each with how
+	// as in FlowFit.
+	By          *IssueAuthor      `json:"by,omitempty"`
+	News        map[string]string `json:"news,omitempty"`
+	DeletedAtMs int64             `json:"deleted_at_ms,omitempty"`
 }
 
 // FlowChangedForProject is what the first version of a project's own

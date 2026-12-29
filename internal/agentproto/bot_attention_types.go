@@ -8,7 +8,7 @@ import "strings"
 
 // UserFront is what Kong shows in front on a device.
 type UserFront struct {
-	// Subject is what it is, as kind:id: session, task, bot, file, or url.
+	// Subject is what it is, as kind:id: session, task, flow, bot, file, or url.
 	Subject string `json:"subject,omitempty"`
 	Title   string `json:"title,omitempty"`
 	// SinceMs is since when it has been in front.
@@ -70,6 +70,7 @@ type UserTraceInput struct {
 const (
 	SubjectSession = "session"
 	SubjectTask    = "task"
+	SubjectFlow    = "flow" // a run of a Workflow
 	SubjectBot     = "bot"
 	SubjectFile    = "file"
 	SubjectURL     = "url"

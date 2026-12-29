@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/flow"
 )
 
@@ -130,6 +131,13 @@ func TestWorkThatDoesNotMergeGoesBackToItsSession(t *testing.T) {
 	}
 	if n := slices.Index(b.ran, "test app-ok"); n >= 0 {
 		t.Fatal("work that is not in was judged")
+	}
+
+	// A turn of the session that is seen to end only now adds nothing: Kong
+	// does not ask it to go on with what is the user's to decide.
+	b.m.turnOver(t.Context(), &agentproto.Session{ID: v.Session.SessionID, Status: "idle"}, agentsvc.TurnOutcome{Status: "completed", TurnID: "late"})
+	if now := at(b.flow(f.ID)); len(b.wakes) != 0 || now != at(f) {
+		t.Fatalf("a turn that ended late has the run at %q, with %d wakes", now, len(b.wakes))
 	}
 
 	// The user writes to the session, which goes on with other files, is told

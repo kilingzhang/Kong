@@ -86,6 +86,8 @@ type runGroup struct {
 type runRow struct {
 	e                   *agentchat.FlowEntry
 	name, project, flow string
+	// task names the task it counts for.
+	task string
 }
 
 type flowGroup struct {
@@ -139,6 +141,10 @@ func (d *pen) buildList(key listKey) *listModel {
 		}
 		used[e.Template] = max(used[e.Template], e.StartedAtMs)
 		r := runRow{e: e, name: d.runName(e), flow: d.templateName(e)}
+		title := ""
+		if ref, ok := e.Owner.ForTask(); ok {
+			r.task, title = d.ctl.host.TaskNamed(ref)
+		}
 		p := named(e.ServerID, e.Project)
 		if p != nil {
 			r.project, p.last = p.name, max(p.last, e.StartedAtMs)
@@ -146,7 +152,7 @@ func (d *pen) buildList(key listKey) *listModel {
 		switch {
 		case key.in != (place{}) && (p == nil || p.place != key.in):
 		case key.of != (shown{}) && e.Template != key.of.template:
-		case !found(key.find, r.name, r.project, r.flow):
+		case !found(key.find, r.name, r.project, r.flow, r.task, title):
 		default:
 			runs = append(runs, r)
 		}
@@ -639,7 +645,16 @@ func (d *pen) runMeta(c *ui.Context, r runRow, size float32) {
 		d.monogram(c, r.project, 12)
 		add(r.project)
 	}
-	add(r.flow)
+	if r.task != "" {
+		if r.project != "" && !d.ctl.list.grouped {
+			d.line(c, r.project, size, kit.WeightRegular, d.side.Meta).Shrink(1).MinWidth(20)
+			words = nil
+		}
+		kit.TaskIcon.DrawView(c, 10, d.side.Meta, sfsymbols.Medium, true).Shrink(0)
+		d.line(c, r.task, size, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(1).MinWidth(28)
+	} else {
+		add(r.flow)
+	}
 	switch {
 	case r.e.Over():
 		if r.e.EndedHow == agentproto.FlowStopped {
@@ -654,39 +669,13 @@ func (d *pen) runMeta(c *ui.Context, r runRow, size float32) {
 	}
 	d.line(c, strings.Join(words, " · "), size, kit.WeightRegular, d.side.Meta).Grow(1).Basis(0).MinWidth(0)
 	if !r.e.Over() {
-		d.steps(c, r.e.Steps)
+		kit.FlowSteps(c, d.p, d.st, r.e.Steps)
 	}
-}
-
-// steps show how far a run has come, a stroke for each of its steps.
-func (d *pen) steps(c *ui.Context, steps string) {
-	if steps == "" {
-		return
-	}
-	// A run of many steps has shorter ones.
-	w := max(2, min(6, (76-2*float32(len(steps)))/float32(len(steps)+1)))
-	ui.Row(c.Key("steps")).Gap(2).AlignItems(ui.Center).Shrink(0).AccessHidden(true).Children(func() {
-		for i, s := range []byte(steps) {
-			col, long := d.p.Text.Alpha(.13), w
-			switch s {
-			case agentproto.FlowStepDone:
-				col = d.p.Success.Alpha(.75)
-			case agentproto.FlowStepNow:
-				col, long = d.st.Running, 2*w
-			case agentproto.FlowStepAsks:
-				col, long = d.st.Pending, 2*w
-			}
-			ui.Box(c.Key(i)).Size(long, 3).Radius(1.5).Background(col)
-		}
-	})
 }
 
 // runItems are what can be done with a run from the list.
 func (d *pen) runItems(e *agentchat.FlowEntry) []menuItem {
-	var items []menuItem
-	if owner, ok := d.owner(e); ok && !owner.gone {
-		items = append(items, menuItem{icon: &owner.icon, label: owner.open, run: owner.show})
-	}
+	items := d.linkItems(e)
 	if !d.ctl.flows().Reachable(e) {
 		return items
 	}
@@ -760,11 +749,13 @@ func (d *pen) aboutNow(r flowRow) (string, ui.Color) {
 
 // runName is what a run is called in the list: what it belongs to, or its
 // own name. A Bot has many runs, and each says itself what it is for.
-func (d *pen) runName(e *agentchat.FlowEntry) string {
-	if e.Owner.Title != "" && e.Owner.Kind != agentproto.FlowOwnerBot {
-		return e.Owner.Title
+func (d *pen) runName(e *agentchat.FlowEntry) string { return runName(d.tx, e) }
+
+func runName(tx locales.Messages, e *agentchat.FlowEntry) string {
+	if name := e.Called(); name != e.Name {
+		return name
 	}
-	return say(d.tx, e.Name)
+	return say(tx, e.Name)
 }
 
 // runWords say in a line where a run stands.

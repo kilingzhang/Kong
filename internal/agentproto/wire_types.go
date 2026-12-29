@@ -238,8 +238,10 @@ type CreateSessionOptions struct {
 	BotID           string
 	BotHost         string
 	Helper          *BotHelper // set on work a bot gave to a helper
-	// Issue is the task the session works on from the start.
+	// Issue is the task the session works on from the start, and Talk the
+	// Workflow or the run it changes.
 	Issue *IssueBinding
+	Talk  FlowTalk
 }
 
 // Selection returns the one execution profile a new session starts with.

@@ -64,9 +64,8 @@ func issueNames(text string, computers []SessionComputer) []issueName {
 		return out // a reference picked in the message box names it for certain
 	}
 	for _, at := range issueNumberRE.FindAllStringSubmatchIndex(text, -1) {
-		before, _ := utf8.DecodeLastRuneInString(text[:at[0]])
 		rest := text[at[1]:]
-		if at[0] > 0 && strings.ContainsRune("-_/.\\#", before) || len(rest) > 1 && strings.ContainsRune("-_/.\\", rune(rest[0])) && isWord(rest[1:]) {
+		if !agentproto.TaskNameCanFollow(text[:at[0]]) || len(rest) > 1 && strings.ContainsRune("-_/.\\", rune(rest[0])) && isWord(rest[1:]) {
 			continue // part of a longer name, a path, or a file
 		}
 		number, _ := strconv.ParseInt(text[at[2]:at[3]], 10, 64)

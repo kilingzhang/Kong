@@ -24,6 +24,7 @@ type Preferences struct {
 	RemoteDesktop RemoteDesktopPreferences `json:"remoteDesktop,omitempty"`
 	Archive       ArchivePreferences       `json:"archive,omitempty"`
 	Tasks         TaskPreferences          `json:"tasks,omitzero"`
+	Workflows     WorkflowPreferences      `json:"workflows,omitzero"`
 	Files         FilePreferences          `json:"files"`
 }
 
@@ -84,7 +85,7 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Interface.SidebarSessionGroups = nil
 	p.Interface.StartSide = ""
 	p.Interface.SideColumnHidden = false
-	p.Tasks = TaskPreferences{}
+	p.Tasks, p.Workflows = TaskPreferences{}, WorkflowPreferences{}
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
 	p.Composer.LastProjectID = ""

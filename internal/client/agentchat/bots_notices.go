@@ -65,14 +65,14 @@ func newBotNotices() botNotices {
 	}
 }
 
-// ReportPresence tells every connected host with bots where the user is, when
-// that changed and otherwise often enough for them to keep trusting it. Only
+// ReportPresence tells every connected host with bots, or with something else to
+// tell the user (TellsUser), where the user is, when that changed and otherwise often enough for them to keep trusting it. Only
 // the newest report counts, so on a bad line they do not pile up.
 func (c *BotsController) ReportPresence(now time.Time, p BotPresence) {
 	c.syncConnections()
 	watched, _ := c.FindByChat(p.ChatSessionID)
 	for sid, st := range c.servers {
-		if !st.connected || len(st.Bots) == 0 {
+		if !st.connected || len(st.Bots) == 0 && (c.TellsUser == nil || !c.TellsUser(sid)) {
 			delete(c.notices.sent, sid)
 			continue
 		}

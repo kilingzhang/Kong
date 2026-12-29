@@ -72,7 +72,11 @@ type Options struct {
 	OnBotScreen func(agentproto.BotScreen)
 	// SendBotAlert puts a bot's notice on the user's phone, in place of the
 	// bot's last one. retry says a failure may pass.
-	SendBotAlert       func(context.Context, agentproto.BotNotice) (retry bool, err error)
+	SendBotAlert func(context.Context, agentproto.BotNotice) (retry bool, err error)
+	// OnFlowNotice and SendFlowAlert do the same for a run that needs the user
+	// and that no chat follows.
+	OnFlowNotice       func(agentproto.FlowNotice)
+	SendFlowAlert      func(context.Context, agentproto.FlowNotice) (retry bool, err error)
 	OnDraftChanged     func(agentproto.DraftEvent)
 	WebhookBaseURLFunc func() string
 	// ResourceEvent observes provider process and work lifecycle transitions.
@@ -238,6 +242,8 @@ func New(opts Options) (*Service, error) {
 			onBotDeviceCall:         opts.OnBotDeviceCall,
 			onBotScreen:             opts.OnBotScreen,
 			sendBotAlert:            opts.SendBotAlert,
+			onFlowNotice:            opts.OnFlowNotice,
+			sendFlowAlert:           opts.SendFlowAlert,
 			webhookBaseURLFn:        opts.WebhookBaseURLFunc,
 		},
 		envProbes: serviceProbeState{

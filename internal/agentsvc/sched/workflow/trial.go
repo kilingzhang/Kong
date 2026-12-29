@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,26 +35,80 @@ const (
 )
 
 // CheckScript says what is wrong with the code of a script, without running
-// it.
-func (m *Module) CheckScript(code string) error {
+// it. fields says that its node has fields that somebody fills in.
+func (m *Module) CheckScript(code string, fields bool) error {
 	rules := m.rulesNow()
 	if rules == nil {
 		return errors.New("This Kong runs no scripts.")
 	}
-	return rules.Check(code)
+	if err := rules.Check(code); err != nil {
+		return err
+	}
+	if uncalled(code) {
+		return errors.New("It is one function that nothing calls, so nothing in it would run. A script is the body alone")
+	}
+	names := scriptNames
+	if !fields {
+		names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == "fields" })
+	}
+	return rules.CheckNames(code, names)
+}
+
+// wrapped finds the head of a function that a script begins with.
+var wrapped = regexp.MustCompile(`^(?:async\s+)?(?:function\b\s*(\w*)\s*\(|(?:\([^()]*\)|\w+)\s*=>\s*\{)`)
+
+// uncalled reports whether a script is a function around its body, which
+// would end well at once and have done nothing.
+func uncalled(code string) bool {
+	code = strings.TrimRight(strings.TrimSpace(code), "; \t\r\n")
+	head := wrapped.FindStringSubmatch(code)
+	if head == nil || !strings.HasSuffix(code, "}") {
+		return false
+	}
+	name := head[1]
+	return name == "" || len(regexp.MustCompile(`\b`+name+`\b`).FindAllStringIndex(code, 2)) == 1
 }
 
 // ruleNames are the names a rule reads (Module.knows).
-var ruleNames = []string{"files", "findings", "item", "nodes", "round", "wanted"}
+var ruleNames = []string{"changes", "files", "findings", "item", "nodes", "round", "wanted"}
+
+// scriptNames are the names a script reads (Module.handed).
+var scriptNames = append([]string{"address", "before", "fields", "since"}, ruleNames...)
+
+// ruleReads finds one of ruleNames in the code of a rule.
+var ruleReads = regexp.MustCompile(`\b(` + strings.Join(ruleNames, "|") + `)\b`)
 
 // CheckRule says what is wrong with the code of a rule, without working it
-// out.
+// out. One that reads nothing gives the same whatever happens, which only a list
+// may.
 func (m *Module) CheckRule(code string) error {
 	rules := m.rulesNow()
 	if rules == nil {
 		return errors.New("This Kong runs no scripts.")
 	}
-	return rules.CheckRule(code, ruleNames)
+	if err := rules.CheckRule(code, ruleNames); err != nil {
+		return err
+	}
+	if !ruleReads.MatchString(code) && !strings.HasPrefix(strings.TrimSpace(code), "[") {
+		return fmt.Errorf("It gives the same whatever happens. A rule reads one of %s. What none of them tells is no rule: a command, or a review that judges it", strings.Join(ruleNames, ", "))
+	}
+	return nil
+}
+
+// RuleGives is what a rule gives for what it is handed. What it is not handed is
+// as in a run where nothing has happened yet.
+func (m *Module) RuleGives(ctx context.Context, code string, knows map[string]any) (any, error) {
+	rules := m.rulesNow()
+	if rules == nil {
+		return nil, errors.New("This Kong works out no rules.")
+	}
+	all := map[string]any{"round": 1, "wanted": "", "item": "", "files": []any{}, "changes": []any{}, "findings": []any{}, "nodes": map[string]any{}}
+	for _, name := range ruleNames {
+		if v, ok := knows[name]; ok && v != nil {
+			all[name] = v
+		}
+	}
+	return rules.Rule(ctx, strings.TrimSpace(code), all)
 }
 
 // Try says what a rule or a script would do.
@@ -121,7 +176,10 @@ func (m *Module) tryRule(ctx context.Context, rules Rules, in agentproto.FlowTry
 		}
 	}
 	if len(ids) == 0 {
-		return out, errors.New("A rule is tried on a run, or on the runs of a Workflow: say which.")
+		if in.Template == "" && in.ProjectID == "" {
+			return out, errors.New("A rule is tried on a run, or on the runs of a Workflow: say which.")
+		}
+		return out, nil // nothing was decided there yet
 	}
 	// What earlier decisions at the node were handed: those at the same place
 	// of the node, else whatever a rule was handed there.

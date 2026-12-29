@@ -15,6 +15,7 @@ import (
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
+	"github.com/MoeForge/moejs/webapi"
 )
 
 // The calls a script has as kong (docs/specs/workflows.md 3.6). Each gives
@@ -155,6 +156,13 @@ func (e *Engine) Run(ctx context.Context, job Job) (Outcome, error) {
 	}
 	defer loop.Terminate()
 	r.loop = loop
+	// Of what a browser has a script gets URL and URLSearchParams, which only
+	// read a text. The prelude takes the rest away.
+	web, err := webapi.Install(loop, webapi.Options{})
+	if err != nil {
+		return Outcome{}, fmt.Errorf("script: %w", err)
+	}
+	defer web.Close()
 	globals := map[string]any{
 		"__kongCall":  rt.Function("call", 2, r.call),
 		"__kongLog":   rt.Function("log", 1, r.print),
@@ -509,7 +517,11 @@ const preludeSource = `"use strict";
   const call = g.__kongCall, log = g.__kongLog, end = g.__kongEnd, calls = g.__kongCalls;
   let seed = g.__kongSeed >>> 0;
   for (const name of ["__kongCall", "__kongLog", "__kongEnd", "__kongSeed", "__kongCalls",
-    "setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate"]) {
+    "setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate",
+    "fetch", "performance", "Performance", "Headers", "Request", "Response", "DOMException", "Event", "EventTarget",
+    "AbortSignal", "AbortController", "ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamDefaultController",
+    "WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController", "TransformStream",
+    "TransformStreamDefaultController", "ByteLengthQueuingStrategy", "CountQueuingStrategy", "TextDecoderStream", "TextEncoderStream"]) {
     try { delete g[name]; } catch (e) { g[name] = undefined; }
   }
   Math.random = function random() {

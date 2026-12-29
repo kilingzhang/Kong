@@ -171,6 +171,12 @@ func (m *Module) look(ctx context.Context, st *flow.State, v agentproto.FlowVisi
 		switch {
 		case err != nil:
 			return m.unread(err, owner.Device, orText(owner.Title, owner.ID))
+		}
+		if total == 0 {
+			// No task has boxes for it: the plan of the run lists them.
+			open, total = st.ItemsLeft(nil)
+		}
+		switch {
 		case total == 0:
 			return outcome{ok: true, text: agentproto.FlowWhyNoItems.Text()}
 		case len(open) == 0:
@@ -266,19 +272,20 @@ func (m *Module) knows(ctx context.Context, st *flow.State, v agentproto.FlowVis
 	for _, f := range v.Given {
 		findings = append(findings, map[string]any{"text": f.Text, "where": f.Where, "node": f.Node, "by_user": f.ByUser})
 	}
-	files := []any{}
+	files, changes := []any{}, []any{}
 	if changed, err := m.changed(ctx, st); err == nil {
-		for _, p := range changed {
-			files = append(files, p)
+		for _, c := range changed {
+			files = append(files, c.Path)
+			changes = append(changes, map[string]any{"path": c.Path, "added": c.Added, "removed": c.Removed, "new": c.New})
 		}
 	}
 	return map[string]any{
-		"round": v.Round, "wanted": start.Wanted, "item": start.Owner.Item, "files": files, "findings": findings, "nodes": results,
+		"round": v.Round, "wanted": start.Wanted, "item": start.Owner.Item, "files": files, "changes": changes, "findings": findings, "nodes": results,
 	}
 }
 
 // changed lists the files the run changed since it began.
-func (m *Module) changed(ctx context.Context, st *flow.State) ([]string, error) {
+func (m *Module) changed(ctx context.Context, st *flow.State) ([]Change, error) {
 	start := st.Start()
 	if m.folders == nil || start.Folder == "" {
 		return nil, fmt.Errorf("the run has no folder Kong can look into")
@@ -313,10 +320,10 @@ func (m *Module) files(ctx context.Context, st *flow.State, c agentproto.FlowCon
 		return outcome{text: "What changed could not be told: " + err.Error()}
 	}
 	var hit []string
-	for _, p := range changed {
+	for _, file := range changed {
 		for _, pattern := range c.Files {
-			if matchPath(pattern, p) {
-				hit = append(hit, p)
+			if matchPath(pattern, file.Path) {
+				hit = append(hit, file.Path)
 				break
 			}
 		}

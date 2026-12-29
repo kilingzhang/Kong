@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 )
 
@@ -19,7 +20,7 @@ func TestATaskShowsTheWorkflowItWasHandedTo(t *testing.T) {
 		Description: "手机上登录后偶尔会闪退。",
 	})
 	run := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: devRemote, ID: "flow-1"}
-	a.runs = map[string]string{run.ID: id}
+	a.goes(id, agentproto.FlowSummary{ID: run.ID, Name: "Development", State: agentproto.FlowRunning})
 	a.link(id, 2*time.Hour, kong, agentproto.ResourceLink{
 		Resource: run, Relation: agentproto.RelationWorksOn, Why: "the task was handed to it",
 		ResourceSeen: agentproto.ResourceSeen{Title: "Development", State: agentproto.SeenRunning},
@@ -86,7 +87,7 @@ func TestATaskShowsTheWorkflowItWasHandedTo(t *testing.T) {
 		t.Errorf("the links show %q", among)
 	}
 	// What the run moved names it, and not the chat it has none of.
-	if !strings.Contains(lines, "Workflow\n") {
+	if !strings.Contains(lines, "Workflow「开发」\n") {
 		t.Errorf("the stage does not say that the Workflow moved it, texts=%q", s.Texts())
 	}
 	if strings.Contains(lines, "Development") || strings.Contains(lines, "Small fix") {
@@ -117,7 +118,7 @@ func TestTheListNamesTheWorkflowThatWorksOnATask(t *testing.T) {
 	a := newFakeApp()
 	id := a.make(devRemote, 141, 3*time.Hour, agentproto.IssueOpen{Title: "手机端登录后闪退", Project: kongProject})
 	run := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: devRemote, ID: "flow-1"}
-	a.runs = map[string]string{run.ID: id}
+	a.goes(id, agentproto.FlowSummary{ID: run.ID, Name: "Development", State: agentproto.FlowRunning})
 	a.link(id, 2*time.Hour, kong, agentproto.ResourceLink{
 		Resource: run, Relation: agentproto.RelationWorksOn,
 		ResourceSeen: agentproto.ResourceSeen{Title: "Development", State: agentproto.SeenRunning},
@@ -136,4 +137,166 @@ func TestTheListNamesTheWorkflowThatWorksOnATask(t *testing.T) {
 	s.settle()
 	s.has("在等你回答：方案可以开始做了吗？")
 	s.hasNot("Is the plan good to build?")
+}
+
+// runningTask is a task that a run of a Workflow works on: its plan was made,
+// it was built, and it is being tested.
+func runningTask(a *fakeApp) string {
+	id := a.make(devRemote, 142, 3*time.Hour, agentproto.IssueOpen{Title: "导出成表格", Project: kongProject, Stage: agentproto.IssueStageTest, Description: "列表能存成一个表格文件。"})
+	run := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: devRemote, ID: "flow-2"}
+	a.goes(id, agentproto.FlowSummary{
+		ID: run.ID, Name: "Development", State: agentproto.FlowRunning, Steps: "dddn--", Stage: agentproto.IssueStageTest, At: []string{"Check"},
+		Stages: []string{agentproto.IssueStageBuild, agentproto.IssueStageTest},
+	})
+	a.link(id, 2*time.Hour, kong, agentproto.ResourceLink{Resource: run, Relation: agentproto.RelationWorksOn, ResourceSeen: agentproto.ResourceSeen{Title: "Development", State: agentproto.SeenRunning}})
+	return id
+}
+
+// A task is handed to a Workflow from its menu and from the window that makes
+// it. While a run works on it, the menu leads there.
+func TestATaskIsHandedOverFromMenusAndTheNewTask(t *testing.T) {
+	a := newFakeApp()
+	idle := a.make(devRemote, 143, time.Hour, agentproto.IssueOpen{Title: "修好退出登录", Project: kongProject})
+	busy := runningTask(a)
+	s := showPage(t, a, 1208, 900)
+	menuOf := func(title string) {
+		t.Helper()
+		if err := s.RightClick(title); err != nil {
+			t.Fatal(err)
+		}
+		s.settle()
+	}
+	opened := func(want string) {
+		t.Helper()
+		if n := len(a.opened); n == 0 || a.opened[n-1] != want {
+			t.Errorf("opened %q, want %q", a.opened, want)
+		}
+	}
+	menuOf("修好退出登录")
+	s.shot("menu-hand-over")
+	s.press(tx.FlowHandOver())
+	opened("workflow for " + idle)
+	menuOf("导出成表格")
+	s.hasNot(tx.FlowHandOver())
+	s.press(tx.IssueOpenRun())
+	opened("flow flow-2")
+
+	s.ctl.newTask(agentproto.IssueOpen{})
+	s.settle()
+	s.ctl.make.Description = "搜索时按回车没有反应\n只在中文输入法下出现。"
+	s.settle()
+	s.shot("new-task-hand-over")
+	s.press(tx.FlowHandOver())
+	made := s.ctl.Shown()
+	if made == "" || made == busy || a.view(made).Title != "搜索时按回车没有反应" {
+		t.Fatalf("made %q, %+v", made, a.view(made).IssueSummary)
+	}
+	opened("workflow for " + made)
+}
+
+// Moving a task back asks whether its run goes back as well. Moving it on says
+// that the run stays where it is.
+func TestMovingATaskAsksAboutItsRun(t *testing.T) {
+	a := newFakeApp()
+	id := runningTask(a)
+	s := showPage(t, a, 1208, 900)
+	move := func(stage string) {
+		a.takeCalls()
+		s.ctl.setStage(tx, []string{id}, stage)
+		s.settle()
+	}
+	move(agentproto.IssueStageBuild)
+	s.has(tx.IssueBackTitle(tx.IssueStageBuild()))
+	s.shot("move-back")
+	s.press(tx.IssueBackLeave())
+	s.sent(`"edit":{"stage":"build"}`)
+	if s.ctl.along.open || strings.Contains(strings.Join(a.calls, " "), "flow.act") {
+		t.Fatal("only the stage was to change")
+	}
+	move(agentproto.IssueStageTest) // where the run is: nothing to ask or to say
+	if s.ctl.along.open || s.ctl.undo.text != nil {
+		t.Fatal("it asks though the run is there")
+	}
+	move(agentproto.IssueStageBuild)
+	s.ctl.along.text = "日期要写成 2026-01-01 "
+	s.typed(0, ui.KeyEnter)
+	s.sent(`"flow":"flow-2"`, `"do":"back"`, `"stage":"build"`, `"text":"日期要写成 2026-01-01"`)
+
+	move(agentproto.IssueStageDeploy)
+	if s.ctl.along.open {
+		t.Fatal("a run is not sent ahead")
+	}
+	s.has(tx.IssueStageAlone("T-142 · dev-remote", tx.IssueStageDeploy(), tx.IssueStageTest()))
+	s.press(tx.IssuesUndo())
+	s.sent(`"edit":{"stage":"build"}`)
+	// A stage it never was at is none it can go back to.
+	move(agentproto.IssueStagePlan)
+	if s.ctl.along.open {
+		t.Fatal("the run was never at that stage")
+	}
+
+	p := showPhone(t, a)
+	p.ctl.setStage(tx, []string{id}, agentproto.IssueStageBuild)
+	p.settle()
+	p.has(tx.IssueBackTitle(tx.IssueStageBuild()), tx.IssueBackLeave())
+	p.shot("phone-move-back")
+}
+
+// Closing or deleting a task asks whether its run ends too.
+func TestClosingATaskAsksAboutItsRun(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		a := newFakeApp()
+		id := runningTask(a)
+		s := showPage(t, a, 1208, 900)
+		if gone {
+			s.ctl.remove(tx, []string{id})
+		} else {
+			s.ctl.close(tx, []string{id}, agentproto.IssueCompleted)
+		}
+		s.settle()
+		s.has(tx.IssueEndTitle())
+		if !gone {
+			s.shot("close-with-run")
+		}
+		a.takeCalls()
+		s.press(tx.IssueEndGo())
+		s.sent(`"flow":"flow-2"`, `"do":"end"`)
+	}
+}
+
+// What came of a run is a comment of the task with its pictures. The task then
+// asks whether it is done, once for all that finished, and never closes itself.
+func TestWhatCameOfARunIsOnTheTask(t *testing.T) {
+	a := newFakeApp()
+	id := a.make(devRemote, 144, 3*time.Hour, agentproto.IssueOpen{Title: "导出成表格", Project: kongProject, Stage: agentproto.IssueStageTest, Description: "列表能存成一个表格文件。"})
+	run := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: devRemote, ID: "flow-3"}
+	a.goes(id, agentproto.FlowSummary{ID: run.ID, Name: "Development", State: agentproto.FlowOver, EndedHow: agentproto.FlowEnded, EndName: "Done"})
+	a.link(id, 2*time.Hour, kong, agentproto.ResourceLink{Resource: run, Relation: agentproto.RelationWorksOn, ResourceSeen: agentproto.ResourceSeen{Title: "Development", State: agentproto.SeenRunning}})
+	a.rec(id, 10*time.Minute, kong, agentproto.IssueRecord{Kind: agentproto.IssueRecordSeen, Seen: &agentproto.IssueSeen{
+		Resource: &run, ResourceSeen: agentproto.ResourceSeen{Title: "Development", State: agentproto.SeenClosed, Note: "Done"},
+	}})
+	text := "列表右上角多了「导出」，点一下就存成表格。\n\n中文表头在 Excel 里能正常显示。"
+	a.rec(id, 10*time.Minute, agentproto.IssueAuthor{Kind: agentproto.IssueByKong, Device: run.Device, ID: run.ID, Name: "Development"},
+		agentproto.IssueRecord{Kind: agentproto.IssueRecordComment, Comment: &agentproto.IssueComment{Text: &text, Files: []agentproto.IssueFile{
+			{Path: "1.png", Name: "list.png", Size: 9}, {Path: "2.png", Name: "excel.png", Size: 9}, {Path: "3.csv", Name: "sample.csv", Size: 9}, {Path: "4.png", Name: "gone.png", Size: 9},
+		}}})
+	s := showPage(t, a, 1208, 1100)
+	s.has(tx.IssueStandsFlowDone("开发"))
+	s.ctl.openTask(id)
+	s.settle()
+	s.has(tx.IssueFlowDoneNotice("开发"), "Workflow「开发」", "sample.csv", "gone.png")
+	if lines := strings.Join(s.Texts(), "\n"); strings.Contains(lines, tx.IssueFlowEnded("开发", "完成")) {
+		t.Errorf("that it is over is told twice, texts=%q", s.Texts())
+	}
+	s.shot("task-result")
+	s.press("excel.png")
+	if last := a.opened[len(a.opened)-1]; last != "picture excel.png of 2" {
+		t.Errorf("opened %q", a.opened)
+	}
+	s.press(tx.IssueNotYet())
+	s.sent(`"kept_open":true`)
+	s.hasNot(tx.IssueFlowDoneNotice("开发"))
+	if a.view(id).State != agentproto.IssueOpenState {
+		t.Error("the task closed by itself")
+	}
 }

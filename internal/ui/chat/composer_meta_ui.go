@@ -209,7 +209,8 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 	// bound sessions and opens Thread Details on tap, leaving the bottom bar uncluttered.
 	showFolderSelect := !isSideChat && !boundPhoneSession && (hasProj || len(a.AgentUserProjects()) > 0 || a.gwMgr.HasRemoteHosts())
 	newHive := args.hive && blk != nil && blk.SessionID == ""
-	showBranch := !boundPhoneSession && !newHive && ((isRepo && branch != "") || len(proj.TrackedRepos) >= 2)
+	talk, _ := a.TalkOf(blk) // a chat about a Workflow changes no files
+	showBranch := !boundPhoneSession && !newHive && talk.About == "" && ((isRepo && branch != "") || len(proj.TrackedRepos) >= 2)
 	// Reserve room for the model name before showing secondary labels in the side pane.
 	compactSideChat := sideChatRow && columnWidth < 390
 	iconOnlyBranch := sideChatRow && columnWidth < 280

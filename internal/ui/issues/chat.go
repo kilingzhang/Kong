@@ -417,6 +417,7 @@ func (ctl *Controller) RenderDialogs(c *ui.Context, a Args) {
 	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
 	d.makeDialog(c)
 	d.moveDialog(c)
+	d.alongDialog(c)
 	d.stagesDialog(c)
 }
 

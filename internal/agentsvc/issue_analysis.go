@@ -383,7 +383,7 @@ func (s *Service) readOutsideChat(ctx context.Context, a *issueAnalysis) (string
 		}
 		return "", ErrNoIssueModel
 	}
-	return gw.ask(ctx, a.prompt(s.issueNameOf, true), analysisTokens)
+	return gw.ask(ctx, a.prompt(s.issueNameOf, true), analysisTokens, true)
 }
 
 func (s *Service) sampleCodexChat(ctx context.Context, a *issueAnalysis) (string, error) {

@@ -27,16 +27,18 @@ type ActivityEvent struct {
 	Persist                 bool
 	KeepUntilCleared        bool
 	HideClose               bool
-	// Bot marks a bot's message: it is also told while no window is open, and
-	// the Dock badge counts its bot instead of it. Face is the bot's, and the
-	// notice shows the whole message at once.
+	// Message marks what somebody has to tell the user: it is also told while
+	// no window is open, and the notice shows the whole message at once.
+	Message bool
+	// Bot marks the message of a bot. The Dock badge counts its bot instead of
+	// it, and Face is the bot's.
 	Bot  bool
 	Face *kit.BotFace
 }
 
 const (
-	noticeTime    = 4 * time.Second
-	botNoticeTime = 8 * time.Second // a message takes longer to read
+	noticeTime        = 4 * time.Second
+	messageNoticeTime = 8 * time.Second // a message takes longer to read
 )
 
 type NotificationRuntime struct {
@@ -165,8 +167,8 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 			ctl.Notices.EventUntil[e.ID] = deadline
 		}
 	}
-	// A bot's message shows once: the system's notice is enough.
-	bySystem := e.Bot && kit.PlatformDesktop && p.System && s.System && (runtime.GOOS != "darwin" || ctl.Notices.Permission == "authorized")
+	// A message shows once: the system's notice is enough.
+	bySystem := e.Message && kit.PlatformDesktop && p.System && s.System && (runtime.GOOS != "darwin" || ctl.Notices.Permission == "authorized")
 	if p.Tabs && s.Tabs && !sameActiveEvent && !bySystem {
 		prev := ctl.Notices.Toast
 		sameActiveToast := e.ID != "" && prev != nil && prev.ID == e.ID && ctl.Notices.PreviewPos < 0 && !time.Now().After(ctl.Notices.Until)
@@ -180,25 +182,25 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 		ctl.Notices.PreviewPos = -1
 		if !sameActiveToast {
 			ctl.Notices.InstanceSeq++
-			ctl.Notices.Expanded = e.Bot
+			ctl.Notices.Expanded = e.Message
 			ctl.Notices.ShownAt = time.Time{}
 			ctl.Notices.PendingReveal = true
 		}
 		switch {
 		case e.Persist:
 			ctl.Notices.Until = now.Add(24 * time.Hour)
-		case e.Bot:
-			ctl.Notices.Until = now.Add(botNoticeTime)
+		case e.Message:
+			ctl.Notices.Until = now.Add(messageNoticeTime)
 		default:
 			ctl.Notices.Until = now.Add(noticeTime)
 		}
 	}
-	// The event of a bot stays, so its notice needs a push to go away.
-	passes := e.Bot && !e.Persist && ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == e.ID
+	// The event of a message stays, so its notice needs a push to go away.
+	passes := e.Message && !e.Persist && ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == e.ID
 	count := ctl.notificationDockCountLocked()
 	ctl.Notices.Mu.Unlock()
 	if passes {
-		time.AfterFunc(botNoticeTime, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
+		time.AfterFunc(messageNoticeTime, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
 	}
 	if !deadline.IsZero() {
 		time.AfterFunc(noticeTime, func() {
@@ -209,7 +211,7 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 	if win != nil {
 		mygo.App.SetBadgeCount(count)
 	}
-	reachable := win != nil || e.Bot && mygo.App.IsReady()
+	reachable := win != nil || e.Message && mygo.App.IsReady()
 	if !inAppOnly && !sameActiveEvent && prefs.NotificationSoundsSupported() && p.SoundEnabled(s) && (reachable || ctl.Notices.Service != nil) {
 		if svc, err := ctl.notificationService(); err == nil {
 			if err = svc.Play(s.SoundName, p.Volume); err != nil {
@@ -233,8 +235,8 @@ func (ctl *Controller) dispatchSystemNotificationAsync(e ActivityEvent) {
 	go func() {
 		if runtime.GOOS == "darwin" {
 			state, authErr := ctl.notificationAuthorization()
-			if e.Bot && authErr == nil && state == "not-determined" {
-				// The first message of a bot is the moment to ask.
+			if e.Message && authErr == nil && state == "not-determined" {
+				// The first message is the moment to ask.
 				state, authErr = ctl.requestNotificationAuthorization()
 			}
 			if authErr != nil {

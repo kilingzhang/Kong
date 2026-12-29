@@ -318,9 +318,15 @@ type FlowOwner struct {
 	// Bot that it is a run of.
 	Own     bool   `json:"own,omitempty"`
 	Routine string `json:"routine,omitempty"`
-	// Task is the task that a chat or a Bot worked on when the run was started
-	// there. The run counts for that task as one of its own does.
+	// Task is the task that the chat or the Bot of the run works on. The run
+	// counts for that task as one of its own does.
 	Task IssueRef `json:"task,omitzero"`
+}
+
+// HasChat reports whether the owner has a chat that hears of the run and tells
+// the user. Of any other run the user hears from Kong.
+func (o FlowOwner) HasChat() bool {
+	return o.ID != "" && (o.Kind == FlowOwnerChat || o.Kind == FlowOwnerBot)
 }
 
 // ForTask is the task a run counts for: the one it belongs to, or the one that
@@ -347,6 +353,9 @@ type FlowFinding struct {
 	// Remark marks a matter of taste: it goes to the user and holds
 	// nothing up.
 	Remark bool `json:"remark,omitempty"`
+	// Unsure marks what could be neither proven nor disproven: it stands open,
+	// and nobody settles it unless the user picks it.
+	Unsure bool `json:"unsure,omitempty"`
 	// ByUser marks what the user said.
 	ByUser bool `json:"by_user,omitempty"`
 	// Fact marks the finding of a condition of the judge that does not hold,
@@ -411,6 +420,8 @@ type FlowRecord struct {
 	Call     *FlowCall     `json:"call,omitempty"`
 	Spent    *FlowSpent    `json:"spent,omitempty"`
 	Limit    *FlowLimit    `json:"limit,omitempty"`
+	Task     *FlowTask     `json:"task,omitempty"`
+	Filed    *FlowFiled    `json:"filed,omitempty"`
 }
 
 // FlowStart is a flow's first record: a whole copy of what it runs.
@@ -450,6 +461,8 @@ type FlowStart struct {
 	Allowed []string `json:"allowed,omitempty"`
 	// Files are what the user attached, on the computer of the owner's chat.
 	Files []string `json:"files,omitempty"`
+	// Chosen says why Kong picked this Workflow, when the user left that to it.
+	Chosen string `json:"chosen,omitempty"`
 	// Hook is the key of the run's address, for calls from outside.
 	Hook string `json:"hook,omitempty"`
 }
@@ -542,6 +555,8 @@ type FlowWork struct {
 	// stuck; Results are what it leaves under a name.
 	Text    string            `json:"text,omitempty"`
 	Results map[string]string `json:"results,omitempty"`
+	// Shown is what it leaves for the user to read.
+	Shown *FlowShown `json:"shown,omitempty"`
 	// Exit is the exit a script named.
 	Exit string `json:"exit,omitempty"`
 	// Input is what a script is handed, as JSON. It is kept when the work
@@ -646,6 +661,9 @@ type FlowAnswer struct {
 	First bool `json:"first,omitempty"`
 	// Covers are later nodes that reach others this yes is for as well.
 	Covers []string `json:"covers,omitempty"`
+	// Pick are the findings the answer is about, by their keys, where the user
+	// left some out. Those are not taken along.
+	Pick []string `json:"pick,omitempty"`
 }
 
 // What is done about a flow that makes no progress (6.2).
@@ -810,6 +828,7 @@ type FlowVisit struct {
 	LeftMs    int64             `json:"left_ms,omitempty"`
 	Text      string            `json:"text,omitempty"`
 	Results   map[string]string `json:"results,omitempty"`
+	Shown     *FlowShown        `json:"shown,omitempty"`
 	Facts     []FlowFact        `json:"facts,omitempty"`
 	// Steps are the calls its script made, shortened; Log, the end of what
 	// the script printed.
@@ -871,51 +890,6 @@ type FlowChange struct {
 	Ops  []FlowOp    `json:"ops"`
 }
 
-// How a node of a run differs from the Workflow the run began as.
-const (
-	// FlowFitAdded: the Workflow has no such node.
-	FlowFitAdded = "added"
-	// FlowFitOut: left out, switched off or taken out of the drawing.
-	FlowFitOut = "out"
-	// FlowFitOn: the Workflow leaves it out, and this run does it.
-	FlowFitOn = "on"
-	// FlowFitChanged: what it is told, who does it, or how it is judged.
-	FlowFitChanged = "changed"
-	// FlowFitWays: only where its exits lead.
-	FlowFitWays = "ways"
-)
-
-// FlowFit is one node in which a run differs from the Workflow it began
-// as, with the last change that made it so.
-type FlowFit struct {
-	Node string `json:"node"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	How  string `json:"how"`
-	// Gone says a node that was left out is no longer in the drawing.
-	Gone bool        `json:"gone,omitempty"`
-	By   IssueAuthor `json:"by"`
-	Why  string      `json:"why,omitempty"`
-	AtMs int64       `json:"at_ms,omitempty"`
-	// Kept says the Workflow has it too by now.
-	Kept bool `json:"kept,omitempty"`
-	// Runs is how many runs of the Workflow made this change, this one
-	// counted, where that is enough for Kong to offer it to the Workflow:
-	// the Workflow has it not, and the user did not say no to it.
-	Runs int `json:"runs,omitempty"`
-}
-
-// What a version of a Workflow says it changed when it took what a run did
-// to a node, with the node's name. The app reads them back to say so in the
-// reader's language.
-const (
-	FlowChangedRunAdded   = "From a run: added %s."
-	FlowChangedRunOut     = "From a run: left out %s."
-	FlowChangedRunOn      = "From a run: switched on %s."
-	FlowChangedRunChanged = "From a run: changed %s."
-	FlowChangedRunWays    = "From a run: new ways from %s."
-)
-
 // FlowSummary is a flow in a list.
 type FlowSummary struct {
 	ID string `json:"id"`
@@ -942,27 +916,44 @@ type FlowSummary struct {
 	// Steps says in a letter each how far its nodes are, in the order of the
 	// work.
 	Steps string `json:"steps,omitempty"`
-	// Stage is the task stage of the node it stands at.
-	Stage       string `json:"stage,omitempty"`
-	EndedHow    string `json:"ended_how,omitempty"`
-	EndName     string `json:"end_name,omitempty"`
-	StartedAtMs int64  `json:"started_at_ms"`
-	UpdatedAtMs int64  `json:"updated_at_ms"`
-	EndedAtMs   int64  `json:"ended_at_ms,omitempty"`
-	LastSeq     int64  `json:"last_seq"`
+	// Stage is the task stage of the node it stands at, and Stages those it
+	// can be sent back to, in the order of the work.
+	Stage       string   `json:"stage,omitempty"`
+	Stages      []string `json:"stages,omitempty"`
+	EndedHow    string   `json:"ended_how,omitempty"`
+	EndName     string   `json:"end_name,omitempty"`
+	StartedAtMs int64    `json:"started_at_ms"`
+	UpdatedAtMs int64    `json:"updated_at_ms"`
+	EndedAtMs   int64    `json:"ended_at_ms,omitempty"`
+	LastSeq     int64    `json:"last_seq"`
+	// TaskSeq is the record that said which task it counts for, 0 for the
+	// start.
+	TaskSeq int64 `json:"task_seq,omitempty"`
 	// Use is what all its turns used.
 	Use ModelUse `json:"use,omitzero"`
+}
+
+// Called is what a run is called: what it belongs to, or its own name. The run
+// of a Bot is one of many, so its own name says more.
+func (s FlowSummary) Called() string {
+	if s.Owner.Title != "" && s.Owner.Kind != FlowOwnerBot {
+		return s.Owner.Title
+	}
+	return s.Name
 }
 
 // Flow is a whole flow, as a run is shown.
 type Flow struct {
 	FlowSummary
 	Wanted   string    `json:"wanted,omitempty"`
+	Chosen   string    `json:"chosen,omitempty"`
 	Folder   string    `json:"folder,omitempty"`
 	Worktree bool      `json:"worktree,omitempty"`
 	Branch   string    `json:"branch,omitempty"`
 	Mode     string    `json:"mode,omitempty"`
 	Who      FlowAgent `json:"who,omitzero"`
+	// Allowed are the nodes that reach others and need no yes of their own.
+	Allowed []string `json:"allowed,omitempty"`
 	// Limit is how many tokens it may use before it asks the user.
 	Limit   int64           `json:"limit,omitempty"`
 	Drawing FlowDrawing     `json:"drawing"`
@@ -975,6 +966,8 @@ type Flow struct {
 	Fits []FlowFit `json:"fits,omitempty"`
 	// Remarks are matters of taste the judges left for the user.
 	Remarks []FlowFinding `json:"remarks,omitempty"`
+	// Filed are the findings that are tasks of their own now.
+	Filed []FlowFiled `json:"filed,omitempty"`
 	// Hook is the address for calls from outside, where a node listens for
 	// one, and Calls are those that came, shortened.
 	Hook  *BotWebhook `json:"hook,omitempty"`

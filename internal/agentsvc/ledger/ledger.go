@@ -229,6 +229,31 @@ func (l *Ledger) Record(ctx context.Context, w Work) (noted bool, err error) {
 	return true, l.tellOpenLocked(ctx, folders)
 }
 
+// Committed looks for commits after a turn in folder that changed no files. Such
+// a turn may have committed what a task still shows as not committed.
+func (l *Ledger) Committed(ctx context.Context, folder string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if folder == "" || len(l.state.Open) == 0 {
+		return nil
+	}
+	store, ok := gitfacts.StoreOf(folder)
+	if !ok { // not the top of a repository
+		repo, err := gitfacts.Open(ctx, folder)
+		if err != nil {
+			return nil
+		}
+		store = repo.Store
+	}
+	if !slices.ContainsFunc(l.state.Open, func(o open) bool {
+		waits, ok := gitfacts.StoreOf(o.Folder)
+		return ok && waits == store
+	}) {
+		return nil
+	}
+	return l.lookLocked(ctx, store)
+}
+
 func (l *Ledger) firstOf(rows []kongdb.IssueChangeRow, store string) int64 {
 	first := l.nowMs()
 	for _, r := range rows {

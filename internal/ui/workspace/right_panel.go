@@ -522,6 +522,7 @@ func (w *Controller) hideRightPanelBlock(win *kit.WorkspaceWindow, rpBlk, anchor
 		w.DestroyHiddenRightPanel(ownerKey)
 	}
 	w.HiddenRightPanels[ownerKey] = hidden
+	w.shutWorkflowTalk(rp.Surfaces...)
 
 	wasFocused := win.FocusedBlockID == rpBlk.ID
 	if win.ZoomedBlockID == rpBlk.ID {

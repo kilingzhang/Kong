@@ -890,6 +890,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
 	}
+	sess.Talk = opts.Talk
 	if err := s.appendSessionLocked(&sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}

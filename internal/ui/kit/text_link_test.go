@@ -135,6 +135,8 @@ func TestScanTextTasks(t *testing.T) {
 		"T-7 · gamepad, T-8 · dev-other, T-9 · x":   nil,
 		"T-1 day, T-1000, plain T-1 and T-0 · game": nil,
 		"release/T-1 · game and ABT-1 · game":       nil,
+		"#T-1 · game, 做#T-2 · dev":                  {"T-1 · game", "T-2 · dev"},
+		"page#T-1 · game and ##T-1 · game":          nil,
 		"T-1 · \uFFFC":                              nil,
 		"T-1 · \nT-2 · dev":                         {"T-2 · dev"},
 		"cut off \xff T-1 · game\xff":               {"T-1 · game"},

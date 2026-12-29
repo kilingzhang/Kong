@@ -3,26 +3,18 @@ package workflows
 import (
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // backCard asks how to send a run back: where to, going on from what is
 // there or starting over, and why.
 type backCard struct {
-	// from is the node that asked the user and heard "change it"; "" when
-	// the user picked the node to go back to, which then is the only one.
-	from string
-	to   string
-	// targets are the nodes the drawn ways back of from lead to, the one its
-	// answer alone would take first.
-	targets []string
-	// wire is the drawn way from from to to, nil when none leads there.
-	wire *wire
+	to string
 	// over puts the work back to how it was before the node, and a fresh
 	// session does it.
 	over bool
@@ -327,10 +319,7 @@ func (d *pen) release(b *board) {
 	if dr.mode == "" || dr.moved {
 		return
 	}
-	switch c := b.card; {
-	case dr.mode == "node" && c != nil && c.from != "" && b.canGoBack(c.from, dr.key):
-		// With the card open, a press on an earlier node picks that one.
-		b.aim(dr.key)
+	switch {
 	case dr.mode == "node" && b.starts() && b.isStart(dr.key):
 		d.ctl.startOf(b.key)
 	case dr.mode == "node":
@@ -372,98 +361,45 @@ func (d *pen) doTool(b *board, n *node, do string) {
 	}
 }
 
-// answer gives the user's answer to a node that asks. "Change it" asks first
-// where the work goes back to, and how.
 // asksWhere reports whether an answer of a node that asks sends the work
-// back along a drawn way, so that the user is asked where to.
+// back along a drawn way: that is said in words.
 func (b *board) asksWhere(n *node, exit string) bool {
 	return n.Kind == agentproto.FlowNodeAsk && exit == agentproto.FlowExitNo && len(b.graph.Out(n.ID, exit)) > 0
 }
 
+// answer gives the answer that was pressed on the face of a node that asks.
+// "Change it" opens its panel with the caret where the user says what.
 func (d *pen) answer(b *board, n *node, exit string) {
 	if b.asksWhere(n, exit) {
-		c := &backCard{from: n.ID}
-		ways := b.graph.Out(n.ID, exit)
-		// The way that is taken when no reason is given comes first.
-		slices.SortStableFunc(ways, func(x, y agentproto.FlowWire) int {
-			switch {
-			case x.Default && !y.Default:
-				return -1
-			case y.Default && !x.Default:
-				return 1
-			}
-			return 0
-		})
-		for _, w := range ways {
-			if !slices.Contains(c.targets, w.To) {
-				c.targets = append(c.targets, w.To)
-			}
-		}
-		b.card, b.sel = c, n.ID
-		b.aim(c.targets[0])
+		b.sel, b.write = n.ID, true
 		return
 	}
-	d.act(b, agentproto.FlowAct{Do: agentproto.FlowDoAnswer, Node: n.ID, Exit: exit})
+	d.act(b, d.answerAct(b, agentproto.FlowDecideAnswer{Exit: exit}))
 }
 
-// aim points the open card at a node.
-func (b *board) aim(to string) {
-	c := b.card
-	if c == nil {
-		return
-	}
-	c.to, c.wire = to, nil
-	for _, w := range b.wires {
-		if w.From == c.from && w.To == to && w.back {
-			c.wire = w
-		}
-	}
-	b.frame()
-}
-
-// frame brings both ends of the way the card would send the run into view
-// above the card, no larger than they show now.
+// frame brings the node the card would send the run back to into view above
+// the card, no larger than it shows now.
 func (b *board) frame() {
 	c := b.card
 	if c == nil {
 		return
 	}
 	const under = 260 // the card stands over the lower part of the canvas
-	box, whole := kit.CanvasBounds{}, true
-	for _, id := range []string{c.from, c.to} {
-		n := b.node(id)
-		if n == nil {
-			continue
-		}
-		x, y := n.place()
-		box = box.Add(x, y, n.w, n.base())
-		_, y1 := b.view.Screen(x, y+n.base())
-		whole = whole && b.inView(n) && y1 <= b.rect.H-under
-	}
-	if whole || box.Empty() || b.rect.H < under+160 {
+	n := b.node(c.to)
+	if n == nil {
 		return
 	}
-	if c.wire != nil {
-		for _, p := range c.wire.pts {
-			box = box.Add(p.X, p.Y, 0, 0)
-		}
+	x, y := n.place()
+	if _, y1 := b.view.Screen(x, y+n.base()); b.inView(n) && y1 <= b.rect.H-under || b.rect.H < under+160 {
+		return
 	}
+	box := kit.CanvasBounds{}.Add(x, y, n.w, n.base())
 	if b.before == nil {
 		cx, cy := b.view.World(b.rect.W/2, b.rect.H/2)
 		b.before = &look{b.view.Z, cx, cy}
 	}
 	z, cx, cy := kit.CanvasFit(box, b.rect.W, b.rect.H-under, 96, 96, b.before.z)
 	b.view.GlideTo(z, cx, cy+under/2/z, b.rect.W, b.rect.H, .4)
-}
-
-// canGoBack reports whether a run may be sent back from a node that asks to
-// another: one that stands before it and that the run has passed.
-func (b *board) canGoBack(from, to string) bool {
-	n := b.node(to)
-	if n == nil || from == to || n.visit == nil || n.small() {
-		return false
-	}
-	return b.graph.Behind(from)[to]
 }
 
 // goBack does what the card says.
@@ -475,10 +411,6 @@ func (d *pen) goBack(b *board) {
 	in := agentproto.FlowAct{Do: agentproto.FlowDoBack, Node: c.to, Text: c.why}
 	if c.over {
 		in.How = agentproto.FlowStartOver
-	}
-	if c.from != "" && !c.over && len(c.targets) > 0 && c.targets[0] == c.to {
-		// The answer alone takes the drawn way.
-		in = agentproto.FlowAct{Do: agentproto.FlowDoAnswer, Node: c.from, Exit: agentproto.FlowExitNo, Text: c.why}
 	}
 	c.busy = true
 	d.actThen(b, in, func(ok bool) {
@@ -498,7 +430,12 @@ func (d *pen) goBack(b *board) {
 func (d *pen) act(b *board, in agentproto.FlowAct) { d.actThen(b, in, nil) }
 
 func (d *pen) actThen(b *board, in agentproto.FlowAct, then func(ok bool)) {
-	ctl, title := d.ctl, d.tx.FlowActFailed()
+	d.ctl.act(b, d.tx, in, then)
+}
+
+// act does something to the run on a canvas, and says why it could not.
+func (ctl *Controller) act(b *board, tx locales.Messages, in agentproto.FlowAct, then func(ok bool)) {
+	title := tx.FlowActFailed()
 	in.Flow = b.key.run
 	ctl.flows().Act(in, func(_ *agentchat.FlowEntry, err error) {
 		if err != nil {

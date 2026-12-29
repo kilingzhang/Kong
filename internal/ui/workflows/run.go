@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -27,7 +28,7 @@ type answer struct {
 }
 
 // answerMore stands on a node's face for the answers it has no room for: a
-// press opens the node's panel, which has them all.
+// press opens the node's panel, whose question has them all.
 const answerMore = "\x00more"
 
 // asked is the question the script of a node waits on, nil when the node
@@ -142,7 +143,7 @@ func (k *ink) buttons(n *node, rect ui.Rect, z, a float32, answers []answer) {
 	if w := b.asked(n); w != nil {
 		// What its script asks stands over the answers.
 		small := kit.FontCaption * z
-		k.text(rect.X+10*z, rect.Y+(headH+13)*z-small*.66, k.fit(firstLine(kit.FlowWhy(d.tx, w.Text)), small, kit.WeightRegular, "", rect.W-20*z), small, kit.WeightRegular, d.tones.Secondary.Alpha(a))
+		k.text(rect.X+10*z, rect.Y+(headH+13)*z-small*.66, k.fit(plainLine(kit.FlowWhy(d.tx, w.Text)), small, kit.WeightRegular, "", rect.W-20*z), small, kit.WeightRegular, d.tones.Secondary.Alpha(a))
 	}
 	for i, box := range b.answerBoxes(n, len(answers)) {
 		at := ui.Rect{X: rect.X + (box.X-n.x)*z, Y: rect.Y + (box.Y-n.y)*z, W: box.W * z, H: box.H * z}
@@ -222,7 +223,7 @@ func (k *ink) stripLine(n *node, strip ui.Rect, z float32, state string, near, d
 	marked := func() { left, room = left+15*z, room-15*z }
 	switch state {
 	case agentproto.FlowNodeRunning:
-		w := k.text(left, top, d.tx.FlowWorking(), size, kit.WeightRegular, d.p.Text.Alpha(near))
+		w := k.text(left, top, k.fit(b.working(d, n), size, kit.WeightRegular, "", room-9*z), size, kit.WeightRegular, d.p.Text.Alpha(near))
 		if !d.still {
 			on := .35 + .45*k.beat()
 			k.p.Fill(ui.Rect{X: left + w + 3*z, Y: cy - 6*z, W: 5.5 * z, H: 12 * z}, d.st.Running.Alpha(on*near), 1.5*z)
@@ -275,7 +276,7 @@ func (k *ink) told(n *node, strip ui.Rect, z, a float32) {
 	if strip.H > 30*z && n.Kind == agentproto.FlowNodeCheck {
 		for i, c := range n.Holds {
 			font := ""
-			if c.Kind == agentproto.FlowFactCommand {
+			if bareCommand(d.tx, c) {
 				font = k.mono
 			}
 			k.textf(left, strip.Y+(13+float32(i)*18)*z-size*.66, k.fit(condWords(d.tx, c), size, kit.WeightRegular, font, room), size, kit.WeightRegular, d.tones.Secondary.Alpha(a), font)
@@ -340,7 +341,7 @@ func (k *ink) rows(n *node, strip ui.Rect, z, a float32) {
 			ww += 8 * z
 		}
 		font := ""
-		if c.Kind == agentproto.FlowFactCommand {
+		if bareCommand(d.tx, c) {
 			font = k.mono
 		}
 		k.textf(strip.X+27*z, cy-size*.66, k.fit(condWords(d.tx, c), size, kit.WeightRegular, font, strip.W-37*z-ww), size, kit.WeightRegular, col.Alpha(a), font)
@@ -367,7 +368,7 @@ func (b *board) waitWords(n *node, d *pen) string {
 	case agentproto.FlowWaitFact:
 		// Why it cannot be told now, or what is waited for.
 		if s := say(d.tx, n.visit.Wait.Text); s != "" {
-			return firstLine(kit.FlowWhy(d.tx, s))
+			return plainLine(kit.FlowWhy(d.tx, s))
 		}
 		for _, f := range n.visit.Facts {
 			if f.Pending && f.Cond >= 0 && f.Cond < len(n.Holds) {
@@ -400,14 +401,14 @@ func (b *board) result(n *node, d *pen) string {
 	case n.state == agentproto.FlowNodeFailed || agentproto.FlowExitFails(v.Exit):
 		for _, f := range v.Findings {
 			if !f.Remark && f.Text != "" {
-				line := firstLine(b.finding(tx, f, true))
+				line := plainLine(b.finding(tx, f, true))
 				if len(v.Findings) > 1 {
 					return tx.FlowResultFindings(line, len(v.Findings)-1)
 				}
 				return line
 			}
 		}
-		if line := firstLine(leftWords(tx, n, *v)); line != "" {
+		if line := plainLine(leftWords(tx, n, *v)); line != "" {
 			return line
 		}
 		return tx.FlowResultSentBack()
@@ -416,7 +417,7 @@ func (b *board) result(n *node, d *pen) string {
 	case n.Kind == agentproto.FlowNodeCheck && len(n.Holds) > 0:
 		return tx.FlowResultHolds(len(n.Holds))
 	}
-	if line := firstLine(leftWords(tx, n, *v)); line != "" {
+	if line := plainLine(leftWords(tx, n, *v)); line != "" {
 		return line
 	}
 	return tx.FlowResultDone()
@@ -437,7 +438,7 @@ func (b *board) finding(tx locales.Messages, f agentproto.FlowFinding, short boo
 	switch {
 	case short:
 		return condWords(tx, c)
-	case c.Kind == agentproto.FlowFactCommand:
+	case bareCommand(tx, c):
 		return tx.FlowFindingCommand(c.Command)
 	}
 	return tx.FlowFindingWords(condWords(tx, c))
@@ -522,6 +523,32 @@ func (d *pen) toolWord(n *node, do string) string {
 		return d.tx.FlowDoGive()
 	}
 	return d.openWord(n.visit)
+}
+
+// doing is what the agent of a node says it is doing, "" where nobody said.
+func (b *board) doing(d *pen, n *node) string {
+	if b.entry == nil || n.visit == nil || n.visit.Session == nil || b.state(n) != agentproto.FlowNodeRunning {
+		return ""
+	}
+	return d.ctl.host.Doing(b.entry.ServerID, *n.visit.Session)
+}
+
+// working is the line of a node that works: what its agent says it is doing,
+// or only that it works.
+func (b *board) working(d *pen, n *node) string {
+	return cmp.Or(b.doing(d, n), d.tx.FlowWorking())
+}
+
+// lineWords adds to where a run stands what the agent there is doing.
+func (b *board) lineWords(d *pen, at string) string {
+	for _, n := range b.nodes {
+		if len(b.entry.At) > 0 && n.Name == b.entry.At[0] {
+			if does := b.doing(d, n); does != "" {
+				return at + " · " + does
+			}
+		}
+	}
+	return at
 }
 
 // openWord is the button that leads to who does a visit: its session, or the

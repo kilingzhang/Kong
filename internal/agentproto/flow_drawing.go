@@ -1,6 +1,8 @@
 package agentproto
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -499,6 +501,28 @@ func (d FlowDrawing) Marks() []FlowMark {
 		}
 	}
 	return marks
+}
+
+// MarkWords says what does not add up, and at which node: by its name, or by
+// its ID when it has none of its own.
+func (d FlowDrawing) MarkWords(m FlowMark) string {
+	n, ok := d.Node(m.Node)
+	if !ok {
+		return m.Text
+	}
+	text := m.Text
+	for _, w := range d.Wires {
+		if m.Code == FlowMarkWire && w.ID == m.Wire {
+			text = fmt.Sprintf("%s The wire is from %q, exit %q, to %q, and the exits of this node are %s.", text, w.From, w.Exit, w.To, cmp.Or(strings.Join(FlowExitsOf(n), ", "), "none"))
+		}
+	}
+	name := n.Name
+	for _, o := range d.Nodes {
+		if o.ID != n.ID && o.Name == n.Name {
+			name = n.ID
+		}
+	}
+	return fmt.Sprintf("%q: %s", cmp.Or(name, n.ID), text)
 }
 
 // meetMarks marks where ways that run side by side meet outside a Join. A

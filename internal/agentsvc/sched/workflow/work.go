@@ -329,9 +329,10 @@ func (m *Module) noTurn(ctx context.Context, id, visit, why string) {
 // have finished: it is asked to go on. After two such turns in a row that
 // changed nothing, Kong changes to a fresh session once, and then asks the
 // user (docs/specs/workflows.md 9, 6.2).
-func (m *Module) rested(ctx context.Context, id, sessionID string, outcome agentsvc.TurnOutcome) {
-	st, err := m.flows.State(id)
-	if err != nil || st.Phase() != agentproto.FlowRunning {
+// st is the run as it stood when the turn ended.
+func (m *Module) rested(ctx context.Context, st *flow.State, sessionID string, outcome agentsvc.TurnOutcome) {
+	id := st.ID()
+	if st.Phase() != agentproto.FlowRunning {
 		return
 	}
 	v, ok := seatVisit(st, sessionID)
@@ -339,8 +340,8 @@ func (m *Module) rested(ctx context.Context, id, sessionID string, outcome agent
 		m.restedStep(ctx, st, sessionID, outcome)
 		return
 	}
-	if v.Work != agentproto.FlowWorkStarted {
-		return
+	if v.Work != agentproto.FlowWorkStarted || v.Wait != nil && v.Wait.For == agentproto.FlowWaitStuck {
+		return // it said so, or the user has the node now
 	}
 	node, _ := st.Graph().Node(v.Node)
 	if _, leads := m.hiveOf(v); leads || wantsHive(node) && v.Hive == "" {
@@ -408,12 +409,16 @@ func (m *Module) changeHead(ctx context.Context, st *flow.State, r *run, node ag
 	m.setOut(ctx, st, r, v.ID, c.SessionRef, node, fmt.Sprintf("Your node of the Workflow run is ready: %s. %s", node.Name, why))
 }
 
+// whichTool tells a session that has not found the flow tool where it is:
+// agents have looked for it among the methods of kong_api, which end no node.
+const whichTool = ` That is the tool named flow, a tool of its own: no method of kong_api does it.`
+
 // sayHow tells a session how it says that its node is over.
 func sayHow(node agentproto.FlowNode) string {
 	if node.Kind == agentproto.FlowNodeReview {
-		return `When you have judged it, call the flow tool with action "verdict". If you wait for the user, they write to you here.`
+		return `When you have judged it, call the flow tool with action "verdict".` + whichTool + ` If you wait for the user, they write to you here.`
 	}
-	return `When it is finished, call the flow tool with action "done" and a few lines for the next node. When it cannot be done this way, call it with action "stuck" and the reason. If you wait for the user, they write to you here.`
+	return `When it is finished, call the flow tool with action "done" and a few lines for the next node. When it cannot be done this way, call it with action "stuck" and the reason.` + whichTool + ` If you wait for the user, they write to you here.`
 }
 
 // tend looks after work that is under way: it wakes a session that should

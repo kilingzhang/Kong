@@ -106,26 +106,51 @@ func (s IssueSummary) Now(live IssueLive, blockers []IssueSummary) IssueNow {
 	return IssueNow{Activity: IssueNotStarted}
 }
 
-// Merged returns a request of an open issue that was merged and that the user
-// has not been asked about yet, or nil.
-func (s IssueSummary) Merged(live IssueLive) *ResourceLink {
+// Finished returns what may have finished an open issue and what the user has
+// not been asked about yet: requests that were merged, and then runs of a
+// Workflow that reached their end while nothing works on the issue any more. An
+// issue that a schedule works on is never finished by one of its runs.
+func (s IssueSummary) Finished(live IssueLive) []ResourceLink {
 	if s.State != IssueOpenState {
 		return nil
 	}
+	var merged, ended []ResourceLink
+	busy := false
 	for _, l := range s.Links {
-		if l.Kind != ResourceRequest || !l.Counts() || l.KeptOpen {
+		if !l.Counts() {
 			continue
 		}
-		if live != nil {
+		if live != nil && (l.Kind == ResourceRequest || l.Kind == ResourceFlow || l.Kind == ResourceSession || l.Kind == ResourceHive) {
 			if seen, ok := live(l.Resource); ok {
 				l.ResourceSeen = seen
 			}
 		}
-		if l.State == SeenMerged {
-			return &l
+		switch l.Kind {
+		case ResourceRequest:
+			if l.State == SeenMerged && !l.KeptOpen {
+				merged = append(merged, l)
+			}
+		case ResourceFlow:
+			busy = busy || l.State == SeenRunning || l.State == SeenWaiting || l.State == SeenIdle
+			if l.EndedWell() && !l.KeptOpen {
+				ended = append(ended, l)
+			}
+		case ResourceSession, ResourceHive:
+			busy = busy || l.Current() && (l.State == SeenRunning || l.State == SeenWaiting)
+		case ResourceSchedule:
+			busy = busy || l.Relation == RelationWorksOn && l.State != SeenClosed && l.State != SeenGone
 		}
 	}
-	return nil
+	if busy {
+		return merged
+	}
+	return append(merged, ended...)
+}
+
+// EndedWell reports whether the link is a run that reached an end, and was not
+// stopped.
+func (l ResourceLink) EndedWell() bool {
+	return l.Kind == ResourceFlow && l.State == SeenClosed && l.Note != ""
 }
 
 // IssueBlockers lists, for every issue, the open ones that say they block it.
@@ -207,14 +232,18 @@ func RoomSeen(r Room, nowMs int64) ResourceSeen {
 
 // FlowSeen is how a run of a Workflow looks to an issue that links it: at
 // work, waiting for the user with what it asks, standing still while it is
-// paused, and closed once it is over, with the name of the end it reached.
+// paused, and closed once it is over, with the name of the end it reached. One
+// that was stopped has no such name.
 func FlowSeen(sum FlowSummary, nowMs int64) ResourceSeen {
 	seen := ResourceSeen{Title: sum.Name, State: SeenIdle, SeenAtMs: nowMs}
 	switch {
 	case sum.EndedAtMs < 0:
 		seen.State = SeenGone
 	case sum.State == FlowOver:
-		seen.State, seen.Note = SeenClosed, sum.EndName
+		seen.State = SeenClosed
+		if sum.EndedHow != FlowStopped {
+			seen.Note = firstOf(sum.EndName, "Done")
+		}
 	case sum.State == FlowWaiting:
 		seen.State, seen.Note = SeenWaiting, firstLine(sum.Asks)
 	case sum.State == FlowRunning:

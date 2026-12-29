@@ -99,6 +99,7 @@ func (s *Service) WorkOnIssue(sessionID string, ref agentproto.IssueRef, how iss
 	s.leftHive(updated, was, false)
 	s.linkIssue(updated, how)
 	s.linkHive(updated)
+	s.runsFollow(updated, how)
 	s.claimWork(updated, agentproto.IssueClaim{Issue: ref, FromMs: how.sinceMs})
 	return updated, nil
 }
@@ -171,6 +172,7 @@ func (s *Service) LeaveIssue(sessionID string, undo bool) (agentproto.Session, e
 	}
 	s.notifyIndexChanged(snap)
 	s.leftHive(updated, was, undo)
+	s.runsLeave(updated, was, undo)
 	if undo {
 		s.tellIssue(was.IssueRef, s.unlinkedSession(updated, true))
 		s.claimWork(updated, agentproto.IssueClaim{Issue: was.IssueRef, Undo: true})
@@ -295,6 +297,13 @@ func (s *Service) applyIssueNews(_ context.Context, _ string, news agentproto.Is
 	if news.By.Kind == agentproto.IssueByKong {
 		parts = nil
 		for _, rec := range news.Records {
+			if rec.Edit != nil && rec.Edit.Stage != nil {
+				at, ok := s.stageOfRun(news.ID, *rec.Edit.Stage)
+				if !ok {
+					continue
+				}
+				rec = at
+			}
 			parts = append(parts, []agentproto.IssueRecord{rec})
 		}
 	}
@@ -303,7 +312,13 @@ func (s *Service) applyIssueNews(_ context.Context, _ string, news agentproto.Is
 		if i > 0 {
 			change = fmt.Sprintf("%s.%d", news.Change, i)
 		}
-		is, err := mod.Change(news.ID, change, news.By, records...)
+		var is agentproto.Issue
+		var err error
+		if news.By.Kind == agentproto.IssueByKong {
+			is, err = mod.Change(news.ID, change, news.By, records...)
+		} else {
+			is, err = s.ChangeIssue(news.ID, change, news.By, records)
+		}
 		switch {
 		case err == nil:
 		case errors.Is(err, issues.ErrMoved):
@@ -382,7 +397,15 @@ func (s *Service) takeUpNamedIssue(ctx context.Context, sess agentproto.Session,
 		return sess, false
 	}
 	ref, name, ok := s.issueNamedIn(ctx, text)
-	if !ok || sess.Issue != nil && sess.Issue.Is(ref) {
+	if !ok {
+		return sess, false
+	}
+	return s.takeUpIssue(sess, ref, name)
+}
+
+// takeUpIssue has a session work on a task that the user named in a message.
+func (s *Service) takeUpIssue(sess agentproto.Session, ref agentproto.IssueRef, name string) (agentproto.Session, bool) {
+	if !sess.MayWorkOnIssue() || sess.Issue != nil && sess.Issue.Is(ref) {
 		return sess, false
 	}
 	updated, err := s.WorkOnIssue(sess.ID, ref, issueWhy{
@@ -418,7 +441,7 @@ func (s *Service) issueNotes(ctx context.Context, sess agentproto.Session, engin
 		if turn.Text != "" {
 			out = append(out, turn.Text)
 		}
-		if told != 0 && turn.Told != 0 && !turn.Closed {
+		if told != 0 && turn.Told != 0 && !turn.Closed && sess.Schedulers.Flow == nil {
 			// The rules came with the first turn, which may be long ago.
 			out = append(out, fmt.Sprintf("<kong_task>\nThis chat works on %s. Keep the task up to date with the task tool as you go.\n</kong_task>",
 				agentproto.TaskName(turn.Ref.Number, s.computerName(turn.Ref.Device))))
@@ -443,7 +466,7 @@ func (s *Service) issueNotes(ctx context.Context, sess agentproto.Session, engin
 // to where it moved. It returns nil without an error for a task that is
 // deleted.
 func (s *Service) askIssue(ctx context.Context, sess agentproto.Session, ref agentproto.IssueRef, told int64) (*agentproto.IssueTurn, error) {
-	in := agentproto.OwnerTurnInput{Session: &agentproto.Session{ID: sess.ID}, Issue: ref.ID, IssueTold: told, Device: s.thisComputer()}
+	in := agentproto.OwnerTurnInput{Session: &agentproto.Session{ID: sess.ID, Schedulers: agentproto.SessionSchedulers{Flow: sess.Schedulers.Flow}}, Issue: ref.ID, IssueTold: told, Device: s.thisComputer()}
 	var last *agentproto.IssueTurn
 	for range 3 {
 		var out agentproto.OwnerTurnOutput
@@ -490,7 +513,11 @@ func (s *Service) issueTurn(device string, in agentproto.OwnerTurnInput) (*agent
 		return nil, ErrPeerOffline
 	}
 	reader := agentproto.IssueAuthor{Kind: agentproto.IssueBySession, Device: device, ID: in.Session.ID}
-	turn, err := mod.Brief(in.Issue, reader, in.IssueTold, s.thisComputerName())
+	run := ""
+	if seat := in.Session.Schedulers.Flow; seat != nil {
+		run = seat.Flow
+	}
+	turn, err := mod.Brief(in.Issue, reader, in.IssueTold, s.thisComputerName(), run)
 	if errors.Is(err, issues.ErrNoIssue) || errors.Is(err, issues.ErrDeleted) {
 		return nil, nil
 	}

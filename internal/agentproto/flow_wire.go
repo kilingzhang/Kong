@@ -48,6 +48,8 @@ type FlowBegin struct {
 	Allowed []string `json:"allowed,omitempty"`
 	// Files are what the user attached, on the computer of the owner's chat.
 	Files []string `json:"files,omitempty"`
+	// Chosen says why Kong picked this Workflow, when the user left that to it.
+	Chosen string `json:"chosen,omitempty"`
 }
 
 // FlowMessage is a message of the user that started a run in a chat, as the
@@ -105,14 +107,19 @@ type FlowAct struct {
 	Change string `json:"change,omitempty"`
 	Do     string `json:"do"`
 	Node   string `json:"node,omitempty"`
-	How    string `json:"how,omitempty"`
-	Exit   string `json:"exit,omitempty"`
+	// Stage is a stage of the run's task, in place of Node: the run goes back
+	// to the first node of it.
+	Stage string `json:"stage,omitempty"`
+	How   string `json:"how,omitempty"`
+	Exit  string `json:"exit,omitempty"`
 	// Text is the reason, the sentence that becomes the finding, or what
 	// the user wrote with an answer.
 	Text string `json:"text,omitempty"`
 	// Covers are later nodes that reach others an answer is a yes for too.
 	Covers []string `json:"covers,omitempty"`
-	Ops    []FlowOp `json:"ops,omitempty"`
+	// Pick are the findings an answer is about, by their keys; none is all.
+	Pick []string `json:"pick,omitempty"`
+	Ops  []FlowOp `json:"ops,omitempty"`
 	// Places marks a change that only moved nodes on the canvas.
 	Places bool `json:"places,omitempty"`
 	// Tokens is the limit of FlowDoLimit.
@@ -135,6 +142,8 @@ type FlowSay struct {
 	// Text is the few lines for the next node, or why it is stuck.
 	Text    string            `json:"text,omitempty"`
 	Results map[string]string `json:"results,omitempty"`
+	// Shown is what it gives the user to read.
+	Shown *FlowShown `json:"shown,omitempty"`
 	// Of a verdict.
 	Holds    bool          `json:"holds,omitempty"`
 	Reason   string        `json:"reason,omitempty"`
@@ -193,6 +202,8 @@ type FlowTry struct {
 	Script *FlowScript       `json:"script,omitempty"`
 	Fields map[string]string `json:"fields,omitempty"`
 	Exits  []FlowExit        `json:"exits,omitempty"`
+	// ProjectID is the project whose files a rule is held against.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // FlowTried is what a trial came to.
@@ -209,6 +220,19 @@ type FlowTried struct {
 	Steps   []FlowStep        `json:"steps,omitempty"`
 	// Failed says why the script did not hold up.
 	Failed string `json:"failed,omitempty"`
+	// Picks says which files a rule looks at, nil for one that does not tell
+	// files apart.
+	Picks *FlowPicks `json:"picks,omitempty"`
+}
+
+// FlowPicks are the files of a project that make a difference to a rule: how
+// many, and where the most of them lie, folders with a slash behind them. More
+// says that there are other places.
+type FlowPicks struct {
+	Project string   `json:"project"`
+	Files   int      `json:"files"`
+	Places  []string `json:"places,omitempty"`
+	More    bool     `json:"more,omitempty"`
 }
 
 // FlowTriedCase is one time a rule was tried on.
@@ -242,13 +266,28 @@ type FlowWrite struct {
 	// Fields are the fields of the kind of the user's own the script is
 	// written for, as the kind names them.
 	Fields []FlowField `json:"fields,omitempty"`
+	// Words ask for a whole node of the user's own instead: what it is called,
+	// what is filled in, its exits, and its script. Own is the one that the
+	// words change, where there is one.
+	Words string    `json:"words,omitempty"`
+	Own   *FlowKind `json:"own,omitempty"`
+	// Language is the tag of the language the app speaks.
+	Language string `json:"language,omitempty"`
+	// ProjectID is the project the code works in next, whose folders a rule can
+	// name; Everywhere says it goes with others too.
+	ProjectID  string `json:"project_id,omitempty"`
+	Everywhere bool   `json:"everywhere,omitempty"`
 }
 
-// FlowWritten is the code that was written from the words: a rule, or a
-// script with what it has to be granted.
+// FlowWritten is what was written from the words: a rule, a script with what
+// it has to be granted, or a whole node of the user's own.
 type FlowWritten struct {
 	Rule   string      `json:"rule,omitempty"`
 	Script *FlowScript `json:"script,omitempty"`
+	Kind   *FlowKind   `json:"kind,omitempty"`
+	// Cannot says instead why no code can do what the words ask for, and what
+	// does: whether work is good is for a review, not for a rule.
+	Cannot string `json:"cannot,omitempty"`
 }
 
 // FlowWriteOutput carries what was written.
@@ -277,6 +316,9 @@ type FlowTryOutput struct {
 type FlowShelfOutput struct {
 	Templates []FlowTemplate `json:"templates"`
 	Kinds     []FlowKind     `json:"kinds,omitempty"`
+	// Chooses says that the computer has a model that tells which choice the
+	// words of the user mean (FlowChoose).
+	Chooses bool `json:"chooses,omitempty"`
 }
 
 // FlowTemplateGetInput names a Workflow: its newest version, or Version.

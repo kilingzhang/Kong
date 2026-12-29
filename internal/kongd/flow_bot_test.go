@@ -132,9 +132,9 @@ func TestAWorkflowOfABotOnThisComputer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.Folder, "title.txt"), []byte("Title\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo in title.txt."})
+	b.must(builder, map[string]any{"action": "done", "text": "Fixed the typo in title.txt.", "short": "The title is right."})
 	agent.end(builder, "completed")
-	hears(`waits for the user at "You accept"`, "Is this what you wanted?", "Build: Fixed the typo in title.txt.", "exit is one of: ok, no")
+	hears(`waits for the user at "You accept"`, "Is this what you wanted?", "The title is right.", "Build: Fixed the typo in title.txt.", "exit is one of: ok, no")
 	if out, err = inTurn("No, the subtitle has one too", map[string]any{"action": "answer", "id": id, "exit": "no"}); err != nil || out["ok"] != true {
 		t.Fatalf("the answer: %v, %v", out, err)
 	}

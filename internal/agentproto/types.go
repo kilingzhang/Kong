@@ -634,9 +634,9 @@ type Session struct {
 	MessageCount         int  `json:"message_count,omitempty"`
 	PendingCount         int  `json:"pendingCount,omitempty"`
 	PendingApprovalCount int  `json:"pendingApprovalCount,omitempty"`
-	FlowsWaiting         int  `json:"flows_waiting,omitempty"` // runs of Workflows started here that ask the user
 	ActiveServiceCount   int  `json:"active_service_count,omitempty"`
 	PinnedByService      bool `json:"pinned_by_service,omitempty"`
+	SessionFlowState
 	SessionBackgroundState
 	SessionPinState
 	Triage        *SessionTriageState    `json:"triage,omitempty"`

@@ -188,6 +188,8 @@ func (h *fakeWorkspaceHost) RenderTaskPhoneBar(*ui.Context, *ui.Theme, kit.Palet
 func (h *fakeWorkspaceHost) MobileRenderWorkflows(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
 }
 func (h *fakeWorkspaceHost) MobileStartWorkflow()                             {}
+func (h *fakeWorkspaceHost) PhoneScreen() PhoneScreen                         { return PhoneScreen{} }
+func (h *fakeWorkspaceHost) KeepsPhoneScreen(PhoneScreen) bool                { return false }
 func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                    { return 0, 0 }
 func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette) {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {

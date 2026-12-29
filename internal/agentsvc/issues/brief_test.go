@@ -20,7 +20,7 @@ func decisionRec(text string) rec {
 
 func (b *bench) brief(id string, by agentproto.IssueAuthor, told int64) (string, int64) {
 	b.t.Helper()
-	turn, err := b.Brief(id, by, told, "dev-remote")
+	turn, err := b.Brief(id, by, told, "dev-remote", "")
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if turn, err := b.Brief(is.ID, me, 0, "dev-remote"); err != nil || !turn.Unlinked || turn.Text != "" {
+	if turn, err := b.Brief(is.ID, me, 0, "dev-remote", ""); err != nil || !turn.Unlinked || turn.Text != "" {
 		t.Errorf("a session the task does not link is told %+v, %v", turn, err)
 	}
 	b.change(is.ID, "", kong, linkRec(kong, agentproto.Resource{Kind: agentproto.ResourceSession, Device: "dev", ID: "s1"}, agentproto.RelationWorksOn))
@@ -103,9 +103,9 @@ func TestProp_BriefIsShort(t *testing.T) {
 			if !rapid.Bool().Draw(t, "turn") {
 				continue
 			}
-			out := s.news("T-1 · dev", agentproto.IssueAuthor{Kind: agentproto.IssueBySession, ID: "s"}, told)
+			out := s.news("T-1 · dev", agentproto.IssueAuthor{Kind: agentproto.IssueBySession, ID: "s"}, told, "")
 			if told == 0 {
-				out = s.brief("T-1 · dev", agentproto.IssueAuthor{Kind: agentproto.IssueBySession, ID: "s"})
+				out = s.brief("T-1 · dev", agentproto.IssueAuthor{Kind: agentproto.IssueBySession, ID: "s"}, false)
 			}
 			told = s.LastSeq()
 			if len(out) > maxBrief {
@@ -242,11 +242,48 @@ func TestClosedTaskStays(t *testing.T) {
 		t.Errorf("a closed task was changed: %v", err)
 	}
 	b.change(is.ID, "", a, rec{Kind: agentproto.IssueRecordComment, Comment: &agentproto.IssueComment{Text: ptr("One more thing")}})
-	turn, err := b.Brief(is.ID, a, 0, "dev-remote")
+	turn, err := b.Brief(is.ID, a, 0, "dev-remote", "")
 	if err != nil || !turn.Closed || !strings.Contains(turn.Text, briefClosed) || strings.Contains(turn.Text, briefRules) {
 		t.Errorf("told of a closed task: %+v, %v", turn, err)
 	}
 	b.change(is.ID, "", a, rec{Kind: agentproto.IssueRecordReopen, Reopen: &agentproto.IssueReopen{Said: &agentproto.IssueQuote{Device: "dev", SessionID: "s1", Text: "open it again"}}}, edit)
+}
+
+// TestARunKeepsTheStage: a chat that does a node of a run leaves to the run what
+// the run does, and does not hear of it as news.
+func TestARunKeepsTheStage(t *testing.T) {
+	b := newBench(t)
+	a := agentproto.IssueAuthor{Kind: agentproto.IssueBySession, Device: "dev", ID: "s1"}
+	run := agentproto.IssueAuthor{Kind: agentproto.IssueByKong, Device: "dev", ID: "flow-1", Name: "Development"}
+	flow := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: "dev", ID: "flow-1"}
+	is := b.create("", "Sign in", linkRec(kong, flow, agentproto.RelationWorksOn),
+		linkRec(kong, agentproto.Resource{Kind: agentproto.ResourceSession, Device: "dev", ID: "s1"}, agentproto.RelationWorksOn))
+	told := func(after int64, of string) (string, int64) {
+		t.Helper()
+		turn, err := b.Brief(is.ID, a, after, "dev-remote", of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn.Text, turn.Told
+	}
+	first, seq := told(0, "flow-1")
+	if !strings.Contains(first, briefInRun) || strings.Contains(first, briefRules) {
+		t.Errorf("a chat of the run is told:\n%s", first)
+	}
+	if text, _ := told(0, "flow-2"); !strings.Contains(text, briefRules) {
+		t.Errorf("a chat of a run that does not work on the task is told:\n%s", text)
+	}
+	b.change(is.ID, "", run, rec{Kind: agentproto.IssueRecordEdit, Edit: &agentproto.IssueEdit{Stage: ptr(agentproto.IssueStageTest)}})
+	if text, _ := told(seq, "flow-1"); text != "" {
+		t.Errorf("what the run did is news to its own chat:\n%s", text)
+	}
+	if text, _ := told(seq, ""); !strings.Contains(text, "The stage is now test.") {
+		t.Errorf("another chat hears:\n%s", text)
+	}
+	b.change(is.ID, "", kong, rec{Kind: agentproto.IssueRecordSeen, Seen: &agentproto.IssueSeen{LinkID: "l2", ResourceSeen: agentproto.ResourceSeen{State: agentproto.SeenClosed}}})
+	if text, _ := told(0, "flow-1"); !strings.Contains(text, briefRules) {
+		t.Errorf("once the run is over its chat is told:\n%s", text)
+	}
 }
 
 // TestChatHearsOfEveryProperty: what the user sets on the page reaches the chat

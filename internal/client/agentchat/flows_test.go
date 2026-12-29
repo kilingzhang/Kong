@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 )
 
 // flowsTestHost keeps runs and Workflows on several computers and answers the
@@ -21,6 +23,10 @@ type flowsTestHost struct {
 	templates map[string][]agentproto.FlowTemplate
 	calls     []string
 	refuse    error
+	// models are the computers with a model that reads words, by what it says;
+	// "gone" is one that is not there any more, and "old" stands on a Kong that
+	// changes no drawing.
+	models map[string]string
 }
 
 func newFlowsTestHost(sids ...string) *flowsTestHost {
@@ -74,7 +80,18 @@ func (h *flowsTestHost) CallServerNode(_ context.Context, sid, method string, pa
 			o.Flows = append(o.Flows, mine[id].FlowSummary)
 		}
 	case "agent.flow.shelf":
-		out.(*agentproto.FlowShelfOutput).Templates = slices.Clone(h.templates[sid])
+		out.(*agentproto.FlowShelfOutput).Templates, out.(*agentproto.FlowShelfOutput).Chooses = slices.Clone(h.templates[sid]), h.models[sid] != ""
+	case "agent.flow.choose":
+		if h.models[sid] == "gone" {
+			return &kongproto.APIError{Code: kongproto.ErrCodeNotSupported}
+		}
+		out.(*agentproto.FlowChosen).Key = h.models[sid]
+	case "agent.flow.draw":
+		if h.models[sid] == "old" {
+			return &kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound}
+		}
+		in := params.(agentproto.FlowDraw)
+		out.(*agentproto.FlowDrawn).Say = fmt.Sprintf("%s keeps %v project %q", sid, in.Keeps, in.ProjectID)
 	case "agent.flow.get":
 		f, ok := mine[params.(agentproto.FlowGetInput).ID]
 		if !ok {

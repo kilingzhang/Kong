@@ -192,7 +192,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
 		if a.chatCtrl().State.PaletteNav.SwipeDist <= -triggerDist {
 			if phone {
-				a.wsCtrl().ReturnToPhoneSessionList(c)
+				a.wsCtrl().PopPhoneScreen(c)
 			} else {
 				a.chatCtrl().NavigateHistory(-1)
 			}

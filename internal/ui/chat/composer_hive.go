@@ -49,7 +49,7 @@ func (a *Controller) hivePlace(blk *kit.UIBlock, pv *PaneView) (kit.HivePlace, b
 		return kit.HivePlace{}, false
 	}
 	proj, ok := a.AgentPaneProject(blk)
-	if !ok || proj.IsCreation() {
+	if talk, _ := a.TalkOf(blk); !ok || proj.IsCreation() || talk.About != "" {
 		return kit.HivePlace{}, false
 	}
 	at := kit.HivePlace{BlockID: blk.ID, ProjectID: proj.ID, SessionID: blk.SessionID}

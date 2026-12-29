@@ -64,6 +64,12 @@ func (s *Service) BeginFlowWithMessage(ctx context.Context, in FlowMessageInput)
 		}
 	}
 
+	// A message that names a task is about that task, and so is its run. The
+	// chat takes it up once the run is there.
+	named, name, names := s.issueNamedIn(ctx, in.Prompt)
+	if names {
+		owner.Task = named
+	}
 	begin := in.Begin
 	begin.Owner, begin.From = owner, sess.ID
 	begin.ProjectID = sess.ProjectID
@@ -97,10 +103,81 @@ func (s *Service) BeginFlowWithMessage(ctx context.Context, in FlowMessageInput)
 		return out, err
 	}
 	out.Flow = began.Flow
+	if names {
+		sess, _ = s.takeUpIssue(sess, named, name)
+	}
 	if in.Fresh && out.Flow.Folder != "" && out.Flow.Worktree {
 		s.workInFlowFolder(sess, out.Flow)
 	}
 	out.Message = s.keepFlowMessage(sess.ID, out.Flow.ID, item)
+	out.Session, _, _ = s.store.FindSession(sess.ID)
+	return out, nil
+}
+
+// FlowAnswerInput is a message that answers a run in a chat here.
+type FlowAnswerInput struct {
+	SessionID string
+	Prompt    string
+	// ClientMessageID, Attachments, Media, Skills, and Mentions of the options
+	// are kept.
+	Opts   agentproto.TurnOptions
+	Answer agentproto.FlowAnswerInChat
+}
+
+// AnswerFlowWithMessage passes on what the user wrote in a chat here to a run
+// that asks them, on the computer that keeps it. The chat keeps the message,
+// and its agent gets no turn for it.
+func (s *Service) AnswerFlowWithMessage(ctx context.Context, in FlowAnswerInput) (out agentproto.FlowChatOutput, err error) {
+	engine := s.FlowEngine()
+	if engine == nil {
+		return out, errNoFlowEngine
+	}
+	sess, _, ok := s.store.FindSession(in.SessionID)
+	if !ok {
+		return out, ErrSessionNotFound
+	}
+	act := in.Answer.Act
+	if act.Do != agentproto.FlowDoAnswer && act.Do != agentproto.FlowDoBack {
+		return out, fmt.Errorf("a message does not %q a run", act.Do)
+	}
+	item, ok := buildTrackedProviderUserItem(providerUserItemInput{
+		itemID: newID("flow"), sess: sess, prompt: in.Prompt, attachments: in.Opts.Attachments, media: in.Opts.Media, skills: in.Opts.Skills,
+		mentions: normalizeMentionInputs(in.Opts.Mentions), startedAtMs: s.currentTime().UnixMilli(),
+	})
+	if !ok {
+		return out, errors.New("write what is to change")
+	}
+	id := strings.TrimSpace(in.Opts.ClientMessageID)
+	item.Source, item.ClientMessageID, item.CompletedAtMs = agentproto.TurnItemSourceFlowAnswer, id, item.StartedAtMs
+	if id != "" {
+		if msg, _, ok := s.flowMessageWithID(sess.ID, id); ok {
+			out.Session, out.Message, out.Flow.ID = sess, msg, act.Flow
+			return out, nil
+		}
+	}
+	act.Change = cmp.Or(id, strings.TrimSpace(act.Change), newID("flowact"))
+	words := item
+	words.Text = strings.TrimSpace(wordsWithQuotes(sess, in.Prompt))
+	act.Text = messageWithFiles(words)
+	at := s.otherDevice(in.Answer.Home)
+	if at != "" && act.Text != words.Text {
+		act.Text += " (on " + s.computerName(s.thisComputer()) + ")"
+	}
+	if at == "" {
+		out.Flow, err = engine.Act(ctx, agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}, nil, act)
+	} else {
+		var did agentproto.FlowOutput
+		err = s.callAgentAPI(ctx, at, "agent.flow.act", act, &did)
+		if errors.Is(err, ErrPeerOffline) {
+			err = fmt.Errorf("%w: the run lives on %s", err, s.computerName(at))
+		}
+		out.Flow = did.Flow
+		out.Flow.Home = at
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Message = s.keepFlowMessage(sess.ID, act.Flow, item)
 	out.Session, _, _ = s.store.FindSession(sess.ID)
 	return out, nil
 }
@@ -122,7 +199,7 @@ func (s *Service) workInFlowFolder(sess agentproto.Session, f agentproto.Flow) {
 	}
 }
 
-// keepFlowMessage keeps the message that started a run in the chat, and shows
+// keepFlowMessage keeps a message that went to a run in the chat, and shows
 // it: in the turn that runs, or on its own when none does.
 func (s *Service) keepFlowMessage(sessionID, flowID string, item agentproto.TurnItem) agentproto.FlowMessage {
 	turnID := s.activeTurn(sessionID)
@@ -145,7 +222,7 @@ func (s *Service) keepFlowMessage(sessionID, flowID string, item agentproto.Turn
 }
 
 // flowMessageWithID finds the message that an app sent under an ID of its own,
-// and the run it started.
+// and the run it went to.
 func (s *Service) flowMessageWithID(sessionID, clientID string) (msg agentproto.FlowMessage, flowID string, ok bool) {
 	for _, rec := range s.loadPersistedSchedulerEvents(sessionID) {
 		if isFlowMessage(rec) && rec.Item.ClientMessageID == clientID {
@@ -155,17 +232,17 @@ func (s *Service) flowMessageWithID(sessionID, clientID string) (msg agentproto.
 	return msg, "", false
 }
 
-// isFlowMessage reports a message of the user that started a run.
+// isFlowMessage reports a message of the user that went to a run.
 func isFlowMessage(rec persistedSchedulerEvent) bool {
 	return rec.Meta.EventKind == agentproto.FlowEventMessage && rec.Item != nil
 }
 
-// standsAlone reports a message that started a run while no turn did.
+// standsAlone reports a message that went to a run while no turn ran.
 func standsAlone(rec persistedSchedulerEvent) bool {
 	return isFlowMessage(rec) && rec.TurnID == rec.ID
 }
 
-// flowMessageTurns are the messages that started runs, for a chat whose agent
+// flowMessageTurns are the messages that went to runs, for a chat whose agent
 // has had no turn yet.
 func (s *Service) flowMessageTurns(sessionID string) []agentproto.HydrateTurn {
 	records := slices.DeleteFunc(s.loadPersistedSchedulerEvents(sessionID), func(rec persistedSchedulerEvent) bool { return !isFlowMessage(rec) })
@@ -173,18 +250,25 @@ func (s *Service) flowMessageTurns(sessionID string) []agentproto.HydrateTurn {
 }
 
 // flowNotes tells the agent of a chat, with its next turn, what the user wrote
-// to start Workflows since the last one: it never saw those messages.
+// to start and to answer Workflows since the last one: it never saw those
+// messages.
 func (s *Service) flowNotes(sessionID string) []string {
 	s.sched.schedEventsMu.Lock()
 	defer s.sched.schedEventsMu.Unlock()
 	records := s.loadPersistedSchedulerEventsLocked(sessionID)
-	var said []string
+	var said, told []string
 	for _, rec := range records {
-		if isFlowMessage(rec) && !rec.Told {
-			said = append(said, fmt.Sprintf("Run %s:\n%s", rec.Meta.Title, agentproto.TruncateRunes(messageWithFiles(*rec.Item), flowNoteRunes)))
+		if !isFlowMessage(rec) || rec.Told {
+			continue
+		}
+		words := fmt.Sprintf("Run %s:\n%s", rec.Meta.Title, agentproto.TruncateRunes(messageWithFiles(*rec.Item), flowNoteRunes))
+		if rec.Item.Source == agentproto.TurnItemSourceFlowAnswer {
+			told = append(told, words)
+		} else {
+			said = append(said, words)
 		}
 	}
-	if len(said) == 0 {
+	if len(said)+len(told) == 0 {
 		return nil
 	}
 	records = slices.Clone(records)
@@ -192,12 +276,18 @@ func (s *Service) flowNotes(sessionID string) []string {
 		records[i].Told = records[i].Told || isFlowMessage(records[i])
 	}
 	_ = s.savePersistedSchedulerEventsLocked(sessionID, records)
-	text := "The user started a Workflow run from this chat with a message that you were not given. Kong does that work, node by node, in chats of their own: do not do it here. " +
-		"Action read of the flow tool shows how the run stands.\n" + strings.Join(said, "\n\n")
+	text := ""
+	if len(said) > 0 {
+		text = "The user started a Workflow run from this chat with a message that you were not given.\n" + strings.Join(said, "\n\n") + "\n\n"
+	}
+	if len(told) > 0 {
+		text += "The user answered what a Workflow run asked them, with a message that you were not given. The run has it already.\n" + strings.Join(told, "\n\n") + "\n\n"
+	}
+	text += "Kong does that work, node by node, in chats of their own: do not do it here. Action read of the flow tool shows how a run stands."
 	return []string{"<kong_workflow>\n" + strings.ReplaceAll(text, "</kong_workflow>", "") + "\n</kong_workflow>"}
 }
 
-// flowNoteRunes is how much of a message that started a run the chat's agent is
+// flowNoteRunes is how much of a message that went to a run the chat's agent is
 // told.
 const flowNoteRunes = 2000
 

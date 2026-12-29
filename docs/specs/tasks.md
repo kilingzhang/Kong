@@ -173,7 +173,7 @@ A shared folder has no snapshots, so there only edits are recorded: a file chang
 
 The files may be on another computer than the chat. The chat's computer then tells the one with the files what the turn edited, and that one keeps the rows.
 
-**A commit** is seen at the end of a turn and otherwise within a minute, from the `HEAD` logs of the repository and its worktrees, also when Kong starts. For each new commit, `git diff-tree -r` lists its paths with their blob IDs:
+**A commit** is seen at the end of a turn, also of one that changed no files itself, and otherwise within a minute, from the `HEAD` logs of the repository and its worktrees, also when Kong starts. For each new commit, `git diff-tree -r` lists its paths with their blob IDs:
 
 - **The blob ID equals a row's**: that file of the commit is that task's, for certain.
 - **Only the path equals a row that has no commit yet** (the file was edited by hand before the commit, or staged in part): linked too, when the commit was made in the session's own folder.
@@ -217,6 +217,7 @@ Files changed and checks run come from what Kong observed in the sessions, by th
 
 - Only the user closes a task, directly or by telling an agent or Bot to.
 - A merged pull or merge request never closes a task by default: Kong asks the user to confirm. For one request the user can choose **close when merged**.
+- A run of a Workflow that came to its end closes no task either: once nothing works on the task any more, Kong asks in the same place.
 - A closed task can be opened again. A session that goes on working after the task was closed does not open it.
 
 ## 5. What passes between a task and its sessions
@@ -258,6 +259,8 @@ One tool, `task`, with an action. Every root session and Bot has it, and one too
 **While the home is out of reach**, a session can still write to its own task, and the change follows as a note. It cannot write to other tasks there.
 
 **Guidance.** Tools alone are not used reliably, so a session bound to a task is told in a few lines, with its brief, what to write to the task and what to leave in the chat. Every later turn carries one line that names the task and asks to keep it up to date, because a brief from the first turn is forgotten in a long chat. A session without a task is told nothing beyond the tool's own description. This goes through Kong's own tools and instructions, so it is the same for every agent. What must not depend on an agent's diligence, such as who changed which file, Kong records itself (3.4, 4.2).
+
+A session that does a node of a Workflow run for the task is told less: the run moves the stage and writes down what came of it, so the session leaves both, the title, and the description alone, ticks the boxes its work settles, and comments only what the run cannot know. What the run did itself is no news to it. Once the run is over, the session is told what every session is.
 
 The CLI offers the same as `kong task <action>`. Side chats and hive members can find and read, and a hive's lead reports for the hive.
 
@@ -305,6 +308,10 @@ A repository with several remotes, such as a fork and its origin, is looked up i
 - **Workflow** ([workflows.md](workflows.md)): the user hands a task to a Workflow, on the task's page or by telling an agent, and its run works until it is done and stops only where it asks. Kong hands no task over by itself.
   - The computer that runs it links the run to the task as `works_on` when it begins, and tells the task how the run stands whenever that changes: at work, what it asks, why it is paused, the end it reached, or that it was removed. A run the user took off the task stays off.
   - The task is at the stage of the part of the Workflow the run enters, when the task's project has a stage of that name and the run still works on the task. The timeline names the Workflow as the one that moved it.
+  - The other way round Kong asks: moved to a stage the run has been at, "Does the Workflow go back to Build too?", with room to say what has to change; closed or deleted, whether the run ends. Any other stage is the task's alone, and a notice says where the run is.
+  - What the run made is a comment by Kong in the Workflow's name: one sentence, what was done with it, and the pictures, which are copied to the task. Then the task asks whether it is done (4.3).
+  - The run goes along when the user gives its chat another task by hand ([workflows.md](workflows.md) 7).
+  - What a run found and leaves alone can become a task, which is `split_from` the one the run is for ([workflows.md](workflows.md) 7.4).
   - The chats that do the nodes work on the task as every chat of it does, so their code and their checks count for it. The page shows them with the run.
   - A task has one run that is not over at a time. Earlier runs stay on the task with the end they reached.
   - On the task's page the start is the message box of a chat that works on the task, with a Workflow on and the task's title filled in. The run belongs to that chat, which shows it and is told of it too, and counts for the task ([workflows.md](workflows.md) 4.7).
@@ -393,6 +400,7 @@ Every screen and state below was shown to the user as a real render, in light an
 | Title | In strong text |
 | Where it stands | One quiet line worked out from its resources, such as the question a session asks, what an agent is doing, or "no movement for 2 days" |
 | Request | The open pull or merge request with the state of its checks |
+| Workflow | While a run works on the task, a tick for each of its nodes; pointing at them names the Workflow and the node. A click opens the row as everywhere |
 | Stage, project | Small chips |
 | Agents | The marks of the agents working on it, at most three |
 | Time | Since the last movement; blue while an agent is working |
@@ -402,7 +410,7 @@ Every screen and state below was shown to the user as a real render, in light an
 - **Click** a row to open the task as the whole page (10.5). Return does the same for the row in focus.
 - **Closing** from the list says so in a notice with Undo, as deleting does.
 - **Pick several**: pointing at a row shows a box at its left. With rows picked, a bar appears at the bottom: how many are picked, Stage, Priority, Close, Delete, and a button to drop the selection.
-- **Right-click** a row: Open, Stage, Priority, Close task (as completed, not planned, or duplicate), New chat to work on it, Link an existing chat, Copy name, Move to another device, Delete.
+- **Right-click** a row: Open, Stage, Priority, Close task (as completed, not planned, or duplicate), New chat to work on it, Hand over to a Workflow or, while one runs, Open the Workflow at work, Link an existing chat, Copy name, Move to another device, Delete.
 - **Filter** opens a menu with a search field and Activity, Stage, Project, Device, Agent, Priority, Label, and Pull or merge request. Each has a list of values with a box and a count. A filter in use shows as a chip under the toolbar ("Project is Kong"), with "+" to add another and Clear filters at the right.
 - **Display** opens a small panel: what to group by (activity by default; stage, project, device, or nothing), the order inside a group (latest movement first by default), whether to show empty groups, which parts of a row to show (number, where it stands, request, stage, project, agent, and time are on; priority and labels are off), and Reset.
 - **Search** turns into a field. The list narrows to the tasks whose number, title, description, or comments hold the words, in their groups, and the field says how many were found. The words are marked in the row; when the title does not hold them, the quiet line shows the sentence that does. Tasks that are over are found too, in a Closed group at the end. Search works together with the filters, and Escape ends it.
@@ -419,7 +427,7 @@ The second view of the same tasks, with the same tabs, filters, and display choi
 
 - **A column is a stage**: No stage first, then the stages of the projects whose tasks are shown, each name once, in their order (2.4). The board shows stages because a stage is set by a person; activity is worked out and cannot be dragged.
 - **A card** shows the short name, the agents, the mark and title, where it stands, the request, the project, and the time.
-- **Dragging a card** to another column changes its stage, and the timeline says so. The No stage column takes the stage away. The column under the card is tinted and shows the place where the card will land. Dragging never closes a task.
+- **Dragging a card** to another column changes its stage, and the timeline says so. The No stage column takes the stage away. The column under the card is tinted and shows the place where the card will land. Dragging never closes a task. Where a run of a Workflow works on it, Kong asks whether that goes back too (section 8).
 - **"+"** on a column makes a new task with that stage.
 
 ### 10.4 A new task
@@ -430,7 +438,8 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 - **Title**, the only thing needed, and a **description** in Markdown.
 - **Project, stage, priority, labels**, as small pickers under the description. The project starts as the one the list shows alone, or else the one a new chat would go to, so that Work it out in a chat can begin at once. The user can change it or take it away. Made with the "+" of the tasks without a project, it starts with none.
 - **Work it out in a chat** makes the task, shows its page, opens a chat bound to it in the right panel, and sends what the user wrote with one short sentence: get this clear first, and start on the work only when I say so (2.1). That the agent keeps the task true comes from Kong's own rules (section 5), not from the user's message. The page fills in while they talk. With only a description, its first line becomes the title until the agent writes a better one. When the task has no project on this device, the message waits in the message box, so that the user picks a project first.
-- **With nothing written** this button and Create are pale; pressing either goes to the title, which then says in red "Write a title first".
+- **Hand over to a Workflow**, beside it, makes the task, shows its page, and opens the message box of a chat of the task with a Workflow on and the title in it; Return starts the run ([workflows.md](workflows.md) 4.7).
+- **With nothing written** these buttons and Create are pale; pressing either goes to the title, which then says in red "Write a title first".
 - **Create more** keeps the dialog open for the next task.
 - **Create task**, also with Command and Return. The notice after it offers Open. Escape closes the dialog; what was typed is still there when it is opened again.
 
@@ -463,6 +472,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 **Notices**, at the top of the main column:
 
 - **A linked request was merged**: "PR #412 was merged. Close this task as completed?" with Close task and Not now. Kong never closes it by itself (4.3).
+- **A run of a Workflow came to its end**: "The Workflow “Development” is finished. Is this task done?" with the same two answers.
 - **A closed task whose chats went on changing files** offers to be opened again.
 - **The home is out of reach**: "dev-remote cannot be reached. This is what was seen 2 hours ago. It can be changed once the device is connected." Nothing on the page can be changed, and the comment box says the same instead of taking text (section 7).
 
@@ -486,9 +496,9 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 ### 10.7 Phone and iPad
 
 - **Tasks tab**: the title, a switch for Open, All, and Closed, and the tasks in the same groups. A task is a card of two lines: mark, title, time; then number, where it stands, agents. The round "+" makes a task and asks which computer keeps it, with the last one used first (2.1).
-- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, the Workflow part with a lower map, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat. A tap on the map opens the run as a screen of the Workflow page; going back from there leads to the Tasks tab, as from everything else a task links.
+- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, the Workflow part with a lower map, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat. A tap on the map opens the run as a screen of the Workflow page, which names the task at its top; going back from there leads to the task ([workflows.md](workflows.md) 18.3).
 - **Filters** are the same. The filter button in the search field opens them as a sheet: one row for each property with what is set, Clear, and a button that says how many tasks will show.
-- **A new task** is a sheet: Cancel and Create at the top, the computer that will keep the task, the title, the description, the same small pickers, and Work it out in a chat, which opens the chat full screen with the task one step back.
+- **A new task** is a sheet: Cancel and Create at the top, the computer that will keep the task, the title, the description, the same small pickers, and Work it out in a chat and Hand over to a Workflow, which open the chat full screen with the task one step back.
 - The phone has the list only; the board is for desktop and iPad.
 - **iPad, wide**: the desktop page, with the section column.
 - **iPad, tall**, and any narrow desktop window: the page takes the whole width, and the section column opens from the button that opens the sidebar today. A row keeps its chips and gives up the quiet line first. The task page shows its properties as chips under the title.
@@ -624,4 +634,4 @@ Not tried yet:
 - The keys that the macOS Edit menu has as well: Command and C, Command and Delete.
 - Pull to refresh and large text on a real phone.
 
-Added on 2026-12-27: a task is handed to a Workflow from its page, shows the run there, and takes its answers (section 8, 10.5). Automated tests cover the computer's side without a real agent, the page with a stand-in for the part, the part itself, and the whole app on desktop and at the size of a phone; the pages were looked at as real renders. Not tried: with a real agent behind a task, between two computers, and on a real phone.
+Added on 2026-12-27: a task is handed to a Workflow from its page, shows the run there, and takes its answers (section 8, 10.5). Automated tests cover the computer's side without a real agent, the page with a stand-in for the part, the part itself, and the whole app on desktop and at the size of a phone; the pages were looked at as real renders. On 2026-12-29 four tasks were done by Workflows with real Codex sessions ([workflows.md](workflows.md) 18.4). Not tried: between two computers, and on a real phone.

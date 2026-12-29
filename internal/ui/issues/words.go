@@ -201,8 +201,8 @@ func (ctl *Controller) standing(tx locales.Messages, t *task) string {
 	case agentproto.IssueInReview:
 		return requestStanding(tx, l)
 	case agentproto.IssueStopped:
-		if m := t.Merged(ctl.issues().Live); m != nil {
-			return tx.IssueStandsMerged(hostName(m.ID), requestNumber(*m))
+		if done := ctl.finishedWords(tx, t); done != "" {
+			return done
 		}
 		if l != nil && l.State == agentproto.SeenFailed {
 			return tx.IssueStandsFailed(ctl.workTitle(tx, l))

@@ -448,9 +448,6 @@ func TestAReviewersFindingsGoBackAndKeepTheirKeys(t *testing.T) {
 	if !strings.Contains(way(f), "review1 look1 build2 check2 review2 look2 join1 accept1") || at(f) != "accept:user" {
 		t.Fatalf("path: %s (at %q)", way(f), at(f))
 	}
-	if len(f.Remarks) != 1 || f.Remarks[0].Text != "The name could be shorter." {
-		t.Fatalf("the remark goes to the user and held nothing up: %+v", f.Remarks)
-	}
 	again := b.briefs["build"][1]
 	if !strings.Contains(again, "The iPad has the same fault. (ipad/signin.go)") || strings.Contains(again, "could be shorter") {
 		t.Fatalf("build gets the finding and not the remark:\n%s", again)
@@ -458,9 +455,47 @@ func TestAReviewersFindingsGoBackAndKeepTheirKeys(t *testing.T) {
 	if len(b.made) != 3 {
 		t.Fatalf("the same reviewer looks again: %d chats", len(b.made))
 	}
+	if !strings.Contains(again, `They have read this so far: "This is build."`) {
+		t.Fatalf("build is not shown the sentence the user has read:\n%s", again)
+	}
 	// A verdict that does not hold has to say what is wrong.
 	if _, err := b.m.Say(context.Background(), you, "nobody", agentproto.FlowSay{Say: agentproto.FlowSayDone}); !errors.Is(err, ErrNotANode) {
 		t.Fatalf("a chat that does no node spoke as one: %v", err)
+	}
+}
+
+func TestARemarkGoesWhenItsJudgeDoesNotRepeatIt(t *testing.T) {
+	b := newBench(t)
+	b.agent = func(node string, round int, brief string) *agentproto.FlowSay {
+		if node != "review" {
+			return polite(node, round, brief)
+		}
+		say := &agentproto.FlowSay{Say: agentproto.FlowSayVerdict, Holds: true}
+		switch round {
+		case 1:
+			say.Findings = []agentproto.FlowFinding{{Text: "The name could be shorter.", Remark: true}, {Text: "The file stays open.", Remark: true}}
+		case 2:
+			_, list, ok := strings.Cut(brief, "Your remarks of the round before")
+			if !ok || !strings.Contains(list, "The file stays open.") || strings.Contains(brief, "Your findings of the round before") {
+				t.Errorf("the reviewer is not asked about its remarks:\n%s", brief)
+			}
+			if !strings.Contains(brief, "Write the range too.") {
+				t.Errorf("the reviewer is not told what was to be settled:\n%s", brief)
+			}
+			key, _, _ := strings.Cut(list[strings.Index(list, "[")+1:], "]")
+			say.Findings = []agentproto.FlowFinding{{Key: key, Text: "The name could be shorter.", Remark: true}}
+		}
+		return say
+	}
+	f := b.begin(flow.BuiltInDevelopment)
+	b.play(f.ID)
+	b.do(f.ID, doAnswer, "agree", yes, "")
+	if f = b.play(f.ID); len(f.Remarks) != 2 {
+		t.Fatalf("the user reads %+v", f.Remarks)
+	}
+	b.do(f.ID, agentproto.FlowDoBack, "build", "", "Write the range too.")
+	if f = b.play(f.ID); at(f) != "accept:user" || len(f.Remarks) != 1 || f.Remarks[0].Text != "The name could be shorter." {
+		t.Fatalf("at %q the user reads %+v", at(f), f.Remarks)
 	}
 }
 

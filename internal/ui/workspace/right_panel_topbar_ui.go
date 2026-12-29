@@ -570,6 +570,8 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 				tabTitle = citation.PromptDisplayText(sess.Title)
 				agentTitle = true
 			}
+		} else if subBlk != nil && surfItem.Follows {
+			tabTitle = tx.FlowTalk()
 		} else if subBlk != nil && surfItem.Kind == RPKindChat {
 			tabTitle = tx.SidebarNewChat()
 		}

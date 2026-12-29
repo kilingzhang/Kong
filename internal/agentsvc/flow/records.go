@@ -62,5 +62,7 @@ func bodies(rec *agentproto.FlowRecord) map[string]body {
 		agentproto.FlowRecordPause:    bodyOf(&rec.Pause),
 		agentproto.FlowRecordResume:   bodyOf(&rec.Resume),
 		agentproto.FlowRecordEnd:      bodyOf(&rec.End),
+		agentproto.FlowRecordTask:     bodyOf(&rec.Task),
+		agentproto.FlowRecordFiled:    bodyOf(&rec.Filed),
 	}
 }

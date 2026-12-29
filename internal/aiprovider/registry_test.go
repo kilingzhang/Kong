@@ -3,6 +3,7 @@ package aiprovider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,6 +115,56 @@ func TestOpenAICompatibleProviderOperationsAndMasking(t *testing.T) {
 	modelsStatus.Store(http.StatusInternalServerError)
 	if _, err := p.ListModels(ctx); err == nil || strings.Contains(err.Error(), secretKey) {
 		t.Fatalf("ListModels error leaked secret or unexpectedly succeeded: %v", err)
+	}
+}
+
+// A model that thinks before it answers is asked not to, in the word it takes,
+// and one that will not hear of it is asked plainly. What it takes is asked for
+// once, and an error that has another reason is not asked about again.
+func TestAQuickAnswerIsAskedForInTheWordTheModelTakes(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		asked = append(asked, in.Model+":"+in.Effort)
+		switch {
+		case in.Model == "down":
+			http.Error(w, "no room", http.StatusServiceUnavailable)
+		case in.Model == "low" && in.Effort == "none", in.Model == "plain" && in.Effort != "":
+			http.Error(w, "unsupported value", http.StatusBadRequest)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}}})
+		}
+	}))
+	defer srv.Close()
+	p, err := NewOpenAICompatibleProvider(OpenAICompatibleConfig{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		model string
+		quick bool
+		want  string
+		fails bool
+	}{
+		{"new", true, "new:none", false}, {"new", false, "new:", false},
+		{"low", true, "low:none low:low", false}, {"low", true, "low:low", false},
+		{"plain", true, "plain:none plain:low plain:", false}, {"plain", true, "plain:", false},
+		{"down", true, "down:none", true},
+	} {
+		asked = nil
+		_, err := p.Complete(context.Background(), ChatRequest{Model: c.model, Quick: c.quick, Messages: []ChatMessage{{Role: "user", Content: "hi"}}})
+		if got := strings.Join(asked, " "); got != c.want || (err != nil) != c.fails {
+			t.Errorf("%s, quick %v: asked %q, %v, want %q", c.model, c.quick, got, err, c.want)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	if _, err := p.Complete(ctx, ChatRequest{Model: "new"}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "took too long") {
+		t.Errorf("too late: %v", err)
 	}
 }
 

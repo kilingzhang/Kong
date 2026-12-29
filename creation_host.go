@@ -562,6 +562,7 @@ func (a *app) bots() *agentchat.BotsController {
 	if a.chatCtrl().State.Bots == nil {
 		bots := agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
 		bots.OnNotice, bots.OnChanged, bots.OnDeviceApps = a.showBotNotice, a.botListChanged, a.reportBotPresence
+		bots.TellsUser = func(sid string) bool { return a.flows().Unwatched(sid) }
 		bots.OnSignInPage, bots.OnSignInDone = a.openAppSignIn, a.closeAppSignIn
 		bots.OnBotComputer = func(sid string) { a.settingsCtrl().BotComputerChanged(sid) }
 		a.chatCtrl().State.Bots = bots

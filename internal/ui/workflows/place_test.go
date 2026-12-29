@@ -80,8 +80,8 @@ func TestAChangeToOneOfKongsAsksWhereItCounts(t *testing.T) {
 		}
 	}
 	own := s.own()
-	if s.ctl.at.template != own.ID || !hasPlaces(own.Drawing) || b().asksPlace() {
-		t.Fatalf("the page shows %+v, with the moved node %v", s.ctl.at, hasPlaces(own.Drawing))
+	if s.ctl.at.template != own.ID || !own.Drawing.HasPlaces() || b().asksPlace() {
+		t.Fatalf("the page shows %+v, with the moved node %v", s.ctl.at, own.Drawing.HasPlaces())
 	}
 	s.hasNot(ask)
 	s.has("Kong", tx.FlowDiffOff(tx.FlowWordReview()), tx.FlowListAll(), tx.FlowListBuiltIn())
@@ -226,6 +226,31 @@ func TestTheQuestionWhereAChangeCountsHasRoomBesideAPanel(t *testing.T) {
 		}
 		s.shot(fmt.Sprintf("place-panel-%v", w))
 	}
+}
+
+// What a model says of its change stands in the question. When that takes more
+// than two lines beside the answers, they go under it, and the question is read
+// to its end.
+func TestALongQuestionHasItsAnswersUnderIt(t *testing.T) {
+	a := newModelApp()
+	s := showPage(t, a, 1190, 820)
+	s.ctl.ShowWorkflow(devRemote, flow.BuiltInDevelopment)
+	s.settle()
+	s.pressNode("build")
+	n := s.ctl.board.node("build").FlowNode.Clone()
+	n.Work = "Write the tests, then the code."
+	said := "Which way now comes right after Check: when more than three files changed, Review and Look run side by side, and otherwise the run goes straight to You accept."
+	a.answers(t, said, changed(n))
+	s.tell(tx.FlowSayNode(), "tests first")
+	s.ctl.board.sel = ""
+	s.settle()
+	ask := s.box(tx.FlowPlaceAsk(s.ctl.board.ed.what))
+	for _, name := range []string{tx.FlowPlaceOnly("Kong"), tx.FlowListAll(), tx.FlowUndo()} {
+		if at := s.box(name); at.Y < ask.Y+40 || at.Y+at.H > ask.Y+ask.H {
+			t.Errorf("%q lies at %v, beside the words of %v", name, at, ask)
+		}
+	}
+	s.shot("place-long")
 }
 
 // box is where what goes by a name lies: the largest one with it.

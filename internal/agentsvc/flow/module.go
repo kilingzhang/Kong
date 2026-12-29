@@ -153,7 +153,7 @@ func (m *Module) Start(change string, by agentproto.IssueAuthor, said *agentprot
 		return agentproto.Flow{}, refuse("a run has a name")
 	}
 	if marks := start.Drawing.Marks(); len(marks) > 0 {
-		return agentproto.Flow{}, refuse("the Workflow does not add up: %s", marks[0].Text)
+		return agentproto.Flow{}, refuse("the Workflow does not add up: %s", start.Drawing.MarkWords(marks[0]))
 	}
 	id, err := newID("flow_")
 	if err != nil {
@@ -421,14 +421,14 @@ func (m *Module) Take(flowID, node string) (agentproto.FlowTemplate, error) {
 		// One of Kong's is not changed: the run's project gets its own
 		// version of it, as Kong has it, and the change is that version's next.
 		tpl.Project, tpl.Base = g.in, tpl.ID
-		if tpl, err = m.saveTemplate(tpl, agentproto.FlowChangedForProject, false); err != nil {
+		if tpl, err = m.saveTemplate(tpl, agentproto.FlowChangedForProject, nil, false); err != nil {
 			return tpl, err
 		}
 	}
 	if tpl.Drawing, err = Edit(tpl.Drawing, ops); err != nil {
 		return tpl, err
 	}
-	return m.saveTemplate(tpl, FitChanged(s.fits[i]), false)
+	return m.saveTemplate(tpl, FitChanged(s.fits[i]), nil, false)
 }
 
 // load returns a run worked out from its records. m.mu is held.
@@ -598,7 +598,7 @@ func (m *Module) TemplateVersions(id string) ([]agentproto.FlowTemplate, error) 
 func (m *Module) SaveTemplate(tpl agentproto.FlowTemplate, changed string) (agentproto.FlowTemplate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.saveTemplate(tpl, changed, false)
+	return m.saveTemplate(tpl, changed, nil, false)
 }
 
 // PlaceTemplate keeps a Workflow as SaveTemplate does, and has one of the
@@ -607,10 +607,10 @@ func (m *Module) SaveTemplate(tpl agentproto.FlowTemplate, changed string) (agen
 func (m *Module) PlaceTemplate(tpl agentproto.FlowTemplate, changed string) (agentproto.FlowTemplate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.saveTemplate(tpl, changed, true)
+	return m.saveTemplate(tpl, changed, nil, true)
 }
 
-func (m *Module) saveTemplate(tpl agentproto.FlowTemplate, changed string, place bool) (agentproto.FlowTemplate, error) {
+func (m *Module) saveTemplate(tpl agentproto.FlowTemplate, changed string, by *agentproto.IssueAuthor, place bool) (agentproto.FlowTemplate, error) {
 	tpl.Name = strings.Join(strings.Fields(tpl.Name), " ")
 	if tpl.Name == "" {
 		return tpl, refuse("a Workflow has a name")
@@ -646,6 +646,7 @@ func (m *Module) saveTemplate(tpl agentproto.FlowTemplate, changed string, place
 	for i := range tpl.Drawing.Nodes {
 		_ = m.ownNode(&tpl.Drawing.Nodes[i])
 	}
+	m.tell(&tpl, by)
 	if err := m.storeTemplate(tpl); err != nil {
 		return tpl, err
 	}

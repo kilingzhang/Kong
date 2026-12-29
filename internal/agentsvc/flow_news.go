@@ -15,7 +15,7 @@ import (
 // where the user follows it. Kong wakes that chat when the run asks the user,
 // when it was paused and somebody has to look, and when it is over. What the
 // user, the chat, or the Bot itself did to the run wakes nobody: they know of
-// it.
+// it. The user hears of a run without such a chat from Kong (flow_notice.go).
 
 // flowNews is what a run has to tell its chat as it stands, "" for nothing.
 // The same news is told once.
@@ -36,9 +36,6 @@ func flowNews(sum agentproto.FlowSummary) string {
 // wait.
 func (s *Service) flowHasNews(sum agentproto.FlowSummary, records []agentproto.FlowRecord) {
 	o := sum.Owner
-	if o.Kind != agentproto.FlowOwnerChat && o.Kind != agentproto.FlowOwnerBot || o.ID == "" {
-		return
-	}
 	news := flowNews(sum)
 	if sum.EndedAtMs < 0 {
 		// A removed run has nothing to say.
@@ -80,6 +77,10 @@ func (s *Service) flowHasNews(sum agentproto.FlowSummary, records []agentproto.F
 	// A run that stood like this before Kong started said so then: only a
 	// change that brings the news about tells it again.
 	tell := news != "" && news != last && !own && (known || explained)
+	if !o.HasChat() {
+		s.issues.work.run(&s.sched.schedWG, "flow-notice/"+sum.ID, func() { s.noticeFlow(sum, tell) })
+		return
+	}
 	if home := s.otherDevice(o.Device); home != "" {
 		s.tellFollower(home, sum, tell)
 		return
@@ -99,8 +100,10 @@ func (s *Service) hearOfFlow(n agentproto.FlowStands) {
 		return
 	}
 	if _, _, ok := s.store.FindSession(o.ID); ok {
-		_ = s.wakeFlowChat(s.serviceRunCtx(), o.ID, s.chatFlowPrompt(n.Flow))
+		_ = s.wakeFlowChat(s.serviceRunCtx(), o.ID, s.chatFlowPrompt(n))
+		return
 	}
+	s.noticeFlow(n.Flow, true)
 }
 
 // wakeFlowChat starts a turn of the chat that follows a run.
@@ -148,7 +151,8 @@ func flowAnswerWords(answers []agentproto.FlowExit) []string {
 
 // chatFlowPrompt is what the chat of a run is woken with: how the run stands
 // and what the chat is to do about it.
-func (s *Service) chatFlowPrompt(sum agentproto.FlowSummary) string {
+func (s *Service) chatFlowPrompt(n agentproto.FlowStands) string {
+	sum := n.Flow
 	env := agentproto.SystemEventEnvelope{
 		Kind: agentproto.TurnItemSourceFlowWake, Status: agentproto.SubagentStatusWaiting, Title: sum.Name, Ref: sum.ID,
 	}
@@ -163,14 +167,19 @@ func (s *Service) chatFlowPrompt(sum agentproto.FlowSummary) string {
 			fmt.Fprintf(&b, " at %q", at)
 		}
 		b.WriteString(".\n")
-		if asks := strings.TrimSpace(sum.Asks); asks != "" {
-			fmt.Fprintf(&b, "It asks:\n%s\n", asks)
+		if n.InWords != "" {
+			fmt.Fprintf(&b, "%s\n", n.InWords)
+		} else {
+			if asks := strings.TrimSpace(sum.Asks); asks != "" {
+				fmt.Fprintf(&b, "It asks:\n%s\n", asks)
+			}
+			if words := flowAnswerWords(sum.Answers); len(words) > 0 {
+				fmt.Fprintf(&b, "The answers it takes, as the exit of action answer: %s.\n", strings.Join(words, ", "))
+			}
 		}
-		if words := flowAnswerWords(sum.Answers); len(words) > 0 {
-			fmt.Fprintf(&b, "The answers it takes, as the exit of action answer: %s.\n", strings.Join(words, ", "))
-		}
-		b.WriteString("Tell the user briefly what is asked and what they need to know to decide; action read of the flow tool shows what the nodes found. " +
-			"The user answers on the Workflow line above the message box, or here in their own words: then pass those words on with action answer. Do not answer for them.")
+		b.WriteString("The user sees this on a card above the message box and answers there with a press or in their own words. " +
+			"Do not repeat the card. Say in a sentence or two what it does not say and what would matter for their decision, or that it is ready when there is nothing to add; action read of the flow tool shows what the nodes found. " +
+			"When they answer to you instead, pass their words on with action answer. Do not answer for them.")
 	case agentproto.FlowPaused:
 		env.Detail = at
 		b.WriteString("was paused")
@@ -188,7 +197,17 @@ func (s *Service) chatFlowPrompt(sum agentproto.FlowSummary) string {
 		case sum.EndedHow != "" && sum.EndedHow != agentproto.FlowEnded:
 			fmt.Fprintf(&b, ": %s", sum.EndedHow)
 		}
-		b.WriteString(".\nRead what its nodes found with action read of the flow tool, and tell the user briefly what came of it and where the work is.")
+		b.WriteString(".\n")
+		if n.InWords != "" {
+			fmt.Fprintf(&b, "%s\n", n.InWords)
+		}
+		if n.Branch != "" {
+			fmt.Fprintf(&b, "Its branch: %s\n", n.Branch)
+		}
+		b.WriteString("Tell the user in a few sentences what came of it and where the work is. Action read of the flow tool shows what its nodes found.")
+	}
+	if _, ok := sum.Owner.ForTask(); ok {
+		b.WriteString(" The run keeps the stage of its task and writes down there what came of it: do neither, and add no comment about the run to the task.")
 	}
 	env.Body = strings.ReplaceAll(b.String(), "</kong_system_event>", "")
 	return agentproto.FormatSystemEventPrompt(env)

@@ -375,7 +375,8 @@ func (s *State) applyEdit(rec agentproto.IssueRecord) error {
 
 func (s *State) applyComment(rec agentproto.IssueRecord) error {
 	c := rec.Comment
-	if rec.By.Kind == agentproto.IssueByKong {
+	// A run of a Workflow that works on the task leaves what came of it there.
+	if rec.By.Kind == agentproto.IssueByKong && (c.ID != "" || c.Decision != nil || !s.runWorksOn(rec.By)) {
 		return refuse("Kong does not comment")
 	}
 	if c.Decision != nil && *c.Decision {

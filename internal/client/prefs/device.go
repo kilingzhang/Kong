@@ -27,6 +27,7 @@ type DevicePreferences struct {
 	RemoteDesktop     RemoteDesktopPreferences   `json:"remoteDesktop,omitempty"`
 	Composer          DeviceComposerPreferences  `json:"composer,omitempty"`
 	Tasks             TaskPreferences            `json:"tasks,omitzero"`
+	Workflows         WorkflowPreferences        `json:"workflows,omitzero"`
 	Files             FilePreferences            `json:"files"`
 }
 
@@ -148,7 +149,7 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			LastProjectID: p.Composer.LastProjectID,
 			ProjectUsedAt: maps.Clone(p.Composer.ProjectUsedAt),
 		},
-		Tasks: p.Tasks.Clone(),
+		Tasks: p.Tasks.Clone(), Workflows: p.Workflows,
 		Files: p.Files,
 	}
 }
@@ -204,7 +205,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	}
 	dst.Composer.LastProjectID = d.Composer.LastProjectID
 	dst.Composer.ProjectUsedAt = maps.Clone(d.Composer.ProjectUsedAt)
-	dst.Tasks = d.Tasks.Clone()
+	dst.Tasks, dst.Workflows = d.Tasks.Clone(), d.Workflows
 	dst.Files = d.Files
 	NormalizeAll(dst)
 }

@@ -60782,6 +60782,26 @@ func (msgs Messages) IssueStandsMerged(site string, number string) string {
 	return Catalog.Format(msgs.locale, "issueStandsMerged", map[string]any{"site": site, "number": number})
 }
 
+// IssueStandsFlowDone says "“{title}” is finished"
+// in the language the app shows.
+func IssueStandsFlowDone(title string) string { return In(i18n.Locale()).IssueStandsFlowDone(title) }
+
+// IssueStandsFlowDone says "“{title}” is finished"
+// in the language of msgs.
+func (msgs Messages) IssueStandsFlowDone(title string) string {
+	return Catalog.Format(msgs.locale, "issueStandsFlowDone", map[string]any{"title": title})
+}
+
+// IssueFlowDoneNotice says "The Workflow “{title}” is finished. Is this task done?"
+// in the language the app shows.
+func IssueFlowDoneNotice(title string) string { return In(i18n.Locale()).IssueFlowDoneNotice(title) }
+
+// IssueFlowDoneNotice says "The Workflow “{title}” is finished. Is this task done?"
+// in the language of msgs.
+func (msgs Messages) IssueFlowDoneNotice(title string) string {
+	return Catalog.Format(msgs.locale, "issueFlowDoneNotice", map[string]any{"title": title})
+}
+
 // IssueMergedNotice says "{site, select, gitlab {MR {number} was merged. Is this task done?} other {PR {number} was merged. Is this task done?}}"
 // in the language the app shows.
 func IssueMergedNotice(site string, number string) string {
@@ -63924,6 +63944,16 @@ func (msgs Messages) IssueTalkHint() string {
 	return Catalog.Format(msgs.locale, "issueTalkHint", nil)
 }
 
+// IssueHandOverHint says "Makes the task and opens a new chat for it with a Workflow on. Return starts it"
+// in the language the app shows.
+func IssueHandOverHint() string { return In(i18n.Locale()).IssueHandOverHint() }
+
+// IssueHandOverHint says "Makes the task and opens a new chat for it with a Workflow on. Return starts it"
+// in the language of msgs.
+func (msgs Messages) IssueHandOverHint() string {
+	return Catalog.Format(msgs.locale, "issueHandOverHint", nil)
+}
+
 // IssueTalkFirst says "Help me get this clear first: ask me what is open, and start on the work only when I say so."
 // in the language the app shows.
 func IssueTalkFirst() string { return In(i18n.Locale()).IssueTalkFirst() }
@@ -64324,6 +64354,46 @@ func (msgs Messages) FlowRunAtRound(name string, n int) string {
 	return Catalog.Format(msgs.locale, "flowRunAtRound", map[string]any{"name": name, "n": n})
 }
 
+// FlowNoticeAsks says "Waiting for you to decide"
+// in the language the app shows.
+func FlowNoticeAsks() string { return In(i18n.Locale()).FlowNoticeAsks() }
+
+// FlowNoticeAsks says "Waiting for you to decide"
+// in the language of msgs.
+func (msgs Messages) FlowNoticeAsks() string {
+	return Catalog.Format(msgs.locale, "flowNoticeAsks", nil)
+}
+
+// FlowNoticeAsksAbout says "Waiting for you: {says}"
+// in the language the app shows.
+func FlowNoticeAsksAbout(says string) string { return In(i18n.Locale()).FlowNoticeAsksAbout(says) }
+
+// FlowNoticeAsksAbout says "Waiting for you: {says}"
+// in the language of msgs.
+func (msgs Messages) FlowNoticeAsksAbout(says string) string {
+	return Catalog.Format(msgs.locale, "flowNoticeAsksAbout", map[string]any{"says": says})
+}
+
+// FlowNoticePaused says "Stopped. It needs you to take a look"
+// in the language the app shows.
+func FlowNoticePaused() string { return In(i18n.Locale()).FlowNoticePaused() }
+
+// FlowNoticePaused says "Stopped. It needs you to take a look"
+// in the language of msgs.
+func (msgs Messages) FlowNoticePaused() string {
+	return Catalog.Format(msgs.locale, "flowNoticePaused", nil)
+}
+
+// FlowNoticeOpen says "Open Run"
+// in the language the app shows.
+func FlowNoticeOpen() string { return In(i18n.Locale()).FlowNoticeOpen() }
+
+// FlowNoticeOpen says "Open Run"
+// in the language of msgs.
+func (msgs Messages) FlowNoticeOpen() string {
+	return Catalog.Format(msgs.locale, "flowNoticeOpen", nil)
+}
+
 // FlowRunRunning says "Running"
 // in the language the app shows.
 func FlowRunRunning() string { return In(i18n.Locale()).FlowRunRunning() }
@@ -64582,6 +64652,176 @@ func FlowFactChecks() string { return In(i18n.Locale()).FlowFactChecks() }
 // in the language of msgs.
 func (msgs Messages) FlowFactChecks() string {
 	return Catalog.Format(msgs.locale, "flowFactChecks", nil)
+}
+
+// FlowFactsChecks says "{n, plural, one {# check passed} other {All # checks passed}}"
+// in the language the app shows.
+func FlowFactsChecks(n int) string { return In(i18n.Locale()).FlowFactsChecks(n) }
+
+// FlowFactsChecks says "{n, plural, one {# check passed} other {All # checks passed}}"
+// in the language of msgs.
+func (msgs Messages) FlowFactsChecks(n int) string {
+	return Catalog.Format(msgs.locale, "flowFactsChecks", map[string]any{"n": n})
+}
+
+// FlowFactsSettled says "{n, plural, one {The # finding of the review is settled} other {All # findings of the review are settled}}"
+// in the language the app shows.
+func FlowFactsSettled(n int) string { return In(i18n.Locale()).FlowFactsSettled(n) }
+
+// FlowFactsSettled says "{n, plural, one {The # finding of the review is settled} other {All # findings of the review are settled}}"
+// in the language of msgs.
+func (msgs Messages) FlowFactsSettled(n int) string {
+	return Catalog.Format(msgs.locale, "flowFactsSettled", map[string]any{"n": n})
+}
+
+// FlowFactsSettledSome says "{n, plural, one {# other finding is settled} other {# other findings are settled}}"
+// in the language the app shows.
+func FlowFactsSettledSome(n int) string { return In(i18n.Locale()).FlowFactsSettledSome(n) }
+
+// FlowFactsSettledSome says "{n, plural, one {# other finding is settled} other {# other findings are settled}}"
+// in the language of msgs.
+func (msgs Messages) FlowFactsSettledSome(n int) string {
+	return Catalog.Format(msgs.locale, "flowFactsSettledSome", map[string]any{"n": n})
+}
+
+// FlowFactsItems says "{n, plural, one {The # item is done} other {All # items are done}}"
+// in the language the app shows.
+func FlowFactsItems(n int) string { return In(i18n.Locale()).FlowFactsItems(n) }
+
+// FlowFactsItems says "{n, plural, one {The # item is done} other {All # items are done}}"
+// in the language of msgs.
+func (msgs Messages) FlowFactsItems(n int) string {
+	return Catalog.Format(msgs.locale, "flowFactsItems", map[string]any{"n": n})
+}
+
+// FlowSaysCheck says "Goes back to “{name}” to change it, then everything is checked again"
+// in the language the app shows.
+func FlowSaysCheck(name string) string { return In(i18n.Locale()).FlowSaysCheck(name) }
+
+// FlowSaysCheck says "Goes back to “{name}” to change it, then everything is checked again"
+// in the language of msgs.
+func (msgs Messages) FlowSaysCheck(name string) string {
+	return Catalog.Format(msgs.locale, "flowSaysCheck", map[string]any{"name": name})
+}
+
+// FlowSaysAsk says "Goes back to “{name}” to change it, then you are asked again"
+// in the language the app shows.
+func FlowSaysAsk(name string) string { return In(i18n.Locale()).FlowSaysAsk(name) }
+
+// FlowSaysAsk says "Goes back to “{name}” to change it, then you are asked again"
+// in the language of msgs.
+func (msgs Messages) FlowSaysAsk(name string) string {
+	return Catalog.Format(msgs.locale, "flowSaysAsk", map[string]any{"name": name})
+}
+
+// FlowSaysOver says "Starts “{name}” over and drops what is there"
+// in the language the app shows.
+func FlowSaysOver(name string) string { return In(i18n.Locale()).FlowSaysOver(name) }
+
+// FlowSaysOver says "Starts “{name}” over and drops what is there"
+// in the language of msgs.
+func (msgs Messages) FlowSaysOver(name string) string {
+	return Catalog.Format(msgs.locale, "flowSaysOver", map[string]any{"name": name})
+}
+
+// FlowSaysYes says "Sending it means “{word}”"
+// in the language the app shows.
+func FlowSaysYes(word string) string { return In(i18n.Locale()).FlowSaysYes(word) }
+
+// FlowSaysYes says "Sending it means “{word}”"
+// in the language of msgs.
+func (msgs Messages) FlowSaysYes(word string) string {
+	return Catalog.Format(msgs.locale, "flowSaysYes", map[string]any{"word": word})
+}
+
+// FlowSaysAgain says "“{word}” cannot be undone. Send it once more to confirm"
+// in the language the app shows.
+func FlowSaysAgain(word string) string { return In(i18n.Locale()).FlowSaysAgain(word) }
+
+// FlowSaysAgain says "“{word}” cannot be undone. Send it once more to confirm"
+// in the language of msgs.
+func (msgs Messages) FlowSaysAgain(word string) string {
+	return Catalog.Format(msgs.locale, "flowSaysAgain", map[string]any{"word": word})
+}
+
+// FlowSaysChat says "Goes to the agent of this chat and is no answer"
+// in the language the app shows.
+func FlowSaysChat() string { return In(i18n.Locale()).FlowSaysChat() }
+
+// FlowSaysChat says "Goes to the agent of this chat and is no answer"
+// in the language of msgs.
+func (msgs Messages) FlowSaysChat() string {
+	return Catalog.Format(msgs.locale, "flowSaysChat", nil)
+}
+
+// FlowSaysPassedOn says "Goes to the agent of this chat, which passes it on"
+// in the language the app shows.
+func FlowSaysPassedOn() string { return In(i18n.Locale()).FlowSaysPassedOn() }
+
+// FlowSaysPassedOn says "Goes to the agent of this chat, which passes it on"
+// in the language of msgs.
+func (msgs Messages) FlowSaysPassedOn() string {
+	return Catalog.Format(msgs.locale, "flowSaysPassedOn", nil)
+}
+
+// FlowSaysReading says "Working out what you mean"
+// in the language the app shows.
+func FlowSaysReading() string { return In(i18n.Locale()).FlowSaysReading() }
+
+// FlowSaysReading says "Working out what you mean"
+// in the language of msgs.
+func (msgs Messages) FlowSaysReading() string {
+	return Catalog.Format(msgs.locale, "flowSaysReading", nil)
+}
+
+// FlowSaysPick says "Pick what sending it does"
+// in the language the app shows.
+func FlowSaysPick() string { return In(i18n.Locale()).FlowSaysPick() }
+
+// FlowSaysPick says "Pick what sending it does"
+// in the language of msgs.
+func (msgs Messages) FlowSaysPick() string {
+	return Catalog.Format(msgs.locale, "flowSaysPick", nil)
+}
+
+// FlowSaysMenu says "What sending it does"
+// in the language the app shows.
+func FlowSaysMenu() string { return In(i18n.Locale()).FlowSaysMenu() }
+
+// FlowSaysMenu says "What sending it does"
+// in the language of msgs.
+func (msgs Messages) FlowSaysMenu() string {
+	return Catalog.Format(msgs.locale, "flowSaysMenu", nil)
+}
+
+// FlowSaysPickBack says "Back to “{name}” and change it"
+// in the language the app shows.
+func FlowSaysPickBack(name string) string { return In(i18n.Locale()).FlowSaysPickBack(name) }
+
+// FlowSaysPickBack says "Back to “{name}” and change it"
+// in the language of msgs.
+func (msgs Messages) FlowSaysPickBack(name string) string {
+	return Catalog.Format(msgs.locale, "flowSaysPickBack", map[string]any{"name": name})
+}
+
+// FlowSaysPickOver says "Start “{name}” over"
+// in the language the app shows.
+func FlowSaysPickOver(name string) string { return In(i18n.Locale()).FlowSaysPickOver(name) }
+
+// FlowSaysPickOver says "Start “{name}” over"
+// in the language of msgs.
+func (msgs Messages) FlowSaysPickOver(name string) string {
+	return Catalog.Format(msgs.locale, "flowSaysPickOver", map[string]any{"name": name})
+}
+
+// FlowSaysPickChat says "Only tell the agent of this chat"
+// in the language the app shows.
+func FlowSaysPickChat() string { return In(i18n.Locale()).FlowSaysPickChat() }
+
+// FlowSaysPickChat says "Only tell the agent of this chat"
+// in the language of msgs.
+func (msgs Messages) FlowSaysPickChat() string {
+	return Catalog.Format(msgs.locale, "flowSaysPickChat", nil)
 }
 
 // FlowFactTime says "The time has come"
@@ -65076,6 +65316,26 @@ func (msgs Messages) FlowPanelYouSaid(text string) string {
 	return Catalog.Format(msgs.locale, "flowPanelYouSaid", map[string]any{"text": text})
 }
 
+// FlowPanelWanted says "What you asked for"
+// in the language the app shows.
+func FlowPanelWanted() string { return In(i18n.Locale()).FlowPanelWanted() }
+
+// FlowPanelWanted says "What you asked for"
+// in the language of msgs.
+func (msgs Messages) FlowPanelWanted() string {
+	return Catalog.Format(msgs.locale, "flowPanelWanted", nil)
+}
+
+// FlowPanelChosen says "Why this Workflow"
+// in the language the app shows.
+func FlowPanelChosen() string { return In(i18n.Locale()).FlowPanelChosen() }
+
+// FlowPanelChosen says "Why this Workflow"
+// in the language of msgs.
+func (msgs Messages) FlowPanelChosen() string {
+	return Catalog.Format(msgs.locale, "flowPanelChosen", nil)
+}
+
 // FlowStateCalledOff says "Called off"
 // in the language the app shows.
 func FlowStateCalledOff() string { return In(i18n.Locale()).FlowStateCalledOff() }
@@ -65204,16 +65464,6 @@ func FlowBackGo() string { return In(i18n.Locale()).FlowBackGo() }
 // in the language of msgs.
 func (msgs Messages) FlowBackGo() string {
 	return Catalog.Format(msgs.locale, "flowBackGo", nil)
-}
-
-// FlowBackPick says "Or press an earlier node on the canvas"
-// in the language the app shows.
-func FlowBackPick() string { return In(i18n.Locale()).FlowBackPick() }
-
-// FlowBackPick says "Or press an earlier node on the canvas"
-// in the language of msgs.
-func (msgs Messages) FlowBackPick() string {
-	return Catalog.Format(msgs.locale, "flowBackPick", nil)
 }
 
 // FlowBackGoOn says "Go on from what is there"
@@ -65556,6 +65806,176 @@ func (msgs Messages) FlowWordReport() string {
 	return Catalog.Format(msgs.locale, "flowWordReport", nil)
 }
 
+// FlowWordCodeReview says "Code review"
+// in the language the app shows.
+func FlowWordCodeReview() string { return In(i18n.Locale()).FlowWordCodeReview() }
+
+// FlowWordCodeReview says "Code review"
+// in the language of msgs.
+func (msgs Messages) FlowWordCodeReview() string {
+	return Catalog.Format(msgs.locale, "flowWordCodeReview", nil)
+}
+
+// FlowWordTakeIn says "Take in the change"
+// in the language the app shows.
+func FlowWordTakeIn() string { return In(i18n.Locale()).FlowWordTakeIn() }
+
+// FlowWordTakeIn says "Take in the change"
+// in the language of msgs.
+func (msgs Messages) FlowWordTakeIn() string {
+	return Catalog.Format(msgs.locale, "flowWordTakeIn", nil)
+}
+
+// FlowWordReadThrough says "Read it through"
+// in the language the app shows.
+func FlowWordReadThrough() string { return In(i18n.Locale()).FlowWordReadThrough() }
+
+// FlowWordReadThrough says "Read it through"
+// in the language of msgs.
+func (msgs Messages) FlowWordReadThrough() string {
+	return Catalog.Format(msgs.locale, "flowWordReadThrough", nil)
+}
+
+// FlowWordAgainst says "Against what was asked"
+// in the language the app shows.
+func FlowWordAgainst() string { return In(i18n.Locale()).FlowWordAgainst() }
+
+// FlowWordAgainst says "Against what was asked"
+// in the language of msgs.
+func (msgs Messages) FlowWordAgainst() string {
+	return Catalog.Format(msgs.locale, "flowWordAgainst", nil)
+}
+
+// FlowWordSafety says "Safety"
+// in the language the app shows.
+func FlowWordSafety() string { return In(i18n.Locale()).FlowWordSafety() }
+
+// FlowWordSafety says "Safety"
+// in the language of msgs.
+func (msgs Messages) FlowWordSafety() string {
+	return Catalog.Format(msgs.locale, "flowWordSafety", nil)
+}
+
+// FlowWordAllRead says "All read"
+// in the language the app shows.
+func FlowWordAllRead() string { return In(i18n.Locale()).FlowWordAllRead() }
+
+// FlowWordAllRead says "All read"
+// in the language of msgs.
+func (msgs Messages) FlowWordAllRead() string {
+	return Catalog.Format(msgs.locale, "flowWordAllRead", nil)
+}
+
+// FlowWordDisprove says "Try to disprove"
+// in the language the app shows.
+func FlowWordDisprove() string { return In(i18n.Locale()).FlowWordDisprove() }
+
+// FlowWordDisprove says "Try to disprove"
+// in the language of msgs.
+func (msgs Messages) FlowWordDisprove() string {
+	return Catalog.Format(msgs.locale, "flowWordDisprove", nil)
+}
+
+// FlowWordYouDecide says "You decide"
+// in the language the app shows.
+func FlowWordYouDecide() string { return In(i18n.Locale()).FlowWordYouDecide() }
+
+// FlowWordYouDecide says "You decide"
+// in the language of msgs.
+func (msgs Messages) FlowWordYouDecide() string {
+	return Catalog.Format(msgs.locale, "flowWordYouDecide", nil)
+}
+
+// FlowWordFix says "Fix"
+// in the language the app shows.
+func FlowWordFix() string { return In(i18n.Locale()).FlowWordFix() }
+
+// FlowWordFix says "Fix"
+// in the language of msgs.
+func (msgs Messages) FlowWordFix() string {
+	return Catalog.Format(msgs.locale, "flowWordFix", nil)
+}
+
+// FlowWordCheckFixes says "Check the fixes"
+// in the language the app shows.
+func FlowWordCheckFixes() string { return In(i18n.Locale()).FlowWordCheckFixes() }
+
+// FlowWordCheckFixes says "Check the fixes"
+// in the language of msgs.
+func (msgs Messages) FlowWordCheckFixes() string {
+	return Catalog.Format(msgs.locale, "flowWordCheckFixes", nil)
+}
+
+// FlowWordBringBack says "Bring it back"
+// in the language the app shows.
+func FlowWordBringBack() string { return In(i18n.Locale()).FlowWordBringBack() }
+
+// FlowWordBringBack says "Bring it back"
+// in the language of msgs.
+func (msgs Messages) FlowWordBringBack() string {
+	return Catalog.Format(msgs.locale, "flowWordBringBack", nil)
+}
+
+// FlowWordPostComments says "Post comments"
+// in the language the app shows.
+func FlowWordPostComments() string { return In(i18n.Locale()).FlowWordPostComments() }
+
+// FlowWordPostComments says "Post comments"
+// in the language of msgs.
+func (msgs Messages) FlowWordPostComments() string {
+	return Catalog.Format(msgs.locale, "flowWordPostComments", nil)
+}
+
+// FlowWordNothingToFix says "Nothing to fix"
+// in the language the app shows.
+func FlowWordNothingToFix() string { return In(i18n.Locale()).FlowWordNothingToFix() }
+
+// FlowWordNothingToFix says "Nothing to fix"
+// in the language of msgs.
+func (msgs Messages) FlowWordNothingToFix() string {
+	return Catalog.Format(msgs.locale, "flowWordNothingToFix", nil)
+}
+
+// FlowWordReviewed says "Reviewed"
+// in the language the app shows.
+func FlowWordReviewed() string { return In(i18n.Locale()).FlowWordReviewed() }
+
+// FlowWordReviewed says "Reviewed"
+// in the language of msgs.
+func (msgs Messages) FlowWordReviewed() string {
+	return Catalog.Format(msgs.locale, "flowWordReviewed", nil)
+}
+
+// FlowExitFixThese says "Fix these"
+// in the language the app shows.
+func FlowExitFixThese() string { return In(i18n.Locale()).FlowExitFixThese() }
+
+// FlowExitFixThese says "Fix these"
+// in the language of msgs.
+func (msgs Messages) FlowExitFixThese() string {
+	return Catalog.Format(msgs.locale, "flowExitFixThese", nil)
+}
+
+// FlowExitPost says "Post as comments"
+// in the language the app shows.
+func FlowExitPost() string { return In(i18n.Locale()).FlowExitPost() }
+
+// FlowExitPost says "Post as comments"
+// in the language of msgs.
+func (msgs Messages) FlowExitPost() string {
+	return Catalog.Format(msgs.locale, "flowExitPost", nil)
+}
+
+// FlowExitThatIsAll says "That is all"
+// in the language the app shows.
+func FlowExitThatIsAll() string { return In(i18n.Locale()).FlowExitThatIsAll() }
+
+// FlowExitThatIsAll says "That is all"
+// in the language of msgs.
+func (msgs Messages) FlowExitThatIsAll() string {
+	return Catalog.Format(msgs.locale, "flowExitThatIsAll", nil)
+}
+
 // FlowAboutDevelopment says "Plan, build, check, review, merge"
 // in the language the app shows.
 func FlowAboutDevelopment() string { return In(i18n.Locale()).FlowAboutDevelopment() }
@@ -65604,6 +66024,16 @@ func FlowAboutReport() string { return In(i18n.Locale()).FlowAboutReport() }
 // in the language of msgs.
 func (msgs Messages) FlowAboutReport() string {
 	return Catalog.Format(msgs.locale, "flowAboutReport", nil)
+}
+
+// FlowAboutCodeReview says "Read, disproved, then you pick"
+// in the language the app shows.
+func FlowAboutCodeReview() string { return In(i18n.Locale()).FlowAboutCodeReview() }
+
+// FlowAboutCodeReview says "Read, disproved, then you pick"
+// in the language of msgs.
+func (msgs Messages) FlowAboutCodeReview() string {
+	return Catalog.Format(msgs.locale, "flowAboutCodeReview", nil)
 }
 
 // FlowWhyPlanWrong says "The plan itself is wrong"
@@ -65846,6 +66276,106 @@ func (msgs Messages) FlowWorkSend() string {
 	return Catalog.Format(msgs.locale, "flowWorkSend", nil)
 }
 
+// FlowAskWhichToFix says "Which of these should be fixed?"
+// in the language the app shows.
+func FlowAskWhichToFix() string { return In(i18n.Locale()).FlowAskWhichToFix() }
+
+// FlowAskWhichToFix says "Which of these should be fixed?"
+// in the language of msgs.
+func (msgs Messages) FlowAskWhichToFix() string {
+	return Catalog.Format(msgs.locale, "flowAskWhichToFix", nil)
+}
+
+// FlowWorkTakeIn says "Find out what is to be reviewed: the pull or merge request, the branch or the commits that were named, else what is n…"
+// in the language the app shows.
+func FlowWorkTakeIn() string { return In(i18n.Locale()).FlowWorkTakeIn() }
+
+// FlowWorkTakeIn says "Find out what is to be reviewed: the pull or merge request, the branch or the commits that were named, else what is n…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkTakeIn() string {
+	return Catalog.Format(msgs.locale, "flowWorkTakeIn", nil)
+}
+
+// FlowWorkReadThrough says "Read every changed file, and for each change say what it does differently now. Then search who relies on that: the ca…"
+// in the language the app shows.
+func FlowWorkReadThrough() string { return In(i18n.Locale()).FlowWorkReadThrough() }
+
+// FlowWorkReadThrough says "Read every changed file, and for each change say what it does differently now. Then search who relies on that: the ca…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkReadThrough() string {
+	return Catalog.Format(msgs.locale, "flowWorkReadThrough", nil)
+}
+
+// FlowWorkAgainst says "Does the change do what was asked for, all of it and nothing beside it? Does it keep the written rules of the project…"
+// in the language the app shows.
+func FlowWorkAgainst() string { return In(i18n.Locale()).FlowWorkAgainst() }
+
+// FlowWorkAgainst says "Does the change do what was asked for, all of it and nothing beside it? Does it keep the written rules of the project…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkAgainst() string {
+	return Catalog.Format(msgs.locale, "flowWorkAgainst", nil)
+}
+
+// FlowWorkSafety says "Look for what an attacker or an accident could do with this change: who may do what, input from outside, secrets, mon…"
+// in the language the app shows.
+func FlowWorkSafety() string { return In(i18n.Locale()).FlowWorkSafety() }
+
+// FlowWorkSafety says "Look for what an attacker or an accident could do with this change: who may do what, input from outside, secrets, mon…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkSafety() string {
+	return Catalog.Format(msgs.locale, "flowWorkSafety", nil)
+}
+
+// FlowWorkDisprove says "You found none of these. Take each finding and try to prove it wrong in the code: can it be reached, does something e…"
+// in the language the app shows.
+func FlowWorkDisprove() string { return In(i18n.Locale()).FlowWorkDisprove() }
+
+// FlowWorkDisprove says "You found none of these. Take each finding and try to prove it wrong in the code: can it be reached, does something e…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkDisprove() string {
+	return Catalog.Format(msgs.locale, "flowWorkDisprove", nil)
+}
+
+// FlowWorkFix says "Settle the findings the user chose, one after another. Look at each in the code first: when it is wrong after all, sa…"
+// in the language the app shows.
+func FlowWorkFix() string { return In(i18n.Locale()).FlowWorkFix() }
+
+// FlowWorkFix says "Settle the findings the user chose, one after another. Look at each in the code first: when it is wrong after all, sa…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkFix() string {
+	return Catalog.Format(msgs.locale, "flowWorkFix", nil)
+}
+
+// FlowWorkCheckFixes says "Is every finding that was to be fixed settled, and did a fix break something else? Look only at those findings and at…"
+// in the language the app shows.
+func FlowWorkCheckFixes() string { return In(i18n.Locale()).FlowWorkCheckFixes() }
+
+// FlowWorkCheckFixes says "Is every finding that was to be fixed settled, and did a fix break something else? Look only at those findings and at…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkCheckFixes() string {
+	return Catalog.Format(msgs.locale, "flowWorkCheckFixes", nil)
+}
+
+// FlowWorkBringBack says "Take the fixes to where the change came from: the branch of the request, or the user's own folder when it was not com…"
+// in the language the app shows.
+func FlowWorkBringBack() string { return In(i18n.Locale()).FlowWorkBringBack() }
+
+// FlowWorkBringBack says "Take the fixes to where the change came from: the branch of the request, or the user's own folder when it was not com…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkBringBack() string {
+	return Catalog.Format(msgs.locale, "flowWorkBringBack", nil)
+}
+
+// FlowWorkPostComments says "Post the findings the user chose on the pull or merge request, one comment each, at its line, with what goes wrong an…"
+// in the language the app shows.
+func FlowWorkPostComments() string { return In(i18n.Locale()).FlowWorkPostComments() }
+
+// FlowWorkPostComments says "Post the findings the user chose on the pull or merge request, one comment each, at its line, with what goes wrong an…"
+// in the language of msgs.
+func (msgs Messages) FlowWorkPostComments() string {
+	return Catalog.Format(msgs.locale, "flowWorkPostComments", nil)
+}
+
 // FlowFindingCommand says "{command} fails"
 // in the language the app shows.
 func FlowFindingCommand(command string) string { return In(i18n.Locale()).FlowFindingCommand(command) }
@@ -65914,6 +66444,528 @@ func FlowUndo() string { return In(i18n.Locale()).FlowUndo() }
 // in the language of msgs.
 func (msgs Messages) FlowUndo() string {
 	return Catalog.Format(msgs.locale, "flowUndo", nil)
+}
+
+// FlowTalk says "Say what to change"
+// in the language the app shows.
+func FlowTalk() string { return In(i18n.Locale()).FlowTalk() }
+
+// FlowTalk says "Say what to change"
+// in the language of msgs.
+func (msgs Messages) FlowTalk() string {
+	return Catalog.Format(msgs.locale, "flowTalk", nil)
+}
+
+// FlowTalkChange says "Say how this Workflow should change"
+// in the language the app shows.
+func FlowTalkChange() string { return In(i18n.Locale()).FlowTalkChange() }
+
+// FlowTalkChange says "Say how this Workflow should change"
+// in the language of msgs.
+func (msgs Messages) FlowTalkChange() string {
+	return Catalog.Format(msgs.locale, "flowTalkChange", nil)
+}
+
+// FlowTalkMake says "Say what the work is and how it should go"
+// in the language the app shows.
+func FlowTalkMake() string { return In(i18n.Locale()).FlowTalkMake() }
+
+// FlowTalkMake says "Say what the work is and how it should go"
+// in the language of msgs.
+func (msgs Messages) FlowTalkMake() string {
+	return Catalog.Format(msgs.locale, "flowTalkMake", nil)
+}
+
+// FlowTalkOpen says "Open"
+// in the language the app shows.
+func FlowTalkOpen() string { return In(i18n.Locale()).FlowTalkOpen() }
+
+// FlowTalkOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) FlowTalkOpen() string {
+	return Catalog.Format(msgs.locale, "flowTalkOpen", nil)
+}
+
+// FlowMakeTitle says "Say it, and it is drawn here"
+// in the language the app shows.
+func FlowMakeTitle() string { return In(i18n.Locale()).FlowMakeTitle() }
+
+// FlowMakeTitle says "Say it, and it is drawn here"
+// in the language of msgs.
+func (msgs Messages) FlowMakeTitle() string {
+	return Catalog.Format(msgs.locale, "flowMakeTitle", nil)
+}
+
+// FlowMakeText says "Write in the chat what the work is and how you want it done. Change any of it afterwards, in words or by hand."
+// in the language the app shows.
+func FlowMakeText() string { return In(i18n.Locale()).FlowMakeText() }
+
+// FlowMakeText says "Write in the chat what the work is and how you want it done. Change any of it afterwards, in words or by hand."
+// in the language of msgs.
+func (msgs Messages) FlowMakeText() string {
+	return Catalog.Format(msgs.locale, "flowMakeText", nil)
+}
+
+// FlowMakeBusy says "Drawing the Workflow…"
+// in the language the app shows.
+func FlowMakeBusy() string { return In(i18n.Locale()).FlowMakeBusy() }
+
+// FlowMakeBusy says "Drawing the Workflow…"
+// in the language of msgs.
+func (msgs Messages) FlowMakeBusy() string {
+	return Catalog.Format(msgs.locale, "flowMakeBusy", nil)
+}
+
+// FlowMakeByHand says "Draw it by hand"
+// in the language the app shows.
+func FlowMakeByHand() string { return In(i18n.Locale()).FlowMakeByHand() }
+
+// FlowMakeByHand says "Draw it by hand"
+// in the language of msgs.
+func (msgs Messages) FlowMakeByHand() string {
+	return Catalog.Format(msgs.locale, "flowMakeByHand", nil)
+}
+
+// FlowMakeMail says "Every morning, read my new mail and send me only what needs an answer"
+// in the language the app shows.
+func FlowMakeMail() string { return In(i18n.Locale()).FlowMakeMail() }
+
+// FlowMakeMail says "Every morning, read my new mail and send me only what needs an answer"
+// in the language of msgs.
+func (msgs Messages) FlowMakeMail() string {
+	return Catalog.Format(msgs.locale, "flowMakeMail", nil)
+}
+
+// FlowMakeNotes says "Write the release notes, have another agent check them, and ask me before they go out"
+// in the language the app shows.
+func FlowMakeNotes() string { return In(i18n.Locale()).FlowMakeNotes() }
+
+// FlowMakeNotes says "Write the release notes, have another agent check them, and ask me before they go out"
+// in the language of msgs.
+func (msgs Messages) FlowMakeNotes() string {
+	return Catalog.Format(msgs.locale, "flowMakeNotes", nil)
+}
+
+// FlowMakeTests says "Fix the failing tests one by one, until all of them pass"
+// in the language the app shows.
+func FlowMakeTests() string { return In(i18n.Locale()).FlowMakeTests() }
+
+// FlowMakeTests says "Fix the failing tests one by one, until all of them pass"
+// in the language of msgs.
+func (msgs Messages) FlowMakeTests() string {
+	return Catalog.Format(msgs.locale, "flowMakeTests", nil)
+}
+
+// FlowNewsAdded says "Just added"
+// in the language the app shows.
+func FlowNewsAdded() string { return In(i18n.Locale()).FlowNewsAdded() }
+
+// FlowNewsAdded says "Just added"
+// in the language of msgs.
+func (msgs Messages) FlowNewsAdded() string {
+	return Catalog.Format(msgs.locale, "flowNewsAdded", nil)
+}
+
+// FlowNewsChanged says "Just changed"
+// in the language the app shows.
+func FlowNewsChanged() string { return In(i18n.Locale()).FlowNewsChanged() }
+
+// FlowNewsChanged says "Just changed"
+// in the language of msgs.
+func (msgs Messages) FlowNewsChanged() string {
+	return Catalog.Format(msgs.locale, "flowNewsChanged", nil)
+}
+
+// FlowNewsWords says "An agent changed this Workflow"
+// in the language the app shows.
+func FlowNewsWords() string { return In(i18n.Locale()).FlowNewsWords() }
+
+// FlowNewsWords says "An agent changed this Workflow"
+// in the language of msgs.
+func (msgs Messages) FlowNewsWords() string {
+	return Catalog.Format(msgs.locale, "flowNewsWords", nil)
+}
+
+// FlowNewsSeen says "Got it"
+// in the language the app shows.
+func FlowNewsSeen() string { return In(i18n.Locale()).FlowNewsSeen() }
+
+// FlowNewsSeen says "Got it"
+// in the language of msgs.
+func (msgs Messages) FlowNewsSeen() string {
+	return Catalog.Format(msgs.locale, "flowNewsSeen", nil)
+}
+
+// FlowSayNode says "Say what should be different here"
+// in the language the app shows.
+func FlowSayNode() string { return In(i18n.Locale()).FlowSayNode() }
+
+// FlowSayNode says "Say what should be different here"
+// in the language of msgs.
+func (msgs Messages) FlowSayNode() string {
+	return Catalog.Format(msgs.locale, "flowSayNode", nil)
+}
+
+// FlowSayAnswer says "Answer here"
+// in the language the app shows.
+func FlowSayAnswer() string { return In(i18n.Locale()).FlowSayAnswer() }
+
+// FlowSayAnswer says "Answer here"
+// in the language of msgs.
+func (msgs Messages) FlowSayAnswer() string {
+	return Catalog.Format(msgs.locale, "flowSayAnswer", nil)
+}
+
+// FlowSayStop says "Leave it as it is"
+// in the language the app shows.
+func FlowSayStop() string { return In(i18n.Locale()).FlowSayStop() }
+
+// FlowSayStop says "Leave it as it is"
+// in the language of msgs.
+func (msgs Messages) FlowSayStop() string {
+	return Catalog.Format(msgs.locale, "flowSayStop", nil)
+}
+
+// FlowSayAgain says "Try again"
+// in the language the app shows.
+func FlowSayAgain() string { return In(i18n.Locale()).FlowSayAgain() }
+
+// FlowSayAgain says "Try again"
+// in the language of msgs.
+func (msgs Messages) FlowSayAgain() string {
+	return Catalog.Format(msgs.locale, "flowSayAgain", nil)
+}
+
+// FlowSaying says "Changing it: {words}"
+// in the language the app shows.
+func FlowSaying(words string) string { return In(i18n.Locale()).FlowSaying(words) }
+
+// FlowSaying says "Changing it: {words}"
+// in the language of msgs.
+func (msgs Messages) FlowSaying(words string) string {
+	return Catalog.Format(msgs.locale, "flowSaying", map[string]any{"words": words})
+}
+
+// FlowSayHolds says "Say what has to be true, or write a command"
+// in the language the app shows.
+func FlowSayHolds() string { return In(i18n.Locale()).FlowSayHolds() }
+
+// FlowSayHolds says "Say what has to be true, or write a command"
+// in the language of msgs.
+func (msgs Messages) FlowSayHolds() string {
+	return Catalog.Format(msgs.locale, "flowSayHolds", nil)
+}
+
+// FlowSayNeeded says "Such as: only when code changed"
+// in the language the app shows.
+func FlowSayNeeded() string { return In(i18n.Locale()).FlowSayNeeded() }
+
+// FlowSayNeeded says "Such as: only when code changed"
+// in the language of msgs.
+func (msgs Messages) FlowSayNeeded() string {
+	return Catalog.Format(msgs.locale, "flowSayNeeded", nil)
+}
+
+// FlowNeededAdd says "Only do this when…"
+// in the language the app shows.
+func FlowNeededAdd() string { return In(i18n.Locale()).FlowNeededAdd() }
+
+// FlowNeededAdd says "Only do this when…"
+// in the language of msgs.
+func (msgs Messages) FlowNeededAdd() string {
+	return Catalog.Format(msgs.locale, "flowNeededAdd", nil)
+}
+
+// FlowMend says "Let Kong fix it"
+// in the language the app shows.
+func FlowMend() string { return In(i18n.Locale()).FlowMend() }
+
+// FlowMend says "Let Kong fix it"
+// in the language of msgs.
+func (msgs Messages) FlowMend() string {
+	return Catalog.Format(msgs.locale, "flowMend", nil)
+}
+
+// FlowMending says "Putting it right…"
+// in the language the app shows.
+func FlowMending() string { return In(i18n.Locale()).FlowMending() }
+
+// FlowMending says "Putting it right…"
+// in the language of msgs.
+func (msgs Messages) FlowMending() string {
+	return Catalog.Format(msgs.locale, "flowMending", nil)
+}
+
+// FlowKeeping says "Making a Workflow of this run…"
+// in the language the app shows.
+func FlowKeeping() string { return In(i18n.Locale()).FlowKeeping() }
+
+// FlowKeeping says "Making a Workflow of this run…"
+// in the language of msgs.
+func (msgs Messages) FlowKeeping() string {
+	return Catalog.Format(msgs.locale, "flowKeeping", nil)
+}
+
+// FlowPausedHand says "Let the agent look at it"
+// in the language the app shows.
+func FlowPausedHand() string { return In(i18n.Locale()).FlowPausedHand() }
+
+// FlowPausedHand says "Let the agent look at it"
+// in the language of msgs.
+func (msgs Messages) FlowPausedHand() string {
+	return Catalog.Format(msgs.locale, "flowPausedHand", nil)
+}
+
+// FlowPausedAsk says "This run stands still: {why} Find out why, and get it going again."
+// in the language the app shows.
+func FlowPausedAsk(why string) string { return In(i18n.Locale()).FlowPausedAsk(why) }
+
+// FlowPausedAsk says "This run stands still: {why} Find out why, and get it going again."
+// in the language of msgs.
+func (msgs Messages) FlowPausedAsk(why string) string {
+	return Catalog.Format(msgs.locale, "flowPausedAsk", map[string]any{"why": why})
+}
+
+// FlowWriteAgain says "Write it again"
+// in the language the app shows.
+func FlowWriteAgain() string { return In(i18n.Locale()).FlowWriteAgain() }
+
+// FlowWriteAgain says "Write it again"
+// in the language of msgs.
+func (msgs Messages) FlowWriteAgain() string {
+	return Catalog.Format(msgs.locale, "flowWriteAgain", nil)
+}
+
+// FlowWriteNone says "Kong writes the code once you say what it should do"
+// in the language the app shows.
+func FlowWriteNone() string { return In(i18n.Locale()).FlowWriteNone() }
+
+// FlowWriteNone says "Kong writes the code once you say what it should do"
+// in the language of msgs.
+func (msgs Messages) FlowWriteNone() string {
+	return Catalog.Format(msgs.locale, "flowWriteNone", nil)
+}
+
+// FlowPicks says "{n, plural, one {Looks at # file in {project}} other {Looks at # files in {project}}}: {places}"
+// in the language the app shows.
+func FlowPicks(n int, project string, places string) string {
+	return In(i18n.Locale()).FlowPicks(n, project, places)
+}
+
+// FlowPicks says "{n, plural, one {Looks at # file in {project}} other {Looks at # files in {project}}}: {places}"
+// in the language of msgs.
+func (msgs Messages) FlowPicks(n int, project string, places string) string {
+	return Catalog.Format(msgs.locale, "flowPicks", map[string]any{"n": n, "project": project, "places": places})
+}
+
+// FlowPicksBetween says ", "
+// in the language the app shows.
+func FlowPicksBetween() string { return In(i18n.Locale()).FlowPicksBetween() }
+
+// FlowPicksBetween says ", "
+// in the language of msgs.
+func (msgs Messages) FlowPicksBetween() string {
+	return Catalog.Format(msgs.locale, "flowPicksBetween", nil)
+}
+
+// FlowPicksNone says "{project} has no files like these"
+// in the language the app shows.
+func FlowPicksNone(project string) string { return In(i18n.Locale()).FlowPicksNone(project) }
+
+// FlowPicksNone says "{project} has no files like these"
+// in the language of msgs.
+func (msgs Messages) FlowPicksNone(project string) string {
+	return Catalog.Format(msgs.locale, "flowPicksNone", map[string]any{"project": project})
+}
+
+// FlowCannotChange says "Use a step that can"
+// in the language the app shows.
+func FlowCannotChange() string { return In(i18n.Locale()).FlowCannotChange() }
+
+// FlowCannotChange says "Use a step that can"
+// in the language of msgs.
+func (msgs Messages) FlowCannotChange() string {
+	return Catalog.Format(msgs.locale, "flowCannotChange", nil)
+}
+
+// FlowTriedMore says "{n} more"
+// in the language the app shows.
+func FlowTriedMore(n int) string { return In(i18n.Locale()).FlowTriedMore(n) }
+
+// FlowTriedMore says "{n} more"
+// in the language of msgs.
+func (msgs Messages) FlowTriedMore(n int) string {
+	return Catalog.Format(msgs.locale, "flowTriedMore", map[string]any{"n": n})
+}
+
+// FlowOwnSay says "Say what it should do, such as: post a message to our team channel"
+// in the language the app shows.
+func FlowOwnSay() string { return In(i18n.Locale()).FlowOwnSay() }
+
+// FlowOwnSay says "Say what it should do, such as: post a message to our team channel"
+// in the language of msgs.
+func (msgs Messages) FlowOwnSay() string {
+	return Catalog.Format(msgs.locale, "flowOwnSay", nil)
+}
+
+// FlowOwnSayMore says "Say what should be different"
+// in the language the app shows.
+func FlowOwnSayMore() string { return In(i18n.Locale()).FlowOwnSayMore() }
+
+// FlowOwnSayMore says "Say what should be different"
+// in the language of msgs.
+func (msgs Messages) FlowOwnSayMore() string {
+	return Catalog.Format(msgs.locale, "flowOwnSayMore", nil)
+}
+
+// FlowOwnWriting says "Writing it…"
+// in the language the app shows.
+func FlowOwnWriting() string { return In(i18n.Locale()).FlowOwnWriting() }
+
+// FlowOwnWriting says "Writing it…"
+// in the language of msgs.
+func (msgs Messages) FlowOwnWriting() string {
+	return Catalog.Format(msgs.locale, "flowOwnWriting", nil)
+}
+
+// FlowOwnDetails says "Change it by hand"
+// in the language the app shows.
+func FlowOwnDetails() string { return In(i18n.Locale()).FlowOwnDetails() }
+
+// FlowOwnDetails says "Change it by hand"
+// in the language of msgs.
+func (msgs Messages) FlowOwnDetails() string {
+	return Catalog.Format(msgs.locale, "flowOwnDetails", nil)
+}
+
+// FlowStepRun says "Ran {what}"
+// in the language the app shows.
+func FlowStepRun(what string) string { return In(i18n.Locale()).FlowStepRun(what) }
+
+// FlowStepRun says "Ran {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepRun(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepRun", map[string]any{"what": what})
+}
+
+// FlowStepRead says "Read {what}"
+// in the language the app shows.
+func FlowStepRead(what string) string { return In(i18n.Locale()).FlowStepRead(what) }
+
+// FlowStepRead says "Read {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepRead(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepRead", map[string]any{"what": what})
+}
+
+// FlowStepWrite says "Wrote {what}"
+// in the language the app shows.
+func FlowStepWrite(what string) string { return In(i18n.Locale()).FlowStepWrite(what) }
+
+// FlowStepWrite says "Wrote {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepWrite(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepWrite", map[string]any{"what": what})
+}
+
+// FlowStepList says "Looked through {what}"
+// in the language the app shows.
+func FlowStepList(what string) string { return In(i18n.Locale()).FlowStepList(what) }
+
+// FlowStepList says "Looked through {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepList(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepList", map[string]any{"what": what})
+}
+
+// FlowStepExists says "Looked whether {what} is there"
+// in the language the app shows.
+func FlowStepExists(what string) string { return In(i18n.Locale()).FlowStepExists(what) }
+
+// FlowStepExists says "Looked whether {what} is there"
+// in the language of msgs.
+func (msgs Messages) FlowStepExists(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepExists", map[string]any{"what": what})
+}
+
+// FlowStepFetch says "Called {what}"
+// in the language the app shows.
+func FlowStepFetch(what string) string { return In(i18n.Locale()).FlowStepFetch(what) }
+
+// FlowStepFetch says "Called {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepFetch(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepFetch", map[string]any{"what": what})
+}
+
+// FlowStepTask says "Read the task"
+// in the language the app shows.
+func FlowStepTask() string { return In(i18n.Locale()).FlowStepTask() }
+
+// FlowStepTask says "Read the task"
+// in the language of msgs.
+func (msgs Messages) FlowStepTask() string {
+	return Catalog.Format(msgs.locale, "flowStepTask", nil)
+}
+
+// FlowStepComment says "Wrote on the task: {what}"
+// in the language the app shows.
+func FlowStepComment(what string) string { return In(i18n.Locale()).FlowStepComment(what) }
+
+// FlowStepComment says "Wrote on the task: {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepComment(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepComment", map[string]any{"what": what})
+}
+
+// FlowStepAgent says "Gave an agent this: {what}"
+// in the language the app shows.
+func FlowStepAgent(what string) string { return In(i18n.Locale()).FlowStepAgent(what) }
+
+// FlowStepAgent says "Gave an agent this: {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepAgent(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepAgent", map[string]any{"what": what})
+}
+
+// FlowStepAsk says "Asked you: {what}"
+// in the language the app shows.
+func FlowStepAsk(what string) string { return In(i18n.Locale()).FlowStepAsk(what) }
+
+// FlowStepAsk says "Asked you: {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepAsk(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepAsk", map[string]any{"what": what})
+}
+
+// FlowStepTell says "Told you: {what}"
+// in the language the app shows.
+func FlowStepTell(what string) string { return In(i18n.Locale()).FlowStepTell(what) }
+
+// FlowStepTell says "Told you: {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepTell(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepTell", map[string]any{"what": what})
+}
+
+// FlowStepDevices says "Looked which computers are there"
+// in the language the app shows.
+func FlowStepDevices() string { return In(i18n.Locale()).FlowStepDevices() }
+
+// FlowStepDevices says "Looked which computers are there"
+// in the language of msgs.
+func (msgs Messages) FlowStepDevices() string {
+	return Catalog.Format(msgs.locale, "flowStepDevices", nil)
+}
+
+// FlowStepWait says "Waited {what}"
+// in the language the app shows.
+func FlowStepWait(what string) string { return In(i18n.Locale()).FlowStepWait(what) }
+
+// FlowStepWait says "Waited {what}"
+// in the language of msgs.
+func (msgs Messages) FlowStepWait(what string) string {
+	return Catalog.Format(msgs.locale, "flowStepWait", map[string]any{"what": what})
 }
 
 // FlowRedo says "Redo"
@@ -66616,6 +67668,138 @@ func IssueFlowWentOn(title string) string { return In(i18n.Locale()).IssueFlowWe
 // in the language of msgs.
 func (msgs Messages) IssueFlowWentOn(title string) string {
 	return Catalog.Format(msgs.locale, "issueFlowWentOn", map[string]any{"title": title})
+}
+
+// IssueOpenRun says "Open the Workflow at work"
+// in the language the app shows.
+func IssueOpenRun() string { return In(i18n.Locale()).IssueOpenRun() }
+
+// IssueOpenRun says "Open the Workflow at work"
+// in the language of msgs.
+func (msgs Messages) IssueOpenRun() string {
+	return Catalog.Format(msgs.locale, "issueOpenRun", nil)
+}
+
+// IssueStageAlone says "{name} is at {stage} now. Its Workflow is still at {now}"
+// in the language the app shows.
+func IssueStageAlone(name string, stage string, now string) string {
+	return In(i18n.Locale()).IssueStageAlone(name, stage, now)
+}
+
+// IssueStageAlone says "{name} is at {stage} now. Its Workflow is still at {now}"
+// in the language of msgs.
+func (msgs Messages) IssueStageAlone(name string, stage string, now string) string {
+	return Catalog.Format(msgs.locale, "issueStageAlone", map[string]any{"name": name, "stage": stage, "now": now})
+}
+
+// IssueBackTitle says "Does the Workflow go back to {stage} too?"
+// in the language the app shows.
+func IssueBackTitle(stage string) string { return In(i18n.Locale()).IssueBackTitle(stage) }
+
+// IssueBackTitle says "Does the Workflow go back to {stage} too?"
+// in the language of msgs.
+func (msgs Messages) IssueBackTitle(stage string) string {
+	return Catalog.Format(msgs.locale, "issueBackTitle", map[string]any{"stage": stage})
+}
+
+// IssueBackText says "It has been past that stage. When it goes back, it goes on from what is there."
+// in the language the app shows.
+func IssueBackText() string { return In(i18n.Locale()).IssueBackText() }
+
+// IssueBackText says "It has been past that stage. When it goes back, it goes on from what is there."
+// in the language of msgs.
+func (msgs Messages) IssueBackText() string {
+	return Catalog.Format(msgs.locale, "issueBackText", nil)
+}
+
+// IssueBackWhy says "What should be different? You can leave this empty"
+// in the language the app shows.
+func IssueBackWhy() string { return In(i18n.Locale()).IssueBackWhy() }
+
+// IssueBackWhy says "What should be different? You can leave this empty"
+// in the language of msgs.
+func (msgs Messages) IssueBackWhy() string {
+	return Catalog.Format(msgs.locale, "issueBackWhy", nil)
+}
+
+// IssueBackLeave says "Only change the stage"
+// in the language the app shows.
+func IssueBackLeave() string { return In(i18n.Locale()).IssueBackLeave() }
+
+// IssueBackLeave says "Only change the stage"
+// in the language of msgs.
+func (msgs Messages) IssueBackLeave() string {
+	return Catalog.Format(msgs.locale, "issueBackLeave", nil)
+}
+
+// IssueBackGo says "Go back too"
+// in the language the app shows.
+func IssueBackGo() string { return In(i18n.Locale()).IssueBackGo() }
+
+// IssueBackGo says "Go back too"
+// in the language of msgs.
+func (msgs Messages) IssueBackGo() string {
+	return Catalog.Format(msgs.locale, "issueBackGo", nil)
+}
+
+// IssueEndTitle says "Does the Workflow end too?"
+// in the language the app shows.
+func IssueEndTitle() string { return In(i18n.Locale()).IssueEndTitle() }
+
+// IssueEndTitle says "Does the Workflow end too?"
+// in the language of msgs.
+func (msgs Messages) IssueEndTitle() string {
+	return Catalog.Format(msgs.locale, "issueEndTitle", nil)
+}
+
+// IssueEndClosed says "The task is closed, and its Workflow is not finished yet."
+// in the language the app shows.
+func IssueEndClosed() string { return In(i18n.Locale()).IssueEndClosed() }
+
+// IssueEndClosed says "The task is closed, and its Workflow is not finished yet."
+// in the language of msgs.
+func (msgs Messages) IssueEndClosed() string {
+	return Catalog.Format(msgs.locale, "issueEndClosed", nil)
+}
+
+// IssueEndDeleted says "The task is deleted, and its Workflow is not finished yet."
+// in the language the app shows.
+func IssueEndDeleted() string { return In(i18n.Locale()).IssueEndDeleted() }
+
+// IssueEndDeleted says "The task is deleted, and its Workflow is not finished yet."
+// in the language of msgs.
+func (msgs Messages) IssueEndDeleted() string {
+	return Catalog.Format(msgs.locale, "issueEndDeleted", nil)
+}
+
+// IssueEndLeave says "Let it go on"
+// in the language the app shows.
+func IssueEndLeave() string { return In(i18n.Locale()).IssueEndLeave() }
+
+// IssueEndLeave says "Let it go on"
+// in the language of msgs.
+func (msgs Messages) IssueEndLeave() string {
+	return Catalog.Format(msgs.locale, "issueEndLeave", nil)
+}
+
+// IssueEndGo says "End it too"
+// in the language the app shows.
+func IssueEndGo() string { return In(i18n.Locale()).IssueEndGo() }
+
+// IssueEndGo says "End it too"
+// in the language of msgs.
+func (msgs Messages) IssueEndGo() string {
+	return Catalog.Format(msgs.locale, "issueEndGo", nil)
+}
+
+// IssueRunNotChanged says "The Workflow could not be changed"
+// in the language the app shows.
+func IssueRunNotChanged() string { return In(i18n.Locale()).IssueRunNotChanged() }
+
+// IssueRunNotChanged says "The Workflow could not be changed"
+// in the language of msgs.
+func (msgs Messages) IssueRunNotChanged() string {
+	return Catalog.Format(msgs.locale, "issueRunNotChanged", nil)
 }
 
 // AgentSlashWorkflowDesc says "Hand this over to a Workflow: it works until it is done and asks you only where it has to"
@@ -68258,6 +69442,16 @@ func (msgs Messages) FlowOwnerOpenTask() string {
 	return Catalog.Format(msgs.locale, "flowOwnerOpenTask", nil)
 }
 
+// FlowOwnerOpenNamed says "Open {name}"
+// in the language the app shows.
+func FlowOwnerOpenNamed(name string) string { return In(i18n.Locale()).FlowOwnerOpenNamed(name) }
+
+// FlowOwnerOpenNamed says "Open {name}"
+// in the language of msgs.
+func (msgs Messages) FlowOwnerOpenNamed(name string) string {
+	return Catalog.Format(msgs.locale, "flowOwnerOpenNamed", map[string]any{"name": name})
+}
+
 // FlowOwnerOpenChat says "Open the chat"
 // in the language the app shows.
 func FlowOwnerOpenChat() string { return In(i18n.Locale()).FlowOwnerOpenChat() }
@@ -69118,6 +70312,86 @@ func (msgs Messages) FlowOwnerMore(count int) string {
 	return Catalog.Format(msgs.locale, "flowOwnerMore", map[string]any{"count": count})
 }
 
+// FlowFile says "Make it a task"
+// in the language the app shows.
+func FlowFile() string { return In(i18n.Locale()).FlowFile() }
+
+// FlowFile says "Make it a task"
+// in the language of msgs.
+func (msgs Messages) FlowFile() string {
+	return Catalog.Format(msgs.locale, "flowFile", nil)
+}
+
+// FlowFileAll says "{count, plural, one {Make it a task} other {Make all # tasks}}"
+// in the language the app shows.
+func FlowFileAll(count int) string { return In(i18n.Locale()).FlowFileAll(count) }
+
+// FlowFileAll says "{count, plural, one {Make it a task} other {Make all # tasks}}"
+// in the language of msgs.
+func (msgs Messages) FlowFileAll(count int) string {
+	return Catalog.Format(msgs.locale, "flowFileAll", map[string]any{"count": count})
+}
+
+// FlowFileUnticked says "{count, plural, one {Make the unticked one a task} other {Make the # unticked ones tasks}}"
+// in the language the app shows.
+func FlowFileUnticked(count int) string { return In(i18n.Locale()).FlowFileUnticked(count) }
+
+// FlowFileUnticked says "{count, plural, one {Make the unticked one a task} other {Make the # unticked ones tasks}}"
+// in the language of msgs.
+func (msgs Messages) FlowFileUnticked(count int) string {
+	return Catalog.Format(msgs.locale, "flowFileUnticked", map[string]any{"count": count})
+}
+
+// FlowFiledAs says "It is a task now: {title}"
+// in the language the app shows.
+func FlowFiledAs(title string) string { return In(i18n.Locale()).FlowFiledAs(title) }
+
+// FlowFiledAs says "It is a task now: {title}"
+// in the language of msgs.
+func (msgs Messages) FlowFiledAs(title string) string {
+	return Catalog.Format(msgs.locale, "flowFiledAs", map[string]any{"title": title})
+}
+
+// FlowFileFailed says "Could not make the task"
+// in the language the app shows.
+func FlowFileFailed() string { return In(i18n.Locale()).FlowFileFailed() }
+
+// FlowFileFailed says "Could not make the task"
+// in the language of msgs.
+func (msgs Messages) FlowFileFailed() string {
+	return Catalog.Format(msgs.locale, "flowFileFailed", nil)
+}
+
+// FlowLeftOpen says "{count, plural, one {# finding you left open} other {# findings you left open}}"
+// in the language the app shows.
+func FlowLeftOpen(count int) string { return In(i18n.Locale()).FlowLeftOpen(count) }
+
+// FlowLeftOpen says "{count, plural, one {# finding you left open} other {# findings you left open}}"
+// in the language of msgs.
+func (msgs Messages) FlowLeftOpen(count int) string {
+	return Catalog.Format(msgs.locale, "flowLeftOpen", map[string]any{"count": count})
+}
+
+// FlowRemarks says "{count, plural, one {# remark left for you} other {# remarks left for you}}"
+// in the language the app shows.
+func FlowRemarks(count int) string { return In(i18n.Locale()).FlowRemarks(count) }
+
+// FlowRemarks says "{count, plural, one {# remark left for you} other {# remarks left for you}}"
+// in the language of msgs.
+func (msgs Messages) FlowRemarks(count int) string {
+	return Catalog.Format(msgs.locale, "flowRemarks", map[string]any{"count": count})
+}
+
+// FlowRemarksMore says "{count} more"
+// in the language the app shows.
+func FlowRemarksMore(count int) string { return In(i18n.Locale()).FlowRemarksMore(count) }
+
+// FlowRemarksMore says "{count} more"
+// in the language of msgs.
+func (msgs Messages) FlowRemarksMore(count int) string {
+	return Catalog.Format(msgs.locale, "flowRemarksMore", map[string]any{"count": count})
+}
+
 // FlowBeginBotFolder says "None, in the Bots' folder"
 // in the language the app shows.
 func FlowBeginBotFolder() string { return In(i18n.Locale()).FlowBeginBotFolder() }
@@ -69642,6 +70916,296 @@ func FlowBoxOff() string { return In(i18n.Locale()).FlowBoxOff() }
 // in the language of msgs.
 func (msgs Messages) FlowBoxOff() string {
 	return Catalog.Format(msgs.locale, "flowBoxOff", nil)
+}
+
+// FlowAuto says "Auto"
+// in the language the app shows.
+func FlowAuto() string { return In(i18n.Locale()).FlowAuto() }
+
+// FlowAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) FlowAuto() string {
+	return Catalog.Format(msgs.locale, "flowAuto", nil)
+}
+
+// FlowAutoAbout says "Picked by what you write"
+// in the language the app shows.
+func FlowAutoAbout() string { return In(i18n.Locale()).FlowAutoAbout() }
+
+// FlowAutoAbout says "Picked by what you write"
+// in the language of msgs.
+func (msgs Messages) FlowAutoAbout() string {
+	return Catalog.Format(msgs.locale, "flowAutoAbout", nil)
+}
+
+// FlowAutoPlaceholder says "What do you want done? Write it down, and Kong picks the Workflow that fits"
+// in the language the app shows.
+func FlowAutoPlaceholder() string { return In(i18n.Locale()).FlowAutoPlaceholder() }
+
+// FlowAutoPlaceholder says "What do you want done? Write it down, and Kong picks the Workflow that fits"
+// in the language of msgs.
+func (msgs Messages) FlowAutoPlaceholder() string {
+	return Catalog.Format(msgs.locale, "flowAutoPlaceholder", nil)
+}
+
+// FlowAutoPlaceholderTouch says "What do you want done?"
+// in the language the app shows.
+func FlowAutoPlaceholderTouch() string { return In(i18n.Locale()).FlowAutoPlaceholderTouch() }
+
+// FlowAutoPlaceholderTouch says "What do you want done?"
+// in the language of msgs.
+func (msgs Messages) FlowAutoPlaceholderTouch() string {
+	return Catalog.Format(msgs.locale, "flowAutoPlaceholderTouch", nil)
+}
+
+// FlowAutoReading says "Picking the Workflow that fits"
+// in the language the app shows.
+func FlowAutoReading() string { return In(i18n.Locale()).FlowAutoReading() }
+
+// FlowAutoReading says "Picking the Workflow that fits"
+// in the language of msgs.
+func (msgs Messages) FlowAutoReading() string {
+	return Catalog.Format(msgs.locale, "flowAutoReading", nil)
+}
+
+// FlowAutoOther says "Pick another"
+// in the language the app shows.
+func FlowAutoOther() string { return In(i18n.Locale()).FlowAutoOther() }
+
+// FlowAutoOther says "Pick another"
+// in the language of msgs.
+func (msgs Messages) FlowAutoOther() string {
+	return Catalog.Format(msgs.locale, "flowAutoOther", nil)
+}
+
+// FlowAsksPlan says "The plan is ready for your yes"
+// in the language the app shows.
+func FlowAsksPlan() string { return In(i18n.Locale()).FlowAsksPlan() }
+
+// FlowAsksPlan says "The plan is ready for your yes"
+// in the language of msgs.
+func (msgs Messages) FlowAsksPlan() string {
+	return Catalog.Format(msgs.locale, "flowAsksPlan", nil)
+}
+
+// FlowAsksResult says "Done, waiting for your yes"
+// in the language the app shows.
+func FlowAsksResult() string { return In(i18n.Locale()).FlowAsksResult() }
+
+// FlowAsksResult says "Done, waiting for your yes"
+// in the language of msgs.
+func (msgs Messages) FlowAsksResult() string {
+	return Catalog.Format(msgs.locale, "flowAsksResult", nil)
+}
+
+// FlowAsksOpen says "{n, plural, one {# finding} other {# findings}} for you to decide on"
+// in the language the app shows.
+func FlowAsksOpen(n int) string { return In(i18n.Locale()).FlowAsksOpen(n) }
+
+// FlowAsksOpen says "{n, plural, one {# finding} other {# findings}} for you to decide on"
+// in the language of msgs.
+func (msgs Messages) FlowAsksOpen(n int) string {
+	return Catalog.Format(msgs.locale, "flowAsksOpen", map[string]any{"n": n})
+}
+
+// FlowAsksReach says "“{name}” waits for your yes"
+// in the language the app shows.
+func FlowAsksReach(name string) string { return In(i18n.Locale()).FlowAsksReach(name) }
+
+// FlowAsksReach says "“{name}” waits for your yes"
+// in the language of msgs.
+func (msgs Messages) FlowAsksReach(name string) string {
+	return Catalog.Format(msgs.locale, "flowAsksReach", map[string]any{"name": name})
+}
+
+// FlowAsksRun says "Wants to run something and waits for your yes"
+// in the language the app shows.
+func FlowAsksRun() string { return In(i18n.Locale()).FlowAsksRun() }
+
+// FlowAsksRun says "Wants to run something and waits for your yes"
+// in the language of msgs.
+func (msgs Messages) FlowAsksRun() string {
+	return Catalog.Format(msgs.locale, "flowAsksRun", nil)
+}
+
+// FlowAsksScript says "Has a question for you"
+// in the language the app shows.
+func FlowAsksScript() string { return In(i18n.Locale()).FlowAsksScript() }
+
+// FlowAsksScript says "Has a question for you"
+// in the language of msgs.
+func (msgs Messages) FlowAsksScript() string {
+	return Catalog.Format(msgs.locale, "flowAsksScript", nil)
+}
+
+// FlowAsksStuck says "Stuck, and waits for you"
+// in the language the app shows.
+func FlowAsksStuck() string { return In(i18n.Locale()).FlowAsksStuck() }
+
+// FlowAsksStuck says "Stuck, and waits for you"
+// in the language of msgs.
+func (msgs Messages) FlowAsksStuck() string {
+	return Catalog.Format(msgs.locale, "flowAsksStuck", nil)
+}
+
+// FlowYesPlan says "Agree and go ahead"
+// in the language the app shows.
+func FlowYesPlan() string { return In(i18n.Locale()).FlowYesPlan() }
+
+// FlowYesPlan says "Agree and go ahead"
+// in the language of msgs.
+func (msgs Messages) FlowYesPlan() string {
+	return Catalog.Format(msgs.locale, "flowYesPlan", nil)
+}
+
+// FlowYesAnd says "Accept and {names}"
+// in the language the app shows.
+func FlowYesAnd(names string) string { return In(i18n.Locale()).FlowYesAnd(names) }
+
+// FlowYesAnd says "Accept and {names}"
+// in the language of msgs.
+func (msgs Messages) FlowYesAnd(names string) string {
+	return Catalog.Format(msgs.locale, "flowYesAnd", map[string]any{"names": names})
+}
+
+// FlowYesOnly says "Accept only, {names} later"
+// in the language the app shows.
+func FlowYesOnly(names string) string { return In(i18n.Locale()).FlowYesOnly(names) }
+
+// FlowYesOnly says "Accept only, {names} later"
+// in the language of msgs.
+func (msgs Messages) FlowYesOnly(names string) string {
+	return Catalog.Format(msgs.locale, "flowYesOnly", map[string]any{"names": names})
+}
+
+// FlowYesReach says "Yes, {name}"
+// in the language the app shows.
+func FlowYesReach(name string) string { return In(i18n.Locale()).FlowYesReach(name) }
+
+// FlowYesReach says "Yes, {name}"
+// in the language of msgs.
+func (msgs Messages) FlowYesReach(name string) string {
+	return Catalog.Format(msgs.locale, "flowYesReach", map[string]any{"name": name})
+}
+
+// FlowWholePlan says "Read the whole plan"
+// in the language the app shows.
+func FlowWholePlan() string { return In(i18n.Locale()).FlowWholePlan() }
+
+// FlowWholePlan says "Read the whole plan"
+// in the language of msgs.
+func (msgs Messages) FlowWholePlan() string {
+	return Catalog.Format(msgs.locale, "flowWholePlan", nil)
+}
+
+// FlowWholeText says "Read all of it"
+// in the language the app shows.
+func FlowWholeText() string { return In(i18n.Locale()).FlowWholeText() }
+
+// FlowWholeText says "Read all of it"
+// in the language of msgs.
+func (msgs Messages) FlowWholeText() string {
+	return Catalog.Format(msgs.locale, "flowWholeText", nil)
+}
+
+// FlowWholeLess says "Show less"
+// in the language the app shows.
+func FlowWholeLess() string { return In(i18n.Locale()).FlowWholeLess() }
+
+// FlowWholeLess says "Show less"
+// in the language of msgs.
+func (msgs Messages) FlowWholeLess() string {
+	return Catalog.Format(msgs.locale, "flowWholeLess", nil)
+}
+
+// FlowMadeBranch says "On the branch"
+// in the language the app shows.
+func FlowMadeBranch() string { return In(i18n.Locale()).FlowMadeBranch() }
+
+// FlowMadeBranch says "On the branch"
+// in the language of msgs.
+func (msgs Messages) FlowMadeBranch() string {
+	return Catalog.Format(msgs.locale, "flowMadeBranch", nil)
+}
+
+// FlowItemProof says "Proven by: {text}"
+// in the language the app shows.
+func FlowItemProof(text string) string { return In(i18n.Locale()).FlowItemProof(text) }
+
+// FlowItemProof says "Proven by: {text}"
+// in the language of msgs.
+func (msgs Messages) FlowItemProof(text string) string {
+	return Catalog.Format(msgs.locale, "flowItemProof", map[string]any{"text": text})
+}
+
+// FlowHintPlan says "Want it different? Say so below"
+// in the language the app shows.
+func FlowHintPlan() string { return In(i18n.Locale()).FlowHintPlan() }
+
+// FlowHintPlan says "Want it different? Say so below"
+// in the language of msgs.
+func (msgs Messages) FlowHintPlan() string {
+	return Catalog.Format(msgs.locale, "flowHintPlan", nil)
+}
+
+// FlowHintResult says "Not right? Say so below"
+// in the language the app shows.
+func FlowHintResult() string { return In(i18n.Locale()).FlowHintResult() }
+
+// FlowHintResult says "Not right? Say so below"
+// in the language of msgs.
+func (msgs Messages) FlowHintResult() string {
+	return Catalog.Format(msgs.locale, "flowHintResult", nil)
+}
+
+// FlowHintOpen says "Or say it below"
+// in the language the app shows.
+func FlowHintOpen() string { return In(i18n.Locale()).FlowHintOpen() }
+
+// FlowHintOpen says "Or say it below"
+// in the language of msgs.
+func (msgs Messages) FlowHintOpen() string {
+	return Catalog.Format(msgs.locale, "flowHintOpen", nil)
+}
+
+// FlowFindingUnsure says "{text} (neither proven nor disproven)"
+// in the language the app shows.
+func FlowFindingUnsure(text string) string { return In(i18n.Locale()).FlowFindingUnsure(text) }
+
+// FlowFindingUnsure says "{text} (neither proven nor disproven)"
+// in the language of msgs.
+func (msgs Messages) FlowFindingUnsure(text string) string {
+	return Catalog.Format(msgs.locale, "flowFindingUnsure", map[string]any{"text": text})
+}
+
+// FlowSayPlan says "Say what should be different"
+// in the language the app shows.
+func FlowSayPlan() string { return In(i18n.Locale()).FlowSayPlan() }
+
+// FlowSayPlan says "Say what should be different"
+// in the language of msgs.
+func (msgs Messages) FlowSayPlan() string {
+	return Catalog.Format(msgs.locale, "flowSayPlan", nil)
+}
+
+// FlowSayResult says "Say what is not right"
+// in the language the app shows.
+func FlowSayResult() string { return In(i18n.Locale()).FlowSayResult() }
+
+// FlowSayResult says "Say what is not right"
+// in the language of msgs.
+func (msgs Messages) FlowSayResult() string {
+	return Catalog.Format(msgs.locale, "flowSayResult", nil)
+}
+
+// FlowSayOpen says "Say what should become of these"
+// in the language the app shows.
+func FlowSayOpen() string { return In(i18n.Locale()).FlowSayOpen() }
+
+// FlowSayOpen says "Say what should become of these"
+// in the language of msgs.
+func (msgs Messages) FlowSayOpen() string {
+	return Catalog.Format(msgs.locale, "flowSayOpen", nil)
 }
 
 // FlowListRuns says "Runs"

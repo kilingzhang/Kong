@@ -103,7 +103,7 @@ func background(st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit
 	for _, l := range leftBefore(st, v) {
 		add(120, "%s left for you:\n%s", l.name, l.text)
 	}
-	if v.Say != "" && len(v.Given) == 0 {
+	if v.Say != "" && !slices.ContainsFunc(v.Given, func(f agentproto.FlowFinding) bool { return f.ByUser && f.Text == v.Say }) {
 		add(120, "The user says:\n%s", v.Say)
 	}
 	if open := findings(v.Given, 260, 300); open != "" {
@@ -114,8 +114,17 @@ func background(st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit
 		add(300, "%s\n%s", head, open)
 	}
 	if node.Kind == agentproto.FlowNodeReview {
-		if last := lastFindings(st, v); last != "" {
+		last, remarks := lastFindings(st, v)
+		if last != "" {
 			add(200, "Your findings of the round before. Look at whether they are settled and at what changed since, not at everything again; give one that is still open its key again:\n%s", last)
+		} else if set := findings(toSettle(st, v), 200, 0); set != "" {
+			add(200, "This was to be settled by the work you judge:\n%s", set)
+		}
+		if remarks != "" {
+			add(100, "Your remarks of the round before, which held nothing up. Give one that is still so its key again, and leave out what is settled:\n%s", remarks)
+		}
+		if filed := filedFindings(st); filed != "" {
+			add(100, "These are tasks of their own now, so leave them out:\n%s", filed)
 		}
 	}
 	if v.Fresh || v.Head > 0 {
@@ -217,16 +226,16 @@ func hiveBrief(st *flow.State, v agentproto.FlowVisit) string {
 }
 
 // mayFit tells the session of a node that plans what it may do to the run.
-const mayFit = ` You may fit the run to this work: with action "change", add, change, connect, or leave out nodes, each with the reason. The user sees every change before they agree.`
+const mayFit = ` You may fit the run to this work: with action "change", add, change, connect, or leave out nodes in ops, with the reason in text. Action "guide" shows how ops are written. The user sees every change before they agree.`
 
 // ending tells a session how its node ends, by its kind.
 func ending(st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit) string {
 	if node.Kind == agentproto.FlowNodeReview {
-		text := `You did not do this work, and you change nothing. Judge it against what was wanted and agreed: does the result do it, is something broken, was it proven? Then call the flow tool with action "verdict": holds true, or findings. Each finding says what is wrong, where, and what happens because of it. A matter of taste is a remark: it goes to the user and holds nothing up.`
+		text := `You did not do this work, and you change nothing. Judge it against what was wanted and agreed: does the result do it, is something broken, was it proven? Then call the flow tool with action "verdict": holds true, or findings. Each finding says what is wrong, where, and what happens because of it. A matter of taste is a remark: it goes to the user and holds nothing up. The user reads all of them: write in their language, and begin each with one short sentence that says by itself what is wrong.`
 		if reasons := reasonsBack(st, node); len(reasons) > 1 {
 			text += " When it does not hold, give the reason that fits: " + strings.Join(reasons, " | ") + "."
 		}
-		return text
+		return text + showing(st, node, v)
 	}
 	text := `When your node is finished, call the flow tool with action "done" and a few lines for the next node: what you did, and where it is. When it cannot be done this way, call it with action "stuck" and the reason. Ending your turn without either is not taken as finished.`
 	if node.Plans {
@@ -235,7 +244,7 @@ func ending(st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit) st
 	if node.Reaches {
 		text += " This node reaches others or cannot be undone; the user said yes to it."
 	}
-	return text
+	return text + showing(st, node, v)
 }
 
 // reasonsBack are the reasons the ways back of a judge are for.
@@ -344,23 +353,58 @@ func findings(list []agentproto.FlowFinding, textMax, outputMax int) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// lastFindings are what a judge found in its round before, with their keys.
-func lastFindings(st *flow.State, v agentproto.FlowVisit) string {
+// lastFindings are what a judge found when it judged last, with their keys:
+// what had to be settled, and what it left for the user.
+func lastFindings(st *flow.State, v agentproto.FlowVisit) (open, remarks string) {
 	visits := st.Visits()
 	for i := len(visits) - 1; i >= 0; i-- {
 		u := visits[i]
-		if u.Node != v.Node || u.ID == v.ID || u.Off || len(u.Findings) == 0 {
+		if u.Node != v.Node || u.ID == v.ID || u.Off || u.Exit == "" {
 			continue
 		}
-		var b strings.Builder
+		view := st.View()
+		var b, r strings.Builder
 		for _, f := range u.Findings {
+			line := fmt.Sprintf("- [%s] %s\n", f.Key, cut(f.Text, 160))
 			if !f.Remark {
-				fmt.Fprintf(&b, "- [%s] %s\n", f.Key, cut(f.Text, 160))
+				b.WriteString(line)
+			} else if _, filed := view.FiledAs(agentproto.FlowFinding{Node: u.Node, Key: f.Key}); !filed {
+				r.WriteString(line)
 			}
 		}
-		return strings.TrimRight(b.String(), "\n")
+		return strings.TrimRight(b.String(), "\n"), strings.TrimRight(r.String(), "\n")
 	}
-	return ""
+	return "", ""
+}
+
+// filedFindings are the findings that somebody else settles, in a task of
+// their own.
+func filedFindings(st *flow.State) string {
+	var b strings.Builder
+	view := st.View()
+	for _, f := range view.Filed {
+		if finding, ok := view.Finding(f.FlowFindingRef); ok {
+			fmt.Fprintf(&b, "- %s\n", cut(finding.Text, 160))
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// toSettle is what the work before a judge was given to settle.
+func toSettle(st *flow.State, v agentproto.FlowVisit) []agentproto.FlowFinding {
+	seen := map[string]bool{}
+	for at := v.From; at != "" && !seen[at]; {
+		seen[at] = true
+		prev, ok := st.Visit(at)
+		if !ok {
+			return nil
+		}
+		if n, _ := st.Graph().Node(prev.Node); n.Kind == agentproto.FlowNodeAgent {
+			return prev.Given
+		}
+		at = prev.From
+	}
+	return nil
 }
 
 // triedBefore is what earlier visits of the node left in words.

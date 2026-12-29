@@ -13,6 +13,12 @@ type WorkflowsHost interface {
 	// and MobileStartWorkflow opens the message box that starts a run.
 	MobileRenderWorkflows(c *ui.Context, t *ui.Theme, p kit.Palette, args PhoneTasksArgs)
 	MobileStartWorkflow()
+	// PhoneScreen names what a phone shows over its list, and KeepsPhoneScreen
+	// says whether the side of a screen that is not in front still shows it.
+	PhoneScreen() PhoneScreen
+	KeepsPhoneScreen(s PhoneScreen) bool
+	// WorkflowTalkShut hears that the user put the chat beside the canvas away.
+	WorkflowTalkShut()
 }
 
 // WorkflowsPaneArgs describe the pane of the Workflow page, as TasksPaneArgs

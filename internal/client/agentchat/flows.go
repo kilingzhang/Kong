@@ -72,6 +72,10 @@ func (e *FlowEntry) Acting() bool { return e.acting > 0 }
 // Over reports whether the run has ended.
 func (e *FlowEntry) Over() bool { return e.State == agentproto.FlowOver }
 
+// Unwatched reports whether the run is under way and no chat follows it, so
+// that Kong tells the user when it needs them.
+func (e *FlowEntry) Unwatched() bool { return !e.Over() && !e.Owner.HasChat() }
+
 // FlowTemplateEntry is a Workflow and the computer that keeps it.
 type FlowTemplateEntry struct {
 	agentproto.FlowTemplate
@@ -79,9 +83,8 @@ type FlowTemplateEntry struct {
 }
 
 type flowServer struct {
-	runs      map[string]*FlowEntry
-	templates []agentproto.FlowTemplate
-	kinds     []agentproto.FlowKind
+	runs map[string]*FlowEntry
+	flowShelf
 	// loaded and shelved say that the runs and the Workflows were read.
 	loaded, loading   bool
 	shelved, shelving bool
@@ -91,6 +94,14 @@ type flowServer struct {
 	again           unanswered
 }
 
+// flowShelf is what a computer has to start runs with.
+type flowShelf struct {
+	templates []agentproto.FlowTemplate
+	kinds     []agentproto.FlowKind
+	// chooses says that it has a model that tells what words mean.
+	chooses bool
+}
+
 // FlowsController keeps the Workflows and their runs of every computer of the
 // user (docs/specs/workflows.md).
 type FlowsController struct {
@@ -98,6 +109,9 @@ type FlowsController struct {
 	servers map[string]*flowServer
 	rev     uint64
 	look    flowLook
+
+	// OnNotice tells the user that a run needs them, or takes that back.
+	OnNotice func(agentproto.FlowNotice)
 }
 
 // flowLook is what is worked out from all runs and Workflows, at rev.
@@ -215,7 +229,7 @@ func (c *FlowsController) shelve(sid string) {
 		// Read, so the next try comes with the next change or connection.
 		st.shelved = true
 		if err == nil {
-			st.templates, st.kinds = out.Templates, out.Kinds
+			st.templates, st.kinds, st.chooses = out.Templates, out.Kinds, out.Chooses
 			c.rev++
 		}
 	})
@@ -251,8 +265,9 @@ func (c *FlowsController) Began(serverID string, run agentproto.Flow) *FlowEntry
 	return c.received(c.host.NormalizeServerID(serverID), agentproto.FlowOutput{Flow: run})
 }
 
-// HandleServerEvent applies agent_flow_changed and agent_flow_shelf_changed
-// from a computer. It reports whether something on screen may have changed.
+// HandleServerEvent applies agent_flow_changed, agent_flow_shelf_changed, and
+// agent_flow_notice from a computer. It reports whether something on screen may
+// have changed.
 func (c *FlowsController) HandleServerEvent(serverID, event string, raw json.RawMessage) bool {
 	sid := c.host.NormalizeServerID(serverID)
 	if event == "agent_flow_shelf_changed" {
@@ -261,6 +276,13 @@ func (c *FlowsController) HandleServerEvent(serverID, event string, raw json.Raw
 			c.shelve(sid)
 		}
 		c.renewFitted(sid)
+		return false
+	}
+	if event == "agent_flow_notice" {
+		var n agentproto.FlowNotice
+		if json.Unmarshal(raw, &n) == nil && n.Flow != "" && c.OnNotice != nil {
+			c.OnNotice(n)
+		}
 		return false
 	}
 	var s agentproto.FlowSummary
@@ -319,6 +341,21 @@ func (c *FlowsController) Runs() []*FlowEntry {
 		return nil
 	}
 	return c.looked().runs
+}
+
+// Unwatched reports whether a computer keeps a run under way that no chat
+// follows, so that it has to know where the user is.
+func (c *FlowsController) Unwatched(serverID string) bool {
+	st := c.servers[c.host.NormalizeServerID(serverID)]
+	if st == nil {
+		return false
+	}
+	for _, e := range st.runs {
+		if e.Unwatched() {
+			return true
+		}
+	}
+	return false
 }
 
 // Of lists the runs of an owner, such as a task or a chat, the last changed
@@ -587,6 +624,23 @@ func (c *FlowsController) Act(in agentproto.FlowAct, done FlowDone) {
 	})
 }
 
+// MakeTasks makes tasks of what a run found.
+func (c *FlowsController) MakeTasks(in agentproto.FlowFileInput, done func(error)) {
+	e, ok := c.Get(in.Flow)
+	if !ok || !c.Reachable(e) {
+		done(ErrFlowHomeAway)
+		return
+	}
+	sid := e.ServerID
+	var out agentproto.FlowFileOutput
+	c.call(sid, "agent.flow.make_tasks", flowWriteTimeout, in, &out, func(err error) {
+		if err == nil {
+			c.received(sid, agentproto.FlowOutput{Flow: out.Flow, Sharing: e.sharing})
+		}
+		done(err)
+	})
+}
+
 // Remove removes a run that is over.
 func (c *FlowsController) Remove(id string, done func(error)) {
 	e, ok := c.Get(id)
@@ -750,7 +804,7 @@ func (c *FlowsController) Try(serverID string, in agentproto.FlowTry, done func(
 // script from the words it stands under. Nothing is kept by it.
 func (c *FlowsController) Write(serverID string, in agentproto.FlowWrite, done func(agentproto.FlowWritten, error)) {
 	var out agentproto.FlowWriteOutput
-	c.call(serverID, "agent.flow.write", flowWriteTimeout, in, &out, func(err error) { done(out.Written, err) })
+	c.call(serverID, "agent.flow.write", flowChooseTimeout, in, &out, func(err error) { done(out.Written, err) })
 }
 
 // call asks a computer and delivers the answer on the app's own thread.

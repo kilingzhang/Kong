@@ -2234,6 +2234,27 @@
    "engine": {
     "type": "string"
    },
+   "flow_talk": {
+    "description": "FlowTalk is the Workflow or the run that is changed in it.",
+    "properties": {
+     "about": {
+      "description": "About is one of FlowTalkNew, FlowTalkWorkflow, and FlowTalkRun, empty for any other chat.",
+      "type": "string"
+     },
+     "home": {
+      "type": "string"
+     },
+     "id": {
+      "description": "ID is the Workflow or the run, and Home the device that keeps it, empty for the one that keeps the chat.",
+      "type": "string"
+     },
+     "project": {
+      "description": "Project is the project a new Workflow is for, empty for every one.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "initial_turn": {
     "properties": {
      "always_thinking": {
@@ -2726,6 +2747,10 @@
      "checkout": {
       "type": "string"
      },
+     "chosen": {
+      "description": "Chosen says why Kong picked this Workflow, when the user left that to it.",
+      "type": "string"
+     },
      "drawing": {
       "properties": {
        "nodes": {
@@ -3102,7 +3127,7 @@
         "type": "string"
        },
        "task": {
-        "description": "Task is the task that a chat or a Bot worked on when the run was started there. The run counts for that task as one of its own does.",
+        "description": "Task is the task that the chat or the Bot of the run works on. The run counts for that task as one of its own does.",
         "properties": {
          "device": {
           "type": "string"

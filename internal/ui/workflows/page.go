@@ -18,10 +18,16 @@ import (
 const listW = float32(256)
 
 // stripH is the height of the page's strip where the window gives it none,
-// and under tightW a strip has no room for words on its buttons.
+// and under tightW a strip has no room for words on its buttons. Under mendsW
+// it has none for what a Workflow is for beside what is to be put right in it.
+// chipW is about what one of the chips of a run's strip takes, and nameW what
+// the run's name gets before any of them shows.
 const (
 	stripH = float32(44)
 	tightW = float32(560)
+	mendsW = float32(960)
+	chipW  = float32(100)
+	nameW  = float32(80)
 )
 
 // settle decides what the page shows and brings its canvas up to date. It
@@ -35,6 +41,14 @@ func (ctl *Controller) settle(tx locales.Messages, phone bool) *board {
 			ctl.at = shown{server: own.ServerID, template: own.ID}
 			ctl.host.Settled()
 		}
+	}
+	if ctl.at.fresh {
+		at, ok := ctl.drawn()
+		if !ok {
+			return nil // the page says what to do
+		}
+		ctl.at = at
+		ctl.host.Settled()
 	}
 	switch at := ctl.at; {
 	case at.run != "":
@@ -82,6 +96,7 @@ func (ctl *Controller) settle(tx locales.Messages, phone bool) *board {
 			b.load(f.Drawing, tx)
 			b.follow(e, f)
 		}
+		ctl.hear(tx, b)
 		return b
 	}
 	t, ok := flows.Template(ctl.at.server, ctl.at.template)
@@ -92,10 +107,14 @@ func (ctl *Controller) settle(tx locales.Messages, phone bool) *board {
 	// before what the computer says, and so does an earlier version while it
 	// is looked at.
 	if b.graph == nil || b.version != t.Version && !b.ed.sending && !b.ed.stale && !b.looksBack() {
+		if b.graph != nil && t.By != nil && b.version == t.Version-1 {
+			b.ed.remember(b.drawing) // an agent's change is taken back like the user's own
+		}
 		b.version = t.Version
 		b.load(t.Drawing, tx)
 	}
 	b.ed.can = ctl.canEdit(b)
+	ctl.hear(tx, b)
 	return b
 }
 
@@ -130,21 +149,13 @@ func (ctl *Controller) RenderPage(c *ui.Context, a PageArgs) {
 	}
 	d.phone, ctl.phone = a.Phone, a.Phone
 	b := ctl.settle(a.Tx, a.Phone)
-	if ctl.back != "" {
-		// A node of this run was told "change it" elsewhere: once the canvas
-		// has its room, it asks where the work goes back to.
-		switch {
-		case ctl.at.run == "":
-			ctl.back = ""
-		case b == nil:
-			// Its home has not sent the run yet.
-		case b.rect.W <= 0:
-			c.Invalidate()
-		default:
-			if n := b.node(ctl.back); n != nil {
-				d.answer(b, n, agentproto.FlowExitNo)
-			}
-			ctl.back = ""
+	ctl.takeTalkAlong()
+	if b != nil {
+		b.aim = ""
+		if a.Phone {
+			b.letAskedGo()
+		} else {
+			b.pickAsked()
 		}
 	}
 	ctl.frame++
@@ -169,6 +180,8 @@ func (ctl *Controller) RenderPage(c *ui.Context, a PageArgs) {
 			}
 			stage.Children(func() {
 				switch {
+				case b == nil && ctl.at.fresh:
+					d.makeSketch(c)
 				case b == nil:
 					d.nothing(c)
 				case list:
@@ -236,17 +249,22 @@ func (d *pen) top(c *ui.Context, a PageArgs, b *board, alone bool) {
 		if alone && !a.Phone { // a phone has the list as a page of its Tasks tab
 			d.switcher(c, a)
 		}
-		room := a.W
-		if !alone {
-			room -= listW
+		room := a.W - listW
+		if alone {
+			room = a.W - a.Left // the window's own buttons stand there
 		}
 		switch {
 		case b == nil:
-			ui.Spacer(c)
+			if d.ctl.at.fresh {
+				d.line(c, d.tx.FlowNew(), kit.FontReading, kit.WeightStrong, d.p.Text)
+			}
+			if ui.Spacer(c); d.ctl.at.fresh {
+				d.talkButton(c, room < tightW)
+			}
 		case b.run != nil:
-			d.runTop(c, b, room < tightW)
+			d.runTop(c, b, room)
 		default:
-			d.templateTop(c, b)
+			d.templateTop(c, b, room)
 		}
 	})
 	d.rule(c, "top-line")
@@ -292,7 +310,7 @@ func (d *pen) switcher(c *ui.Context, a PageArgs) {
 // templateTop is the strip of a Workflow: its name, where it counts and what it
 // is for, what keeps it from being started, and what can be done with it. On a
 // phone it leaves out where it counts and what it is for.
-func (d *pen) templateTop(c *ui.Context, b *board) {
+func (d *pen) templateTop(c *ui.Context, b *board, room float32) {
 	t, ok := d.ctl.flows().Template(b.key.server, b.key.template)
 	if !ok {
 		ui.Spacer(c)
@@ -301,8 +319,12 @@ func (d *pen) templateTop(c *ui.Context, b *board) {
 	// The words of one of Kong's are in the user's language while they are
 	// as Kong wrote them.
 	now := b.changed(t)
+	mends := len(b.marks) > 0 && !b.looksBack() && room < mendsW
 	if b.ed.can {
-		d.nameField(c, b, now)
+		name := d.nameField(c, b, now)
+		if mends && room >= tightW {
+			name.Shrink(0) // the note on what is to be put right gives way
+		}
 	} else {
 		d.line(c, say(d.tx, now.Name), kit.FontReading, kit.WeightStrong, d.p.Text).Shrink(1).MinWidth(40)
 	}
@@ -310,7 +332,7 @@ func (d *pen) templateTop(c *ui.Context, b *board) {
 		d.scope(c, t)
 	}
 	switch {
-	case d.phone:
+	case d.phone, mends:
 		ui.Spacer(c)
 	case b.ed.can:
 		d.aboutField(c, b, now)
@@ -324,6 +346,10 @@ func (d *pen) templateTop(c *ui.Context, b *board) {
 	// is to be put right, and a press goes there.
 	if len(b.marks) > 0 {
 		d.marksChip(c, b)
+		d.mendButton(c, b, d.p.Text)
+	}
+	if d.ctl.flows().Connected(t.ServerID) {
+		d.talkButton(c, mends || room < tightW)
 	}
 	kit.PageSolidButton(c, "start", d.p, d.tx.FlowStart(), 26, kit.FontLabel, false).Disabled(len(b.marks) > 0).OnClick(func() { d.ctl.startOf(b.key) })
 	d.templateMenu(c, b, t)
@@ -343,9 +369,9 @@ func (d *pen) plainField(in ui.Element) ui.Element {
 
 // nameField is the name of a Workflow as a field, as wide as what stands in
 // it.
-func (d *pen) nameField(c *ui.Context, b *board, t agentchat.FlowTemplateEntry) {
+func (d *pen) nameField(c *ui.Context, b *board, t agentchat.FlowTemplateEntry) ui.Element {
 	ctl := d.ctl
-	d.plainField(d.entry("flow-name:"+b.key.template, say(d.tx, t.Name), func(text string) { ctl.rename(b, d.tx, text, t.About) }, func(text *string) ui.Element {
+	name := d.plainField(d.entry("flow-name:"+b.key.template, say(d.tx, t.Name), func(text string) { ctl.rename(b, d.tx, text, t.About) }, func(text *string) ui.Element {
 		w, _ := c.MeasureText(0, ui.Span{Text: *text, Size: kit.FontReading, Weight: kit.WeightStrong})
 		return ui.TextInputBase(c.Key("name"), text).Bind(&ctl.name).Margin(0, -5, 0, -7).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(d.p.Text).Label(d.tx.FlowNameField()).
 			Width(max(48, min(w+16, 300))).Shrink(1).MinWidth(48)
@@ -354,6 +380,7 @@ func (d *pen) nameField(c *ui.Context, b *board, t agentchat.FlowTemplateEntry) 
 		ctl.naming = false
 		ctl.name.SelectAll(c)
 	}
+	return name
 }
 
 // aboutField are the words about a Workflow, as a field.
@@ -413,15 +440,26 @@ func (d *pen) marksChip(c *ui.Context, b *board) {
 // runTop is the strip of a run: its name, where it stands, and what can be
 // done with all of it. A tight strip leaves out the Workflow's name and shows
 // the buttons as their icons.
-func (d *pen) runTop(c *ui.Context, b *board, tight bool) {
+func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 	e, f := b.entry, b.run
+	// What is not needed to steer the run shows only in the room the rest
+	// leaves: first what changed, then what it used, then its Workflow.
+	tight, spare := room < tightW, room-tightW-nameW
+	fits := func(w float32) bool {
+		if spare < w {
+			return false
+		}
+		spare -= w
+		return true
+	}
+	changed := len(f.Fits) > 0 && fits(chipW)
+	used := (f.Use.Tokens > 0 || f.Limit > 0) && fits(chipW)
 	d.line(c, d.runName(e), kit.FontReading, kit.WeightStrong, d.p.Text).Shrink(1).MinWidth(40)
-	if t := d.templateName(e); !tight && t != "" && t != d.runName(e) {
+	if t := d.templateName(e); t != "" && t != d.runName(e) && fits(chipW) {
 		d.line(c, t, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
 	}
-	owner, owned := d.owner(e)
-	if owned && !tight {
-		kit.LinkTag(c, "owner", d.p, owner.icon, owner.name, owner.open).Disabled(owner.gone).OnClick(owner.show)
+	if !tight {
+		d.linkTags(c, e)
 	}
 	words, tone := d.runWords(e)
 	if tone == d.side.Meta {
@@ -439,12 +477,12 @@ func (d *pen) runTop(c *ui.Context, b *board, tight bool) {
 	state.Children(func() {
 		d.line(c, words, kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .25))
 	})
-	// What the run changed against its Workflow. A tight strip has it in
-	// its menu.
-	if len(f.Fits) > 0 && !tight {
+	// What the run changed against its Workflow. Without the room it is in
+	// the menu, as what the run used always is.
+	if changed {
 		d.fitsChip(c, b)
 	}
-	if (f.Use.Tokens > 0 || f.Limit > 0) && !tight {
+	if used {
 		d.costChip(c, b)
 	}
 	ui.Spacer(c)
@@ -462,6 +500,9 @@ func (d *pen) runTop(c *ui.Context, b *board, tight bool) {
 	do := func(what string) func() {
 		return func() { d.act(b, agentproto.FlowAct{Do: what}) }
 	}
+	if f.State != agentproto.FlowOver {
+		d.talkButton(c, tight)
+	}
 	// A run that went well is kept as a Workflow of the user's own, with the
 	// nodes and wires it came to have.
 	more := d.iconButton(c, "more", moreIcon, 26, 14, d.tx.FlowMore(), d.tones.Secondary)
@@ -473,18 +514,19 @@ func (d *pen) runTop(c *ui.Context, b *board, tight bool) {
 		items := []menuItem{{icon: &kit.WorkflowIcon, label: d.tx.FlowKeepRun(), run: func() { d.ctl.keepRun(d.tx, e, f, name) }}}
 		// What it used, and the number of tokens at which it asks.
 		items = append(items, menuItem{icon: &kit.MobileUsageIcon, label: d.tx.FlowCostTitle(), end: d.costShort(f), run: func() { d.ctl.openCost(b) }})
-		if len(f.Fits) > 0 && tight {
+		if len(f.Fits) > 0 && !changed {
 			items = append([]menuItem{{icon: &penIcon, label: d.tx.FlowFitsTitle(), end: d.tx.FlowFitsCount(len(f.Fits)), run: func() { d.ctl.openFits(b) }}}, items...)
 		}
-		if owned && !owner.gone && tight {
-			items = append(items, menuItem{icon: &owner.icon, label: owner.open, run: owner.show})
+		if tight {
+			items = append(items, d.linkItems(e)...)
+		}
+		if id := e.ID; f.State == agentproto.FlowOver {
+			items = append(items, menuItem{line: true}, menuItem{icon: &trashIcon, label: d.tx.FlowRemove(), danger: true, run: func() { d.ctl.asked = id }})
 		}
 		return items
 	})
 	switch f.State {
 	case agentproto.FlowOver:
-		id := e.ID
-		button("remove", trashIcon, d.tx.FlowRemove(), d.tones.Secondary, func() { d.ctl.asked = id })
 	case agentproto.FlowPaused:
 		button("resume", playIcon, d.tx.FlowResume(), d.p.Text, do(agentproto.FlowDoResume))
 		button("end", stopIcon, d.tx.FlowEnd(), d.tones.Secondary, do(agentproto.FlowDoEnd))
@@ -517,6 +559,7 @@ func (d *pen) stage(c *ui.Context, b *board) {
 		d.minimap(c, b)
 	}
 	d.placeBar(c, b)
+	d.newsBar(c, b)
 	d.backCard(c, b)
 	d.pauseNote(c, b)
 	if d.phone {
@@ -541,8 +584,8 @@ func (d *pen) goTo(b *board, n *node) {
 	b.goTo(n)
 }
 
-// kindMenu asks what the new node is. A sentence is a node too: a session
-// that is told it.
+// kindMenu asks what the new node is. A sentence is enough: a model draws what
+// it takes, and without one it is a session that is told it.
 func (d *pen) kindMenu(c *ui.Context, b *board) {
 	m := b.menu
 	if m == nil {
@@ -593,23 +636,30 @@ func offeredKinds(m *kindMenu) []string {
 	return kinds
 }
 
-// kindSay is the sentence of the menu of kinds: it makes a session which is
-// told it. A menu has the caret in it at once. A sheet has it under the
-// kinds and without the caret, so that no keyboard comes up over them as it
-// opens.
+// kindSay is the sentence of the menu of kinds. A menu has the caret in it at
+// once. A sheet has it without the caret, so that no keyboard comes up over the
+// kinds as it opens.
 func (d *pen) kindSay(c *ui.Context, b *board, m *kindMenu, rowH float32, caret bool) {
-	ui.Row(c.Key("say")).FillWidth().Height(rowH-2).Padding(0, 9).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+	send := func() {
+		switch {
+		case strings.TrimSpace(m.text) == "":
+		case d.ctl.canSay(b):
+			d.ctl.sayStep(b, d.tx, m)
+		default:
+			d.ctl.addNode(b, d.tx, agentproto.FlowNodeAgent, m.text)
+		}
+	}
+	ui.Row(c.Key("say")).FillWidth().Height(rowH-2).Padding(0, 2, 0, 9).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 		kit.NewTabIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 		words := ui.TextInputBase(c.Key("words"), &m.text).Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(d.p.Text).
 			Placeholder(d.tx.FlowMenuSay()).PlaceholderColor(d.tones.Tertiary).Label(d.tx.FlowMenuSay())
 		if caret {
 			words.AutoFocus()
 		}
-		words.OnSubmit(func() {
-			if strings.TrimSpace(m.text) != "" {
-				d.ctl.addNode(b, d.tx, agentproto.FlowNodeAgent, m.text)
-			}
-		})
+		words.OnSubmit(send)
+		if strings.TrimSpace(m.text) != "" {
+			d.sendButton(c, false, send) // nothing else says that Return sends it
+		}
 	})
 }
 
@@ -686,7 +736,7 @@ func (d *pen) controls(c *ui.Context, b *board) {
 		}
 		step("undo", backIcon, d.tx.FlowUndo(), len(b.ed.undo) > 0, func() { d.ctl.undo(b, d.tx) })
 		step("redo", redoIcon, d.tx.FlowRedo(), len(b.ed.redo) > 0, func() { d.ctl.redo(b, d.tx) })
-		if b.hands() && hasPlaces(b.drawing) {
+		if b.hands() && b.drawing.HasPlaces() {
 			d.iconButton(c, "tidy", tidyIcon, 28, 13, d.tx.FlowTidy(), d.tones.Secondary).OnClick(func() { d.ctl.tidyUp(b, d.tx) })
 		}
 	})

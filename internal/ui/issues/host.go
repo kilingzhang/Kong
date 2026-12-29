@@ -45,9 +45,8 @@ type Host interface {
 	UserPicture() kit.UserPicture
 	// ChatBeside is the chat that shows beside the Tasks page, "" for none.
 	ChatBeside() string
-	// OwnRun reports whether a run of a Workflow is one a task was handed
-	// to: the Workflow part of the task shows those.
-	OwnRun(issueID string, run agentproto.Resource) bool
+	// Flows are the runs of Workflows that tasks can be handed to.
+	Flows() *agentchat.FlowsController
 	// FlowWord is a name of a Workflow, of a run, or of one of its ends as
 	// the user reads it: those that come with Kong are kept in English.
 	FlowWord(tx locales.Messages, text string) string
@@ -73,6 +72,9 @@ type Actions interface {
 	// "" for the user to write it. It goes off by itself when the task has a
 	// project here, and otherwise waits for the user to choose one.
 	StartChat(e *agentchat.IssueEntry, first string)
+	// StartWorkflow opens the message box of a chat for a task, with a
+	// Workflow on and the task's title in it.
+	StartWorkflow(e *agentchat.IssueEntry)
 	// SetDraftTask names the task that the new chat in a pane will work on, nil
 	// for none. One that began in the meantime takes it up.
 	SetDraftTask(blockID string, ref *agentproto.IssueRef)
@@ -90,6 +92,10 @@ type Actions interface {
 	FormatError(err error) string
 	// OpenIssueFile shows a file of a task, which its home keeps.
 	OpenIssueFile(e *agentchat.IssueEntry, f agentproto.IssueFile)
+	// IssuePicture reads a picture of a task, and OpenIssuePictures shows one
+	// large among those it was shown with.
+	IssuePicture(e *agentchat.IssueEntry, f agentproto.IssueFile) kit.Picture
+	OpenIssuePictures(e *agentchat.IssueEntry, files []agentproto.IssueFile, index int)
 	// OpenProviders shows where the AI provider of a device is set up.
 	OpenProviders(hostID string)
 }
@@ -173,7 +179,9 @@ type Controller struct {
 	walk []string
 	make makeState
 	move moveState
-	undo undoState
+	// along asks about the Workflows of tasks that were moved or closed.
+	along alongState
+	undo  undoState
 	// stages is a project's list of stages being changed.
 	stages stagesState
 	// menus are the menus that are open, by the place they belong to.

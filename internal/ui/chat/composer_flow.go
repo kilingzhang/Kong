@@ -23,9 +23,13 @@ type FlowStart interface {
 	// FlowOffers are the Workflows a run in a project can begin as, and the one
 	// that was picked where that is another project's.
 	FlowOffers(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) []agentchat.FlowOffer
-	// FlowOffer is the one that was picked, or the one to begin with for the
-	// zero pick or one that is gone.
+	// FlowOffer is the one that was picked. For the zero pick or one that is
+	// gone it is Auto, or the one to begin with where nothing can choose.
 	FlowOffer(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentchat.FlowOffer, bool)
+	// FlowFit is what Auto picks for what stands in the message box of a pane,
+	// and FlowFitNow what it picks for a message that is sent.
+	FlowFit(c *ui.Context, tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit
+	FlowFitNow(tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit
 	// FlowBegin names the Workflow in a start, and reports whether it can
 	// start now: one that another computer keeps is read first.
 	FlowBegin(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentproto.FlowBegin, bool)
@@ -36,6 +40,14 @@ type FlowStart interface {
 	// HasFlows reports whether a chat, as its own computer calls it, has
 	// started runs.
 	HasFlows(chatID string) bool
+	// FlowAsk says which question of a run the next message of a chat answers.
+	// It takes what stands in the message box of a pane, so that the question
+	// can say what sending it does.
+	FlowAsk(c *ui.Context, tx locales.Messages, pane, chatID, text string) (agentchat.FlowAsk, bool)
+	// FlowReply is what a message does that is sent under a question, and
+	// FlowReplied hears what came of it.
+	FlowReply(tx locales.Messages, pane, run, text string) agentchat.FlowReply
+	FlowReplied(run string, now agentproto.Flow, err error)
 }
 
 // FlowDraft is the Workflow that the next message of a message box starts.
@@ -46,14 +58,29 @@ type FlowDraft struct {
 	// folder. A new chat says that with its Worktree chip.
 	InProject bool
 	menu      flowMenuState
+	// fit is what Auto picked for what stands in the box, as last drawn.
+	fit agentchat.FlowFit
 }
 
 // composerFlow says whether the next message of a message box starts a
-// Workflow, whether the box offers to, and which.
+// Workflow, whether the box offers to, and which: offer is what the button
+// says, and fit the one that Auto picks. Where the message answers a run
+// instead, ask is the question.
 type composerFlow struct {
 	on, can bool
 	at      agentchat.FlowPlace
 	offer   agentchat.FlowOffer
+	fit     agentchat.FlowFit
+	ask     agentchat.FlowAsk
+}
+
+// starts is the Workflow that the next message starts, with no ID while Auto
+// has not picked one.
+func (f *composerFlow) starts() agentchat.FlowOffer {
+	if f.offer.Auto() {
+		return f.fit.FlowOffer
+	}
+	return f.offer
 }
 
 // takesOver reports whether the next message goes to something else than the
@@ -61,10 +88,13 @@ type composerFlow struct {
 func (fc *composerRenderCtx) takesOver() bool { return fc.hive.on || fc.flow.on }
 
 // flowPlace is where the message box of blk would start a run. A side chat, a
-// chat that is part of another or does a node, a Bot's chat, and a chat with no
-// project start none.
+// chat that is part of another or does a node, a Bot's chat, a chat about a
+// Workflow, and a chat with no project start none.
 func (a *Controller) flowPlace(blk *kit.UIBlock, pv *PaneView) (agentchat.FlowPlace, bool) {
 	if blk == nil || pv == nil || a.Host.FlowStart() == nil || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) {
+		return agentchat.FlowPlace{}, false
+	}
+	if talk, _ := a.TalkOf(blk); talk.About != "" {
 		return agentchat.FlowPlace{}, false
 	}
 	proj, ok := a.AgentPaneProject(blk)
@@ -149,7 +179,7 @@ func (a *Controller) flowToTake(blk *kit.UIBlock, pv *PaneView) FlowDraft {
 
 // syncFlow turns a /workflow the user typed into the button that is on, and
 // says whether the next message starts a Workflow, and which.
-func (a *Controller) syncFlow(fc *composerRenderCtx) {
+func (a *Controller) syncFlow(c *ui.Context, fc *composerRenderCtx) {
 	pv := fc.Pv
 	pv.WtPicker.Default = ""
 	a.takeWorkflowCommand(fc.Blk, pv)
@@ -163,10 +193,28 @@ func (a *Controller) syncFlow(fc *composerRenderCtx) {
 	fc.flow.at = at
 	fc.flow.offer, fc.flow.can = a.Host.FlowStart().FlowOffer(fc.Tx, at, pv.Flow.Pick)
 	fc.flow.on = pv.Flow.On
+	if pv.Flow.fit = (agentchat.FlowFit{}); fc.flow.on && fc.flow.can && fc.flow.offer.Auto() {
+		fc.flow.fit = a.Host.FlowStart().FlowFit(c, fc.Tx, fc.Blk.ID, at, pv.Draft)
+		pv.Flow.fit = fc.flow.fit
+		if fc.flow.fit.Go {
+			a.sendWhenKnown(fc, func() bool { return pv.Flow.On })
+		}
+	}
 	if fc.flow.on && fc.Blk.SessionID == "" && !a.AgentProjectLacksGit(fc.Proj) {
 		// A run gets a worktree until the user picks something else.
 		pv.WtPicker.Default = agentproto.WorkspaceStrategyWorktree
 	}
+}
+
+// sendWhenKnown sends what stands in the message box after the frame: it was
+// sent before Kong knew what it does.
+func (a *Controller) sendWhenKnown(fc *composerRenderCtx, still func() bool) {
+	pv, fire := fc.Pv, fc.fireSend
+	a.AgentRunMain(func() {
+		if still() && AgentHasSendableComposerContent(pv.Draft, pv) {
+			fire(pv.Draft)
+		}
+	})
 }
 
 // takeWorkflowCommand takes a /workflow out of the message box once it is
@@ -197,10 +245,14 @@ func (a *Controller) useWorkflowCommand(blk *kit.UIBlock, pv *PaneView) bool {
 
 // flowReady reports whether what the message box holds can start the Workflow.
 func (a *Controller) flowReady(fc *composerRenderCtx, text string) bool {
-	if !fc.flow.can || fc.flow.offer.Broken != "" || fc.Pv.Creating.CreatingSession || !AgentHasSendableComposerContent(text, fc.Pv) {
+	starts := fc.flow.starts()
+	if !fc.flow.can || starts.Broken != "" || fc.Pv.Creating.CreatingSession || !AgentHasSendableComposerContent(text, fc.Pv) {
 		return false
 	}
-	_, ready := a.Host.FlowStart().FlowBegin(fc.Tx, fc.flow.at, fc.flow.offer.FlowPick)
+	if starts.ID == "" {
+		return true // Return has it picked, and goes when it is
+	}
+	_, ready := a.Host.FlowStart().FlowBegin(fc.Tx, fc.flow.at, starts.FlowPick)
 	return ready
 }
 
@@ -210,6 +262,10 @@ func (a *Controller) flowPlaceholder(fc *composerRenderCtx) string {
 	switch {
 	case !fc.flow.can:
 		return fc.basePlaceholder
+	case fc.flow.offer.Auto() && fc.vpFlags.touchTargets:
+		return fc.Tx.FlowAutoPlaceholderTouch()
+	case fc.flow.offer.Auto():
+		return fc.Tx.FlowAutoPlaceholder()
 	case fc.vpFlags.touchTargets:
 		return fc.Tx.FlowBoxPlaceholderTouch(name)
 	}
@@ -290,36 +346,19 @@ func (a *Controller) renderComposerFlowNote(c *ui.Context, fc *composerRenderCtx
 	if !fc.flow.on || !fc.flow.can {
 		return
 	}
-	if fc.flow.offer.Broken != "" {
-		ui.Text(c.Key("composer-flow-broken-"+fc.Blk.ID), fc.flow.offer.Broken).FontSize(kit.FontBody).LineHeight(1.4).TextColor(fc.P.Warning).MinWidth(0)
+	starts := fc.flow.starts()
+	if fc.flow.offer.Auto() && !fc.isDraft {
+		// A new chat has that under its message box.
+		a.renderFlowFit(c, fc.P, fc.Tx, fc.Blk, fc.Pv, ui.Start)
+	}
+	if starts.ID == "" {
 		return
 	}
-	a.Host.FlowStart().RenderFlowCarry(c, fc.T, fc.P, fc.Tx, fc.flow.at, fc.flow.offer.FlowPick)
-}
-
-// renderFlowSteps draws the way through the Workflow under the message box of a
-// new chat. The steps in which the user decides stand out.
-func (a *Controller) renderFlowSteps(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView) {
-	var line func()
-	if at, ok := a.flowPlace(blk, pv); ok && pv.Flow.On {
-		if offer, ok := a.Host.FlowStart().FlowOffer(tx, at, pv.Flow.Pick); ok && len(offer.Steps) > 0 {
-			line = func() {
-				ui.Row(c.Key("steps")).FillWidth().Wrap().Padding(2, 14).Gap(7).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					for i, s := range offer.Steps {
-						if i > 0 {
-							ui.Box(c.Key(i)).Size(14, 1).Background(p.Text.Alpha(.18)).Shrink(0)
-						}
-						tone := p.Text.Alpha(.55)
-						if s.Yours {
-							tone = p.Accent
-						}
-						ui.Text(c, s.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
-					}
-				})
-			}
-		}
+	if starts.Broken != "" {
+		ui.Text(c.Key("composer-flow-broken-"+fc.Blk.ID), starts.Broken).FontSize(kit.FontBody).LineHeight(1.4).TextColor(fc.P.Warning).MinWidth(0)
+		return
 	}
-	kit.Reveal(c, "composer-flow-steps-"+blk.ID, a.Host.AgentMotionDisabled(c), line)
+	a.Host.FlowStart().RenderFlowCarry(c, fc.T, fc.P, fc.Tx, fc.flow.at, starts.FlowPick)
 }
 
 // handleComposerFlowKey is what Return and Escape do while the next message
@@ -358,29 +397,32 @@ func (a *Controller) submitFlow(blk *kit.UIBlock, prompt string) bool {
 	}
 	start, tx := a.Host.FlowStart(), a.Host.Msg()
 	offer, ok := start.FlowOffer(tx, at, pv.Flow.Pick)
-	if !ok || offer.Broken != "" || pv.Creating.CreatingSession {
+	if !ok || pv.Creating.CreatingSession {
 		return true
+	}
+	why := ""
+	if offer.Auto() {
+		fit := start.FlowFitNow(tx, blk.ID, at, prompt)
+		if !fit.Known {
+			a.Host.InvalidateAllWindows() // it goes as soon as Kong has picked one
+			return true
+		}
+		offer, why = fit.FlowOffer, fit.Why
 	}
 	begin, ready := start.FlowBegin(tx, at, offer.FlowPick)
-	if !ready {
+	if !ready || offer.Broken != "" {
 		return true
 	}
+	begin.Chosen = why
 	proj, _ := a.AgentPaneProject(blk)
 	begin.Change = agentproto.NewClientMessageID()
 	a.placeFlow(&begin, blk, pv, proj)
-	media, atts := AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
-	model, effort, sandbox, tier := a.AgentResolvePaneTurnOptions(blk, pv)
-	req := AgentTurnSubmitRequest{
-		SessionID: blk.SessionID, ProjectID: proj.ID, BlockID: blk.ID, Prompt: prompt, ClientMessageID: begin.Change,
-		Engine: a.effectivePaneEngine(blk, pv), Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: tier,
-		Attachments: atts, Media: media, Skills: a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills),
-		Mentions: agentchat.PruneMentions(prompt, AgentMergeTypedFileMentions(prompt, proj.RootPath, pv.Mentions)), SkipTranslation: true,
-		Workflow: &agentchat.FlowTurn{Begin: begin, Place: at, Pick: offer.FlowPick},
-	}
-	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 {
+	req := a.flowRequest(blk, pv, proj, prompt, begin.Change)
+	req.Workflow = &agentchat.FlowTurn{Begin: begin, Place: at, Pick: offer.FlowPick}
+	if strings.TrimSpace(prompt) == "" && len(req.Media) == 0 && len(req.Attachments) == 0 {
 		return true
 	}
-	if reason := a.Host.AntigravitySendBlockReason(tx, a.paneExecutionServerID(blk, pv), req.Engine, model); reason != "" {
+	if reason := a.Host.AntigravitySendBlockReason(tx, a.paneExecutionServerID(blk, pv), req.Engine, req.Model); reason != "" {
 		a.Host.QueueToast("warning", reason, "")
 		return true
 	}
@@ -394,6 +436,19 @@ func (a *Controller) submitFlow(blk *kit.UIBlock, prompt string) bool {
 		a.startFlowInChat(req)
 	}
 	return true
+}
+
+// flowRequest is a message that goes to a run, with what stands beside it in
+// the message box. The computer of the chat keeps it under id.
+func (a *Controller) flowRequest(blk *kit.UIBlock, pv *PaneView, proj agentproto.Project, prompt, id string) AgentTurnSubmitRequest {
+	media, atts := AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
+	model, effort, sandbox, tier := a.AgentResolvePaneTurnOptions(blk, pv)
+	return AgentTurnSubmitRequest{
+		SessionID: blk.SessionID, ProjectID: proj.ID, BlockID: blk.ID, Prompt: prompt, ClientMessageID: id,
+		Engine: a.effectivePaneEngine(blk, pv), Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: tier,
+		Attachments: atts, Media: media, Skills: a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills),
+		Mentions: agentchat.PruneMentions(prompt, AgentMergeTypedFileMentions(prompt, proj.RootPath, pv.Mentions)), SkipTranslation: true,
+	}
 }
 
 // placeFlow says where a run works: as the Worktree chip of a new chat has it,
@@ -427,14 +482,48 @@ func (a *Controller) startedFlow(sess agentproto.Session) bool {
 // startFlowInChat starts a run with a message in a chat that goes on. Its agent
 // gets no turn for it, and may be in the middle of one.
 func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
-	sessionID, blockID := req.SessionID, req.BlockID
-	sv := a.State.EnsureSessionView(sessionID)
-	pv := a.State.EnsurePaneView(blockID)
+	pv := a.State.EnsurePaneView(req.BlockID)
 	kept := pv.Flow
 	pv.Flow = FlowDraft{Pick: kept.Pick}
+	a.sendToFlow(flowPost{
+		req: req, source: agentproto.TurnItemSourceFlowStart, method: "agent.flow.begin_in_chat",
+		with: func(string) (string, any) { return "workflow", req.Workflow.Begin },
+		back: func() {
+			if blk := a.Host.EnsureLayout().Blocks[req.BlockID]; blk != nil && blk.SessionID == req.SessionID {
+				pv.Flow = kept
+			} else {
+				a.keepFlow(agentchat.SessionDraftKey(req.SessionID), kept)
+			}
+		},
+		done: func(run agentproto.Flow, err error) {
+			if err == nil {
+				a.Host.FlowStart().FlowBegan(req.Workflow.Place, req.Workflow.Pick, run)
+			}
+		},
+	})
+}
+
+// flowPost is a message in a chat that goes to a run and not to the agent.
+type flowPost struct {
+	req            AgentTurnSubmitRequest
+	source, method string
+	// with is what the message does, for the computer that has the chat.
+	with func(chatServer string) (name string, what any)
+	// back is called before a message that did not get there is back in the
+	// message box, and done with what came of it.
+	back func()
+	done func(run agentproto.Flow, err error)
+}
+
+// sendToFlow shows a message in its chat at once, and has the computer of the
+// chat keep it and pass it on.
+func (a *Controller) sendToFlow(post flowPost) {
+	req := post.req
+	sessionID, blockID := req.SessionID, req.BlockID
+	sv := a.State.EnsureSessionView(sessionID)
 	sv.SendFailure = nil
 	opt := a.NewOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), req.Attachments, req.Media, req.Skills, req.Mentions)
-	opt.ClientMessageID, opt.Source = req.ClientMessageID, agentproto.TurnItemSourceFlowStart
+	opt.ClientMessageID, opt.Source = req.ClientMessageID, post.source
 	sv.Items = append(sv.Items, opt)
 	sv.IndexRenderItem(opt)
 	sv.ContentSeq++
@@ -446,8 +535,9 @@ func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
 		var out agentproto.FlowChatOutput
 		if err == nil {
 			_, rawID := kit.SplitServerEntityID(sessionID)
-			err = a.gwMgr.CallServerNode(context.Background(), turn.ServerID, "agent.flow.begin_in_chat", map[string]any{
-				"session_id": rawID, "client_message_id": req.ClientMessageID, "workflow": req.Workflow.Begin,
+			name, what := post.with(turn.ServerID)
+			err = a.gwMgr.CallServerNode(context.Background(), turn.ServerID, post.method, map[string]any{
+				"session_id": rawID, "client_message_id": req.ClientMessageID, name: what,
 				"message": map[string]any{
 					"prompt": turn.Prompt, "engine": req.Engine, "model": req.Model, "reasoning_effort": req.Effort, "runtime_mode": req.SandboxMode, "service_tier": req.ServiceTier,
 					"attachments": turn.Attachments, "media": turn.Media, "skills": req.Skills, "mentions": req.Mentions,
@@ -457,19 +547,14 @@ func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
 		a.AgentRunMain(func() {
 			if err != nil {
 				if removeUnacceptedOptimisticAgentItem(sv, opt.ID) {
-					if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID == sessionID {
-						pv.Flow = kept
-					} else {
-						a.keepFlow(agentchat.SessionDraftKey(sessionID), kept)
-					}
+					post.back()
 					a.RestoreAgentTurnDraftOnError(sessionID, blockID, req.Prompt, req.Attachments, req.Media, req.Skills, req.Mentions)
 				}
 				a.recordSendFailure(sv, sessionID, blockID, req.Prompt, false, err)
-				a.Host.InvalidateAllWindows()
-				return
+			} else {
+				a.showFlowMessage(sessionID, out.Message)
 			}
-			a.showFlowMessage(sessionID, out.Message)
-			a.Host.FlowStart().FlowBegan(req.Workflow.Place, req.Workflow.Pick, out.Flow)
+			post.done(out.Flow, err)
 			a.Host.InvalidateAllWindows()
 		})
 	})

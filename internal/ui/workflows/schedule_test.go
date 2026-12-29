@@ -249,9 +249,10 @@ func TestARunWhoseOwnerIsGoneDoesNotLeadThere(t *testing.T) {
 	a.homes[devRemote].start("r2", start, play("build"))
 	s := showPage(t, a, 1280, 800)
 	s.press("An old task")
-	if s.has(tx.FlowOwnerTask()); s.offered(tx.FlowOwnerTask()) {
+	const task = "T-12 · dev-remote"
+	if s.has(task); s.offered(task) {
 		t.Error("a task that is gone can be opened")
 	}
 	s.press("A try")
-	s.hasNot(tx.FlowOwnerTask(), tx.FlowOwnerChat(), tx.FlowOwnerSchedule())
+	s.hasNot(tx.FlowOwnerChat(), tx.FlowOwnerSchedule())
 }

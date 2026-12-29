@@ -339,6 +339,14 @@ func (m *Module) turnOver(ctx context.Context, s *agentproto.Session, outcome ag
 	m.turnSpent(ctx, s, outcome)
 	m.mu.Lock()
 	at, ok := m.seats[s.ID]
+	m.mu.Unlock()
+	var st *flow.State
+	if ok {
+		// How the run stood while the turn still ran. Once it does not, others
+		// take what the session did in, and may give its node back to it.
+		st, _ = m.flows.State(at.flow)
+	}
+	m.mu.Lock()
 	if ok {
 		r := m.runLocked(at.flow)
 		r.inTurn[s.ID], r.woken[s.ID] = false, false
@@ -348,7 +356,9 @@ func (m *Module) turnOver(ctx context.Context, s *agentproto.Session, outcome ag
 	if !ok {
 		return
 	}
-	m.rested(ctx, at.flow, s.ID, outcome)
+	if st != nil {
+		m.rested(ctx, st, s.ID, outcome)
+	}
 	// A script that waits for the session wakes it again only now that its
 	// turn was looked at.
 	m.mu.Lock()

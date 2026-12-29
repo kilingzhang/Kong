@@ -245,9 +245,9 @@ func (m *Module) stepChat(ctx context.Context, st *flow.State, node agentproto.F
 // sayHowStep tells a session a script started how it says that it is over.
 func sayHowStep(judge bool) string {
 	if judge {
-		return `When you have judged it, call the flow tool with action "verdict": holds true, or findings. If you wait for the user, they write to you here.`
+		return `When you have judged it, call the flow tool with action "verdict": holds true, or findings.` + whichTool + ` If you wait for the user, they write to you here.`
 	}
-	return `When it is finished, call the flow tool with action "done" and a few lines on what you did and where it is. When it cannot be done this way, call it with action "stuck" and the reason. If you wait for the user, they write to you here.`
+	return `When it is finished, call the flow tool with action "done" and a few lines on what you did and where it is. When it cannot be done this way, call it with action "stuck" and the reason.` + whichTool + ` If you wait for the user, they write to you here.`
 }
 
 // wakeStep starts a turn of a session a script waits for.
@@ -350,7 +350,7 @@ func sayStep(v agentproto.FlowVisit, step agentproto.FlowStep, sessionID string,
 				continue
 			}
 			open = open || !f.Remark
-			findings = append(findings, map[string]any{"text": f.Text, "where": f.Where, "remark": f.Remark})
+			findings = append(findings, map[string]any{"text": f.Text, "where": f.Where, "remark": f.Remark, "unsure": f.Unsure})
 		}
 		if !in.Holds && !open {
 			return nil, fmt.Errorf("%w: a verdict that does not hold names at least one finding that is no remark", flow.ErrRefused)

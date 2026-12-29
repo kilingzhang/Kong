@@ -36,6 +36,9 @@ type ChatRequest struct {
 	MaxTokens      int
 	Temperature    *float64
 	ResponseFormat map[string]any
+	// Quick asks a model that thinks before it answers not to. Without it such
+	// a model may think for a minute about a short question.
+	Quick bool
 }
 
 // ChatResponse carries the text returned by a chat completion provider.

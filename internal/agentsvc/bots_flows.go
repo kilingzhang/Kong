@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,11 +189,15 @@ func (s *Service) answerBotFlow(ctx context.Context, b agentproto.Bot, chat agen
 	if len(answers) == 0 {
 		return bad("id", "that run asks nothing now")
 	}
-	exit := strings.TrimSpace(in.Exit)
+	// "ok+merge" is a yes that is for the node merge as well.
+	exit, also, _ := strings.Cut(strings.TrimSpace(in.Exit), "+")
 	if !slices.ContainsFunc(answers, func(a agentproto.FlowExit) bool { return a.ID == exit }) {
 		return bad("exit", "it takes "+strings.Join(flowAnswerWords(answers), ", "))
 	}
 	act := agentproto.FlowAct{Flow: sum.ID, Do: agentproto.FlowDoAnswer, Node: node, Exit: exit, Text: quote.Text}
+	if also != "" {
+		act.Covers = strings.Split(also, "+")
+	}
 	if exit == flowResume && node == "" {
 		act.Do, act.Exit, act.Text = agentproto.FlowDoResume, "", ""
 	}
@@ -207,7 +212,7 @@ func (s *Service) answerBotFlow(ctx context.Context, b agentproto.Bot, chat agen
 func (s *Service) actOnBotFlow(ctx context.Context, chat agentproto.Session, sum agentproto.FlowSummary, said *agentproto.IssueQuote, act agentproto.FlowAct) (state string, at []string, err error) {
 	c := flowCall{Service: s, ctx: ctx, caller: &chat}
 	if home := s.otherDevice(sum.Home); home != "" {
-		f, err := c.act(home, said, map[string]any{"action": act.Do, "run": sum.ID, "node": act.Node, "exit": act.Exit, "text": act.Text})
+		f, err := c.act(home, said, map[string]any{"action": act.Do, "run": sum.ID, "node": act.Node, "exit": act.Exit, "text": act.Text, "yes": act.Covers})
 		return f.State, f.At, err
 	}
 	act.Change = newID("flowact")
@@ -326,7 +331,7 @@ func flowDigest(f agentproto.Flow) string {
 	last := map[string]agentproto.FlowVisit{}
 	var order []string
 	for _, v := range f.Visits {
-		if v.Off || v.Text == "" && len(v.Results) == 0 && len(v.Findings) == 0 {
+		if v.Off || v.Text == "" && len(v.Results) == 0 && len(v.Findings) == 0 && f.Answered(v) == "" {
 			continue
 		}
 		order = append(slices.DeleteFunc(order, func(id string) bool { return id == v.Node }), v.Node)
@@ -341,8 +346,13 @@ func flowDigest(f agentproto.Flow) string {
 		for _, key := range slices.Sorted(maps.Keys(v.Results)) {
 			parts = append(parts, key+": "+strings.TrimSpace(v.Results[key]))
 		}
-		for _, g := range v.Findings {
-			parts = append(parts, "- "+strings.TrimSpace(g.Text+" "+g.Where))
+		if said := f.Answered(v); said != "" {
+			// What it asked about was found by others, and stands there.
+			parts = append([]string{"the user answered " + strconv.Quote(said)}, parts...)
+		} else {
+			for _, g := range v.Findings {
+				parts = append(parts, "- "+strings.TrimSpace(g.Text+" "+g.Where))
+			}
 		}
 		text := agentproto.TruncateRunes(strings.TrimSpace(strings.Join(parts, "\n")), botFlowNode)
 		if left -= len([]rune(text)); left < 0 {
@@ -392,7 +402,9 @@ func botFlowNews(n agentproto.FlowStands, place, routine string) (title, text st
 			fmt.Fprintf(&sb, " at %q", at)
 		}
 		sb.WriteString(".\n")
-		if asks := strings.TrimSpace(f.Asks); asks != "" {
+		if n.InWords != "" {
+			fmt.Fprintf(&sb, "%s\n", n.InWords)
+		} else if asks := strings.TrimSpace(f.Asks); asks != "" {
 			fmt.Fprintf(&sb, "It asks:\n%s\n", asks)
 		}
 		then = "They answer on the Workflow line above the message box."
@@ -418,6 +430,9 @@ func botFlowNews(n agentproto.FlowStands, place, routine string) (title, text st
 		sb.WriteString(".\n")
 		if n.Branch != "" {
 			fmt.Fprintf(&sb, "The work is on the branch %s.\n", n.Branch)
+		}
+		if n.InWords != "" {
+			fmt.Fprintf(&sb, "What came of it:\n%s\n", n.InWords)
 		}
 		then = "Tell the user what came of it, in your own words."
 	}

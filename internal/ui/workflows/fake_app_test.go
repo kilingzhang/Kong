@@ -3,11 +3,15 @@
 package workflows
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -20,6 +24,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -138,6 +143,7 @@ type fakeApp struct {
 	refuse  error
 	unread  error // reading a Workflow fails so
 	opened  []string
+	doing   map[string]string // what the agents of nodes say they do, by their sessions
 	toasts  []string
 	loaded  []string            // the computers whose agents were asked for
 	reads   int                 // how often a Workflow was read whole
@@ -164,6 +170,26 @@ type fakeApp struct {
 	boxes  int
 	tasks  []string
 	asks   int
+	// means says what words under a question or in a message box stand for, as
+	// the computer's model does. Without it the computer has none.
+	// chose are the choices it was asked to make.
+	means func(in agentproto.FlowChoose) agentproto.FlowChosen
+	chose []agentproto.FlowChoose
+	// draws is what that model makes of a sentence about a drawing, and drew
+	// what it was asked. holds keeps answers back until letGo.
+	draws func(in agentproto.FlowDraw) (agentproto.FlowDrawn, error)
+	drew  []agentproto.FlowDraw
+	holds bool
+	held  []func()
+	// beside is the chat beside the canvas.
+	beside fakeTalk
+	// later is how far the app's clock went on.
+	later time.Duration
+	// shows are the pictures that were opened, and hidden those that are not
+	// there any more.
+	shows   []string
+	hidden  map[string]bool
+	samples map[[2]int]ui.ImageSource
 }
 
 func newFakeApp() *fakeApp {
@@ -237,7 +263,7 @@ func (h *fakeHome) finish(id string) {
 				h.must(id, byKong, []agentproto.FlowRecord{{Kind: agentproto.FlowRecordVerdict, Verdict: verdict}}, nil)
 			}
 		}
-		h.must(id, byKong, []agentproto.FlowRecord{{Kind: agentproto.FlowRecordWork, Work: &agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: left[v.Node]}}}, nil)
+		h.must(id, byKong, []agentproto.FlowRecord{{Kind: agentproto.FlowRecordWork, Work: &agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: left[v.Node], Shown: h.leaves(v.Node)}}}, nil)
 	}
 }
 
@@ -289,19 +315,26 @@ func (h *fakeHome) act(id string, t flow.Todo) bool {
 		if sc.fails != nil {
 			out = sc.fails(t.Node.ID, t.Cond, v.Round)
 		}
-		rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordFact, Fact: &agentproto.FlowFact{Visit: t.Visit, Cond: t.Cond, OK: out == "", Output: out, DurationMs: 8_000 + int64(t.Cond)*23_000}})
+		ok := out == ""
+		if ok && t.Condition.Kind == agentproto.FlowFactItems {
+			out = agentproto.FlowWhyItemsDone.Text("3")
+		}
+		rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordFact, Fact: &agentproto.FlowFact{Visit: t.Visit, Cond: t.Cond, OK: ok, Output: out, DurationMs: 8_000 + int64(t.Cond)*23_000}})
 	case flow.TodoFirst, flow.TodoAsk:
 		wait := agentproto.FlowWaitUser
 		if t.Kind == flow.TodoFirst {
 			wait = agentproto.FlowWaitFirst
 		}
 		text := t.Node.Work
+		if t.Kind == flow.TodoFirst && t.Node.Reaches {
+			text = agentproto.FlowWhyReaches.Text(t.Node.Name)
+		}
 		if t.Condition.UsesUser() {
 			text = agentproto.FlowWhyLookAs.Text(t.Condition.Sense.WatchedName())
 		}
 		rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordWait, Wait: &agentproto.FlowWait{Visit: t.Visit, For: wait, Text: text}})
 		if !sc.asks[t.Node.ID] {
-			recs, err := h.runs[id].Answer(t.Visit, agentproto.FlowExitOK, "", nil)
+			recs, err := h.runs[id].Answer(t.Visit, agentproto.FlowExitOK, "", nil, nil)
 			h.must(id, byYou, recs, err)
 		}
 	case flow.TodoWork:
@@ -318,6 +351,33 @@ func (h *fakeHome) act(id string, t flow.Todo) bool {
 		return false
 	}
 	return true
+}
+
+// leaveShown is what the sessions of the sample runs leave for the user to read.
+var leaveShown = map[string]agentproto.FlowShown{
+	"plan": {
+		Short: "登录之后先重新取一次令牌，页面等它取到再往下走，这样就不会闪退了。",
+		Items: []agentproto.FlowItem{
+			{Text: "登录成功后重新读取令牌", Proof: "单元测试覆盖过期和缺失两种情况"},
+			{Text: "首页等令牌取到再显示", Proof: "在模拟器里登录 20 次都不闪退"},
+			{Text: "取不到时说明原因并让人重试", Proof: "断网时能看到提示和「重试」"},
+		},
+		Leaves: "不动注册和找回密码。预计改 4 个文件。",
+	},
+	"build": {
+		Short: "登录后不再闪退：页面会等令牌取到，取不到时会说明原因并给出「重试」。",
+		Pictures: []agentproto.FlowPicture{
+			{Path: "/work/kong-wf/shots/sign-in.png"}, {Path: "/work/kong-wf/shots/home.png"}, {Path: "/work/kong-wf/shots/retry.png"}, {Path: "/work/kong-wf/shots/desktop.png"},
+		},
+	},
+	"merge": {Short: "已合并进 main。"},
+}
+
+func (h *fakeHome) leaves(node string) *agentproto.FlowShown {
+	if s, ok := leaveShown[node]; ok {
+		return s.Clone()
+	}
+	return nil
 }
 
 // left is what the sessions of the sample runs say when they are through.
@@ -435,9 +495,15 @@ func (h *fakeStoreHost) NormalizeServerID(id string) string   { return id }
 func (h *fakeStoreHost) HasControlBackendFor(sid string) bool { return !h.a.away[sid] }
 func (h *fakeStoreHost) HasServer(sid string) bool            { return h.a.homes[sid] != nil }
 func (h *fakeStoreHost) ServerIDForDevice(id string) string   { return strings.TrimPrefix(id, "hostid:") }
-func (h *fakeStoreHost) RunAgentRPC(fn func())                { fn() }
-func (h *fakeStoreHost) PostUIUpdate(fn func())               { fn() }
-func (h *fakeStoreHost) InvalidateAllWindows()                {}
+func (h *fakeStoreHost) RunAgentRPC(fn func()) {
+	if h.a.holds {
+		h.a.held = append(h.a.held, fn)
+		return
+	}
+	fn()
+}
+func (h *fakeStoreHost) PostUIUpdate(fn func()) { fn() }
+func (h *fakeStoreHost) InvalidateAllWindows()  {}
 func (h *fakeStoreHost) ServerIDs() (out []string) {
 	for _, d := range h.a.devices {
 		if !h.a.away[d.ServerID] {
@@ -463,7 +529,7 @@ func (h *fakeHome) begin(in agentproto.FlowBegin) (string, error) {
 	}
 	id := "run-" + in.Change
 	start := agentproto.FlowStart{
-		Owner: in.Owner, Name: in.Name, Wanted: in.Wanted, Template: t.ID, TemplateHome: in.TemplateHome, Version: t.Version, Drawing: t.Drawing.Clone(), Who: in.Who, Mode: in.Mode,
+		Owner: in.Owner, Name: in.Name, Wanted: in.Wanted, Template: t.ID, TemplateHome: in.TemplateHome, Version: t.Version, Drawing: t.Drawing.Clone(), Who: in.Who, Mode: in.Mode, Chosen: in.Chosen,
 		Project: &agentproto.IssueProject{ID: in.ProjectID}, Folder: "/work/" + in.ProjectID, Worktree: in.Folder != agentproto.FlowFolderProject,
 	}
 	// It begins now, and the plan is the first thing that takes time.
@@ -474,7 +540,7 @@ func (h *fakeHome) begin(in agentproto.FlowBegin) (string, error) {
 
 func (h *fakeStoreHost) CallServerNode(_ context.Context, sid, method string, params, out any) error {
 	a, home := h.a, h.a.homes[sid]
-	if !strings.HasSuffix(method, ".list") && !strings.HasSuffix(method, ".get") && !strings.HasSuffix(method, ".shelf") {
+	if !strings.HasSuffix(method, ".list") && !strings.HasSuffix(method, ".get") && !strings.HasSuffix(method, ".shelf") && !strings.HasSuffix(method, ".choose") && !strings.HasSuffix(method, ".draw") {
 		raw, _ := json.Marshal(params)
 		a.calls = append(a.calls, strings.TrimPrefix(method, "agent.flow.")+" "+string(raw))
 		if a.refuse != nil {
@@ -492,7 +558,7 @@ func (h *fakeStoreHost) CallServerNode(_ context.Context, sid, method string, pa
 		}
 	case "agent.flow.shelf":
 		o := out.(*agentproto.FlowShelfOutput)
-		o.Templates, o.Kinds = home.templates(), home.menu()
+		o.Templates, o.Kinds, o.Chooses = home.templates(), home.menu(), a.means != nil
 	case "agent.flow.get":
 		id := params.(agentproto.FlowGetInput).ID
 		if home.runs[id] == nil {
@@ -539,6 +605,33 @@ func (h *fakeStoreHost) CallServerNode(_ context.Context, sid, method string, pa
 		}
 		home.go_(in.Flow)
 		out.(*agentproto.FlowOutput).Flow = home.view(in.Flow)
+	case "agent.flow.make_tasks":
+		in := params.(agentproto.FlowFileInput)
+		for _, ref := range in.Findings {
+			n := int64(13 + len(home.runs[in.Flow].Filed()))
+			filed := agentproto.FlowFiled{FlowFindingRef: ref, Issue: agentproto.IssueRef{Device: devRemote, ID: fmt.Sprint("task-", n), Number: n}}
+			if err := home.write(in.Flow, byYou, agentproto.FlowRecord{Kind: agentproto.FlowRecordFiled, Filed: &filed}); err != nil {
+				return err
+			}
+		}
+		out.(*agentproto.FlowFileOutput).Flow = home.view(in.Flow)
+	case "agent.flow.choose":
+		if a.means == nil {
+			return &kongproto.APIError{Code: kongproto.ErrCodeNotSupported, Message: "no AI provider"}
+		}
+		a.chose = append(a.chose, params.(agentproto.FlowChoose))
+		*out.(*agentproto.FlowChosen) = a.means(params.(agentproto.FlowChoose))
+	case "agent.flow.draw":
+		in := params.(agentproto.FlowDraw)
+		a.drew = append(a.drew, in)
+		if a.draws == nil {
+			return errors.New("the model has no answer")
+		}
+		drawn, err := a.draws(in)
+		if err != nil {
+			return err
+		}
+		*out.(*agentproto.FlowDrawn) = drawn
 	case "agent.flow.remove":
 		delete(home.runs, params.(agentproto.FlowGetInput).ID)
 	case "agent.flow.template.save":
@@ -671,7 +764,12 @@ func (a *fakeApp) ShowSide()                    { a.sides++ }
 func (a *fakeApp) OpenOwner(sid string, o agentproto.FlowOwner) {
 	a.opened = append(a.opened, sid+":"+o.Kind+":"+o.ID)
 }
-func (a *fakeApp) HasOwner(_ string, o agentproto.FlowOwner) bool { return o.ID != "gone" }
+func (a *fakeApp) TaskNamed(ref agentproto.IssueRef) (name, title string) {
+	return agentproto.TaskName(cmp.Or(ref.Number, 12), cmp.Or(ref.Device, "dev-remote")), "Export as a table"
+}
+func (a *fakeApp) TaskHome() string                                 { return devMac }
+func (a *fakeApp) HasOwner(_ string, o agentproto.FlowOwner) bool   { return o.ID != "gone" }
+func (a *fakeApp) Doing(_ string, ref agentproto.SessionRef) string { return a.doing[ref.SessionID] }
 func (a *fakeApp) OpenChat(sid string, ref agentproto.SessionRef) bool {
 	a.opened = append(a.opened, sid+" "+ref.SessionID)
 	return true
@@ -777,6 +875,50 @@ func (a *fakeApp) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Elem
 func (a *fakeApp) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, o kit.AdaptiveDialogPanelOpts) {
 	panel.Radius(o.DesktopRadius).Border(1, o.BorderColor).Padding(o.TopPad, o.HorizPad, o.BottomPad, o.HorizPad)
 }
+func (a *fakeApp) RenderText(c *ui.Context, source string, tone ui.Color) {
+	ui.Text(c, source).FontSize(kit.FontBody).LineHeight(1.5).TextColor(tone)
+}
+func (a *fakeApp) Picture(ref PictureRef) kit.Picture {
+	if a.hidden[ref.Path] {
+		return kit.Picture{Gone: true}
+	}
+	w, h := 170, 340
+	if strings.Contains(ref.Path, "desktop") {
+		w, h = 520, 330
+	}
+	size := [2]int{w, h}
+	if a.samples[size] == nil {
+		if a.samples == nil {
+			a.samples = map[[2]int]ui.ImageSource{}
+		}
+		a.samples[size] = samplePicture(w, h)
+	}
+	return kit.Picture{Src: a.samples[size], W: float32(w), H: float32(h)}
+}
+func (a *fakeApp) OpenPictures(refs []PictureRef, index int) {
+	a.shows = append(a.shows, fmt.Sprintf("%d of %d: %s", index, len(refs), refs[index].Path))
+}
+
+// samplePicture is a screen of an app, more or less.
+func samplePicture(w, h int) ui.ImageSource {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	fill := func(x0, y0, x1, y1 int, c color.RGBA) {
+		draw.Draw(img, image.Rect(x0, y0, x1, y1), image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	fill(0, 0, w, h, color.RGBA{250, 249, 246, 255})
+	fill(0, 0, w, 34, color.RGBA{233, 231, 225, 255})
+	fill(14, 12, 70, 22, color.RGBA{120, 118, 112, 255})
+	for i, y := 0, 52; y < h-20; i, y = i+1, y+44 {
+		fill(14, y, w-14, y+34, color.RGBA{255, 255, 255, 255})
+		fill(24, y+10, 24+(w-60)/(1+i%3), y+15, color.RGBA{90, 88, 84, 255})
+		fill(24, y+21, 24+(w-60)/2, y+25, color.RGBA{190, 188, 182, 255})
+	}
+	var out bytes.Buffer
+	_ = png.Encode(&out, img)
+	src, _ := ui.DecodeImage(out.Bytes())
+	return src
+}
+
 func (a *fakeApp) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
@@ -986,7 +1128,7 @@ func (s *screen) resize(w, h int) {
 // newPage is the Workflow side of the app.
 func newPage(a *fakeApp) *Controller {
 	a.ctl = New(a)
-	a.ctl.now = func() time.Time { return testNow }
+	a.ctl.now = func() time.Time { return testNow.Add(a.later) }
 	return a.ctl
 }
 
@@ -1035,6 +1177,14 @@ func (s *screen) settle() {
 	for range 4 {
 		s.Frame()
 	}
+}
+
+// say writes into the field that has the caret and stops writing.
+func (s *screen) say(words string) {
+	s.Type(words)
+	s.settle()
+	s.app.later += readAfter
+	s.settle()
 }
 
 func (s *screen) press(name string) {

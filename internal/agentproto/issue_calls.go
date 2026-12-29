@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The calls about issues, agent.issue.* (docs/specs/tasks.md 9.3). A device
@@ -269,6 +272,21 @@ func TaskName(number int64, device string) string {
 }
 
 var taskNameRE = regexp.MustCompile(`^(?i:T)-([1-9]\d{0,8})[ \x{a0}]?·[ \x{a0}]?(\S(?:.*\S)?)$`)
+
+// TaskNameCanFollow reports whether the name of a task can begin after a text:
+// not within a longer name, a path, or a file. A "#" that begins a word calls a
+// task, and one within a word is the mark of a place in a page.
+func TaskNameCanFollow(before string) bool {
+	word, called := strings.CutSuffix(before, "#")
+	if word == "" {
+		return true
+	}
+	last, _ := utf8.DecodeLastRuneInString(word)
+	if strings.ContainsRune(`-_/.\#`, last) {
+		return false
+	}
+	return !called || last >= 0x2E80 || !unicode.IsLetter(last) && !unicode.IsDigit(last)
+}
 
 // ParseTaskName reads such a name, when it is all of text.
 func ParseTaskName(text string) (number int64, device string, ok bool) {

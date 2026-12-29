@@ -49,7 +49,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 	focused := win.FocusedBlockID == blk.ID
 	isActivePane := isSingleInLayer || focused
 
-	bg, fadeContent := w.PaneSurfaceStyle(t, p, isSingleInLayer, isActivePane)
+	bg, fadeContent := w.PaneSurfaceStyle(t, p, isSingleInLayer, isActivePane || w.talkIsPartOf(win))
 	if isTiled {
 		// Tiled panes are square and borderless; the window's own rounded
 		// clip shapes the outer corners. A transparent surface leaves the

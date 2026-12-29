@@ -86,6 +86,7 @@ func (w *Controller) CloseRightPanelSurfaceInternal(rpID string, rp *RightPanelP
 	target := rp.Surfaces[idx]
 	if recordHistory {
 		w.recordClosedRightPanelTab(rpID, target)
+		w.shutWorkflowTalk(target)
 	}
 	activeChanged := rp.ActiveSurfaceID == surfID
 	rp.Surfaces = append(rp.Surfaces[:idx], rp.Surfaces[idx+1:]...)
@@ -162,6 +163,7 @@ func (w *Controller) closeOtherRightPanelSurfaces(rpID string, rp *RightPanelPan
 	}
 	for _, s := range removed {
 		w.recordClosedRightPanelTab(rpID, s)
+		w.shutWorkflowTalk(s)
 		w.DestroyRightPanelSurfaceResources(rpID, s)
 	}
 	if len(rp.Surfaces) == 0 && !w.shouldKeepEmptyRightPanelOpen(rpID) {

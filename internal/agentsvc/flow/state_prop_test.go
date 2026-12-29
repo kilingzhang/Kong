@@ -205,7 +205,7 @@ func TestRandomHistoriesHoldTheInvariants(t *testing.T) {
 				refused(w.s.Skip(node, ""))
 			case 4:
 				if asked := w.s.AskedVisit(""); asked != "" {
-					refused(w.s.Answer(asked, rapid.SampledFrom([]string{agentproto.FlowExitOK, agentproto.FlowExitNo, "ghost"}).Draw(t, "exit"), "", nil))
+					refused(w.s.Answer(asked, rapid.SampledFrom([]string{agentproto.FlowExitOK, agentproto.FlowExitNo, "ghost"}).Draw(t, "exit"), "", nil, nil))
 				}
 			case 5:
 				// Work that went on comes to its end.

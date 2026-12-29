@@ -97,12 +97,7 @@ type PaneView struct {
 	// FullChatOf is the group whose chat this pane shows as its own
 	// transcript, because the person stepped out of the group to read it.
 	FullChatOf string
-	// Issue is the task a new chat is started for. It is sent along with the
-	// first message.
-	Issue *agentproto.IssueRef
-	// ApartDraft says that the pane was opened for Issue, so that its text does
-	// not mix with what is written for the next new chat of the project.
-	ApartDraft               bool
+	paneAbout
 	Draft                    string
 	botBusyAt                time.Time // when a bot was last at work in this chat
 	DevicePlacement          kit.DevicePlacementState
@@ -129,6 +124,7 @@ type PaneView struct {
 	TransUI                translationui.PaneState
 	PendingOrchestrationID string
 	Flow                   FlowDraft
+	flowAsked              string // the run whose question the next message answers
 	LastSendAt             time.Time
 	turnMinimapY           []float32
 	turnMinimapLabels      []string

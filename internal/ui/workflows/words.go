@@ -185,8 +185,27 @@ func exitName(tx locales.Messages, n agentproto.FlowNode, exit string) string {
 	return exit
 }
 
+// commandMeans are the words that say what a command proves, where a condition
+// has any beside the command itself.
+func commandMeans(tx locales.Messages, c agentproto.FlowCondition) string {
+	words := strings.TrimSpace(say(tx, c.Words))
+	if c.Kind != agentproto.FlowFactCommand || words == strings.TrimSpace(c.Command) {
+		return ""
+	}
+	return words
+}
+
+// bareCommand reports whether a condition is read as the command it is: it has
+// no words that say what the command proves.
+func bareCommand(tx locales.Messages, c agentproto.FlowCondition) bool {
+	return c.Kind == agentproto.FlowFactCommand && commandMeans(tx, c) == ""
+}
+
 // condWords says a condition in a line.
 func condWords(tx locales.Messages, c agentproto.FlowCondition) string {
+	if means := commandMeans(tx, c); means != "" {
+		return means
+	}
 	switch {
 	case c.Kind == agentproto.FlowFactCommand && c.Command != "":
 		return c.Command
@@ -245,6 +264,10 @@ func firstLine(s string) string {
 	}
 	return ""
 }
+
+// plainLine is the first line of what an agent wrote, without the marks of its
+// Markdown: a line on a card or in a list is read, not rendered.
+func plainLine(s string) string { return firstLine(agentproto.PlainDigestText(s)) }
 
 // stageName names a task stage. The usual ones are translated; a project's
 // own have the name the user gave them.

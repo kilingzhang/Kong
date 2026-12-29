@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	// gatewayAuxTimeout bounds one background completion. It matches the
-	// OpenAI-compatible driver's own request ceiling, so a slow default model
-	// is not cut short before the driver gives up. A thinking model measured
-	// 34 seconds for one title.
+	// gatewayAuxTimeout bounds one background completion, which nobody waits
+	// for. A thinking model measured 34 seconds for one title before it was
+	// asked not to think.
 	gatewayAuxTimeout = 45 * time.Second
 	// gatewayAuxMaxTokens leaves reasoning models room to answer. A thinking
 	// model spends part of the budget before it writes the answer.
@@ -71,15 +70,21 @@ func (s *Service) gatewayAuxSource() (gatewayAuxSource, bool) {
 func (g gatewayAuxSource) complete(ctx context.Context, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gatewayAuxTimeout)
 	defer cancel()
-	return g.ask(ctx, prompt, gatewayAuxMaxTokens)
+	return g.ask(ctx, prompt, gatewayAuxMaxTokens, false)
 }
 
-// ask is complete for a longer answer, which the user waits for.
-func (g gatewayAuxSource) ask(ctx context.Context, prompt string, maxTokens int) (string, error) {
+// ask is complete for a longer answer, which the user waits for. A model that
+// thinks before it answers does so only when think is set: it takes a minute
+// where it else takes seconds, and four times the room.
+func (g gatewayAuxSource) ask(ctx context.Context, prompt string, maxTokens int, think bool) (string, error) {
 	if g.chat == nil {
 		return "", errNoGatewayAuxSource
 	}
+	if think {
+		maxTokens *= 4
+	}
 	res, err := g.chat.Complete(ctx, aiprovider.ChatRequest{
+		Quick:     !think,
 		Model:     g.model,
 		MaxTokens: maxTokens,
 		Messages:  []aiprovider.ChatMessage{{Role: "user", Content: prompt}},

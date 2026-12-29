@@ -39,6 +39,13 @@ type edits struct {
 	// where it counts, and what says in a few words what it is.
 	open bool
 	what string
+	// placeH is the height of that question while it goes over an open panel, 0
+	// where it stands beside one.
+	placeH float32
+	// askH is its height wherever it stands, 0 while nothing is asked.
+	askH float32
+	// told is what a sentence of the user changed last, until the next change.
+	told *news
 	// draft says the canvas holds the script of a kind of the user's own
 	// while it is written in its sheet: nothing of it is kept as a Workflow.
 	draft bool
@@ -91,12 +98,18 @@ func (ctl *Controller) change(b *board, tx locales.Messages, words string, fn fu
 	}
 	next := b.drawing.Clone()
 	fn(&next)
-	b.ed.undo = append(b.ed.undo, b.drawing)
-	if over := len(b.ed.undo) - undoKept; over > 0 {
-		b.ed.undo = slices.Delete(b.ed.undo, 0, over)
-	}
-	b.ed.redo = nil
+	b.ed.remember(b.drawing)
+	b.ed.told = nil
 	ctl.put(b, tx, next, words)
+}
+
+// remember keeps a drawing as the last one that undo leads back to.
+func (ed *edits) remember(was agentproto.FlowDrawing) {
+	ed.undo = append(ed.undo, was)
+	if over := len(ed.undo) - undoKept; over > 0 {
+		ed.undo = slices.Delete(ed.undo, 0, over)
+	}
+	ed.redo = nil
 }
 
 // put shows a drawing on the canvas and has its computer keep it.
@@ -161,18 +174,10 @@ func (ctl *Controller) kept(tx locales.Messages, serverID string) func(agentprot
 	}
 }
 
-// NewWorkflow makes a Workflow of the user's own with a beginning and an end,
-// and shows it with its name to be written. It is for the project that the list
-// shows alone, or else for every project, on the first computer in reach.
-func (ctl *Controller) NewWorkflow(tx locales.Messages) {
-	at := ctl.list.in
-	if devices := ctl.host.Devices(); at.server == "" && len(devices) > 0 {
-		at.server = devices[0].ServerID
-	}
-	if at.server == "" || !ctl.flows().Connected(at.server) {
-		ctl.host.QueueToast("info", tx.FlowNewNoComputer(), "")
-		return
-	}
+// drawByHand makes the Workflow of an empty canvas with a beginning and an end,
+// for the user to draw what lies between, and shows it with its name to be
+// written. It is for the project of at, or else for every project.
+func (ctl *Controller) drawByHand(tx locales.Messages, at place) {
 	tpl := agentproto.FlowTemplate{Name: newFlowName}
 	if at.project != "" {
 		tpl.Project = &agentproto.IssueProject{ID: at.project}
@@ -191,8 +196,12 @@ func (ctl *Controller) NewWorkflow(tx locales.Messages) {
 	}
 	show := ctl.kept(tx, at.server)
 	ctl.flows().SaveTemplate(at.server, tpl, changedNew, func(out agentproto.FlowTemplateOutput, err error) {
-		show(out, err)
-		ctl.naming = err == nil && !ctl.phone
+		if show(out, err); err != nil {
+			return
+		}
+		if ctl.naming = !ctl.phone; ctl.phone {
+			ctl.host.ShowSide() // from the chat that would have drawn it
+		}
 	})
 }
 
@@ -223,7 +232,7 @@ func (ctl *Controller) dropWorkflow(tx locales.Messages, at shown) {
 func (ctl *Controller) undo(b *board, tx locales.Messages) {
 	if n := len(b.ed.undo); n > 0 && ctl.canEdit(b) {
 		prev := b.ed.undo[n-1]
-		b.ed.undo, b.ed.redo = b.ed.undo[:n-1], append(b.ed.redo, b.drawing)
+		b.ed.undo, b.ed.redo, b.ed.told = b.ed.undo[:n-1], append(b.ed.redo, b.drawing), nil
 		ctl.put(b, tx, prev, changedUndone)
 	}
 }
@@ -231,7 +240,7 @@ func (ctl *Controller) undo(b *board, tx locales.Messages) {
 func (ctl *Controller) redo(b *board, tx locales.Messages) {
 	if n := len(b.ed.redo); n > 0 && ctl.canEdit(b) {
 		next := b.ed.redo[n-1]
-		b.ed.redo, b.ed.undo = b.ed.redo[:n-1], append(b.ed.undo, b.drawing)
+		b.ed.redo, b.ed.undo, b.ed.told = b.ed.redo[:n-1], append(b.ed.undo, b.drawing), nil
 		ctl.put(b, tx, next, changedRedone)
 	}
 }
@@ -597,7 +606,7 @@ func (ctl *Controller) putNode(b *board, tx locales.Messages, n agentproto.FlowN
 	if !smallKind(kind) {
 		half = float64(cardH) / 2
 	}
-	from, placed := b.node(m.from), hasPlaces(b.drawing)
+	from, placed := b.node(m.from), b.drawing.HasPlaces()
 	var into *wire
 	for _, w := range b.wires {
 		if w.ID == m.wire && m.wire != "" {

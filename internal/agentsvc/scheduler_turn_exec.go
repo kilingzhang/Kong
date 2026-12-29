@@ -398,7 +398,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return setup.abortedSess, "", nil
 	}
 	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
-	setup.plan.UserTurnContext = slices.Concat(setup.plan.UserTurnContext, s.issueForTurn(ctx, sess, prompt, agentproto.EngineForProfile(setup.effProfile), opts), s.flowNotes(sess.ID))
+	setup.plan.UserTurnContext = slices.Concat(setup.plan.UserTurnContext, s.issueForTurn(ctx, sess, prompt, agentproto.EngineForProfile(setup.effProfile), opts), s.flowNotes(sess.ID), s.talkNotes(sess))
 	if sess, err = s.attachSessionWorkspace(ctx, sess, setup.effRuntime); err != nil {
 		if isFolderSilent(err) && waitsForFolder(sess) {
 			return sess, "", err

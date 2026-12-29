@@ -65,6 +65,7 @@ func (ctl *Controller) close(tx locales.Messages, ids []string, as string) {
 	ctl.offerUndo(done, func(tx locales.Messages) string {
 		return tx.IssuesClosedNotice(len(done), ctl.firstName(done), endingLabel(tx, as))
 	}, func(tx locales.Messages) { ctl.reopen(tx, done) })
+	ctl.askToEnd(done, false)
 }
 
 func (ctl *Controller) reopen(tx locales.Messages, ids []string) {
@@ -102,6 +103,7 @@ func (ctl *Controller) remove(tx locales.Messages, ids []string) {
 	ctl.offerUndo(done, func(tx locales.Messages) string {
 		return tx.IssuesDeletedNotice(len(done), ctl.firstName(done), agentproto.IssueRestoreDays)
 	}, func(tx locales.Messages) { ctl.restore(tx, done) })
+	ctl.askToEnd(done, true)
 }
 
 func (ctl *Controller) restore(tx locales.Messages, ids []string) {
@@ -226,7 +228,7 @@ func (d *pen) stageItemsOf(c *ui.Context, ids []string) []item {
 		stages = ctl.stagesOf(project)
 	}
 	now, known := shared(all, func(e *agentchat.IssueEntry) string { return e.Stage })
-	return append(d.stageItems(c, stages, now, known, func(s string) { ctl.edit(d.tx, ids, agentproto.IssueEdit{Stage: &s}) }), d.editStagesItem(c, project)...)
+	return append(d.stageItems(c, stages, now, known, func(s string) { ctl.setStage(d.tx, ids, s) }), d.editStagesItem(c, project)...)
 }
 
 func (d *pen) priorityItems(c *ui.Context, now string, known bool, pick func(string)) []item {

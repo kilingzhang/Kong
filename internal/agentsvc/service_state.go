@@ -243,6 +243,8 @@ type serviceEventCallbacks struct {
 	onBotDeviceCall         func(agentproto.BotDeviceCall)
 	onBotScreen             func(agentproto.BotScreen)
 	sendBotAlert            func(context.Context, agentproto.BotNotice) (retry bool, err error)
+	onFlowNotice            func(agentproto.FlowNotice)
+	sendFlowAlert           func(context.Context, agentproto.FlowNotice) (retry bool, err error)
 	onDraftChanged          func(agentproto.DraftEvent)
 	webhookBaseURLFn        func() string
 }

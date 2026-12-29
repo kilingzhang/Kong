@@ -28,6 +28,9 @@ type FlowStands struct {
 	Node    string     `json:"node,omitempty"`
 	Answers []FlowExit `json:"answers,omitempty"`
 	Branch  string     `json:"branch,omitempty"`
+	// InWords is what it asks the user, with what they need to answer it, or
+	// what came of it, for the agent of the chat or the Bot.
+	InWords string `json:"in_words,omitempty"`
 	// Digest is what its nodes found, for a Bot that is told of it.
 	Digest string `json:"digest,omitempty"`
 	// Said is what a script of it has for the user.

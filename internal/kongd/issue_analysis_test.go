@@ -21,11 +21,13 @@ type modelStub struct {
 	mu     sync.Mutex
 	asked  string
 	answer string
+	first  []string
 }
 
-func (m *modelStub) say(answer string) {
+// say is what the model answers from now on, after each of first once.
+func (m *modelStub) say(answer string, first ...string) {
 	m.mu.Lock()
-	m.answer = answer
+	m.answer, m.first = answer, first
 	m.mu.Unlock()
 }
 
@@ -43,7 +45,11 @@ func newModelStub(t *testing.T, on *homeServer) *modelStub {
 		if len(body.Messages) > 0 {
 			m.asked = body.Messages[0].Content
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": m.answer}}}})
+		answer := m.answer
+		if len(m.first) > 0 {
+			answer, m.first = m.first[0], m.first[1:]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": answer}}}})
 	}))
 	t.Cleanup(srv.Close)
 	on.aiProviders.Configure(kongproto.NodeAIConfig{

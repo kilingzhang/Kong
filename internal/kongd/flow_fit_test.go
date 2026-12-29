@@ -82,6 +82,19 @@ func TestARunFitsItsWorkflow(t *testing.T) {
 	if d := read.Differs[1]; d.Node != "n1" || d.Name != "Tidy" || d.How != agentproto.FlowFitAdded {
 		t.Fatalf("added: %+v", d)
 	}
+	// A changed node is handed in with what is to be different alone, named in
+	// either place: a real agent was refused three times over a node that it
+	// did not write out in full. The rest of the node stays.
+	b.must(builder, map[string]any{"action": "change", "text": "Tidy it with care.", "ops": []map[string]any{
+		{"op": "set", "id": "n1", "node": map[string]any{"work": "Tidy the file up, with care."}},
+	}})
+	if f, err := b.hs.agent.Flows().Flow(id); err != nil {
+		t.Fatal(err)
+	} else if n, _ := f.Drawing.Node("n1"); n.Name != "Tidy" || n.Kind != agentproto.FlowNodeAgent || n.Work != "Tidy the file up, with care." {
+		t.Fatalf("after a change of its work alone: %+v", n)
+	}
+	b.refused(builder, `there is no node "n9"`, map[string]any{"action": "change", "text": "x", "ops": []map[string]any{{"op": "set", "id": "n9", "node": map[string]any{"work": "x"}}}})
+
 	var got agentproto.FlowOutput
 	get := func() agentproto.Flow {
 		t.Helper()
@@ -181,7 +194,7 @@ func TestTheAppsWorkflowCallsAreClosedToAgents(t *testing.T) {
 	sid := kongAPITestHelper(t, srv, kongAPITestBot(t, srv, ctx, "Assistant", true))
 	for _, method := range []string{
 		"agent.flow.begin", "agent.flow.begin_in_chat", "agent.flow.act", "agent.flow.remove", "agent.flow.template.save", "agent.flow.template.delete", "agent.flow.template.take",
-		"agent.flow.template.decline", "agent.flow.kind.save", "agent.flow.kind.delete", "agent.flow.try", "agent.flow.write",
+		"agent.flow.template.decline", "agent.flow.kind.save", "agent.flow.kind.delete", "agent.flow.try", "agent.flow.write", "agent.flow.answer_in_chat", "agent.flow.choose", "agent.flow.draw",
 	} {
 		if _, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"`+method+`"}`); err == nil || !strings.Contains(err.Error(), "wiring") {
 			t.Errorf("call %s = %v, want it refused", method, err)

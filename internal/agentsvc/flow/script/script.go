@@ -225,10 +225,12 @@ func syntaxText(err error) string {
 // stillClock is a clock that stands at t.
 func stillClock(t time.Time) func() time.Time { return func() time.Time { return t } }
 
-// compiled is a script ready to load, and the export that runs it.
+// compiled is a script ready to load, the export that runs it, and the text of
+// the module it came to.
 type compiled struct {
 	mod  *moejs.Module
 	hook string
+	src  string
 }
 
 // compile reads the code of a script: a module that exports run (or a
@@ -248,7 +250,7 @@ func (e *Engine) compile(code string) (compiled, error) {
 	if err == nil {
 		for _, name := range []string{"run", "default"} {
 			if _, herr := mod.Hook(name); herr == nil {
-				c = compiled{mod: mod, hook: name}
+				c = compiled{mod: mod, hook: name, src: code}
 			}
 			if c.mod != nil {
 				break
@@ -257,10 +259,11 @@ func (e *Engine) compile(code string) (compiled, error) {
 	}
 	if c.mod == nil {
 		// The bare body of the function.
-		wrapped, werr := moejs.CompileTS("script.ts", "export async function run(flow) {\n"+code+"\n}")
+		body := "export async function run(flow) {\n" + code + "\n}"
+		wrapped, werr := moejs.CompileTS("script.ts", body)
 		switch {
 		case werr == nil:
-			c = compiled{mod: wrapped, hook: "run"}
+			c = compiled{mod: wrapped, hook: "run", src: body}
 		case err != nil && exportsSomething(code):
 			return compiled{}, failf("The script cannot be read: %s", syntaxText(err))
 		default:

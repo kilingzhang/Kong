@@ -13,7 +13,7 @@ import (
 func (s *State) Summary() agentproto.FlowSummary {
 	sum := agentproto.FlowSummary{
 		ID: s.id, Owner: s.start.Owner, Name: s.start.Name, Template: s.start.Template, TemplateHome: s.start.TemplateHome, Version: s.start.Version,
-		Project: s.start.Project, State: s.phase, StartedAtMs: s.startedMs, UpdatedAtMs: s.updatedMs, EndedAtMs: s.endedMs, LastSeq: s.lastSeq, Use: s.use,
+		Project: s.start.Project, State: s.phase, StartedAtMs: s.startedMs, UpdatedAtMs: s.updatedMs, EndedAtMs: s.endedMs, LastSeq: s.lastSeq, TaskSeq: s.taskSeq, Use: s.use,
 	}
 	if s.end != nil {
 		sum.EndedHow, sum.EndName = s.end.How, s.end.Name
@@ -52,7 +52,7 @@ func (s *State) Summary() agentproto.FlowSummary {
 	if sum.Stage == "" {
 		sum.Stage = s.lastStage()
 	}
-	sum.Steps = s.steps(sum.State)
+	sum.Steps, sum.Stages = s.steps(sum.State), s.stages()
 	return sum
 }
 
@@ -108,7 +108,8 @@ func (s *State) View() agentproto.Flow {
 	out := agentproto.Flow{
 		FlowSummary: s.Summary(),
 		Wanted:      s.start.Wanted, Folder: s.start.Folder, Worktree: s.start.Worktree, Branch: s.start.Branch, Mode: s.start.Mode, Who: s.start.Who, Limit: s.limit,
-		Drawing: s.drawing.Clone(), Marks: s.drawing.Marks(), Changes: slices.Clone(s.changes), Fits: slices.Clone(s.fits), Remarks: slices.Clone(s.remarks),
+		Chosen: s.start.Chosen, Allowed: slices.Clone(s.start.Allowed),
+		Drawing: s.drawing.Clone(), Marks: s.drawing.Marks(), Changes: slices.Clone(s.changes), Fits: slices.Clone(s.fits), Remarks: slices.Clone(s.remarks), Filed: slices.Clone(s.filed),
 	}
 	for _, c := range s.calls {
 		c.Text = cutText(c.Text, maxStepShown)
@@ -170,7 +171,7 @@ func (s *State) showVisit(v *visit) agentproto.FlowVisit {
 	out := agentproto.FlowVisit{
 		ID: v.id, Node: v.node, Round: v.round, From: v.from, State: s.visitState(v), Exit: v.exit, Back: v.back, How: v.how,
 		Fresh: v.fresh, Hand: v.hand, Say: v.say, Session: v.session, Agent: v.agent, Hive: v.hive, Flows: slices.Clone(v.flows), Work: v.work, Nudges: v.nudges, Head: v.head,
-		EnteredMs: v.enteredMs, LeftMs: v.leftMs, Text: v.text, Results: cloneMap(v.results), Steps: shortSteps(v.steps), Log: v.log,
+		EnteredMs: v.enteredMs, LeftMs: v.leftMs, Text: v.text, Results: cloneMap(v.results), Shown: v.shown.Clone(), Steps: shortSteps(v.steps), Log: v.log,
 		Given: slices.Clone(v.given), Findings: slices.Clone(v.findings), Off: v.off, Passed: v.passed, PassedBy: v.passedBy,
 		Skipped: v.skipped, Why: v.why, Try: v.try, With: slices.Clone(v.with), Into: v.into,
 		Before: v.before, After: v.after, Kept: v.kept, Use: v.use, WorkMs: v.workMs + s.machineMs(v),

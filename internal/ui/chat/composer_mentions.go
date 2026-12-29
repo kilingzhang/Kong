@@ -317,7 +317,7 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		a.AgentOpenHooksPopover(blk, pv)
 		return
 	}
-	if a.submitHive(blk, prompt) || a.submitFlow(blk, prompt) {
+	if a.submitHive(blk, prompt) || a.submitFlow(blk, prompt) || a.submitAnswer(blk, prompt) {
 		return
 	}
 	// /orchestrator (/orc) commands forward to kongd's authoritative slash router whenever attached

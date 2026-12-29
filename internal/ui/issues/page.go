@@ -310,17 +310,7 @@ func (v *view) notices(c *ui.Context) {
 	if v.fixed() {
 		return
 	}
-	if m := t.Merged(ctl.issues().Live); m != nil {
-		l := *m
-		v.banner(c, "merged", v.p.Success, func() { kit.WSPullRequestIcon.DrawView(c, 14, v.p.Success, 0, true) },
-			tx.IssueMergedNotice(hostName(l.ID), requestNumber(l)), func() {
-				v.word(c, "later", tx.IssueNotYet()).OnClick(func() {
-					l.KeptOpen = true
-					v.do(agentproto.IssueRecord{Kind: agentproto.IssueRecordLink, Link: &l})
-				})
-				v.solid(c, "close", tx.IssueCloseDone(), 26, kit.FontLabel, false).OnClick(func() { ctl.close(tx, []string{id}, agentproto.IssueCompleted) })
-			})
-	}
+	v.finishedNotice(c)
 	if t.State == agentproto.IssueClosedState && v.workedOnSince() && !v.st.quiet["reopen"] {
 		v.banner(c, "reopen", v.st0().Pending, func() { ui.Image(c, ringOpen).Size(14, 14).TextColor(v.st0().Pending) }, tx.IssueWorkedOnSince(), func() {
 			v.word(c, "later", tx.IssueStaysClosed()).OnClick(put("reopen"))
@@ -839,8 +829,8 @@ func (v *view) authorName(by agentproto.IssueAuthor) string {
 	case by.Kind == agentproto.IssueByPerson:
 		return v.tx.IssueYou()
 	case by.Kind == agentproto.IssueByKong && by.ID != "":
-		// A run of a Workflow moved the task along.
-		return v.tx.IssueKindFlow()
+		// A run of a Workflow moved the task along, or says what came of it.
+		return v.tx.IssueNameOther(v.tx.IssueKindFlow(), v.ctl.host.FlowWord(v.tx, by.Name))
 	case by.Kind == agentproto.IssueByKong:
 		return "Kong"
 	}
@@ -865,6 +855,8 @@ func (v *view) author(c *ui.Context, key any, by agentproto.IssueAuthor) {
 			kit.MobileBotsIcon.DrawView(c, 13, v.tones.Secondary, sfsymbols.Medium, true)
 		case by.IsAgent():
 			v.engine(c, "engine", by.Agent, 12)
+		case by.Kind == agentproto.IssueByKong && by.ID != "":
+			kit.WorkflowIcon.DrawView(c, 13, v.tones.Secondary, sfsymbols.Medium, true)
 		default:
 			kit.TaskIcon.DrawView(c, 12, v.tones.Tertiary, sfsymbols.Medium, true)
 		}
@@ -905,7 +897,7 @@ func isChat(l agentproto.ResourceLink) bool {
 func (v *view) inWorkflow(l agentproto.ResourceLink) bool {
 	switch l.Kind {
 	case agentproto.ResourceFlow:
-		return v.ctl.host.OwnRun(v.t.ID, l.Resource)
+		return v.ctl.ownRun(v.t.ID, l.ID)
 	case agentproto.ResourceSession:
 		sess, ok := v.ctl.session(l)
 		return ok && sess.Schedulers.Flow != nil

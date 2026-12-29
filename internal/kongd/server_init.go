@@ -159,6 +159,12 @@ func (s *Server) buildAgentServiceOptions(
 			s.mu.Unlock()
 		},
 		SendBotAlert: s.sendBotAlert,
+		OnFlowNotice: func(n agentproto.FlowNotice) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_flow_notice", n)
+			s.mu.Unlock()
+		},
+		SendFlowAlert: s.sendFlowAlert,
 		OnDraftChanged: func(ev agentproto.DraftEvent) {
 			s.mu.Lock()
 			s.broadcastAllLocked("draft_changed", ev)

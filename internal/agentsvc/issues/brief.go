@@ -24,13 +24,19 @@ const (
 
 const briefRules = `Keep the task true as this chat goes on, with the task tool and without asking first: its title (short, without the details), description, boxes, stage, priority, and labels, each as soon as you and the person settle or change it. The description is for someone who never saw this chat: what is wanted, what was agreed, and what is still open, in the person's language, without the title again and without how you two work here, such as when to begin. Keep what they wrote there unless this chat changed it. Comment what else still matters later, such as a cause you found or what is left when you stop. The rest stays in this chat; Kong records commits, changed files, and checks itself. Close the task only when the person asks for it. To the person, call it by its title or number, never by an ID.`
 
+// briefInRun stands in place of them for a session that does a node of a
+// Workflow run for the task: the run itself moves the stage and writes down what
+// came of it.
+const briefInRun = `This chat does one node of a Workflow run for this task. The run keeps its stage and writes down what came of it: leave both to it, and the title and description too, unless the person asks. Tick the boxes that your work settles. Comment with the task tool only what matters later and the run does not know, such as a cause you found: never what your node did, that it is done, or what comes next. Kong records commits, changed files, and checks itself. Never close the task. To the person, call it by its title or number, never by an ID.`
+
 // briefClosed stands in place of them for a task that is closed.
 const briefClosed = `Leave it as it is, unless the person asks to open it again; a comment is still welcome. To the person, call it by its title or number, never by an ID.`
 
 // Brief is what the agent of the session reader is told of a task here before
 // a turn: what matters of it when told is 0, and otherwise what others changed
-// after that record. device is the name of this device.
-func (m *Module) Brief(id string, reader agentproto.IssueAuthor, told int64, device string) (agentproto.IssueTurn, error) {
+// after that record. device is the name of this device, and run the Workflow run
+// the session does a node of, if any.
+func (m *Module) Brief(id string, reader agentproto.IssueAuthor, told int64, device, run string) (agentproto.IssueTurn, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, err := m.load(id)
@@ -51,9 +57,9 @@ func (m *Module) Brief(id string, reader agentproto.IssueAuthor, told int64, dev
 	}
 	name := agentproto.TaskName(s.number, device)
 	if told <= 0 {
-		turn.Text = s.brief(name, reader)
+		turn.Text = s.brief(name, reader, s.underWay(run))
 	} else {
-		turn.Text = s.news(name, reader, told)
+		turn.Text = s.news(name, reader, told, run)
 	}
 	return turn, nil
 }
@@ -72,7 +78,14 @@ func (s *State) runWorksOn(by agentproto.IssueAuthor) bool {
 	})
 }
 
-func (s *State) brief(name string, reader agentproto.IssueAuthor) string {
+// underWay reports whether a run works on the task and is not over.
+func (s *State) underWay(run string) bool {
+	return run != "" && slices.ContainsFunc(s.links, func(l link) bool {
+		return l.Kind == agentproto.ResourceFlow && l.ID == run && l.Relation == agentproto.RelationWorksOn && l.State != agentproto.SeenClosed
+	})
+}
+
+func (s *State) brief(name string, reader agentproto.IssueAuthor, inRun bool) string {
 	b := newBriefing()
 	b.line("This chat works on the task %s, %q. %s", name, s.title, s.standing())
 	if text := strings.TrimSpace(s.description); text != "" {
@@ -94,17 +107,21 @@ func (s *State) brief(name string, reader agentproto.IssueAuthor) string {
 	if s.closed() {
 		return b.done(briefClosed)
 	}
+	if inRun {
+		return b.done(briefInRun)
+	}
 	return b.done(briefRules)
 }
 
-// news tells what others changed after the record told.
-func (s *State) news(name string, reader agentproto.IssueAuthor, told int64) string {
+// news tells what others changed after the record told. What the session's own
+// run did is no news to it.
+func (s *State) news(name string, reader agentproto.IssueAuthor, told int64, run string) string {
 	b := newBriefing()
 	var lines []string
 	add := func(format string, args ...any) { lines = append(lines, "- "+fmt.Sprintf(format, args...)) }
 	described := false
 	for _, e := range s.timeline {
-		if e.Seq <= told || e.By.Same(reader) {
+		if e.Seq <= told || e.By.Same(reader) || run != "" && e.By.ID == run {
 			continue
 		}
 		switch e.Kind {
@@ -141,7 +158,7 @@ func (s *State) news(name string, reader agentproto.IssueAuthor, told int64) str
 	}
 	for _, c := range s.comments {
 		switch {
-		case c.last <= told || c.lastBy.Same(reader):
+		case c.last <= told || c.lastBy.Same(reader) || run != "" && c.lastBy.ID == run:
 		case c.Decision:
 			add("The person decided: %s", oneLine(c.Text))
 		default:

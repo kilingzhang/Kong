@@ -39,6 +39,7 @@ var (
 	pickIcon   = icon("chevron.up.chevron.down", `<path d="M5 6l3-3 3 3M5 10l3 3 3-3"/>`)
 	moreIcon   = icon("ellipsis", `<path d="M3.4 8h.1M8 8h.1M12.6 8h.1" stroke-width="2.2"/>`)
 	penIcon    = icon("pencil", `<path d="M3 13l.7-3L10.600 3.100a1.300 1.300 0 0 1 1.800 0l.5.5a1.300 1.300 0 0 1 0 1.800L6 12.300z"/>`)
+	fileIcon   = icon("text.badge.plus", `<path d="M2.6 4h9.600M2.6 7.600h6M2.6 11.200h3.800"/><path d="M11.400 8.400v5.200M8.800 11h5.200"/>`)
 	copyIcon   = icon("doc.on.doc", `<rect x="5.400" y="5.400" width="7.600" height="7.600" rx="1.700"/><path d="M10.600 3.200A1.400 1.400 0 0 0 9.300 2.600H4.200a1.600 1.600 0 0 0-1.600 1.600v5.100c0 .6.300 1.100.700 1.300"/>`)
 	joinIcon   = icon("arrow.triangle.merge", `<path d="M2.6 3.6h2.2c1.7 0 2.6 4.4 4.4 4.4h4.2M2.6 12.4h2.2c1.7 0 2.6-4.400 4.400-4.400"/><path d="M11.4 6l2 2-2 2"/>`)
 )

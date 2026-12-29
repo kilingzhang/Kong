@@ -132,8 +132,7 @@ func TestALookWithTheUsersSignInsIsAskedFor(t *testing.T) {
 	if s.state("orders") != agentproto.FlowNodeAsking {
 		t.Fatalf("the look is %q", s.state("orders"))
 	}
-	s.pressNode("orders")
-	s.has("shop.example.com/orders")
+	s.has("shop.example.com/orders") // its panel is there at once
 	s.shot("wait-look-asked")
 	if all := strings.Join(s.Texts(), "\n"); strings.Contains(all, "An agent wants") {
 		t.Error("the question stands in English")

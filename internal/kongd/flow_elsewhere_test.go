@@ -179,7 +179,7 @@ func buildAndReview(a *flowHand) map[string]any {
 		name = "two.txt"
 	}
 	a.write(name)
-	return map[string]any{"action": "done", "text": "Wrote " + name + ".", "results": map[string]string{"file": name}}
+	return map[string]any{"action": "done", "text": "Wrote " + name + ".", "short": "The file is there.", "results": map[string]string{"file": name}}
 }
 
 // TestARunOnTwoComputers has the session of a node live on the computer of its
@@ -418,7 +418,7 @@ func TestARunForATaskElsewhere(t *testing.T) {
 	built := make(chan struct{}, 8)
 	hands := newFlowHands(func(a *flowHand) map[string]any {
 		built <- struct{}{}
-		return map[string]any{"action": "done", "text": "It is written."}
+		return map[string]any{"action": "done", "text": "It is written.", "short": "It is written."}
 	})
 	p := newChatHomePair(t, ctx, hands.on)
 	var made agentproto.IssueOutput

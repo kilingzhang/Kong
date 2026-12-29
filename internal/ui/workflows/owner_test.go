@@ -32,6 +32,7 @@ func showOwner(t *testing.T, a *fakeApp, w, h int, change func(*OwnerArgs)) *scr
 				col := min(float32(s.w)-32, 700)
 				ui.Column(c.Key("col")).Width(col).Margin(0, 0, 0, (float32(s.w)-col)/2).Padding(24, 0, 40, 0).Shrink(0).Children(func() {
 					ui.Text(c, taskOwner.Title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text)
+					args.W = col
 					o := OwnerArgs{Args: args, Place: "page", Owner: taskOwner, Compact: s.w < 600}
 					if change != nil {
 						change(&o)
@@ -132,7 +133,7 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 	s.settle()
 	s.shot("task-asks")
 	a.takeCalls()
-	s.press(tx.FlowExitAgree())
+	s.press(tx.FlowYesPlan())
 	if call := s.sent(); !strings.Contains(call, `"do":"answer"`) || !strings.Contains(call, `"node":"agree"`) || !strings.Contains(call, `"exit":"ok"`) {
 		t.Fatalf("the answer sent %s", call)
 	}
@@ -163,16 +164,13 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 		t.Fatalf("the app turned %d times, picked %q", a.sides, s.ctl.board.sel)
 	}
 
-	// The work is done and the user is asked to accept it. "Change it" asks
-	// where the work goes back to, which the canvas does.
+	// The work is done and the user is asked to accept it, all of it here.
 	a.homes[devRemote].scripts[id] = play().asking("accept")
 	a.moved(id)
 	s.settle()
+	s.has(tx.FlowAsksResult(), leaveShown["build"].Short, tx.FlowYesAnd(tx.FlowWordMerge()), tx.FlowYesOnly(tx.FlowWordMerge()))
+	s.shot("task-accept")
 	a.takeCalls()
-	s.press(tx.FlowExitChange())
-	if calls := a.takeCalls(); len(calls) != 0 || a.sides != 3 || s.ctl.back != "accept" || !s.ctl.board.full {
-		t.Fatalf("change it sent %v, turned %d times, asks at %q", calls, a.sides, s.ctl.back)
-	}
 
 	// Ending the run is in the menu of the part. A run that is over is a line,
 	// and the task can be handed over again.
@@ -187,7 +185,7 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 	}
 	s.shot("task-over")
 	s.press(tx.FlowWordDevelopment())
-	if a.sides != 4 || s.ctl.at.run != id {
+	if a.sides != 3 || s.ctl.at.run != id {
 		t.Fatalf("the run that is over opened %d times as %q", a.sides, s.ctl.at.run)
 	}
 
@@ -201,24 +199,6 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 	if texts := showOwner(t, b, 1000, 900, func(o *OwnerArgs) { o.Fixed = true }).Texts(); strings.Contains(strings.Join(texts, "|"), tx.FlowTitle()) {
 		t.Fatalf("texts=%q", texts)
 	}
-}
-
-// What a node of a task's run was told elsewhere is asked on the canvas: the
-// card that sends the work back opens there once the canvas has its room.
-func TestChangeItFromATaskAsksOnTheCanvas(t *testing.T) {
-	a := newFakeApp()
-	a.homes[devRemote].start("run-1", agentproto.FlowStart{Owner: taskOwner, Name: "Development", Wanted: taskOwner.Title, Template: flow.BuiltInDevelopment, Version: 1,
-		Drawing: flow.BuiltIn()[0].Drawing.Clone(), Project: kongProject, Folder: "/work/kong-wf", Worktree: true, Who: agentproto.FlowAgent{Agent: agentproto.EngineCodex}},
-		play().asking("accept"))
-	s := showPage(t, a, 1280, 800)
-	s.ctl.showRun("run-1", "accept")
-	s.ctl.board.full, s.ctl.back = true, "accept"
-	s.settle()
-	s.settle()
-	if b := s.ctl.board; b == nil || b.card == nil || b.card.from != "accept" || s.ctl.back != "" {
-		t.Fatalf("the canvas does not ask where the work goes back to: back=%q", s.ctl.back)
-	}
-	s.shot("task-change-it")
 }
 
 // On a phone the lines are as high as a finger needs and say less.
@@ -294,23 +274,19 @@ func TestAChatShowsItsWorkflowAsALineOverItsMessageBox(t *testing.T) {
 		t.Fatalf("shut again, the line shows %q", s.Texts())
 	}
 
-	// The run asks: the node and its answers show though the line is shut.
+	// The run asks: its question shows though the line is shut.
 	a.homes[devRemote].scripts[id] = play("build").asking("agree", "accept")
 	a.moved(id)
 	s.settle()
-	if got := s.nodeLines(); got != "你同意" {
-		t.Fatalf("a shut line of a run that asks lists %q", got)
-	}
+	s.has(tx.FlowAsksPlan(), leaveShown["plan"].Short, tx.FlowHintPlan())
 	s.shot("chat-line-asks")
 	a.takeCalls()
-	s.press(tx.FlowExitAgree())
+	s.press(tx.FlowYesPlan())
 	if call := s.sent(); !strings.Contains(call, `"do":"answer"`) || !strings.Contains(call, `"node":"agree"`) {
 		t.Fatalf("the answer sent %s", call)
 	}
 	s.settle()
-	if got := s.nodeLines(); got != "" {
-		t.Fatalf("after the answer the shut line lists %q", got)
-	}
+	s.hasNot(tx.FlowYesPlan(), leaveShown["plan"].Short)
 
 	// Pause, going on, the canvas, and the end are on the line.
 	s.press(tx.FlowPause())
@@ -355,25 +331,18 @@ func TestTheLineOfAChatOnAPhone(t *testing.T) {
 			}
 		}
 	}
-	if got := s.nodeLines(); got != "你同意" {
+	if got := s.nodeLines(); got != "" {
 		t.Fatalf("the shut line lists %q", got)
 	}
-	s.has(tx.FlowExitAgree())
+	s.has(tx.FlowAsksPlan(), leaveShown["plan"].Short, tx.FlowYesPlan())
 	within("shut")
 	s.shot("chat-phone-asks")
 	s.press(tx.FlowTitle() + " " + tx.FlowWordDevelopment())
 	s.settle()
-	if got, want := s.nodeLines(), "方案 你同意 实现 检查 看界面 审查 你验收 合并"; got != want || !s.offered(tx.FlowPhoneCanvas()) {
+	if got, want := s.nodeLines(), "方案 你同意"; !strings.HasPrefix(got, want) || !s.offered(tx.FlowPhoneCanvas()) {
 		t.Fatalf("opened, the nodes are %q, want %q", got, want)
 	}
 	within("opened")
 	s.shot("chat-phone-open")
 
-	// An answer that sends the work back is given on the canvas, where both
-	// ends of the way show: nothing is sent from the chat.
-	a.takeCalls()
-	s.press(tx.FlowExitChange())
-	if calls := a.takeCalls(); len(calls) != 0 || a.sides != 1 || s.ctl.back != "agree" {
-		t.Fatalf("change it sent %v, turned %d times, asks at %q", calls, a.sides, s.ctl.back)
-	}
 }

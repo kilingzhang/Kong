@@ -381,7 +381,7 @@ func collapseTitleSpaces(s string) string {
 }
 
 func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
-	a.startDraft(projectID, bindBlockID, nil)
+	a.startDraft(projectID, bindBlockID, paneAbout{})
 }
 
 // StartIssueChat opens a new chat that works on a task from its first message
@@ -393,12 +393,12 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 	if blk != nil {
 		pv := a.State.EnsurePaneView(blk.ID)
 		a.leaveFlow(blk, pv)
-		pv.Issue, pv.ApartDraft = &ref, true
+		pv.paneAbout = paneAbout{Issue: &ref, ApartDraft: true}
 		a.SwitchChatBlockToDraft(blk, projectID)
 		pv.TargetProjectID = projectID
 		pv.CompFocus.ComposerHandle.Focus()
 		a.Host.InvalidateAllWindows()
-	} else if blk = a.startDraft(projectID, "", &ref); blk == nil {
+	} else if blk = a.startDraft(projectID, "", paneAbout{Issue: &ref, ApartDraft: true}); blk == nil {
 		return
 	}
 	pv := a.State.EnsurePaneView(blk.ID)
@@ -416,15 +416,16 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 
 // StartFlowChat opens a new chat whose first message starts a Workflow.
 func (a *Controller) StartFlowChat(projectID string, pick agentchat.FlowPick) {
-	if blk := a.startDraft(projectID, "", nil); blk != nil {
+	if blk := a.startDraft(projectID, "", paneAbout{}); blk != nil {
 		pv := a.State.EnsurePaneView(blk.ID)
 		pv.Flow.Pick = pick
 		a.putFlowOn(blk, pv)
 	}
 }
 
-// startDraft opens a new chat and returns its pane, or nil when none opens.
-func (a *Controller) startDraft(projectID, bindBlockID string, issue *agentproto.IssueRef) *kit.UIBlock {
+// startDraft opens a new chat for what it is about, and returns its pane, or nil
+// when none opens.
+func (a *Controller) startDraft(projectID, bindBlockID string, about paneAbout) *kit.UIBlock {
 	if projectID == "" {
 		return nil
 	}
@@ -477,9 +478,11 @@ func (a *Controller) startDraft(projectID, bindBlockID string, issue *agentproto
 	// Preserve existing unbound panes' target projects before updating the global default.
 	a.pinOtherUnboundPaneProjects(blk.ID)
 	pv := a.State.EnsurePaneView(blk.ID)
+	a.leaveTalk(blk, pv)
 	a.leaveFlow(blk, pv)
-	pv.Issue, pv.ApartDraft = issue, issue != nil
+	pv.paneAbout = paneAbout{ApartDraft: about.ApartDraft}
 	a.SwitchChatBlockToDraft(blk, projectID)
+	pv.paneAbout = about
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
 	pv.PendingOrchestrationID = ""

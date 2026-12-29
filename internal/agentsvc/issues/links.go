@@ -119,8 +119,11 @@ func (s *State) applyLink(rec agentproto.IssueRecord) error {
 	if err := s.checkLink(&l); err != nil {
 		return err
 	}
-	if (l.CloseWhenMerged || l.KeptOpen) && l.Kind != agentproto.ResourceRequest {
+	if l.CloseWhenMerged && l.Kind != agentproto.ResourceRequest {
 		return refuse("only a pull or merge request can close a task")
+	}
+	if l.KeptOpen && l.Kind != agentproto.ResourceRequest && l.Kind != agentproto.ResourceFlow {
+		return refuse("only a pull or merge request, or a run of a Workflow, asks whether to close a task")
 	}
 	i := slices.IndexFunc(s.links, func(o link) bool { return o.Resource.Key() == l.Resource.Key() })
 	asked := forUser(rec.By, l.Said, "") == nil
@@ -140,6 +143,10 @@ func (s *State) applyLink(rec agentproto.IssueRecord) error {
 	l.Spans = mergeSpans(was.Spans, l.Spans)
 	if !asked {
 		l.CloseWhenMerged, l.KeptOpen = was.CloseWhenMerged, was.KeptOpen
+	}
+	if rec.By.Kind == agentproto.IssueByKong && was.From == agentproto.LinkFromRequest && l.Relation == was.Relation {
+		// Who linked it says more than what Kong found out about it.
+		l.From, l.Why = was.From, was.Why
 	}
 	if l.SeenAtMs < was.SeenAtMs {
 		l.ResourceSeen = was.ResourceSeen
@@ -305,6 +312,8 @@ func (s *State) applySeen(rec agentproto.IssueRecord) error {
 		// A run works, asks, and works again; the timeline tells that it is
 		// over, and that it went on after that.
 		if over := seen.State == agentproto.SeenClosed; over != (was.State == agentproto.SeenClosed) && seen.State != agentproto.SeenGone {
+			// One that goes on may end anew, and the user is asked again then.
+			s.links[i].KeptOpen = false
 			now := s.links[i].ResourceLink
 			s.event(rec, agentproto.IssueEvent{Link: &now, Was: was.State, Now: seen.State})
 		}

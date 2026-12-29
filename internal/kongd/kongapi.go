@@ -86,10 +86,10 @@ var kongAPIWiring = map[string]bool{
 	"agent.issue.number": true, "agent.issue.records": true, "agent.issue.bind": true, "agent.issue.unbind": true,
 	// These move a Workflow run as the user; an agent has the flow tool,
 	// which shows the user's words for it.
-	"agent.flow.begin": true, "agent.flow.begin_in_chat": true, "agent.flow.act": true, "agent.flow.remove": true,
+	"agent.flow.begin": true, "agent.flow.begin_in_chat": true, "agent.flow.act": true, "agent.flow.remove": true, "agent.flow.make_tasks": true,
 	"agent.flow.template.save": true, "agent.flow.template.delete": true, "agent.flow.template.take": true,
 	"agent.flow.template.decline": true, "agent.flow.kind.save": true, "agent.flow.kind.delete": true,
-	"agent.flow.try": true, "agent.flow.write": true,
+	"agent.flow.try": true, "agent.flow.write": true, "agent.flow.answer_in_chat": true, "agent.flow.choose": true, "agent.flow.draw": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed

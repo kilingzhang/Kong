@@ -45,7 +45,7 @@ func (c flowCall) elsewhere() (string, error) {
 }
 
 // flowActionsOnRun are about the chat's own run when they name none.
-var flowActionsOnRun = []string{"read", "change", "try", "decline", "pause", "resume", "back", "again", "pass", "skip", "give", "end", "answer", "restore", "limit"}
+var flowActionsOnRun = []string{"read", "change", "try", "decline", "pause", "resume", "back", "again", "pass", "skip", "give", "end", "answer", "restore", "limit", "make_tasks"}
 
 // ownFlow is the run that belongs to the chat or to its task: one that is not
 // over, else the last.

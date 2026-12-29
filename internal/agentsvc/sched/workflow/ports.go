@@ -63,6 +63,14 @@ type ShellResult struct {
 	Stopped bool
 }
 
+// Change is a file of a run's folder that differs from how the run found it: how
+// many lines came and went, and whether the file is new.
+type Change struct {
+	Path           string
+	Added, Removed int
+	New            bool
+}
+
 // Folders keeps the folder a run works in.
 type Folders interface {
 	// Own gives a run a folder of its own: a worktree on its own branch. It
@@ -80,8 +88,9 @@ type Folders interface {
 	Snapshot(ctx context.Context, dir, name string) (string, error)
 	// Restore puts dir back to how a snapshot holds it.
 	Restore(ctx context.Context, dir, ref string) error
-	// Changed lists the files of dir that differ from a commit or a branch.
-	Changed(ctx context.Context, dir, since string) ([]string, error)
+	// Changed lists the files of dir that differ from a commit or a branch,
+	// new files included.
+	Changed(ctx context.Context, dir, since string) ([]Change, error)
 	// Copy is the folder that a node of a run works in beside other nodes: a
 	// copy of the run's folder as it is now, on a branch named after the
 	// run's and name. One that is there already is brought up to the run's
@@ -144,6 +153,9 @@ type Rules interface {
 	// Check says what is wrong with the code of a script, without running it,
 	// and CheckRule with the code of a rule that reads names.
 	Check(code string) error
+	// CheckNames says which name a script reads that there is none of. handed
+	// are the names of what it is handed.
+	CheckNames(code string, handed []string) error
 	CheckRule(code string, names []string) error
 	// Run runs a script until it ends, it fails, or ctx is done. A
 	// *script.Failure says why the script did not hold up; any other error

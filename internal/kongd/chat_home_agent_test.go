@@ -35,7 +35,9 @@ type recordingDriver struct {
 	// hold makes turns run until endHeldTurn.
 	hold bool
 	emit func(agentproto.SessionEvent)
-	ask  func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
+	// emits are the same for each chat, by its ID.
+	emits map[string]func(agentproto.SessionEvent)
+	ask   func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 
 	// openErr is what the next openFails starts of an agent end with.
 	openErr   error
@@ -81,6 +83,14 @@ func (d *recordingDriver) endHeldTurn(status string) {
 	emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: heldTurnID, Status: status})
 }
 
+// endHeldTurnOf ends the held turn of one chat among several.
+func (d *recordingDriver) endHeldTurnOf(sessionID, status string) {
+	d.mu.Lock()
+	emit := d.emits[sessionID]
+	d.mu.Unlock()
+	emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: heldTurnID, Status: status})
+}
+
 func (d *recordingDriver) Name() string { return d.name }
 
 func (d *recordingDriver) lastProject() *agentsvc.BorrowedProject {
@@ -110,6 +120,10 @@ func (d *recordingDriver) OpenSession(ctx context.Context, cfg agentsvc.Provider
 	d.cwds = append(d.cwds, cfg.Cwd)
 	d.project = cfg.Project
 	d.emit, d.ask = cfg.OnEvent, cfg.OnApproval
+	if d.emits == nil {
+		d.emits = map[string]func(agentproto.SessionEvent){}
+	}
+	d.emits[cfg.SessionID] = cfg.OnEvent
 	d.mu.Unlock()
 	return &recordingSession{ProviderSession: ps, driver: d}, nil
 }

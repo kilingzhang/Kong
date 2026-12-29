@@ -174,6 +174,24 @@ func (b *bench) linked(when, issue string, want map[string][]string) {
 	}
 }
 
+// TestATurnThatOnlyCommits: what a turn commits that changed no files itself is
+// seen at its end, also from another working folder of the repository.
+func TestATurnThatOnlyCommits(t *testing.T) {
+	b := newBench(t)
+	b.edited("a", "t1", b.dir, map[string]string{"login.go": "1"})
+	b.linked("before the commit", "t1", map[string][]string{b.dir: {"login.go"}})
+	nextSecond()
+	first := b.commit(b.dir, "Sign in")
+	if err := b.Committed(t.Context(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	b.linked("after a turn elsewhere", "t1", map[string][]string{b.dir: {"login.go"}})
+	if err := b.Committed(t.Context(), b.dir); err != nil {
+		t.Fatal(err)
+	}
+	b.linked("after the turn", "t1", map[string][]string{first: {"login.go"}})
+}
+
 // TestTwoChatsOneCommit: a commit with the work of two chats in one folder
 // belongs to both of their tasks, and keeps to them when it is rewritten.
 func TestTwoChatsOneCommit(t *testing.T) {

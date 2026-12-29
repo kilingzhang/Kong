@@ -32,7 +32,7 @@ func (m *Module) Begin(ctx context.Context, by agentproto.IssueAuthor, said *age
 func (m *Module) begin(ctx context.Context, by agentproto.IssueAuthor, said *agentproto.IssueQuote, in agentproto.FlowBegin, around *flow.State) (agentproto.Flow, error) {
 	start := agentproto.FlowStart{
 		Owner: in.Owner, Name: strings.TrimSpace(in.Name), Wanted: strings.TrimSpace(in.Wanted),
-		Mode: in.Mode, Who: in.Who, Allowed: in.Allowed, Files: in.Files, Hook: rand.Text(),
+		Mode: in.Mode, Who: in.Who, Allowed: in.Allowed, Files: in.Files, Chosen: strings.TrimSpace(in.Chosen), Hook: rand.Text(),
 	}
 	if start.Owner.Kind == "" {
 		start.Owner.Kind = agentproto.FlowOwnerTrial
@@ -108,7 +108,7 @@ func (m *Module) make(ctx context.Context, by agentproto.IssueAuthor, said *agen
 		return agentproto.Flow{}, err
 	}
 	if marks := start.Drawing.Marks(); len(marks) > 0 {
-		return agentproto.Flow{}, fmt.Errorf("the Workflow does not add up: %s", marks[0].Text)
+		return agentproto.Flow{}, fmt.Errorf("the Workflow does not add up: %s", start.Drawing.MarkWords(marks[0]))
 	}
 
 	if start.Mode == "" && from.ID != "" {
@@ -403,7 +403,11 @@ func (m *Module) Say(ctx context.Context, by agentproto.IssueAuthor, sessionID s
 			if leads {
 				return nil, fmt.Errorf("%w: your hive does this node, so it is finished when the hive is: put what is left on the hive's list, and have the hive finish", flow.ErrRefused)
 			}
-			return []agentproto.FlowRecord{workRec(agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: text, Results: in.Results})}, nil
+			shown, err := shownBy(st, node, v, in)
+			if err != nil {
+				return nil, err
+			}
+			return []agentproto.FlowRecord{workRec(agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: text, Results: in.Results, Shown: shown})}, nil
 		case agentproto.FlowSayStuck:
 			if text == "" {
 				return nil, fmt.Errorf("%w: say why it cannot be done this way", flow.ErrRefused)
@@ -428,9 +432,13 @@ func (m *Module) Say(ctx context.Context, by agentproto.IssueAuthor, sessionID s
 			if !verdict.Holds && !blocks(verdict.Findings) {
 				return nil, fmt.Errorf("%w: a verdict that does not hold names at least one finding that is no remark", flow.ErrRefused)
 			}
+			shown, err := shownBy(st, node, v, in)
+			if err != nil {
+				return nil, err
+			}
 			return []agentproto.FlowRecord{
 				{Kind: agentproto.FlowRecordVerdict, Verdict: &verdict},
-				workRec(agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: text}),
+				workRec(agentproto.FlowWork{Visit: v.ID, State: agentproto.FlowWorkDone, Text: text, Shown: shown}),
 			}, nil
 		}
 		return nil, fmt.Errorf("%w: a node says done, stuck, or verdict", flow.ErrRefused)

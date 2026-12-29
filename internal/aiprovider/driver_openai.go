@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"kong/internal/kongproto"
@@ -16,7 +17,12 @@ import (
 
 const (
 	openAIListModelsTimeout = 10 * time.Second
-	openAICompleteTimeout   = 45 * time.Second
+	// openAIProbeTimeout is how long a test of the connection waits for a word.
+	openAIProbeTimeout = 45 * time.Second
+	// openAICompleteTimeout is how long a model may take until its answer comes.
+	// The answer comes whole, so nothing says before that whether the model
+	// still works; one that thinks takes minutes. Who asks may wait for less.
+	openAICompleteTimeout = kongproto.ModelReplyBudget
 )
 
 // OpenAICompatibleConfig configures one OpenAI-compatible Chat Completions endpoint.
@@ -35,7 +41,15 @@ type OpenAICompatibleProvider struct {
 	defaultModel string
 	apiKey       string
 	httpClient   *http.Client
+
+	// efforts is what each model takes for "do not think", by model.
+	mu      sync.Mutex
+	efforts map[string]string
 }
+
+// quickEfforts are the words for "do not think", the best first. Models differ
+// in which they take, and one that never thinks may refuse to hear of it.
+var quickEfforts = []string{"none", "low", ""}
 
 // NewOpenAICompatibleProvider constructs a validated OpenAI-compatible provider driver.
 func NewOpenAICompatibleProvider(cfg OpenAICompatibleConfig) (*OpenAICompatibleProvider, error) {
@@ -120,7 +134,46 @@ func (p *OpenAICompatibleProvider) Complete(ctx context.Context, req ChatRequest
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, openAICompleteTimeout)
 	defer cancel()
+	if !req.Quick {
+		return p.complete(reqCtx, model, "", req)
+	}
+	p.mu.Lock()
+	knows, known := p.efforts[model]
+	p.mu.Unlock()
+	if known {
+		return p.complete(reqCtx, model, knows, req)
+	}
+	var res ChatResponse
+	var err error
+	for _, effort := range quickEfforts {
+		if res, err = p.complete(reqCtx, model, effort, req); err == nil {
+			p.mu.Lock()
+			if p.efforts == nil {
+				p.efforts = map[string]string{}
+			}
+			p.efforts[model] = effort
+			p.mu.Unlock()
+			return res, nil
+		}
+		var said *statusError
+		if !errors.As(err, &said) || said.code != http.StatusBadRequest && said.code != http.StatusUnprocessableEntity {
+			break // it has nothing to do with the word
+		}
+	}
+	return res, err
+}
 
+// statusError is an answer that says the request failed.
+type statusError struct {
+	code int
+	text string
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.text) }
+
+// complete asks once. effort is what the model is told about thinking, "" for
+// nothing.
+func (p *OpenAICompatibleProvider) complete(ctx context.Context, model, effort string, req ChatRequest) (ChatResponse, error) {
 	bodyMap := map[string]any{
 		"model":    model,
 		"messages": req.Messages,
@@ -134,11 +187,14 @@ func (p *OpenAICompatibleProvider) Complete(ctx context.Context, req ChatRequest
 	if len(req.ResponseFormat) > 0 {
 		bodyMap["response_format"] = req.ResponseFormat
 	}
+	if effort != "" {
+		bodyMap["reasoning_effort"] = effort
+	}
 	payload, err := json.Marshal(bodyMap)
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -148,6 +204,9 @@ func (p *OpenAICompatibleProvider) Complete(ctx context.Context, req ChatRequest
 		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 	resp, err := p.httpClient.Do(httpReq)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ChatResponse{}, fmt.Errorf("the model %s took too long to answer: %w", model, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return ChatResponse{}, fmt.Errorf("connect to %s: %s", p.baseURL, redactSecret(err.Error(), p.apiKey, 300))
 	}
@@ -158,7 +217,7 @@ func (p *OpenAICompatibleProvider) Complete(ctx context.Context, req ChatRequest
 		return ChatResponse{}, fmt.Errorf("read chat completion response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ChatResponse{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, redactSecret(string(raw), p.apiKey, 300))
+		return ChatResponse{}, &statusError{code: resp.StatusCode, text: redactSecret(string(raw), p.apiKey, 300)}
 	}
 	var parsed struct {
 		Model   string `json:"model"`
@@ -203,6 +262,8 @@ func (p *OpenAICompatibleProvider) TestConnection(ctx context.Context) (ProbeRes
 		}, nil
 	}
 	if p.defaultModel != "" {
+		ctx, cancel := context.WithTimeout(ctx, openAIProbeTimeout)
+		defer cancel()
 		resp, cErr := p.Complete(ctx, ChatRequest{
 			Model:     p.defaultModel,
 			Messages:  []ChatMessage{{Role: "user", Content: "ping"}},

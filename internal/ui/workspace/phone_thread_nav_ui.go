@@ -61,34 +61,11 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 		meta = w.resolvePhoneThreadNavMeta(c, tx, wl, win)
 	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	vp := w.host.Viewport()
-	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
-	rowH := max(h, kit.PhoneTopBarRowHeight)
-	if vp.IsShort() && vp.KeyboardOpen {
-		rowH = min(rowH, float32(36))
-	}
-	navH := topInset + rowH
-	leftPad := max(float32(8), max(vp.SafeLeft, float32(bar.Left))+6)
-	rightPad := max(float32(10), max(vp.SafeRight, float32(bar.Right))+8)
-	winW, _ := c.Size()
-	meta.rowW = winW - leftPad - rightPad
-
-	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
-		Padding(topInset, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center)
-	if win.IsBots() {
-		// The chat's own color, so the name floats over what is said, and above
-		// the chat, which would cut off the shadows of the buttons.
-		navRow.Background(p.Canvas).ZIndex(1)
-	} else {
-		kit.ApplyMobileTopBarFrostedGlass(c, navRow, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c))
-	}
-	if w.IsDesktopPlatform() {
-		navRow.DragWindow()
-	}
+	navRow, rowW := w.phoneNavRow(c, bar, t, p, h, win.IsBots())
+	meta.rowW = rowW
 	navRow.Children(func() {
 		if !win.IsBots() {
-			ui.Box(c.Key("phone-thread-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
-				Background(p.Border.Alpha(0.45)).IgnoreInput(true)
+			w.phoneNavHairline(c, p)
 		}
 
 		w.renderPhoneThreadNavBackButton(c, p, tx, disableMotion)
@@ -100,16 +77,8 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 			w.host.RenderBotPhoneHeader(c, p, chat)
 			return
 		}
-		if wl.InTasks() {
-			w.host.RenderTaskPhoneBar(c, t, p)
-			return
-		}
-		if wl.InSchedules() {
-			ui.Text(c, tx.CatScheduledTasks()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-			return
-		}
-		if wl.InWorkflows() {
-			ui.Text(c, tx.FlowTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+		if win.Side() != "" {
+			w.renderPhoneSideTitle(c, t, p, win.Side())
 			return
 		}
 		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
@@ -122,6 +91,54 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 		w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, meta.menuBlk, navRow)
 	}
 	w.renderPhoneThreadNavRenameSheet(c, t, p, tx, navRow, disableMotion)
+}
+
+// phoneNavRow is the bar at the top of a screen of the phone, and how wide it
+// is inside. chat gives it the color of a Bot's chat.
+func (w *Controller) phoneNavRow(c *ui.Context, bar ui.TitleBar, t *ui.Theme, p kit.Palette, h float32, chat bool) (ui.Element, float32) {
+	vp := w.host.Viewport()
+	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+	rowH := max(h, kit.PhoneTopBarRowHeight)
+	if vp.IsShort() && vp.KeyboardOpen {
+		rowH = min(rowH, float32(36))
+	}
+	navH := topInset + rowH
+	leftPad := max(float32(8), max(vp.SafeLeft, float32(bar.Left))+6)
+	rightPad := max(float32(10), max(vp.SafeRight, float32(bar.Right))+8)
+	winW, _ := c.Size()
+	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
+		Padding(topInset, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center)
+	if chat {
+		// The chat's own color, so the name floats over what is said, and above
+		// the chat, which would cut off the shadows of the buttons.
+		navRow.Background(p.Canvas).ZIndex(1)
+	} else {
+		kit.ApplyMobileTopBarFrostedGlass(c, navRow, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c))
+	}
+	if w.IsDesktopPlatform() {
+		navRow.DragWindow()
+	}
+	return navRow, winW - leftPad - rightPad
+}
+
+func (w *Controller) phoneNavHairline(c *ui.Context, p kit.Palette) {
+	ui.Box(c.Key("phone-thread-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
+		Background(p.Border.Alpha(0.45)).IgnoreInput(true)
+}
+
+// renderPhoneSideTitle is what the bar says of a side that is not a chat.
+func (w *Controller) renderPhoneSideTitle(c *ui.Context, t *ui.Theme, p kit.Palette, side string) {
+	tx, title := w.host.Tx(c), ""
+	switch side {
+	case kit.WindowKindTasks:
+		w.host.RenderTaskPhoneBar(c, t, p)
+		return
+	case kit.WindowKindSchedules:
+		title = tx.CatScheduledTasks()
+	case kit.WindowKindWorkflows:
+		title = tx.FlowTitle()
+	}
+	ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 }
 
 // phoneThreadDetailsBlock reports whether blk is a regular agent chat pane whose
@@ -376,7 +393,7 @@ func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette
 			return
 		}
 		w.NavA.PhoneRootSkipAnim = false
-		w.ReturnToPhoneSessionList(c)
+		w.PopPhoneScreen(c)
 	})
 }
 

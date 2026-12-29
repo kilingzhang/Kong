@@ -134,7 +134,7 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	if got := ways(d); !strings.Contains(got, "compose.ok>check-1") || !strings.Contains(got, "check-1.ok>verify") || strings.Contains(got, "compose.ok>verify") {
 		t.Fatalf("the ways are %s", got)
 	}
-	if hasPlaces(d) {
+	if d.HasPlaces() {
 		t.Error("a node put between two gave the drawing places of its own")
 	}
 	if n := b().node("check-1"); n == nil || n.Stage != "" || !b().inView(n) || b().sel != "check-1" {
@@ -212,8 +212,8 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	if dx, dy := told.x-wx, told.portY()-wy; dx*dx+dy*dy > 4 {
 		t.Errorf("the new node stands %v,%v from where the wire was let go", dx, dy)
 	}
-	if d = s.own().Drawing; !hasPlaces(d) || !strings.Contains(ways(d), "send.ok>agent-1") || len(b().marks) != 0 {
-		t.Fatalf("places %v, ways %s, marks %q", hasPlaces(d), ways(d), codes(b().marks))
+	if d = s.own().Drawing; !d.HasPlaces() || !strings.Contains(ways(d), "send.ok>agent-1") || len(b().marks) != 0 {
+		t.Fatalf("places %v, ways %s, marks %q", d.HasPlaces(), ways(d), codes(b().marks))
 	}
 	// A wire pulled on to a later node is a way forward.
 	s.pull("agent-1", "end")

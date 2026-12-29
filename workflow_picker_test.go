@@ -292,8 +292,9 @@ func TestTheWorkflowPickerShowsTheLineOfTheKeys(t *testing.T) {
 			settleTasks(tt)
 			p := openFlowPickerChat(t, a, tt, tx, h)
 			p.open(tx.FlowWordDevelopment())
-			p.key(ui.KeyDown)
-			p.key(ui.KeyDown)
+			for range 3 {
+				p.key(ui.KeyDown)
+			}
 			under, _ := tt.AccessByRole(ui.RoleButton, tx.FlowWordReport())
 			tt.Move(under.Bounds.X+under.Bounds.W/2, under.Bounds.Y+under.Bounds.H/2)
 			settleTasks(tt)

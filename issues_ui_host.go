@@ -35,14 +35,21 @@ func (a *app) issuesUI() *issuesui.Controller {
 
 // showTasks turns to the Tasks page with a task, or with the list for "".
 func (a *app) showTasks(issueID string) {
-	a.issuesUI().Show(issueID)
-	a.showSide(kit.WindowKindTasks)
+	a.leads(func() {
+		a.issuesUI().Show(issueID)
+		a.showSide(kit.WindowKindTasks)
+	})
 }
 
 func (h *issuesUIHost) UserPicture() kit.UserPicture { return h.a.userPicture() }
 
-func (h *chatHost) ShownIssue() string           { return h.a.issuesUI().Shown() }
-func (h *chatHost) ShowTasksPage(issueID string) { h.a.showTasks(issueID) }
+func (h *chatHost) ShownIssue() string { return h.a.issuesUI().Shown() }
+
+// ShowTasksPage goes back to a place in the Tasks page.
+func (h *chatHost) ShowTasksPage(issueID string) {
+	h.a.issuesUI().Show(issueID)
+	h.a.showSide(kit.WindowKindTasks)
+}
 
 func (h *workspaceHost) RenderTasksPane(c *ui.Context, t *ui.Theme, p kit.Palette, a workspace.TasksPaneArgs) {
 	if ws := h.a.wsCtrl(); ws.UsesPhoneSessionRoot() && !ws.NavA.PhoneOnSessionList && h.a.issuesUI().Shown() == "" {
@@ -235,6 +242,8 @@ type issuesUIHost struct {
 	rev      uint64
 	chats    []agentproto.Session
 	projects []issuesui.Project
+	// pictures are those of comments that were shown last.
+	pictures map[string]*issuePicture
 }
 
 func (h *issuesUIHost) Issues() *agentchat.IssuesController { return h.a.issues() }
@@ -433,6 +442,8 @@ func (h *issuesUIHost) OpenChat(sessionID string) {
 // reach and otherwise in the one new chats go to.
 func (h *issuesUIHost) StartChat(e *agentchat.IssueEntry, first string) { h.startChat(e, first, false) }
 
+func (h *issuesUIHost) StartWorkflow(e *agentchat.IssueEntry) { h.startChat(e, e.Title, true) }
+
 // startChat opens it, and with workflow has its first message start a Workflow.
 func (h *issuesUIHost) startChat(e *agentchat.IssueEntry, first string, workflow bool) {
 	cc := h.a.chatCtrl()
@@ -523,7 +534,12 @@ func (h *issuesUIHost) OpenAddress(address string) bool {
 	return h.a.openInternalBrowserURL(anchor, localServerID, address)
 }
 
-func (h *issuesUIHost) OpenLink(l agentproto.ResourceLink) bool {
+func (h *issuesUIHost) OpenLink(l agentproto.ResourceLink) (ok bool) {
+	h.a.leads(func() { ok = h.openLink(l) })
+	return ok
+}
+
+func (h *issuesUIHost) openLink(l agentproto.ResourceLink) bool {
 	sid := localServerID
 	if l.Device != "" {
 		sid = h.serverID(l.Device)

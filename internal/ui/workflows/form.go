@@ -29,20 +29,22 @@ type field struct {
 	seen       uint64
 }
 
+// wrote reports whether the user wrote something that is not kept yet.
+func (f *field) wrote() bool { return strings.TrimSpace(f.text) != strings.TrimSpace(f.shown) }
+
 // leave keeps what the user wrote, where that is not what the field showed.
 func (f *field) leave() {
 	text := strings.TrimSpace(f.text)
-	if text == strings.TrimSpace(f.shown) {
+	if !f.wrote() {
 		f.text = f.shown
 		return
 	}
-	f.keep(text)
-	if f.adds {
-		f.text = ""
-		return
+	// Kept once: leaving the field again with the same text keeps nothing, also
+	// from within what keeps it.
+	if f.shown = text; f.adds {
+		f.text, f.shown = "", ""
 	}
-	// Kept once: leaving the field again with the same text keeps nothing.
-	f.shown = text
+	f.keep(text)
 }
 
 // entry draws a field over a text of the Workflow. build makes it around
@@ -160,18 +162,41 @@ func (d *pen) formTold(c *ui.Context, b *board, n *node) {
 	if n.Kind == agentproto.FlowNodeCheck || n.Kind == agentproto.FlowNodeAgent || len(n.Holds) > 0 {
 		d.formHolds(c, b, n)
 	}
-	if n.Needed != nil {
-		d.part(c, "needed", d.tx.FlowPanelNeeded(), func() {
-			d.condRow(c, b, placeKey(n.ID, placeNeeded), *n.Needed, agentproto.FlowFact{}, false, "")
-		})
-	}
+	d.formNeeded(c, b, n)
 	if n.Kind == agentproto.FlowNodeAgent {
 		d.formAsksFirst(c, b, n)
 	}
 }
 
+// formNeeded says when the node is needed at all: the user says it, and a press
+// takes it away again.
+func (d *pen) formNeeded(c *ui.Context, b *board, n *node) {
+	id, key, at := n.ID, placeKey(n.ID, "needed-add"), saidNeeded+n.ID
+	if n.Needed != nil {
+		delete(b.code.turned, key)
+		d.part(c, "needed", d.tx.FlowPanelNeeded(), func() {
+			d.condRow(c, b, placeKey(id, placeNeeded), *n.Needed, condSeen{drop: func() {
+				d.ctl.setNode(b, d.tx, id, changedHolds, func(n *agentproto.FlowNode) { n.Needed = nil })
+			}})
+		})
+		return
+	}
+	if !d.ctl.canSay(b) || smallKind(n.Kind) {
+		return
+	}
+	if !b.code.turned[key] && b.saidAt(at) == nil {
+		d.ghost(c, "needed-add", kit.NewTabIcon, d.tx.FlowNeededAdd(), d.tones.Secondary).AlignSelf(ui.Start).Margin(-6, 0, 0, -6).OnClick(func() { b.code.turn(key) })
+		return
+	}
+	d.part(c, "needed", d.tx.FlowPanelNeeded(), func() {
+		d.saysHere(c, b, at, d.tx.FlowSayNeeded(), agentproto.FlowDraw{For: agentproto.FlowDrawNeeded, Node: id})
+	})
+}
+
 // formHolds lists what has to hold for the node. A command can be changed
-// where it stands, any condition can be taken away, and a command added.
+// where it stands, under the words that say what it proves, and any condition
+// can be taken away. One is added by saying it, or without a model by writing
+// its command.
 func (d *pen) formHolds(c *ui.Context, b *board, n *node) {
 	id := n.ID
 	set := func(fn func(holds []agentproto.FlowCondition) []agentproto.FlowCondition) {
@@ -187,7 +212,7 @@ func (d *pen) formHolds(c *ui.Context, b *board, n *node) {
 					return holds
 				})
 			}
-			command := cond.Kind == agentproto.FlowFactCommand
+			command, means := cond.Kind == agentproto.FlowFactCommand, commandMeans(d.tx, cond)
 			ui.Row(c.Key(i)).FillWidth().MinHeight(32).Padding(3, 4, 3, 10).Radius(9).Gap(8).AlignItems(ui.Center).Background(d.p.Text.Alpha(.042)).Children(func() {
 				ui.Box(c.Key("mark")).Size(14, 18).Center().Shrink(0).Children(func() {
 					if command {
@@ -196,7 +221,7 @@ func (d *pen) formHolds(c *ui.Context, b *board, n *node) {
 					}
 					ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Background(d.tones.Tertiary)
 				})
-				if command {
+				proof := func() {
 					d.entry(fmt.Sprintf("hold:%s:%d", id, i), cond.Command, func(text string) {
 						if text == "" {
 							drop()
@@ -209,13 +234,30 @@ func (d *pen) formHolds(c *ui.Context, b *board, n *node) {
 							return holds
 						})
 					}, func(text *string) ui.Element {
-						return d.oneLine(c, "in", text, d.tx.FlowFieldCommandLabel(), "", true)
+						in := d.oneLine(c, "in", text, d.tx.FlowFieldCommandLabel(), "", true)
+						if means != "" {
+							in.FontSize(kit.FontCaption).TextColor(d.tones.Secondary)
+						}
+						return in
 					})
-				} else {
+				}
+				switch {
+				case means != "":
+					ui.Column(c.Key("said")).Grow(1).Basis(0).MinWidth(0).Padding(3, 0).Gap(2).Children(func() {
+						d.text(c, means, kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45)
+						ui.Row(c.Key("proof")).FillWidth().Children(proof)
+					})
+				case command:
+					proof()
+				default:
 					d.text(c, condWords(d.tx, cond), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
 				}
 				d.iconButton(c, "drop", crossIcon, 22, 9, d.tx.FlowFieldRemove(), d.tones.Tertiary).OnClick(drop)
 			})
+		}
+		if d.ctl.canSay(b) {
+			d.saysHere(c, b, saidHolds+id, d.tx.FlowSayHolds(), agentproto.FlowDraw{For: agentproto.FlowDrawHolds, Node: id})
+			return
 		}
 		ui.Row(c.Key("add")).FillWidth().Height(32).Padding(0, 10).Radius(9).Gap(8).AlignItems(ui.Center).Border(.5, d.p.Text.Alpha(.16)).Children(func() {
 			ui.Box(c.Key("mark")).Size(14, 18).Center().Shrink(0).Children(func() {

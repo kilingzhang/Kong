@@ -35,8 +35,10 @@ type FlowEngine interface {
 	Try(ctx context.Context, in agentproto.FlowTry) (agentproto.FlowTried, error)
 	// CheckScript says what is wrong with the code of a script, without
 	// running it, and CheckRule with the code of a rule.
-	CheckScript(code string) error
+	CheckScript(code string, fields bool) error
 	CheckRule(code string) error
+	// RuleGives is what a rule gives for what it is handed.
+	RuleGives(ctx context.Context, code string, knows map[string]any) (any, error)
 	// Sensed takes what happened for a condition of a run that waits for it,
 	// or why Kong cannot tell now.
 	Sensed(ctx context.Context, l flow.Listen, got agentproto.FlowSensed)
@@ -77,6 +79,11 @@ type flowDesk struct {
 	// was told of runs on others, by their IDs (flow_follow.go).
 	stood    map[string]string
 	followed map[string]agentproto.FlowStands
+	doing    nodeWords
+	// filing is held while findings become tasks, so that one becomes one task.
+	filing sync.Mutex
+	// notices are what the user was told of runs that no chat follows.
+	notices map[string]*flowNotice
 }
 
 // openFlows reads the Workflows and runs of this computer.

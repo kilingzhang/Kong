@@ -21,12 +21,16 @@ type flowTold struct {
 	// newest the run was seen as.
 	due bool
 	sum agentproto.FlowSummary
-	// ref is the task, and seen and stage are what it was told last.
+	// ref is the task, or none, and seen and stage are what it was told last.
 	ref   agentproto.IssueRef
 	seen  agentproto.ResourceSeen
 	stage string
-	// linked says that the task was told of the run since Kong started.
+	// linked says that the task was told of the run since Kong started, and
+	// made is when the run ended whose result the task has.
 	linked bool
+	made   int64
+	// left are the tasks it counted for before, which have to hear so.
+	left []agentproto.FlowTask
 }
 
 // flowChanged hears that a run here changed, with the records that changed
@@ -39,9 +43,15 @@ func (s *Service) flowChanged(sum agentproto.FlowSummary, records []agentproto.F
 	s.issues.mu.Lock()
 	defer s.issues.mu.Unlock()
 	told := s.issues.flows[sum.ID]
+	ref, ok := sum.Owner.ForTask()
+	var turned []agentproto.FlowTask
+	for _, r := range records {
+		if r.Task != nil {
+			turned = append(turned, *r.Task)
+		}
+	}
 	if told == nil {
-		ref, ok := sum.Owner.ForTask()
-		if !ok && !gone {
+		if !ok && !gone && len(turned) == 0 {
 			return
 		}
 		told = &flowTold{ref: ref}
@@ -55,6 +65,11 @@ func (s *Service) flowChanged(sum agentproto.FlowSummary, records []agentproto.F
 		}
 		s.issues.flows[sum.ID] = told
 	}
+	if len(turned) > 0 {
+		// The next task is told of the run anew, and is at its stage.
+		told.ref, told.linked, told.made, told.seen, told.stage = ref, false, 0, agentproto.ResourceSeen{}, ""
+		told.left = append(told.left, turned...)
+	}
 	if gone {
 		// A removed run says nothing but that it is gone.
 		sum.Owner, sum.Name = told.sum.Owner, told.sum.Name
@@ -67,27 +82,29 @@ func (s *Service) flowChanged(sum agentproto.FlowSummary, records []agentproto.F
 	s.issues.work.run(&s.sched.schedWG, "flow/"+sum.ID, func() {
 		s.issues.mu.Lock()
 		told.due = false
-		now := told.sum
+		now, ref, left := told.sum, told.ref, told.left
+		told.left = nil
 		if now.EndedAtMs < 0 {
 			delete(s.issues.flows, now.ID)
 		}
 		s.issues.mu.Unlock()
-		s.tellOfFlow(now, told)
+		s.leftByFlow(now, left)
+		s.tellOfFlow(now, ref, told)
 	})
 }
 
 // tellOfFlow tells the task of a run how the run stands. The task links the
 // run from its first change on, hears where it stands whenever that changes,
-// and is moved to the stage the run enters.
-func (s *Service) tellOfFlow(sum agentproto.FlowSummary, told *flowTold) {
+// is moved to the stage the run enters, and keeps what came of the run.
+func (s *Service) tellOfFlow(sum agentproto.FlowSummary, ref agentproto.IssueRef, told *flowTold) {
 	run := agentproto.Resource{Kind: agentproto.ResourceFlow, Device: s.thisComputer(), ID: sum.ID}
 	seen := agentproto.FlowSeen(sum, s.nowMs())
 	if sum.EndedAtMs < 0 {
 		// Every task here that links the run hears that it is gone, also one
 		// the run was never started for.
 		refs := []agentproto.IssueRef{}
-		if told.ref.ID != "" {
-			refs = append(refs, told.ref)
+		if ref.ID != "" {
+			refs = append(refs, ref)
 		}
 		for _, l := range s.issues.mod.LinksTo(run) {
 			if ref := l.Issue.Ref(); !slices.ContainsFunc(refs, ref.Is) {
@@ -99,15 +116,21 @@ func (s *Service) tellOfFlow(sum agentproto.FlowSummary, told *flowTold) {
 		}
 		return
 	}
-	ref := told.ref
+	if ref.ID == "" {
+		return
+	}
 	if !told.linked {
 		told.linked = true
 		// The same change counts once: after a restart it is sent again and
 		// changes nothing, so a run that the user took off the task stays off.
+		change, why := "flow-"+sum.ID+"-begun", "the task was handed to it"
+		if sum.TaskSeq > 0 {
+			change, why = fmt.Sprintf("flow-%s-task-%d", sum.ID, sum.TaskSeq), "its chat works on the task"
+		}
 		s.sendIssueNews(ref.Device, agentproto.IssueNews{
-			ID: ref.ID, Change: "flow-" + sum.ID + "-begun", By: issueByKong,
+			ID: ref.ID, Change: change, By: issueByKong,
 			Records: []agentproto.IssueRecord{{Kind: agentproto.IssueRecordLink, Link: &agentproto.ResourceLink{
-				Resource: run, Relation: agentproto.RelationWorksOn, From: agentproto.LinkFromFact, Why: "the task was handed to it", ResourceSeen: seen,
+				Resource: run, Relation: agentproto.RelationWorksOn, From: agentproto.LinkFromFact, Why: why, ResourceSeen: seen,
 			}}},
 		})
 		told.seen = seen
@@ -120,29 +143,35 @@ func (s *Service) tellOfFlow(sum agentproto.FlowSummary, told *flowTold) {
 		told.stage = sum.Stage
 		s.stageOfFlow(ref, run, sum)
 	}
+	if sum.State == agentproto.FlowOver && sum.EndedHow == agentproto.FlowEnded && told.made != sum.EndedAtMs {
+		told.made = sum.EndedAtMs
+		s.resultOfFlow(ref, run, sum)
+	}
 }
 
-// stageOfFlow moves the task of a run to the stage the run entered, when the
-// task still has the run working on it and can have that stage.
+// stageOfFlow tells the task of a run that the run entered a stage. Whether the
+// task goes there is for the computer that keeps it (stageOfRun): only there is
+// it known what the task was told before.
 func (s *Service) stageOfFlow(ref agentproto.IssueRef, run agentproto.Resource, sum agentproto.FlowSummary) {
-	ctx := s.serviceRunCtx()
-	is, err := s.readIssue(ctx, ref, 0)
-	if err != nil || strings.EqualFold(is.Stage, sum.Stage) {
-		return
-	}
-	if !slices.ContainsFunc(is.Links, func(l agentproto.ResourceLink) bool {
-		return l.Relation == agentproto.RelationWorksOn && l.Key() == run.Key()
-	}) {
-		return
-	}
-	stages, known := issueCall{Service: s, ctx: ctx}.stagesOf(is.Project)
-	i := slices.IndexFunc(stages, func(st string) bool { return strings.EqualFold(st, sum.Stage) })
-	if !known || i < 0 {
-		return
-	}
 	s.sendIssueNews(ref.Device, agentproto.IssueNews{
 		ID: ref.ID, Change: fmt.Sprintf("flow-%s-stage-%d", sum.ID, sum.LastSeq),
 		By:      agentproto.IssueAuthor{Kind: agentproto.IssueByKong, Device: run.Device, ID: run.ID, Name: sum.Name},
-		Records: []agentproto.IssueRecord{{Kind: agentproto.IssueRecordEdit, Edit: &agentproto.IssueEdit{Stage: &stages[i]}}},
+		Records: []agentproto.IssueRecord{{Kind: agentproto.IssueRecordEdit, Edit: &agentproto.IssueEdit{Stage: &sum.Stage}}},
 	})
+}
+
+// stageOfRun is the change that moves a task here to the stage a run is at, in
+// the project's own spelling. There is none when the task cannot have that stage
+// or has it already.
+func (s *Service) stageOfRun(id, stage string) (agentproto.IssueRecord, bool) {
+	is, err := s.issues.mod.Issue(id)
+	if err != nil || strings.EqualFold(is.Stage, stage) {
+		return agentproto.IssueRecord{}, false
+	}
+	stages, known := issueCall{Service: s, ctx: s.serviceRunCtx()}.stagesOf(is.Project)
+	i := slices.IndexFunc(stages, func(st string) bool { return strings.EqualFold(st, stage) })
+	if !known || i < 0 {
+		return agentproto.IssueRecord{}, false
+	}
+	return agentproto.IssueRecord{Kind: agentproto.IssueRecordEdit, Edit: &agentproto.IssueEdit{Stage: &stages[i]}}, true
 }

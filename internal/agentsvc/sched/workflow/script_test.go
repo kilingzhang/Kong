@@ -108,7 +108,7 @@ func TestRulesDecideOverWhatTheRunKnows(t *testing.T) {
 				Exits: []agentproto.FlowExit{{ID: "ui", Name: "Interface"}, {ID: "plain", Name: "The rest"}}},
 			{ID: "screen", Kind: agentproto.FlowNodeAgent, Name: "Screen", Work: "Look at it."},
 			{ID: "docs", Kind: agentproto.FlowNodeAgent, Name: "Docs", Work: "Write it up.", Needed: rule(`nodes.build.text.includes("docs") && round === 1`)},
-			{ID: "ship", Kind: agentproto.FlowNodeAgent, Name: "Ship", Work: "Ship it.", Needed: rule(`wanted.length > 3 && findings.length === 0`)},
+			{ID: "ship", Kind: agentproto.FlowNodeAgent, Name: "Ship", Work: "Ship it.", Needed: rule(`wanted.length > 3 && findings.length === 0 && changes.reduce((n, c) => n + c.added + c.removed, 0) === 24`)},
 			{ID: "end", Kind: agentproto.FlowNodeEnd, Name: "Done"},
 		},
 		Wires: []agentproto.FlowWire{
@@ -207,6 +207,35 @@ func TestAScriptDoesAPieceOfWork(t *testing.T) {
 	f = b.waitOn(b.draw(glued(node)).ID, over)
 	if v := lastVisit(f, "glue"); f.EndName != "Did not hold" || len(v.Findings) != 1 || v.Findings[0].Text != "The tag is missing." {
 		t.Fatalf("a script that says no: ended at %q, %+v", f.EndName, v.Findings)
+	}
+}
+
+// A script reads what the node before it wrote, which a message about the work
+// is made of, and every name it is handed is one that its check knows.
+func TestAScriptReadsWhatTheNodeBeforeWrote(t *testing.T) {
+	b := newBench(t)
+	d := glued(code(`return { text: Object.keys(flow).sort().join(" "), results: { said: flow.before } }`, agentproto.FlowGrants{}))
+	first := code(`return { text: "The title is mended." }`, agentproto.FlowGrants{})
+	first.ID, first.Kind, first.Name = "first", agentproto.FlowNodeScript, "First"
+	d.Nodes = append(d.Nodes, first)
+	for i := range d.Wires {
+		if d.Wires[i].To == "glue" {
+			d.Wires[i].To = "first"
+		}
+	}
+	d.Wires = append(d.Wires, agentproto.FlowWire{ID: "between", From: "first", Exit: agentproto.FlowExitOK, To: "glue"})
+	v := lastVisit(b.waitOn(b.draw(d).ID, over), "glue")
+	known := append([]string(nil), scriptNames...)
+	slices.Sort(known)
+	if v.Results["said"] != "The title is mended." || v.Text != strings.Join(known, " ") {
+		t.Fatalf("it heard %q and was handed %s, want %q", v.Results["said"], v.Text, known)
+	}
+	if err := b.m.CheckScript(`return { text: flow.text }`, true); err == nil || !strings.Contains(err.Error(), "flow has no text") {
+		t.Fatalf("a name there is none of: %v", err)
+	}
+	filled := `return { text: flow.fields.address }`
+	if with, without := b.m.CheckScript(filled, true), b.m.CheckScript(filled, false); with != nil || without == nil {
+		t.Fatalf("fields where a node has them: %v, and where it has none: %v", with, without)
 	}
 }
 
@@ -456,6 +485,7 @@ func TestAScriptWaitsWithoutABudget(t *testing.T) {
 // (docs/specs/workflows.md 3.6).
 func TestAScriptStartsSessions(t *testing.T) {
 	b := newBench(t)
+	b.mode = ""
 	said := map[string]int{}
 	b.agent = func(_ string, _ int, brief string) *agentproto.FlowSay {
 		switch {

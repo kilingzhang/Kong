@@ -97,7 +97,7 @@ func TestRulesAndScriptsAreWrittenInThePanel(t *testing.T) {
 		{Name: "Report of week 50", Err: "nodes.collect is undefined"},
 	}}
 	s.press(tx.FlowTry())
-	if got := s.call("try"); got != `try {"template":"wf_1","node":"branch-1","rule":"files.every(f =\u003e f.startsWith(\"docs/\"))","cond":-2}` {
+	if got := s.call("try"); got != `try {"template":"wf_1","node":"branch-1","rule":"files.every(f =\u003e f.startsWith(\"docs/\"))","cond":-2,"project_id":"p-kong"}` {
 		t.Fatalf("the trial was asked as %s", got)
 	}
 	s.has(tx.FlowTried(), tx.FlowTriedNow(), "Report of week 51 · "+tx.FlowChipRound(2), tx.FlowTriedWas(tx.FlowAnswerYes()), "nodes.collect is undefined")
@@ -203,7 +203,7 @@ func TestRulesAndScriptsAreWrittenInThePanel(t *testing.T) {
 	if got := s.call("try"); !strings.HasPrefix(got, `try {"template":"wf_1","node":"script-1","script":{"words":"Say which branch this is.","code":"const out`) {
 		t.Fatalf("the trial was asked as %s", got)
 	}
-	s.has(tx.FlowTriedExit(tx.FlowExitHolds()), `run("git rev-parse --abbrev-ref HEAD")`, `tell("On main")`, tx.FlowTriedLeft(), "looked at HEAD", "branch")
+	s.has(tx.FlowTriedExit(tx.FlowExitHolds()), tx.FlowStepRun("git rev-parse --abbrev-ref HEAD"), tx.FlowStepTell("On main"), tx.FlowTriedLeft(), "looked at HEAD", "branch")
 	s.shot("script-tried")
 	a.tried = agentproto.FlowTried{Failed: "This node may not run \"make\": grant the command to it."}
 	s.press(tx.FlowTriedShut())
@@ -297,7 +297,7 @@ func TestAScriptAsksWithItsOwnAnswers(t *testing.T) {
 		t.Fatalf("more answers: the panel shows %q, calls %v", b.sel, calls)
 	}
 	s.has("Which channel?", "Beta", "Stable", "Both", "Neither", "Ask which channel the build goes to, then tag it.",
-		tx.FlowPanelGrants(), "git tag *", tx.FlowGrantTell(), tx.FlowPanelSteps(), `run("git tag --list")`, `ask("Which channel?",["Beta","Stable","Both","Neither"])`)
+		tx.FlowPanelGrants(), "git tag *", tx.FlowGrantTell(), tx.FlowPanelSteps(), tx.FlowStepRun("git tag --list"), tx.FlowStepAsk("Which channel?"))
 	// The code is folded under the words until it is opened.
 	s.hasNot("const to = await kong.ask")
 	s.press(tx.FlowPanelCode())

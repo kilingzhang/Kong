@@ -24,6 +24,7 @@ func (s *Server) syncAIProviderRegistry() {
 		ai.SystemOne.Enabled = false
 	}
 	s.aiProviders.Configure(ai, s.AIProviderAPIKeysSnapshot(), s.SystemOneToken())
+	s.noteFlowShelfChanged() // whether a model can read what the user writes
 }
 
 func (s *Server) resolveChatDriverForRPC(providerID, protocol, baseURL, defaultModel, apiKey string) (aiprovider.ChatCompleter, string, error) {

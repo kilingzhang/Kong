@@ -48,7 +48,7 @@ func (d *pen) column(c *ui.Context, g *group, w float32, s shown) {
 		col.Background(p.Text.Alpha(.03))
 	}
 	if card, ok := ui.Drop[cardDrag](col); ok && comes(card) {
-		ctl.edit(d.tx, []string{card.id}, agentproto.IssueEdit{Stage: &g.stage})
+		ctl.setStage(d.tx, []string{card.id}, g.stage)
 	}
 	col.Children(func() {
 		ui.Row(c.Key("head")).FillWidth().Height(32).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {

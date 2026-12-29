@@ -30,7 +30,7 @@ func (s *Service) flowStands(sum agentproto.FlowSummary, news bool) agentproto.F
 	if err != nil {
 		return out
 	}
-	out.Branch = f.Branch
+	out.Branch, out.InWords = f.Branch, flowInWords(f)
 	if f.State == sum.State {
 		// It may have gone on by now, and asks nothing any more.
 		out.Node, out.Answers = flowAsks(f)
@@ -44,7 +44,7 @@ func (s *Service) flowStands(sum agentproto.FlowSummary, news bool) agentproto.F
 // tellFollower tells the computer of the chat or the Bot a run here belongs to
 // how the run stands, when that changed. It does not wait.
 func (s *Service) tellFollower(home string, sum agentproto.FlowSummary, news bool) {
-	stands := strings.Join([]string{sum.State, strings.Join(sum.At, "\n"), sum.Asks, sum.Why, sum.EndedHow, sum.EndName}, "\x00")
+	stands := strings.Join([]string{sum.State, strings.Join(sum.At, "\n"), sum.Asks, sum.Why, sum.EndedHow, sum.EndName, sum.Owner.Task.ID}, "\x00")
 	flows := &s.sched.flows
 	flows.mu.Lock()
 	same := flows.stood[sum.ID] == stands
@@ -116,7 +116,7 @@ func (s *Service) hasFlowOwner(o agentproto.FlowOwner) bool {
 }
 
 func (s *Service) keepFollowedFlow(n agentproto.FlowStands) error {
-	n.News, n.Digest = false, ""
+	n.News, n.Digest, n.InWords = false, "", ""
 	body, err := json.Marshal(n)
 	if err != nil {
 		return err

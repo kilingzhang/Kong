@@ -37,3 +37,10 @@ func (t TaskPreferences) Clone() TaskPreferences {
 	}
 	return t
 }
+
+// WorkflowPreferences is how this device shows the Workflow page
+// (docs/specs/workflows.md 4.8).
+type WorkflowPreferences struct {
+	// TalkShut keeps the chat beside the canvas away until the user asks for it.
+	TalkShut bool `json:"talkShut,omitempty"`
+}

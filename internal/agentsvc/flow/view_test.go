@@ -38,7 +38,7 @@ func TestARunInAListSaysHowFarItIs(t *testing.T) {
 		t.Fatalf("while it asks whether the plan is right the steps are %q", got)
 	}
 	v := w.s.NodeState("agree")
-	recs, err := w.s.Answer(v.Visit, agentproto.FlowExitOK, "", nil)
+	recs, err := w.s.Answer(v.Visit, agentproto.FlowExitOK, "", nil, nil)
 	w.must(you, recs, err)
 	if !w.run(200) {
 		t.Fatalf("the run did not come to rest")

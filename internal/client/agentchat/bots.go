@@ -124,7 +124,10 @@ type BotsController struct {
 
 	// OnNotice shows a bot's notification in this app, or removes it when the
 	// notice says Clear. OnChanged runs after a host's list arrived.
-	OnNotice  func(agentproto.BotNotice)
+	OnNotice func(agentproto.BotNotice)
+	// TellsUser reports whether a computer has something else than its bots
+	// that it tells the user about, and so has to know where they are.
+	TellsUser func(serverID string) bool
 	OnChanged func()
 	// OnSignInPage opens the page of an app's sign-in on this device. A
 	// device that can tell calls closed when the user closed the page.

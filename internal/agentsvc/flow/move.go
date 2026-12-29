@@ -27,25 +27,54 @@ func (s *State) Leave(t Todo) ([]agentproto.FlowRecord, error) {
 		return s.goBack(v, node, t), nil
 	}
 	move := agentproto.FlowMove{Visit: v.id, Exit: t.Exit, Findings: t.Findings, Skipped: t.Skipped, Why: t.Why, With: t.With}
-	return s.forward(v, node, move, t.Exit, nil), nil
+	return s.forward(v, node, move, t.Exit, s.along(v, node, t.Findings)), nil
 }
 
-// forward takes every wire of an exit, side by side. left are visits the
-// same change leaves besides the one of the move.
-func (s *State) forward(v *visit, node agentproto.FlowNode, move agentproto.FlowMove, exit string, left []string) []agentproto.FlowRecord {
+// handed is what a node gives the next one beside its own words: what the user
+// said at a node that asks, and what still stands open.
+type handed struct {
+	say  string
+	open []agentproto.FlowFinding
+}
+
+// along is what a visit hands on when it is left on the way forward. A node
+// that does no work of its own hands on what it was given that way.
+func (s *State) along(v *visit, node agentproto.FlowNode, open []agentproto.FlowFinding) handed {
+	came := !v.back && !v.hand
+	switch {
+	case node.Kind == agentproto.FlowNodeAsk && v.answer != nil:
+		out := handed{say: v.answer.Text, open: open}
+		if out.say == "" && came {
+			out.say = v.say
+		}
+		return out
+	case hasWork(node) || node.Kind == agentproto.FlowNodeJoin || !came:
+		return handed{}
+	}
+	return handed{say: v.say, open: blocking(v.given)}
+}
+
+// forward takes every wire of an exit, side by side, and hands on what goes
+// along.
+func (s *State) forward(v *visit, node agentproto.FlowNode, move agentproto.FlowMove, exit string, with handed) []agentproto.FlowRecord {
 	ways := s.graph.Out(node.ID, exit)
-	gone := append(append([]string{move.Visit}, move.With...), append(slices.Clone(move.Off), left...)...)
+	gone := append(append([]string{move.Visit}, move.With...), move.Off...)
 	var enters []agentproto.FlowRecord
 	for _, w := range ways {
 		e := agentproto.FlowEnter{Visit: s.nextVisit(len(enters)), Node: w.To, Round: s.roundAt(w.To, move.Off...), From: v.id, Wire: w.ID}
+		if to, _ := s.graph.Node(w.To); to.Kind != agentproto.FlowNodeJoin {
+			// Where ways meet, a finding says that one of them does not hold.
+			e.Say, e.Findings = with.say, slices.Clone(with.open)
+		}
 		if s.graph.Back(w.ID) {
 			// A way that leads round by itself, such as "not yet" of a
 			// Branch: what ran behind the node is called off, as on any
 			// way back, and the node is told which way led here.
 			e.Back = true
-			e.Findings = []agentproto.FlowFinding{{Key: "way:" + w.ID, Node: node.ID, Text: wayText(node, w)}}
+			round := agentproto.FlowFinding{Key: "way:" + w.ID, Node: node.ID, Text: wayText(node, w)}
+			e.Findings = append(e.Findings, round)
 			if !move.Back {
-				move.Findings = append(move.Findings, e.Findings...)
+				move.Findings = append(slices.Clone(move.Findings), round)
 				move.Back, move.Target = true, w.To
 				move.Off = append(move.Off, s.behindOf(w.To, gone)...)
 				gone = append(gone, move.Off...)
@@ -113,6 +142,13 @@ func (s *State) goBack(v *visit, node agentproto.FlowNode, t Todo) []agentproto.
 	target, wire := "", ""
 	if ways := s.graph.Out(node.ID, t.Exit); len(ways) > 0 {
 		w := pickWay(ways, t.Reason)
+		if !s.graph.Back(w.ID) {
+			// Drawn to a node that comes later: nothing is done again, and
+			// what was found goes on to whoever is to look at it.
+			move.Sign = ""
+			e := agentproto.FlowEnter{Visit: s.nextVisit(0), Node: w.To, Round: s.roundAt(w.To), From: v.id, Wire: w.ID, Findings: t.Findings}
+			return []agentproto.FlowRecord{moveRec(move), {Kind: agentproto.FlowRecordEnter, Enter: &e}}
+		}
 		target, wire = w.To, w.ID
 	} else {
 		if join := s.graph.JoinAhead(node.ID); join != "" && t.Exit == agentproto.FlowExitNo {
@@ -276,7 +312,7 @@ func (s *State) Back(target, how, say, from string) ([]agentproto.FlowRecord, er
 	if !ok {
 		return nil, refuse("there is no node %q", target)
 	}
-	if !hasWork(node) && node.Kind != agentproto.FlowNodeCheck && node.Kind != agentproto.FlowNodeAsk && node.Kind != agentproto.FlowNodeWait && node.Kind != agentproto.FlowNodeBranch {
+	if !canGoBackTo(node) {
 		return nil, refuse("a run cannot be sent back to %s", orText(node.Name, "this node"))
 	}
 	if s.last(target) == nil {
@@ -376,7 +412,7 @@ func (s *State) Pass(node, why string) ([]agentproto.FlowRecord, error) {
 	}
 	move := agentproto.FlowMove{Hand: true, Off: ids(s.descendants(v.id))}
 	out := []agentproto.FlowRecord{{Kind: agentproto.FlowRecordOverrule, Overrule: &agentproto.FlowOverrule{Visit: v.id, Why: strings.TrimSpace(why)}}}
-	return append(out, s.forward(v, n, move, agentproto.FlowExitOK, nil)...), nil
+	return append(out, s.forward(v, n, move, agentproto.FlowExitOK, handed{})...), nil
 }
 
 // Skip passes over the node the flow stands at, this once.
@@ -397,7 +433,7 @@ func (s *State) Skip(node, why string) ([]agentproto.FlowRecord, error) {
 			exit = exits[0]
 		}
 		move := agentproto.FlowMove{Visit: v.id, Exit: exit, Skipped: true, Hand: true, Why: orText(strings.TrimSpace(why), agentproto.FlowWhySkipped.Text())}
-		return s.forward(v, n, move, exit, nil), nil
+		return s.forward(v, n, move, exit, s.along(v, n, v.given)), nil
 	}
 	return nil, refuse("the run does not stand at %s; switch the node off to leave it out", orText(n.Name, "this node"))
 }
@@ -460,7 +496,7 @@ func (s *State) Give(node string, to agentproto.FlowAgent, why string) ([]agentp
 }
 
 // Answer gives the user's answer to a visit that asks.
-func (s *State) Answer(visitID, exit, text string, covers []string) ([]agentproto.FlowRecord, error) {
+func (s *State) Answer(visitID, exit, text string, covers, pick []string) ([]agentproto.FlowRecord, error) {
 	v := s.byID[visitID]
 	if v == nil || !v.active() || v.wait == nil {
 		return nil, refuse("nothing is asked there now")
@@ -485,6 +521,7 @@ func (s *State) Answer(visitID, exit, text string, covers []string) ([]agentprot
 		if !slices.Contains(agentproto.FlowExitsOf(node), exit) {
 			return nil, refuse("%q is not an answer of this node", exit)
 		}
+		a.Pick = pick
 	default:
 		return nil, refuse("nothing is asked there now")
 	}

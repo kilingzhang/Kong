@@ -172,7 +172,7 @@ func TestALookWithWhatIsTheUsersNeedsTheirYes(t *testing.T) {
 			continue
 		}
 		w.must(kong, []agentproto.FlowRecord{{Kind: agentproto.FlowRecordWait, Wait: &agentproto.FlowWait{Visit: todos[0].Visit, For: agentproto.FlowWaitFirst}}}, nil)
-		recs, err = w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil)
+		recs, err = w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil, nil)
 		w.must(you, recs, err)
 		if todos = w.s.Next(); len(todos) != 1 || todos[0].Kind != TodoFact {
 			t.Fatalf("%s, after the yes: %+v", name, todos)

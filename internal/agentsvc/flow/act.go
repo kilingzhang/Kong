@@ -22,6 +22,13 @@ func Act(st *State, in agentproto.FlowAct, text string) ([]agentproto.FlowRecord
 	case agentproto.FlowDoEnd:
 		return []agentproto.FlowRecord{{Kind: agentproto.FlowRecordEnd, End: &agentproto.FlowEnd{How: agentproto.FlowStopped, Why: text}}}, nil
 	case agentproto.FlowDoBack:
+		if in.Node == "" && in.Stage != "" {
+			node, err := st.nodeOfStage(in.Stage)
+			if err != nil {
+				return nil, err
+			}
+			in.Node = node
+		}
 		return st.Back(in.Node, in.How, text, askedAhead(st, in.Node))
 	case agentproto.FlowDoAgain:
 		return st.Again(in.Node)
@@ -39,7 +46,7 @@ func Act(st *State, in agentproto.FlowAct, text string) ([]agentproto.FlowRecord
 		if visit == "" {
 			return nil, fmt.Errorf("%w: nothing is asked there now", ErrRefused)
 		}
-		return st.Answer(visit, in.Exit, text, in.Covers)
+		return st.Answer(visit, in.Exit, text, in.Covers, in.Pick)
 	case agentproto.FlowDoChange:
 		ops := NameOps(st.Drawing(), in.Ops)
 		next, err := Edit(st.Drawing(), ops)
@@ -47,7 +54,7 @@ func Act(st *State, in agentproto.FlowAct, text string) ([]agentproto.FlowRecord
 			return nil, err
 		}
 		if marks := next.Marks(); len(marks) > 0 {
-			return nil, fmt.Errorf("%w: with this change the Workflow does not add up: %s", ErrRefused, marks[0].Text)
+			return nil, fmt.Errorf("%w: with this change the Workflow does not add up: %s", ErrRefused, next.MarkWords(marks[0]))
 		}
 		return []agentproto.FlowRecord{{Kind: agentproto.FlowRecordNodes, Nodes: &agentproto.FlowNodes{Ops: ops, Why: text, Places: in.Places}}}, nil
 	case agentproto.FlowDoRestore:
@@ -63,7 +70,7 @@ func Act(st *State, in agentproto.FlowAct, text string) ([]agentproto.FlowRecord
 			return nil, err
 		}
 		if marks := next.Marks(); len(marks) > 0 {
-			return nil, fmt.Errorf("%w: with this change the Workflow does not add up: %s", ErrRefused, marks[0].Text)
+			return nil, fmt.Errorf("%w: with this change the Workflow does not add up: %s", ErrRefused, next.MarkWords(marks[0]))
 		}
 		return []agentproto.FlowRecord{{Kind: agentproto.FlowRecordNodes, Nodes: &agentproto.FlowNodes{Ops: ops, Why: text}}}, nil
 	}

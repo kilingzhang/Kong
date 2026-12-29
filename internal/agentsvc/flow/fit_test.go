@@ -284,7 +284,7 @@ func TestPuttingBackWhatWouldNotAddUpIsRefused(t *testing.T) {
 	w.run(20)
 	w.must(planner, nodes(w, "Nothing to review.", agentproto.FlowOp{Op: agentproto.FlowOpRemove, ID: "b"}, agentproto.FlowOp{Op: agentproto.FlowOpRemove, ID: "fix"},
 		wire("a", agentproto.FlowExitOK, "end")), nil)
-	if _, err := Act(w.s, agentproto.FlowAct{Do: agentproto.FlowDoRestore, Node: "fix"}, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not add up: No way leads here from Start.") {
+	if _, err := Act(w.s, agentproto.FlowAct{Do: agentproto.FlowDoRestore, Node: "fix"}, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `does not add up: "Fix": No way leads here from Start.`) {
 		t.Fatalf("Fix came back with nothing that leads to it: %v", err)
 	}
 	// With its judge first, both come back.

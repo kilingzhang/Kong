@@ -49,7 +49,7 @@ func newWorld(t fataler, d agentproto.FlowDrawing, worktree bool) *world {
 	w.work = func(string, int) (string, *agentproto.FlowVerdict) { return agentproto.FlowWorkDone, nil }
 	w.answer = func(string, int, bool) string { return agentproto.FlowExitOK }
 	w.rule = func(string, int) string { return "" }
-	start := agentproto.FlowStart{Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial}, Name: "Test", Drawing: d, Worktree: worktree}
+	start := agentproto.FlowStart{Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial}, Name: "Test", Drawing: d, Worktree: worktree, Mode: agentproto.RuntimeModeWorkspaceWrite}
 	if err := w.commit(you, agentproto.FlowRecord{Kind: agentproto.FlowRecordStart, Start: &start}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -123,13 +123,13 @@ func (w *world) act(t Todo) bool {
 		ok, out := w.fact(t.Node.ID, t.Cond, v.Round)
 		return rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordFact, Fact: &agentproto.FlowFact{Visit: t.Visit, Cond: t.Cond, OK: ok, Output: out}})
 	case TodoFirst, TodoAsk:
-		wait := agentproto.FlowWaitUser
+		wait, text := agentproto.FlowWaitUser, t.Node.Work
 		if t.Kind == TodoFirst {
-			wait = agentproto.FlowWaitFirst
+			wait, text = agentproto.FlowWaitFirst, agentproto.FlowWhyReaches.Text(t.Node.Name)
 		}
-		rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordWait, Wait: &agentproto.FlowWait{Visit: t.Visit, For: wait, Text: t.Node.Work}})
+		rec(agentproto.FlowRecord{Kind: agentproto.FlowRecordWait, Wait: &agentproto.FlowWait{Visit: t.Visit, For: wait, Text: text}})
 		if exit := w.answer(t.Node.ID, v.Round, t.Kind == TodoFirst); exit != "" {
-			recs, err := w.s.Answer(t.Visit, exit, "", nil)
+			recs, err := w.s.Answer(t.Visit, exit, "", nil, nil)
 			w.must(you, recs, err)
 		}
 		return true
@@ -584,7 +584,7 @@ func TestGivingAwayKeepsTheUsersYes(t *testing.T) {
 	if w.run(100); w.s.AskedVisit("merge") != asked {
 		t.Fatal("the question stands as it was")
 	}
-	recs, err = w.s.Answer(asked, agentproto.FlowExitOK, "", nil)
+	recs, err = w.s.Answer(asked, agentproto.FlowExitOK, "", nil, nil)
 	w.must(you, recs, err)
 	w.run(100)
 	recs, err = w.s.Give("merge", agentproto.FlowAgent{Computer: "win-1"}, "")
@@ -768,7 +768,7 @@ func TestSkipAnswerPauseAndEnd(t *testing.T) {
 	if got := w.active(); !slices.Equal(got, []string{"agree"}) {
 		t.Fatalf("at %v", got)
 	}
-	if _, err := w.s.Answer(w.s.AskedVisit("agree"), "maybe", "", nil); !errors.Is(err, ErrRefused) {
+	if _, err := w.s.Answer(w.s.AskedVisit("agree"), "maybe", "", nil, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("an answer the node does not have: %v", err)
 	}
 	if _, err := w.s.Skip("build", ""); !errors.Is(err, ErrRefused) {
@@ -778,7 +778,7 @@ func TestSkipAnswerPauseAndEnd(t *testing.T) {
 	w.must(you, recs, err)
 	w.run(100)
 	// Acceptance asks next; "accept and merge" covers the merge.
-	recs, err = w.s.Answer(w.s.AskedVisit("accept"), agentproto.FlowExitOK, "", []string{"merge"})
+	recs, err = w.s.Answer(w.s.AskedVisit("accept"), agentproto.FlowExitOK, "", []string{"merge"}, nil)
 	w.must(you, recs, err)
 	w.must(you, []agentproto.FlowRecord{{Kind: agentproto.FlowRecordPause, Pause: &agentproto.FlowPause{}}}, nil)
 	if len(w.s.Next()) != 0 || w.s.Summary().State != agentproto.FlowPaused {
@@ -829,7 +829,7 @@ func TestChangingTheDrawingOfARun(t *testing.T) {
 	if len(view.Marks) != 0 || len(view.Changes) != 1 || view.Changes[0].By.ID != "s-plan" {
 		t.Fatalf("marks %+v, changes %+v", view.Marks, view.Changes)
 	}
-	recs, err := w.s.Answer(w.s.AskedVisit("agree"), agentproto.FlowExitOK, "", nil)
+	recs, err := w.s.Answer(w.s.AskedVisit("agree"), agentproto.FlowExitOK, "", nil, nil)
 	w.must(you, recs, err)
 	w.run(200)
 	got := w.path()
@@ -910,7 +910,7 @@ func TestKongRunsACommandAnAgentPutInOnlyAfterTheUsersYes(t *testing.T) {
 	if todos := w.s.Next(); len(todos) != 0 {
 		t.Fatalf("it waits for the user: %+v", todos)
 	}
-	recs, err := w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil)
+	recs, err := w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil, nil)
 	w.must(you, recs, err)
 	todos = w.s.Next()
 	if len(todos) == 0 || todos[0].Kind != TodoFact {

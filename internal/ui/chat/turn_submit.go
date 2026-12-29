@@ -307,7 +307,7 @@ type createSessionTurnPlan struct {
 	cleanMentions     []agentproto.MentionInput
 	clearCreatingPane func() *AgentRenderItem
 	restoreOnError    func()
-	issue             *agentproto.IssueRef // the task the chat is started for
+	about             paneAbout // what the chat is started for
 }
 
 func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
@@ -344,11 +344,11 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.Mentions = nil
 		pv.ResetComposerTransientState()
 	}
-	var issue *agentproto.IssueRef
+	var about paneAbout
 	if pv != nil {
-		issue = pv.Issue
+		about = pv.paneAbout
 	}
-	if pv == nil || !pv.ApartDraft {
+	if !about.ApartDraft {
 		a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
 	}
 	effEngine := strings.TrimSpace(req.Engine)
@@ -434,7 +434,8 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 	pendingOrch := ""
 	var launchStrategy *agentproto.WorkspaceStrategy
-	if pv != nil && req.Workflow == nil { // a run says itself where it works
+	// A run says itself where it works, and a chat about one changes no code.
+	if pv != nil && req.Workflow == nil && about.Talk.About == "" {
 		pendingOrch = pv.PendingOrchestrationID
 		pv.WtPicker.UseProject(projectID)
 		st := pv.WtPicker.EffectiveStrategy(a.Host.WorktreeUI().ResolvedSettingsForProject(projectID))
@@ -449,7 +450,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode, providerInstanceID: providerInstanceID,
 		atomicInitialTurn: pendingOrch != OrchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
-		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError, issue: issue,
+		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError, about: about,
 	}
 	if pv != nil && blk != nil {
 		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
@@ -510,8 +511,11 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		if plan.sid != plan.projectSID {
 			params["project_host"] = a.gwMgr.DeviceForServer(plan.projectSID)
 		}
-		if plan.issue != nil {
-			params["issue"] = plan.issue
+		if plan.about.Issue != nil {
+			params["issue"] = plan.about.Issue
+		}
+		if plan.about.Talk.About != "" {
+			params["flow_talk"] = plan.about.Talk
 		}
 		if plan.providerInstanceID != "" {
 			params["user_selection"] = map[string]any{"provider_instance_id": plan.providerInstanceID}

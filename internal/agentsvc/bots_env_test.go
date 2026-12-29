@@ -326,6 +326,17 @@ func newBotEnvAt(t *testing.T, stateDir, systemOneURL string) *botEnv {
 			env.alerts = append(env.alerts, n)
 			return env.alertRetry, env.alertErr
 		},
+		OnFlowNotice: func(n agentproto.FlowNotice) {
+			env.mu.Lock()
+			defer env.mu.Unlock()
+			env.flowNotices = append(env.flowNotices, n)
+		},
+		SendFlowAlert: func(_ context.Context, n agentproto.FlowNotice) (bool, error) {
+			env.mu.Lock()
+			defer env.mu.Unlock()
+			env.flowAlerts = append(env.flowAlerts, n)
+			return true, env.flowAlertErr
+		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

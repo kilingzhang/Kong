@@ -122,9 +122,9 @@ func TestWhatSaidNoIsRunAgainOrCountedAsPassed(t *testing.T) {
 	s.shot("run-counted-as-passed")
 }
 
-// "Change it" on a node that asks opens the card that says where the work
-// goes back to and how: the drawn way by default, any earlier node by a
-// press on it, going on from what is there or starting over.
+// "Change it" on a node that asks opens its panel with the caret in the field:
+// what is written there goes back the drawn way by itself, and the user picks an
+// earlier node, or starting over.
 func TestTheUserSendsTheWorkBack(t *testing.T) {
 	a := newFakeApp()
 	a.development("run-1", wanted, play().asking("accept"))
@@ -132,20 +132,29 @@ func TestTheUserSendsTheWorkBack(t *testing.T) {
 
 	s.pressAnswer("accept", agentproto.FlowExitNo)
 	if calls := a.takeCalls(); len(calls) != 0 {
-		t.Fatalf("the answer went off before the card was filled: %v", calls)
+		t.Fatalf("the answer went off before anything was said: %v", calls)
 	}
-	s.has(tx.FlowBackTitle(tx.FlowWordBuild()), tx.FlowBackGoOn(), tx.FlowBackOver(), tx.FlowBackGoOnHint(), tx.FlowBackPick())
-	s.shot("back-card")
+	// Return without a word does nothing: silence is never an answer.
+	s.Key(0, ui.KeyEnter)
+	s.settle()
+	if calls := a.takeCalls(); len(calls) != 0 {
+		t.Fatalf("nothing was written, and it sent %v", calls)
+	}
 
 	// The drawn way with a reason is the plain answer "change it".
-	s.press(tx.FlowBackWhy())
-	s.Type("The spinner never stops")
+	s.say("The spinner never stops")
+	s.has(tx.FlowSaysCheck(tx.FlowWordBuild()))
+	s.hasNot(tx.FlowYesAnd(tx.FlowWordMerge()))
+	if b := s.ctl.board; b.aim != "build" {
+		t.Fatalf("the canvas shows the way to %q", b.aim)
+	}
+	s.shot("say-back")
+	s.Key(0, ui.KeyEnter)
 	s.settle()
-	s.press(tx.FlowBackGo())
 	if got := s.sent(); got != `act {"flow":"run-1","do":"answer","node":"accept","exit":"no","text":"The spinner never stops"}` {
 		t.Fatalf("the answer was sent as %s", got)
 	}
-	s.hasNot(tx.FlowBackGoOn())
+	s.hasNot(tx.FlowSaysCheck(tx.FlowWordBuild()))
 	if got := s.states("build", "accept"); got != "build:done accept:asking" {
 		t.Fatalf("after the way back the run stands at %s", got)
 	}
@@ -153,21 +162,16 @@ func TestTheUserSendsTheWorkBack(t *testing.T) {
 		t.Errorf("build is in round %d and was given %+v", n.round, n.visit)
 	}
 
-	// The view stays with the node the work went back to; a press on where
-	// the run stands goes to the node that asks again.
-	s.press(tx.FlowRunAsksAt(tx.FlowWordYouAccept()))
-	// Further back than the drawn way, and from scratch: a press on the node.
-	s.pressAnswer("accept", agentproto.FlowExitNo)
-	s.press(tx.FlowFit())
-	s.pressNode("plan")
-	s.has(tx.FlowBackTitle(tx.FlowWordPlan()))
-	s.press(tx.FlowBackOver())
-	s.has(tx.FlowBackOverHint())
-	s.shot("back-card-start-over")
-	s.press(tx.FlowBackWhy())
-	s.Type("Wrong approach")
-	s.settle()
-	s.press(tx.FlowBackGo())
+	// Further back than the drawn way, and from scratch: both are picked under
+	// the words.
+	s.press(tx.FlowSayResult())
+	s.say("Wrong approach")
+	s.choose(tx.FlowSaysCheck(tx.FlowWordBuild()), tx.FlowSaysPickBack(tx.FlowWordPlan()))
+	s.has(tx.FlowSaysCheck(tx.FlowWordPlan()))
+	s.choose(tx.FlowSaysCheck(tx.FlowWordPlan()), tx.FlowSaysPickOver(tx.FlowWordPlan()))
+	s.has(tx.FlowSaysOver(tx.FlowWordPlan()))
+	s.shot("say-over")
+	s.press(tx.AgentSend())
 	if got := s.sent(); got != `act {"flow":"run-1","do":"back","node":"plan","how":"over","text":"Wrong approach"}` {
 		t.Fatalf("going back was sent as %s", got)
 	}
@@ -181,9 +185,11 @@ func TestTheUserSendsTheWorkBack(t *testing.T) {
 	}
 
 	// From the bar of a node, with no node that asks: straight to the card.
+	s.press(tx.FlowPanelClose())
+	s.press(tx.FlowFit())
 	s.tool("plan", agentproto.FlowDoBack)
 	s.has(tx.FlowBackTitle(tx.FlowWordPlan()))
-	s.hasNot(tx.FlowBackPick())
+	s.shot("back-card")
 	s.press(tx.FlowCancel())
 	s.hasNot(tx.FlowBackGoOn())
 }
@@ -287,13 +293,13 @@ func TestARunIsPausedEndedAndRemoved(t *testing.T) {
 	if got := s.sent(); got != `act {"flow":"run-1","do":"end"}` {
 		t.Fatalf("end was sent as %s", got)
 	}
-	s.has(tx.FlowRunStopped(), tx.FlowListOver(), tx.FlowRemove())
+	s.has(tx.FlowRunStopped(), tx.FlowListOver())
 	s.hasNot(tx.FlowListRunning())
 	if s.offered(tx.FlowPause()) || s.offered(tx.FlowEnd()) {
 		t.Error("a run that is over can be paused or ended")
 	}
 
-	s.press(tx.FlowRemove())
+	s.choose(tx.FlowMore(), tx.FlowRemove())
 	s.has(tx.FlowRemoveTitle(wanted), tx.FlowRemoveText())
 	s.shot("run-remove")
 	if calls := a.takeCalls(); len(calls) != 0 {
@@ -362,12 +368,17 @@ func TestAWorkflowIsStartedInAChat(t *testing.T) {
 func TestANarrowWindowAndAComputerOutOfReach(t *testing.T) {
 	a := newFakeApp()
 	a.development("run-1", wanted, play("build"))
-	s := showPage(t, a, 620, 760)
+	s := showPage(t, a, 750, 760)
 	s.hasNot(tx.FlowListBuiltIn())
 	s.has(wanted, tx.FlowPause(), tx.FlowEnd(), tx.FlowWordDevelopment())
 	s.shot("narrow-run")
-	// A strip with less room still leaves out the Workflow's name, and its
-	// buttons are icons that say what they do.
+	// The Workflow's name is the first to leave when the strip gets narrow,
+	// so that no button is pushed over its edge.
+	s.resize(620, 760)
+	s.settle()
+	s.has(wanted, tx.FlowPause(), tx.FlowEnd())
+	s.hasNot(tx.FlowWordDevelopment())
+	// With less room still its buttons are icons that say what they do.
 	s.resize(440, 760)
 	s.settle()
 	s.has(wanted, tx.FlowPause(), tx.FlowEnd())

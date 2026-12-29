@@ -66,6 +66,8 @@ func runClearContextTurn(t *testing.T, svc *Service, sessionID, prompt string) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// What is left of the turn still writes to the chat's history.
+	svc.sched.schedWG.Wait()
 }
 
 func startedHandoffs(drv *crossEngineSteerMockDriver) []*agentproto.HandoffBundle {

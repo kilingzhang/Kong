@@ -163,6 +163,15 @@ type SubsystemHost interface {
 	// RenderFlowLine draws the Workflow run that a chat started as a line over
 	// its message box, and nothing for a chat with no run under way.
 	RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32)
+	// FlowTalkNow is what the words of a chat about talk change now: nothing once
+	// that run is over, and a run of an ordinary chat while its canvas stands
+	// beside it.
+	FlowTalkNow(blk *kit.UIBlock, talk agentproto.FlowTalk) agentproto.FlowTalk
+	// FlowTalkName is what a new chat about a Workflow or a run is called.
+	FlowTalkName(tx locales.Messages, talk agentproto.FlowTalk) string
+	// FlowTries draws a few sentences to begin a Workflow with; nil where an
+	// empty canvas beside the chat says them.
+	FlowTries(c *ui.Context, p kit.Palette, blk *kit.UIBlock, talk agentproto.FlowTalk) func()
 	// FlowStart is what a message box knows of the Workflows; nil without them.
 	FlowStart() FlowStart
 	// RenderRoomPane draws the room a chat block shows.

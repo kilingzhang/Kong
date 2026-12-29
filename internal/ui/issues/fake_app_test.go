@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"maps"
 	"os"
@@ -32,6 +35,7 @@ func ago(d time.Duration) int64 { return testNow.Add(-d).UnixMilli() }
 // fakeApp is the app around the tasks, and the computers that keep them. The
 // tasks follow the same rules as at their real home.
 type fakeApp struct {
+	drawn    map[string]ui.ImageSource // the pictures of comments, by name
 	store    *agentchat.IssuesController
 	choices  prefs.TaskPreferences
 	states   map[string]*home.State
@@ -56,8 +60,10 @@ type fakeApp struct {
 	me     kit.UserPicture
 	// moves draws with motion, which most tests do without.
 	moves bool
-	// runs are the runs of Workflows that tasks were handed to, by run.
-	runs map[string]string
+	// flows are the runs of Workflows on dev-remote, and runs those the app
+	// knows of.
+	flows *agentchat.FlowsController
+	runs  []agentproto.FlowSummary
 }
 
 const (
@@ -78,6 +84,7 @@ func newFakeApp() *fakeApp {
 		a.devices[i].ServerID = a.devices[i].Host
 	}
 	a.store = agentchat.NewIssuesController(&fakeStoreHost{a})
+	a.flows = agentchat.NewFlowsController(&fakeStoreHost{a})
 	return a
 }
 
@@ -176,11 +183,18 @@ func (h *fakeStoreHost) IssueResource(r agentproto.Resource) (agentproto.Resourc
 
 func (h *fakeStoreHost) CallServerNode(_ context.Context, sid, method string, params, out any) error {
 	a := h.a
-	if !strings.HasSuffix(method, ".list") && !strings.HasSuffix(method, ".get") && !strings.HasSuffix(method, ".requests") {
+	if list, ok := out.(*agentproto.FlowListOutput); ok && sid == devRemote {
+		list.Flows = a.runs
+	}
+	if !strings.HasSuffix(method, ".list") && !strings.HasSuffix(method, ".get") && !strings.HasSuffix(method, ".requests") && !strings.HasSuffix(method, ".shelf") {
 		raw, _ := json.Marshal(params)
 		a.calls = append(a.calls, strings.TrimPrefix(method, "agent.issue.")+" "+string(raw))
 	}
 	switch in := params.(type) {
+	case agentproto.FlowAct:
+		if a.refuse != nil {
+			return a.refuse
+		}
 	case agentproto.IssueListInput:
 		for _, id := range slices.Sorted(maps.Keys(a.states)) {
 			if a.at[id] == sid {
@@ -329,10 +343,14 @@ func (a *fakeApp) ChatPlace(sess agentproto.Session) (string, string) {
 	}
 	return project, a.DeviceLabel(a.at[sess.ID])
 }
-func (a *fakeApp) UserPicture() kit.UserPicture { return a.me }
-func (a *fakeApp) ChatBeside() string           { return a.beside }
-func (a *fakeApp) OwnRun(issueID string, run agentproto.Resource) bool {
-	return a.runs[run.ID] == issueID
+func (a *fakeApp) UserPicture() kit.UserPicture      { return a.me }
+func (a *fakeApp) ChatBeside() string                { return a.beside }
+func (a *fakeApp) Flows() *agentchat.FlowsController { return a.flows }
+
+// goes has a run of a Workflow work on a task.
+func (a *fakeApp) goes(issueID string, run agentproto.FlowSummary) {
+	run.Owner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: a.at[issueID], ID: issueID}
+	a.runs = append(a.runs, run)
 }
 
 // FlowWord shows the names that come with Kong in the language of the tests.
@@ -383,6 +401,20 @@ func (a *fakeApp) QueueToast(kind, title, detail string) {
 	}
 }
 func (a *fakeApp) FormatError(err error) string { return err.Error() }
+func (a *fakeApp) StartWorkflow(e *agentchat.IssueEntry) {
+	a.opened = append(a.opened, "workflow for "+e.ID)
+}
+
+// IssuePicture has a picture of its own for every name.
+func (a *fakeApp) IssuePicture(_ *agentchat.IssueEntry, f agentproto.IssueFile) kit.Picture {
+	if strings.HasPrefix(f.Name, "gone") {
+		return kit.Picture{Gone: true}
+	}
+	return kit.Picture{Src: a.pictureNamed(f.Name), W: 900, H: 600}
+}
+func (a *fakeApp) OpenIssuePictures(_ *agentchat.IssueEntry, files []agentproto.IssueFile, i int) {
+	a.opened = append(a.opened, fmt.Sprintf("picture %s of %d", files[i].Name, len(files)))
+}
 func (a *fakeApp) OpenIssueFile(_ *agentchat.IssueEntry, f agentproto.IssueFile) {
 	a.opened = append(a.opened, "file "+f.Path)
 }
@@ -623,4 +655,26 @@ func request(n int64, title, state, checks string) agentproto.ResourceLink {
 		Resource: agentproto.Resource{Kind: agentproto.ResourceRequest, ID: fmt.Sprintf("https://github.com/acme/kong/pull/%d", n)}, Relation: agentproto.RelationProduced,
 		ResourceSeen: agentproto.ResourceSeen{Title: title, Number: n, State: state, Checks: checks},
 	}
+}
+
+// pictureNamed is a window of an app, more or less, in a colour of its own for
+// every name.
+func (a *fakeApp) pictureNamed(name string) ui.ImageSource {
+	if a.drawn[name] == nil {
+		img := image.NewRGBA(image.Rect(0, 0, 900, 600))
+		fill := func(x0, y0, x1, y1 int, c color.RGBA) {
+			draw.Draw(img, image.Rect(x0, y0, x1, y1), image.NewUniform(c), image.Point{}, draw.Src)
+		}
+		fill(0, 0, 900, 600, color.RGBA{250, 249, 246, 255})
+		fill(0, 0, 900, 60, color.RGBA{uint8(90 + 40*len(name)%120), 150, 140, 255})
+		for y := 90; y < 580; y += 46 {
+			fill(40, y, 300, y+18, color.RGBA{190, 188, 182, 255})
+			fill(420, y, 860, y+18, color.RGBA{222, 220, 214, 255})
+		}
+		if a.drawn == nil {
+			a.drawn = map[string]ui.ImageSource{}
+		}
+		a.drawn[name] = ui.NewBitmap(img)
+	}
+	return a.drawn[name]
 }

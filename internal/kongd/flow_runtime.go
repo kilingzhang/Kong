@@ -401,8 +401,13 @@ func (f flowFolders) Restore(ctx context.Context, dir, ref string) error {
 	return worktree.RestoreSnapshot(ctx, dir, ref)
 }
 
-func (f flowFolders) Changed(ctx context.Context, dir, since string) ([]string, error) {
-	return worktree.ChangedSince(ctx, dir, since)
+func (f flowFolders) Changed(ctx context.Context, dir, since string) ([]workflow.Change, error) {
+	files, err := worktree.ChangedSince(ctx, dir, since)
+	out := make([]workflow.Change, len(files))
+	for i, c := range files {
+		out[i] = workflow.Change(c)
+	}
+	return out, err
 }
 
 func (f flowFolders) Drop(ctx context.Context, projectID string, folder workflow.Folder, keeps string) error {

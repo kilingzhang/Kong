@@ -14,7 +14,8 @@ import (
 // not add up afterwards: Marks says so, and such a Workflow cannot be
 // started, but it can be drawn on.
 func Edit(d agentproto.FlowDrawing, ops []agentproto.FlowOp) (agentproto.FlowDrawing, error) {
-	out := d.Clone()
+	out, placed := d.Clone(), d.HasPlaces()
+	var fresh []string
 	node := func(id string) int {
 		return slices.IndexFunc(out.Nodes, func(n agentproto.FlowNode) bool { return n.ID == id })
 	}
@@ -28,6 +29,9 @@ func Edit(d agentproto.FlowDrawing, ops []agentproto.FlowOp) (agentproto.FlowDra
 				return d, refuse("there is a node %q already", op.Node.ID)
 			}
 			out.Nodes = append(out.Nodes, op.Node.Clone())
+			if op.Node.X == 0 && op.Node.Y == 0 {
+				fresh = append(fresh, op.Node.ID)
+			}
 		case agentproto.FlowOpSet:
 			if op.Node == nil {
 				return d, refuse("a changed node comes whole")
@@ -39,7 +43,10 @@ func Edit(d agentproto.FlowDrawing, ops []agentproto.FlowOp) (agentproto.FlowDra
 			if out.Nodes[i].Kind != op.Node.Kind {
 				return d, refuse("a node keeps its kind; take it out and add another")
 			}
-			out.Nodes[i] = op.Node.Clone()
+			x, y := out.Nodes[i].X, out.Nodes[i].Y
+			if out.Nodes[i] = op.Node.Clone(); op.Node.X == 0 && op.Node.Y == 0 {
+				out.Nodes[i].X, out.Nodes[i].Y = x, y // not said, so it stays
+			}
 		case agentproto.FlowOpRemove:
 			i := node(op.ID)
 			if i < 0 {
@@ -105,8 +112,11 @@ func Edit(d agentproto.FlowDrawing, ops []agentproto.FlowOp) (agentproto.FlowDra
 				out.Notes = append(out.Notes, *op.Note)
 			}
 		default:
-			return d, refuse("unknown change %q", op.Op)
+			return d, refuse("there is no change %q. It is one of add, set, remove, off, on, wire, unwire", op.Op)
 		}
+	}
+	if placed {
+		place(&out, append(fresh, astray(d, out)...))
 	}
 	return out, nil
 }
@@ -157,6 +167,10 @@ func NameOps(d agentproto.FlowDrawing, ops []agentproto.FlowOp) []agentproto.Flo
 			if n.Who != nil {
 				n.Who.Same = name(n.Who.Same)
 			}
+			if n.Body != nil {
+				body := NameWires(*n.Body)
+				n.Body = &body
+			}
 			out[i].Node = &n
 		case op.Wire != nil:
 			w := *op.Wire
@@ -176,4 +190,28 @@ func NameOps(d agentproto.FlowDrawing, ops []agentproto.FlowOp) []agentproto.Flo
 		}
 	}
 	return out
+}
+
+// NameWires gives the wires of a whole drawing the IDs they came without, those
+// inside an Each too.
+func NameWires(d agentproto.FlowDrawing) agentproto.FlowDrawing {
+	used := map[string]bool{}
+	for _, w := range d.Wires {
+		used[w.ID] = true
+	}
+	d = d.Clone()
+	next := 1
+	for i := range d.Wires {
+		for ; d.Wires[i].ID == ""; next++ {
+			if id := "w" + strconv.Itoa(next); !used[id] {
+				d.Wires[i].ID = id
+			}
+		}
+	}
+	for i := range d.Nodes {
+		if body := d.Nodes[i].Body; body != nil {
+			*body = NameWires(*body)
+		}
+	}
+	return d
 }

@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -128,9 +130,17 @@ func RestoreSnapshot(ctx context.Context, dir, snapshot string) error {
 	return nil
 }
 
-// ChangedSince lists the files of dir that differ from a commit or a branch,
-// files that are not committed and new files included.
-func ChangedSince(ctx context.Context, dir, since string) ([]string, error) {
+// Change is a file that differs: how many lines came and went, none for one
+// that has no lines, and whether it was not there before.
+type Change struct {
+	Path           string
+	Added, Removed int
+	New            bool
+}
+
+// ChangedSince lists the files of dir that differ from a commit or a branch, by
+// their paths, files that are not committed and new files included.
+func ChangedSince(ctx context.Context, dir, since string) ([]Change, error) {
 	if strings.TrimSpace(since) == "" {
 		return nil, errors.New("nothing to compare with")
 	}
@@ -138,17 +148,31 @@ func ChangedSince(ctx context.Context, dir, since string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := mustGit(ctx, dir, nil, "diff", "--name-only", "--no-renames", "-z", since, tree)
+	out, err := mustGit(ctx, dir, nil, "diff", "--raw", "--numstat", "--no-renames", "-z", since, tree)
 	if err != nil {
 		return nil, err
 	}
-	var files []string
-	for _, name := range strings.Split(out, "\x00") {
-		if name != "" {
-			files = append(files, name)
+	// First ":100644 100644 old new M" and a path for each file, then "added
+	// removed path" with tabs, and "-" for the lines of a binary file.
+	added := map[string]bool{}
+	var files []Change
+	parts := strings.Split(out, "\x00")
+	for i := 0; i < len(parts); i++ {
+		if strings.HasPrefix(parts[i], ":") && i+1 < len(parts) {
+			added[parts[i+1]] = strings.HasSuffix(parts[i], " A")
+			i++
+			continue
 		}
+		f := strings.SplitN(parts[i], "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		plus, _ := strconv.Atoi(f[0])
+		minus, _ := strconv.Atoi(f[1])
+		files = append(files, Change{Path: f[2], Added: plus, Removed: minus, New: added[f[2]]})
 	}
-	return uniqueSorted(files), nil
+	slices.SortFunc(files, func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
+	return files, nil
 }
 
 // DropSnapshots forgets the named snapshots under a prefix. The commits go

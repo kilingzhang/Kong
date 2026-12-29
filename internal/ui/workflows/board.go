@@ -95,8 +95,9 @@ type wire struct {
 	agentproto.FlowWire
 	back, up bool
 	// label is the word on its tag: why the work goes this way. A way
-	// forward that is its node's only one has none.
+	// forward that is its node's only one has none. wide is the room it takes.
 	label string
+	wide  float32
 	// born draws the wire in, hot lights it.
 	born, hot float32
 	// times is how often the run took it, and trip how far something is on
@@ -202,9 +203,7 @@ type board struct {
 	// far is how much the canvas shows as from far away: names only.
 	far  float32
 	mini minimap
-	// picture is how the user looks, decoded once.
-	picture ui.ImageSource
-	tried   bool
+	portrait
 	// card asks how to send the run back, and before is the view the card
 	// moved away from, which comes back when the card goes.
 	card   *backCard
@@ -218,18 +217,48 @@ type board struct {
 	past *past
 	fits *fitList
 	cost *costList
+	// unfold are the lists of a result that show all they have.
+	unfold map[string]bool
 	// marks say what does not add up in the Workflow, menu asks what a new
 	// node is, and pill is the wire whose buttons show.
 	marks []agentproto.FlowMark
-	// agentsFor is the node for which the agents of the computer were asked.
-	// agentsAt are the computers that were asked for it.
+	forUser
+	sayings
+	askedAgents
+	menu *kindMenu
+	pill string
+}
+
+// portrait is how the user looks, decoded once.
+type portrait struct {
+	picture ui.ImageSource
+	tried   bool
+}
+
+// askedAgents says for which node the agents of computers were asked, and which
+// computers were.
+type askedAgents struct {
 	agentsFor string
 	agentsAt  map[string]bool
-	menu      *kindMenu
-	pill      string
-	// placeH is the height of the question where a change counts while it goes
-	// over an open panel, 0 where it stands beside one.
-	placeH float32
+}
+
+// forUser is what there is for the user: what an agent changed last, and of a
+// run its question, or what came of it.
+type forUser struct {
+	news *news
+	// ask is what the run asks now, while asks is set. write puts the caret
+	// where the answer is written, and aim is the node that the written words
+	// send the work back to.
+	ask   agentproto.FlowDecision
+	asks  bool
+	write bool
+	aim   string
+	// made is what came of a run that is over, and reads says that the user
+	// reads all of it.
+	made  *agentproto.FlowOutcome
+	reads bool
+	// seen is the visit whose node was picked to show one of them.
+	seen string
 }
 
 // look is a view: a zoom and the place in its middle.
@@ -272,17 +301,6 @@ func (b *board) node(id string) *node {
 	return nil
 }
 
-// hasPlaces reports whether the nodes of a drawing were given places. One
-// whose nodes all lie at the same point was not: the canvas lays it out.
-func hasPlaces(d agentproto.FlowDrawing) bool {
-	for _, n := range d.Nodes[min(1, len(d.Nodes)):] {
-		if n.X != d.Nodes[0].X || n.Y != d.Nodes[0].Y {
-			return true
-		}
-	}
-	return false
-}
-
 // load takes a drawing onto the canvas. Nodes and wires that were there keep
 // their place and what they were doing; new ones come in.
 func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
@@ -306,7 +324,7 @@ func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
 	}
 	// Without places of its own, a drawing is laid out again whenever a node
 	// came, went, or changed its size, and whenever the way forward changed.
-	placed, changed := hasPlaces(d), len(old) != len(d.Nodes)
+	placed, changed := d.HasPlaces(), len(old) != len(d.Nodes)
 	for _, w := range d.Wires {
 		if !b.graph.Back(w.ID) {
 			if way := [2]string{w.From, w.To}; ways[way] {
@@ -330,6 +348,9 @@ func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
 		case n.Name != dn.Name || n.Kind != dn.Kind || n.Reaches != dn.Reaches:
 			n.FlowNode, n.w = dn, 0
 			changed, b.sized = true, false
+		case n.Kind == agentproto.FlowNodeJoin && b.waysInto(n.ID) != waysInto(d, n.ID):
+			// It has a dot for every way in, and is as wide as they need.
+			n.FlowNode, n.w, b.sized = dn, 0, false
 		default:
 			n.FlowNode = dn
 		}
@@ -362,7 +383,10 @@ func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
 		w.FlowWire = dw
 		w.back = b.graph.Back(dw.ID)
 		w.up = w.back && dw.Exit == agentproto.FlowExitStuck
-		w.label = b.wireLabel(dw, w.back, tx)
+		said := w.label
+		if w.label = b.wireLabel(dw, w.back, tx); !w.back && w.label != said {
+			b.sized, b.placed = false, placed // its nodes make room for the word
+		}
 		b.wires = append(b.wires, w)
 	}
 	b.areas = b.areas[:0]
@@ -404,6 +428,12 @@ func (b *board) wireLabel(w agentproto.FlowWire, back bool, tx locales.Messages)
 func (b *board) follow(e *agentchat.FlowEntry, f *agentproto.Flow) {
 	seen := b.run != nil
 	b.run, b.entry, b.seq = f, e, f.LastSeq
+	b.ask, b.asks = f.Decision()
+	if b.made = nil; f.State == agentproto.FlowOver {
+		if out, ok := f.Outcome(); ok {
+			b.made = &out
+		}
+	}
 	states := map[string]agentproto.FlowNodeState{}
 	for _, s := range f.Nodes {
 		states[s.Node] = s
@@ -617,10 +647,10 @@ func (b *board) tidy(glide bool) {
 	for _, n := range b.nodes {
 		nodes = append(nodes, layout.Node{ID: n.ID, W: n.w, H: n.base()})
 	}
-	var wires [][2]string
+	var wires []layout.Wire
 	for _, w := range b.wires {
 		if !w.back {
-			wires = append(wires, [2]string{w.From, w.To})
+			wires = append(wires, layout.Wire{From: w.From, To: w.To, Word: w.wide})
 		}
 	}
 	at, err := layout.Places(nodes, wires)
@@ -752,8 +782,8 @@ func (b *board) tick(now time.Time, still bool) bool {
 			hot = 1
 		case b.run == nil && b.drag.mode == "" && (b.ptr.node == w.From || b.ptr.node == w.To):
 			hot = 1
-		case b.card != nil && b.card.wire == w:
-			hot = 1 // the way the open card would take
+		case b.aims(w):
+			hot = 1 // the way the written words send the work
 		}
 		step(&w.hot, hot, 14)
 		if w.hot > 0 && w.back {
@@ -768,6 +798,25 @@ func (b *board) tick(now time.Time, still bool) bool {
 	}
 	b.moving = moving
 	return moving
+}
+
+// waysInto is how many ways lead into a node, and of a board into one it shows.
+func waysInto(d agentproto.FlowDrawing, id string) (ways int) {
+	for _, w := range d.Wires {
+		if w.To == id {
+			ways++
+		}
+	}
+	return ways
+}
+
+func (b *board) waysInto(id string) (ways int) {
+	for _, w := range b.wires {
+		if w.To == id {
+			ways++
+		}
+	}
+	return ways
 }
 
 // height is how tall a node wants to be now: it grows while it asks, while a

@@ -64,6 +64,26 @@ func TestBotAlertReachesThePhone(t *testing.T) {
 		t.Fatalf("an approval without a text: %+v, %v", got[1], err)
 	}
 
+	// A run that needs the user says so in the phone's language. It has no link
+	// to a chat: its ID leads the tap to it.
+	s := &Server{}
+	s.transports.liveActivity = p
+	for _, tc := range []struct {
+		n    agentproto.FlowNotice
+		says string
+	}{
+		{agentproto.FlowNotice{Says: "行距改成 1.6"}, "等你决定：行距改成 1.6"}, {agentproto.FlowNotice{}, "等你决定"}, {agentproto.FlowNotice{Paused: true}, "停下来了，需要你看一下"},
+	} {
+		tc.n.Flow, tc.n.Title = "flow_1a2b", "手机上的行距"
+		if retry, err := s.sendFlowAlert(context.Background(), tc.n); retry || err != nil {
+			t.Fatalf("sendFlowAlert = %v, %v", retry, err)
+		}
+		want := relay.APNSAlertRequest{Token: token, Environment: "sandbox", Title: "手机上的行距", Body: tc.says, CollapseID: "flow_1a2b"}
+		if last := got[len(got)-1]; last != want {
+			t.Fatalf("alert = %+v, want %+v", last, want)
+		}
+	}
+
 	for _, tc := range []struct {
 		status int
 		retry  bool

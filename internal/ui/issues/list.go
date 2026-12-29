@@ -590,6 +590,9 @@ func (d *pen) rowTags(c *ui.Context, t *task, tight, stage bool) {
 			d.pill(c, "label"+itoa(int64(i)), func() { word(l) })
 		}
 	}
+	if ctl.shows(partStanding) {
+		d.runPill(c, t)
+	}
 	if ctl.shows(partRequest) && t.request != nil {
 		d.requestPill(c, t)
 	}

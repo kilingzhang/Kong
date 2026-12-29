@@ -69,7 +69,7 @@ func (ctl *Controller) openTask(id string) {
 // field has the focus and nothing lies over the page.
 func (d *pen) listKeys(c *ui.Context, s *shown) {
 	ctl, st := d.ctl, &d.ctl.list
-	if c.FocusTakesText() || ctl.anyMenu() || ctl.make.open || ctl.move.open {
+	if c.FocusTakesText() || ctl.anyMenu() || ctl.asking() {
 		return
 	}
 	on := func(mods ui.Modifiers, key ui.Key, fn func()) { c.OnWindowShortcut(mods, key, fn) }
@@ -204,6 +204,7 @@ func (d *pen) taskMenu(c *ui.Context, t *task, ids []string) []item {
 	if one {
 		out = append(out, item{line: true},
 			item{label: tx.IssueStartChat(), do: func() { ctl.host.StartChat(t.IssueEntry, "") }},
+			d.flowItem(t.IssueEntry),
 			item{label: tx.IssueLinkChat(), do: func() { ctl.openMenu(menuChat + ":" + t.ID) }})
 	}
 	out = append(out, item{line: true}, item{label: tx.IssueCopyName(), hint: ctl.host.ShortcutDisplayFor(ShortcutCopyName), do: func() { ctl.copyName(tx, ids) }})
@@ -243,7 +244,7 @@ func (ctl *Controller) Delete(tx locales.Messages) bool {
 // AtHand reports whether there is a task for them, and nothing lies over the
 // page.
 func (ctl *Controller) AtHand() bool {
-	return len(ctl.acting()) > 0 && !ctl.anyMenu() && !ctl.make.open && !ctl.move.open
+	return len(ctl.acting()) > 0 && !ctl.anyMenu() && !ctl.asking()
 }
 
 func (ctl *Controller) acting() []string {

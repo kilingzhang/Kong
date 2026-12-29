@@ -152,7 +152,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		"device_state_changed",
 		"usage_settings_changed", "account_rate_limits_updated",
 		"agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen",
-		"agent_room_changed", "agent_issue_changed", "agent_flow_changed", "agent_flow_shelf_changed",
+		"agent_room_changed", "agent_issue_changed", "agent_flow_changed", "agent_flow_shelf_changed", "agent_flow_notice",
 		"worktree_setup_changed", "worktree_settings_changed",
 		"agent_experimental_changed", "agent_archive_policy_changed",
 		"session_overlay_updated", "server_settings_changed",

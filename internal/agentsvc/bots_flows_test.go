@@ -483,3 +483,28 @@ func TestTheDigestOfARunStaysShort(t *testing.T) {
 		t.Error("a node that said nothing is in it")
 	}
 }
+
+// TestABotHearsWhatTheUserAnswered: a run that the user's own answer ended is
+// not told as one that ended without them, and what they left open is not
+// called settled.
+func TestABotHearsWhatTheUserAnswered(t *testing.T) {
+	open := []agentproto.FlowFinding{{Key: "one", Text: "It hits the wrong item.", Where: "todo.py:61"}}
+	f := agentproto.Flow{FlowSummary: agentproto.FlowSummary{ID: "flow-1", Name: "Review", State: agentproto.FlowOver, EndedHow: agentproto.FlowEnded}}
+	f.Drawing.Nodes = []agentproto.FlowNode{
+		{ID: "verify", Kind: agentproto.FlowNodeReview, Name: "Try to disprove"},
+		{ID: "decide", Kind: agentproto.FlowNodeAsk, Name: "You decide", Exits: []agentproto.FlowExit{{ID: "enough", Name: "That is all"}}},
+		{ID: "post", Kind: agentproto.FlowNodeAgent, Name: "Post comments", Reaches: true},
+		{ID: "end", Kind: agentproto.FlowNodeEnd, Name: "Reviewed"},
+	}
+	f.Visits = []agentproto.FlowVisit{
+		{ID: "v0", Node: "verify", Exit: agentproto.FlowExitNo, Text: "One holds.", Findings: open},
+		{ID: "v1", Node: "decide", From: "v0", Exit: "enough", Given: open, Findings: open},
+		{ID: "v2", Node: "end", From: "v1", Given: open},
+	}
+	_, text := botFlowNews(agentproto.FlowStands{Flow: f.FlowSummary, InWords: flowInWords(f), Digest: flowDigest(f)}, "", "")
+	mustContain(t, "what the Bot reads", text, "left open by the user's own answer:\n- It hits the wrong item. todo.py:61",
+		`The user's last answer, at "You decide": That is all`, `You decide: the user answered "That is all"`)
+	if strings.Contains(text, "settled") || strings.Contains(text, "You decide: - ") {
+		t.Errorf("it reads\n%s", text)
+	}
+}

@@ -105,7 +105,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 
 			// Hero Title
 			ui.Column(c.Key("new-sess-hero-" + blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				greeting := tx.AgentEmptySessionReady()
+				greeting := a.talkGreeting(tx, blk)
 				ui.Row(c.Key("new-sess-title-" + blk.ID)).Wrap().Justify(ui.Center).AlignItems(ui.Center).
 					Role(ui.RoleHeading).Level(1).Label(greeting).Children(func() {
 					ui.Text(c, greeting).FontSize(kit.FontDisplay).FontWeight(kit.WeightMedium).TextColor(p.Text).TextAlign(ui.Center)

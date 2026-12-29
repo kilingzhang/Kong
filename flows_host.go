@@ -8,6 +8,7 @@ import "kong/internal/client/agentchat"
 func (a *app) flows() *agentchat.FlowsController {
 	if a.subsystems.flowStore == nil {
 		a.subsystems.flowStore = agentchat.NewFlowsController(&issuesHost{scheduledTasksHost{a: a}})
+		a.subsystems.flowStore.OnNotice = a.showFlowNotice
 	}
 	return a.subsystems.flowStore
 }

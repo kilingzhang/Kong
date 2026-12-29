@@ -101,6 +101,7 @@ func TestARunIsFollowedOnTheCanvas(t *testing.T) {
 		t.Fatalf("after the yes the run stands at %s", got)
 	}
 	s.has(tx.FlowWordBuild())
+	a.doing = map[string]string{"s-build": "正在改手机上的行距，然后跑一遍手机的测试"}
 	s.shot("run-building")
 
 	// The check fails once and sends the work back; the second round holds.
@@ -158,13 +159,22 @@ func TestARunIsFollowedOnTheCanvas(t *testing.T) {
 		t.Fatalf("before merging the run stands at %s", got)
 	}
 	s.shot("run-asks-before-merge")
-	s.pressAnswer("merge", agentproto.FlowExitOK)
+	s.has(tx.FlowAsksReach(tx.FlowWordMerge()))
+	s.press(tx.FlowYesReach(tx.FlowWordMerge()))
 	if got := s.states("merge", "end"); got != "merge:done end:done" {
 		t.Fatalf("at the end the run stands at %s", got)
 	}
-	s.has(tx.FlowListOver(), tx.FlowRunEnded(), tx.FlowRemove())
-	if s.offered(tx.FlowPause()) {
-		t.Error("a run that is over can be paused")
+	s.has(tx.FlowListOver(), tx.FlowRunEnded())
+	if s.offered(tx.FlowPause()) || s.offered(tx.FlowRemove()) {
+		t.Error("a run that is over can be paused, or is removed with one press")
 	}
+	// The end shows what came of it: what was made, with its pictures, what
+	// Kong knows for a fact, and what was done with it.
+	s.has(leaveShown["build"].Short, tx.FlowWordMerge(), leaveShown["merge"].Short, tx.FlowFactsItems(3), tx.FlowOpenSession())
 	s.shot("run-over")
+	s.press(tx.FlowWholeText())
+	s.has(tx.FlowWholeLess())
+	a.takeCalls()
+	s.choose(tx.FlowMore(), tx.FlowRemove())
+	s.has(tx.FlowRemoveText())
 }

@@ -49,8 +49,11 @@ type botTestEnv struct {
 	notices  []agentproto.BotNotice // what open apps were told
 	alerts   []agentproto.BotNotice // what the phone was told
 	// alertErr has the next alerts fail, for good unless alertRetry is set.
-	alertErr   error
-	alertRetry bool
+	alertErr     error
+	flowNotices  []agentproto.FlowNotice
+	flowAlerts   []agentproto.FlowNotice
+	flowAlertErr error
+	alertRetry   bool
 }
 
 func (e *botTestEnv) seenNotices() []agentproto.BotNotice {

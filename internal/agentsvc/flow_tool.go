@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/flow"
 )
 
 // The flow tool (docs/specs/workflows.md 9): what an agent does with
@@ -36,6 +37,7 @@ type flowToolInput struct {
 	Yes        []string `json:"yes"`
 
 	Node      string                  `json:"node"`
+	Stage     string                  `json:"stage"`
 	StartOver bool                    `json:"start_over"`
 	Tokens    int64                   `json:"tokens"`
 	Exit      string                  `json:"exit"`
@@ -48,6 +50,13 @@ type flowToolInput struct {
 	Results  map[string]string `json:"results"`
 	Holds    bool              `json:"holds"`
 	Findings []flowToolFinding `json:"findings"`
+	// Short, Items, Leaves, and Pictures are what a node gives the person to
+	// read, and Pick the findings they answered about.
+	Short    string                `json:"short"`
+	Items    []agentproto.FlowItem `json:"items"`
+	Leaves   string                `json:"leaves"`
+	Pictures []string              `json:"pictures"`
+	Pick     []string              `json:"pick"`
 
 	Rule   string                 `json:"rule"`
 	Where  string                 `json:"where"`
@@ -71,6 +80,7 @@ type flowToolFinding struct {
 	Text   string `json:"text"`
 	Where  string `json:"where"`
 	Remark bool   `json:"remark"`
+	Unsure bool   `json:"unsure"`
 }
 
 // flowsFound is how many runs one answer lists, and flowVersionsShown how
@@ -85,6 +95,8 @@ type flowCall struct {
 	*Service
 	ctx context.Context
 	in  flowToolInput
+	// ops are the changes as they were written (wholeNodes).
+	ops []json.RawMessage
 	// caller is the chat, or nil for the user.
 	caller *agentproto.Session
 	engine FlowEngine
@@ -100,13 +112,28 @@ func (s *Service) HandleFlowToolMCP(ctx context.Context, callerSessionID string,
 	if c.caller, err = s.resolveCaller(ctx, callerSessionID); err != nil {
 		return nil, err
 	}
+	if err := strictFlow(rawArgs); err != nil {
+		return nil, err
+	}
+	var written struct{ Ops []json.RawMessage }
+	if json.Unmarshal(rawArgs, &written) == nil {
+		c.ops = written.Ops
+	}
+	// A change of a Workflow is its next version.
+	if c.in.Action == "change" && strings.TrimSpace(c.in.Run) == "" && strings.TrimSpace(c.in.Workflow) != "" {
+		c.in.Action = "save_template"
+	}
 	if home := c.runsElsewhere(); home != "" {
 		return c.onRunsComputer(home, rawArgs)
 	}
 	if at, err := c.elsewhere(); err != nil {
 		return nil, err
 	} else if at != "" {
-		return c.on(at, rawArgs)
+		out, err := c.on(at, rawArgs)
+		if err == nil {
+			c.talksOf(out, at)
+		}
+		return out, err
 	}
 	if s.sched.flows.mod == nil || c.engine == nil {
 		return nil, errors.New("Workflows are not running on this computer")
@@ -116,7 +143,7 @@ func (s *Service) HandleFlowToolMCP(ctx context.Context, callerSessionID string,
 		"guide": c.guide, "try": c.try, "save_node": c.saveNode, "delete_node": c.deleteNode, "decline": c.decline,
 		"pause": c.byHand, "resume": c.byHand, "back": c.byHand, "again": c.byHand, "pass": c.byHand,
 		"skip": c.byHand, "give": c.byHand, "end": c.byHand, "answer": c.byHand, "restore": c.byHand, "limit": c.byHand,
-		"done": c.say, "stuck": c.say, "verdict": c.say,
+		"done": c.say, "stuck": c.say, "verdict": c.say, "make_tasks": c.makeTasks,
 	}[c.in.Action]
 	if run == nil {
 		return nil, fmt.Errorf("unknown action %q", c.in.Action)
@@ -131,7 +158,11 @@ func (s *Service) HandleFlowToolMCP(ctx context.Context, callerSessionID string,
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(out)
+	raw, err := json.Marshal(out)
+	if err == nil {
+		c.talksOf(raw, "")
+	}
+	return raw, err
 }
 
 // inNode reports whether the chat does a node of a run.
@@ -327,14 +358,20 @@ func tidy(d agentproto.FlowDrawing) agentproto.FlowDrawing {
 // flowRead is a whole run as an agent reads it.
 type flowRead struct {
 	flowShown
+	// Said is what it asks the person, with what they need to answer it, or
+	// what came of it.
+	Said   string `json:"in_words,omitempty"`
+	Chosen string `json:"workflow_chosen_because,omitempty"`
 	Wanted string `json:"wanted,omitempty"`
 	Folder string `json:"folder,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	// Path is the way it took: each visit as node and round.
-	Path   string     `json:"path,omitempty"`
-	Open   []flowOpen `json:"open,omitempty"`
-	Marks  []string   `json:"marks,omitempty"`
-	Shares []string   `json:"shares_folder_with,omitempty"`
+	Path string     `json:"path,omitempty"`
+	Open []flowOpen `json:"open,omitempty"`
+	// Remarks are what the judges left for the person, each with its key.
+	Remarks []string `json:"remarks,omitempty"`
+	Marks   []string `json:"marks,omitempty"`
+	Shares  []string `json:"shares_folder_with,omitempty"`
 	// Differs are the nodes in which the run differs from the Workflow it
 	// began as.
 	Differs []flowDiffers `json:"differs_from_workflow,omitempty"`
@@ -403,7 +440,7 @@ type flowOpen struct {
 }
 
 func (c flowCall) readRun(f agentproto.Flow) flowRead {
-	out := flowRead{flowShown: c.shown(f.FlowSummary), Wanted: f.Wanted, Folder: f.Folder, Branch: f.Branch, Drawing: c.drawn(f.Drawing),
+	out := flowRead{flowShown: c.shown(f.FlowSummary), Said: flowInWords(f), Chosen: f.Chosen, Wanted: f.Wanted, Folder: f.Folder, Branch: f.Branch, Drawing: c.drawn(f.Drawing),
 		Tokens: f.Use.Tokens, Cached: f.Use.Cached, Limit: f.Limit}
 	var path []string
 	for _, v := range f.Visits {
@@ -434,13 +471,16 @@ func (c flowCall) readRun(f agentproto.Flow) flowRead {
 			}
 		}
 		for _, g := range v.Given {
-			open.Findings = append(open.Findings, g.Text)
+			open.Findings = append(open.Findings, c.findingLine(f, g))
 		}
 		out.Open = append(out.Open, open)
 	}
+	for _, g := range f.Remarks {
+		out.Remarks = append(out.Remarks, c.findingLine(f, g))
+	}
 	out.Path = strings.Join(path, " ")
 	for _, m := range f.Marks {
-		out.Marks = append(out.Marks, m.Text)
+		out.Marks = append(out.Marks, f.Drawing.MarkWords(m))
 	}
 	for _, other := range c.engine.Sharing(f.ID) {
 		out.Shares = append(out.Shares, other.Name+" ("+other.ID+")")
@@ -511,7 +551,7 @@ func (c flowCall) read() (any, error) {
 			}
 		}
 		for _, m := range t.Drawing.Marks() {
-			out.Marks = append(out.Marks, m.Text)
+			out.Marks = append(out.Marks, t.Drawing.MarkWords(m))
 		}
 		return out, nil
 	}
@@ -550,11 +590,30 @@ func (c flowCall) change() (any, error) {
 			return nil, err
 		}
 	}
+	was, err := c.sched.flows.mod.Flow(id)
+	if err != nil {
+		return nil, fmt.Errorf("there is no run %q here", id)
+	}
+	if err := c.wholeNodes(was.Drawing); err != nil {
+		return nil, err
+	}
 	f, err := c.engine.Act(c.ctx, c.by(), said, agentproto.FlowAct{Flow: id, Change: newID("flowchange"), Do: agentproto.FlowDoChange, Ops: c.in.Ops, Text: c.in.Text})
 	if err != nil {
 		return nil, err
 	}
 	return c.readRun(f), nil
+}
+
+// wholeNodes gives each changed node what the drawing has of it. An agent says
+// what is to be different: asked for the whole node, it leaves something out,
+// and that would be gone from the Workflow.
+func (c *flowCall) wholeNodes(d agentproto.FlowDrawing) error {
+	ops, err := flowDrawOps(d, c.ops)
+	if err != nil {
+		return fmt.Errorf("nothing was done. %w", err)
+	}
+	c.in.Ops = ops
+	return c.computersByID()
 }
 
 // ownRun keeps the chat of a node to the run it works in.
@@ -586,13 +645,22 @@ func (c flowCall) byHand() (any, error) {
 	}
 	act := agentproto.FlowAct{
 		Flow: id, Change: newID("flowact"), Do: c.in.Action, Node: strings.TrimSpace(c.in.Node), Exit: strings.TrimSpace(c.in.Exit),
-		Text: c.in.Text, Covers: c.in.Yes, Tokens: c.in.Tokens, Who: c.in.Who,
+		Text: c.in.Text, Covers: c.in.Yes, Pick: c.in.Pick, Tokens: c.in.Tokens, Who: c.in.Who,
 	}
 	if c.in.StartOver {
 		act.How = agentproto.FlowStartOver
 	}
+	if c.in.Action == "back" && act.Node == "" {
+		act.Stage = strings.TrimSpace(c.in.Stage)
+	}
+	if act.Do == agentproto.FlowDoBack && strings.TrimSpace(act.Text) == "" && said != nil {
+		act.Text = said.Text // the node hears what the person said
+	}
 	switch c.in.Action {
 	case "back", "again", "pass", "skip", "give", "answer":
+		if act.Stage != "" {
+			break
+		}
 		if act.Node == "" {
 			return nil, errors.New("say which node, by its id. Action read shows the nodes")
 		}
@@ -651,10 +719,14 @@ func (c flowCall) say() (any, error) {
 		return nil, errors.New("only the session of a node says this")
 	}
 	in := agentproto.FlowSay{Say: c.in.Action, Text: c.in.Text, Results: c.in.Results, Holds: c.in.Holds}
+	in.Shown = &agentproto.FlowShown{Short: c.in.Short, Items: c.in.Items, Leaves: c.in.Leaves}
+	for _, path := range c.in.Pictures {
+		in.Shown.Pictures = append(in.Shown.Pictures, agentproto.FlowPicture{Path: path})
+	}
 	if c.in.Action == agentproto.FlowSayVerdict {
 		in.Reason = c.in.Text
 		for _, f := range c.in.Findings {
-			in.Findings = append(in.Findings, agentproto.FlowFinding{Text: f.Text, Where: f.Where, Remark: f.Remark})
+			in.Findings = append(in.Findings, agentproto.FlowFinding{Text: f.Text, Where: f.Where, Remark: f.Remark, Unsure: f.Unsure})
 		}
 	}
 	told, err := c.engine.Say(c.ctx, c.by(), c.caller.ID, in)
@@ -699,7 +771,11 @@ func (c flowCall) saveTemplate() (any, error) {
 	tpl := agentproto.FlowTemplate{Name: c.in.Name, About: strings.TrimSpace(c.in.About)}
 	changed := strings.TrimSpace(c.in.Text)
 	// from says a Workflow that is there gives the drawing.
-	from := strings.TrimSpace(c.in.Workflow) != ""
+	c.in.Workflow = cmp.Or(strings.TrimSpace(c.in.Workflow), c.talkedOf())
+	from := c.in.Workflow != ""
+	if c.caller != nil && from && changed == "" && (c.in.Drawing != nil || len(c.in.Ops) > 0) {
+		return nil, errors.New("say in text what this version changes, as a short line: the person reads it beside the canvas")
+	}
 	if from {
 		old, err := c.template(c.in.Workflow)
 		if err != nil {
@@ -713,7 +789,7 @@ func (c flowCall) saveTemplate() (any, error) {
 			tpl.About = about
 		}
 	}
-	save := c.sched.flows.mod.SaveTemplate
+	place := false
 	if c.in.Everywhere {
 		// For every project: the version of one of Kong's that runs in its
 		// place, or one of the person's own that was a project's so far.
@@ -731,7 +807,7 @@ func (c flowCall) saveTemplate() (any, error) {
 			}
 		}
 		tpl.Project = nil
-		if save = c.sched.flows.mod.PlaceTemplate; changed == "" {
+		if place = true; changed == "" {
 			changed = agentproto.FlowChangedForAll
 		}
 	}
@@ -783,9 +859,25 @@ func (c flowCall) saveTemplate() (any, error) {
 		}
 		return c.templateSaved(saved), nil
 	}
+	was := tpl.Drawing
 	switch {
 	case c.in.Drawing != nil:
-		tpl.Drawing = *c.in.Drawing
+		tpl.Drawing = flow.NameWires(*c.in.Drawing)
+	case len(c.in.Ops) > 0:
+		// The Workflow as it is, with what the person asked for changed.
+		if !from {
+			return nil, errors.New("ops change a Workflow that is there: name it in workflow. A new one takes its nodes and wires in drawing")
+		}
+		if err := c.wholeNodes(tpl.Drawing); err != nil {
+			return nil, err
+		}
+		ops, err := c.sched.flows.mod.OwnOps(c.in.Ops)
+		if err != nil {
+			return nil, err
+		}
+		if tpl.Drawing, err = flow.Edit(tpl.Drawing, flow.NameOps(tpl.Drawing, ops)); err != nil {
+			return nil, err
+		}
 	case c.in.Version > 0 && tpl.ID != "":
 		// An earlier version comes back as the next one.
 		was, err := c.sched.flows.mod.Template(tpl.ID, c.in.Version)
@@ -807,7 +899,11 @@ func (c flowCall) saveTemplate() (any, error) {
 	if said != nil && changed == "" {
 		changed = "Saved by " + c.by().Name + "."
 	}
-	saved, err := save(tpl, changed)
+	if err := c.addsUp(was, tpl.Drawing); err != nil {
+		return nil, err
+	}
+	by := c.by()
+	saved, err := c.sched.flows.mod.KeepTemplate(tpl, changed, &by, place)
 	if err != nil {
 		return nil, err
 	}
@@ -852,7 +948,7 @@ type flowTemplateSaved struct {
 func (c flowCall) templateSaved(saved agentproto.FlowTemplate) flowTemplateSaved {
 	out := flowTemplateSaved{flowTemplateShown: templateShown(saved), Version: saved.Version, Changed: saved.Changed}
 	for _, m := range saved.Drawing.Marks() {
-		out.Marks = append(out.Marks, m.Text)
+		out.Marks = append(out.Marks, saved.Drawing.MarkWords(m))
 	}
 	return out
 }

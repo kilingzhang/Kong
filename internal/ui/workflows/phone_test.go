@@ -91,8 +91,7 @@ func (s *screen) named(ids ...string) string {
 
 // The phone has the runs and the Workflows as a list, a run as a screen with
 // its small map and its nodes in the order of the work, and a node as a
-// sheet. The user answers on the node's card; what asks where the work goes
-// back to does so on the canvas, which is a press on the map away.
+// sheet. The user answers on the node's card, with a press or in words.
 func TestARunIsFollowedOnThePhone(t *testing.T) {
 	a := newFakeApp()
 	a.development("run-1", wanted, play().asking("agree", "accept"))
@@ -119,7 +118,7 @@ func TestARunIsFollowedOnThePhone(t *testing.T) {
 		t.Fatal("the run does not open on its nodes as a list")
 	}
 	s.has(wanted, tx.FlowRunAsksAt(tx.FlowWordYouAgree()), tx.FlowPhoneCanvas())
-	if got, want := s.cards(), s.named("start", "plan", "agree", "build", "check"); !strings.HasPrefix(got, want) {
+	if got, want := s.cards(), s.named("start", "plan", "agree", "build"); !strings.HasPrefix(got, want) {
 		t.Fatalf("the nodes stand as %q, the work goes %q", got, want)
 	}
 	s.shot("phone-run")
@@ -137,9 +136,10 @@ func TestARunIsFollowedOnThePhone(t *testing.T) {
 		t.Fatalf("the session of the node was opened as %v, the sheet shows %q", a.opened, b.sel)
 	}
 
-	// The answer of a node that asks is on its card.
+	// What a node asks is on its card, with its answers.
 	a.takeCalls()
-	s.press(exitName(tx, b.node("agree").FlowNode, agentproto.FlowExitOK))
+	s.has(tx.FlowItemProof(leaveShown["plan"].Items[0].Proof))
+	s.press(tx.FlowYesPlan())
 	if got := s.sent(); got != `act {"flow":"run-1","do":"answer","node":"agree","exit":"ok"}` {
 		t.Fatalf("the answer was sent as %s", got)
 	}
@@ -149,33 +149,30 @@ func TestARunIsFollowedOnThePhone(t *testing.T) {
 	s.has(tx.FlowRunAsksAt(tx.FlowWordYouAccept()))
 
 	// Where the run stands is said in the strip, and a press there opens the
-	// node that asks, with its answers. "Change it" asks where the work goes
-	// back to, on the canvas, where the way shows.
+	// node that asks, with its question. What is wrong is written there. A
+	// finger's Return starts a line, and the button sends.
 	s.press(tx.FlowRunAsksAt(tx.FlowWordYouAccept()))
 	if b.sel != "accept" {
 		t.Fatalf("a press on where the run stands opened %q", b.sel)
 	}
 	s.shot("phone-run-asks")
-	s.pressLast(exitName(tx, b.node("accept").FlowNode, agentproto.FlowExitNo))
-	if calls := a.takeCalls(); len(calls) != 0 || !b.full || b.card == nil {
-		t.Fatalf("change it sent %v, the canvas shows: %v, the card: %v", calls, b.full, b.card != nil)
-	}
-	s.has(tx.FlowBackTitle(tx.FlowWordBuild()), tx.FlowBackGoOn(), tx.FlowPhoneNodes())
+	s.write(tx.FlowSayResult(), "The spinner never stops")
+	s.say("")
+	s.has(tx.FlowSaysCheck(tx.FlowWordBuild()))
 	s.shot("phone-run-back")
-	s.press(tx.FlowBackWhy())
-	s.Type("The spinner never stops")
-	s.settle()
-	s.press(tx.FlowBackGo())
+	s.pressLast(tx.AgentSend())
 	if got := s.sent(); got != `act {"flow":"run-1","do":"answer","node":"accept","exit":"no","text":"The spinner never stops"}` {
 		t.Fatalf("the answer was sent as %s", got)
 	}
 
-	// The canvas has the way back to the list, and the map the way to it.
+	// The map leads to the canvas, and the canvas back to the list.
+	b.sel = ""
+	s.settle()
+	s.press(tx.FlowPhoneCanvas())
 	s.press(tx.FlowPhoneNodes())
 	if b.full {
 		t.Fatal("the nodes do not show as a list again")
 	}
-	s.has(tx.FlowPhoneCanvas())
 	s.press(tx.FlowPhoneCanvas())
 	if !b.full {
 		t.Fatal("a press on the map does not open the canvas")
@@ -390,10 +387,15 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	s.shot("phone-workflow-canvas")
 	s.press(tx.FlowPhoneNodes())
 
-	// A new Workflow opens on its nodes.
+	// A new Workflow begins in a chat, and one drawn by hand opens on its nodes.
 	s.press(tx.NavBack())
 	s.has(tx.FlowListAll(), tx.FlowListBuiltIn())
 	s.ctl.NewWorkflow(tx)
+	s.settle()
+	if s.ctl.Opened() || a.beside.about.About != agentproto.FlowTalkNew || a.beside.front != 1 {
+		t.Fatalf("a chat about %+v opened, the page did: %v", a.beside.about, s.ctl.Opened())
+	}
+	s.ctl.drawByHand(tx, place{server: devRemote})
 	s.settle()
 	if got := s.field(tx.FlowNameField()); !s.ctl.Opened() || got != tx.FlowWordNewWorkflow() {
 		t.Fatalf("the new Workflow shows as %q, opened: %v", got, s.ctl.Opened())

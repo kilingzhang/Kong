@@ -18,7 +18,12 @@ import (
 
 // The Workflow side of the app in the window (docs/specs/workflows.md 4.6).
 
-type workflowsUIHost struct{ a *app }
+type workflowsUIHost struct {
+	a *app
+	// wrote is what a press put into the message box of the chat beside the
+	// canvas last.
+	wrote string
+}
 
 func (a *app) workflowsUI() *workflowsui.Controller {
 	if a.subsystems.workflows == nil {
@@ -39,6 +44,10 @@ func (a *app) renderWorkflowDialogs(c *ui.Context, t *ui.Theme, p kit.Palette) {
 // RenderFlowLine draws the runs that a chat started, or the Bot whose chat it
 // is. A chat that is part of another and one that does a node have none.
 func (h *chatHost) RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32) {
+	if blk != nil && sess.Talk.About != "" {
+		h.renderFlowTalk(c, t, p, blk, sess, width)
+		return
+	}
 	owner, ok := sess.FlowOwner()
 	if !ok || blk == nil {
 		return
@@ -56,14 +65,7 @@ func (h *chatHost) FlowStart() chat.FlowStart { return h.a.workflowsUI() }
 
 // The Workflow part of a task (docs/specs/tasks.md 10.5).
 
-func (h *issuesUIHost) OwnRun(issueID string, run agentproto.Resource) bool {
-	e, ok := h.a.flows().Get(run.ID)
-	if !ok {
-		return false
-	}
-	task, ok := e.Owner.ForTask()
-	return ok && task.ID == issueID
-}
+func (h *issuesUIHost) Flows() *agentchat.FlowsController { return h.a.flows() }
 
 func (h *issuesUIHost) FlowWord(tx locales.Messages, text string) string {
 	return workflowsui.Say(tx, text)
@@ -106,6 +108,7 @@ func (h *workspaceHost) RenderWorkflowsPane(c *ui.Context, t *ui.Theme, p kit.Pa
 
 // MobileRenderWorkflows draws the Workflow page of the phone's Tasks tab.
 func (h *workspaceHost) MobileRenderWorkflows(c *ui.Context, t *ui.Theme, p kit.Palette, a workspace.PhoneTasksArgs) {
+	h.a.askForRunAlerts()
 	h.a.workflowsUI().RenderPhoneTab(c, workflowsui.PhoneArgs{
 		Args: workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c), W: a.Width}, Left: a.Left, Right: a.Right, Bottom: a.Bottom,
 		Scroll: a.Scroll, Refresh: a.Refresh,
@@ -128,7 +131,7 @@ func (h *workflowsUIHost) StartRun(serverID, projectID string, pick agentchat.Fl
 
 func (h *workflowsUIHost) StartTask(issueID string) {
 	if e, ok := h.a.issues().Get(issueID); ok {
-		(&issuesUIHost{a: h.a}).startChat(e, e.Title, true)
+		(&issuesUIHost{a: h.a}).StartWorkflow(e)
 	}
 }
 
@@ -145,7 +148,7 @@ func (h *workflowsUIHost) Flows() *agentchat.FlowsController { return h.a.flows(
 
 func (h *workflowsUIHost) Rev() uint64 {
 	cc := h.a.chatCtrl()
-	return cc.State.Index.Revision + cc.IndexMutationSeq() + cc.GatewayStateRev()
+	return cc.State.Index.Revision + cc.IndexMutationSeq() + cc.GatewayStateRev() + h.a.issues().Rev()
 }
 
 func (h *workflowsUIHost) ServerLabel(serverID string) string {
@@ -218,16 +221,14 @@ func (h *workflowsUIHost) Moved() {
 
 func (h *workflowsUIHost) Settled() { h.a.chatCtrl().AmendWorkspaceNav() }
 
-func (h *workflowsUIHost) ShowSide() { h.a.showSide(kit.WindowKindWorkflows) }
+func (h *workflowsUIHost) ShowSide() {
+	h.a.leads(func() { h.a.showSide(kit.WindowKindWorkflows) })
+}
 
 // OpenChat shows the session of a node beside the canvas, or in the sessions
 // where the page has no room beside it.
 func (h *workflowsUIHost) OpenChat(serverID string, ref agentproto.SessionRef) bool {
-	sid := normalizeServerID(serverID)
-	if ref.Device != "" {
-		sid = normalizeServerID(h.a.gwMgr().ServerIDForDevice(ref.Device))
-	}
-	id := qualifyServerEntityID(sid, ref.SessionID)
+	id := h.nodeChat(serverID, ref)
 	cc, ws := h.a.chatCtrl(), h.a.wsCtrl()
 	if _, ok := cc.AgentFindSessionAny(id); !ok {
 		return false
@@ -235,11 +236,24 @@ func (h *workflowsUIHost) OpenChat(serverID string, ref agentproto.SessionRef) b
 	wl := ws.EnsureLayout()
 	page := wl.PageBlock(wl.SideWindow(kit.WindowKindWorkflows))
 	if page == nil || !wl.InWorkflows() || ws.UsesPhoneSessionRoot() || ws.OpenRightPanelSurface(page.ID, workspace.RPKindChat, id) == "" {
-		cc.BindActivePaneToSession(id)
+		h.a.leads(func() { cc.BindActivePaneToSession(id) })
 		return true
 	}
 	cc.AgentMarkSessionRead(id)
 	return true
+}
+
+// nodeChat is the session that does a node of a run of serverID.
+func (h *workflowsUIHost) nodeChat(serverID string, ref agentproto.SessionRef) string {
+	if ref.Device != "" {
+		serverID = h.a.gwMgr().ServerIDForDevice(ref.Device)
+	}
+	return qualifyServerEntityID(normalizeServerID(serverID), ref.SessionID)
+}
+
+func (h *workflowsUIHost) Doing(serverID string, ref agentproto.SessionRef) string {
+	sess, _ := h.a.chatCtrl().AgentFindSession(h.nodeChat(serverID, ref))
+	return sess.Doing
 }
 
 // ownerServer is the computer that keeps what a run of serverID belongs to.
@@ -251,6 +265,10 @@ func (h *workflowsUIHost) ownerServer(serverID string, owner agentproto.FlowOwne
 }
 
 func (h *workflowsUIHost) OpenOwner(serverID string, owner agentproto.FlowOwner) {
+	h.a.leads(func() { h.openOwner(serverID, owner) })
+}
+
+func (h *workflowsUIHost) openOwner(serverID string, owner agentproto.FlowOwner) {
 	switch owner.Kind {
 	case agentproto.FlowOwnerTask:
 		h.a.showTasks(owner.ID)
@@ -266,6 +284,19 @@ func (h *workflowsUIHost) OpenOwner(serverID string, owner agentproto.FlowOwner)
 		}
 	}
 }
+
+func (h *workflowsUIHost) TaskNamed(ref agentproto.IssueRef) (name, title string) {
+	number, home := ref.Number, ref.Device
+	if e, ok := h.a.issues().Get(ref.ID); ok {
+		number, home, title = e.Number, e.Home, e.Title
+	}
+	if number == 0 {
+		return "", title
+	}
+	return agentproto.TaskName(number, (&issuesUIHost{a: h.a}).DeviceLabel(home)), title
+}
+
+func (h *workflowsUIHost) TaskHome() string { return h.a.issuesUI().FirstHome() }
 
 func (h *workflowsUIHost) HasOwner(serverID string, owner agentproto.FlowOwner) bool {
 	sid, ok := h.ownerServer(serverID, owner), false
@@ -324,4 +355,28 @@ func (h *workflowsUIHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Eleme
 }
 func (h *workflowsUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
+}
+
+func (h *workflowsUIHost) RenderText(c *ui.Context, source string, tone ui.Color) {
+	h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{Source: source, Style: chat.AgentMarkdownChatStyle, Tone: tone, Tx: h.a.tx(c)})
+}
+
+func (h *workflowsUIHost) Picture(ref workflowsui.PictureRef) kit.Picture {
+	img := h.a.toolCards().LoadImageThumbForServer(normalizeServerID(ref.ServerID), ref.Path)
+	switch {
+	case img == nil || img.Loading && img.Src == nil:
+		return kit.Picture{}
+	case !img.OK || img.Src == nil:
+		return kit.Picture{Gone: true}
+	}
+	return kit.Picture{Src: img.Src, W: float32(img.W), H: float32(img.H)}
+}
+
+func (h *workflowsUIHost) OpenPictures(refs []workflowsui.PictureRef, index int) {
+	if index < 0 || index >= len(refs) {
+		return
+	}
+	h.a.openThumbPreviewSet(len(refs), index, func(i int) (string, *chat.AgentThumbEntry) {
+		return kit.RemotePathBase(refs[i].Path), h.a.toolCards().LoadImageThumbForServer(normalizeServerID(refs[i].ServerID), refs[i].Path)
+	})
 }

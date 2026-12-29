@@ -311,7 +311,7 @@ func (d *pen) fitRow(c *ui.Context, b *board, f agentproto.FlowFit, takes, can b
 			d.line(c, d.ago(f.AtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
 		})
 		words := d.fitBy(b, f)
-		if why := strings.TrimSpace(f.Why); why != "" {
+		if why := strings.TrimSpace(agentproto.PlainDigestText(f.Why)); why != "" {
 			words = d.tx.FlowFitSaid(words, why)
 		}
 		d.text(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.42).MaxLines(6).Selectable()
@@ -393,35 +393,6 @@ func (ctl *Controller) takeFit(tx locales.Messages, b *board, node string) {
 	})
 }
 
-// panelFits tells a node that asks the user what the run changed: their yes
-// is a yes to that too.
-func (d *pen) panelFits(c *ui.Context, b *board, n *node) {
-	if b.run == nil || len(b.run.Fits) == 0 || len(b.answers(n)) == 0 {
-		return
-	}
-	d.part(c, "fits", d.tx.FlowFitsTitle(), func() {
-		open := ui.ButtonBase(c.Key("open")).FillWidth().Column().Padding(8, 10).Radius(9).Gap(4).AlignItems(ui.Stretch).KeepFocus().FocusRing(false).
-			Label(d.tx.FlowFitsTitle()).Background(d.p.Text.Alpha(.042))
-		if kit.TouchHover(c, open) {
-			open.Background(d.p.Text.Alpha(.07))
-		}
-		open.OnClick(func() { d.ctl.openFits(b) })
-		open.Children(func() {
-			for i, f := range b.run.Fits {
-				if i == 4 && len(b.run.Fits) > 5 {
-					d.line(c, d.tx.FlowFitsCount(len(b.run.Fits)), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
-					break
-				}
-				ui.Row(c.Key(f.Node)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					d.line(c, d.fitHow(f), kit.FontLabel, kit.WeightMedium, d.p.Text).Shrink(0)
-					d.line(c, say(d.tx, f.Name), kit.FontLabel, kit.WeightRegular, d.p.Text).Shrink(1).MinWidth(0)
-					d.line(c, d.fitBy(b, f), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Grow(1).Basis(0).MinWidth(0).TextAlign(ui.End)
-				})
-			}
-		})
-	})
-}
-
 // phoneFits is the line of a phone's run that says how many nodes the run
 // changed, and opens the list.
 func (d *pen) phoneFits(c *ui.Context, b *board) {
@@ -438,26 +409,4 @@ func (d *pen) phoneFits(c *ui.Context, b *board) {
 		d.line(c, strings.TrimPrefix(words, d.tx.FlowFitsLine("")), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)
 		goIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
 	}).OnClick(func() { d.ctl.openFits(b) })
-}
-
-// ownerFits is the line that tells a node which asks, in the part its owner
-// shows, what the run changed. A press opens the run with the list.
-func (d *pen) ownerFits(c *ui.Context, b *board) {
-	if b.run == nil || len(b.run.Fits) == 0 {
-		return
-	}
-	run, words := b.key.run, d.fitsLine(b.run)
-	line := ui.ButtonBase(c.Key("fits")).FillWidth().Height(kit.TouchReach(c, 24)).Gap(5).AlignItems(ui.Center).Justify(ui.Start).KeepFocus().FocusRing(false).Label(words)
-	line.OnClick(func() {
-		d.ctl.showRun(run, "")
-		d.ctl.board.fits = &fitList{}
-	})
-	line.Children(func() {
-		tone := d.tones.Secondary
-		if kit.TouchHover(c, line) {
-			tone = d.p.Text
-		}
-		d.line(c, words, kit.FontLabel, kit.WeightRegular, tone).Shrink(1).MinWidth(0)
-		goIcon.DrawView(c, 8, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-	})
 }

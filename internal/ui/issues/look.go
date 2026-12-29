@@ -71,6 +71,8 @@ type task struct {
 	// movedMs is when something last happened to it, and for one at work since
 	// when the agent has been at it.
 	movedMs int64
+	// run is the run of a Workflow that works on it now, or nil.
+	run *agentchat.FlowEntry
 }
 
 func (t *task) over() bool { return !t.Open() }
@@ -93,8 +95,12 @@ func (ctl *Controller) tasks(tx locales.Messages) []*task {
 		return o.all
 	}
 	l.byID = map[string]*task{}
+	under := ctl.underWay()
 	for _, e := range st.All() {
 		t := ctl.task(e)
+		if runs := under[e.ID]; len(runs) > 0 && !t.over() {
+			t.run = runs[0]
+		}
 		l.all = append(l.all, t)
 		l.byID[e.ID] = t
 	}

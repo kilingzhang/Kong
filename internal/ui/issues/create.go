@@ -68,7 +68,7 @@ func (ctl *Controller) writeDown(o agentproto.IssueOpen, home, chat, block strin
 	}
 	st.home, st.chat, st.block, st.err, st.title.missing, st.title.focus, st.open = home, chat, block, "", false, true, true
 	if !slices.ContainsFunc(ctl.host.Devices(), func(d Device) bool { return d.Host == st.home && d.Online }) {
-		st.home = ctl.firstHome()
+		st.home = ctl.FirstHome()
 	}
 }
 
@@ -86,9 +86,9 @@ func (ctl *Controller) filteredProject() *agentproto.IssueProject {
 	return nil
 }
 
-// firstHome is the computer offered first: the one the app runs on, or on a
+// FirstHome is the computer offered first: the one the app runs on, or on a
 // phone, which keeps no tasks, the one used last.
-func (ctl *Controller) firstHome() string {
+func (ctl *Controller) FirstHome() string {
 	all := ctl.host.Devices()
 	first := ""
 	for _, d := range all {
@@ -123,7 +123,24 @@ func (st *makeState) titled() bool {
 }
 
 // create makes the task.
-func (d *pen) create() { d.write("") }
+func (d *pen) create() { d.write(nil) }
+
+// handOver makes the task and opens a chat for it with a Workflow on.
+func (d *pen) handOver() {
+	if st := &d.ctl.make; !st.busy {
+		st.titleFromText()
+		d.write(d.ctl.host.StartWorkflow)
+	}
+}
+
+// titleFromText takes the first line of the description for a title when there
+// is none.
+func (st *makeState) titleFromText() {
+	if text := strings.TrimSpace(st.Description); strings.TrimSpace(st.Title) == "" && text != "" {
+		line, _, _ := strings.Cut(text, "\n")
+		st.Title = agentproto.ShortText(line, 80)
+	}
+}
 
 // talk makes the task and opens a chat that works it out with the user: what
 // they wrote so far is the first message, and one line of it is enough.
@@ -132,17 +149,13 @@ func (d *pen) talk() {
 	if st.busy {
 		return
 	}
-	title, text := strings.TrimSpace(st.Title), strings.TrimSpace(st.Description)
-	first := strings.TrimSpace(title + "\n\n" + text)
-	if title == "" && text != "" {
-		line, _, _ := strings.Cut(text, "\n")
-		st.Title = agentproto.ShortText(line, 80)
-	}
-	d.write(first + "\n\n" + d.tx.IssueTalkFirst())
+	first := strings.TrimSpace(strings.TrimSpace(st.Title)+"\n\n"+strings.TrimSpace(st.Description)) + "\n\n" + d.tx.IssueTalkFirst()
+	st.titleFromText()
+	d.write(func(e *entry) { d.ctl.host.StartChat(e, first) })
 }
 
-// write makes the task, and with a first message opens a chat for it.
-func (d *pen) write(first string) {
+// write makes the task. then opens a chat for it, nil for none.
+func (d *pen) write(then func(e *entry)) {
 	ctl, tx, st := d.ctl, d.tx, &d.ctl.make
 	if st.busy || !st.titled() {
 		return
@@ -175,10 +188,10 @@ func (d *pen) write(first string) {
 		case block != "":
 			ctl.host.SetDraftTask(block, &ref)
 		}
-		if first != "" {
+		if then != nil {
 			st.open = false
 			ctl.openTask(e.ID)
-			ctl.host.StartChat(e, first)
+			then(e)
 			return
 		}
 		if st.more {
@@ -224,7 +237,9 @@ func (d *pen) dialog(c *ui.Context, key string, open *bool, width float32, shut 
 func (d *pen) makeDialog(c *ui.Context) {
 	st := &d.ctl.make
 	shut := func() { st.open = false }
-	d.dialog(c, "issues-new", &st.open, 620, shut, func(sheet bool, maxH float32) {
+	// Wide enough for the two ways to hand it over, "Make another one", and Create in
+	// one line, in English too.
+	d.dialog(c, "issues-new", &st.open, 690, shut, func(sheet bool, maxH float32) {
 		c.OnShortcut(ui.Cmd, ui.KeyEnter, d.create)
 		if sheet {
 			d.makeSheet(c, shut, maxH)
@@ -261,7 +276,7 @@ func (d *pen) makePanel(c *ui.Context, shut func(), maxH float32) {
 	ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0)
 	ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 14).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 		if st.alone() {
-			d.talkButton(c, 28, kit.FontLabel)
+			d.talkButtons(c, 28, kit.FontLabel)
 		}
 		ui.Spacer(c)
 		d.toggle(c, "more", d.tx.IssueMakeMore(), st.more).OnClick(func() { st.more = !st.more })
@@ -312,7 +327,7 @@ func (d *pen) makeSheet(c *ui.Context, shut func(), maxH float32) {
 		d.makeError(c, 4)
 		if st.alone() {
 			ui.Box(c.Key("line")).FillWidth().Height(0.5).Margin(4, 0, 0, 0).Background(p.Text.Alpha(.10)).Shrink(0)
-			d.talkButton(c, 40, kit.FontHeading).AlignSelf(ui.Start)
+			ui.Row(c.Key("talks")).FillWidth().Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() { d.talkButtons(c, 40, kit.FontHeading) })
 		}
 	})
 }
@@ -465,20 +480,26 @@ func (d *pen) makeError(c *ui.Context, side float32) {
 // alone says that no chat waits for the task yet, so that one can be opened.
 func (st *makeState) alone() bool { return st.chat == "" && st.block == "" }
 
-func (d *pen) talkButton(c *ui.Context, h, font float32) ui.Element {
+// talkButtons make the task and go on with it in a chat: to work it out with
+// the user first, or with a Workflow on.
+func (d *pen) talkButtons(c *ui.Context, h, font float32) {
 	p, st := d.p, &d.ctl.make
-	b := ui.ButtonBase(c.Key("talk")).Height(h).Padding(0, 10, 0, 8).Radius(8).Gap(6).AlignItems(ui.Center).Shrink(0).KeepFocus().
-		Label(d.tx.IssueTalk()).Tooltip(d.tx.IssueTalkHint()).Disabled(st.busy)
-	if strings.TrimSpace(st.Title+st.Description) == "" {
-		b.Opacity(.45)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
+	button := func(key string, icon kit.IconRef, label, hint string, do func()) {
+		b := ui.ButtonBase(c.Key(key)).Height(h).Padding(0, 10, 0, 8).Radius(8).Gap(6).AlignItems(ui.Center).Shrink(0).KeepFocus().
+			Label(label).Tooltip(hint).Disabled(st.busy)
+		if strings.TrimSpace(st.Title+st.Description) == "" {
+			b.Opacity(.45)
+		} else if kit.TouchHover(c, b) {
+			b.Background(p.Hover)
+		}
+		b.Children(func() {
+			ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { icon.DrawView(c, 13, p.Accent, sfsymbols.Medium, true) })
+			d.line(c, label, font, kit.WeightMedium, p.Text)
+		})
+		b.OnClick(do)
 	}
-	b.Children(func() {
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { kit.MessageIcon.DrawView(c, 13, p.Accent, sfsymbols.Medium, true) })
-		d.line(c, d.tx.IssueTalk(), font, kit.WeightMedium, p.Text)
-	})
-	return b.OnClick(d.talk)
+	button("talk", kit.MessageIcon, d.tx.IssueTalk(), d.tx.IssueTalkHint(), d.talk)
+	button("hand-over", kit.WorkflowIcon, d.tx.FlowHandOver(), d.tx.IssueHandOverHint(), d.handOver)
 }
 
 // accent is the button that does what a dialog is for.

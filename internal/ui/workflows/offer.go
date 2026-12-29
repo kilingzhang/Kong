@@ -121,10 +121,14 @@ func (ctl *Controller) offersAt(tx locales.Messages, at agentchat.FlowPlace) []o
 	return l.all
 }
 
-// FlowOffers are the Workflows a message can start in a project: the project's
-// own first. One that was picked and is not among them stands before them.
+// FlowOffers are the Workflows a message can start in a project: Auto first,
+// then the project's own. One that was picked and is not among them stands
+// before them.
 func (ctl *Controller) FlowOffers(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) []agentchat.FlowOffer {
 	var out []agentchat.FlowOffer
+	if o, ok := ctl.auto(tx, at); ok {
+		out = append(out, o)
+	}
 	if o, ok := ctl.brought(tx, at, pick); ok {
 		out = append(out, o.FlowOffer)
 	}
@@ -202,8 +206,14 @@ func (ctl *Controller) pickOffer(tx locales.Messages, at agentchat.FlowPlace, pi
 	return all[0], true
 }
 
-// FlowOffer is the Workflow that was picked, or the one to begin with.
+// FlowOffer is the Workflow that was picked. Without a pick it is Auto, or the
+// one to begin with where no model can choose.
 func (ctl *Controller) FlowOffer(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentchat.FlowOffer, bool) {
+	if pick.ID == "" {
+		if o, ok := ctl.auto(tx, at); ok {
+			return o, true
+		}
+	}
 	o, ok := ctl.pickOffer(tx, at, pick)
 	return o.FlowOffer, ok
 }

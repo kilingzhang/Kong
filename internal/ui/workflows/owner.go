@@ -58,21 +58,74 @@ var (
 
 // ownerLink is what a run belongs to, as its strip names it and leads to it.
 type ownerLink struct {
-	icon       kit.IconRef
-	name, open string
-	show       func()
+	key  string
+	icon kit.IconRef
+	// name is what the tag says, open what a menu calls the way there, and tip
+	// what the tag says in full.
+	name, open, tip string
+	show            func()
 	// gone says that it is not there any more.
 	gone bool
 }
 
-// owner tells what a run belongs to. One that tries a Workflow out belongs to
-// nothing, and one that does a node shows with the run it is part of.
+// taskOf is the task that a run counts for, whoever started it.
+func (d *pen) taskOf(e *agentchat.FlowEntry) (ownerLink, bool) {
+	ref, ok := e.Owner.ForTask()
+	if !ok {
+		return ownerLink{}, false
+	}
+	host, sid := d.ctl.host, e.ServerID
+	task := agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: ref.Device, ID: ref.ID}
+	name, title := host.TaskNamed(ref)
+	o := ownerLink{
+		key: "task", icon: kit.TaskIcon, name: name, open: d.tx.FlowOwnerOpenNamed(name), tip: title,
+		show: func() { host.OpenOwner(sid, task) }, gone: !host.HasOwner(sid, task),
+	}
+	if name == "" {
+		o.name, o.open = d.tx.FlowOwnerTask(), d.tx.FlowOwnerOpenTask()
+	}
+	o.tip = cmp.Or(o.tip, o.open)
+	return o, true
+}
+
+// links are what a run belongs to: the task it counts for, and what it was
+// started from.
+func (d *pen) links(e *agentchat.FlowEntry) []ownerLink {
+	var out []ownerLink
+	if task, ok := d.taskOf(e); ok {
+		out = append(out, task)
+	}
+	if owner, ok := d.owner(e); ok {
+		out = append(out, owner)
+	}
+	return out
+}
+
+// linkItems are the ways to what a run belongs to, as lines of a menu.
+func (d *pen) linkItems(e *agentchat.FlowEntry) []menuItem {
+	var items []menuItem
+	for _, l := range d.links(e) {
+		if !l.gone {
+			items = append(items, menuItem{icon: &l.icon, label: l.open, run: l.show})
+		}
+	}
+	return items
+}
+
+// linkTags are the same as tags in a row.
+func (d *pen) linkTags(c *ui.Context, e *agentchat.FlowEntry) {
+	for _, l := range d.links(e) {
+		kit.LinkTag(c, l.key, d.p, l.icon, l.name, l.tip).Disabled(l.gone).OnClick(l.show)
+	}
+}
+
+// owner tells what a run was started from, other than a task. One that tries
+// a Workflow out belongs to nothing, and one that does a node shows with the
+// run it is part of.
 func (d *pen) owner(e *agentchat.FlowEntry) (ownerLink, bool) {
 	tx, host := d.tx, d.ctl.host
 	var o ownerLink
 	switch e.Owner.Kind {
-	case agentproto.FlowOwnerTask:
-		o = ownerLink{icon: kit.TaskIcon, name: tx.FlowOwnerTask(), open: tx.FlowOwnerOpenTask()}
 	case agentproto.FlowOwnerChat:
 		o = ownerLink{icon: kit.MessageIcon, name: tx.FlowOwnerChat(), open: tx.FlowOwnerOpenChat()}
 	case agentproto.FlowOwnerSchedule:
@@ -83,6 +136,7 @@ func (d *pen) owner(e *agentchat.FlowEntry) (ownerLink, bool) {
 	default:
 		return o, false
 	}
+	o.key, o.tip = "owner", o.open
 	o.show, o.gone = func() { host.OpenOwner(e.ServerID, e.Owner) }, !host.HasOwner(e.ServerID, e.Owner)
 	return o, true
 }
@@ -168,8 +222,11 @@ func (ctl *Controller) RenderOwner(c *ui.Context, a OwnerArgs) {
 		case !a.Fixed:
 			d.ownerOffer(c, a)
 		}
-		for _, e := range over[:min(ownerOver, len(over))] {
+		for i, e := range over[:min(ownerOver, len(over))] {
 			d.ownerOver(c, e)
+			if i == 0 && live == nil {
+				d.ownerMade(c, a, e)
+			}
 		}
 	})
 }
@@ -236,10 +293,9 @@ func (d *pen) ownerActs(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
 	})
 }
 
-// ownerFolds are the runs under way over a message box, a line each: those that
-// ask the user first, then in the order they began. What finds no room is one
-// more line that leads to the Workflow side.
-func (d *pen) ownerFolds(c *ui.Context, a OwnerArgs, runs []*agentchat.FlowEntry) {
+// sortFolds puts the runs of a chat in the order of their lines: those that ask
+// the user first, then as they began.
+func sortFolds(runs []*agentchat.FlowEntry) {
 	slices.SortStableFunc(runs, func(x, y *agentchat.FlowEntry) int {
 		asks := func(e *agentchat.FlowEntry) int {
 			if e.State == agentproto.FlowWaiting {
@@ -249,6 +305,12 @@ func (d *pen) ownerFolds(c *ui.Context, a OwnerArgs, runs []*agentchat.FlowEntry
 		}
 		return cmp.Or(cmp.Compare(asks(x), asks(y)), cmp.Compare(x.StartedAtMs, y.StartedAtMs), cmp.Compare(x.ID, y.ID))
 	})
+}
+
+// ownerFolds are the runs under way over a message box, a line each. What finds no room is one
+// more line that leads to the Workflow side.
+func (d *pen) ownerFolds(c *ui.Context, a OwnerArgs, runs []*agentchat.FlowEntry) {
+	sortFolds(runs)
 	shown := runs[:min(ownerFolds, len(runs))]
 	ui.Column(c.Key("flow-lines")).FillWidth().Gap(4).Shrink(0).Children(func() {
 		for _, e := range shown {
@@ -278,14 +340,21 @@ func (d *pen) lineName(e *agentchat.FlowEntry) string {
 
 // ownerFold is a run that is under way as one line over a message box:
 // which Workflow, where it stands, and what can be done with all of it. A
-// press opens it to the small map and the nodes. While it is shut, a node
-// that asks shows under it with its answers.
+// press opens it to the small map and the nodes. While it is shut, what the
+// run asks shows under it.
 func (d *pen) ownerFold(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
 	tx, ctl := d.tx, d.ctl
 	key := a.Place + ":" + e.ID
 	open := ctl.unfolded[key]
 	name := d.lineName(e)
 	words, tone := d.runWords(e)
+	b := ctl.part(tx, e)
+	asks := b != nil && b.asks && ctl.flows().Reachable(e)
+	if asks {
+		words = d.asksWords(b)
+	} else if b != nil {
+		words = b.lineWords(d, words)
+	}
 	ui.Column(c.Key("flow-line:"+e.ID)).FillWidth().Padding(2, 4).Radius(12).Shrink(0).
 		Background(d.p.Text.Alpha(.028)).Border(.5, d.p.Text.Alpha(.09)).Children(func() {
 		ui.Row(c.Key("head")).FillWidth().Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -325,18 +394,21 @@ func (d *pen) ownerFold(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
 			ui.Scroll(c.Key("all")).FillWidth().MaxHeight(ownerFoldH).Shrink(0).Children(func() {
 				ui.Column(c.Key("col")).FillWidth().Padding(2, 2, 4, 2).Children(func() { d.ownerRun(c, a, e) })
 			})
+		}
+		if !asks {
 			return
 		}
-		b := ctl.part(tx, e)
-		if b == nil || !ctl.flows().Reachable(e) {
-			return
+		o := askPlace{place: a.Place, w: a.W - 33, chat: true, foot: true}
+		if !open {
+			ui.Scroll(c.Key("asks")).FillWidth().MaxHeight(ownerFoldH).Shrink(0).Children(func() {
+				ui.Box(c.Key("col")).FillWidth().Padding(2, 12, 2, 12).Children(func() { d.question(c, b, o) })
+			})
 		}
-		for _, n := range b.inOrder() {
-			if len(b.answers(n)) > 0 {
-				ui.Column(c.Key("asks")).FillWidth().Padding(0, 2, 2, 2).Shrink(0).Children(func() { d.ownerNode(c, a, b, n, true) })
-				return
-			}
-		}
+		// The answers stay in sight below a long plan.
+		q := ctl.questionOf(b)
+		ui.Column(c.Key("answers")).FillWidth().Padding(8, 12, 10, 12).Gap(10).Shrink(0).Children(func() {
+			d.questionAnswers(c, b, o, q, q.reply(a.Place))
+		})
 	})
 }
 
@@ -463,11 +535,15 @@ func (d *pen) ownerMark(c *ui.Context, b *board, n *node) {
 }
 
 // ownerWords is the line beside a node's name: what it asks, what it waits
-// for, or what came of it. A node the run has not reached says nothing.
-func (d *pen) ownerWords(b *board, n *node) (string, ui.Color) {
+// for, or what came of it. A node the run has not reached says nothing. asks
+// says that its question stands under it.
+func (d *pen) ownerWords(b *board, n *node, asks bool) (string, ui.Color) {
+	if asks {
+		return d.asksWords(b), d.st.Pending.Mix(d.p.Text, .35)
+	}
 	switch b.state(n) {
 	case agentproto.FlowNodeRunning:
-		return "", d.tones.Secondary
+		return b.doing(d, n), d.tones.Secondary
 	case stateHeld:
 		return d.tx.FlowRunPaused(), d.tones.Secondary
 	case agentproto.FlowNodeAsking:
@@ -475,7 +551,7 @@ func (d *pen) ownerWords(b *board, n *node) (string, ui.Color) {
 			return firstLine(say(d.tx, n.Work)), d.st.Pending.Mix(d.p.Text, .35)
 		}
 		if w := b.asked(n); w != nil {
-			return firstLine(kit.FlowWhy(d.tx, w.Text)), d.st.Pending.Mix(d.p.Text, .35)
+			return plainLine(kit.FlowWhy(d.tx, w.Text)), d.st.Pending.Mix(d.p.Text, .35)
 		}
 		return b.waitWords(n, d), d.st.Pending.Mix(d.p.Text, .35)
 	case agentproto.FlowNodeIdle:
@@ -493,12 +569,12 @@ func (d *pen) ownerWords(b *board, n *node) (string, ui.Color) {
 }
 
 // ownerNode is a node of the run as a line: where it stands, its name, a few
-// words, who does it, and how long it took. A node that asks has its answers
+// words, who does it, and how long it took. A node that asks has its question
 // under it. A press shows the node on the canvas of the run.
 func (d *pen) ownerNode(c *ui.Context, a OwnerArgs, b *board, n *node, last bool) {
 	name, id, run := say(d.tx, n.Name), n.ID, b.key.run
 	h := kit.TouchReach(c, ownerRowH)
-	asks := len(b.answers(n)) > 0 && d.ctl.flows().Reachable(b.entry)
+	asks := b.asks && b.ask.Node == n.ID && d.ctl.flows().Reachable(b.entry)
 	ui.Column(c.Key("node:" + id)).FillWidth().Shrink(0).Children(func() {
 		if !last {
 			// The line that joins the marks of the nodes.
@@ -515,7 +591,7 @@ func (d *pen) ownerNode(c *ui.Context, a OwnerArgs, b *board, n *node, last bool
 			}
 			d.line(c, name, kit.FontBody, kit.WeightMedium, tone).Shrink(1).MinWidth(48)
 			ui.Box(c.Key("note")).Grow(1).Shrink(1000).MinWidth(0).Children(func() {
-				if words, tone := d.ownerWords(b, n); words != "" {
+				if words, tone := d.ownerWords(b, n, asks); words != "" {
 					d.line(c, words, kit.FontLabel, kit.WeightRegular, tone)
 				}
 			})
@@ -539,40 +615,13 @@ func (d *pen) ownerNode(c *ui.Context, a OwnerArgs, b *board, n *node, last bool
 			})
 		})
 		if asks {
-			// A yes here is a yes to what the run changed too.
-			ui.Column(c.Key("say")).FillWidth().Padding(2, 10, 8, ownerIn).Gap(4).Shrink(0).Children(func() {
-				d.ownerFits(c, b)
-				d.ownerAnswers(c, b, n)
+			in, room := ownerIn, a.W
+			if a.Fold {
+				room -= 13 // the frame of the line it is opened under
+			}
+			ui.Box(c.Key("say")).FillWidth().Padding(2, 10, 10, in).Shrink(0).Children(func() {
+				d.question(c, b, askPlace{place: a.Place, w: room - in - 10, chat: a.Fold, foot: a.Fold})
 			})
-		}
-	})
-}
-
-// ownerAnswers are what the user can say to a node that asks, as buttons: the
-// yes first. Sending the work back asks where to, which the canvas shows.
-func (d *pen) ownerAnswers(c *ui.Context, b *board, n *node) {
-	run, id := b.key.run, n.ID
-	ui.Row(c.Key("answers")).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		for i, a := range b.answers(n) {
-			word := (&ink{d: d, b: b}).answerWord(n, a)
-			say := func() {
-				if b.asksWhere(n, a.exit) {
-					// Where the work goes back to is asked on the canvas,
-					// which shows the ways it can take.
-					d.ctl.showRun(run, id)
-					d.ctl.board.full, d.ctl.back = true, id
-					return
-				}
-				d.answer(b, n, a.exit)
-			}
-			h := kit.TouchReach(c, 28)
-			if i == 0 {
-				kit.PageSolidButton(c, "answer:"+a.exit, d.p, word, h, kit.FontLabel, false).OnClick(say)
-				continue
-			}
-			kit.PageGhostButton(c, "answer:"+a.exit, d.p, word, func() {
-				d.line(c, word, kit.FontLabel, kit.WeightMedium, d.p.Text)
-			}).Height(h).Border(.5, d.p.Text.Alpha(.16)).OnClick(say)
 		}
 	})
 }

@@ -127,7 +127,7 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		return a.Host.Rooms().HandleServerEvent(gateway.LocalServerID, raw)
 	case "agent_issue_changed":
 		return a.Host.Issues().HandleServerEvent(gateway.LocalServerID, raw)
-	case "agent_flow_changed", "agent_flow_shelf_changed":
+	case "agent_flow_changed", "agent_flow_shelf_changed", "agent_flow_notice":
 		return a.Host.Flows().HandleServerEvent(gateway.LocalServerID, evType, raw)
 	}
 	return false
@@ -467,6 +467,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	// new one, leaves the room a block showed (docs/specs/hive.md 3).
 	blk.RoomID = a.chatGroupKey(blk, sessionID)
 	pv := a.State.EnsurePaneView(blk.ID)
+	a.leaveTalk(blk, pv)
 	a.leaveFlow(blk, pv)
 	defer a.bringFlow(blk, pv)
 	prevSessionID := blk.SessionID
@@ -504,7 +505,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	}
 	blk.SessionID = sessionID
 	if sessionID != "" {
-		pv.Issue, pv.ApartDraft = nil, false
+		pv.paneAbout = paneAbout{}
 	}
 	if prevSessionID != sessionID {
 		a.Host.ToolCards().ReleaseColdImagePixels()

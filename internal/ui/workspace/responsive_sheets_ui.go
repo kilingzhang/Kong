@@ -127,16 +127,20 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			return
 		}
 
-		w.renderPhoneRootThreadHost(c, phoneRootThreadHostArgs{
-			t: t, p: p, m: m, h: h, vp: vp, windowW: windowW, navTotalH: navTotalH,
+		thread := phoneRootThreadHostArgs{
+			bar: bar, t: t, p: p, m: m, h: h, vp: vp, windowW: windowW, navTotalH: navTotalH, botPad: threadBotPad,
 			bleedTop: bleedTop, bleedRight: bleedRight, bleedBottom: bleedBottom, bleedLeft: bleedLeft,
 			threadBg: threadBg, allowEdgePop: allowEdgePop,
 			renderThread: renderThreadChromeAndContent,
-		})
+		}
+		if !w.renderPhoneSlide(c, shell, thread) {
+			w.renderPhoneRootThreadHost(c, thread)
+		}
 	})
 }
 
 type phoneRootThreadHostArgs struct {
+	bar          ui.TitleBar
 	t            *ui.Theme
 	p            kit.Palette
 	m            kit.UIMetrics
@@ -144,6 +148,7 @@ type phoneRootThreadHostArgs struct {
 	vp           kit.ViewportProfile
 	windowW      float32
 	navTotalH    float32
+	botPad       float32
 	bleedTop     float32
 	bleedRight   float32
 	bleedBottom  float32
@@ -228,7 +233,12 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 		if swipe.Left(c, dragSrc) {
 			w.NavA.PhoneRootSkipAnim = true
 			w.TouchHapticLight(c)
-			w.ReturnToPhoneSessionList(c)
+			if step, ok := w.phoneUnder(); ok {
+				w.renderPhoneScreen(c, tr, step.From) // as it was under the finger
+				w.PopPhoneScreen(c)
+				return
+			}
+			w.PopPhoneScreen(c)
 			w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0)
 			return
 		}
@@ -242,11 +252,9 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 		popFrac = max(float32(0), min(float32(1), dragX/dragW))
 	}
 	if popFrac > 0.005 {
-		w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0).
+		w.renderPhoneBelow(c, tr).ZIndex(0).
 			Cache().Translate(-tr.windowW*0.30*(1-popFrac), 0).IgnoreInput(true)
-		ui.Box(c.Key("phone-root-scrim")).Absolute().
-			Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(1).
-			Background(ui.RGBA(0, 0, 0, 0.18*(1-popFrac))).IgnoreInput(true)
+		w.phoneScrim(c, tr, 1-popFrac)
 		threadHost.BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
 			Shadow(-12, 0, 28, 0, ui.RGBA(0, 0, 0, 0.26*(1-popFrac)))
 	}

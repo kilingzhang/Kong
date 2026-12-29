@@ -116,6 +116,12 @@ type PhoneShellState struct {
 	// WorkflowsPage has the Tasks tab show its second page: the runs and the
 	// Workflows.
 	WorkflowsPage bool
+	// Way are the screens that led to the one in front, which going back
+	// leads to, and slide the change from one to another while it moves.
+	// Leading is set while one leads to the next.
+	Way     []PhoneStep
+	Leading bool
+	slide   phoneSlide
 }
 
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
@@ -167,7 +173,10 @@ type RightPanelSurface struct {
 	FilePath   string
 	PRNumber   int
 	// IssueID is the task a task's tab shows.
-	IssueID  string
+	IssueID string
+	// Follows says that the tab is the chat about what the Workflow page shows,
+	// and turns to another with it.
+	Follows  bool
 	Page     any
 	DevView  any
 	DevMenus any

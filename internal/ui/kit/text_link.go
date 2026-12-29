@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui/markdown"
 
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 )
 
@@ -151,7 +152,7 @@ const maxTaskDevice = 64
 func ScanTextTasks(text string) [][]markdown.TextSpan {
 	var groups [][]markdown.TextSpan
 	for _, at := range taskNameStartRE.FindAllStringIndex(text, -1) {
-		if before, _ := utf8.DecodeLastRuneInString(text[:at[0]]); at[0] > 0 && strings.ContainsRune(`-_/.\#`, before) {
+		if !agentproto.TaskNameCanFollow(text[:at[0]]) {
 			continue // part of a longer name, a path, or a file
 		}
 		var group []markdown.TextSpan

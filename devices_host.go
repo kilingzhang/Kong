@@ -581,6 +581,10 @@ func (a *app) handleOpenURL(rawURL string) {
 		cancelTimer(id)
 		return
 	}
+	if run, ok := strings.CutPrefix(rawURL, flowLinkPrefix); ok {
+		a.openRunWhenHere(run)
+		return
+	}
 	if a.mobileRuntime().HandleSessionDeepLink(rawURL) {
 		return
 	}

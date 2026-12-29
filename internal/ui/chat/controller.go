@@ -4,6 +4,7 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"sync"
@@ -21,10 +22,11 @@ type Controller struct {
 	SelectionActions     ChatSelectionActionRegistry
 	historyPins          map[string]struct{}
 	proposalBusy         map[string]string
-	botDrafts            map[string]*botDraftEdit  // by draft ID, while the user edits them
-	botSecrets           map[string]*botSecretEdit // by request ID, while the user enters them
-	botHandoverGone      map[string]bool           // by card ID: the page is no longer open
-	flowsLeft            map[string]FlowDraft      // by draft key, while no message box shows the chat
+	botDrafts            map[string]*botDraftEdit             // by draft ID, while the user edits them
+	botSecrets           map[string]*botSecretEdit            // by request ID, while the user enters them
+	botHandoverGone      map[string]bool                      // by card ID: the page is no longer open
+	flowsLeft            map[string]FlowDraft                 // by draft key, while no message box shows the chat
+	talksLeft            map[agentproto.FlowTalk]*SessionView // what stood in the message box of a chat that has not begun
 	lastInterruptAt      map[string]time.Time
 	lastResyncAt         map[string]time.Time
 	lastLateGitRefreshAt map[string]time.Time

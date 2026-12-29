@@ -76,6 +76,10 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 		beat := k.beat()
 		p.Stroke(ui.Rect{X: x - 3, Y: y - 3, W: w + 6, H: h + 6}, glow.Alpha(.10+.10*beat), rad+3, 3+1.5*beat)
 	}
+	fresh := b.news.how(n.ID) != "" && (dim || state == stateRest)
+	if fresh {
+		bg = d.p.SurfaceRaised
+	}
 	p.Fill(rect, bg, rad)
 	switch {
 	case n.picked > .01 || (b.drag.mode == "wire" && b.drag.snap == n.ID):
@@ -103,6 +107,10 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 		p.Stroke(rect, d.p.Text.Alpha(.34), rad, 1.5)
 	case off:
 		p.StrokeDashed(rect, d.p.Text.Alpha(.24), rad, 1)
+	case fresh:
+		// What an agent changed last, until the user has seen it.
+		p.Stroke(ui.Rect{X: x - 3.5, Y: y - 3.5, W: w + 7, H: h + 7}, d.p.Accent.Alpha(.14), rad+3.5, 3)
+		p.Stroke(rect, d.p.Accent.Alpha(.85), rad, 1.5)
 	default:
 		p.Stroke(rect, d.p.Text.Alpha(.09).Mix(d.p.Text.Alpha(.26), n.hot), rad, .75)
 	}
@@ -255,23 +263,37 @@ func (k *ink) user(cx, cy, r, a float32) {
 	k.icon(kit.PersonIcon, cx, cy, r*1.1, d.tones.Secondary.Alpha(a))
 }
 
-// chips are the small words at the right of a node's top. chip draws one and
-// moves the edge the next one starts from.
+// chips are the small words at the right of a node's top. Each moves the edge
+// the next one starts from.
 type chips struct {
 	k           *ink
 	right, y, z float32
 	a           float32
 }
 
+// wide is the room a word without an icon takes, with the gap beside it.
+func (c *chips) wide(word string) float32 {
+	return c.k.width(word, kit.FontMicro*c.z, kit.WeightMedium) + 20*c.z
+}
+
+// chip draws a word with its icon before it, or the icon alone without one.
 func (c *chips) chip(ic kit.IconRef, word string, col ui.Color) {
 	k, z := c.k, c.z
 	size := kit.FontMicro * z
 	cw := k.width(word, size, kit.WeightMedium) + 14*z
-	if ic.SVG != nil {
+	switch {
+	case word == "":
+		cw = 22 * z
+	case ic.SVG != nil:
 		cw += 13 * z
 	}
 	box := ui.Rect{X: c.right - cw, Y: c.y, W: cw, H: 19 * z}
 	k.p.Fill(box, col.Alpha(.13*c.a), 9.5*z)
+	if word == "" {
+		k.icon(ic, box.X+cw/2, box.Y+9.5*z, 10.5*z, col.Mix(k.d.p.Text, .25).Alpha(c.a))
+		c.right = box.X - 6*z
+		return
+	}
 	tx := box.X + 7*z
 	if ic.SVG != nil {
 		k.icon(ic, tx+5*z, box.Y+9.5*z, 10.5*z, col.Mix(k.d.p.Text, .25).Alpha(c.a))
@@ -316,6 +338,17 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 	// about it.
 	c := &chips{k: k, right: x + w - 13*z, y: y + 11*z, z: z, a: near}
 	visit := n.visit
+	nameSize, whoSize := kit.FontReading*z, kit.FontCaption*z
+	// fits says whether the name still reads with this much taken from its room.
+	fits := func(taken float32) bool {
+		return c.right-taken-(x+56*z) >= min(k.width(name, nameSize, kit.WeightStrong), 84*z)
+	}
+	// Two words would leave no room for the name of the node: beside what is
+	// new about it, that it asks is said by the lock alone.
+	news, asks := b.news.word(d.tx, n.ID), d.tx.FlowChipAsksFirst()
+	if news != "" {
+		asks = ""
+	}
 	switch {
 	case state == agentproto.FlowNodeOff:
 		c.chip(kit.IconRef{}, d.tx.FlowChipOff(), d.tones.Secondary)
@@ -325,6 +358,9 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 		word := d.took(d.now.UnixMilli() - visit.EnteredMs)
 		size := kit.FontCaption * z
 		tw := k.width(word, size, kit.WeightMedium)
+		if news != "" && !fits(tw+8*z+c.wide(news)) {
+			break // what is new about it goes before how long it has worked
+		}
 		k.text(c.right-tw, y+20.5*z-size*.66, word, size, kit.WeightMedium, d.st.Running.Mix(d.p.Text, .2).Alpha(near))
 		c.right -= tw + 8*z
 	case state == agentproto.FlowNodeStale:
@@ -332,16 +368,22 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 	case state == agentproto.FlowNodeKept:
 		c.chip(lockIcon, d.tx.FlowChipKept(), k.amber)
 	case n.Reaches && (state == stateRest || state == agentproto.FlowNodeTodo || state == agentproto.FlowNodeAsking):
-		c.chip(lockIcon, d.tx.FlowChipAsksFirst(), k.amber)
+		c.chip(lockIcon, asks, k.amber)
 	}
 	active := state == agentproto.FlowNodeRunning || state == agentproto.FlowNodeAsking || state == agentproto.FlowNodeIdle
 	switch {
 	case visit != nil && visit.Fresh && active:
 		c.chip(kit.IconRef{}, d.tx.FlowChipFresh(), d.st.Running)
-	case n.round > 1 && b.run != nil && state != agentproto.FlowNodeTodo && state != agentproto.FlowNodeStale && state != agentproto.FlowNodeKept:
-		c.chip(kit.IconRef{}, d.tx.FlowChipRound(n.round), k.amber)
+	case n.round > 1 && b.run != nil && !slices.Contains([]string{agentproto.FlowNodeTodo, agentproto.FlowNodeStale, agentproto.FlowNodeKept, agentproto.FlowNodePassed, agentproto.FlowNodeOff}, state):
+		// Of a node that did no work this time the round says nothing, and its
+		// word would leave no room for the name.
+		if word := d.tx.FlowChipRound(n.round); news == "" && fits(c.wide(word)) {
+			c.chip(kit.IconRef{}, word, k.amber)
+		}
 	}
-	nameSize, whoSize := kit.FontReading*z, kit.FontCaption*z
+	if news != "" {
+		c.chip(kit.IconRef{}, news, d.p.Accent)
+	}
 	k.text(x+56*z, y+10*z, k.fit(name, nameSize, kit.WeightStrong, "", c.right-(x+56*z)), nameSize, kit.WeightStrong, title.Alpha(near))
 	if len(n.hive()) > 0 {
 		k.hiveLine(n, faceLine{x: x + 56*z, y: y + 31*z, room: w - 68*z, size: whoSize, color: sub.Alpha(near)}, z, near*dim)
@@ -449,7 +491,7 @@ func (b *board) does(n *node, d *pen) (line string, mono bool) {
 	case agentproto.FlowNodeCheck, agentproto.FlowNodeWait:
 		if len(n.Holds) > 0 {
 			c := n.Holds[0]
-			return condWords(d.tx, c), c.Kind == agentproto.FlowFactCommand
+			return condWords(d.tx, c), bareCommand(d.tx, c)
 		}
 	case agentproto.FlowNodeBranch, agentproto.FlowNodeEach:
 		if n.Rule != nil && (n.Rule.Words != "" || n.Rule.Rule != "") {
@@ -506,7 +548,7 @@ func (k *ink) exits(n *node, rect ui.Rect, z float32) {
 		pill := ui.Rect{X: px - pw/2, Y: py - ph/2, W: pw, H: ph}
 		fill, edge, word := d.p.SurfaceRaised, k.amber.Alpha(.6), k.amber.Mix(d.p.Text, .38)
 		switch {
-		case w.trip >= 0 || (b.card != nil && b.card.wire == w):
+		case w.trip >= 0 || b.aims(w):
 			fill, edge, word = k.amber, k.amber, white
 		case b.run != nil && w.times == 0:
 			edge, word = k.amber.Alpha(.3), word.Alpha(.55)

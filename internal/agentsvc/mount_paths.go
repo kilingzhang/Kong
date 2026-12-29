@@ -295,6 +295,7 @@ func (s *Service) GivenToolResult(sessionID string, result json.RawMessage) json
 // deliverSessionEvent sends an event on with the paths the rest of Kong uses.
 func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 	for _, ev := range s.shownPieces(ev) {
+		s.noteNodeDoing(ev)
 		s.deliverShownEvent(ev)
 	}
 }

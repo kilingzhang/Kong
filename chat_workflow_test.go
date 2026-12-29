@@ -15,15 +15,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
+	"kong/locales"
 )
 
 // serveFlowChats has the test gateway start a Workflow with a message, as the
 // computer of a chat does: in a new chat, and in one that goes on.
 func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
-	message := func(clientID, text string) agentproto.FlowMessage {
+	message := func(clientID, text, source string) agentproto.FlowMessage {
 		h.clock += 1_000
 		return agentproto.FlowMessage{TurnID: "msg-" + clientID, Item: agentproto.TurnItem{
-			ID: "msg-" + clientID, Kind: "user", Status: "completed", Text: text, Source: agentproto.TurnItemSourceFlowStart, ClientMessageID: clientID, StartedAtMs: h.clock, CompletedAtMs: h.clock,
+			ID: "msg-" + clientID, Kind: "user", Status: "completed", Text: text, Source: source, ClientMessageID: clientID, StartedAtMs: h.clock, CompletedAtMs: h.clock,
 		}}
 	}
 	begin := func(sess agentproto.Session, projectID, words string, in agentproto.FlowBegin) (agentproto.Flow, error) {
@@ -39,6 +40,7 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 			Title       string                `json:"title"`
 			Workflow    *agentproto.FlowBegin `json:"workflow"`
 			Issue       *agentproto.IssueRef  `json:"issue"`
+			Talk        agentproto.FlowTalk   `json:"flow_talk"`
 			InitialTurn struct {
 				Prompt string `json:"prompt"`
 			} `json:"initial_turn"`
@@ -47,8 +49,8 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 			return nil, err
 		}
 		h.calls = append(h.calls, "session.create "+string(raw))
-		if in.Workflow == nil {
-			return nil, errors.New("this computer only makes chats that start a Workflow")
+		if in.Workflow == nil && in.Talk.About == "" {
+			return nil, errors.New("this computer only makes chats that start a Workflow or are about one")
 		}
 		if h.refuse != nil {
 			return nil, h.refuse
@@ -61,6 +63,14 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 		if in.Issue != nil {
 			sess.Issue = &agentproto.IssueBinding{IssueRef: *in.Issue}
 		}
+		if sess.Talk = in.Talk; in.Workflow == nil {
+			// Its agent is at work on the first message.
+			sess.Status = "running"
+			snap := a.chatCtrl().State.Index
+			snap.Sessions = append(slices.Clone(snap.Sessions), sess)
+			snap.Revision++
+			return map[string]any{"session": sess, "index": snap, "attached": true, "turn_started": true, "turn_id": "turn-1"}, nil
+		}
 		f, err := begin(sess, in.ProjectID, in.InitialTurn.Prompt, *in.Workflow)
 		if err != nil {
 			return nil, err
@@ -68,7 +78,7 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 		snap := a.chatCtrl().State.Index
 		snap.Sessions = append(slices.Clone(snap.Sessions), sess)
 		snap.Revision++
-		return map[string]any{"session": sess, "index": snap, "flow": f, "message": message(in.Workflow.Change, in.InitialTurn.Prompt)}, nil
+		return map[string]any{"session": sess, "index": snap, "flow": f, "message": message(in.Workflow.Change, in.InitialTurn.Prompt, agentproto.TurnItemSourceFlowStart)}, nil
 	})
 	gw.Handle("agent.flow.begin_in_chat", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 		h.mu.Lock()
@@ -90,7 +100,32 @@ func serveFlowChats(a *app, gw *FakeGateway, h *flowHome) {
 			return nil, errors.New("no such chat")
 		}
 		f, err := begin(sess, sess.ProjectID, in.Message.Prompt, in.Workflow)
-		return agentproto.FlowChatOutput{Session: sess, Flow: f, Message: message(in.ClientMessageID, in.Message.Prompt)}, err
+		return agentproto.FlowChatOutput{Session: sess, Flow: f, Message: message(in.ClientMessageID, in.Message.Prompt, agentproto.TurnItemSourceFlowStart)}, err
+	})
+	gw.Handle("agent.flow.answer_in_chat", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		var in struct {
+			SessionID       string                      `json:"session_id"`
+			ClientMessageID string                      `json:"client_message_id"`
+			Answer          agentproto.FlowAnswerInChat `json:"answer"`
+			Message         struct {
+				Prompt string `json:"prompt"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, err
+		}
+		h.calls = append(h.calls, "flow.answer_in_chat "+string(raw))
+		if h.refuse != nil {
+			return nil, h.refuse
+		}
+		sess, _ := a.chatCtrl().AgentFindSession(in.SessionID)
+		in.Answer.Act.Text = in.Message.Prompt
+		if err := h.act(in.Answer.Act); err != nil {
+			return nil, err
+		}
+		return agentproto.FlowChatOutput{Session: sess, Flow: h.view(in.Answer.Act.Flow), Message: message(in.ClientMessageID, in.Message.Prompt, agentproto.TurnItemSourceFlowAnswer)}, nil
 	})
 }
 
@@ -166,13 +201,13 @@ func TestAChatHandsWorkToAWorkflow(t *testing.T) {
 
 	// The plan is written and the run asks: the answers are on the line.
 	flows.finish(t, id, "Two items.")
-	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowExitAgree()) })
+	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowYesPlan()) })
 	shotTasks(tt, "root-chat-asks")
-	clickNamed(t, tt, ui.RoleButton, tx.FlowExitAgree())
+	clickNamed(t, tt, ui.RoleButton, tx.FlowYesPlan())
 	if act := flows.wait(t, "flow.act"); !strings.Contains(act, `"do":"answer"`) || !strings.Contains(act, `"node":"agree"`) {
 		t.Fatalf("the answer sent %s", act)
 	}
-	waitTasks(t, tt, "the work after the answer", func() bool { return !flowButtonShows(tt, tx.FlowExitAgree()) })
+	waitTasks(t, tt, "the work after the answer", func() bool { return !flowButtonShows(tt, tx.FlowYesPlan()) })
 
 	// The line opens to the map and the nodes, and the map leads to the
 	// canvas of the run, with the way back to the chat.
@@ -195,10 +230,9 @@ func TestAChatHandsWorkToAWorkflow(t *testing.T) {
 	}
 }
 
-// TestPhoneChatHandsWorkToAWorkflow does the same on a phone: the command in
-// the message box, the message, the line over the message box with the answers
-// of a node that asks, and the line opened, all within the screen.
-func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
+// flowPhoneApp is the app on a phone, with a computer that keeps Workflows.
+func flowPhoneApp(t *testing.T) (*app, *ui.Tester, locales.Messages, *flowHome) {
+	t.Helper()
 	a, gw, tt, tx := newMobileHomeTestApp(t)
 	// The message box asks the computer which agents it has.
 	gw.Handle("provider.status", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
@@ -220,6 +254,15 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 		raw, _ := json.Marshal(s)
 		a.chatCtrl().HandleAgentServerEvent("agent_flow_changed", raw)
 	}
+	settleTasks(tt)
+	return a, tt, tx, flows
+}
+
+// TestPhoneChatHandsWorkToAWorkflow does the same on a phone: the command in
+// the message box, the message, the line over the message box with the answers
+// of a node that asks, and the line opened, all within the screen.
+func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
+	a, tt, tx, flows := flowPhoneApp(t)
 	ws := a.wsCtrl()
 	settleTasks(tt)
 	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
@@ -268,7 +311,7 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	}
 	id := flows.onlyRun(t)
 	flows.finish(t, id, "Two items.")
-	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowExitAgree()) })
+	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowYesPlan()) })
 	within := func(when string) {
 		t.Helper()
 		for _, node := range tt.AccessAll() {

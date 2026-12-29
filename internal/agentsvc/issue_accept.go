@@ -59,6 +59,9 @@ func (s *Service) AcceptIssues(ctx context.Context, in agentproto.IssueAcceptInp
 		return agentproto.ResourceLink{From: agentproto.LinkFromProposal, Why: st.Why, Said: st.Said}
 	})
 	sess, err = s.bindTo(sess, openStretch(undo.After), undo.Was, why)
+	if err == nil {
+		s.runsInStretches(sess, undo.Before, undo.After)
+	}
 	s.issues.binding.Unlock()
 	if err != nil {
 		return agentproto.IssueAcceptOutput{}, err
@@ -257,6 +260,9 @@ func (s *Service) UndoIssues(ctx context.Context, in agentproto.IssueUndo) (agen
 		st.Issue = was
 		return true
 	})
+	if err == nil {
+		s.runsInStretches(sess, in.After, in.Before)
+	}
 	s.issues.binding.Unlock()
 	if err != nil {
 		return sess, err

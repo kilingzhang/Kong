@@ -59,9 +59,29 @@ func (s *Server) dispatchAgentFlowMethod(ctx context.Context, method string, pay
 			opts.ClientMessageID = in.ClientMessageID
 			return s.agent.BeginFlowWithMessage(ctx, agentsvc.FlowMessageInput{SessionID: in.SessionID, Prompt: in.Message.Prompt, Opts: opts, Begin: in.Workflow})
 		})
+	case "agent.flow.answer_in_chat":
+		return flowCall(payload, func(in agentFlowAnswerPayload) (agentproto.FlowChatOutput, error) {
+			ctx, done := keepMessage(ctx, in.ClientMessageID)
+			defer done()
+			opts := in.Message.options()
+			opts.ClientMessageID = in.ClientMessageID
+			return s.agent.AnswerFlowWithMessage(ctx, agentsvc.FlowAnswerInput{SessionID: in.SessionID, Prompt: in.Message.Prompt, Opts: opts, Answer: in.Answer})
+		})
+	case "agent.flow.choose":
+		return flowCall(payload, func(in agentproto.FlowChoose) (agentproto.FlowChosen, error) {
+			return s.agent.ChooseFlow(ctx, in)
+		})
+	case "agent.flow.draw":
+		return flowCall(payload, func(in agentproto.FlowDraw) (agentproto.FlowDrawn, error) {
+			return s.agent.DrawFlow(ctx, in)
+		})
 	case "agent.flow.act":
 		return flowCall(payload, func(in agentproto.FlowAct) (agentproto.FlowOutput, error) {
 			return shown(engine.Act(ctx, you, nil, in))
+		})
+	case "agent.flow.make_tasks":
+		return flowCall(payload, func(in agentproto.FlowFileInput) (agentproto.FlowFileOutput, error) {
+			return s.agent.FileFlowFindings(ctx, you, in)
 		})
 	case "agent.flow.remove":
 		return flowCall(payload, func(in agentproto.FlowGetInput) (struct{}, error) {
@@ -69,7 +89,7 @@ func (s *Server) dispatchAgentFlowMethod(ctx context.Context, method string, pay
 		})
 	case "agent.flow.shelf":
 		return flowCall(payload, func(struct{}) (agentproto.FlowShelfOutput, error) {
-			return agentproto.FlowShelfOutput{Templates: mod.Templates(), Kinds: mod.Kinds()}, nil
+			return agentproto.FlowShelfOutput{Templates: mod.Templates(), Kinds: mod.Kinds(), Chooses: s.agent.ChoosesFlows()}, nil
 		})
 	case "agent.flow.template.get":
 		return flowCall(payload, func(in agentproto.FlowTemplateGetInput) (out agentproto.FlowTemplateOutput, err error) {
@@ -121,7 +141,7 @@ func (s *Server) dispatchAgentFlowMethod(ctx context.Context, method string, pay
 		})
 	case "agent.flow.try":
 		return flowCall(payload, func(in agentproto.FlowTry) (out agentproto.FlowTryOutput, err error) {
-			out.Tried, err = engine.Try(ctx, in)
+			out.Tried, err = s.agent.TryFlow(ctx, in)
 			return out, err
 		})
 	case "agent.flow.write":
@@ -165,6 +185,15 @@ type agentFlowInChatPayload struct {
 	ClientMessageID string                         `json:"client_message_id"`
 	Message         agentSessionInitialTurnPayload `json:"message"`
 	Workflow        agentproto.FlowBegin           `json:"workflow"`
+}
+
+// agentFlowAnswerPayload is a message that answers a run in the chat that
+// follows it.
+type agentFlowAnswerPayload struct {
+	SessionID       string                         `json:"session_id"`
+	ClientMessageID string                         `json:"client_message_id"`
+	Message         agentSessionInitialTurnPayload `json:"message"`
+	Answer          agentproto.FlowAnswerInChat    `json:"answer"`
 }
 
 // handleAgentSessionWorkflowCreate makes a chat whose first message starts a

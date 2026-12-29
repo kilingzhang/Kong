@@ -21,20 +21,35 @@ import (
 // has the code written from them, and another tries it.
 
 // codeUI is what a canvas keeps of the rules and scripts in its panels, each
-// by its place: the folded parts the user turned, what was tried, and the
-// places whose code is being written.
+// by its place: the folded parts the user turned, what was tried, the places
+// whose code is being written, and those no code can do.
 type codeUI struct {
 	turned  map[string]bool
 	trials  map[string]*trial
 	writing map[string]bool
+	cannot  map[string]cannot
+}
+
+// cannot is why no code can do what the words of a place ask for: it goes with
+// those words, and is gone with them.
+type cannot struct{ words, why string }
+
+// cannotAt is why no code can do what a place asks for now, "" else.
+func (u *codeUI) cannotAt(key, words string) string {
+	if at := u.cannot[key]; at.words == strings.TrimSpace(words) {
+		return at.why
+	}
+	return ""
 }
 
 // trial is a rule or a script being tried, and what it came to.
 type trial struct {
 	busy bool
-	out  agentproto.FlowTried
-	err  string
-	stop func()
+	// quiet says that nobody asked for it: it shows only what it came to.
+	quiet bool
+	out   agentproto.FlowTried
+	err   string
+	stop  func()
 }
 
 // The places of a node that carry code, or fold.
@@ -390,6 +405,19 @@ func (d *pen) formCode(c *ui.Context, b *board, n *node) {
 	d.part(c, place, title, func() {
 		d.area(c, "words:"+key, say(d.tx, words), title, hint, false, func(text string) {
 			set(changedWords, func(words, _ *string) { *words = text })
+			if text != "" && d.ctl.writes(b) {
+				d.ctl.writeCode(b, d.tx, id, place)
+			}
+		}).OnTextKey(func(k ui.TextKey) bool {
+			// Return sends the words as in every field that takes a sentence.
+			if k.Key != ui.KeyEnter || k.Mods != 0 || d.touch || !d.ctl.writes(b) {
+				return false
+			}
+			f := d.ctl.fields["words:"+key]
+			if f.text = k.Text(); f.wrote() || strings.TrimSpace(f.text) != "" && strings.TrimSpace(code) == "" {
+				d.ctl.sendWords(b, d.tx, id, place)
+			}
+			return true
 		})
 		d.codeActions(c, b, n, place, strings.TrimSpace(words) != "", strings.TrimSpace(code) != "")
 		// Code that is not there yet has nothing to fold.
@@ -406,26 +434,63 @@ func (d *pen) formCode(c *ui.Context, b *board, n *node) {
 	}
 }
 
-// codeActions are the presses under the words of a rule or a script: have
-// the code written from them, and try what stands there.
+// writes reports whether the code of a rule or a script is written by itself
+// once its words are: its computer has a model for that.
+func (ctl *Controller) writes(b *board) bool {
+	return ctl.canEdit(b) && ctl.flows().CanChoose([]string{b.key.server})
+}
+
+// codeActions are the presses under the words of a rule or a script: have the
+// code written, or once more where that happens by itself, and try what stands
+// there.
 func (d *pen) codeActions(c *ui.Context, b *board, n *node, place string, worded, coded bool) {
 	id, key := n.ID, placeKey(n.ID, place)
-	writing := b.code.writing[key]
+	writes := d.ctl.writes(b)
 	t := b.code.trials[key]
+	if b.code.writing[key] {
+		ui.Row(c.Key("writing")).FillWidth().MinHeight(26).Gap(8).AlignItems(ui.Center).Children(func() {
+			kit.RenderPixelStateDot(c, 7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
+			d.line(c, d.tx.FlowWriting(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+		})
+		return
+	}
+	// Words that nobody sent yet, with the caret still behind them.
+	f := d.ctl.fields["words:"+key]
+	wrote := writes && f != nil && f.held && f.wrote() && strings.TrimSpace(f.text) != ""
+	if writes && !worded && !coded && !wrote {
+		return // the words are all it takes
+	}
+	if why := b.code.cannotAt(key, codeWords(n.FlowNode)); why != "" && !coded && !wrote {
+		d.codeCannot(c, b, n, why)
+		return
+	}
 	ui.Row(c.Key("acts")).FillWidth().Gap(4).AlignItems(ui.Center).Margin(0, 0, 0, -6).Children(func() {
 		word := d.tx.FlowWriteCode()
-		if writing {
-			word = d.tx.FlowWriting()
+		if writes && coded {
+			word = d.tx.FlowWriteAgain()
 		}
-		d.ghost(c, "write", codeIcon, word, d.tones.Secondary).Disabled(writing).OnClick(func() { d.ctl.writeCode(b, d.tx, id, place) })
+		// The caret stays in the words: leaving them would send them already.
+		d.ghost(c, "write", codeIcon, word, d.tones.Secondary).KeepFocus().OnClick(func() { d.ctl.sendWords(b, d.tx, id, place) })
 		if t != nil && t.busy {
 			d.ghost(c, "stop", stopIcon, d.tx.FlowTrying(), d.tones.Secondary).OnClick(func() { d.ctl.stopTrial(b, key) })
 			return
 		}
 		if worded || coded {
-			d.ghost(c, "try", playIcon, d.tx.FlowTry(), d.tones.Secondary).OnClick(func() { d.ctl.try(b, id, place) })
+			d.ghost(c, "try", playIcon, d.tx.FlowTry(), d.tones.Secondary).OnClick(func() { d.ctl.try(b, id, place, false) })
 		}
 	})
+}
+
+// codeCannot says why no code can do what the words ask for, with the press that
+// makes the node one that can.
+func (d *pen) codeCannot(c *ui.Context, b *board, n *node, why string) {
+	d.text(c, why, kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .4)).LineHeight(1.45).Selectable()
+	if n.Kind == agentproto.FlowNodeEach || !d.takesSaying(b, n) {
+		return // nothing takes the place of a list
+	}
+	at := saying{at: saidNode + n.ID, in: agentproto.FlowDraw{For: agentproto.FlowDrawJudge, Node: n.ID, Words: say(d.tx, codeWords(n.FlowNode))}}
+	d.ghostWord(c, "change", d.tx.FlowCannotChange(), d.p.Text).AlignSelf(ui.Start).Margin(0, 0, 0, -6).
+		Disabled(b.said != nil && b.said.busy).OnClick(func() { d.ctl.say(b, d.tx, at) })
 }
 
 // flush keeps what stands in the fields of a place before something is done
@@ -446,6 +511,16 @@ const (
 	changedExits  = "Changed the exits of a node."
 )
 
+// sendWords has the code written from the words as they stand in their field.
+// Keeping them does that by itself where a model is in reach.
+func (ctl *Controller) sendWords(b *board, tx locales.Messages, id, place string) {
+	if f := ctl.fields["words:"+placeKey(id, place)]; f != nil && f.wrote() && ctl.writes(b) {
+		f.leave()
+		return
+	}
+	ctl.writeCode(b, tx, id, place)
+}
+
 // writeCode has the AI provider of the Workflow's computer write the code of
 // a place from its words, and puts it under them. A script comes with what
 // it has to be granted, which the panel lists.
@@ -459,8 +534,11 @@ func (ctl *Controller) writeCode(b *board, tx locales.Messages, id, place string
 	in := agentproto.FlowWrite{Template: b.key.template, Node: n.FlowNode, Script: place == placeScript, Cond: agentproto.FlowCondRule}
 	if b.ed.draft {
 		// The fields of the kind that is being written, as it names them.
-		in.Fields = ctl.own.defs()
+		in.Fields, in.Everywhere = ctl.own.defs(), true
+	} else {
+		in.ProjectID, in.Everywhere = ctl.worksIn(b)
 	}
+	in.Language = tx.DateLanguage()
 	if b.code.writing == nil {
 		b.code.writing = map[string]bool{}
 	}
@@ -471,11 +549,32 @@ func (ctl *Controller) writeCode(b *board, tx locales.Messages, id, place string
 			ctl.host.QueueToast("error", tx.FlowWriteFailed(), ctl.host.FormatError(err))
 			return
 		}
-		// What was written shows: nobody has to read it, and anybody can.
-		if !b.code.turned[key] {
-			b.code.turn(key)
+		if !ctl.writes(b) && !b.code.turned[key] {
+			b.code.turn(key) // the user asked for it: it shows
 		}
-		if cur := b.node(id); cur == nil || sameCode(cur.FlowNode, out) {
+		if now := ctl.board; now != nil && now.key == b.key && !b.ed.draft {
+			b = now // the user went elsewhere meanwhile, and came back
+		}
+		cur := b.node(id)
+		if cur == nil {
+			return
+		}
+		if ctl.writes(b) && codeWords(cur.FlowNode) != codeWords(in.Node) {
+			ctl.writeCode(b, tx, id, place) // the words went on meanwhile
+			return
+		}
+		if out.Cannot != "" {
+			// Code that does something else must not stand under these words:
+			// it would decide, and nobody would know by what.
+			if b.code.cannot == nil {
+				b.code.cannot = map[string]cannot{}
+			}
+			b.code.cannot[key] = cannot{words: codeWords(in.Node), why: out.Cannot}
+			if out.Script = nil; in.Script {
+				out.Script = &agentproto.FlowScript{}
+			}
+		}
+		if sameCode(cur.FlowNode, out) {
 			return // the words came to the code that stands there
 		}
 		ctl.setNode(b, tx, id, changedCode, func(n *agentproto.FlowNode) {
@@ -486,14 +585,29 @@ func (ctl *Controller) writeCode(b *board, tx locales.Messages, id, place string
 					n.Script = &agentproto.FlowScript{Words: out.Script.Words}
 				}
 				n.Script.Code, n.Script.Grants = out.Script.Code, out.Script.Grants
-			case out.Rule != "":
+			case out.Rule != "" || out.Cannot != "":
 				if n.Rule == nil {
 					n.Rule = &agentproto.FlowCondition{Kind: agentproto.FlowFactRule}
 				}
 				n.Rule.Rule = out.Rule
 			}
 		})
+		// A rule only reads: what it would have decided says more than its code.
+		if out.Rule != "" && ctl.writes(b) {
+			ctl.try(b, id, place, true)
+		}
 	})
+}
+
+// codeWords are the words the rule or the script of a node is written from.
+func codeWords(n agentproto.FlowNode) string {
+	switch {
+	case n.Kind == agentproto.FlowNodeScript && n.Script != nil:
+		return strings.TrimSpace(n.Script.Words)
+	case n.Kind != agentproto.FlowNodeScript && n.Rule != nil:
+		return strings.TrimSpace(n.Rule.Words)
+	}
+	return ""
 }
 
 // sameCode reports whether a node has the code that was written for it, with
@@ -513,8 +627,9 @@ func sameGrants(g, w agentproto.FlowGrants) bool {
 
 // try has the Workflow's computer say what the rule or the script of a place
 // would do: a rule over what its runs decided, a script once in the folder
-// of the run that began last. Nothing of a run changes.
-func (ctl *Controller) try(b *board, id, place string) {
+// of the run that began last. Nothing of a run changes. quiet says that nobody
+// asked for it.
+func (ctl *Controller) try(b *board, id, place string, quiet bool) {
 	key := placeKey(id, place)
 	ctl.flush(key)
 	n := b.node(id)
@@ -530,8 +645,9 @@ func (ctl *Controller) try(b *board, id, place string) {
 		}
 	case n.Rule != nil:
 		in.Rule, in.Cond = n.Rule.Rule, agentproto.FlowCondRule
+		in.ProjectID, _ = ctl.worksIn(b)
 	}
-	t := &trial{busy: true}
+	t := &trial{busy: true, quiet: quiet}
 	if b.code.trials == nil {
 		b.code.trials = map[string]*trial{}
 	}
@@ -592,6 +708,10 @@ func (d *pen) tried(c *ui.Context, b *board, n *node, place string) {
 	if t == nil || t.busy {
 		return
 	}
+	d.picks(c, t.out.Picks)
+	if t.quiet && t.err == "" && t.out.Failed == "" && len(t.out.Cases) == 0 {
+		return
+	}
 	tx := d.tx
 	ui.Column(c.Key("tried")).FillWidth().Padding(8, 6, 8, 10).Radius(9).Gap(6).Background(d.p.Text.Alpha(.042)).Children(func() {
 		ui.Row(c.Key("head")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -606,7 +726,7 @@ func (d *pen) tried(c *ui.Context, b *board, n *node, place string) {
 				d.text(c, out.Failed, kit.FontLabel, kit.WeightRegular, d.p.Danger.Mix(d.p.Text, .35)).LineHeight(1.45).Selectable()
 				d.stepRows(c, b, out.Steps)
 			case place != placeScript:
-				d.triedCases(c, n, out.Cases)
+				d.triedCases(c, b, n, out.Cases)
 			default:
 				exit := out.Exit
 				if exit == "" {
@@ -626,12 +746,43 @@ func (d *pen) tried(c *ui.Context, b *board, n *node, place string) {
 	})
 }
 
+// picks says which files of the project a rule looks at: what it took the words
+// for, before a run goes by it.
+func (d *pen) picks(c *ui.Context, at *agentproto.FlowPicks) {
+	switch {
+	case at == nil:
+	case at.Files == 0:
+		d.text(c, d.tx.FlowPicksNone(at.Project), kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .4)).LineHeight(1.45).Selectable()
+	default:
+		var places []string
+		for _, p := range at.Places {
+			places = append(places, strings.TrimSuffix(p, "/"))
+		}
+		said := strings.Join(places, d.tx.FlowPicksBetween())
+		if at.More {
+			said += " …"
+		}
+		d.text(c, d.tx.FlowPicks(at.Files, at.Project, said), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).
+			LineHeight(1.45).Selectable()
+	}
+}
+
+// casesShown is how many times a rule was tried on show before the user asks
+// for the others.
+const casesShown = 4
+
 // triedCases lists what a rule gives each time it was tried on.
-func (d *pen) triedCases(c *ui.Context, n *node, cases []agentproto.FlowTriedCase) {
+func (d *pen) triedCases(c *ui.Context, b *board, n *node, cases []agentproto.FlowTriedCase) {
 	tx := d.tx
 	if len(cases) == 0 {
 		d.text(c, tx.FlowTriedNone(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.45)
 		return
+	}
+	more, key := len(cases)-casesShown, placeKey(n.ID, "cases")
+	if more > 0 && !b.code.turned[key] {
+		cases = cases[:casesShown]
+	} else {
+		more = 0
 	}
 	for i, k := range cases {
 		ui.Column(c.Key(i)).FillWidth().Gap(2).Children(func() {
@@ -657,6 +808,9 @@ func (d *pen) triedCases(c *ui.Context, n *node, cases []agentproto.FlowTriedCas
 			}
 		})
 	}
+	if more > 0 {
+		d.ghost(c, "more", downIcon, tx.FlowTriedMore(more), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).OnClick(func() { b.code.turn(key) })
+	}
 }
 
 // results lists the named results a script left.
@@ -672,13 +826,6 @@ func (d *pen) results(c *ui.Context, results map[string]string) {
 			d.text(c, results[name], kit.FontCaption, kit.WeightRegular, d.p.Text).Font(d.ctl.host.MonoFontFamily()).LineHeight(1.45).MaxLines(4).Grow(1).Basis(0).MinWidth(0).Selectable()
 		})
 	}
-}
-
-// stepWords writes a call of a script in a line: its name and what it was
-// given.
-func stepWords(s agentproto.FlowStep) string {
-	args := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s.Args), "["), "]")
-	return s.Call + "(" + args + ")"
 }
 
 // stepRows lists the calls a script made: each with how it ended, the
@@ -703,7 +850,7 @@ func (d *pen) stepRows(c *ui.Context, b *board, steps []agentproto.FlowStep) {
 				if s.Left {
 					tone = d.tones.Secondary
 				}
-				d.line(c, stepWords(s), kit.FontCaption, kit.WeightRegular, tone).Font(d.ctl.host.MonoFontFamily()).Grow(1).Basis(0).MinWidth(0)
+				d.line(c, d.stepWords(s), kit.FontLabel, kit.WeightRegular, tone).Grow(1).Basis(0).MinWidth(0)
 				switch {
 				case s.Left:
 					d.line(c, d.tx.FlowTriedLeft(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Shrink(0)

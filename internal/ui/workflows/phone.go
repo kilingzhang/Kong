@@ -173,10 +173,25 @@ func (d *pen) phoneBody(c *ui.Context, b *board) {
 	if !b.sized || !b.placed {
 		c.Invalidate() // the map measures and places the nodes; the order follows
 	}
-	ui.Scroll(c.Key("phone")).Absolute().Fill().ScrollbarAxes(false, true).Label(d.tx.FlowPhoneNodes()).Children(func() {
+	says := b.run == nil && d.ctl.canSay(b)
+	under := float32(0)
+	if says {
+		under = 58
+	}
+	ui.Scroll(c.Key("phone")).Absolute().Left(0).Right(0).Top(0).Bottom(under).ScrollbarAxes(false, true).Label(d.tx.FlowPhoneNodes()).Children(func() {
 		ui.Column(c.Key("in")).FillWidth().MinWidth(0).Padding(12, 14, 32, 14).Gap(10).Children(func() {
+			d.phoneTask(c, b)
+			d.phoneAsks(c, b)
 			d.phoneMap(c, b)
 			d.phonePlace(c, b)
+			d.phoneNews(c, b)
+			if b.made != nil {
+				w, _ := c.Size()
+				d.phoneCard(ui.Column(c.Key("made")).FillWidth().Padding(12, 12).Gap(8).Shrink(0)).Children(func() {
+					d.madeTop(c, b)
+					d.made(c, b, w-52)
+				})
+			}
 			if b.pausedWhy() {
 				d.phoneCard(d.whyPaused(c, b))
 			}
@@ -204,6 +219,43 @@ func (d *pen) phoneBody(c *ui.Context, b *board) {
 				d.phoneAdd(c, b)
 			}
 		})
+	})
+	if says {
+		// What is said here is about all of it, as a message at the foot of a
+		// chat is.
+		ui.Column(c.Key("says")).Absolute().Left(0).Right(0).Bottom(0).Padding(8, 14, 14, 14).Gap(7).Background(d.p.Canvas).Children(func() {
+			d.saysHere(c, b, saidAll, d.tx.FlowTalkChange(), agentproto.FlowDraw{For: agentproto.FlowDrawChange})
+		})
+	}
+}
+
+// phoneTask is the task that the run counts for, and the way there.
+func (d *pen) phoneTask(c *ui.Context, b *board) {
+	if b.entry == nil {
+		return
+	}
+	task, ok := d.taskOf(b.entry)
+	if !ok || task.gone {
+		return
+	}
+	d.phoneRow(c, "task", task.open, 42, func() {
+		kit.TaskIcon.DrawView(c, 14, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
+		d.line(c, task.tip, kit.FontBody, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
+		d.line(c, task.name, kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
+		goIcon.DrawView(c, 10, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+	}).OnClick(task.show)
+}
+
+// phoneAsks is what the run asks the user, before all else of the run: a node
+// that asks may be the tenth of the list.
+func (d *pen) phoneAsks(c *ui.Context, b *board) {
+	if b.run == nil || !b.asks || !d.ctl.flows().Reachable(b.entry) {
+		return
+	}
+	w, _ := c.Size()
+	d.phoneCard(ui.Column(c.Key("asks")).FillWidth().Padding(12, 12).Gap(8).Shrink(0)).Children(func() {
+		d.line(c, d.asksWords(b), kit.FontLabel, kit.WeightMedium, d.st.Pending.Mix(d.p.Text, .3))
+		d.question(c, b, askPlace{place: "phone", w: w - 52})
 	})
 }
 
@@ -400,7 +452,7 @@ func (d *pen) phoneWords(b *board, n *node) (string, ui.Color) {
 	if b.run != nil {
 		switch b.state(n) {
 		case agentproto.FlowNodeRunning:
-			return d.tx.FlowWorking(), d.p.Text
+			return b.working(d, n), d.p.Text
 		case stateHeld:
 			return d.tx.FlowRunPaused(), d.tones.Secondary
 		case agentproto.FlowNodeAsking:
@@ -429,9 +481,9 @@ func (d *pen) phoneWords(b *board, n *node) (string, ui.Color) {
 
 // phoneNode is a node as a card of the list: who does it, its name, where it
 // stands in the run, a line of what it does or what came of it, and the ways
-// back that leave it. A node that asks has its answers under it.
+// back that leave it. What a node asks stands at the top of the screen.
 func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
-	name, id := say(d.tx, n.Name), n.ID
+	name, id, asks := say(d.tx, n.Name), n.ID, d.asksHere(b, n)
 	card := ui.Column(c.Key("node:" + id)).FillWidth().Shrink(0)
 	if d.phoneCard(card); n.Off && b.run == nil {
 		card.Opacity(.55)
@@ -458,6 +510,10 @@ func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
 					ui.Box(c.Key("flag")).Size(16, 16).Radius(8).Center().Shrink(0).Background(d.p.Danger).Children(func() {
 						d.line(c, "!", kit.FontCaption, kit.WeightStrong, d.p.SurfaceRaised)
 					})
+				case b.news.how(id) != "":
+					ui.Box(c.Key("news")).Height(18).Padding(0, 7).Radius(9).Center().Shrink(0).Background(d.p.Accent.Alpha(.14)).Children(func() {
+						d.line(c, b.news.word(d.tx, id), kit.FontCaption, kit.WeightMedium, d.p.AccentOnContainer)
+					})
 				case b.run != nil && n.visit != nil:
 					word, tone := d.stateWord(b, n, *n.visit)
 					d.line(c, word, kit.FontLabel, kit.WeightMedium, tone).Shrink(0)
@@ -466,14 +522,14 @@ func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
 			if smallKind(n.Kind) {
 				return
 			}
-			if words, tone := d.phoneWords(b, n); words != "" {
+			if words, tone := d.phoneWords(b, n); words != "" && !asks {
 				ui.Row(c.Key("words")).FillWidth().Padding(6, 9).Radius(8).Background(d.p.Text.Alpha(.045)).Children(func() {
 					d.text(c, words, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.4).MaxLines(2).Grow(1).Basis(0).MinWidth(0)
 				})
 			}
 			for _, w := range b.drawing.Wires {
 				to := b.node(w.To)
-				if w.From != id || to == nil || !agentproto.FlowExitFails(w.Exit) {
+				if w.From != id || to == nil || !agentproto.FlowExitFails(w.Exit) || asks {
 					continue
 				}
 				tone := d.st.Pending.Mix(d.p.Text, .3)
@@ -483,43 +539,11 @@ func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
 				})
 			}
 		})
-		if len(b.answers(n)) > 0 {
-			ui.Box(c.Key("say")).FillWidth().Padding(0, 12, 12, 12).Children(func() { d.phoneAnswers(c, b, n) })
-		}
 	})
 }
 
-// phoneAnswers are what the user can say to a node that asks, as buttons:
-// the yes first.
-func (d *pen) phoneAnswers(c *ui.Context, b *board, n *node) {
-	answers := b.answers(n)
-	// More answers than fit side by side stand one under the other.
-	box := ui.Row(c.Key("answers")).FillWidth().Gap(8).AlignItems(ui.Center)
-	if len(answers) > 3 {
-		box = ui.Column(c.Key("answers")).FillWidth().Gap(8).AlignItems(ui.Stretch)
-	}
-	box.Children(func() {
-		for i, a := range answers {
-			word := (&ink{d: d, b: b}).answerWord(n, a)
-			say := func() { d.phoneDo(b, func() { d.answer(b, n, a.exit) }) }
-			var btn ui.Element
-			if i == 0 {
-				btn = kit.PageSolidButton(c, "answer:"+a.exit, d.p, word, 36, kit.FontBody, false)
-			} else {
-				btn = kit.PageGhostButton(c, "answer:"+a.exit, d.p, word, func() {
-					d.line(c, word, kit.FontBody, kit.WeightMedium, d.p.Text)
-				}).Height(36).Justify(ui.Center).Border(.5, d.p.Text.Alpha(.16))
-			}
-			if len(answers) <= 3 {
-				btn.Grow(1).Basis(0) // side by side, each as wide as the others
-			}
-			btn.OnClick(say)
-		}
-	})
-}
-
-// phoneDo does something to a node from the list. What asks where the work
-// goes back to does so on the canvas, which shows that way.
+// phoneDo does something to a node from the list. The card that sends the run
+// back stands on the canvas, which shows where to.
 func (d *pen) phoneDo(b *board, do func()) {
 	b.sel = ""
 	if do(); b.card != nil {
@@ -546,22 +570,20 @@ func (d *pen) nodeSheet(c *ui.Context, b *board) {
 		// name, which is a field where the Workflow can be changed: its
 		// keyboard would come up over what the node says.
 		d.panelHead(c, b, n).AutoFocus()
-		asks := len(b.answers(n)) > 0
-		room := max(160, maxH-72)
-		if asks {
-			room -= 64
+		foot := float32(0)
+		switch {
+		case d.asksHere(b, n):
+			foot = 136
+		case d.takesSaying(b, n):
+			foot = 68
 		}
-		ui.Scroll(c.Key("body")).FillWidth().Shrink(1).MinHeight(0).MaxHeight(room).Children(func() {
+		ui.Scroll(c.Key("body")).FillWidth().Shrink(1).MinHeight(0).MaxHeight(max(160, maxH-72-foot)).Children(func() {
 			ui.Column(c.Key("col")).FillWidth().Padding(4, 16, 24, 16).Gap(14).Children(func() {
 				d.panelBody(c, b, n)
 				d.phoneTools(c, b, n)
 			})
 		})
-		if asks {
-			// What the node asks is answered here too, under what it says.
-			d.rule(c, "say-line")
-			ui.Box(c.Key("say")).FillWidth().Padding(12, 16, 16, 16).Shrink(0).Children(func() { d.phoneAnswers(c, b, n) })
-		}
+		d.panelSays(c, b, n, 14)
 	})
 	if !open && n != nil {
 		shut()
@@ -609,13 +631,13 @@ func (d *pen) kindSheet(c *ui.Context, b *board) {
 		const rowH = float32(44)
 		ui.Column(c.Key("col")).FillWidth().Padding(14, 10, 18, 10).Children(func() {
 			d.line(c, d.tx.FlowAddNode(), kit.FontHeading, kit.WeightStrong, d.p.Text).Margin(0, 6, 8, 6).Shrink(0)
-			// The kinds scroll where the user has many of their own; the
-			// sentence stays under them.
+			// The sentence stays over the kinds, which scroll where the user has
+			// many of their own.
+			d.kindSay(c, b, m, rowH, false)
+			d.kindRule(c, "rule")
 			ui.Scroll(c.Key("list")).FillWidth().MaxHeight(max(200, maxH-130)).Shrink(1).MinHeight(0).Children(func() {
 				ui.Column(c.Key("col")).FillWidth().Children(func() { d.kindList(c, b, m, rowH) })
 			})
-			d.kindRule(c, "rule")
-			d.kindSay(c, b, m, rowH, false)
 		})
 	})
 	if !open && m != nil {

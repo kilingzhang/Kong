@@ -34,9 +34,10 @@ type botPresence struct {
 }
 
 // watches reports whether someone is looking at the bot's chat in this app.
-func (p botPresence) watches(botID string) bool {
-	return p.Focused && p.BotID == botID && (p.InUse || p.IsPhone())
-}
+func (p botPresence) watches(botID string) bool { return p.atIt() && p.BotID == botID }
+
+// atIt reports whether someone is looking at this app.
+func (p botPresence) atIt() bool { return p.Focused && (p.InUse || p.IsPhone()) }
 
 // botNotice is what the user has not seen yet of a bot. It outlives a
 // restart, so the phone still hears of it.
@@ -58,9 +59,15 @@ type botNoticeRoute struct {
 
 // routeBotNotice decides who hears about a message of a bot.
 func routeBotNotice(clients []botPresence, botID string, needsYou bool) botNoticeRoute {
+	return routeNotice(clients, func(p botPresence) bool { return p.BotID == botID }, needsYou)
+}
+
+// routeNotice decides who hears about something. shows says that an app has it
+// in front.
+func routeNotice(clients []botPresence, shows func(botPresence) bool, needsYou bool) botNoticeRoute {
 	var inUse []botPresence
 	for _, p := range clients {
-		if p.watches(botID) {
+		if p.atIt() && shows(p) {
 			return botNoticeRoute{seen: true}
 		}
 		if p.InUse && !p.IsPhone() {

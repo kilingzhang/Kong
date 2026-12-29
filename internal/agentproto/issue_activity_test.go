@@ -1,6 +1,7 @@
 package agentproto
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -77,17 +78,51 @@ func TestIssueBlockers(t *testing.T) {
 	}
 }
 
-// TestMerged: the user is asked about a merge once, and only about a request
-// that came out of the work.
-func TestMerged(t *testing.T) {
+// TestFinished: the user is asked once whether a merge finished an issue, and
+// whether a run of a Workflow that reached its end did, and only about what came
+// out of the work. A run is not asked about while something still works on the
+// issue, or when a schedule starts one after the other.
+func TestFinished(t *testing.T) {
 	merged := issueLink(ResourceRequest, "pr", RelationProduced, SeenMerged)
-	s := IssueSummary{State: IssueOpenState, Links: []ResourceLink{issueLink(ResourceRequest, "x", RelationMentions, SeenMerged), merged}}
-	if got := s.Merged(nil); got == nil || got.ID != "pr" {
-		t.Errorf("got %+v", got)
+	ended := issueLink(ResourceFlow, "run", RelationWorksOn, SeenClosed)
+	ended.Note = "Done"
+	stopped := issueLink(ResourceFlow, "stopped", RelationWorksOn, SeenClosed)
+	keep := func(l ResourceLink) ResourceLink { l.KeptOpen = true; return l }
+	for name, c := range map[string]struct {
+		links []ResourceLink
+		want  string
+	}{
+		"a merge":                       {[]ResourceLink{issueLink(ResourceRequest, "x", RelationMentions, SeenMerged), merged}, "pr"},
+		"a merge the user saw":          {[]ResourceLink{keep(merged)}, ""},
+		"a run":                         {[]ResourceLink{ended}, "run"},
+		"a run the user saw":            {[]ResourceLink{keep(ended)}, ""},
+		"a run that was stopped":        {[]ResourceLink{stopped}, ""},
+		"a run of another task":         {[]ResourceLink{{Resource: ended.Resource, Relation: RelationMentions, ResourceSeen: ended.ResourceSeen}}, ""},
+		"both, the merge first":         {[]ResourceLink{ended, merged}, "pr run"},
+		"with another run at work":      {[]ResourceLink{ended, issueLink(ResourceFlow, "next", RelationWorksOn, SeenWaiting)}, ""},
+		"with a run that stands still":  {[]ResourceLink{ended, issueLink(ResourceFlow, "next", RelationWorksOn, SeenIdle)}, ""},
+		"with a chat at work":           {[]ResourceLink{ended, issueLink(ResourceSession, "s", RelationWorksOn, SeenRunning)}, ""},
+		"with a chat that rests":        {[]ResourceLink{ended, issueLink(ResourceSession, "s", RelationWorksOn, SeenIdle)}, "run"},
+		"a merge with a chat at work":   {[]ResourceLink{merged, issueLink(ResourceSession, "s", RelationWorksOn, SeenRunning)}, "pr"},
+		"of a schedule":                 {[]ResourceLink{ended, issueLink(ResourceSchedule, "daily", RelationWorksOn, SeenIdle)}, ""},
+		"beside a schedule it mentions": {[]ResourceLink{ended, issueLink(ResourceSchedule, "daily", RelationMentions, SeenIdle)}, "run"},
+	} {
+		var got []string
+		for _, l := range (IssueSummary{State: IssueOpenState, Links: c.links}).Finished(nil) {
+			got = append(got, l.ID)
+		}
+		if words := strings.Join(got, " "); words != c.want {
+			t.Errorf("%s: asked about %q, want %q", name, words, c.want)
+		}
+		if closed := (IssueSummary{State: IssueClosedState, Links: c.links}).Finished(nil); len(closed) > 0 {
+			t.Errorf("%s: a closed task asks about %+v", name, closed)
+		}
 	}
-	s.Links[1].KeptOpen = true
-	if got := s.Merged(nil); got != nil {
-		t.Errorf("asked again about %s", got.ID)
+	if seen := FlowSeen(FlowSummary{State: FlowOver, EndedHow: FlowEnded, EndedAtMs: 1}, 2); !(ResourceLink{Resource: Resource{Kind: ResourceFlow}, ResourceSeen: seen}).EndedWell() {
+		t.Errorf("a run whose end has no name is taken for a stopped one: %+v", seen)
+	}
+	if seen := FlowSeen(FlowSummary{State: FlowOver, EndedHow: FlowStopped, EndedAtMs: 1}, 2); (ResourceLink{Resource: Resource{Kind: ResourceFlow}, ResourceSeen: seen}).EndedWell() {
+		t.Errorf("a stopped run is taken for one that ended: %+v", seen)
 	}
 }
 

@@ -3,6 +3,8 @@
 package flow
 
 import (
+	"slices"
+
 	"kong/internal/agentproto"
 )
 
@@ -100,7 +102,7 @@ func (s *State) todo(v *visit) []Todo {
 	// A command an agent put in is run by Kong only after the user's yes, and
 	// so is a look at what is the user's own.
 	for _, c := range node.Conditions() {
-		if key := conditionKey(c); key == "" || s.trusted[key] {
+		if s.conditionTrusted(c) {
 			continue
 		}
 		if v.wait == nil {
@@ -166,6 +168,7 @@ func (s *State) todo(v *visit) []Todo {
 		case agentproto.FlowWorkStuck:
 			t := leave(agentproto.FlowExitStuck)
 			t.Findings = []agentproto.FlowFinding{{Key: "stuck:" + node.ID + ":" + Digest(v.text), Node: node.ID, Text: orText(v.text, agentproto.FlowWhyNotSo.Text())}}
+			t.Findings = alsoOpen(t.Findings, v.given)
 			return []Todo{t}
 		case agentproto.FlowWorkFailed:
 			t := leave(agentproto.FlowExitNo)
@@ -210,11 +213,14 @@ func (s *State) todo(v *visit) []Todo {
 			}
 		}
 	case agentproto.FlowNodeAsk:
+		// What stood open here goes along, whatever the user said: whoever
+		// comes next settles it. What they left out stays behind.
 		t := leave(v.answer.Exit)
 		if agentproto.FlowExitFails(v.answer.Exit) {
 			text := orText(v.answer.Text, agentproto.FlowWhyWantsElse.Text())
 			t.Findings = []agentproto.FlowFinding{{Key: "user:" + Digest(text), Node: node.ID, Text: text, ByUser: true}}
 		}
+		t.Findings = alsoOpen(t.Findings, picked(s.stillHere(v.given), v.answer.Pick))
 		return []Todo{t}
 	case agentproto.FlowNodeScript:
 		if v.workExit != "" {
@@ -274,6 +280,30 @@ func blocking(findings []agentproto.FlowFinding) []agentproto.FlowFinding {
 	var out []agentproto.FlowFinding
 	for _, f := range findings {
 		if !f.Remark {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// alsoOpen adds what still stands open to the findings of a move.
+func alsoOpen(findings, open []agentproto.FlowFinding) []agentproto.FlowFinding {
+	for _, f := range blocking(open) {
+		if !slices.ContainsFunc(findings, func(g agentproto.FlowFinding) bool { return g.Key == f.Key }) {
+			findings = append(findings, f)
+		}
+	}
+	return findings
+}
+
+// picked are the findings the user kept in, all without a pick.
+func picked(findings []agentproto.FlowFinding, pick []string) []agentproto.FlowFinding {
+	if len(pick) == 0 {
+		return findings
+	}
+	var out []agentproto.FlowFinding
+	for _, f := range findings {
+		if slices.Contains(pick, f.Key) {
 			out = append(out, f)
 		}
 	}

@@ -76,16 +76,23 @@ func scriptOf(node agentproto.FlowNode) (agentproto.FlowScript, []string, error)
 }
 
 // handed is what a script is given as its one argument: what a rule can
-// read, the fields of a node of the user's own kind, and where calls to the
-// run come in.
+// read, what the node before left in words, the fields of a node of the user's
+// own kind, where calls to the run come in, and the commit its folder stood at
+// when it began: what differs from that is what the run changed.
 func (m *Module) handed(ctx context.Context, st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit) map[string]any {
 	knows := m.knows(ctx, st, v)
 	fields := map[string]any{}
 	for name, value := range node.Fields {
 		fields[name] = value
 	}
+	var before []string
+	for _, l := range leftBefore(st, v) {
+		before = append(before, l.text)
+	}
+	knows["before"] = strings.Join(before, "\n\n")
 	knows["fields"] = fields
 	knows["address"] = m.address(st)
+	knows["since"] = st.Start().Since
 	return knows
 }
 

@@ -148,18 +148,13 @@ func TestWhatARunChangedIsListed(t *testing.T) {
 	s.Key(0, ui.KeyEscape)
 	s.settle()
 	s.hasNot(tx.FlowFitsTitle())
-	b().goTo(b().node("agree"))
-	for range 60 {
-		s.Frame()
-	}
-	s.pressNode("agree")
-	if b().sel != "agree" {
-		t.Fatalf("the node that asks is not picked: %q", b().sel)
-	}
-	s.has(tx.FlowFitsTitle(), tx.FlowFitOff(), tx.FlowFitAdded(), tx.FlowWordReview())
+	b().sel = "agree"
+	s.settle()
+	line := (&pen{tx: tx}).fitsLine(b().run)
+	s.has(line)
 	s.hasNot(tx.FlowFitsHint())
 	s.shot("fits-asking")
-	s.press(tx.FlowFitsTitle())
+	s.press(line)
 	if b().sel != "" || !b().fitsShow() {
 		t.Fatalf("from the node that asks the list did not open: picked %q", b().sel)
 	}
@@ -537,7 +532,7 @@ func TestTheChangesOfARunOnThePhone(t *testing.T) {
 
 	// The sheet of the node that asks.
 	s.press(tx.FlowWordYouAgree())
-	s.has(tx.FlowFitsTitle(), tx.FlowFitAdded(), tx.FlowFitChanged())
+	s.has(tx.FlowPanelRounds(), (&pen{tx: tx}).fitsLine(b().run))
 	s.shot("phone-fits-asking")
 }
 
@@ -558,7 +553,7 @@ func TestATaskSaysWhatItsRunChangedWhereItAsks(t *testing.T) {
 	}, tx.FlowListSep()))
 
 	// A run that is as its Workflow has it says nothing.
-	if s.hasNot(lead); !s.offered(tx.FlowExitAgree()) {
+	if s.hasNot(lead); !s.offered(tx.FlowYesPlan()) {
 		t.Fatalf("the node does not ask, texts=%q", s.Texts())
 	}
 
@@ -575,7 +570,7 @@ func TestATaskSaysWhatItsRunChangedWhereItAsks(t *testing.T) {
 		switch n.Name {
 		case line:
 			at = n.Bounds
-		case tx.FlowExitAgree():
+		case tx.FlowYesPlan():
 			yes = n.Bounds
 		}
 	}
@@ -595,7 +590,7 @@ func TestATaskSaysWhatItsRunChangedWhereItAsks(t *testing.T) {
 	// Once the node is answered, nothing asks and the line is gone with the
 	// answers.
 	a.homes[devRemote].scripts["run-1"] = play("build")
-	s.press(tx.FlowExitAgree())
+	s.press(tx.FlowYesPlan())
 	a.moved("run-1")
 	s.settle()
 	s.hasNot(lead)

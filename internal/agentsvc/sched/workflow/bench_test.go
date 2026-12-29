@@ -34,6 +34,8 @@ type bench struct {
 	now time.Time
 	// die stops the engine that runs, as the end of Kong's process does.
 	die context.CancelFunc
+	// mode is the permission mode runs are started with.
+	mode string
 
 	mu       sync.Mutex
 	sessions map[string]*agentproto.Session
@@ -127,7 +129,7 @@ func newBench(t *testing.T, before ...func(*bench)) *bench {
 		t.Fatalf("open the database: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	b := &bench{t: t, db: db, device: "mac-1", now: time.UnixMilli(1_800_000_000_000), sessions: map[string]*agentproto.Session{}, briefs: map[string][]string{}}
+	b := &bench{t: t, db: db, mode: agentproto.RuntimeModeWorkspaceWrite, device: "mac-1", now: time.UnixMilli(1_800_000_000_000), sessions: map[string]*agentproto.Session{}, briefs: map[string][]string{}}
 	b.agent = func(string, int, string) *agentproto.FlowSay {
 		return &agentproto.FlowSay{Say: agentproto.FlowSayDone, Text: "Done."}
 	}
@@ -518,10 +520,14 @@ func (b *bench) Drop(_ context.Context, _ string, f Folder, keeps string) error 
 	return nil
 }
 
-func (b *bench) Changed(context.Context, string, string) ([]string, error) {
+func (b *bench) Changed(context.Context, string, string) ([]Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Clone(b.changed), nil
+	var all []Change
+	for _, p := range b.changed {
+		all = append(all, Change{Path: p, Added: 10, Removed: 2})
+	}
+	return all, nil
 }
 
 // World.
@@ -595,7 +601,7 @@ func (w benchWeb) RoundTrip(req *http.Request) (*http.Response, error) {
 func (b *bench) begin(template string) agentproto.Flow {
 	b.t.Helper()
 	f, err := b.m.Begin(context.Background(), you, nil, agentproto.FlowBegin{
-		Change: "start-" + template + fmt.Sprint(len(b.fl.Flows())), Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial},
+		Mode: b.mode, Change: "start-" + template + fmt.Sprint(len(b.fl.Flows())), Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial},
 		Template: template, Wanted: "The app closes after signing in. It has to stay open.", ProjectID: "p1",
 	})
 	if err != nil {
@@ -608,7 +614,7 @@ func (b *bench) begin(template string) agentproto.Flow {
 func (b *bench) draw(d agentproto.FlowDrawing) agentproto.Flow {
 	b.t.Helper()
 	f, err := b.m.Begin(context.Background(), you, nil, agentproto.FlowBegin{
-		Change: fmt.Sprintf("draw-%d", len(b.fl.Flows())), Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial},
+		Mode: b.mode, Change: fmt.Sprintf("draw-%d", len(b.fl.Flows())), Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial},
 		Drawing: &d, Name: "Test", Wanted: "Something.", ProjectID: "p1",
 	})
 	if err != nil {
@@ -656,6 +662,9 @@ func (b *bench) turn() bool {
 	if b.limited != nil && b.limited(w.session) {
 		outcome = agentsvc.TurnOutcome{Status: "failed", IsRateLimited: true, ErrorText: "You have hit your usage limit."}
 	} else if say := home.agent(node, home.round(w.session), brief); say != nil {
+		if say.Shown == nil && !say.Holds && say.Say != agentproto.FlowSayStuck {
+			say.Shown = &agentproto.FlowShown{Short: "This is " + node + ".", Items: []agentproto.FlowItem{{Text: "The app stays open", Proof: "Sign in", Done: true}}}
+		}
 		if _, err := home.m.Say(ctx, by, w.session, *say); err != nil {
 			b.t.Fatalf("%s says %s: %v", node, say.Say, err)
 		}

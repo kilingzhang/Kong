@@ -32,8 +32,12 @@ type Host interface {
 	Projects(serverID string) []Project
 	// UserPicture is how the user looks.
 	UserPicture() kit.UserPicture
+	// Doing is what the agent in the session that does a node says it is doing
+	// now, "" when that is not known.
+	Doing(serverID string, ref agentproto.SessionRef) string
 
 	Starter
+	Talker
 	Actions
 	Surfaces
 }
@@ -69,6 +73,12 @@ type Actions interface {
 	// schedule. HasOwner reports whether that is still there.
 	OpenOwner(serverID string, owner agentproto.FlowOwner)
 	HasOwner(serverID string, owner agentproto.FlowOwner) bool
+	// TaskNamed is what the user calls a task, as T-12 · dev-remote, with its
+	// title while the task is in reach. Both are "" for one nobody knows.
+	TaskNamed(ref agentproto.IssueRef) (name, title string)
+	// TaskHome is the computer that keeps a new task unless the user says
+	// another, by the ID it has among the user's computers.
+	TaskHome() string
 	QueueToast(kind, title, detail string)
 	FormatError(err error) string
 	// LoadAgents reads which agents a computer has, and RenderAgentFields
@@ -91,6 +101,12 @@ type Surfaces interface {
 	MonoFontFamily() string
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, width float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
+	// RenderText draws what an agent wrote, in Markdown.
+	RenderText(c *ui.Context, source string, tone ui.Color)
+	// Picture reads a picture on one of the user's computers, and
+	// OpenPictures shows it large among those it was shown with.
+	Picture(ref PictureRef) kit.Picture
+	OpenPictures(refs []PictureRef, index int)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 }
 
@@ -138,11 +154,13 @@ type PageArgs struct {
 	Phone bool
 }
 
-// shown names what the page shows: a run, or a Workflow of a computer.
+// shown names what the page shows: a run, a Workflow of a computer, or for
+// fresh the empty canvas of one that is about to be said.
 type shown struct {
 	run      string
 	server   string
 	template string
+	fresh    bool
 }
 
 // Controller draws the Workflow side and keeps what it shows.
@@ -191,16 +209,23 @@ type Controller struct {
 	agents map[string]*agentDraft
 	frame  uint64
 	// parts are the canvases of the runs that their owners show as a small
-	// map and a list, by run. back is the node of the shown run that asked
-	// and heard "change it" elsewhere: the canvas asks where the work goes
-	// back to. handed is the Workflow that was started last.
+	// map and a list, and asks what the user did with the questions of runs
+	// and has not sent, both by run. handed is the Workflow that was started
+	// last.
 	parts  map[string]*board
-	back   string
+	asks   map[string]*asking
 	handed string
+	// filing are the findings that are being made tasks, by run.
+	filing map[string][]agentproto.FlowFindingRef
 	// offers are the Workflows that message boxes can start, by place, and
 	// carries those read from the computers that keep them.
 	offers  map[agentchat.FlowPlace]*offerList
+	autos   map[string]*autoPick // by the pane of the message box
 	carries map[shown]*carried
+	// newsSeen is the last change of an agent that the user put away.
+	newsSeen string
+	// along is what the chat beside the canvas was last turned to.
+	along shown
 	// unfolded are the lines over message boxes that the user opened.
 	unfolded map[string]bool
 	// copied is the address the user took last, at copiedAt.
@@ -240,9 +265,14 @@ func (ctl *Controller) Place() string {
 		return "run\n" + at.run
 	case at.template != "":
 		return "workflow\n" + at.server + "\n" + at.template
+	case at.fresh:
+		return "new\n" + at.server
 	}
 	return ""
 }
+
+// Run is the run that the page shows, "" for anything else.
+func (ctl *Controller) Run() string { return ctl.at.run }
 
 // Show has the page show what a word of Place names. Any other word leaves
 // the page as it is, and a phone on its list.
@@ -252,6 +282,10 @@ func (ctl *Controller) Show(place string) {
 		ctl.ShowRun(parts[1])
 	case len(parts) == 3 && parts[0] == "workflow":
 		ctl.ShowWorkflow(parts[1], parts[2])
+	case len(parts) == 2 && parts[0] == "new":
+		if next := (shown{server: parts[1], fresh: true}); ctl.at != next {
+			ctl.open(next)
+		}
 	default:
 		ctl.screen = false
 	}

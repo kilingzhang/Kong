@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // flowMenuState is where the user is in the picker of Workflows while it is open.
@@ -41,9 +42,14 @@ func (a *Controller) toggleFlowMenu(c *ui.Context, fc *composerRenderCtx) {
 		pv.Flow.menu.open = false
 		return
 	}
-	at := slices.IndexFunc(a.Host.FlowStart().FlowOffers(fc.Tx, fc.flow.at, pv.Flow.Pick), func(o agentchat.FlowOffer) bool { return o.FlowPick == fc.flow.offer.FlowPick })
+	a.openFlowMenu(c, fc.Tx, fc.flow.at, pv, fc.flow.offer.FlowPick)
+}
+
+// openFlowMenu opens the picker, with the arrow keys on a Workflow.
+func (a *Controller) openFlowMenu(c *ui.Context, tx locales.Messages, place agentchat.FlowPlace, pv *PaneView, on agentchat.FlowPick) {
+	at := slices.IndexFunc(a.Host.FlowStart().FlowOffers(tx, place, pv.Flow.Pick), func(o agentchat.FlowOffer) bool { return o.FlowPick == on })
 	pv.Flow.menu = flowMenuState{open: true, at: at, shown: -1, draft: pv.Draft}
-	if fc.vpFlags.touchTargets {
+	if kit.UsesTouchControls(c) {
 		a.Host.BlurFocusedInputs(c)
 	} else {
 		pv.CompFocus.ComposerHandle.Focus() // The arrow keys come from there.

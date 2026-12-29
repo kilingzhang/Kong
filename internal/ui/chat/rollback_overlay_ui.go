@@ -110,7 +110,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 	// and neither does a bot's one permanent conversation.
 	isSubagentSess := hasSess && (sess.IsSubagent() || sess.IsBotChat())
 	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.Status != "running" && !(hasSess && sess.HasActiveWork()) && strings.TrimSpace(item.TurnID) != "" &&
-		!AgentIsMidTurnSteer(sv, item) && item.Source != agentproto.TurnItemSourceFlowStart
+		!AgentIsMidTurnSteer(sv, item) && !agentproto.IsFlowMessageSource(item.Source)
 	if sentAt == "" && !showWork && !canCopy && !canRollback {
 		return
 	}

@@ -432,8 +432,12 @@ func (c issueCall) create() (any, error) {
 
 // makeIssue makes a task on a device.
 func (s *Service) makeIssue(ctx context.Context, home string, by agentproto.IssueAuthor, open agentproto.IssueOpen, records []agentproto.IssueRecord) (agentproto.Issue, error) {
-	change := newID("change")
-	if home == s.thisComputer() {
+	return s.makeIssueOnce(ctx, newID("change"), home, by, open, records)
+}
+
+// makeIssueOnce makes a task on a device. The same change makes it once.
+func (s *Service) makeIssueOnce(ctx context.Context, change, home string, by agentproto.IssueAuthor, open agentproto.IssueOpen, records []agentproto.IssueRecord) (agentproto.Issue, error) {
+	if s.otherDevice(home) == "" {
 		return s.CreateIssue(ctx, change, by, open, records)
 	}
 	in := agentproto.IssueCreateInput{Change: change, Open: open, Records: records}
@@ -539,10 +543,7 @@ func (c issueCall) write(ref agentproto.IssueRef, by agentproto.IssueAuthor, wha
 func (s *Service) changeIssue(ctx context.Context, ref agentproto.IssueRef, change string, by agentproto.IssueAuthor, records []agentproto.IssueRecord) (agentproto.Issue, error) {
 	return s.atIssueHome(ref, func(home string) (agentproto.Issue, error) {
 		if home == s.thisComputer() {
-			if s.issues.mod == nil {
-				return agentproto.Issue{}, ErrPeerOffline
-			}
-			is, err := s.issues.mod.Change(ref.ID, change, by, records...)
+			is, err := s.ChangeIssue(ref.ID, change, by, records)
 			if errors.Is(err, issues.ErrMoved) {
 				err = nil // is names the new home
 			}

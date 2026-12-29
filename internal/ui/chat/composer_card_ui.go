@@ -220,7 +220,7 @@ func (a *Controller) renderComposerInputRow(
 			if r := pv.TriggerUI.PendingTextReplace; r != nil {
 				pv.TriggerUI.PendingTextReplace = nil
 				in.ReplaceText(r.Start, r.End, r.Text)
-				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.takesOver(), fc.isDraft)
+				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.takesOver() || fc.answers(), fc.isDraft)
 			}
 			if !voiceLocked {
 				autoSpaceComposerMarkerInput(in, pv)
@@ -423,7 +423,8 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate,
 	}
 	a.syncHive(fc)
-	a.syncFlow(fc)
+	a.syncFlow(c, fc)
+	a.syncAnswer(c, fc)
 	group.Children(func() {
 		var fileDragOver bool
 		pill := fc.look == composerLookPill

@@ -65,7 +65,7 @@ func (s *Server) dispatchAgentIssueMethod(ctx context.Context, method string, pa
 			if err != nil {
 				return agentproto.IssueOutput{}, err
 			}
-			is, err := mod.Change(in.ID, in.Change, by, in.Records...)
+			is, err := s.agent.ChangeIssue(in.ID, in.Change, by, in.Records)
 			if errors.Is(err, issues.ErrMoved) {
 				err = nil
 			}

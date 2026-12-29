@@ -136,18 +136,18 @@ func TestAScriptAsksTheUser(t *testing.T) {
 	}
 	// The exits of the node are no answers to the script's question.
 	for _, exit := range []string{agentproto.FlowExitOK, "retry", ""} {
-		if _, err := w.s.Answer(visit, exit, "", nil); err == nil {
+		if _, err := w.s.Answer(visit, exit, "", nil, nil); err == nil {
 			t.Errorf("%q was taken as an answer", exit)
 		}
 	}
-	recs, err := w.s.Answer(visit, "later", "After the demo.", []string{"deploy"})
+	recs, err := w.s.Answer(visit, "later", "After the demo.", []string{"deploy"}, nil)
 	w.must(you, recs, err)
 	v, _ := w.s.Visit(visit)
 	if v.Wait != nil || v.State != agentproto.FlowNodeRunning || len(v.Steps) != 1 || v.Steps[0].Done != 0 ||
 		v.Steps[0].Got != `{"answer":"later","text":"After the demo."}` {
 		t.Fatalf("after the answer the visit shows %+v", v)
 	}
-	if _, err := w.s.Answer(visit, "now", "", nil); err == nil {
+	if _, err := w.s.Answer(visit, "now", "", nil, nil); err == nil {
 		t.Fatal("an answer was taken though nothing is asked")
 	}
 	// The script hears it, and what it heard is the step's answer.
@@ -178,7 +178,7 @@ func TestAYesToAScriptsQuestionIsNoYesToTheDrawing(t *testing.T) {
 			Answers: []agentproto.FlowExit{{ID: agentproto.FlowExitOK, Name: "Yes"}, {ID: agentproto.FlowExitNo, Name: "No"}},
 		}},
 	}, nil)
-	recs, err := w.s.Answer(visit, agentproto.FlowExitOK, "", nil)
+	recs, err := w.s.Answer(visit, agentproto.FlowExitOK, "", nil, nil)
 	w.must(you, recs, err)
 	if w.s.Trusted("make install") {
 		t.Fatal("a yes to the script's question let Kong run a command an agent put in")
@@ -258,7 +258,7 @@ func TestKongRunsAScriptAnAgentPutInOnlyAfterTheUsersYes(t *testing.T) {
 			if todos := w.s.Next(); len(todos) != 0 {
 				t.Fatalf("it waits for the user: %+v", todos)
 			}
-			recs, err := w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil)
+			recs, err := w.s.Answer(todos[0].Visit, agentproto.FlowExitOK, "", nil, nil)
 			w.must(you, recs, err)
 			if todos = w.s.Next(); len(todos) != 1 || todos[0].Kind != TodoWork {
 				t.Fatalf("after the yes the script runs: %+v", todos)

@@ -98,9 +98,11 @@ func TestTheChatOfARunHearsWhatItNeedsToKnow(t *testing.T) {
 	tell(func(f *agentproto.FlowSummary) {
 		f.State, f.At, f.Asks = agentproto.FlowWaiting, []string{"You accept"}, "Is it what you wanted?"
 	}, rec(agentproto.FlowRecordWait, kong))
-	if got := settled(2)[1]; !strings.Contains(got, "Is it what you wanted?") {
+	if got := settled(2)[1]; !strings.Contains(got, "Is it what you wanted?") || strings.Contains(got, "stage of its task") {
 		t.Fatalf("the second question woke the chat with %s", got)
 	}
+	// From here on the run counts for a task, whose stage and result it writes.
+	sum.Owner.Task = agentproto.IssueRef{ID: "issue-1", Number: 1}
 
 	// A pause by the user's hand wakes nobody; one by somebody else does.
 	tell(func(f *agentproto.FlowSummary) { f.State, f.Asks = agentproto.FlowPaused, "" }, rec(agentproto.FlowRecordPause, you))
@@ -109,7 +111,7 @@ func TestTheChatOfARunHearsWhatItNeedsToKnow(t *testing.T) {
 	tell(func(f *agentproto.FlowSummary) {
 		f.State, f.Why = agentproto.FlowPaused, "the agent's account is at its usage limit"
 	}, rec(agentproto.FlowRecordPause, kong))
-	if got := settled(3)[2]; !strings.Contains(got, "was paused: the agent's account is at its usage limit") || !strings.Contains(got, "action resume") {
+	if got := settled(3)[2]; !strings.Contains(got, "was paused: the agent's account is at its usage limit") || !strings.Contains(got, "action resume") || !strings.Contains(got, "add no comment about the run to the task") {
 		t.Fatalf("the pause woke the chat with %s", got)
 	}
 
@@ -118,7 +120,7 @@ func TestTheChatOfARunHearsWhatItNeedsToKnow(t *testing.T) {
 	tell(func(f *agentproto.FlowSummary) {
 		f.State, f.At, f.EndedHow, f.EndName, f.EndedAtMs = agentproto.FlowOver, nil, agentproto.FlowEnded, "Done", 9
 	}, rec(agentproto.FlowRecordEnd, kong))
-	if got := settled(4)[3]; !strings.Contains(got, `is over: it reached the end "Done"`) || !strings.Contains(got, "action read") {
+	if got := settled(4)[3]; !strings.Contains(got, `is over: it reached the end "Done"`) || !strings.Contains(got, "Action read") {
 		t.Fatalf("the end woke the chat with %s", got)
 	}
 	// A removed run says nothing more.

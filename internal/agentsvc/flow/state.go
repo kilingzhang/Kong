@@ -83,6 +83,10 @@ type State struct {
 	// wants to be asked.
 	use   agentproto.ModelUse
 	limit int64
+	// filed are the findings that are tasks of their own now, and taskSeq the
+	// record that said which task the run counts for.
+	filed   []agentproto.FlowFiled
+	taskSeq int64
 }
 
 type backMove struct {
@@ -127,6 +131,7 @@ type visit struct {
 	hive     string
 	text     string
 	results  map[string]string
+	shown    *agentproto.FlowShown
 	workExit string
 	facts    map[int]agentproto.FlowFact
 	scripted
@@ -213,6 +218,7 @@ func (s *State) Clone() *State {
 	c.backs = slices.Clone(s.backs)
 	c.remarks = slices.Clone(s.remarks)
 	c.calls = slices.Clone(s.calls)
+	c.filed = slices.Clone(s.filed)
 	if s.end != nil {
 		end := *s.end
 		c.end = &end
@@ -288,11 +294,7 @@ func (s *State) Apply(rec agentproto.FlowRecord) error {
 		err = s.onActive(rec.Verdict.Visit, func(v *visit) error {
 			verdict := *rec.Verdict
 			v.verdict = &verdict
-			for _, f := range verdict.Findings {
-				if f.Remark {
-					s.remarks = append(s.remarks, f)
-				}
-			}
+			s.leaveRemarks(v.node, verdict.Findings)
 			return nil
 		})
 	case agentproto.FlowRecordAnswer:
@@ -311,6 +313,10 @@ func (s *State) Apply(rec agentproto.FlowRecord) error {
 		err = s.applySpent(*rec.Spent)
 	case agentproto.FlowRecordLimit:
 		err = s.applyLimit(*rec.Limit)
+	case agentproto.FlowRecordTask:
+		err = s.applyTask(rec)
+	case agentproto.FlowRecordFiled:
+		err = s.applyFiled(*rec.Filed)
 	case agentproto.FlowRecordWait:
 		err = s.onActive(rec.Wait.Visit, func(v *visit) error {
 			wait := *rec.Wait
@@ -394,14 +400,29 @@ func conditionKey(c agentproto.FlowCondition) string {
 }
 
 // Trusted reports whether Kong may run a command by itself: it came with
-// the run, from the user, or stood in the drawing when the user said yes.
-func (s *State) Trusted(command string) bool { return s.trusted[command] }
+// the run, from the user, or stood in the drawing when the user said yes. In a
+// run with full access its agents run any command as it is, so Kong does too.
+func (s *State) Trusted(command string) bool { return s.trusted[command] || s.fullAccess() }
 
 // ScriptTrusted reports whether Kong may run the script of a node by itself:
-// it needs no yes, or it stood in the drawing when the user said yes.
+// it needs no yes, it stood in the drawing when the user said yes, or the run
+// has full access.
 func (s *State) ScriptTrusted(n agentproto.FlowNode) bool {
 	key := ScriptKey(n)
-	return key == "" || s.trusted[key]
+	return key == "" || s.trusted[key] || s.fullAccess()
+}
+
+// fullAccess reports whether the sessions of the run may do on their computer
+// what they want. What is the user's own, their sign-ins and their apps, is
+// not part of that.
+func (s *State) fullAccess() bool {
+	return agentproto.NormalizeRuntimeMode(s.start.Mode) == agentproto.RuntimeModeFullAccess
+}
+
+// conditionTrusted reports whether Kong may judge a condition by itself.
+func (s *State) conditionTrusted(c agentproto.FlowCondition) bool {
+	key := conditionKey(c)
+	return key == "" || s.trusted[key] || c.Command != "" && s.fullAccess()
 }
 
 // ScriptKey names the script of a node as the user's yes covers it: the code
@@ -471,7 +492,7 @@ func (s *State) applyStart(rec agentproto.FlowRecord) error {
 		return refuse("a run belongs to something")
 	}
 	if marks := start.Drawing.Marks(); len(marks) > 0 {
-		return refuse("the Workflow does not add up: %s", marks[0].Text)
+		return refuse("the Workflow does not add up: %s", start.Drawing.MarkWords(marks[0]))
 	}
 	s.start = start
 	s.drawing = start.Drawing.Clone()
@@ -677,6 +698,7 @@ func (s *State) applyWork(w agentproto.FlowWork) error {
 			if len(w.Results) > 0 {
 				v.results = cloneMap(w.Results)
 			}
+			v.shown = w.Shown.Clone()
 			v.wait = nil
 		default:
 			return refuse("unknown state of work %q", w.State)

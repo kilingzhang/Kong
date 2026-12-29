@@ -151,7 +151,11 @@ func (s *Service) startBotEngine() {
 			case <-timer.C:
 			}
 			now := s.currentTime()
-			sleep := s.tickBots(now).Sub(now)
+			next := s.tickBots(now)
+			if at := s.sendDueFlowAlerts(now); at.Before(next) {
+				next = at
+			}
+			sleep := next.Sub(now)
 			timer.Reset(min(max(sleep, 50*time.Millisecond), botEngineMaxSleep))
 		}
 	}()

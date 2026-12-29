@@ -238,6 +238,10 @@ func TestTheListOfTheWorkflows(t *testing.T) {
 	s.choose(tx.FlowListFilter(), "Kong")
 	a.takeCalls()
 	s.press(tx.FlowNew())
+	if got := a.beside.about; got != (agentproto.FlowTalk{About: agentproto.FlowTalkNew, Project: "p-kong"}) {
+		t.Fatalf("it is said in a chat about %+v", got)
+	}
+	s.press(tx.FlowMakeByHand())
 	if call := s.sent(); !strings.Contains(call, `"project":{"id":"p-kong","name":"Kong"}`) {
 		t.Fatalf("the new Workflow: %s", call)
 	}

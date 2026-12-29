@@ -18,7 +18,7 @@ import (
 // ask notes what the canvas of one of Kong's Workflows has that Kong's own does
 // not. Nodes that were only moved ask for nothing.
 func (ctl *Controller) ask(b *board, tx locales.Messages, t agentchat.FlowTemplateEntry) {
-	b.ed.what = diffWords(tx, t.FlowTemplate, b.changed(t).FlowTemplate)
+	b.ed.what = b.placeWords(diffWords(tx, t.FlowTemplate, b.changed(t).FlowTemplate))
 	b.ed.open = b.ed.what != ""
 	b.ed.stale = b.ed.open || !same(t.Drawing, b.drawing)
 }
@@ -74,7 +74,7 @@ func (ctl *Controller) keepIn(b *board, tx locales.Messages, serverID string, p 
 		}
 		delete(ctl.asides, b.key)
 		b.key, b.version = shown{server: serverID, template: out.Template.ID}, out.Template.Version
-		b.ed.open, b.ed.named = false, nil
+		b.ed.open, b.ed.named, b.ed.told = false, nil, nil
 		if ctl.board == b {
 			ctl.at = b.key
 			ctl.host.Settled()
@@ -116,14 +116,18 @@ func (ctl *Controller) startsIn(t agentchat.FlowTemplateEntry) (serverID string,
 	return serverID, &agentproto.IssueProject{ID: at.ID, Name: at.Name}
 }
 
-// placeBarW is the width under which the question stands over its answers.
-const placeBarW = float32(500)
+// placeBarW is the width under which the question stands over its answers, and
+// placeAnswersW about what they take beside it.
+const (
+	placeBarW     = float32(500)
+	placeAnswersW = float32(390)
+)
 
 // placeBar asks where the change on the canvas counts. Where an open panel
 // leaves it too little room it goes over the panel.
 func (d *pen) placeBar(c *ui.Context, b *board) {
 	if !b.asksPlace() || b.rect.W <= 0 {
-		b.placeH = 0
+		b.ed.placeH, b.ed.askH = 0, 0
 		return
 	}
 	panel, room := b.clear()
@@ -133,16 +137,21 @@ func (d *pen) placeBar(c *ui.Context, b *board) {
 	}
 	ui.Row(c.Key("place-room")).Absolute().Left(0).Width(room).Top(14).Justify(ui.Center).PassThrough().Children(func() {
 		bar := ui.Row(c.Key("place"))
-		if b.placeH = 0; over {
-			b.placeH = max(38, bar.Bounds().H)
+		b.ed.askH = max(38, bar.Bounds().H)
+		if b.ed.placeH = 0; over {
+			b.ed.placeH = b.ed.askH
 		}
-		narrow := room < placeBarW
+		// So does one that would take more than two lines beside them: what a
+		// model says of its change stands in it.
+		ask := d.tx.FlowPlaceAsk(b.ed.what)
+		long, _ := c.MeasureText(0, ui.Span{Text: ask, Size: kit.FontBody, Weight: kit.WeightMedium})
+		narrow := room < placeBarW || long > 2*(room-28-placeAnswersW)
 		bar.MinHeight(38).MaxWidth(room-28).Radius(12).Gap(8).AlignItems(ui.Center).Padding(5, 6, 5, 14)
 		if narrow {
 			bar.Column().AlignItems(ui.Start).Padding(9, 12, 9, 14)
 		}
-		d.float(bar).Label(d.tx.FlowPlaceAsk(b.ed.what)).Children(func() {
-			d.line(c, d.tx.FlowPlaceAsk(b.ed.what), kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
+		d.float(bar).Label(ask).Children(func() {
+			d.text(c, ask, kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.4).MaxLines(6).Shrink(1).MinWidth(0)
 			if !narrow {
 				d.placeButtons(c, b, 26)
 				return
@@ -155,8 +164,8 @@ func (d *pen) placeBar(c *ui.Context, b *board) {
 // panelTop is where a panel over the canvas begins: under the question where a
 // change counts, when that goes over it.
 func (b *board) panelTop() float32 {
-	if b.placeH > 0 {
-		return 14 + b.placeH + 8
+	if b.ed.placeH > 0 {
+		return 14 + b.ed.placeH + 8
 	}
 	return 14
 }

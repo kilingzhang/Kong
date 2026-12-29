@@ -274,6 +274,8 @@ type ownState struct {
 	// kind still lacks, until it lacks nothing.
 	busy, asked, tried bool
 	err                string
+	// said is what the user says it is to do, or to do otherwise.
+	said ownSaid
 }
 
 // openOwn opens the sheet over a canvas with a script to start from.
@@ -307,7 +309,13 @@ func (ctl *Controller) makeOwn(b *board, tx locales.Messages, text string) {
 		return
 	}
 	b.menu = nil
-	ctl.openOwn(b, tx, ownState{menu: m, mark: agentproto.FlowKindMarks[0]}, agentproto.FlowNode{Script: &agentproto.FlowScript{Words: strings.TrimSpace(text)}})
+	text = strings.TrimSpace(text)
+	n := agentproto.FlowNode{Script: &agentproto.FlowScript{}}
+	if !ctl.writes(b) {
+		n.Script.Words = text
+	}
+	ctl.openOwn(b, tx, ownState{menu: m, mark: agentproto.FlowKindMarks[0]}, n)
+	ctl.sayOwn(tx, text)
 }
 
 // keepAsOwn opens the sheet for a Script node of the canvas, which becomes a
@@ -445,7 +453,11 @@ func (ctl *Controller) keepOwn(tx locales.Messages) {
 		}
 	}
 	n := st.b.node(draftNode)
-	if n == nil {
+	if n == nil || st.locked() {
+		return // its script is only now written from the words that were left
+	}
+	if text := st.said.text; !st.written() && ctl.writes(st.b) && strings.TrimSpace(text) != "" {
+		ctl.sayOwn(tx, text) // the sentence was not sent yet
 		return
 	}
 	if st.tried, st.err = true, ""; st.lacks(tx) != "" {
@@ -559,10 +571,7 @@ func (d *pen) ownDialog(c *ui.Context) {
 		})
 		ui.Scroll(c.Key("body")).FillWidth().MaxHeight(max(200, maxH-110)).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c.Key("col")).FillWidth().Padding(8, 18, 16, 18).Gap(14).Children(func() {
-				d.ownNames(c)
-				d.formCode(c, st.b, n)
-				d.ownFields(c)
-				d.formExits(c, st.b, n)
+				d.ownBody(c, n)
 			})
 		})
 		// What Keep found missing stands only while it is missing; what the
@@ -593,7 +602,7 @@ func (d *pen) ownDialog(c *ui.Context) {
 			}
 			ui.Box(c.Key("room")).Grow(1).Basis(0).MinWidth(0)
 			cancel(shut)
-			kit.PageSolidButton(c, "keep", d.p, d.tx.FlowOwnKeep(), 28, kit.FontLabel, false).Disabled(st.busy).OnClick(keep)
+			kit.PageSolidButton(c, "keep", d.p, d.tx.FlowOwnKeep(), 28, kit.FontLabel, false).Disabled(st.locked()).OnClick(keep)
 		})
 	})
 	if !st.open && st.b != nil && !st.busy {
@@ -607,11 +616,11 @@ func (d *pen) ownNames(c *ui.Context) {
 	st := &d.ctl.own
 	box := func(key string, text *string, label string, size float32) ui.Element {
 		return ui.TextInputBase(c.Key(key), text).FillWidth().Height(kit.TouchReach(c, 32)).Padding(0, 10).Radius(9).FontSize(size).TextColor(d.p.Text).
-			Background(d.p.Text.Alpha(.045)).Placeholder(label).PlaceholderColor(d.tones.Tertiary).Label(label).Disabled(st.busy)
+			Background(d.p.Text.Alpha(.045)).Placeholder(label).PlaceholderColor(d.tones.Tertiary).Label(label).Disabled(st.locked())
 	}
 	ui.Column(c.Key("names")).FillWidth().Gap(6).Children(func() {
 		name := box("name", &st.name, d.tx.FlowFieldName(), kit.FontBody)
-		if !d.touch && st.name == "" && st.kind.ID == "" {
+		if !d.touch && st.name == "" && st.kind.ID == "" && !d.ctl.writes(st.b) {
 			// A new one is named first. A sheet of a phone raises no keyboard
 			// as it opens.
 			name.AutoFocus()
@@ -642,7 +651,7 @@ func (d *pen) ownFields(c *ui.Context) {
 	st := &d.ctl.own
 	line := func(key string, text *string, hint string) ui.Element {
 		return ui.TextInputBase(c.Key(key), text).Grow(1).Basis(0).MinWidth(0).Height(kit.TouchReach(c, 30)).Padding(0, 9).Radius(8).FontSize(kit.FontLabel).TextColor(d.p.Text).
-			Background(d.p.Text.Alpha(.05)).Placeholder(hint).PlaceholderColor(d.tones.Tertiary).Label(hint).Disabled(st.busy)
+			Background(d.p.Text.Alpha(.05)).Placeholder(hint).PlaceholderColor(d.tones.Tertiary).Label(hint).Disabled(st.locked())
 	}
 	d.part(c, "fields", d.tx.FlowOwnFields(), func() {
 		d.text(c, d.tx.FlowOwnFieldsNote(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.45)
@@ -689,7 +698,7 @@ func (d *pen) ownFields(c *ui.Context) {
 				}
 			})
 		}
-		d.ghost(c, "add-field", kit.NewTabIcon, d.tx.FlowOwnFieldAdd(), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).Disabled(st.busy).OnClick(func() {
+		d.ghost(c, "add-field", kit.NewTabIcon, d.tx.FlowOwnFieldAdd(), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).Disabled(st.locked()).OnClick(func() {
 			st.seq++
 			st.fields = append(st.fields, fieldDraft{key: st.seq})
 		})

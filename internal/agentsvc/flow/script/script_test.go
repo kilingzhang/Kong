@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -602,5 +603,52 @@ func TestAScriptMayWaitLongerThanItMayCompute(t *testing.T) {
 	out, err := e.Run(context.Background(), job(`const a = await kong.agent({ say: "build" }); return a.call;`, h))
 	if err != nil || out.Text != CallAgent {
 		t.Fatalf("it left %+v, %v", out, err)
+	}
+}
+
+// A name there is none of is told from the code: a script that comes to it and
+// catches that would blame something else. A script has URL, and nothing more of
+// what a browser has.
+func TestTheNamesAScriptReadsAreThere(t *testing.T) {
+	e := New(Options{})
+	handed := []string{"before", "fields", "files", "wanted"}
+	for _, c := range []struct{ name, code, why string }{
+		{"what there is", `const { hostname: at } = new URL(flow.fields.webhook);
+const { files, wanted: said = "" } = flow;
+class Row { size = files.length; get text() { return said; } }
+rows: for (const [i, f] of files.entries()) { if (i > 3) break rows; }
+const send = async ({ body, ...more }) => { try { return await kong.fetch(at, { body, ...more }); } catch (error) { console.log(error.message); } };
+await kong.files.read(flow.before ?? "a");
+if (typeof process !== "undefined") return { exit: "no" };
+return { text: new Row().text + [..."ab"].map((x) => x).join(""), results: { flow, at } };`, ""},
+		{"a module", `export async function run(flow: { files: string[] }) { return flow.files.length }`, ""},
+		{"a browser's", `const t = await fetch(flow.fields.webhook)`, "There is no fetch in a script"},
+		{"node's", `const { execSync } = require("child_process")`, "There is no require in a script"},
+		{"caught", `try { Buffer.from("x") } catch { return { exit: "no", text: "The address is wrong." } }`, "There is no Buffer in a script"},
+		{"not declared", `total = 3; return total`, "There is no total in a script"},
+		{"of flow", `return { text: flow.text || "" }`, "flow has no text. It has before, fields, files, wanted."},
+		{"of flow, asked softly", `return flow?.result`, "flow has no result"},
+		{"of flow, taken apart", `const { files, output } = flow; return output`, "flow has no output"},
+		{"of flow in a module", `export default async function ({ diff }) { return diff }`, "flow has no diff"},
+		{"of kong", `await kong.http.post("x")`, "kong has no http. It has run, files, fetch, "},
+		{"of kong.files", `await kong.files.delete("x")`, "kong.files has no delete. It has read, write, list, exists."},
+		{"an answer read twice", `const r = await kong.fetch("https://a.b"); return (await r.json()).name`, "JSON.parse(answer.text)"},
+	} {
+		err := e.CheckNames(c.code, handed)
+		if c.why == "" && err != nil || c.why != "" && (err == nil || !strings.Contains(err.Error(), c.why)) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.why)
+		}
+	}
+	out, err := e.Run(context.Background(), job(`const u = new URL("/b?c=d e", "https://a.example/x");
+let bad = ""; try { new URL("nowhere") } catch (e) { bad = e.name }
+return [u.href, new URLSearchParams({ q: "a&b" }).toString(), bad, typeof fetch, typeof performance, typeof Response, typeof setTimeout].join(" ")`, newHost(nil)))
+	if want := "https://a.example/b?c=d%20e q=a%26b TypeError undefined undefined undefined undefined"; err != nil || out.Text != want {
+		t.Fatalf("%q, %v, want %q", out.Text, err, want)
+	}
+	bare, _ := e.Rule(context.Background(), `files.concat(Object.getOwnPropertyNames(globalThis))`, map[string]any{"files": []any{}})
+	for _, name := range world() {
+		if list, _ := bare.([]any); !slices.Contains(list, any(name)) && !slices.Contains([]string{"kong", "console", "URL", "URLSearchParams", "arguments"}, name) {
+			t.Errorf("a script finds %s", name)
+		}
 	}
 }

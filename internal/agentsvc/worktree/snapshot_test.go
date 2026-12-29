@@ -75,7 +75,8 @@ func TestASnapshotKeepsTheFolderAndChangesNothing(t *testing.T) {
 		t.Fatalf("changed since the snapshot = %v, %v", changed, err)
 	}
 	changed, err = ChangedSince(ctx, repo, tip)
-	if err != nil || !slices.Equal(changed, []string{"app.txt", "new file.txt", "staged.txt"}) {
+	if err != nil || len(changed) != 3 || changed[0].Path != "app.txt" || changed[0].New || changed[0].Added == 0 ||
+		changed[1] != (Change{Path: "new file.txt", Added: changed[1].Added, New: true}) || changed[1].Added == 0 || changed[2].Path != "staged.txt" {
 		t.Fatalf("changed since the commit = %v, %v", changed, err)
 	}
 	if _, err := ChangedSince(ctx, repo, ""); err == nil {

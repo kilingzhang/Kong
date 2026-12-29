@@ -744,6 +744,45 @@ func TestPhoneWorksANewTaskOut(t *testing.T) {
 	}
 }
 
+// TestPhoneStartsAChatFromTheMenuOfATask: the dots of a task on the phone open a
+// new chat for it over the task, and the arrow leads back.
+func TestPhoneStartsAChatFromTheMenuOfATask(t *testing.T) {
+	a, h, tt, tx := newPhoneTasksTestApp(t)
+	ws := a.wsCtrl()
+	tt.Frame()
+	clickNamed(t, tt, ui.RoleTab, tx.IssuesTitle())
+	settleTasks(tt)
+	a.showTasks("i1")
+	settleTasks(tt)
+	clickNamed(t, tt, ui.RoleButton, tx.IssuesMore())
+	settleTasks(tt)
+	shotTasks(tt, "phone-root-task-menu")
+	clickNamed(t, tt, ui.RoleButton, tx.IssueStartChat())
+	settleTasks(tt)
+	shotTasks(tt, "phone-root-task-new-chat")
+	block := ws.DraftBesideTasks()
+	pv := a.chatCtrl().State.Panes[block]
+	if block == "" || pv == nil || pv.Issue == nil || pv.Issue.ID != "i1" || pv.TargetProjectID != "proj-1" {
+		t.Fatalf("the new chat is for %+v in %q; texts=%v", pv, block, tt.Texts())
+	}
+	if tt.HasText("It happens now and then.") {
+		t.Fatalf("the task still lies over the new chat; texts=%v", tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.NavBack())
+	settleTasks(tt)
+	if a.issuesUI().Shown() != "i1" || ws.NavA.PhoneOnSessionList || !tt.HasText("It happens now and then.") {
+		t.Fatalf("back from the new chat; shown = %q, texts=%v", a.issuesUI().Shown(), tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.IssuesMore())
+	settleTasks(tt)
+	clickNamed(t, tt, ui.RoleButton, tx.IssueStartChat())
+	settleTasks(tt)
+	a.chatCtrl().AgentSubmitOrSteer(ws.DraftBesideTasks(), "Find out why it closes")
+	if got, _ := h.createdFor(t)["issue"].(map[string]any); got["id"] != "i1" || got["device"] != taskTestDevice {
+		t.Fatalf("the chat was started for %v", got)
+	}
+}
+
 // TestPhoneChatNamesItsTask goes from a chat's details to its task and back.
 func TestPhoneChatNamesItsTask(t *testing.T) {
 	a, _, tt, tx := newPhoneTasksTestApp(t)

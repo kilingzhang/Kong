@@ -367,8 +367,10 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 		t.Fatalf("after the copy the page shows %q", got)
 	}
 
-	// A new Workflow has a beginning and an end, and can be started as it is.
+	// A new Workflow drawn by hand has a beginning and an end, and can be
+	// started as it is.
 	s.press(tx.FlowNew())
+	s.press(tx.FlowMakeByHand())
 	if got := s.kept(); got != changedNew || len(own()) != 3 {
 		t.Fatalf("the new Workflow was kept as %q: %d Workflows", got, len(own()))
 	}
@@ -418,11 +420,13 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 	// A computer that refuses says why, and nothing changes.
 	a.refuse = errors.New("the disk is full")
 	s.press(tx.FlowNew())
+	s.press(tx.FlowMakeByHand())
 	if len(own()) != 2 || len(a.toasts) != 1 || !strings.Contains(a.toasts[0], tx.FlowChangeFailed()) {
 		t.Fatalf("a refused new Workflow: %d Workflows, told as %v", len(own()), a.toasts)
 	}
 	a.refuse = nil
 	a.takeCalls()
+	s.ctl.ShowWorkflow(devRemote, own()[0].ID)
 
 	// A Workflow on a computer out of reach cannot be changed; a new one is
 	// made on the first computer in reach.
@@ -432,6 +436,7 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 		t.Error("a Workflow on a computer out of reach offers a copy")
 	}
 	s.press(tx.FlowNew())
+	s.press(tx.FlowMakeByHand())
 	if got := s.kept(); got != changedNew || len(a.homes[devMac].own) != 1 || len(own()) != 2 {
 		t.Fatalf("the new Workflow was kept as %q, %d on the other computer", got, len(a.homes[devMac].own))
 	}

@@ -97,8 +97,8 @@ func TestAWorkflowIsChangedOnTheCanvas(t *testing.T) {
 	if got := s.kept(); got != changedMoved {
 		t.Errorf("the change says %q", got)
 	}
-	if own := s.own(); own.Version != 2 || !hasPlaces(own.Drawing) {
-		t.Fatalf("the computer keeps version %d, with places %v", own.Version, hasPlaces(own.Drawing))
+	if own := s.own(); own.Version != 2 || !own.Drawing.HasPlaces() {
+		t.Fatalf("the computer keeps version %d, with places %v", own.Version, own.Drawing.HasPlaces())
 	}
 	if b().sel != "" {
 		t.Error("letting a dragged node go opened its panel")
@@ -110,7 +110,7 @@ func TestAWorkflowIsChangedOnTheCanvas(t *testing.T) {
 	if got := s.kept(); at("build") != build || got != changedUndone || s.own().Version != 3 {
 		t.Fatalf("after undo the node stands at %v, want %v; kept as %q, version %d", at("build"), build, got, s.own().Version)
 	}
-	if hasPlaces(s.own().Drawing) || s.offered(tx.FlowUndo()) || !s.offered(tx.FlowRedo()) {
+	if s.own().Drawing.HasPlaces() || s.offered(tx.FlowUndo()) || !s.offered(tx.FlowRedo()) {
 		t.Error("undo did not bring the first drawing back")
 	}
 	s.press(tx.FlowRedo())
@@ -119,7 +119,7 @@ func TestAWorkflowIsChangedOnTheCanvas(t *testing.T) {
 	}
 	// Tidying gives the places back to the layout.
 	s.press(tx.FlowTidy())
-	if at("build") != build || s.kept() != changedTidied || hasPlaces(s.own().Drawing) || s.offered(tx.FlowTidy()) {
+	if at("build") != build || s.kept() != changedTidied || s.own().Drawing.HasPlaces() || s.offered(tx.FlowTidy()) {
 		t.Fatalf("after tidying the node stands at %v, want %v", at("build"), build)
 	}
 

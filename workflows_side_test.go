@@ -41,6 +41,9 @@ type flowHome struct {
 	// is made.
 	chats  int
 	refuse error
+	// means says what the words of the user stand for, as a model would. A
+	// computer without one has none.
+	means func(agentproto.FlowChoose) agentproto.FlowChosen
 }
 
 func (h *flowHome) templates() []agentproto.FlowTemplate {
@@ -184,6 +187,22 @@ func (h *flowHome) settle(id string) error {
 	return fmt.Errorf("%s does not come to rest", id)
 }
 
+// act does what the user asks of a run.
+func (h *flowHome) act(in agentproto.FlowAct) error {
+	st := h.runs[in.Flow]
+	if st == nil {
+		return errors.New("no such run")
+	}
+	recs, err := flow.Act(st, in, in.Text)
+	if err != nil {
+		return err
+	}
+	if err := h.write(in.Flow, agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}, recs...); err != nil {
+		return err
+	}
+	return h.settle(in.Flow)
+}
+
 // finish ends the work of the node the run is at, as its session would, and
 // tells the app.
 func (h *flowHome) finish(t *testing.T, id, text string) {
@@ -270,7 +289,7 @@ func serveFlows(gw *FakeGateway) *flowHome {
 		return agentproto.FlowOutput{Flow: h.view(id)}, nil
 	}
 	handle("agent.flow.shelf", func(json.RawMessage) (any, error) {
-		return agentproto.FlowShelfOutput{Templates: h.templates(), Kinds: slices.Clone(h.kinds)}, nil
+		return agentproto.FlowShelfOutput{Templates: h.templates(), Kinds: slices.Clone(h.kinds), Chooses: h.means != nil}, nil
 	})
 	// The computer's model writes one line of code from whatever words.
 	handle("agent.flow.write", func(raw json.RawMessage) (any, error) {
@@ -299,7 +318,7 @@ func serveFlows(gw *FakeGateway) *flowHome {
 		var in agentproto.FlowTemplateSaveInput
 		_ = json.Unmarshal(raw, &in)
 		t := in.Template
-		t.Changed = in.Changed
+		t.Changed, t.By, t.News = in.Changed, nil, nil
 		if i := slices.IndexFunc(h.own, func(o agentproto.FlowTemplate) bool { return o.ID == t.ID }); i < 0 {
 			t.ID = ""
 		} else if t.Base = h.own[i].Base; !in.Place {
@@ -380,21 +399,15 @@ func serveFlows(gw *FakeGateway) *flowHome {
 		f, err := h.begin(in)
 		return agentproto.FlowOutput{Flow: f}, err
 	})
+	handle("agent.flow.choose", func(raw json.RawMessage) (any, error) {
+		var in agentproto.FlowChoose
+		_ = json.Unmarshal(raw, &in)
+		return h.means(in), nil
+	})
 	handle("agent.flow.act", func(raw json.RawMessage) (any, error) {
 		var in agentproto.FlowAct
 		_ = json.Unmarshal(raw, &in)
-		st := h.runs[in.Flow]
-		if st == nil {
-			return nil, errors.New("no such run")
-		}
-		recs, err := flow.Act(st, in, in.Text)
-		if err == nil {
-			err = h.write(in.Flow, agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}, recs...)
-		}
-		if err == nil {
-			err = h.settle(in.Flow)
-		}
-		if err != nil {
+		if err := h.act(in); err != nil {
 			return nil, err
 		}
 		return view(in.Flow)
@@ -784,9 +797,11 @@ drag:
 	waitTasks(t, tt, "the sheet gone and the node picked", func() bool { return !tt.HasText(tx.FlowOwnTitle()) && flowButtonShows(tt, tx.FlowOwnChange()) })
 	shotTasks(tt, "side-own-node")
 
-	// A new Workflow is made over the list and shows at once; it is taken away
-	// from its menu, after a yes.
+	// A new Workflow is asked for over the list and shows once it is drawn, here
+	// by hand; it is taken away from its menu, after a yes.
 	clickNamed(t, tt, ui.RoleButton, tx.FlowNew())
+	settleTasks(tt)
+	pressNamed(tx.FlowMakeByHand())
 	if got := h.wait(t, "flow.template.save"); !strings.HasSuffix(got, `"changed":"Made the Workflow."}`) {
 		t.Fatalf("the new Workflow was kept as %s", got)
 	}

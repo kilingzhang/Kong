@@ -192,13 +192,25 @@ func (ctl *Controller) bringBack(b *board, tx locales.Messages) {
 
 // keepRun makes a Workflow of the user's own from a run as it stands: the
 // nodes and wires it came to have. It is kept on the run's computer and
-// shown.
+// shown. With a model it is one for all work like that: what belonged to this
+// one piece of work is out of it, and it is called after what it is for.
 func (ctl *Controller) keepRun(tx locales.Messages, e *agentchat.FlowEntry, f *agentproto.Flow, name string) {
 	if e == nil || f == nil {
 		return
 	}
 	tpl := agentproto.FlowTemplate{Name: tx.FlowCopyName(name), Drawing: f.Drawing.Clone()}
-	ctl.flows().SaveTemplate(e.ServerID, tpl, changedFromRun, ctl.kept(tx, e.ServerID))
+	keep := func() { ctl.flows().SaveTemplate(e.ServerID, tpl, changedFromRun, ctl.kept(tx, e.ServerID)) }
+	b := ctl.board
+	if b == nil || b.run == nil || b.run.ID != f.ID || !ctl.flows().CanChoose(ctl.models(b.home())) {
+		keep()
+		return
+	}
+	ctl.keepSaid(b, tx, func(out agentproto.FlowDrawn, ok bool) {
+		if ok {
+			tpl.Name, tpl.About, tpl.Drawing = out.Name, out.About, out.Drawing
+		}
+		keep()
+	})
 }
 
 // pastShows reports whether the list of versions has the room of the panel:
