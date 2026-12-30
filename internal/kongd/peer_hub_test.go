@@ -924,6 +924,21 @@ func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
 		}
 	}
 
+	// The agent of B reads one window of its older reading again: A gets it with the newer rest.
+	limB3 := limB
+	limB3.Windows = []kongproto.LimitWindow{{ID: "seven_day", UsedPercent: 40, CheckedAt: now.Add(2 * time.Minute).Format(time.RFC3339)}}
+	srvB.agent.NotifyRateLimitsUpdated(limB3)
+	for {
+		ev3 := waitForNodeEvent(t, eventsA, "host:node-b", "account_rate_limits_updated")
+		var got kongproto.ProviderAccountLimits
+		if err := json.Unmarshal(ev3.Data, &got); err == nil && len(got.Windows) == 2 {
+			if got.CheckedAt != limB2.CheckedAt || got.Windows[0].ResetsAt != laterReset || got.Windows[1].UsedPercent != 40 {
+				t.Fatalf("the joined reading: %+v", got)
+			}
+			break
+		}
+	}
+
 	// Late-connecting UI client should receive both A's AccountLimits and B's updated AccountLimits on bootstrap.
 	lateKey := testDeviceKey(0x64)
 	srvA.devicesList().add(lateKey, "Late Desktop", "macos", kongproto.DeviceAddedNearby)

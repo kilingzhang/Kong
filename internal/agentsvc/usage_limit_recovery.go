@@ -86,21 +86,13 @@ func resolveUsageLimitResetAtFromAccounts(
 	model string,
 	now time.Time,
 ) string {
-	instSlug := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(instanceID)), string(driver)+":")
-	var allDriver []kongproto.ProviderAccountLimits
-	var matched []kongproto.ProviderAccountLimits
-	for _, acc := range accounts {
-		if acc.Driver != driver {
-			continue
+	pool := kongproto.AccountsOfLogin(accounts, driver, instanceID)
+	if len(pool) == 0 {
+		for _, acc := range accounts {
+			if acc.Driver == driver {
+				pool = append(pool, acc)
+			}
 		}
-		allDriver = append(allDriver, acc)
-		if instSlug != "" && usageLimitAccountMatchesInstance(acc, driver, instSlug) {
-			matched = append(matched, acc)
-		}
-	}
-	pool := allDriver
-	if len(matched) > 0 {
-		pool = matched
 	}
 	if len(pool) == 0 {
 		return ""
@@ -139,12 +131,6 @@ func usageWindowExhausted(acc kongproto.ProviderAccountLimits, w kongproto.Limit
 		return reached
 	}
 	return w.UsedPercent >= 99 || strings.TrimSpace(acc.UnavailableReason) != ""
-}
-
-func usageLimitAccountMatchesInstance(acc kongproto.ProviderAccountLimits, driver kongproto.ProviderKind, instSlug string) bool {
-	prefixed := string(driver) + ":" + instSlug
-	return strings.EqualFold(strings.TrimSpace(acc.AccountKey), instSlug) ||
-		strings.EqualFold(strings.TrimSpace(acc.AccountKey), prefixed)
 }
 
 type usageLimitRecoveryWorker struct {

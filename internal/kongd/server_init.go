@@ -130,7 +130,8 @@ func (s *Server) buildAgentServiceOptions(
 		OnRateLimitsUpdated: func(lim kongproto.ProviderAccountLimits) {
 			s.mu.Lock()
 			s.recordAccountLimitsLocked(lim)
-			s.broadcastAllLocked("account_rate_limits_updated", lim)
+			// The agent knows only its own reading; the screens get the joined one.
+			s.broadcastAllLocked("account_rate_limits_updated", kongproto.AccountReading(s.quotas.accounts, lim))
 			s.mu.Unlock()
 		},
 		OnScheduledTasksChanged: func(res agentproto.ScheduledTaskListResult) {

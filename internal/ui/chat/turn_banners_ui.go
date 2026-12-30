@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/locales"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -585,24 +586,10 @@ func (a *Controller) claudePoolCooldownResetAt(blk *kit.UIBlock, pv *PaneView, n
 	}
 	effModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
 	_, _, _, instID := a.agentResolvePaneClaudeExtras(blk, pv)
-	instSlug := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(instID)), "claude:")
-
-	var allClaude []kongproto.ProviderAccountLimits
-	var matchedClaude []kongproto.ProviderAccountLimits
-	for _, acc := range snap.OwnAccounts() {
-		if acc.Driver != kongproto.ProviderClaude {
-			continue
-		}
-		allClaude = append(allClaude, acc)
-		if instSlug != "" && (strings.EqualFold(strings.TrimSpace(acc.AccountKey), instSlug) ||
-			strings.EqualFold(strings.TrimSpace(acc.AccountKey), "claude:"+instSlug)) {
-			matchedClaude = append(matchedClaude, acc)
-		}
-	}
-	pool := allClaude
-	if len(matchedClaude) > 0 {
-		pool = matchedClaude
-	}
+	st, _ := a.Host.ClaudeStatusForServer(sid)
+	pool := claudeLoginAccounts(slices.DeleteFunc(snap.OwnAccounts(), func(acct kongproto.ProviderAccountLimits) bool {
+		return acct.Driver != kongproto.ProviderClaude
+	}), instID, st)
 	if len(pool) == 0 {
 		return time.Time{}, "", false
 	}

@@ -279,7 +279,8 @@ func (d *Driver) HandleClaudeRateLimitEventForInstance(providerInstanceID string
 			CheckedAt:  nowISO,
 		}
 	}
-	current.CheckedAt = nowISO
+	// Only this window is new. The others keep the time they were read.
+	win.CheckedAt = nowISO
 	replaced := false
 	for i := range current.Windows {
 		if current.Windows[i].ID == win.ID {

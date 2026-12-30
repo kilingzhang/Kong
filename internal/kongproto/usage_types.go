@@ -311,6 +311,9 @@ type LimitWindow struct {
 	WindowDurationMins int64           `json:"windowDurationMins,omitempty"`
 	ResetsAt           string          `json:"resetsAt,omitempty"`
 	Spend              *SpendCap       `json:"spend,omitempty"`
+	// CheckedAt is set when this window was read on its own, later than the
+	// rest of its account.
+	CheckedAt string `json:"checkedAt,omitempty"`
 }
 
 // ResetCreditOption describes one redeemable grant choice (e.g. Claude cedar_ember grants).

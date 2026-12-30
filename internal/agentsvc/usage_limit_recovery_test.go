@@ -180,6 +180,22 @@ func TestClassifyErrorClassAndResolveUsageLimitResetAt(t *testing.T) {
 	}
 }
 
+// A chat waits for the limit of its own login, whatever another one still has.
+func TestUsageLimitResetOfTheLoginOfTheChat(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	reset := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	account := func(login string, used float64, d time.Duration) kongproto.ProviderAccountLimits {
+		return kongproto.ProviderAccountLimits{Driver: kongproto.ProviderClaude, AccountKey: "claude:" + login + "@example.com", InstanceIDs: []string{login},
+			Windows: []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: used, ResetsAt: reset(d)}}}
+	}
+	accounts := []kongproto.ProviderAccountLimits{account("default", 100, 10*time.Minute), account("work", 100, 3*time.Hour), account("spare", 5, time.Hour)}
+	for login, want := range map[string]string{"claude:work": reset(3 * time.Hour), "claude:default": reset(10 * time.Minute), "spare": ""} {
+		if got := resolveUsageLimitResetAtFromAccounts(accounts, kongproto.ProviderClaude, login, "claude-opus-4-6", now); got != want {
+			t.Errorf("%s: %q, want %q", login, got, want)
+		}
+	}
+}
+
 func TestUsageLimitRecoveryArmAndRestartRearm(t *testing.T) {
 	stateDir := t.TempDir()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)

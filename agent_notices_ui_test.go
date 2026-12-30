@@ -650,6 +650,25 @@ func TestAgentClaudePoolCooldownBannerRemoteSync(t *testing.T) {
 		t.Fatalf("expected 0 usage.limits RPCs for %s when ClaudeStatus already supplied limits, got %d", remoteNode2, limitsCalls2.Load())
 	}
 
+	// Another login with room left does not help this chat, and one that is used up does not hold it back.
+	for _, tc := range []struct {
+		mine, other float64
+		banner      bool
+	}{{100, 5, true}, {5, 100, false}} {
+		account := func(login string, used float64) kongproto.ProviderAccountLimits {
+			return kongproto.ProviderAccountLimits{
+				Driver: kongproto.ProviderClaude, AccountKey: "claude:" + login + "@example.com", Email: login + "@example.com", InstanceIDs: []string{login},
+				CheckedAt: time.Now().UTC().Format(time.RFC3339),
+				Windows:   []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: used, ResetsAt: futureReset}},
+			}
+		}
+		a.usage.Limits[remoteNode2] = kongproto.LimitsSnapshot{Accounts: []kongproto.ProviderAccountLimits{account("default", tc.mine), account("work", tc.other)}}
+		tt.Frame()
+		if tt.HasText("Claude 账号池冷却中") != tc.banner {
+			t.Fatalf("this login %v%%, the other %v%%: banner=%v, texts=%v", tc.mine, tc.other, !tc.banner, tt.Texts())
+		}
+	}
+
 	// 2. When remoteNode1 shows a Claude rate-limit turn error with empty usage.Limits, rendering triggers EnsureLimitsForServer and displays the banner.
 	a.chatCtrl().BindActivePaneToSession(qualSess1)
 	sv1 := a.chatCtrl().State.EnsureSessionView(qualSess1)

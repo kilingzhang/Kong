@@ -1,8 +1,10 @@
 package kongproto
 
 import (
+	"maps"
 	"slices"
 	"testing"
+	"time"
 )
 
 // A login that signs in to another account leaves the one it used before, also
@@ -69,5 +71,81 @@ func TestJoinAccountReadings(t *testing.T) {
 	}
 	if len(agent.InstanceIDs) != 1 || agent.Windows[0].UsedPercent != 15 {
 		t.Fatalf("the readings changed: %+v", agent)
+	}
+}
+
+// An agent names one window at a time while it works. Only that window is new:
+// the rest of its reading may be a day old, and must not hide newer numbers.
+func TestOneWindowReadLater(t *testing.T) {
+	const yesterday, noon, later = "2026-12-29T10:00:00Z", "2026-12-30T12:00:00Z", "2026-12-30T12:05:00Z"
+	agent := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:a@example.com", Email: "a@example.com", InstanceIDs: []string{"default"}, CheckedAt: yesterday, Windows: []LimitWindow{
+		{ID: "five_hour", UsedPercent: 40, CheckedAt: later},
+		{ID: "seven_day", UsedPercent: 15},
+		{ID: "monthly_spend", UsedPercent: 3},
+	}}
+	own := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "a@example.com", Email: "a@example.com", CheckedAt: noon, Windows: []LimitWindow{
+		{ID: "five_hour", UsedPercent: 20},
+		{ID: "seven_day", UsedPercent: 60},
+	}}
+	numbers := func(a ProviderAccountLimits) map[string]float64 {
+		out := map[string]float64{}
+		for _, w := range a.Windows {
+			out[w.ID] = w.UsedPercent
+		}
+		return out
+	}
+	want := map[string]float64{"five_hour": 40, "seven_day": 60}
+	check := func(name string, got ProviderAccountLimits) {
+		t.Helper()
+		if !maps.Equal(numbers(got), want) {
+			t.Errorf("%s: %v, want %v", name, numbers(got), want)
+		}
+	}
+	check("joined", JoinAccountReadings([]ProviderAccountLimits{agent, own})[0])
+	check("joined the other way", JoinAccountReadings([]ProviderAccountLimits{own, agent})[0])
+
+	list, updated := UpsertProviderAccountLimit([]ProviderAccountLimits{own}, agent)
+	if !updated {
+		t.Error("the newer window did not count as news")
+	}
+	check("a live update", list[0])
+	check("what a screen is told", AccountReading(list, agent))
+	if _, again := UpsertProviderAccountLimit(list, agent); again {
+		t.Error("the same window counted as news twice")
+	}
+	list, _ = UpsertProviderAccountLimit([]ProviderAccountLimits{agent}, own)
+	check("a full reading after it", list[0])
+
+	pools := CollectLimitPools([]HostLimitAccount{{ServerID: "one", ServerLabel: "One", Account: agent}, {ServerID: "two", ServerLabel: "Two", Account: own}}, time.Date(2026, 12, 30, 12, 6, 0, 0, time.UTC))
+	got := map[string]float64{}
+	for _, w := range pools[0].Windows {
+		got[w.ID] = w.Segments[0].UsedPercent
+	}
+	if len(pools) != 1 || !maps.Equal(got, want) {
+		t.Errorf("two computers: %v, want %v", got, want)
+	}
+
+	own.CheckedAt = "2026-12-30T13:00:00Z"
+	want["five_hour"] = 20
+	check("a full reading made later", JoinAccountReadings([]ProviderAccountLimits{agent, own})[0])
+	if agent.Windows[0].UsedPercent != 40 || own.Windows[0].UsedPercent != 20 {
+		t.Fatalf("the readings changed: %+v %+v", agent, own)
+	}
+}
+
+func TestAccountsOfLogin(t *testing.T) {
+	home := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:home@example.com", InstanceIDs: []string{"default"}}
+	work := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:work@example.com", InstanceIDs: []string{"work"}}
+	noEmail := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:lab"}
+	codex := ProviderAccountLimits{Driver: ProviderCodex, AccountKey: "codex-default", InstanceIDs: []string{"work"}}
+	list := []ProviderAccountLimits{home, work, noEmail, codex}
+	for login, want := range map[string]string{"claude:work": work.AccountKey, "Work": work.AccountKey, "default": home.AccountKey, "lab": noEmail.AccountKey, "other": "", "": ""} {
+		got := ""
+		for _, a := range AccountsOfLogin(list, ProviderClaude, login) {
+			got += a.AccountKey
+		}
+		if got != want {
+			t.Errorf("%q: %q, want %q", login, got, want)
+		}
 	}
 }

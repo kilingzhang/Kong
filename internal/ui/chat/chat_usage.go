@@ -68,10 +68,8 @@ func claudeLoginAccounts(accounts []kongproto.ProviderAccountLimits, instance st
 	if strings.TrimSpace(instance) != "" {
 		want = id(instance)
 	}
-	for _, acct := range accounts {
-		if slices.Contains(acct.InstanceIDs, want) {
-			return []kongproto.ProviderAccountLimits{acct}
-		}
+	if of := kongproto.AccountsOfLogin(accounts, kongproto.ProviderClaude, want); len(of) > 0 {
+		return of
 	}
 	if want == active {
 		return accountsOfEmail(accounts, st.Email)

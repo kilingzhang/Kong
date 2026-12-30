@@ -1,6 +1,7 @@
 package kongproto
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -62,9 +63,32 @@ func isStaleProviderAccountLimit(cur, next ProviderAccountLimits) bool {
 	return okPrev && okNext && nextAt.Before(prevAt)
 }
 
+// newestWindows returns the windows of acct, with those that other read on
+// their own at a later time. An agent names one window at a time while it
+// works, and the rest of its reading may be a day old.
+func newestWindows(acct, other ProviderAccountLimits) []LimitWindow {
+	out := acct.Windows
+	for _, w := range other.Windows {
+		if w.CheckedAt == "" {
+			continue
+		}
+		at := ParseTimeMs(w.CheckedAt)
+		i := slices.IndexFunc(out, func(cur LimitWindow) bool { return cur.ID == w.ID })
+		switch {
+		case i < 0 && at > ParseTimeMs(acct.CheckedAt):
+			out = append(slices.Clone(out), w)
+		case i >= 0 && at > ParseTimeMs(cmp.Or(out[i].CheckedAt, acct.CheckedAt)):
+			out = slices.Clone(out)
+			out[i] = w
+		}
+	}
+	return out
+}
+
 func mergeProviderAccountLimitMeta(prev, next ProviderAccountLimits) ProviderAccountLimits {
 	prev = normalizeProviderAccountLimitForPool(prev)
 	out := normalizeProviderAccountLimitForPool(CloneProviderAccountLimit(next))
+	out.Windows = newestWindows(out, prev)
 	if out.ResetCredits == nil && prev.ResetCredits != nil {
 		cp := *prev.ResetCredits
 		if len(prev.ResetCredits.Options) > 0 {
@@ -110,7 +134,7 @@ func unionInstanceIDs(a, b []string) []string {
 }
 
 // UpsertProviderAccountLimit merges acct into accounts, preserving existing account metadata
-// and ignoring older snapshots when a newer live reading with windows/credits is already present.
+// and taking from an older snapshot only the windows it read later on their own.
 // A login uses one account at a time, so the logins of acct leave the other accounts.
 func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderAccountLimits) ([]ProviderAccountLimits, bool) {
 	out, updated := upsertProviderAccountLimit(accounts, acct)
@@ -188,6 +212,35 @@ func JoinAccountReadings(list []ProviderAccountLimits) []ProviderAccountLimits {
 	return out
 }
 
+// AccountsOfLogin returns the accounts of accounts that one of the agent's
+// logins uses, or nil when none of them names it. A reading that knows no email
+// names the login in its key.
+func AccountsOfLogin(accounts []ProviderAccountLimits, driver ProviderKind, login string) []ProviderAccountLimits {
+	login = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(login)), string(driver)+":")
+	if login == "" {
+		return nil
+	}
+	var out []ProviderAccountLimits
+	for _, acct := range accounts {
+		key := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(acct.AccountKey)), string(driver)+":")
+		if acct.Driver == driver && (slices.Contains(acct.InstanceIDs, login) || key == login) {
+			out = append(out, acct)
+		}
+	}
+	return out
+}
+
+// AccountReading returns what list holds of the account of acct, or acct itself
+// when the account is not in it.
+func AccountReading(list []ProviderAccountLimits, acct ProviderAccountLimits) ProviderAccountLimits {
+	for _, cur := range list {
+		if sameLimitAccount(cur, acct) {
+			return CloneProviderAccountLimit(cur)
+		}
+	}
+	return acct
+}
+
 func upsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderAccountLimits) ([]ProviderAccountLimits, bool) {
 	if acct.Driver == "" {
 		return accounts, false
@@ -196,10 +249,15 @@ func upsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderA
 	for i := range accounts {
 		cur := normalizeProviderAccountLimitForPool(accounts[i])
 		if sameLimitAccount(cur, acct) {
-			if isStaleProviderAccountLimit(cur, acct) {
-				return accounts, false
-			}
 			out := slices.Clone(accounts)
+			if isStaleProviderAccountLimit(cur, acct) {
+				windows := newestWindows(cur, acct)
+				if slices.Equal(windows, cur.Windows) {
+					return accounts, false
+				}
+				out[i].Windows = windows
+				return out, true
+			}
 			out[i] = mergeProviderAccountLimitMeta(cur, acct)
 			return out, true
 		}

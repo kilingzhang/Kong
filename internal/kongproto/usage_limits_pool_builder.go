@@ -51,9 +51,16 @@ func (e *mergedLimitEntry) absorb(item HostLimitAccount, ts int64) {
 	if native {
 		rank += ownReadingLead.Milliseconds()
 	}
-	if len(e.serverIDSeen) == 0 || rank > e.primaryTS {
+	first := len(e.serverIDSeen) == 0
+	other := e.primary
+	if first || rank > e.primaryTS {
 		e.primary = item
 		e.primaryTS = rank
+	} else {
+		other = item
+	}
+	if !first && e.primary.Account.SourceID == other.Account.SourceID {
+		e.primary.Account.Windows = newestWindows(e.primary.Account, other.Account)
 	}
 
 	// The hosts where the account is signed in (matching T3 Code

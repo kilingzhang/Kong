@@ -8,8 +8,8 @@ import (
 )
 
 func TestClaudeLoginAccountsKeepsTheLoginOfTheChat(t *testing.T) {
-	tagged := []kongproto.ProviderAccountLimits{{AccountKey: "a", Email: "a@example.com", InstanceIDs: []string{"default"}}, {AccountKey: "b", Email: "b@example.com", InstanceIDs: []string{"work"}}}
-	older := []kongproto.ProviderAccountLimits{{AccountKey: "a", Email: "a@example.com"}, {AccountKey: "b", Email: "b@example.com"}}
+	tagged := []kongproto.ProviderAccountLimits{{Driver: kongproto.ProviderClaude, AccountKey: "a", Email: "a@example.com", InstanceIDs: []string{"default"}}, {Driver: kongproto.ProviderClaude, AccountKey: "b", Email: "b@example.com", InstanceIDs: []string{"work"}}}
+	older := []kongproto.ProviderAccountLimits{{Driver: kongproto.ProviderClaude, AccountKey: "a", Email: "a@example.com"}, {Driver: kongproto.ProviderClaude, AccountKey: "b", Email: "b@example.com"}}
 	st := agentproto.ClaudeStatus{Email: "b@example.com", Config: agentproto.ClaudeConfig{ActiveInstanceID: "work"}}
 	for _, tc := range []struct {
 		name, instance, want string
