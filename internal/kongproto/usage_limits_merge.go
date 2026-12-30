@@ -63,16 +63,16 @@ func isStaleProviderAccountLimit(cur, next ProviderAccountLimits) bool {
 	return okPrev && okNext && nextAt.Before(prevAt)
 }
 
-// newestWindows returns the windows of acct, with those that other read on
-// their own at a later time. An agent names one window at a time while it
-// works, and the rest of its reading may be a day old.
+// newestWindows returns the windows of acct, with those that other read at a
+// later time. An agent names only some windows while it works, and the rest of
+// its reading may be a day old.
 func newestWindows(acct, other ProviderAccountLimits) []LimitWindow {
 	out := acct.Windows
+	if ParseTimeMs(acct.CheckedAt) == 0 {
+		return out
+	}
 	for _, w := range other.Windows {
-		if w.CheckedAt == "" {
-			continue
-		}
-		at := ParseTimeMs(w.CheckedAt)
+		at := ParseTimeMs(cmp.Or(w.CheckedAt, other.CheckedAt))
 		i := slices.IndexFunc(out, func(cur LimitWindow) bool { return cur.ID == w.ID })
 		switch {
 		case i < 0 && at > ParseTimeMs(acct.CheckedAt):

@@ -23,11 +23,14 @@ Each test gave a reading one time for all its limits, as the full check does. No
 ## Guard
 
 - `TestOneWindowReadLater`: a live report changes its own limit and leaves the newer rest, in every place where readings meet.
+- `TestOneWindowKeptFromBefore`, `TestReportCodexRateLimitsKeepsMonthlySpendAcrossRollingNotifications`: Codex leaves its monthly limit out of most reports, and the one kept from before does not hide a newer one.
 - `TestRateLimitEventDatesOnlyItsWindow`: the report dates only the limit it names.
 - `TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap`: another computer gets the joined account.
 - `TestAccountsOfLogin`, `TestUsageLimitResetOfTheLoginOfTheChat`, `TestAgentClaudePoolCooldownBannerRemoteSync`: the notice and the retry follow the login of the chat.
 
 ## Not covered
+
+Credits that Codex keeps from its last full check still count as new after a live report. They are right again after the next check, five minutes later at most while agents work.
 
 A computer with an older Kong still dates its whole reading by the last live report. Its numbers are right again after its next full check.
 

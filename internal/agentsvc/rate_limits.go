@@ -135,7 +135,12 @@ func limitsDataToWindows(data CodexRateLimitsData) []kongproto.LimitWindow {
 	addWindow("secondary", data.Secondary, agentWeekMins)
 
 	if limit := data.IndividualLimit; limit != nil {
+		checkedAt := ""
+		if at := data.IndividualCheckedAt; !at.IsZero() && !at.Equal(data.CheckedAt) {
+			checkedAt = at.UTC().Format(time.RFC3339)
+		}
 		windows = append(windows, kongproto.LimitWindow{
+			CheckedAt:   checkedAt,
 			ID:          "individual",
 			Kind:        kongproto.LimitWindowMonthly,
 			Label:       monthlySpendLabel(limit.Unit),
@@ -342,6 +347,9 @@ func (s *Service) reportCodexRateLimits(data CodexRateLimitsData) {
 		if data.SpendControlReached != nil {
 			reached := *data.SpendControlReached
 			next.SpendControlReached = &reached
+		}
+		if data.IndividualLimit != nil || data.SpendControlReached != nil {
+			next.IndividualCheckedAt = now
 		}
 		if data.Credits != nil {
 			next.Credits = data.Credits

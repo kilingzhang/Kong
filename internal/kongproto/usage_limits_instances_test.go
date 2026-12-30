@@ -133,6 +133,23 @@ func TestOneWindowReadLater(t *testing.T) {
 	}
 }
 
+// The other way round: a limit that a reading carries over from before does not
+// hide a newer one of another computer.
+func TestOneWindowKeptFromBefore(t *testing.T) {
+	acct := func(at string, monthly LimitWindow, session float64) ProviderAccountLimits {
+		return ProviderAccountLimits{Driver: ProviderCodex, AccountKey: "a@example.com", Email: "a@example.com", CheckedAt: at,
+			Windows: []LimitWindow{{ID: "primary", UsedPercent: session}, monthly}}
+	}
+	working := acct("2026-12-31T10:30:00Z", LimitWindow{ID: "individual", UsedPercent: 40, CheckedAt: "2026-12-31T10:00:00Z"}, 70)
+	idle := acct("2026-12-31T10:20:00Z", LimitWindow{ID: "individual", UsedPercent: 60}, 50)
+	for _, list := range [][]ProviderAccountLimits{{working, idle}, {idle, working}} {
+		got := JoinAccountReadings(list)[0].Windows
+		if len(got) != 2 || got[0].UsedPercent != 70 || got[1].UsedPercent != 60 {
+			t.Errorf("windows = %+v", got)
+		}
+	}
+}
+
 func TestAccountsOfLogin(t *testing.T) {
 	home := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:home@example.com", InstanceIDs: []string{"default"}}
 	work := ProviderAccountLimits{Driver: ProviderClaude, AccountKey: "claude:work@example.com", InstanceIDs: []string{"work"}}

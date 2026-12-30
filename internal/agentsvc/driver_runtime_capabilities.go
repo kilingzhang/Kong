@@ -124,6 +124,7 @@ type CodexRateLimitsData struct {
 	Primary             *CodexRateLimitWindowData
 	Secondary           *CodexRateLimitWindowData
 	IndividualLimit     *CodexRateLimitSpendData
+	IndividualCheckedAt time.Time // of the monthly limit, which most updates leave out
 	SpendControlReached *bool
 	Credits             *CodexRateLimitCreditsData
 	ResetCredits        *CodexResetCreditsData

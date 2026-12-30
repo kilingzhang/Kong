@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"kong/internal/kongproto"
 )
@@ -104,19 +105,25 @@ func TestReportCodexRateLimitsKeepsMonthlySpendAcrossRollingNotifications(t *tes
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 
+	read := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	svc.reportCodexRateLimits(CodexRateLimitsData{
 		Probed:      true,
 		HasSnapshot: true,
+		CheckedAt:   read,
 		IndividualLimit: &CodexRateLimitSpendData{
 			Unit: kongproto.SpendUnitUsd, Limit: "20.00", Used: "12.00", RemainingPercent: 40, ResetsAt: 1796083200,
 		},
 		SpendControlReached: spendPtr(false),
 		Primary:             &CodexRateLimitWindowData{UsedPercent: 10, WindowDurationMins: 300},
 	})
+	if window := monthlySpendWindow(t, limitsDataToWindows(svc.codex.limits.data)); window.CheckedAt != "" {
+		t.Fatalf("a full read has one time, got %+v", window)
+	}
 
 	svc.reportCodexRateLimits(CodexRateLimitsData{
 		Probed:      true,
 		HasSnapshot: true,
+		CheckedAt:   read.Add(30 * time.Minute),
 		Primary:     &CodexRateLimitWindowData{UsedPercent: 55, WindowDurationMins: 300},
 	})
 	data := svc.codex.limits.data
@@ -128,16 +135,23 @@ func TestReportCodexRateLimitsKeepsMonthlySpendAcrossRollingNotifications(t *tes
 	if window.Spend == nil || !reflect.DeepEqual(*window.Spend, want) {
 		t.Fatalf("after a rolling notification Spend = %+v, want %+v", window.Spend, &want)
 	}
+	if window.CheckedAt != read.Format(time.RFC3339) {
+		t.Fatalf("the monthly limit was read at %v, got %+v", read, window)
+	}
 
 	svc.reportCodexRateLimits(CodexRateLimitsData{
 		Probed:              true,
 		HasSnapshot:         true,
+		CheckedAt:           read.Add(time.Hour),
 		Primary:             &CodexRateLimitWindowData{UsedPercent: 90, WindowDurationMins: 300},
 		SpendControlReached: spendPtr(true),
 	})
 	window = monthlySpendWindow(t, limitsDataToWindows(svc.codex.limits.data))
 	if reached, known := window.Spend.SpendCapReached(); !known || !reached {
 		t.Fatalf("Spend = %+v, want a reported reached cap", window.Spend)
+	}
+	if window.CheckedAt != "" {
+		t.Fatalf("a new verdict is news about the monthly limit, got %+v", window)
 	}
 }
 

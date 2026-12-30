@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,6 +46,28 @@ func TestControllerNavigationHistoryAndSearch(t *testing.T) {
 	ctrl.Nav.Query = "terminal"
 	if !ctrl.Matches(Categories[CategoryIndex("tools")], locales.In("en")) {
 		t.Fatal("expected English keyword match for tools terminal")
+	}
+}
+
+// A Bot's chat can have limits of its own. The sessions it starts are listed
+// once they have some, or once the user moved them to Sessions.
+func TestResourceProtectionListsChatsNotBotWork(t *testing.T) {
+	h := newFakeHost()
+	h.active = []agentproto.Session{
+		{ID: "chat", Title: "My chat"},
+		{ID: "bot", Title: "Assistant", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}},
+		{ID: "work", Title: "Its work", BotID: "b1"},
+		{ID: "limited", Title: "Its limited work", BotID: "b1"},
+		{ID: "moved", Title: "Its moved work", BotID: "b1", ShowInSessions: true},
+	}
+	policy := ResourceProtectionPolicy{Sessions: map[string]ResourceProtectionBudget{"limited": {}}}
+	var got []string
+	for _, option := range New(h).resourceProtectionScopeOptions(locales.In("en"), kit.LocalServerID, policy)[1:] {
+		got = append(got, option.Value)
+	}
+	slices.Sort(got)
+	if want := []string{"bot", "chat", "limited", "moved"}; !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
 	}
 }
 

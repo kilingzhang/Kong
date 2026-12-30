@@ -230,6 +230,8 @@ func (s *Controller) renderResourceProtectionBudget(c *ui.Context, p kit.Palette
 	})
 }
 
+// resourceProtectionScopeOptions lists the chats that can have limits of their
+// own. A Bot's chat is one; the sessions it starts for its work come and go.
 func (s *Controller) resourceProtectionScopeOptions(tx locales.Messages, host string, policy ResourceProtectionPolicy) []kit.SelectOption {
 	options := []kit.SelectOption{{Label: tx.ResourceProtectionSettingsDefault()}}
 	seen := make(map[string]bool)
@@ -238,7 +240,7 @@ func (s *Controller) resourceProtectionScopeOptions(tx locales.Messages, host st
 			owner, id := kit.SplitServerEntityID(session.ID)
 			_, overridden := policy.Sessions[id]
 			if owner != host || id == "" || seen[id] || (onlyOverrides && !overridden) ||
-				(!overridden && (session.IsHiddenChild() || session.IsCreation())) {
+				(!overridden && (session.IsHiddenChild() || session.IsHiddenBotWork() || session.IsCreation())) {
 				continue
 			}
 			title := strings.TrimSpace(session.Title)
