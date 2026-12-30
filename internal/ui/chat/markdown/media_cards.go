@@ -27,7 +27,10 @@ type inlineVideoCardMeta struct {
 	stageBackdrop ui.Color
 	stageH        float32
 	item          mediaItem
-	openInSplit   func()
+	// openElsewhere opens the video in the file preview, or the browser when
+	// it is on the web; openLabel says which.
+	openElsewhere func()
+	openLabel     string
 	remoteFS      bool
 	hasErr        bool
 	disableMotion bool
@@ -50,12 +53,23 @@ type inlineMediaCardArgs struct {
 	serverOf func(item mediaItem) (serverID string, pending bool)
 	// searching says that serverID may still turn out to be another computer.
 	searching bool
+	// web is MediaBlockArgs.Web, and openLink opens a link of the document.
+	web      bool
+	openLink func(dest string)
+}
+
+// loadImage loads the image item of a document whose files are on serverID.
+func (ctl *Controller) loadImage(item mediaItem, serverID, baseDir string) *ImageThumb {
+	if item.web {
+		return ctl.host.LoadWebPicture(item.rawDest)
+	}
+	return ctl.host.LoadMarkdownImage(serverID, baseDir, item.rawDest)
 }
 
 func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCardArgs) {
 	p, tones, tx, sid, baseDir, cardKey, item :=
 		args.p, args.tones, args.tx, args.serverID, args.baseDir, args.cardKey, args.item
-	thumb := ctl.host.LoadMarkdownImage(sid, baseDir, item.rawDest)
+	thumb := ctl.loadImage(item, sid, baseDir)
 	if thumb != nil && thumb.OK && thumb.Src != nil {
 		w, h := ui.ImageSize(thumb.Src)
 		maxW, maxH := ctl.inlineImageBounds(mc)
@@ -109,6 +123,9 @@ func imageLabel(item mediaItem) string {
 	if item.alt != "" {
 		return item.alt
 	}
+	if name := kit.WebAddressFile(item.rawDest); item.web && name != "" {
+		return name
+	}
 	return kit.RemotePathBase(item.rawDest)
 }
 
@@ -118,7 +135,7 @@ func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
 	var images []PreviewImage
 	index := -1
 	for block := 1; block < d.Len(); block++ {
-		items, ok := ctl.extractMediaParagraph(d, block, args.baseDir, args.remoteFS)
+		items, ok := ctl.extractMediaParagraph(d, block, args.baseDir, args.remoteFS, args.web)
 		if !ok {
 			continue
 		}
@@ -131,7 +148,7 @@ func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
 			}
 			images = append(images, PreviewImage{Label: imageLabel(item), Load: func() *ImageThumb {
 				server, _ := args.serverOf(item)
-				return ctl.host.LoadMarkdownImage(server, args.baseDir, item.rawDest)
+				return ctl.loadImage(item, server, args.baseDir)
 			}})
 		}
 	}
@@ -160,7 +177,11 @@ func (ctl *Controller) renderFailedImageCard(mc *ui.Context, args inlineMediaCar
 		card.Background(p.Hover)
 	}
 	card.OnClick(func() {
-		ctl.host.RetryMarkdownImage(args.serverID, args.baseDir, args.item.rawDest)
+		if args.item.web {
+			ctl.host.RetryWebPicture(args.item.rawDest)
+		} else {
+			ctl.host.RetryMarkdownImage(args.serverID, args.baseDir, args.item.rawDest)
+		}
 		mc.Services().Invalidate()
 	})
 	card.Children(func() {
@@ -183,7 +204,7 @@ func (ctl *Controller) renderFailedImageCard(mc *ui.Context, args inlineMediaCar
 func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVideoCardMeta) bool {
 	p, tones, tx := m.p, m.tones, m.tx
 	cardKey, title, fileName, remoteFS := m.cardKey, m.title, m.fileName, m.remoteFS
-	item, openInSplit := m.item, m.openInSplit
+	item, openElsewhere := m.item, m.openElsewhere
 	// Missing local file: show a clear compact card instead of a broken placeholder chip.
 	if !remoteFS && !item.exists {
 		card := ui.Row(c.Key("md-video-missing-"+cardKey)).
@@ -213,7 +234,7 @@ func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVid
 		} else if card.Hovered() {
 			card.Background(p.Hover)
 		}
-		card.OnClick(openInSplit)
+		card.OnClick(openElsewhere)
 		card.Children(func() {
 			ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
 				Background(p.AccentContainer).Children(func() {
@@ -234,7 +255,7 @@ func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVid
 func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMeta, iv *InlineVideoState) {
 	p, tones, tx := m.p, m.tones, m.tx
 	cardKey, title, blockID, baseDir := m.cardKey, m.title, m.blockID, m.baseDir
-	stageH, stageBackdrop, item, openInSplit := m.stageH, m.stageBackdrop, m.item, m.openInSplit
+	stageH, stageBackdrop, item, openElsewhere := m.stageH, m.stageBackdrop, m.item, m.openElsewhere
 	player := iv.Player
 	if player.Err() != nil {
 		ui.Row(c).FillWidth().Padding(12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -244,13 +265,13 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 				ui.Text(c, tx.FilePreviewVideoError()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 			openBtn := ui.ButtonBase(c.Key("md-video-err-split-"+cardKey)).Height(26).Padding(0, 9).Radius(6).Center().
-				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Label(tx.FilePreviewOpenSplit())
+				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Label(m.openLabel)
 			if openBtn.Hovered() {
 				openBtn.Background(p.Hover)
 			}
-			openBtn.OnClick(openInSplit)
+			openBtn.OnClick(openElsewhere)
 			openBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewOpenSplit()).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
+				ui.Text(c, m.openLabel).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
 			})
 		})
 		return
@@ -314,7 +335,7 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 }
 
 func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCardMeta, iv *InlineVideoState, openLightbox func()) {
-	p, tx, cardKey, disableMotion, openInSplit := m.p, m.tx, m.cardKey, m.disableMotion, m.openInSplit
+	p, tx, cardKey, disableMotion, openElsewhere := m.p, m.tx, m.cardKey, m.disableMotion, m.openElsewhere
 	player := iv.Player
 	ready := player.Ready()
 	playing := player.Playing()
@@ -446,7 +467,7 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 		fsBtn.OnClick(openLightbox)
 
 		splitBtn := ui.ButtonBase(c.Key("md-video-split-"+cardKey)).
-			Size(26, 26).Radius(6).Center().Shrink(0).Label(tx.FilePreviewOpenSplit()).Tooltip(tx.FilePreviewOpenSplit())
+			Size(26, 26).Radius(6).Center().Shrink(0).Label(m.openLabel).Tooltip(m.openLabel)
 		if splitBtn.Pressed() {
 			splitBtn.Background(p.Pressed)
 		} else if splitBtn.Hovered() {
@@ -455,7 +476,7 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 		splitBtn.Children(func() {
 			kit.ExternalOpenIcon.StandardView(c, p.Muted)
 		})
-		splitBtn.OnClick(openInSplit)
+		splitBtn.OnClick(openElsewhere)
 	})
 }
 
@@ -463,7 +484,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 	p, tones, tx := m.p, m.tones, m.tx
 	cardKey, title, fileName, extBadge := m.cardKey, m.title, m.fileName, m.extBadge
 	blockID, baseDir, stageH, stageBackdrop := m.blockID, m.baseDir, m.stageH, m.stageBackdrop
-	item, hasErr, disableMotion, openInSplit := m.item, m.hasErr, m.disableMotion, m.openInSplit
+	item, hasErr, disableMotion, openElsewhere := m.item, m.hasErr, m.disableMotion, m.openElsewhere
 	mono := ctl.host.MonoFontFamily()
 	runtimeReady := ctl.host.RuntimeReady()
 
@@ -475,7 +496,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 		if runtimeReady {
 			ctl.toggleInlineVideo(cardKey, item.resolved, item.modTime)
 		} else {
-			openInSplit()
+			openElsewhere()
 		}
 	})
 	stage.Children(func() {
@@ -528,7 +549,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 			}
 		})
 
-		if hasErr && runtimeReady {
+		if hasErr && runtimeReady && !item.web {
 			extBtn := ui.ButtonBase(c.Key("md-video-ext-"+cardKey)).
 				Height(26).Padding(0, 8).Radius(6).Center().Shrink(0).
 				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).
@@ -564,7 +585,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 
 		splitBtn := ui.ButtonBase(c.Key("md-video-open-split-"+cardKey)).
 			Size(28, 28).Radius(7).Center().Shrink(0).
-			Label(tx.FilePreviewOpenSplit()).Tooltip(tx.FilePreviewOpenSplit())
+			Label(m.openLabel).Tooltip(m.openLabel)
 		if splitBtn.Pressed() {
 			splitBtn.Background(p.Pressed)
 		} else if splitBtn.Hovered() {
@@ -573,7 +594,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 		splitBtn.Children(func() {
 			kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 		})
-		splitBtn.OnClick(openInSplit)
+		splitBtn.OnClick(openElsewhere)
 	})
 }
 
@@ -581,24 +602,36 @@ func (ctl *Controller) renderInlineVideoCard(c *ui.Context, args inlineMediaCard
 	t, p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
 		args.t, args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
 	fileName := kit.RemotePathBase(item.resolved)
+	if item.web {
+		fileName = kit.WebAddressFile(item.resolved)
+	}
 	title := item.alt
 	if title == "" {
 		title = fileName
 	}
-	extBadge := strings.ToUpper(strings.TrimPrefix(kit.RemotePathExt(item.resolved), "."))
+	extBadge := strings.ToUpper(strings.TrimPrefix(kit.RemotePathExt(fileName), "."))
 	if extBadge == "" {
 		extBadge = "VIDEO"
 	}
-	openInSplit := func() {
+	openElsewhere, openLabel := func() {
 		ctl.PauseInlineVideo()
 		ctl.host.OpenFilePreviewFromBlock(blockID, baseDir, item.resolved, serverID)
 		c.Services().Invalidate()
+	}, tx.FilePreviewOpenSplit()
+	if item.web {
+		openLabel = tx.AgentOpenURL()
+		openElsewhere = func() {
+			ctl.PauseInlineVideo()
+			if args.openLink != nil {
+				args.openLink(item.resolved)
+			}
+		}
 	}
 	meta := inlineVideoCardMeta{
 		t: t, p: p, tones: tones, tx: tx,
 		serverID: serverID, blockID: blockID, baseDir: baseDir,
 		cardKey: cardKey, title: title, fileName: fileName, extBadge: extBadge,
-		item: item, openInSplit: openInSplit, remoteFS: remoteFS,
+		item: item, openElsewhere: openElsewhere, openLabel: openLabel, remoteFS: remoteFS,
 	}
 	if ctl.renderMissingOrRemoteVideoCard(c, meta) {
 		return

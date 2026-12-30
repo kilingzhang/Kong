@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
@@ -82,7 +81,7 @@ func (ctr *Controller) OpenVideoPreview(opts VideoPreviewOpenOpts) {
 			borrowed.Play()
 		}
 	} else if path != "" && ctr.host != nil && ctr.host.IsRuntimeReady() {
-		player, err := video.Open(path)
+		player, err := kit.OpenVideo(path)
 		if err != nil {
 			vp.errMsg = err.Error()
 		} else {
@@ -248,7 +247,7 @@ func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
 				ui.Text(c, strings.Join(metaParts, " · ")).Font(ctr.host.MonoFontFamily()).
 					FontSize(kit.FontCaption).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
-			if st.Path != "" && st.blockID != "" && st.BorrowedReturn == nil {
+			if st.Path != "" && !kit.IsWebAddress(st.Path) && st.blockID != "" && st.BorrowedReturn == nil {
 				imagePreviewControl(c, "kong-video-preview-split", tx.FilePreviewOpenSplit(), btnSize, btnSize, true, func() {
 					pth, blk, base := st.Path, st.blockID, st.baseDir
 					ctr.CloseVideoPreview()
@@ -305,7 +304,11 @@ func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales
 						ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(kit.FontLabel).TextColor(white).SingleLine()
 					})
 					openExt.OnClick(func() {
-						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(st.Path)
+						open := mygo.Shell.OpenPath
+						if kit.IsWebAddress(st.Path) {
+							open = mygo.Shell.OpenExternal
+						}
+						go func(pth string) { _ = open(pth) }(st.Path)
 					})
 				}
 			})

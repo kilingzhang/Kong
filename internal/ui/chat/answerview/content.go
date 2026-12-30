@@ -336,9 +336,10 @@ func drawAvatar(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	if name == "" {
 		name = strings.TrimSpace(n.TextContent())
 	}
-	if src := n.String("src"); src != "" && v.MdOpts != nil && v.MdOpts.LoadImage != nil {
-		if img, _ := v.State.image(src, v.MdOpts.LoadImage, v.Host.Invalidate); img != nil {
-			v.inline(ui.Image(c.Key(keys.el("-avatar")), img)).Size(size, size).Radius(size / 2).Fit(ui.Cover).Shrink(0).Label(name)
+	if src := strings.TrimSpace(n.String("src")); src != "" {
+		// Its initials stand in until it comes, and when it does not.
+		if pic := v.picture(c, src, avatarSide); pic.src != nil {
+			v.inline(pic.draw(c.Key(keys.el("-avatar")))).Size(size, size).Radius(size / 2).Shrink(0).Label(name)
 			return
 		}
 	}
@@ -391,32 +392,77 @@ func drawImage(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 			ratio = float32(f)
 		}
 	}
-	var img ui.ImageSource
-	failed := src == "" || v.MdOpts == nil || v.MdOpts.LoadImage == nil
-	if !failed {
-		img, failed = v.State.image(src, v.MdOpts.LoadImage, v.Host.Invalidate)
-	}
+	pic := v.picture(c, src, 0)
 	if ratio == 0 {
 		ratio = 16.0 / 10
-		if img != nil {
-			if w, h := ui.ImageSize(img); w > 0 && h > 0 {
+		if pic.src != nil {
+			if w, h := ui.ImageSize(pic.src); w > 0 && h > 0 {
 				ratio = w / h
 			}
 		}
 	}
-	box := ui.Box(c.Key(keys.el("-img"))).Width(width).MaxWidthPercent(100).AspectRatio(ratio).Radius(10).Clip().
-		Background(v.P.Text.Alpha(0.05)).Center().Label(alt)
+	key := c.Key(keys.el("-img"))
+	var box ui.Element
+	if pic.err != nil {
+		// The whole place of a failed picture asks for it again.
+		box = ui.ButtonBase(key).Label(strings.TrimPrefix(alt+". ", ". ") + kit.ImageFailureUnreadable.Text(v.Tx) + ". " + v.Tx.AgentRetryAction())
+		box.OnClick(func() {
+			v.State.retryPicture(src)
+			v.Host.Invalidate()
+		})
+	} else {
+		box = ui.Box(key).Label(alt)
+	}
+	fill := v.P.Text.Alpha(0.05)
+	if pic.err != nil && (box.Hovered() || box.Pressed()) {
+		fill = v.P.Text.Alpha(0.08)
+	}
+	box.Width(width).MaxWidthPercent(100).AspectRatio(ratio).Radius(10).Clip().Background(fill).Center()
 	box.Children(func() {
 		switch {
-		case img != nil:
-			ui.Image(c, img).FillWidth().FillHeight().Fit(ui.Cover)
-		case alt != "":
-			col := v.Tones.Tertiary
-			if failed {
-				col = v.Tones.Secondary
-			}
-			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).TextColor(col).TextAlign(ui.Center).Padding(8).MaxLines(3)
+		case pic.src != nil:
+			pic.draw(c).FillWidth().FillHeight()
+		case pic.err != nil:
+			drawFailedPicture(c, v, alt, width, width/ratio)
+		default:
+			drawComingPicture(c, v, alt, width, width/ratio)
 		}
+	})
+}
+
+// A picture's place smaller than this has no room for words.
+const (
+	pictureWordsWidth  = 160
+	pictureWordsHeight = 110
+)
+
+// drawComingPicture fills the place of a picture on its way.
+func drawComingPicture(c *ui.Context, v View, alt string, w, h float32) {
+	ui.Column(c).Gap(8).Padding(8).MaxWidthPercent(100).AlignItems(ui.Center).Children(func() {
+		kit.RenderPixelOrbitSpinner(c, 16, v.T.Dark, v.P, v.Host.MotionDisabled(c))
+		if alt != "" && w >= pictureWordsWidth && h >= pictureWordsHeight {
+			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).TextColor(v.Tones.Tertiary).TextAlign(ui.Center).MaxLines(2)
+		}
+	})
+}
+
+// drawFailedPicture says which picture did not load, and that a press asks
+// for it again.
+func drawFailedPicture(c *ui.Context, v View, alt string, w, h float32) {
+	if w < pictureWordsWidth || h < pictureWordsHeight {
+		kit.RefreshIcon.StandardView(c, v.Tones.Secondary)
+		return
+	}
+	ui.Column(c).Gap(4).Padding(8).MaxWidthPercent(100).AlignItems(ui.Center).Children(func() {
+		if alt != "" {
+			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.P.Text).TextAlign(ui.Center).MaxLines(2)
+		}
+		ui.Text(c, kit.ImageFailureUnreadable.Text(v.Tx)).FontSize(v.fs(kit.FontCaption)).TextColor(v.Tones.Secondary).TextAlign(ui.Center)
+		ui.Row(c).Margin(6, 0, 0, 0).Padding(5, 11).Radius(6).Gap(6).Center().
+			Background(v.P.SurfaceRaised).Border(0.5, v.P.BorderStrong).Children(func() {
+			kit.RefreshIcon.StandardView(c, v.P.Text)
+			ui.Text(c, v.Tx.AgentRetryAction()).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.P.Text).SingleLine()
+		})
 	})
 }
 

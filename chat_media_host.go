@@ -345,7 +345,7 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 		Size:       thumb.Size,
 		GIFData:    thumb.GIFData,
 		EditTarget: editTarget,
-		File:       fileOfThumb(label, thumb),
+		File:       a.fileOfThumb(label, thumb),
 	}
 	if thumb.IsPreview {
 		sid, remotePath := thumb.RemoteSID, thumb.RemotePath
@@ -363,6 +363,18 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 					return src, 0, nil
 				}
 			}
+		} else if address := thumb.WebAddress; address != "" {
+			opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
+				data, err := a.toolCards().FetchWebPicture(ctx, address)
+				if err != nil {
+					return nil, 0, nil
+				}
+				src, err := ui.DecodeBitmap(data)
+				if err != nil {
+					return nil, 0, nil
+				}
+				return src, int64(len(data)), nil
+			}
 		} else if a.winLifecycle.runtimeReady && sid != "" && remotePath != "" && a.gwMgr().HasControlBackendFor(sid) {
 			opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
 				return a.originalImage(ctx, sid, remotePath)
@@ -373,12 +385,17 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 }
 
 // fileOfThumb is the picture that thumb shows, wherever it came from.
-func fileOfThumb(label string, thumb *chat.AgentThumbEntry) kit.FileToSave {
+func (a *app) fileOfThumb(label string, thumb *chat.AgentThumbEntry) kit.FileToSave {
 	switch {
 	case thumb.RemotePath != "":
 		return kit.FileToSave{ServerID: thumb.RemoteSID, Path: thumb.RemotePath}
 	case thumb.LocalPath != "":
 		return kit.FileToSave{Path: thumb.LocalPath, OnDevice: true}
+	case thumb.WebAddress != "":
+		address := thumb.WebAddress
+		return kit.FileToSave{Name: thumb.WebName, Read: func() ([]byte, error) {
+			return a.toolCards().FetchWebPicture(context.Background(), address)
+		}}
 	case thumb.DataURI != "":
 		uri := thumb.DataURI
 		return kit.FileToSave{Name: label + kit.DataURIExt(uri), Read: func() ([]byte, error) {
@@ -590,8 +607,9 @@ func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
 }
 
 // newMarkdownImageLoader loads the images of a text from the first of serverIDs
-// that has them.
-func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
+// that has them, and with web set those at web addresses too.
+func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(string) (ui.ImageSource, error) {
+	cards := a.toolCards()
 	return func(rawURL string) (ui.ImageSource, error) {
 		trimmed := strings.TrimSpace(rawURL)
 		if trimmed == "" {
@@ -603,6 +621,9 @@ func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteF
 				return nil, os.ErrNotExist
 			}
 			return decodeMarkdownImageBytes(ext, data)
+		}
+		if web && kit.IsWebAddress(trimmed) {
+			return cards.DecodeWebPicture(context.Background(), trimmed)
 		}
 		candidates := resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
 		if len(candidates) == 0 {

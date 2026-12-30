@@ -528,6 +528,17 @@ func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *mar
 		}
 		return nil
 	}
+	return markdownThumb(thumb)
+}
+func (h *markdownHost) LoadWebPicture(address string) *markdownui.ImageThumb {
+	return markdownThumb(h.a.toolCards().LoadWebPicture(address))
+}
+func (h *markdownHost) RetryWebPicture(address string) { h.a.toolCards().RetryWebPicture(address) }
+
+func markdownThumb(thumb *chat.AgentThumbEntry) *markdownui.ImageThumb {
+	if thumb == nil {
+		return nil
+	}
 	return &markdownui.ImageThumb{
 		Src:     thumb.Src,
 		OK:      thumb.OK,

@@ -390,6 +390,9 @@ func (ctrl *Controller) LoadImageThumbForBlock(blockID, absPath string) *ThumbEn
 	if ctrl == nil || ctrl.host == nil {
 		return nil
 	}
+	if kit.IsWebAddress(absPath) {
+		return ctrl.LoadWebPicture(absPath)
+	}
 	return ctrl.LoadImageThumbForServer(ctrl.host.FileServerID(blockID, absPath), absPath)
 }
 
@@ -448,11 +451,15 @@ func (ctrl *Controller) RetryMarkdownImage(serverID, baseDir, rawDest string) {
 	}
 }
 
-// LoadImageThumbForServer loads a local path or data URI image for serverID.
+// LoadImageThumbForServer loads a path or data URI image for serverID, or one
+// at a web address, which this device loads itself.
 func (ctrl *Controller) LoadImageThumbForServer(serverID, absPath string) *ThumbEntry {
 	trimmed := strings.TrimSpace(absPath)
 	if trimmed == "" || ctrl == nil || ctrl.host == nil {
 		return nil
+	}
+	if kit.IsWebAddress(trimmed) {
+		return ctrl.LoadWebPicture(trimmed)
 	}
 	sid := kit.NormalizeServerID(serverID)
 	remoteFS := ctrl.host.UsesGatewayFS(sid)
@@ -486,7 +493,7 @@ func (ctrl *Controller) OpenPictures(serverID string, paths []string, index int)
 // RevalidateImageThumbForServer refreshes a previously loaded ThumbEntry when stale.
 func (ctrl *Controller) RevalidateImageThumbForServer(serverID, absPath string, entry *ThumbEntry) {
 	trimmed := strings.TrimSpace(absPath)
-	if trimmed == "" || entry == nil || ctrl == nil {
+	if trimmed == "" || entry == nil || ctrl == nil || kit.IsWebAddress(trimmed) {
 		return
 	}
 	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")

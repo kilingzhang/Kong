@@ -132,6 +132,9 @@ func (h answerViewHost) Invalidate()                   { h.a.Host.InvalidateAllW
 func (h answerViewHost) HapticSelection(c *ui.Context) { h.a.Host.TouchHapticSelection(c) }
 func (h answerViewHost) HapticSuccess(c *ui.Context)   { h.a.Host.TouchHapticSuccess(c) }
 func (h answerViewHost) GlideAnim() ui.Animation       { return h.a.Host.AgentScrollGlideAnim() }
+func (h answerViewHost) MotionDisabled(c *ui.Context) bool {
+	return h.a.Host.AgentMotionDisabled(c)
+}
 func (h answerViewHost) ControlSize(c *ui.Context, base float32) float32 {
 	return h.a.Host.TouchControlSize(c, base)
 }

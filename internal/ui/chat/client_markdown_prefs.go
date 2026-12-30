@@ -12,6 +12,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/streamreveal"
+	markdownui "kong/internal/ui/chat/markdown"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
@@ -136,12 +137,14 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		m.EditItems()
 	}
 	if pv != nil {
-		opts.LoadImage = a.Host.NewMarkdownImageLoader(slices.Compact([]string{sid, chatSID}), projectRoot, remoteFS)
+		opts.LoadImage = a.Host.NewMarkdownImageLoader(slices.Compact([]string{sid, chatSID}), projectRoot, remoteFS, args.OwnWords)
 		serverOf := func(path string) (string, bool) {
 			server, _, pending := a.pathServer(sid, chatSID, projectRoot, path)
 			return server, pending && sid != chatSID
 		}
-		a.Host.Markdown().ConfigureMediaBlock(opts, sid, serverOf, blockID, projectRoot, remoteFS, nil)
+		a.Host.Markdown().ConfigureMediaBlock(opts, markdownui.MediaBlockArgs{
+			ServerID: sid, ServerOf: serverOf, BlockID: blockID, BaseDir: projectRoot, RemoteFS: remoteFS, Web: args.OwnWords,
+		})
 	}
 	opts.FindLinks, opts.TextLink = nil, nil
 	if !args.Excerpt {
@@ -283,6 +286,7 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 	}
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx, Excerpt: compact,
+		OwnWords: !userBubble,
 	})
 	if userBubble {
 		a.configureAgentUserMessageSkillChips(userMessageInlineChipArgs{
@@ -464,6 +468,7 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 	kit.ApplyMarkdownReadingTheme(opts.Theme, kit.MarkdownNotes, t.Dark, compactViewport, p.Text, tones.CardBorder)
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx,
+		OwnWords: true,
 	})
 	a.Host.Markdown().ConfigureCodeBlock(opts, blockID)
 	if cachedKey != nil {

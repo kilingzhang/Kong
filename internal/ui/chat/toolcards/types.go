@@ -162,8 +162,12 @@ type ThumbEntry struct {
 	Tag        string
 	// LocalPath is the file of a picture read from this device, and DataURI
 	// the address that holds a picture itself.
-	LocalPath   string
-	DataURI     string
+	LocalPath string
+	DataURI   string
+	// WebAddress is where a picture from the web came from, and WebName the
+	// file name it is saved under.
+	WebAddress  string
+	WebName     string
 	Src         ui.ImageSource
 	GIFData     []byte
 	W           int

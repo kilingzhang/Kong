@@ -71,7 +71,7 @@ func (h *runningTraceTestHost) ContentFontSize() float32 {
 
 func (h *runningTraceTestHost) ServerConnected() bool { return false }
 
-func (h *runningTraceTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
+func (h *runningTraceTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 

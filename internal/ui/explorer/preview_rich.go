@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/csv"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	unicodeenc "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
@@ -445,15 +443,7 @@ func (fp *filePreviewPane) ensureVideoPlayer(ex *Controller) {
 	if fp.ensurePlatformVideoPlayer(ex) {
 		return
 	}
-	var (
-		player *ui.VideoPlayer
-		err    error
-	)
-	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-		player, err = video.OpenURL(source)
-	} else {
-		player, err = video.Open(source)
-	}
+	player, err := kit.OpenVideo(source)
 	if err != nil {
 		fp.mediaView.videoErr = err.Error()
 		fp.mediaView.videoPath = source

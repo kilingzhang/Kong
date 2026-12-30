@@ -108,6 +108,7 @@ func (galleryHost) HapticSelection(*ui.Context)                  {}
 func (galleryHost) HapticSuccess(*ui.Context)                    {}
 func (galleryHost) ControlSize(_ *ui.Context, b float32) float32 { return b }
 func (galleryHost) GlideAnim() ui.Animation                      { return ui.Animation{} }
+func (galleryHost) MotionDisabled(*ui.Context) bool              { return true }
 func (galleryHost) FollowUp(string)                              {}
 func (h galleryHost) CardHeader(c *ui.Context, key, title, subtitle string, onFullscreen func()) {
 	p := kit.Colors(c.Theme().Dark)

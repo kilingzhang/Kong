@@ -3,6 +3,7 @@ package toolcards
 import (
 	"context"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -93,6 +94,8 @@ type Controller struct {
 	// have no copy here, so that drawing does not ask the disk on every frame.
 	noCopyAt map[string]time.Time
 	memo     *toolCardMemo
+	// webClient downloads web pictures in place of http.DefaultClient.
+	webClient *http.Client
 }
 
 // NewController constructs a toolcards controller backed by host.

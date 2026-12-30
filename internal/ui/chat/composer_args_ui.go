@@ -252,6 +252,9 @@ type agentMarkdownLinkArgs struct {
 	remoteFS    bool
 	Tx          locales.Messages
 	Excerpt     bool // a preview inside another control, which has no text links
+	// OwnWords says that the user's agent wrote the text, which may then show
+	// pictures and videos from the web.
+	OwnWords bool
 }
 
 type AgentMarkdownOptsArgs struct {

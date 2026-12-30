@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -25,6 +28,9 @@ const (
 	previewPad = 16
 	// previewMaxHeight bounds a preview's screenshot, as preview_html's.
 	previewMaxHeight = 2400
+	// previewPictureWait is how long a preview waits for the block's
+	// pictures: within the time the server gives the whole preview.
+	previewPictureWait = 10 * time.Second
 )
 
 // RunPreviewCommand is Kong's app started with answerui.PreviewArg: it
@@ -55,7 +61,8 @@ func RunPreviewCommand(in io.Reader, out io.Writer) int {
 
 // Preview draws a block as an answer of req.Width shows it, in req's
 // appearance, and returns a screenshot with what to fix: the warnings of
-// answerui.Check and the text the block cuts short at that width.
+// answerui.Check, the pictures that do not load and the text the block cuts
+// short at that width.
 func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 	norm, err := answerui.NormalizePreviewRequest(req)
 	if err != nil {
@@ -69,7 +76,9 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 	state := &State{}
 	var cut []string
 	var height float32
+	pictures := map[string]error{}
 	view := func(c *ui.Context) {
+		clear(pictures)
 		// The app's theme takes Kong's palette, as main.go sets it.
 		th := *c.Theme()
 		p := kit.Colors(th.Dark)
@@ -98,6 +107,15 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 							cut = append(cut, w)
 						}
 					},
+					Pictures: func(src string, came bool, err error) {
+						switch {
+						case came || !kit.IsWebAddress(src): // answerui.Check warns of the others
+						case err != nil:
+							pictures[src] = err
+						default:
+							pictures[src] = errPictureComing
+						}
+					},
 				}, snap.Render.Nodes)
 			})
 		})
@@ -108,6 +126,10 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 	for range 4 {
 		tt.Frame()
 	}
+	for start := time.Now(); picturesComing(pictures) && time.Since(start) < previewPictureWait; {
+		time.Sleep(20 * time.Millisecond)
+		tt.Frame()
+	}
 	tt.Advance(time.Second)
 	cut = nil
 	tt.Frame()
@@ -115,6 +137,10 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 
 	slices.Sort(cut)
 	warnings = append(warnings, cut...)
+	for _, src := range slices.Sorted(maps.Keys(pictures)) {
+		why := strings.ReplaceAll(strings.TrimPrefix(pictures[src].Error(), "netimage: "), src+": ", "")
+		warnings = append(warnings, fmt.Sprintf("The picture %s did not load: %s.", src, why))
+	}
 	if warnings == nil {
 		warnings = []string{}
 	}
@@ -131,6 +157,19 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 	}
 	res.ScreenshotB64 = base64.StdEncoding.EncodeToString(shot)
 	return res, nil
+}
+
+// errPictureComing is how a picture still on its way went, once the preview
+// stops waiting for it.
+var errPictureComing = fmt.Errorf("it took longer than %v", previewPictureWait)
+
+func picturesComing(pictures map[string]error) bool {
+	for _, err := range pictures {
+		if errors.Is(err, errPictureComing) {
+			return true
+		}
+	}
+	return false
 }
 
 // screenshot is the PNG of img's first h rows, the block and its margin.
@@ -153,6 +192,7 @@ func (previewHost) HapticSelection(*ui.Context)                  {}
 func (previewHost) HapticSuccess(*ui.Context)                    {}
 func (previewHost) ControlSize(_ *ui.Context, b float32) float32 { return b }
 func (previewHost) GlideAnim() ui.Animation                      { return ui.Animation{} }
+func (previewHost) MotionDisabled(*ui.Context) bool              { return true }
 func (previewHost) FollowUp(string)                              {}
 func (previewHost) CardHeader(c *ui.Context, key, title, subtitle string, onFullscreen func()) {
 	p := kit.Colors(c.Theme().Dark)

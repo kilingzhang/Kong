@@ -111,7 +111,7 @@ func (h *userBubbleTestHost) Voice() *voiceui.Controller               { return 
 func (h *userBubbleTestHost) Material() int                            { return 0 }
 func (h *userBubbleTestHost) AgentMotionDisabled(*ui.Context) bool     { return true }
 func (h *userBubbleTestHost) ServerConnected() bool                    { return false }
-func (h *userBubbleTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
+func (h *userBubbleTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (bool, bool) {

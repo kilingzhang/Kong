@@ -49,7 +49,7 @@ func (h *queueDeckTestHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentS
 	return kit.AgentSurfaces(1, t, p)
 }
 func (h *queueDeckTestHost) ServerConnected() bool { return false }
-func (h *queueDeckTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
+func (h *queueDeckTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }

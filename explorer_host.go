@@ -19,6 +19,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
+	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
@@ -541,7 +542,7 @@ func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion
 }
 
 func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	return h.a.newMarkdownImageLoader([]string{serverID}, baseDir, remoteFS)
+	return h.a.newMarkdownImageLoader([]string{serverID}, baseDir, remoteFS, false)
 }
 
 func (h *explorerHost) ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette) {
@@ -553,7 +554,9 @@ func (h *explorerHost) ConfigureMarkdownCodeBlock(opts *markdown.Options, source
 }
 
 func (h *explorerHost) ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
-	h.a.markdown().ConfigureMediaBlock(opts, serverID, nil, sourceBlockID, baseDir, remoteFS, whole)
+	h.a.markdown().ConfigureMediaBlock(opts, markdownui.MediaBlockArgs{
+		ServerID: serverID, BlockID: sourceBlockID, BaseDir: baseDir, RemoteFS: remoteFS, Whole: whole,
+	})
 }
 
 func (h *explorerHost) FilePreviewMarkdownMaxWidth(paneW float32) float32 {

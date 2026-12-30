@@ -42,6 +42,8 @@ type Host interface {
 	ControlSize(c *ui.Context, base float32) float32
 	// GlideAnim is how a sideways scroll to a tab glides.
 	GlideAnim() ui.Animation
+	// MotionDisabled tells the person asked for less motion.
+	MotionDisabled(c *ui.Context) bool
 	// FollowUp puts prompt in the conversation's composer.
 	FollowUp(prompt string)
 	// CardHeader draws a Card's header as the conversation's other cards
@@ -92,6 +94,9 @@ type View struct {
 	// Warn, when set, hears of what the block could not show whole, such
 	// as a value cut short at this width; a preview reports it.
 	Warn func(string)
+	// Pictures, when set, hears of every picture drawn: whether it came,
+	// and what went wrong; a preview waits for them, and they do not fade.
+	Pictures func(src string, came bool, err error)
 
 	// inRow tells the component sits in a Row, where it keeps the row's
 	// height; elsewhere one sized by its content sits at the start.

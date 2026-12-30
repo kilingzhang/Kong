@@ -114,6 +114,10 @@ type Host interface {
 
 	LoadMarkdownImage(serverID, baseDir, rawDest string) *ImageThumb
 	RetryMarkdownImage(serverID, baseDir, rawDest string)
+	// LoadWebPicture loads the picture at an https address, and
+	// RetryWebPicture asks again for one that failed.
+	LoadWebPicture(address string) *ImageThumb
+	RetryWebPicture(address string)
 	// OpenImagePreview previews images[index] of the images of a document.
 	OpenImagePreview(images []PreviewImage, index int)
 	OpenVideoPreview(req VideoPreviewRequest)

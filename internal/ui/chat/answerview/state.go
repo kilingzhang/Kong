@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
@@ -19,7 +18,7 @@ type tableSort struct {
 
 // State is what a block's components keep between frames that the block's
 // program does not: the tab, sort, checks and chart point a person picked,
-// what they typed before the program saw it, and loaded images. The card in
+// what they typed before the program saw it, and loaded picture files. The card in
 // the conversation and the full screen viewer share it, so both show the
 // same. Keys are the components' identities in the tree.
 type State struct {
@@ -37,7 +36,7 @@ type State struct {
 	// that one shows.
 	controls map[string]*control
 
-	images sync.Map // url → *imageEntry
+	files sync.Map // path → *fileEntry
 	// md holds Markdown options derived from the conversation's, per look.
 	md map[mdLook]*markdown.Options
 }
@@ -63,13 +62,6 @@ func (ctl *control) adopt(prop any, has bool, apply func(any)) {
 	}
 	ctl.prop, ctl.seen = prop, true
 	apply(prop)
-}
-
-type imageEntry struct {
-	once   sync.Once
-	mu     sync.Mutex
-	src    ui.ImageSource
-	failed bool
 }
 
 func (s *State) tableSort(key string) tableSort {
@@ -187,23 +179,4 @@ func (s *State) control(key string, init func(*control)) *control {
 		s.controls[key] = ctl
 	}
 	return ctl
-}
-
-// image returns the image at url once loaded, starting to load it with load
-// on first ask; invalidate runs when it arrives.
-func (s *State) image(url string, load func(string) (ui.ImageSource, error), invalidate func()) (ui.ImageSource, bool) {
-	v, _ := s.images.LoadOrStore(url, &imageEntry{})
-	e := v.(*imageEntry)
-	e.once.Do(func() {
-		go func() {
-			src, err := load(url)
-			e.mu.Lock()
-			e.src, e.failed = src, err != nil || src == nil
-			e.mu.Unlock()
-			invalidate()
-		}()
-	})
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.src, e.failed
 }

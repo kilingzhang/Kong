@@ -546,7 +546,10 @@ func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 				})
 				continue
 			}
-			thumb := ctrl.LoadImageThumbForBlock(blockID, src)
+			var thumb *ThumbEntry
+			if mediaIsImage(m) {
+				thumb = ctrl.LoadImageThumbForBlock(blockID, src)
+			}
 			hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
 			canOpen := m.Path != "" || mediaIsHTTPURL(m.URL) || hasThumb
 			tile := ui.ButtonBase(c.Key(tileKey)).

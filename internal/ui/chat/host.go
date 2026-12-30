@@ -109,7 +109,9 @@ type Host interface {
 	// PreviewImagesAt previews images[index] of the images of one message.
 	PreviewImagesAt(location UserMessageLocation, images []agentproto.MediaInput, labels []string, index int)
 	PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput)
-	NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
+	// NewMarkdownImageLoader loads the pictures of a text; web lets it load
+	// those at web addresses.
+	NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(string) (ui.ImageSource, error)
 }
 
 // SubsystemHost provides access to child chat/* and client-layer controllers.

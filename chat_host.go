@@ -153,8 +153,8 @@ func (h *chatHost) PreviewImagesAt(location chat.UserMessageLocation, images []a
 func (h *chatHost) PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput) {
 	h.a.agentPreviewComposerMedia(blockID, projectRoot, mediaIdx, m, label, attached)
 }
-func (h *chatHost) NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	return h.a.newMarkdownImageLoader(serverIDs, baseDir, remoteFS)
+func (h *chatHost) NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(string) (ui.ImageSource, error) {
+	return h.a.newMarkdownImageLoader(serverIDs, baseDir, remoteFS, web)
 }
 
 // SubsystemHost methods

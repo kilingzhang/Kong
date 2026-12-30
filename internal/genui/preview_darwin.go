@@ -362,7 +362,7 @@ func PreviewHTML(ctx context.Context, req PreviewRequest) (PreviewResult, error)
 	res := PreviewResult{
 		Available: true, Width: norm.Width, ContentHeight: resH, CapturedHeight: capH,
 		OverflowX: resOverflowX, ConsoleMessages: resLogs, MissingImages: resMissing,
-		LayoutWarnings: resWarnings, ScreenshotPNG: png,
+		LayoutWarnings: append(resWarnings, blockedPictures(resMissing)...), ScreenshotPNG: png,
 	}
 	if len(png) > 0 {
 		res.ScreenshotB64 = base64.StdEncoding.EncodeToString(png)

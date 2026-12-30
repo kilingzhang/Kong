@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,10 +49,26 @@ type PreviewResult struct {
 	ConsoleMessages []PreviewConsoleMessage `json:"consoleMessages"`
 	MissingImages   []string                `json:"missingImages,omitempty"`
 	// LayoutWarnings name text touching the card's edge, text under 11px,
-	// text cut off, and an outer block that pads itself.
+	// text cut off, an outer block that pads itself, and pictures the card's
+	// policy blocks.
 	LayoutWarnings []string `json:"layoutWarnings,omitempty"`
 	ScreenshotPNG  []byte   `json:"-"`
 	ScreenshotB64  string   `json:"screenshotBase64,omitempty"`
+}
+
+// blockedPictures warns of those among the missing pictures that the card's
+// policy keeps out, as from any website: they never load, however right
+// their addresses are.
+func blockedPictures(missing []string) []string {
+	var out []string
+	for _, src := range missing {
+		u, err := url.Parse(strings.TrimSpace(src))
+		if err != nil || u.Host == "" || slices.Contains(strings.Fields(cdnHosts), "https://"+strings.ToLower(u.Host)) {
+			continue
+		}
+		out = append(out, "The card blocks "+src+": it loads pictures only from its CDNs and data: URLs. Show it with the Image component of a kong-ui block instead.")
+	}
+	return out
 }
 
 // NormalizePreviewRequest validates the fragment and clamps preview dimensions.
