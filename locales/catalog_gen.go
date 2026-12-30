@@ -26960,16 +26960,6 @@ func (msgs Messages) TdItemServers() string {
 	return Catalog.Format(msgs.locale, "tdItemServers", nil)
 }
 
-// TdItemServices says "Services"
-// in the language the app shows.
-func TdItemServices() string { return In(i18n.Locale()).TdItemServices() }
-
-// TdItemServices says "Services"
-// in the language of msgs.
-func (msgs Messages) TdItemServices() string {
-	return Catalog.Format(msgs.locale, "tdItemServices", nil)
-}
-
 // TdServicePinnedTitle says "Agent kept warm"
 // in the language the app shows.
 func TdServicePinnedTitle() string { return In(i18n.Locale()).TdServicePinnedTitle() }

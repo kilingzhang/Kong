@@ -96,7 +96,7 @@ func TestResolveThreadDetailsCardDensity(t *testing.T) {
 	}
 }
 
-func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
+func TestThreadDetailsServicesFollowTheServersSwitch(t *testing.T) {
 	a := newApp()
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
@@ -165,9 +165,17 @@ func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
 		}
 		t.Fatalf("timed out waiting for %q, texts=%v", want, tt.Texts())
 	}
-	if !tt.HasText(fmt.Sprintf("%s · 1", tx.TdItemServices())) {
-		t.Fatalf("expected service count badge, texts=%v", tt.Texts())
+	for _, banned := range []string{tx.TdItemServers(), fmt.Sprintf("%s · 1", tx.TdItemServers()), tx.TdServicePinnedTitle(), "web"} {
+		if tt.HasText(banned) {
+			t.Fatalf("Servers are off, but the card shows %q, texts=%v", banned, tt.Texts())
+		}
 	}
+	if got := gw.CallCount("agent.services.list"); got != 0 {
+		t.Fatalf("Servers are off, but the services were asked for %d times", got)
+	}
+
+	a.gwMgr().SetThreadDetailsItemVisible("servers", true)
+	waitText(tx.TdItemServers())
 	if !tt.HasText(tx.TdServicePinnedTitle()) || !tt.HasText(tx.TdServicePinnedBody()) {
 		t.Fatalf("expected pinned service notice, texts=%v", tt.Texts())
 	}
@@ -175,6 +183,7 @@ func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
 	if !tt.HasText(":3000 · npm run dev") || !tt.HasText(tx.TdServiceStateRunning()) {
 		t.Fatalf("expected service row details, texts=%v", tt.Texts())
 	}
+	saveWorkspaceSnapshot(t, tt, "td-services")
 	click(t, tt, tx.TdServiceLogs())
 	waitText("ready on 3000")
 	click(t, tt, tx.TdServiceStop())
@@ -228,11 +237,21 @@ func TestThreadDetailsServersAreTheOnesOfTheChat(t *testing.T) {
 		}
 		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
 	})
+	gw.Handle("agent.services.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return kongrpc.SessionServicesListOutput{Services: []agentproto.SessionService{{
+			ID: "svc-1", Name: "docs", Command: "python -m http.server 8765", Port: 8765, State: agentproto.SessionServiceRunning,
+		}}}, nil
+	})
 	gw.Handle("workspace.ports.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return map[string]any{"stopped": true}, json.Unmarshal(raw, &stopped)
 	})
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].ActiveServiceCount = 1
+		}
+	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
@@ -263,8 +282,9 @@ func TestThreadDetailsServersAreTheOnesOfTheChat(t *testing.T) {
 
 	a.gwMgr().SetThreadDetailsItemVisible("servers", true)
 	wait("the server", func() bool { return tt.HasText(":5173 · node") })
+	wait("the service", func() bool { return tt.HasText(":8765 · python -m http.server 8765") })
 	if tt.HasText(":8765 · Python") {
-		t.Fatal("a managed service is listed under Servers too")
+		t.Fatal("a managed service is listed a second time")
 	}
 	saveWorkspaceSnapshot(t, tt, "td-servers")
 	click(t, tt, a.msg().TdServerStop())

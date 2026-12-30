@@ -5515,7 +5515,6 @@
   "tdItemGitActions": "Git actions",
   "tdItemDiff": "Changes",
   "tdItemServers": "Servers",
-  "tdItemServices": "Services",
   "tdServicePinnedTitle": "Agent kept warm",
   "tdServicePinnedBody": "An unmanaged service is listening in its process tree.",
   "tdServiceStop": "Stop service",

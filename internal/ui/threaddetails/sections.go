@@ -39,74 +39,17 @@ type automationsInput struct {
 	boundSchedTasks []agentchat.TaskOnServer
 }
 
-func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, servers []LocalDevServerEntry) {
+// renderServersSection lists what this chat runs: first the services its agent
+// started through Kong, then the servers Kong found listening.
+func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, services []agentproto.SessionService, servers []LocalDevServerEntry) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, st := tc.blk, tc.st
+	blk, st, sess := tc.blk, tc.st, tc.sess
+	live := countSessionServiceLive(services) + len(servers)
 	sec := tc.beginSection("td-sec-servers-" + blk.ID)
 	tc.trackDynamic(sec)
 	sec.Children(func() {
-		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TdItemServers()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
-		})
-		for _, srv := range servers {
-			entry := srv
-			urlStr := fmt.Sprintf("http://localhost:%d", entry.Port)
-			label := fmt.Sprintf(":%d", entry.Port)
-			if entry.Command != "" {
-				label += " · " + entry.Command
-			}
-			ui.Row(c.Key(fmt.Sprintf("td-srv-row-%s-%d", blk.ID, entry.Port))).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
-				openBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-open-%s-%d", blk.ID, entry.Port))).
-					Grow(1).MinWidth(0).Label(urlStr).Tooltip(urlStr)
-				ctrl.styleRow(c, openBtn, p, surf, false, false)
-				openBtn.Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Success).Shrink(0)
-					ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				})
-				openBtn.OnClick(func() {
-					st.DismissTransient()
-					ctrl.host.OpenRightPanelSurface(blk.ID, rpKindBrowser, urlStr)
-				})
-
-				stopSz := ctrl.host.TouchControlSize(c, 28)
-				stopBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-stop-%s-%d", blk.ID, entry.Port))).
-					Size(stopSz, stopSz).Radius(7).Center().Shrink(0).Label(tx.TdServerStop()).Tooltip(tx.TdServerStop())
-				stopping := ctrl.stoppingDevServer(blk.ID, blk.SessionID, entry.PID)
-				stopBtn.Disabled(stopping)
-				if stopBtn.Hovered() && !stopping {
-					stopBtn.Background(surf.RowHover)
-				}
-				stopBtn.Children(func() {
-					tone := p.Danger
-					if stopping {
-						tone = tones.Tertiary
-					}
-					kit.TdStopIcon.StandardView(c, tone)
-				})
-				stopBtn.OnClick(func() { ctrl.StopWorkspaceDevServer(blk.ID, blk.SessionID, entry.PID) })
-			})
-		}
-	})
-}
-
-func (ctrl *Controller) renderServicesSection(c *ui.Context, tc *cardRenderCtx, services []agentproto.SessionService) {
-	p, tones, tx := tc.p, tc.tones, tc.tx
-	blk, sess := tc.blk, tc.sess
-	if len(services) == 0 && !sess.PinnedByService {
-		return
-	}
-	live := 0
-	for _, service := range services {
-		if sessionServiceIsLive(service.State) {
-			live++
-		}
-	}
-	sec := tc.beginSection("td-sec-services-" + blk.ID)
-	tc.trackDynamic(sec)
-	sec.Children(func() {
 		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, tx.TdItemServices()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			ui.Text(c, tx.TdItemServers()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
 			if live > 0 {
 				chip := ui.Row(c).Height(16).Padding(0, 6).Radius(8).Center().Shrink(0).Background(p.SuccessContainer)
 				chip.Children(func() {
@@ -125,6 +68,46 @@ func (ctrl *Controller) renderServicesSection(c *ui.Context, tc *cardRenderCtx, 
 		}
 		for _, service := range services {
 			ctrl.renderSessionServiceRow(c, tc, service)
+		}
+		for _, srv := range servers {
+			entry := srv
+			urlStr := fmt.Sprintf("http://localhost:%d", entry.Port)
+			label := fmt.Sprintf(":%d", entry.Port)
+			if entry.Command != "" {
+				label += " · " + entry.Command
+			}
+			ui.Row(c.Key(fmt.Sprintf("td-srv-row-%s-%d", blk.ID, entry.Port))).FillWidth().Padding(0, 8, 0, 0).Gap(2).AlignItems(ui.Center).Children(func() {
+				openBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-open-%s-%d", blk.ID, entry.Port))).
+					Grow(1).MinWidth(0).Label(urlStr).Tooltip(urlStr)
+				ctrl.styleRow(c, openBtn, p, surf, false, false)
+				openBtn.Padding(6, 8).Gap(6) // in line with the services above
+				openBtn.Children(func() {
+					ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Success).Shrink(0)
+					ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				})
+				openBtn.OnClick(func() {
+					st.DismissTransient()
+					ctrl.host.OpenRightPanelSurface(blk.ID, rpKindBrowser, urlStr)
+				})
+
+				stopSz := ctrl.host.TouchControlSize(c, 26)
+				stopBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-stop-%s-%d", blk.ID, entry.Port))).
+					Size(stopSz, stopSz).Radius(6).Center().Shrink(0).Label(tx.TdServerStop()).Tooltip(tx.TdServerStop())
+				stopping := ctrl.stoppingDevServer(blk.ID, blk.SessionID, entry.PID)
+				stopBtn.Disabled(stopping)
+				if stopBtn.Hovered() && !stopping {
+					stopBtn.Background(surf.RowHover)
+				}
+				stopBtn.Children(func() {
+					tone := p.Danger
+					if stopping {
+						tone = tones.Tertiary
+					}
+					kit.TdStopIcon.StandardView(c, tone)
+				})
+				stopBtn.OnClick(func() { ctrl.StopWorkspaceDevServer(blk.ID, blk.SessionID, entry.PID) })
+			})
 		}
 	})
 }

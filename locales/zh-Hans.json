@@ -3577,7 +3577,6 @@
   "tdItemGitActions": "Git 操作",
   "tdItemDiff": "变更",
   "tdItemServers": "服务器",
-  "tdItemServices": "服务",
   "tdServicePinnedTitle": "代理保持运行",
   "tdServicePinnedBody": "其进程树中有未托管的服务正在监听。",
   "tdServiceStop": "停止服务",

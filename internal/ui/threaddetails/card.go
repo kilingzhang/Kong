@@ -28,7 +28,6 @@ type cardExtraVisItem uint8
 const (
 	cardExtraTasks cardExtraVisItem = 1 << iota
 	cardExtraServers
-	cardExtraServices
 	cardExtraAutomations
 	cardExtraLineage
 	cardExtraSideChats
@@ -73,6 +72,7 @@ type cardLayoutState struct {
 	sv              SessionViewInfo
 	servers         []LocalDevServerEntry
 	services        []agentproto.SessionService
+	serviceBadge    bool // the smaller cards have no room for the list
 	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
 	claudeCrons     []agentproto.ClaudeCronJob
@@ -129,22 +129,25 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.vis.diff = rawDiff
 
 	out.extraVis.set(cardExtraTasks, density == DensityFull && ctrl.host.IsItemVisible("tasks") && out.dataFlags.hasSession && out.sess.MayWorkOnIssue())
-	if density == DensityFull && ctrl.host.IsItemVisible("servers") && out.dataFlags.hasProj && out.root != "" {
+	// One switch for all that this chat runs: what the agent started as a service
+	// and what Kong found listening are the same thing to the user.
+	serversVis := ctrl.host.IsItemVisible("servers")
+	if density == DensityFull && serversVis && out.dataFlags.hasProj && out.root != "" {
 		for _, server := range ctrl.CachedLocalDevServers(blk.ID, blk.SessionID) {
 			if !server.Managed {
 				out.servers = append(out.servers, server)
 			}
 		}
 	}
-	out.extraVis.set(cardExtraServers, density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0)
-	if density == DensityFull && out.dataFlags.hasSession {
+	if density == DensityFull && serversVis && out.dataFlags.hasSession {
 		out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
 		if countSessionServiceLive(out.services) != out.sess.ActiveServiceCount {
 			ctrl.invalidateSessionServicesCache(out.sid, out.sess.ID)
 			out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
 		}
 	}
-	out.extraVis.set(cardExtraServices, density == DensityFull && out.dataFlags.hasSession && (len(out.services) > 0 || out.sess.PinnedByService))
+	out.extraVis.set(cardExtraServers, density == DensityFull && serversVis && (len(out.servers) > 0 || len(out.services) > 0 || out.sess.PinnedByService))
+	out.serviceBadge = density != DensityFull && serversVis && out.sess.HasRunningServices()
 
 	if density == DensityFull && out.dataFlags.hasSession {
 		if out.sv.Orchestrator != nil && out.sv.Orchestrator.Enabled {
@@ -176,7 +179,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.extraVis.set(cardExtraContextWindow, contextWindowVis)
 
 	// Reset cached core density heights when the visible static item set changes.
-	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, ctrl.host.IsItemVisible("usageLimits"), contextWindowVis, out.sess.HasRunningServices())
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, ctrl.host.IsItemVisible("usageLimits"), contextWindowVis, serversVis && out.sess.HasRunningServices())
 	if st.Layout.CardCoreKey != coreKey {
 		st.Layout.CardCoreKey = coreKey
 		st.Layout.CardCoreFullH = 0
@@ -233,10 +236,10 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 			return beginSectionWithSep(key, true)
 		}
 
-		if layout.sess.ActiveServiceCount > 0 || layout.sess.PinnedByService {
+		if layout.serviceBadge {
 			container := p.SuccessContainer
 			foreground := p.SuccessOnContainer
-			label := fmt.Sprintf("%s · %d", tx.TdItemServices(), layout.sess.ActiveServiceCount)
+			label := fmt.Sprintf("%s · %d", tx.TdItemServers(), layout.sess.ActiveServiceCount)
 			if layout.sess.ActiveServiceCount == 0 {
 				container = p.WarningContainer
 				foreground = p.WarningOnContainer
@@ -316,10 +319,7 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 			sec.Children(func() { ctrl.host.RenderChatTasks(c, t, p, blk.ID, layout.sess, sec.LayoutBounds().W-16) })
 		}
 		if layout.extraVis.has(cardExtraServers) {
-			ctrl.renderServersSection(c, tc, layout.servers)
-		}
-		if layout.extraVis.has(cardExtraServices) {
-			ctrl.renderServicesSection(c, tc, layout.services)
+			ctrl.renderServersSection(c, tc, layout.services, layout.servers)
 		}
 		if layout.extraVis.has(cardExtraAutomations) {
 			ctrl.renderAutomationsSection(c, tc, automationsInput{
