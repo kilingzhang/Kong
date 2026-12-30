@@ -304,6 +304,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	bgState := s.backgroundTaskStateForSession(sessionID)
 	hasBgWork := status == "completed" && (bgState.Count > 0 || bgState.WakeupPending)
 	resourcePaused := !s.resourceTurnAllowed(sessionID, "")
+	s.endJoinedNotices(sessionID, ev.TurnID, status)
 	willDrainQueue := !sess.IsProviderNativeSubagent() && !hasBgWork && !resourcePaused && s.queueGoesOn(sess, status)
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
@@ -751,9 +752,9 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	return true, managed.ps.InterruptTurn(ctx, turnID)
 }
 
-// steerLiveProviderSession gives a message to the running turn. held is the
-// message of a bot's chat that shows already, nil for one that does not.
-func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions, held *botHeld) (agentproto.Session, string, bool, bool, error) {
+// steerLiveProviderSession gives a message to the running turn. as is what Kong
+// has on record of it already, nil for a message the user has just written.
+func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions, as *steeredAs) (agentproto.Session, string, bool, bool, error) {
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sess.ID]
 	var (
@@ -800,6 +801,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	})
 	liveEngine := agentproto.EngineForProfile(liveProfile)
 	target := steerTargetSelection(sess, opts)
+	if as != nil && as.notice {
+		target = liveProfile // for the model at work, whatever the user picked for the next turn
+	}
 	selectionChanged := selectionSwitchRequired(target, liveProfile, opts.ForceModel)
 	expectedTurnID := s.activeTurn(sess.ID)
 	hostManaged := usesHostManagedTurnLifecycle(ps)
@@ -813,8 +817,8 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
 	steerClientID, sentAtMs := newID("steer"), time.Now().UnixMilli()
-	if held != nil {
-		steerClientID, sentAtMs = held.ItemID, held.atMs
+	if as != nil {
+		steerClientID, sentAtMs = as.id, as.atMs
 	}
 	steerModel := firstNonEmptyString(opts.Model, model)
 	if opts.ForceModel {
@@ -843,9 +847,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		UserTurnContext: s.mcpAppModelContextNotes(sess.ID),
 	}
 	var notes []string
-	if held != nil {
-		notes = append(notes, heldNote(held))
-	} else if sess.IsBotChat() {
+	if as != nil && as.note != "" {
+		notes = append(notes, as.note)
+	} else if as == nil && sess.IsBotChat() {
 		notes = append(notes, botSteerNote)
 	}
 	issueNotes := s.issueForSteer(ctx, sess, opts.Prompt, liveEngine)
@@ -872,21 +876,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	if selectionChanged {
 		s.updateManagedSteerSelection(sess.ID, ps, target)
 	}
-	// A successful steer is the newest explicit execution intent. Commit it
-	// even when it matches the live provider exactly, so an older cross-engine
-	// PendingSelection cannot survive and hijack the next automatic turn.
-	prior := sess.EffectiveUserSelection()
-	if sess.IsBotChat() && sess.BotHost == "" {
-		// The turn talks with less effort than the bot works with. A message
-		// into it leaves the effort for working as it is.
-		target.Effort = prior.Effort
+	if as == nil || !as.notice {
+		sess = s.commitSteerSelection(sess, target, liveEngine)
 	}
-	s.persistSteerSelection(sess.ID, prior, target, liveEngine)
-	if latest, _, ok := s.store.FindSession(sess.ID); ok {
-		s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)
-		sess = latest
-	}
-	s.setTurnTrackingSelection(sess.ID, sess.EffectiveUserSelection())
 	if hostManaged {
 		if latest, _, ok := s.store.FindSession(sess.ID); ok {
 			sess = latest

@@ -172,6 +172,7 @@ type turnQueueState struct {
 	// drainMissed has the chats whose next message was asked for while the turn
 	// before it was still being started.
 	drainMissed map[string]bool
+	joined      map[string][]*joinedNotice // what went into a running turn, by chat
 	folders     folderWaits
 	beforeSend  TurnPromptTransform
 	translating translationsAhead

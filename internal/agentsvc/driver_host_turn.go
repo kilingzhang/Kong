@@ -248,6 +248,10 @@ func (s *Service) HasHeldTurnCompletion(sessionID string) bool {
 	return s.hasHeldTurnCompletion(sessionID)
 }
 
+func (s *Service) EndJoinedNotices(sessionID, turnID, status string) {
+	s.endJoinedNotices(sessionID, turnID, status)
+}
+
 func (s *Service) QueueGoesOn(sess agentproto.Session, status string) bool {
 	return s.queueGoesOn(sess, status)
 }

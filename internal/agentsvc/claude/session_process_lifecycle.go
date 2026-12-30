@@ -378,7 +378,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	if len(unreadSteers) > 0 {
 		if closed || idleExited {
 			var texts []string
-			for _, st := range unreadSteers {
+			for _, st := range s.withoutNotices(unreadSteers) {
 				if p := strings.TrimSpace(st.req.Prompt); p != "" {
 					texts = append(texts, p)
 				}

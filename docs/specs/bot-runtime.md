@@ -168,6 +168,7 @@ Nothing a helper read reaches the talker. When the user asks a follow-up, `tell`
 - It needs the user: a card in the chat, as today.
 - A computer does not answer: it waits. Kong never ends work because a computer is silent.
 - The agent is silent: Kong warns and waits. A Bot and its helpers are never stopped for being silent or slow ([resource-protection.md](resource-protection.md) 3).
+- A helper answers while the Bot is in a turn of the user's: the answer joins that turn. If the turn breaks off, the answer comes again in the next one ([scheduling-and-sessions.md](scheduling-and-sessions.md) 2.7).
 
 ### 5.5 Work of more than one step
 

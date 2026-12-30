@@ -311,6 +311,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 
 	sess, _, foundSess := d.svc.Store().FindSessionAny(ts.sessionID)
 	hasBgWork := d.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
+	d.svc.EndJoinedNotices(ts.sessionID, ts.turnID, turnStatus)
 	willDrainQueue := !out.restartInterrupted && !resourcePaused && !superseded && !hasBgWork &&
 		d.svc.QueueGoesOn(sess, turnStatus)
 

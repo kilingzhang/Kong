@@ -23,6 +23,8 @@ An agent is taken from a chat only when no turn has begun there, and both are ch
 
 A turn whose agent died gives its place back, in every chat (`OnCodexDaemonExited`).
 
+What the user waits for no longer queues behind a Bot's turn at all: it goes into the turn, and comes back to the queue if that turn breaks off (`joinBotTurn`).
+
 ## Guard
 
 - `TestABotIsNeverStoppedForBeingSilent`
@@ -34,6 +36,9 @@ A turn whose agent died gives its place back, in every chat (`OnCodexDaemonExite
 - `TestWhenAQueueGoesOn`
 - `TestAnEngineIsNotTakenFromATurnThatIsStarting`
 - `TestNothingWaitsForATurnTheEngineDiedIn`
+- `TestANoticeComesBackFromATurnThatBrokeOff`
+- `TestANoticeClaudeDidNotReadGoesBack`
+- `TestANoticeJoinsABotsAntigravityTurn`
 
 ## Not covered
 

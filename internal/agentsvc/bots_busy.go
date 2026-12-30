@@ -351,7 +351,7 @@ func (s *Service) passHeldOn(b agentproto.Bot, sess agentproto.Session, h *botHe
 	m.mu.Unlock()
 	if s.activeTurn(h.ChatID) == h.TurnID {
 		ctx, cancel := context.WithTimeout(m.ctx, turnRPCWaitTimeout)
-		_, _, steered, handled, err := s.steerLiveProviderSession(ctx, sess, h.opts, h)
+		_, _, steered, handled, err := s.steerLiveProviderSession(ctx, sess, h.opts, &steeredAs{id: h.ItemID, atMs: h.atMs, note: heldNote(h)})
 		cancel()
 		if err == nil && handled && steered {
 			s.markTurnUserSteered(h.ChatID)
@@ -369,6 +369,15 @@ func (s *Service) passHeldOn(b agentproto.Bot, sess agentproto.Session, h *botHe
 		return // kept for the next start
 	}
 	s.letGoOfHeld(h)
+}
+
+// steeredAs is what Kong has on record of a message that goes into a running
+// turn: how the chat knows it, since when, and what the bot is told about it.
+type steeredAs struct {
+	id     string
+	atMs   int64
+	note   string
+	notice bool // Kong's own, not the user's: it says nothing about the model they want
 }
 
 // heldNote tells the bot what a held message is, and what it was told already.

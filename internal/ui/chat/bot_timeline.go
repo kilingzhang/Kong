@@ -69,6 +69,18 @@ func dropBotHelloWork(items []*AgentRenderItem, activeTurnID string) []*AgentRen
 	return out
 }
 
+// withoutKongsNotes leaves out what Kong told the bot in the middle of a turn.
+// Antigravity lists it as a message, and the user would seem to have written it.
+func withoutKongsNotes(items []*AgentRenderItem) []*AgentRenderItem {
+	note := func(it *AgentRenderItem) bool {
+		return it != nil && it.Kind == "user" && IsInternalSchedulerHandoffPrompt(it.Text)
+	}
+	if !slices.ContainsFunc(items, note) {
+		return items
+	}
+	return slices.DeleteFunc(slices.Clone(items), note)
+}
+
 // isBotAnswer reports a message the bot wrote to the user.
 func isBotAnswer(it *AgentRenderItem) bool {
 	return it.Kind == "assistant" && it.Phase != "commentary"
@@ -115,7 +127,7 @@ type botAutoTurn struct {
 // made them. How the card about an action ended shows where it happened, in a
 // quiet turn as well, and before the answer once the turn has ended.
 func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
-	items = quietBotGoOns(dropBotHelloWork(items, activeTurnID))
+	items = quietBotGoOns(dropBotHelloWork(withoutKongsNotes(items), activeTurnID))
 	autos := map[string]*botAutoTurn{}
 	cards := newestBotCards(items)
 	found := false

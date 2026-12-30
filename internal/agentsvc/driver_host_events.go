@@ -70,8 +70,10 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 	s.cancelPendingRequestsForSessionSet(targetSet, "cancelled")
 
 	snap, failed := s.store.FailSessions(targetIDs, errMsg)
+	turnIDs := make(map[string]string, len(failed))
 	for _, sess := range failed {
 		turnID := s.activeTurn(sess.ID)
+		turnIDs[sess.ID] = turnID
 		threadID := sess.ActiveNativeThreadID()
 		if turnID != "" && s.batcher != nil {
 			s.batcher.FlushTurn(sess.ID, turnID)
@@ -107,6 +109,7 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 		if r := sess.ResourceProtection; r != nil && r.Engine == agentproto.EngineCodex && r.Phase == agentproto.ResourceProtectionDiagnosing {
 			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
 		}
+		s.endJoinedNotices(sess.ID, turnIDs[sess.ID], "failed")
 		if s.queueGoesOn(sess, "failed") {
 			s.goOnAtRest(sess.ID)
 			continue

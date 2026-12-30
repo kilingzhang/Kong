@@ -168,6 +168,26 @@ func sameSelectionBool(a, b *bool) bool {
 	return *a == *b
 }
 
+// commitSteerSelection keeps what a message of the user's was sent with. A
+// successful steer is the newest explicit execution intent. It counts even when
+// it matches the live provider exactly, so an older cross-engine
+// PendingSelection cannot survive and hijack the next automatic turn.
+func (s *Service) commitSteerSelection(sess agentproto.Session, target agentproto.ExecutionProfile, liveEngine string) agentproto.Session {
+	prior := sess.EffectiveUserSelection()
+	if sess.IsBotChat() && sess.BotHost == "" {
+		// The turn talks with less effort than the bot works with. A message
+		// into it leaves the effort for working as it is.
+		target.Effort = prior.Effort
+	}
+	s.persistSteerSelection(sess.ID, prior, target, liveEngine)
+	if latest, _, ok := s.store.FindSession(sess.ID); ok {
+		s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)
+		sess = latest
+	}
+	s.setTurnTrackingSelection(sess.ID, sess.EffectiveUserSelection())
+	return sess
+}
+
 // selectionSwitchRequired reports whether target differs from the provider
 // selection that is actually running.
 func selectionSwitchRequired(target, live agentproto.ExecutionProfile, modelAuthoritative bool) bool {

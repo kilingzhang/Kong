@@ -83,6 +83,16 @@ func (s *Service) emitSystemEventsUpdated(sessionID, threadID string) {
 	})
 }
 
+func newPendingSystemEvent(prompt string, opts agentproto.TurnOptions, priority bool) pendingSystemEventRecord {
+	opts.Translation = agentproto.TranslationSkip
+	return pendingSystemEventRecord{
+		Event:    parsePendingSystemEventSummary(newID(systemEventIDPrefix), time.Now().UnixMilli(), prompt),
+		Prompt:   prompt,
+		Opts:     opts,
+		Priority: priority,
+	}
+}
+
 func (s *Service) enqueuePendingSystemEvent(
 	sessionID, prompt string,
 	opts agentproto.TurnOptions,
@@ -101,14 +111,8 @@ func (s *Service) enqueuePendingSystemEvent(
 		return "", 0, agentproto.ErrResourcePaused
 	}
 
-	opts.Translation = agentproto.TranslationSkip
-	eventID := newID(systemEventIDPrefix)
-	rec := pendingSystemEventRecord{
-		Event:    parsePendingSystemEventSummary(eventID, time.Now().UnixMilli(), prompt),
-		Prompt:   prompt,
-		Opts:     opts,
-		Priority: priority,
-	}
+	rec := newPendingSystemEvent(prompt, opts, priority)
+	eventID := rec.Event.ID
 	rec.Event.CanSteer = canSteerSystemEvent(sess, rec)
 	rec.Event.CanRemove = canRemoveSystemEvent(rec)
 	if preBind != nil {
@@ -195,6 +199,9 @@ func (s *Service) deliverSystemEventTurn(
 		}
 	}
 
+	if tid, joined := s.joinBotTurn(ctx, sessionID, newPendingSystemEvent(prompt, opts, priority)); joined {
+		return true, "", tid, 0, nil
+	}
 	evID, count, qErr := s.enqueuePendingSystemEvent(sessionID, prompt, opts, priority, preBind)
 	if qErr != nil {
 		return false, "", "", 0, qErr
@@ -238,7 +245,8 @@ func canBatchPendingSystemEvent(rec pendingSystemEventRecord) bool {
 
 // canSteerSystemEvent reports whether a waiting notice may join a running
 // turn: what another chat said or brought back. Everything else counts on a
-// turn of its own, and a bot takes its news between turns.
+// turn of its own. In a bot's chat nobody has to send it: what can join does so
+// by itself (joinBotTurn).
 func canSteerSystemEvent(sess agentproto.Session, rec pendingSystemEventRecord) bool {
 	switch rec.Event.Kind {
 	case agentproto.TurnItemSourceSessionMessage, agentproto.TurnItemSourceSessionWake:

@@ -185,6 +185,7 @@ func (s *Service) clearSessionQueue(sessionID string) {
 	}
 	delete(s.queue.queuedBySession, sessionID)
 	delete(s.queue.pendingSysEvents, sessionID)
+	delete(s.queue.joined, sessionID)
 	delete(s.queue.drainingBySession, sessionID)
 	delete(s.queue.drainMissed, sessionID)
 	s.queue.queueMu.Unlock()

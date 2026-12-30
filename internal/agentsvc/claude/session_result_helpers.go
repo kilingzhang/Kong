@@ -472,6 +472,14 @@ func (s *Session) finalizeClaudeResultUsage(res *protocol.ResultFrame, snap *cla
 	s.mu.Unlock()
 }
 
+// withoutNotices gives Kong its notices back among the messages that Claude did
+// not read, and returns the rest, which the user wrote.
+func (s *Session) withoutNotices(unread []pendingClaudeSteer) []pendingClaudeSteer {
+	return slices.DeleteFunc(unread, func(st pendingClaudeSteer) bool {
+		return s.driver.svc != nil && s.driver.svc.TakeBackNotice(s.sessionID, st.req.ClientMessageID)
+	})
+}
+
 func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot, status, errMsg, resetAt string) {
 	s.mu.Lock()
 	unreadSteers := append([]pendingClaudeSteer(nil), s.turn.pendingSteers...)
@@ -513,7 +521,7 @@ func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot
 	if shouldRequeueUnread {
 		if status == "interrupted" || status == "cancelled" {
 			var texts []string
-			for _, st := range unreadSteers {
+			for _, st := range s.withoutNotices(unreadSteers) {
 				if p := strings.TrimSpace(st.req.Prompt); p != "" {
 					texts = append(texts, p)
 				}

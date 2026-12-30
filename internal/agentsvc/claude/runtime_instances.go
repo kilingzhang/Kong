@@ -320,7 +320,7 @@ func (d *Driver) HandleClaudeRateLimitEventForInstance(providerInstanceID string
 func (d *Driver) RequeueClaudeUnreadSteer(sessionID string, req agentsvc.ProviderTurnRequest) {
 	sid := strings.TrimSpace(sessionID)
 	prompt := strings.TrimSpace(req.Prompt)
-	if sid == "" || prompt == "" {
+	if sid == "" || prompt == "" || d.svc.TakeBackNotice(sid, req.ClientMessageID) {
 		return
 	}
 	go func() {

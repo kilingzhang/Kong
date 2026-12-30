@@ -95,6 +95,21 @@ func TestTalkBesideATurnOfItsOwn(t *testing.T) {
 	}
 }
 
+// What Kong tells the bot in the middle of a turn is no message of the user's.
+// Antigravity lists it as one, which would open a check-in's work.
+func TestKongsNoteToTheBotNeverShows(t *testing.T) {
+	note := userSays("t1", "<kong_scheduler_context>\nThe build is green.\n</kong_scheduler_context>")
+	turn := routineTurn("t1", "Nothing new.")
+	items := slices.Concat(turn[:2], []*AgentRenderItem{note}, turn[2:])
+	if got, want := rowsOf(projectBotTurns(items, "t1")), rowsOf(projectBotTurns(turn, "t1")); got != want {
+		t.Errorf("while it runs the chat shows %q, want %q", got, want)
+	}
+	asked := []*AgentRenderItem{userSays("t2", "Paint the shed"), {ID: "note", TurnID: "t2", Kind: "user", Text: note.Text}, {ID: "answer", TurnID: "t2", Kind: "assistant", Text: "Done."}}
+	if got := rowsOf(projectBotTurns(asked, "")); got != "t2-user answer" {
+		t.Errorf("the user's turn shows %q", got)
+	}
+}
+
 // A message a bot wrote at the end of a turn nobody asked for, without
 // deciding with say, is the turn's own: it shows once, and offers its reason.
 func TestUnaskedTurnMessageOffersItsReason(t *testing.T) {
