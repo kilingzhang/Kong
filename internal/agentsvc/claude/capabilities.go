@@ -263,7 +263,8 @@ func (d *Driver) AllConfigDirs() []string {
 }
 
 // GenerateSessionTitle answers a title prompt with a one-shot run of the Claude CLI
-// that is not saved (matching T3 Code ClaudeTextGeneration).
+// that is not saved (matching T3 Code ClaudeTextGeneration). A few words need no
+// thinking, and none of what the user set up for their work.
 func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Session, prompt string) (string, error) {
 	if d == nil || d.rt == nil {
 		return "", agentsvc.ErrUnsupportedCapability
@@ -274,6 +275,8 @@ func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Sessi
 		Model:             "claude-haiku-4-5",
 		InstanceID:        sess.UserSelection.ProviderInstanceID,
 		IncludeJSONSchema: true,
+		AlwaysThinking:    new(bool),
+		Plain:             true,
 	})
 	return res.Title, err
 }

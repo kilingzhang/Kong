@@ -113,6 +113,7 @@ type claudeTextGenRunSpec struct {
 	imgBlocks         []map[string]any
 	allowGitInspect   bool
 	webSearch         bool
+	plain             bool
 	hasManagedMCP     bool
 }
 
@@ -235,6 +236,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		imgBlocks:         imgBlocks,
 		allowGitInspect:   req.AllowGitInspect,
 		webSearch:         req.WebSearch,
+		plain:             req.Plain,
 		hasManagedMCP:     settings.HasManagedMCPConfig(),
 	}
 	stdout, stderr, err := d.runTextGenWithRetry(chainCtx, spec, baseEnv)
@@ -288,19 +290,24 @@ func buildClaudeTextGenSettingsJSON(cfg agentproto.ClaudeConfig, effCwd string, 
 		}
 	}
 	settingsObj["disableAllHooks"] = true
+	// These variables in the user's own settings win over the options of a call:
+	// with an effort of "max" there a question of one line ran out of its time.
+	// The settings of the call win over theirs, for this call alone.
+	env := map[string]any{}
+	if have, ok := settingsObj["env"].(map[string]any); ok {
+		env = maps.Clone(have)
+	}
 	if cliEffort != "" {
-		// CLAUDE_CODE_EFFORT_LEVEL in the user's own settings wins over --effort,
-		// and with "max" there a question of one line ran out of its time. The
-		// settings of the call win over theirs, for this call alone.
-		env := map[string]any{}
-		if have, ok := settingsObj["env"].(map[string]any); ok {
-			env = maps.Clone(have)
-		}
 		env["CLAUDE_CODE_EFFORT_LEVEL"] = cliEffort
-		settingsObj["env"] = env
 	}
 	if req.AlwaysThinking != nil {
 		settingsObj["alwaysThinkingEnabled"] = *req.AlwaysThinking
+		if !*req.AlwaysThinking {
+			env["MAX_THINKING_TOKENS"] = "0"
+		}
+	}
+	if len(env) > 0 {
+		settingsObj["env"] = env
 	}
 	if req.FastMode {
 		settingsObj["fastMode"] = true
@@ -363,6 +370,12 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 		cmd.Dir = spec.effCwd
 	}
 	cmd.Env = BuildClaudeProbeEnvWithConfigured(baseEnv, spec.cfg.Env, spec.cfgDir, "")
+	if spec.plain {
+		// Safe mode keeps the login and the model, which --bare does not. As a
+		// variable it is skipped by a CLI that is too old to know it, where the
+		// flag would end the run.
+		cmd.Env = append(cmd.Env, "CLAUDE_CODE_SAFE_MODE=1")
+	}
 
 	if useImages && len(spec.imgBlocks) > 0 {
 		content := make([]map[string]any, 0, len(spec.imgBlocks)+1)

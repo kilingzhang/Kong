@@ -193,6 +193,7 @@ type ClaudeTextGenRequest struct {
 	AllowGitInspect   bool     `json:"allow_git_inspect,omitempty"`
 	IncludeJSONSchema bool     `json:"include_json_schema,omitempty"`
 	WebSearch         bool     `json:"web_search,omitempty"` // it may search the web
+	Plain             bool     `json:"plain,omitempty"`      // without the user's instructions, memory, plugins and hooks
 }
 
 // ClaudeTextGenResult returns the generated text / structured fields from Claude CLI.
