@@ -38,11 +38,11 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 ) agyWatcherEvalResult {
 	var res agyWatcherEvalResult
 	nowMs := now.UnixMilli()
-	maxDur := agyDetachedCommandMaxDuration
+	maxDur := d.detachedRunLimit(ts.sessionID)
 	hardTimedOut := maxDur > 0 && !now.Before(agentsvc.StallStopAt(startedAt.Add(maxDur), extendedUntil, maxDur))
 	extended := !extendedUntil.IsZero() && now.Before(extendedUntil)
 	act, actOK := d.svc.SessionResourceActivity(ts.sessionID)
-	warnAfter, stallTimeout, stallKind := agyDetachedStallPolicyFn(act, actOK)
+	warnAfter, stallTimeout, stallKind := d.detachedStallPolicy(ts.sessionID, act, actOK)
 	swarmMembers, _ := InspectAntigravitySwarmMembers(ts.dbPath)
 	inboxReports := InspectAntigravityParentInboxReports(ts.dbPath)
 

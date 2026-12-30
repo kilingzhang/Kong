@@ -35,6 +35,7 @@ type Session struct {
 	developerInstr        string
 	systemPrompt          string // in place of Claude's own, "" for its own
 	talker                bool   // a Bot talks here: without Claude's own tools
+	neverTimesOut         bool   // silent background tasks are warned about, never stopped
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
 	onEvent               func(agentproto.SessionEvent)

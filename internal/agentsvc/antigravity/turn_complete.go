@@ -311,8 +311,8 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 
 	sess, _, foundSess := d.svc.Store().FindSessionAny(ts.sessionID)
 	hasBgWork := d.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
-	willDrainQueue := !out.restartInterrupted && !resourcePaused && !superseded && !hasBgWork && d.svc.HasQueuedTurns(ts.sessionID) &&
-		(turnStatus == "completed" || (turnStatus == "interrupted" && d.svc.HasQueuedPriorityTurn(ts.sessionID)))
+	willDrainQueue := !out.restartInterrupted && !resourcePaused && !superseded && !hasBgWork &&
+		d.svc.QueueGoesOn(sess, turnStatus)
 
 	tr, agyOutcome, schedHandlesPostTurn := d.buildAntigravityPostTurnOutcome(ts, agyOutcomeBuildInput{
 		sess: sess, foundSess: foundSess, out: out, elapsedMs: elapsedMs, finalItems: finalItems,
@@ -644,7 +644,7 @@ func (d *Driver) runAntigravityOutOfTurnMonitor(
 			}
 
 			if busy, known := inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx); known && busy {
-				if timeout := agyPromptInactivityTimeout; timeout > 0 && time.Since(last) >= timeout {
+				if timeout := d.promptSilenceLimit(ts.sessionID); timeout > 0 && time.Since(last) >= timeout {
 					ts.inactivityTimedOut.Store(true)
 					if client != nil {
 						_ = client.SessionCancel(ts.threadID)

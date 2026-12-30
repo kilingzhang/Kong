@@ -106,7 +106,7 @@ At most 16,000 tokens. Kong writes the desk from its own records, without a mode
 
 ### 4.2 When it begins anew
 
-Kong ends a conversation after 30 quiet minutes, or at 40,000 tokens once a turn is over, and starts the next one with the message that follows. The clerk writes the summary (at most 1,500 characters: what was talked about, what is open, the tone) when the conversation ends, so the next message never waits for it. The user sees one unbroken chat, as today.
+Kong ends a conversation after 30 quiet minutes, or at 40,000 tokens once a turn is over, and starts the next one with the message that follows. The clerk writes the summary (at most 1,500 characters: what was talked about, what is open, the tone) when the conversation ends, so the next message never waits for it. The user sees one unbroken chat, as today. A conversation is never ended under a turn that runs or is just starting: it is tried again later.
 
 - Everything ever said stays searchable. `recall` finds messages by words and dates and returns at most 4,000 characters.
 - The engine's own shortening is set to 60,000 tokens as a safety net. In normal use it never runs.
@@ -167,6 +167,7 @@ Nothing a helper read reaches the talker. When the user asks a follow-up, `tell`
 - It fails or is lost: Kong says so in the chat with the reason and **Try Again**.
 - It needs the user: a card in the chat, as today.
 - A computer does not answer: it waits. Kong never ends work because a computer is silent.
+- The agent is silent: Kong warns and waits. A Bot and its helpers are never stopped for being silent or slow ([resource-protection.md](resource-protection.md) 3).
 
 ### 5.5 Work of more than one step
 

@@ -5,6 +5,7 @@ package antigravity
 import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
 	"maps"
 	"os"
 	"strings"
@@ -157,6 +158,34 @@ func (d *Driver) ProbeActiveTurnActivity(
 		}
 	}
 	return res
+}
+
+// promptSilenceLimit is how long a prompt may be silent before it is stopped,
+// 0 for no limit.
+func (d *Driver) promptSilenceLimit(sessionID string) time.Duration {
+	if d.svc.NeverTimesOut(sessionID) {
+		return 0
+	}
+	return agyPromptInactivityTimeout
+}
+
+// detachedRunLimit limits the whole run of a background command or subagent, 0
+// for no limit.
+func (d *Driver) detachedRunLimit(sessionID string) time.Duration {
+	if d.svc.NeverTimesOut(sessionID) {
+		return 0
+	}
+	return agyDetachedCommandMaxDuration
+}
+
+// detachedStallPolicy says when silent background work is warned about and
+// when it is stopped, 0 for never.
+func (d *Driver) detachedStallPolicy(sessionID string, act resourcediag.SessionActivity, actOK bool) (warnAfter, stallTimeout time.Duration, kind string) {
+	warnAfter, stallTimeout, kind = agyDetachedStallPolicyFn(act, actOK)
+	if d.svc.NeverTimesOut(sessionID) {
+		stallTimeout = 0
+	}
+	return warnAfter, stallTimeout, kind
 }
 
 func (d *Driver) TimeoutActiveTurn(sessionID, turnID, kind, reason string) bool {

@@ -276,7 +276,7 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 	wasStalled, prevStall, cmdTitle, readNewBytes := in.wasStalled, in.prevStall, in.cmdTitle, in.readNewBytes
 	wantInterval := st.interval
 	var hardStopAt time.Time
-	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
+	if maxDur := d.detachedRunLimit(st.sessionID); maxDur > 0 {
 		hardStopAt = agentsvc.StallStopAt(startedAt.Add(maxDur), extendedUntil, maxDur)
 	}
 	if !hardStopAt.IsZero() && !now.Before(hardStopAt) {
@@ -302,7 +302,7 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 	}
 
 	act, actOK := d.svc.SessionResourceActivity(st.sessionID)
-	warnAfter, stallTimeout, stallKind := agyDetachedStallPolicyFn(act, actOK)
+	warnAfter, stallTimeout, stallKind := d.detachedStallPolicy(st.sessionID, act, actOK)
 	silentFor := now.Sub(lastOutputAt)
 
 	var timeoutAt time.Time

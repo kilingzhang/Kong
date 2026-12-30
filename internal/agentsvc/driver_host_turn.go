@@ -248,8 +248,8 @@ func (s *Service) HasHeldTurnCompletion(sessionID string) bool {
 	return s.hasHeldTurnCompletion(sessionID)
 }
 
-func (s *Service) HasQueuedPriorityTurn(sessionID string) bool {
-	return s.hasQueuedPriorityTurn(sessionID)
+func (s *Service) QueueGoesOn(sess agentproto.Session, status string) bool {
+	return s.queueGoesOn(sess, status)
 }
 
 func (s *Service) HasQueuedTurns(sessionID string) bool { return s.hasQueuedTurns(sessionID) }

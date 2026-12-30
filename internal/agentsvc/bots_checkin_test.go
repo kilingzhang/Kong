@@ -530,13 +530,13 @@ func TestNewsWaitsForTheMorning(t *testing.T) {
 	env.tick()
 	env.later(botNewsDelay)
 	env.noPrompts(t, n, "at night")
+	env.driver.push(quietTurn)
 	ev := env.checkedIn(t, 10*time.Hour+28*time.Minute+30*time.Second) // 09:30
 	mustContain(t, "the first check-in", ev.Body, "exit status 1")
 
 	// While they are up and talking it does not wait.
-	env.clock.Advance(14 * time.Hour) // 23:30
-	env.tick()
-	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+	env.driver.push(quietTurn)
+	env.checkedIn(t, 14*time.Hour) // 23:30
 	env.writes(t, "still up")
 	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	env.setWork(t, failedTurn("turn-2", "exit status 2"))

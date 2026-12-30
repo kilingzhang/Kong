@@ -408,12 +408,13 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alwaysThinkingCopy = &v
 	}
 
-	devInstr, systemPrompt, talker := strings.TrimSpace(cfg.DeveloperInstructions), "", false
+	devInstr, systemPrompt, talker, neverTimesOut := strings.TrimSpace(cfg.DeveloperInstructions), "", false, false
 	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
 		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
 			devInstr = d.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
 			systemPrompt = d.svc.BotCharacter(sess)
 			_, talker = d.svc.TalkerSetup(sess.ID)
+			neverTimesOut = d.svc.NeverTimesOut(sess.ID)
 		}
 	}
 
@@ -434,6 +435,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		developerInstr:        devInstr,
 		systemPrompt:          systemPrompt,
 		talker:                talker,
+		neverTimesOut:         neverTimesOut,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		extraEnv:              maps.Clone(cfg.ExtraEnv),
 		attachedWorkspace:     cfg.AttachedWorkspace != nil,

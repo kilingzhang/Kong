@@ -304,9 +304,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	bgState := s.backgroundTaskStateForSession(sessionID)
 	hasBgWork := status == "completed" && (bgState.Count > 0 || bgState.WakeupPending)
 	resourcePaused := !s.resourceTurnAllowed(sessionID, "")
-	willDrainQueue := (!sess.IsSubagent() || !sess.IsProviderNativeSubagent()) &&
-		!hasBgWork && !resourcePaused && s.hasQueuedTurns(sessionID) &&
-		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
+	willDrainQueue := !sess.IsProviderNativeSubagent() && !hasBgWork && !resourcePaused && s.queueGoesOn(sess, status)
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
 	outcome.AssistantItemText = agentproto.FinalAssistantReply(ev.TurnItems)
@@ -522,7 +520,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	}
 	// A message that came while the turn was settling was queued, because the
 	// session still counted as running. It goes next.
-	willDrainQueue = willDrainQueue || outcome.completed() && s.hasQueuedTurns(sessionID)
+	willDrainQueue = willDrainQueue || s.queueGoesOn(sess, outcome.Status)
 	if !outcome.completed() || turnHasUserVisibleReply(outcome) {
 		s.resetMissingReplyContinues(sessionID)
 	} else if s.tryRunMissingReplyContinue(ctx, sess, settledEpoch, outcome, willDrainQueue) {
@@ -593,7 +591,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 // once more; it reports whether such a message now starts the next turn.
 func (s *Service) releaseSettledTurn(sessionID, threadID string, epoch uint64, outcome TurnOutcome, restore []json.RawMessage) bool {
 	s.releaseHeldTurnCompletion(sessionID, epoch, true, "", "")
-	if outcome.completed() && s.hasQueuedTurns(sessionID) {
+	if sess, _, ok := s.store.FindSession(sessionID); ok && s.queueGoesOn(sess, outcome.Status) {
 		if len(restore) > 0 {
 			s.restoreCompactedDeveloperContext(sessionID, threadID, restore)
 		}
@@ -701,7 +699,7 @@ func (s *Service) runSettledHookContinuation(
 	case SettledDeferredToPeers:
 		// A wake that came while the turn was settling, such as the room's own
 		// reminder, goes next: asleep, the session would never start it.
-		if willDrainQueue || outcome.completed() && s.hasQueuedTurns(sessionID) {
+		if willDrainQueue || s.queueGoesOn(sess, outcome.Status) {
 			return false, true
 		}
 		// The session sleeps at zero token cost while work it waits on, such as its room's, is in flight.
@@ -724,11 +722,7 @@ func (s *Service) closeLiveProviderSession(sessionID string) {
 	managed := s.providers.providerSessions[sessionID]
 	delete(s.providers.providerSessions, sessionID)
 	s.providers.providerMu.Unlock()
-	if managed != nil && managed.ps != nil {
-		managed.markDetached()
-		s.checkpointBackgroundWork(false)
-		_ = managed.ps.Close()
-	}
+	s.closeTakenProvider(managed)
 }
 
 func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID string) (handled bool, err error) {

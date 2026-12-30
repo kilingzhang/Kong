@@ -24,6 +24,8 @@ const (
 	stallChannelTimeout    = 45 * time.Minute
 	stallMinExtendDuration = time.Minute
 	stallInterruptGrace    = 5 * time.Second
+	// maxStallParents bounds the way from a nested subagent up to its chat.
+	maxStallParents = 8
 	// stallSleepMax bounds a sleep step whose planned length is unknown. It
 	// matches Codex's longest clock.sleep, which Persistent mode uses between checks.
 	stallSleepMax = 12 * time.Hour
@@ -450,6 +452,32 @@ func (m *turnStallMonitor) consumeTimeoutReason(sessionID, turnID string) (kind,
 	return rec.kind, rec.reason, true
 }
 
+// NeverTimesOut reports whether Kong lets the work of a session go on however
+// long it is silent (agentproto.Session.NeverTimesOut).
+func (s *Service) NeverTimesOut(sessionID string) bool {
+	if s == nil || s.store == nil {
+		return false
+	}
+	sess, _, ok := s.store.FindSessionAny(sessionID)
+	return ok && s.neverTimesOut(sess)
+}
+
+// neverTimesOut is NeverTimesOut for a session at hand. A subagent goes by the
+// session it works for.
+func (s *Service) neverTimesOut(sess agentproto.Session) bool {
+	for range maxStallParents {
+		if sess.NeverTimesOut() || !sess.IsSubagent() {
+			break
+		}
+		parent, _, ok := s.store.FindSessionAny(sess.Lineage.ParentSessionID)
+		if !ok {
+			return false
+		}
+		sess = parent
+	}
+	return sess.NeverTimesOut()
+}
+
 // KeepsWaiting reports whether the user chose to wait longer for the silent
 // turn of a session, and that wait still runs.
 func (s *Service) KeepsWaiting(sessionID string) bool {
@@ -671,7 +699,7 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 	kind, warnAfter, timeoutAfter := m.classifyStall(silentFor, hasOpenTools, act, actOK)
 
 	var timeoutAt time.Time
-	if timeoutAfter > 0 {
+	if timeoutAfter > 0 && !s.neverTimesOut(sess) {
 		timeoutAt = StallStopAt(lastActivity.Add(timeoutAfter), snap.extendedUntil, timeoutAfter)
 	}
 	if !timeoutAt.IsZero() && !now.Before(timeoutAt) {

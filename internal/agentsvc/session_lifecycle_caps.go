@@ -739,7 +739,11 @@ func (s *Service) dropProviderThreads(sessionID string, forget bool) (agentproto
 	if providerSessionOwnsService(s.activeProviderSession(sid)) {
 		return sess, errors.New("cannot clear context while the session is running a service")
 	}
-	s.closeLiveProviderSession(sid)
+	managed, atRest := s.takeProviderAtRest(sid)
+	if !atRest {
+		return sess, errors.New("cannot clear context while the session has an active turn or running background work")
+	}
+	s.closeTakenProvider(managed)
 	updated, snap, err := s.store.UpdateSession(sid, func(st *agentproto.Session) {
 		if st.IsBotChat() {
 			for _, pt := range st.ProviderThreads {

@@ -199,6 +199,7 @@ func (s *Service) deliverSystemEventTurn(
 	if qErr != nil {
 		return false, "", "", 0, qErr
 	}
+	s.goOnAtRest(sessionID)
 	return false, evID, "", count, nil
 }
 

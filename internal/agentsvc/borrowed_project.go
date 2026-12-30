@@ -119,7 +119,11 @@ func (s *Service) giveBackSettled(sessions []agentproto.Session) {
 		if sess.SettledAt == nil || !borrowsItself(sess) || s.sessionNeedsFolder(sess.ID) {
 			continue
 		}
-		s.closeLiveProviderSession(sess.ID)
+		managed, atRest := s.takeProviderAtRest(sess.ID)
+		if !atRest {
+			continue
+		}
+		s.closeTakenProvider(managed)
 		s.giveBackProjectFolder(sess)
 		s.tellProjectHost(sess, false)
 	}

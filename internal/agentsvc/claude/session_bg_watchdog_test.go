@@ -41,6 +41,33 @@ func TestClaudeBackgroundTaskOutlivesItsLimitWhileTheUserWaits(t *testing.T) {
 	}
 }
 
+// A bot's background task is warned about when silent, and never stopped, neither
+// for its silence nor for how long it runs.
+func TestClaudeBackgroundTaskOfABotIsNeverStopped(t *testing.T) {
+	for _, never := range []bool{true, false} {
+		now := time.Now()
+		s := &Session{sessionID: "sess-bot", neverTimesOut: never}
+		s.tasks.activeBgTasks = map[string]string{"bg": "train.py"}
+		s.tasks.bgTaskStartedAt = map[string]time.Time{"bg": now.Add(-24 * time.Hour)}
+		s.tasks.bgTaskLastActivityAt = map[string]time.Time{"bg": now.Add(-23 * time.Hour)}
+		s.mu.Lock()
+		s.tasks.bgWatchdogGen = 7
+		s.mu.Unlock()
+		s.onBgWatchdogTick(7)
+		s.mu.Lock()
+		running, warned := len(s.tasks.activeBgTasks) == 1, s.tasks.bgTaskStall != nil
+		noStopAhead := s.tasks.bgWatchdogTimer == nil
+		s.stopBgWatchdogLocked()
+		s.mu.Unlock()
+		if running != never {
+			t.Errorf("never times out %v: still running %v after a silent day", never, running)
+		}
+		if never && (!warned || !noStopAhead) {
+			t.Errorf("a bot's silent task: warned %v, no stop ahead %v", warned, noStopAhead)
+		}
+	}
+}
+
 func TestClaudeBackgroundTaskWatchdogWarnsSnoozesAndAutoStops(t *testing.T) {
 	if claudeDetachedTaskMaxDuration != 45*time.Minute {
 		t.Fatalf("claudeDetachedTaskMaxDuration = %v, want 45m", claudeDetachedTaskMaxDuration)

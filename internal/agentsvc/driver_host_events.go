@@ -79,6 +79,10 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 		s.settleAbortedCompactionItems(sess.ID, threadID, turnID, "failed")
 		s.settleOpenLiveItemsForSession(sess.ID, threadID, turnID, "failed")
 		_ = s.clearActiveTurn(sess.ID)
+		// No turn reports its end now. With its slot still taken the chat would
+		// count as busy, and all that comes for it would wait for good.
+		s.takeTurnTracking(sess.ID)
+		s.releaseTurnSlot(sess.ID)
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "error",
 			SessionID: sess.ID,
@@ -102,6 +106,10 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 	for _, sess := range failed {
 		if r := sess.ResourceProtection; r != nil && r.Engine == agentproto.EngineCodex && r.Phase == agentproto.ResourceProtectionDiagnosing {
 			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
+		}
+		if s.queueGoesOn(sess, "failed") {
+			s.goOnAtRest(sess.ID)
+			continue
 		}
 		s.triggerSessionWakeOnDone(sess.ID, "failed", errMsg)
 	}

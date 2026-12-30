@@ -229,3 +229,29 @@ func (s *Service) activeProviderSession(sessionID string) ProviderSession {
 	}
 	return nil
 }
+
+// takeProviderAtRest takes the engine away from a session without a turn, for
+// the caller to close, and reports whether the session was at rest. A turn takes
+// its slot before it looks for the engine, and here both are looked at in one
+// step. Otherwise a turn that is just starting would run in an engine Kong no
+// longer listens to, and never end.
+func (s *Service) takeProviderAtRest(sessionID string) (*managedProviderSession, bool) {
+	s.providers.providerMu.Lock()
+	defer s.providers.providerMu.Unlock()
+	if s.isTurnActive(sessionID) {
+		return nil, false
+	}
+	managed := s.providers.providerSessions[sessionID]
+	delete(s.providers.providerSessions, sessionID)
+	return managed, true
+}
+
+// closeTakenProvider closes an engine that no session has any more.
+func (s *Service) closeTakenProvider(managed *managedProviderSession) {
+	if managed == nil || managed.ps == nil {
+		return
+	}
+	managed.markDetached()
+	s.checkpointBackgroundWork(false)
+	_ = managed.ps.Close()
+}

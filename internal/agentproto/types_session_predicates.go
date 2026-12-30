@@ -36,6 +36,12 @@ func (s Session) IsBotWork() bool {
 	return s.BotID != "" && !s.IsBotChat()
 }
 
+// NeverTimesOut reports whether the session's work goes on however long it is
+// silent. Kong only warns about a Bot: nobody sits beside it to start it again.
+func (s Session) NeverTimesOut() bool {
+	return s.BotID != ""
+}
+
 // IsHiddenBotWork reports whether the session is bot background work that has
 // not been explicitly moved into the user's Sessions list.
 func (s Session) IsHiddenBotWork() bool {

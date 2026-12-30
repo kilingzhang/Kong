@@ -413,10 +413,11 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed ProviderThreads: %v", err)
 	}
-	raw, err = svc.HandleSessionUpdateMCP(context.Background(), rootSess.ID, json.RawMessage(`{"clear_context":true}`))
-	if err != nil {
-		t.Fatalf("session_update clear_context: %v", err)
-	}
+	// The answer of a child from above may just be waking the root.
+	botWait(t, "the context to be cleared", func() bool {
+		raw, err = svc.HandleSessionUpdateMCP(context.Background(), rootSess.ID, json.RawMessage(`{"clear_context":true}`))
+		return err == nil
+	})
 	if !strings.Contains(string(raw), `"context_cleared":true`) {
 		t.Fatalf("expected context_cleared=true, got %s", string(raw))
 	}

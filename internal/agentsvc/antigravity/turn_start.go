@@ -342,7 +342,7 @@ func (d *Driver) runAntigravityPromptGoroutine(
 	defer promptCancel()
 
 	watchdogDone := make(chan struct{})
-	if timeout := agyPromptInactivityTimeout; timeout > 0 {
+	if timeout := d.promptSilenceLimit(ts.sessionID); timeout > 0 {
 		interval := agyPromptInactivityCheckInterval
 		if interval <= 0 || interval > timeout/4 {
 			interval = max(timeout/4, 10*time.Millisecond)
@@ -363,7 +363,7 @@ func (d *Driver) runAntigravityPromptGoroutine(
 					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
 					// approvals/elicitations, while the user chose to keep waiting, any open foreground tool/subagent, or a finite
 					// non-daemon background tool still executing inside this open session/prompt.
-					if d.svc.WaitsOnUser(ts.sessionID) || d.svc.KeepsWaiting(ts.sessionID) || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
+					if d.svc.WaitsOnUser(ts.sessionID) || d.svc.KeepsWaiting(ts.sessionID) || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now(), d.detachedRunLimit(ts.sessionID)) {
 						ts.touchActivity()
 						continue
 					}
@@ -424,11 +424,10 @@ func antigravityAutoResumePrompt(outcome *AntigravityTurnErrorOutcome, isOutOfTu
 	return ""
 }
 
-func (ts *agyActiveTurnState) hasOpenActiveBackgroundTools(now time.Time) bool {
+func (ts *agyActiveTurnState) hasOpenActiveBackgroundTools(now time.Time, maxDur time.Duration) bool {
 	if ts == nil {
 		return false
 	}
-	maxDur := agyDetachedCommandMaxDuration
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	for i := len(ts.items) - 1; i >= 0; i-- {

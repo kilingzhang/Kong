@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,24 @@ var (
 	claudeDetachedTaskMaxDuration = 45 * time.Minute
 	claudeDetachedStallPolicyFn   = agentsvc.DetachedStallPolicy
 )
+
+// bgTaskMaxDuration limits the whole run of a background task, 0 for no limit.
+func (s *Session) bgTaskMaxDuration() time.Duration {
+	if s.neverTimesOut {
+		return 0
+	}
+	return claudeDetachedTaskMaxDuration
+}
+
+// bgTaskStallPolicy says when a silent background task is warned about and
+// when it is stopped, 0 for never.
+func (s *Session) bgTaskStallPolicy(act resourcediag.SessionActivity, actOK bool) (warnAfter, stallTimeout time.Duration, kind string) {
+	warnAfter, stallTimeout, kind = claudeDetachedStallPolicyFn(act, actOK)
+	if s.neverTimesOut {
+		stallTimeout = 0
+	}
+	return warnAfter, stallTimeout, kind
+}
 
 func (s *Session) BackgroundTaskStallState() (int64, *agentproto.SessionStallState) {
 	s.mu.Lock()
@@ -219,7 +238,7 @@ func (s *Session) bgTaskDeadlineLocked(tid string, now time.Time, warnAfter, sta
 			hasDeadline = true
 		}
 	}
-	if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 {
+	if maxDur := s.bgTaskMaxDuration(); maxDur > 0 {
 		consider(agentsvc.StallStopAt(startedAt.Add(maxDur), s.tasks.bgTaskExtendedUntil, maxDur))
 	}
 	if extended {
@@ -245,7 +264,7 @@ func (s *Session) rearmBgWatchdogLocked(now time.Time) {
 		s.tasks.bgWatchdogTimer = nil
 	}
 	var actOK bool
-	warnAfter, stallTimeout, _ := claudeDetachedStallPolicyFn(agentsvc.SessionResourceActivityZero(), actOK)
+	warnAfter, stallTimeout, _ := s.bgTaskStallPolicy(agentsvc.SessionResourceActivityZero(), actOK)
 	extended := !s.tasks.bgTaskExtendedUntil.IsZero() && now.Before(s.tasks.bgTaskExtendedUntil)
 	var minDelay time.Duration
 	hasDelay := false
@@ -279,7 +298,7 @@ func (s *Session) onBgWatchdogTick(gen uint64) {
 	if s.driver != nil && s.driver.svc != nil {
 		act, actOK = s.driver.svc.SessionResourceActivity(s.sessionID)
 	}
-	warnAfter, stallTimeout, stallKind := claudeDetachedStallPolicyFn(act, actOK)
+	warnAfter, stallTimeout, stallKind := s.bgTaskStallPolicy(act, actOK)
 
 	var expired []claudeTimedOutBgTask
 	var nativeID string
@@ -312,7 +331,7 @@ func (s *Session) onBgWatchdogTick(gen uint64) {
 		if isLongLived {
 			continue
 		}
-		if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 {
+		if maxDur := s.bgTaskMaxDuration(); maxDur > 0 {
 			if stopAt := agentsvc.StallStopAt(startedAt.Add(maxDur), s.tasks.bgTaskExtendedUntil, maxDur); !now.Before(stopAt) {
 				expired = append(expired, claudeTimedOutBgTask{
 					taskID: tid,
