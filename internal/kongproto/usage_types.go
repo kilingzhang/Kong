@@ -385,10 +385,11 @@ type LimitsSnapshot struct {
 	SourceErrors []string                `json:"sourceErrors,omitempty"`
 }
 
-// OwnAccounts lists the accounts the computer's agents are signed in to,
-// without those that only its Magpie holds.
+// OwnAccounts lists the accounts the computer's agents are signed in to, each
+// once, without those that only its Magpie holds. A computer with an older Kong
+// sends every reading of an account.
 func (s LimitsSnapshot) OwnAccounts() []ProviderAccountLimits {
-	return slices.DeleteFunc(slices.Clone(s.Accounts), func(a ProviderAccountLimits) bool { return a.SourceID != "" })
+	return JoinAccountReadings(slices.DeleteFunc(slices.Clone(s.Accounts), func(a ProviderAccountLimits) bool { return a.SourceID != "" }))
 }
 
 // ConsumeResetCreditInput identifies a reset credit to redeem.

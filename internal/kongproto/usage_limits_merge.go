@@ -156,6 +156,38 @@ func sameLimitAccount(cur, acct ProviderAccountLimits) bool {
 	return cur.AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(cur.Email, acct.Email))
 }
 
+// JoinAccountReadings keeps one entry for each account. Kong reads a login in
+// two ways, through its agent and by itself, and not at the same time: the
+// newest reading with numbers counts, and it names the logins of both. What a
+// Magpie holds stays apart.
+func JoinAccountReadings(list []ProviderAccountLimits) []ProviderAccountLimits {
+	hasNumbers := func(a ProviderAccountLimits) bool {
+		return len(a.Windows) > 0 || a.ZeroSpendCap || HasDisplayableCredits(a.Credits)
+	}
+	replaces := func(cur, acct ProviderAccountLimits) bool {
+		if has := hasNumbers(acct); has != hasNumbers(cur) {
+			return has
+		}
+		return ParseTimeMs(acct.CheckedAt) > ParseTimeMs(cur.CheckedAt)
+	}
+	out := make([]ProviderAccountLimits, 0, len(list))
+	for _, acct := range list {
+		i := -1
+		if acct.SourceID == "" && (acct.Email != "" || acct.AccountKey != "") {
+			i = slices.IndexFunc(out, func(cur ProviderAccountLimits) bool { return sameLimitAccount(cur, acct) })
+		}
+		switch {
+		case i < 0:
+			out = append(out, acct)
+		case replaces(out[i], acct):
+			out[i] = mergeProviderAccountLimitMeta(out[i], acct)
+		default:
+			out[i] = mergeProviderAccountLimitMeta(acct, out[i])
+		}
+	}
+	return out
+}
+
 func upsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderAccountLimits) ([]ProviderAccountLimits, bool) {
 	if acct.Driver == "" {
 		return accounts, false

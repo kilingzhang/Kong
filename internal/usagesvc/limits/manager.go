@@ -242,7 +242,7 @@ func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 	return kongproto.LimitsSnapshot{
 		HostID:       m.hostID,
 		ReadAt:       now,
-		Accounts:     m.keepRecentReadings(accounts),
+		Accounts:     kongproto.JoinAccountReadings(m.keepRecentReadings(accounts)),
 		SourceErrors: magpieErrors,
 	}
 }

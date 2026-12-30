@@ -143,18 +143,6 @@ func TestThreadDetailsUsageSectionReadsSpendAsMoney(t *testing.T) {
 // The usage section shows the account this chat uses and nothing else, with its
 // 5-hour and weekly windows told apart.
 func TestThreadDetailsUsageSectionShowsTheAccountOfTheChat(t *testing.T) {
-	a := newApp()
-	defer a.term.Shutdown()
-	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(kit.MotionOff)
-	a.motion = int(kit.MotionOff)
-	a.prefs.Interface.ThreadDetailsOpen = true
-	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-	gw := a.setTestAgentService(svc)
 	session := func(pct float64) kongproto.LimitWindow {
 		return kongproto.LimitWindow{ID: "five_hour", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: pct, WindowDurationMins: 300}
 	}
@@ -162,47 +150,85 @@ func TestThreadDetailsUsageSectionShowsTheAccountOfTheChat(t *testing.T) {
 	weekly := func(pct float64) kongproto.LimitWindow {
 		return kongproto.LimitWindow{ID: "seven_day", Kind: kongproto.LimitWindowWeekly, Label: "Weekly", UsedPercent: pct, WindowDurationMins: 7 * 24 * 60}
 	}
-	gw.Handle("usage.limits", func(context.Context, string, json.RawMessage) (any, error) {
-		return kongproto.LimitsSnapshot{HostID: kit.LocalServerID, ReadAt: time.Now().UTC().Format(time.RFC3339), Accounts: []kongproto.ProviderAccountLimits{
-			{Driver: kongproto.ProviderCodex, AccountKey: "codex:1", Email: "dev@example.com", Windows: []kongproto.LimitWindow{weekly(42)}},
-			{Driver: kongproto.ProviderClaude, AccountKey: "claude:1", InstanceIDs: []string{"default"}, Email: "dev@example.com", Windows: []kongproto.LimitWindow{session(3), weekly(61)}},
-			{Driver: kongproto.ProviderClaude, AccountKey: "claude:2", InstanceIDs: []string{"work"}, Email: "other@example.com", Windows: []kongproto.LimitWindow{session(39), weekly(78), fable}},
-		}}, nil
-	})
-	proj, _, err := svc.AddProject("demo", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess, index, err := svc.CreateSession(proj.ID, "Windows Test", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.chatCtrl().ApplyAgentIndex(index)
-	a.chatCtrl().BindActivePaneToSession(sess.ID)
-	idx := a.chatCtrl().State.Index
-	for i := range idx.Sessions {
-		if idx.Sessions[i].ID == sess.ID {
-			idx.Sessions[i].UserSelection = agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-opus-4-6", "", "")
-			idx.Sessions[i].UserSelection.ProviderInstanceID = "claude:work"
-		}
-	}
-	a.chatCtrl().ApplyAgentIndex(idx)
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name, login, snapshot string
+		accounts              []kongproto.ProviderAccountLimits
+		want, banned          []string
+	}{
+		{
+			name: "the login of the chat", login: "claude:work", snapshot: "thread-details-usage-windows",
+			accounts: []kongproto.ProviderAccountLimits{
+				{Driver: kongproto.ProviderCodex, AccountKey: "codex:1", Email: "dev@example.com", Windows: []kongproto.LimitWindow{weekly(42)}},
+				{Driver: kongproto.ProviderClaude, AccountKey: "claude:1", InstanceIDs: []string{"default"}, Email: "dev@example.com", Windows: []kongproto.LimitWindow{session(3), weekly(61)}},
+				{Driver: kongproto.ProviderClaude, AccountKey: "claude:2", InstanceIDs: []string{"work"}, Email: "other@example.com", Windows: []kongproto.LimitWindow{session(39), weekly(78), fable}},
+			},
+			want: []string{"39%", "78%"}, banned: []string{"Codex", "42%", "3%", "61%", "88%"},
+		},
+		{
+			// A computer with an older Kong sends both readings of the account.
+			name: "one account read twice", snapshot: "thread-details-usage-read-twice",
+			accounts: []kongproto.ProviderAccountLimits{
+				{Driver: kongproto.ProviderClaude, AccountKey: "claude:dev@example.com", Email: "dev@example.com", WorkspaceID: "org", PlanType: "Claude Max", CheckedAt: now.Add(-24 * time.Hour).Format(time.RFC3339), Windows: []kongproto.LimitWindow{session(1), weekly(15)}},
+				{Driver: kongproto.ProviderClaude, AccountKey: "dev@example.com", Email: "dev@example.com", WorkspaceID: "org", AuthMode: "oauth", CheckedAt: now.Format(time.RFC3339), Windows: []kongproto.LimitWindow{session(2), weekly(16)}},
+			},
+			want: []string{"2%", "16%"}, banned: []string{"1%", "15%"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newApp()
+			defer a.term.Shutdown()
+			a.prefs.Interface.Language = "zh-Hans"
+			a.prefs.Interface.Motion = int(kit.MotionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.ThreadDetailsOpen = true
+			svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.Close() })
+			gw := a.setTestAgentService(svc)
+			gw.Handle("usage.limits", func(context.Context, string, json.RawMessage) (any, error) {
+				return kongproto.LimitsSnapshot{HostID: kit.LocalServerID, ReadAt: now.Format(time.RFC3339), Accounts: tc.accounts}, nil
+			})
+			proj, _, err := svc.AddProject("demo", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, index, err := svc.CreateSession(proj.ID, "Windows Test", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.chatCtrl().ApplyAgentIndex(index)
+			a.chatCtrl().BindActivePaneToSession(sess.ID)
+			idx := a.chatCtrl().State.Index
+			for i := range idx.Sessions {
+				if idx.Sessions[i].ID == sess.ID {
+					idx.Sessions[i].UserSelection = agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-opus-4-6", "", "")
+					idx.Sessions[i].UserSelection.ProviderInstanceID = tc.login
+				}
+			}
+			a.chatCtrl().ApplyAgentIndex(idx)
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
-	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && !tt.HasText("78%"); time.Sleep(10 * time.Millisecond) {
-		tt.Frame()
+			tt := testpreview.NewTester(t, a.view, 1360, 840)
+			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+			last := tc.want[len(tc.want)-1]
+			for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && !tt.HasText(last); time.Sleep(10 * time.Millisecond) {
+				tt.Frame()
+			}
+			// The account of the chat is the only one, so its provider names it.
+			texts := tt.Texts()
+			for _, want := range append([]string{"Claude Code", "5 小时", "每周"}, tc.want...) {
+				if !slices.Contains(texts, want) {
+					t.Errorf("missing %q in %v", want, texts)
+				}
+			}
+			for _, banned := range tc.banned {
+				if slices.Contains(texts, banned) {
+					t.Errorf("%q belongs to another account, model or time: %v", banned, texts)
+				}
+			}
+			saveWorkspaceSnapshot(t, tt, tc.snapshot)
+		})
 	}
-	texts := tt.Texts()
-	for _, want := range []string{"Claude Code", "5 小时", "39%", "每周", "78%"} {
-		if !slices.Contains(texts, want) {
-			t.Errorf("missing %q in %v", want, texts)
-		}
-	}
-	for _, banned := range []string{"Codex", "42%", "3%", "61%", "88%"} {
-		if slices.Contains(texts, banned) {
-			t.Errorf("%q belongs to another account or model: %v", banned, texts)
-		}
-	}
-	saveWorkspaceSnapshot(t, tt, "thread-details-usage-windows")
 }
