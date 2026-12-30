@@ -120,6 +120,12 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if _, ok := sh.SessionNotifyTarget(kit.QualifyServerEntityID(localServerID, "work-health")); ok {
 		t.Fatal("unmoved bot work must not notify as a normal session")
 	}
+	if got := sh.ScreensaverSessionSummary(); got.RunningCount != 0 {
+		t.Fatalf("the screensaver counts unmoved bot work: %+v", got)
+	}
+	if got := (&mobileRuntimeHost{a: a}).LiveActivitySessionsSnapshot(); len(got) != 1 || !strings.HasSuffix(got[0].ID, "sess-regular") {
+		t.Fatalf("the Live Activity lists unmoved bot work: %+v", got)
+	}
 
 	// 2. Open Bot chat containing a session_start step; verify clickable task row and Profile Tasks section.
 	botTurn := agentproto.HydrateTurn{

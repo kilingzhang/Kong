@@ -148,7 +148,7 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 	sessions := h.a.chatCtrl().State.Index.Sessions
 	out := make([]mobileclient.SessionActivityInfo, 0, len(sessions))
 	for _, sess := range sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsHiddenBotSession() {
 			continue
 		}
 		sv := h.a.chatCtrl().State.Sessions[sess.ID]

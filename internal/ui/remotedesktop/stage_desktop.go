@@ -395,8 +395,10 @@ func (r *Controller) renderDesktopInfoToolbarCustomize(c *ui.Context, ch rdChrom
 				{"zoom_mode", tx.RemoteDesktopToolbarZoomMode()},
 				{"pointer_lock", tx.RemoteDesktopToolbarPointerLock()},
 				{"audio", tx.RemoteDesktopToolbarAudio()},
+				{"privacy", tx.RemoteDesktopPrivacyTitle()},
 				{"clipboard", tx.RemoteDesktopToolbarClipboard()},
 				{"commands", tx.RemoteDesktopToolbarCommands()},
+				{"mini_monitor", tx.RemoteDesktopMiniMonitor()},
 				{"debug", tx.RemoteDesktopToolbarDebug()},
 			} {
 				it := item
@@ -529,9 +531,14 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 			})
 			return
 		}
-		panel.Margin(6, 0, 0, 0).Width(284).Padding(12).Gap(10).Radius(13).
+		panel.Margin(6, 0, 0, 0).Width(284).Radius(13).
 			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(func() {
+			// With the toolbar's switches open it is taller than a small window.
+			ui.Scroll(c.Key("rd-info-scroll")).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(12).Gap(10).Shrink(0).Children(renderContent)
+			})
+		})
 	})
 }
 

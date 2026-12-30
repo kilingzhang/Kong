@@ -77,6 +77,7 @@ func TestScheduledTasksControllerLifecycle(t *testing.T) {
 			Sessions: []agentproto.Session{
 				{ID: "sess-1", ProjectID: "proj-1", Title: "Main"},
 				{ID: "sess-arch", ProjectID: "proj-1", Title: "Old", ArchivedAt: ptrInt64(1)},
+				{ID: "sess-bot", ProjectID: "proj-1", Title: "A Bot's own work", BotID: "b1"},
 			},
 		},
 	}

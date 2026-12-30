@@ -687,6 +687,7 @@ func TestWaitingBots(t *testing.T) {
 		bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary, v.UnreadCount = true, 3 }),
 		bot("b2", "Triage", func(v *agentproto.BotView) { v.AttentionCount = 2 }),
 		bot("b3", "Reviewer", nil),
+		bot("b4", "Put away", func(v *agentproto.BotView) { v.Hidden, v.UnreadCount, v.AttentionCount = true, 1, 1 }),
 	)
 	if n, attention := New(app).Waiting(); n != 2 || attention != 1 {
 		t.Fatalf("waiting = %d bots, %d need the user", n, attention)

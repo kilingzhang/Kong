@@ -110,12 +110,12 @@ func (r *roster) renderAppsRow(c *ui.Context) {
 }
 
 // waiting keeps the Bots that have something new or need the user. Those that
-// need the user come first.
+// need the user come first. A hidden Bot stays under Hidden.
 func waiting(list []agentchat.BotEntry) []agentchat.BotEntry {
 	var needs, unread []agentchat.BotEntry
 	for _, e := range list {
 		switch {
-		case e.Offline:
+		case e.Offline || e.Hidden:
 		case e.NeedsUser():
 			needs = append(needs, e)
 		case e.UnreadCount > 0:

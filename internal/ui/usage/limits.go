@@ -239,12 +239,16 @@ func (u *Controller) renderUsageLimitsSection(
 
 	var hostErrors []string
 	onlyAPIKey, antigravityAuthUnavailable := false, false
+	hiddenProviders := u.usageHiddenProvidersSet()
 	for _, sid := range targetIDs {
 		if e := u.HostData.LimitsErr[sid]; e != "" {
 			hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+e)
 		}
 		if snap, ok := u.Limits[sid]; ok {
 			for _, acct := range snap.Accounts {
+				if hiddenProviders[acct.Driver] {
+					continue
+				}
 				if acct.UnavailableReason == "apiKey" {
 					onlyAPIKey = true
 				}

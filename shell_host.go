@@ -302,11 +302,13 @@ func (h *shellHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
 	return shortcutsui.Parse(shortcutsui.Key(h.a.prefs.Shortcuts, id))
 }
 
+// ScreensaverSessionSummary counts the working chats as the session list does.
+// What waits for the user counts in side chats and subagents as well.
 func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
 	var runningCount, pendingTotal int
 	var firstPendingID, fallbackPendingID string
-	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
-		if sess.HasActiveWork() {
+	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
+		if sess.HasActiveWork() && !sess.IsHiddenChild() {
 			runningCount++
 		}
 		pc := sess.PendingCount

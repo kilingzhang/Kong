@@ -381,7 +381,7 @@ func (c *ScheduledTasksController) DestinationSessionsForProject(projectID strin
 	idx := c.host.IndexSnapshot()
 	out := make([]agentproto.Session, 0)
 	for _, sess := range idx.Sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsHiddenBotSession() || sess.IsCreation() {
 			continue
 		}
 		if sess.ProjectID == projectID {

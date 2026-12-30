@@ -324,6 +324,32 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 		t.Fatalf("info popover missing HEVC 4:4:4 switch; texts=%v", tt.Texts())
 	}
 	saveRemoteHostSnapshot(t, tt, "routea-desktop-info-zh")
+	// Every button that can be hidden has its switch.
+	st.appShot.toolbarCustomOpen = true
+	tt.Frame()
+	tt.Advance(time.Second)
+	saveRemoteHostSnapshot(t, tt, "routea-desktop-toolbar-list-zh")
+	for id, name := range map[string]string{"privacy": h.Tx(nil).RemoteDesktopPrivacyTitle(), "mini_monitor": h.Tx(nil).RemoteDesktopMiniMonitor()} {
+		// The button in the toolbar has the same name and lies above its switch.
+		var row ui.Rect
+		for _, info := range tt.AccessAll() {
+			if info.Name == name && info.Bounds.Y > row.Y {
+				row = info.Bounds
+			}
+		}
+		tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+		if !h.IsToolbarItemHidden(id) {
+			t.Fatalf("%s has no switch; texts=%v", id, tt.Texts())
+		}
+		h.ToggleToolbarItemHidden(id)
+	}
+	// The switches make it taller than the window, and its end can be reached.
+	tt.Scroll(220, 600, 0, 2000)
+	tt.Advance(time.Second)
+	if btn, ok := tt.Access(h.Tx(nil).RemoteDesktopReconnect()); !ok || btn.Bounds.Y+btn.Bounds.H > 780 {
+		t.Fatalf("Reconnect is out of reach: %+v", btn.Bounds)
+	}
+	st.appShot.toolbarCustomOpen = false
 	st.menusA.infoMenuOpen = false
 	st.menusA.targetMenuOpen = true
 	tt.Frame()

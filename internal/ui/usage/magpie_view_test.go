@@ -407,6 +407,20 @@ func TestLimitsShowMagpieAccounts(t *testing.T) {
 	}
 }
 
+// The empty page explains only the providers that are shown.
+func TestHiddenProviderLeavesTheEmptyPage(t *testing.T) {
+	hs := newSpendPanelHarness(t, false, false, "en", map[string]kongproto.LimitsSnapshot{kit.LocalServerID: {Accounts: []kongproto.ProviderAccountLimits{
+		{Driver: kongproto.ProviderAntigravity, AccountKey: "antigravity", UnavailableReason: "authUnavailable"},
+	}}})
+	hs.u.host.UsagePrefs().Metric = "limits"
+	tx := locales.In("en")
+	hs.tt.Frame()
+	requireSpendTexts(t, hs.tt, []string{tx.UsageLimitsAntigravityAuthUnavailable()}, nil)
+	hs.u.toggleUsageProviderHidden(kongproto.ProviderAntigravity)
+	hs.tt.Frame()
+	requireSpendTexts(t, hs.tt, []string{tx.UsageLimitsEmptyBody()}, []string{tx.UsageLimitsAntigravityAuthUnavailable()})
+}
+
 // A finger marks a bar, which shows its numbers, and a button opens its day.
 func TestMagpieBarUnderAFinger(t *testing.T) {
 	u, _, tt := openMagpieTab(t, "en", true, true)
