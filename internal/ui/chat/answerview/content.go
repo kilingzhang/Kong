@@ -58,11 +58,12 @@ func drawText(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 		look.color = v.Tones.Secondary
 	}
 	if tone := n.String("tone"); tone != "" && tone != "neutral" {
-		look.color = toneColor(v.T, v.P, normalizeTone(tone))
+		look.color = toneColor(v.T, v.P, tone)
 	}
 	if n.Bool("bold") {
 		look.weight = 600
 	}
+	look.align = v.align
 	switch n.String("align") {
 	case "center":
 		look.align = ui.Center
@@ -367,8 +368,9 @@ func drawIcon(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	if tone := normalizeTone(n.String("tone")); tone != "neutral" {
 		col = toneColor(v.T, v.P, tone)
 	}
+	size := sizeOf(n, "size", 13, kit.UIIconSize, 22)
 	v.inline(ui.Box(c.Key(keys.el("-icon")))).Shrink(0).Center().Children(func() {
-		icon.StandardView(c, col)
+		icon.DrawView(c, size, col, icon.Weight, true)
 	})
 }
 

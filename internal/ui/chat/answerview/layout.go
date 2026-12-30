@@ -65,9 +65,13 @@ func drawStack(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth in
 	if a := n.String("align"); a != "" {
 		col.AlignItems(alignOf(a, ui.Stretch))
 	}
-	width := measured(col, v.Width)
+	inner := v.within(measured(col, v.Width))
+	switch a := alignOf(n.String("align"), ui.Start); a {
+	case ui.Center, ui.End:
+		inner.align = a
+	}
 	col.Children(func() {
-		drawChildren(c, v.within(width), n.Children, keys.State, depth+1)
+		drawChildren(c, inner, n.Children, keys.State, depth+1)
 	})
 }
 
@@ -103,7 +107,7 @@ func drawRow(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int)
 	}
 	gap := gapOf(n, "gap", 8)
 	row := ui.Row(c.Key(keys.el("-row"))).FillWidth().MinWidth(0).Gap(gap).
-		AlignItems(alignOf(n.String("align"), ui.Center)).Justify(alignOf(n.String("justify"), ui.Start))
+		AlignItems(alignOf(n.String("align"), ui.Center)).Justify(alignOf(n.String("justify"), v.align))
 	// One block beside content takes the room the content leaves, as a
 	// message beside its avatar; several share the row and wrap.
 	if n.String("wrap") != "false" && blocks != 1 {

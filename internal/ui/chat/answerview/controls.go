@@ -113,6 +113,18 @@ func drawInput(c *ui.Context, v View, n *answerui.Node, keys blockKeys, multilin
 			in = kit.SettingsTextArea(c, keys.el("-input"), &ctl.text, label, rows*line+16, max(rows, 8)*line+16)
 		} else {
 			in = kit.SettingsTextField(c, keys.el("-input"), &ctl.text, label, n.String("placeholder"), 0).FillWidth()
+			switch strings.ToLower(strings.TrimSpace(n.String("type"))) {
+			case "password":
+				in.Password()
+			case "number":
+				in.Keyboard(ui.KeyboardDecimal)
+			case "email":
+				in.Keyboard(ui.KeyboardEmail)
+			case "tel":
+				in.Keyboard(ui.KeyboardPhone)
+			case "url":
+				in.Keyboard(ui.KeyboardURL)
+			}
 		}
 		if multiline {
 			in.Placeholder(n.String("placeholder"))

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kong/internal/childproc"
+	"kong/internal/genui"
 )
 
 // PreviewArg is the argument that starts Kong's app as the headless renderer
@@ -148,6 +149,11 @@ func checkNodes(nodes []Node) []string {
 		}
 		if c.Kind == KindData && n.Block() == nil {
 			out = append(out, fmt.Sprintf("<%s> has nothing to draw: check its attributes against the guidance.", n.Type))
+		}
+		if n.Type == "List" && n.String("variant") != "checklist" {
+			if b := n.Block(); b != nil && slices.ContainsFunc(b.Items, func(it genui.UIBlockItem) bool { return it.Checked }) {
+				out = append(out, "<List> shows checked only with variant=\"checklist\".")
+			}
 		}
 		if n.Type == "Image" {
 			if src := strings.TrimSpace(n.String("src")); !strings.HasPrefix(src, "https://") {

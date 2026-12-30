@@ -38,8 +38,9 @@ func longestWordWidth(c *ui.Context, text string, size float32, weight int) floa
 	return w
 }
 
+// toneColor is the color of a tone, by any of its names.
 func toneColor(t *ui.Theme, p kit.Palette, tone string) ui.Color {
-	switch tone {
+	switch normalizeTone(tone) {
 	case "positive":
 		if t != nil && t.Dark {
 			return ui.RGB(64, 201, 119)
@@ -63,7 +64,7 @@ func toneColor(t *ui.Theme, p kit.Palette, tone string) ui.Color {
 }
 
 func chartSeriesColor(t *ui.Theme, p kit.Palette, tone string, idx int) ui.Color {
-	if tone != "" && tone != "neutral" {
+	if normalizeTone(tone) != "neutral" {
 		return toneColor(t, p, tone)
 	}
 	switch idx % 6 {
@@ -198,7 +199,7 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 				ctx.noteCut(c, value, "The Metric value", item.Value, valueSize, kit.WeightStrong)
 				if item.Delta != "" {
 					deltaColor := toneColor(ctx.T, ctx.P, item.Tone)
-					if item.Tone == "" || item.Tone == "neutral" {
+					if normalizeTone(item.Tone) == "neutral" {
 						deltaColor = ctx.Tones.Secondary
 					}
 					ui.Row(c.Key(fmt.Sprintf("%s-d-%d", keys.Elem, idx))).AlignItems(ui.Center).Children(func() {
@@ -216,7 +217,48 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 // labelValue is one labeled value of a list or a comparison.
 type labelValue struct {
 	Key, Label, Sub, Value, Tone string
-	FontSize                     float32
+	// Badge and Status are pills before the value.
+	Badge, Status string
+	FontSize      float32
+}
+
+// drawPill shows a word or two on a tint of col.
+func drawPill(c *ui.Context, ctx View, text string, col ui.Color) {
+	ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(col.Alpha(0.12)).Children(func() {
+		ui.Text(c, text).FontSize(ctx.fs(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
+	})
+}
+
+// drawItemEnd shows what a list's item has besides its title and subtitle,
+// at the end of its row: the badge, the status in col, then the value, by
+// draw. They wrap where the row runs short, so that none is left out.
+func drawItemEnd(c *ui.Context, ctx View, badge, status string, col ui.Color, draw func()) {
+	badge, status = strings.TrimSpace(badge), strings.TrimSpace(status)
+	if badge == "" && status == "" {
+		if draw != nil {
+			draw()
+		}
+		return
+	}
+	ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(62).Children(func() {
+		if badge != "" {
+			drawPill(c, ctx, badge, ctx.Tones.Secondary)
+		}
+		if status != "" {
+			drawPill(c, ctx, status, col)
+		}
+		if draw != nil {
+			draw()
+		}
+	})
+}
+
+// toneOrAccent is the color of a tone, the accent without one.
+func toneOrAccent(ctx View, tone string) ui.Color {
+	if normalizeTone(tone) == "neutral" {
+		return ctx.P.Accent
+	}
+	return toneColor(ctx.T, ctx.P, tone)
 }
 
 // drawLabelValue shows a label and its value on one row: the label
@@ -232,20 +274,43 @@ func drawLabelValue(c *ui.Context, ctx View, lv labelValue) {
 				ui.Text(c, sub).FontSize(kit.Smaller(fontSize)).TextColor(ctx.Tones.Tertiary)
 			}
 		})
-		if value == "" {
-			return
+		// Beside pills the value takes the width of the end they share.
+		maxWidth := float32(62)
+		if lv.Badge != "" || lv.Status != "" {
+			maxWidth = 100
 		}
-		if tone != "" && tone != "neutral" {
-			colr := toneColor(ctx.T, ctx.P, tone)
-			ui.Box(c).Padding(2, 7).Radius(5).Background(colr.Alpha(0.12)).Shrink(1).MinWidth(0).
-				MaxWidthPercent(62).Children(func() {
-				ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(colr).TextAlign(ui.End)
-			})
-			return
+		var draw func()
+		switch {
+		case value == "":
+		case normalizeTone(tone) != "neutral" && lv.Status == "":
+			draw = func() {
+				colr := toneColor(ctx.T, ctx.P, tone)
+				ui.Box(c).Padding(2, 7).Radius(5).Background(colr.Alpha(0.12)).Shrink(1).MinWidth(0).
+					MaxWidthPercent(maxWidth).Children(func() {
+					ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(colr).TextAlign(ui.End)
+				})
+			}
+		default:
+			// A status takes the tone, and the value stays plain.
+			draw = func() {
+				ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).FontFeatures("tnum").
+					TextColor(ctx.P.Text).TextAlign(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(maxWidth)
+			}
 		}
-		ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).FontFeatures("tnum").
-			TextColor(ctx.P.Text).TextAlign(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(62)
+		drawItemEnd(c, ctx, lv.Badge, lv.Status, toneOrAccent(ctx, tone), draw)
 	})
+}
+
+// drawItemValue is the value of a timeline's or a checklist's item, nil
+// without one.
+func drawItemValue(c *ui.Context, ctx View, value string) func() {
+	if value = strings.TrimSpace(value); value == "" {
+		return nil
+	}
+	return func() {
+		ui.Text(c, value).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).FontFeatures("tnum").
+			TextColor(ctx.Tones.Secondary).TextAlign(ui.End).Shrink(1).MinWidth(0)
+	}
 }
 
 func drawListBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
@@ -270,7 +335,8 @@ func drawListBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 				ui.Box(c.Key(fmt.Sprintf("%s-kvp-%d", keys.Elem, idx))).FillWidth().MinWidth(0).Padding(8, 2).Children(func() {
 					drawLabelValue(c, ctx, labelValue{
 						Key: fmt.Sprintf("%s-kv-%d", keys.Elem, idx), Label: title,
-						Sub: item.Subtitle, Value: item.Value, Tone: item.Tone, FontSize: ctx.fs(kit.FontBody),
+						Sub: item.Subtitle, Value: item.Value, Tone: item.Tone, Badge: item.Badge, Status: item.Status,
+						FontSize: ctx.fs(kit.FontBody),
 					})
 				})
 			}
@@ -283,9 +349,11 @@ func drawListBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 }
 
 func drawTimelineItem(c *ui.Context, ctx View, keys blockKeys, idx int, last bool, title string, item genui.UIBlockItem) {
-	dotColor := toneColor(ctx.T, ctx.P, item.Tone)
-	if item.Tone == "" || item.Tone == "neutral" {
-		dotColor = ctx.P.Accent
+	dotColor := toneOrAccent(ctx, item.Tone)
+	status, badge := item.Status, item.Badge
+	if strings.TrimSpace(status) == "" {
+		// Alone, either takes the color of the item's dot.
+		status, badge = badge, ""
 	}
 	ui.Row(c.Key(fmt.Sprintf("%s-tl-%d", keys.Elem, idx))).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(14).Shrink(0).AlignItems(ui.Center).Children(func() {
@@ -298,15 +366,7 @@ func drawTimelineItem(c *ui.Context, ctx View, keys blockKeys, idx int, last boo
 		ui.Column(c).Grow(1).MinWidth(0).Padding(0, 0, 12, 0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, title).FontSize(ctx.fs(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0)
-				badge := item.Status
-				if badge == "" {
-					badge = item.Badge
-				}
-				if badge != "" {
-					ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(dotColor.Alpha(0.12)).Children(func() {
-						ui.Text(c, badge).FontSize(ctx.fs(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(dotColor).SingleLine()
-					})
-				}
+				drawItemEnd(c, ctx, badge, status, dotColor, drawItemValue(c, ctx, item.Value))
 			})
 			if item.Subtitle != "" {
 				ui.Text(c, item.Subtitle).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary)
@@ -354,9 +414,7 @@ func drawChecklistItem(c *ui.Context, ctx View, keys blockKeys, idx int, title s
 					ui.Text(c, item.Subtitle).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary)
 				}
 			})
-			if item.Badge != "" {
-				ui.Text(c, item.Badge).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary).SingleLine().Shrink(0)
-			}
+			drawItemEnd(c, ctx, item.Badge, item.Status, toneOrAccent(ctx, item.Tone), drawItemValue(c, ctx, item.Value))
 		})
 	})
 	btn.OnClick(func() {
@@ -416,7 +474,7 @@ func drawComparisonBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBl
 }
 
 func drawCalloutBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
-	tone := calloutTone(ctx, blk.Tone)
+	tone := toneOrAccent(ctx, blk.Tone)
 	ui.Row(c.Key(keys.el("-callout"))).FillWidth().MinWidth(0).Radius(9).
 		Background(tone.Alpha(0.08)).Border(0.5, tone.Alpha(0.24)).Clip().
 		AlignItems(ui.Stretch).Children(func() {
@@ -532,7 +590,7 @@ func drawCallout(c *ui.Context, ctx View, n *answerui.Node, keys blockKeys, blk 
 		drawCalloutBlock(c, ctx, keys, blk)
 		return
 	}
-	tone := calloutTone(ctx, blk.Tone)
+	tone := toneOrAccent(ctx, blk.Tone)
 	ui.Row(c.Key(keys.el("-callout"))).FillWidth().MinWidth(0).Radius(9).
 		Background(tone.Alpha(0.08)).Border(0.5, tone.Alpha(0.24)).Clip().
 		AlignItems(ui.Stretch).Children(func() {
@@ -544,11 +602,4 @@ func drawCallout(c *ui.Context, ctx View, n *answerui.Node, keys blockKeys, blk 
 			drawChildren(c, ctx.within(ctx.Width-27), n.Children, keys.State, depth+1)
 		})
 	})
-}
-
-func calloutTone(ctx View, tone string) ui.Color {
-	if tone == "" || tone == "neutral" {
-		return ctx.P.Accent
-	}
-	return toneColor(ctx.T, ctx.P, tone)
 }

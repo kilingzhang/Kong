@@ -101,15 +101,18 @@ type View struct {
 	// inRow tells the component sits in a Row, where it keeps the row's
 	// height; elsewhere one sized by its content sits at the start.
 	inRow bool
+	// align is where a Stack puts components sized by their content, and
+	// text: at the start unless it says otherwise.
+	align ui.Align
 }
 
 func (v View) compact() bool { return v.Width < compactWidth }
 
 // inline places a component sized by its content: at the start of a column,
-// rather than stretched across it.
+// or where its Stack aligns it, rather than stretched across it.
 func (v View) inline(el ui.Element) ui.Element {
 	if !v.inRow {
-		el.AlignSelf(ui.Start)
+		el.AlignSelf(v.align)
 	}
 	return el
 }
@@ -123,9 +126,10 @@ func (v View) fs(size float32) float32 {
 	return size * v.Scale
 }
 
-// within is the view for content inside a box width wide.
+// within is the view for content inside a box width wide, which aligns its
+// own.
 func (v View) within(width float32) View {
-	v.Width = max(1, width)
+	v.Width, v.align = max(1, width), ui.Start
 	return v
 }
 
