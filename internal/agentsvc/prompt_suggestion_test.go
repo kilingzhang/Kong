@@ -46,7 +46,7 @@ func TestSampledPromptSuggestionReleasesRuntimeLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.maybeSamplePromptSuggestion(sess, "thread-1", "turn-1", TurnOutcome{}, false, false)
+	svc.maybeSamplePromptSuggestion(sess, "thread-1", "turn-1", TurnOutcome{}, false)
 
 	// TryLock keeps a regression a test failure instead of a hung test binary.
 	deadline := time.Now().Add(5 * time.Second)

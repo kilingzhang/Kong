@@ -171,8 +171,8 @@ func (h *sidebarHost) SessionSelectionDisplay(tx locales.Messages, sess agentpro
 	return h.a.chatCtrl().AgentSessionSelectionDisplay(tx, sess)
 }
 func (h *sidebarHost) SessionTitleText(title string) string { return chat.AgentSessionTitleText(title) }
-func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
-	return chat.AgentTitleRegenBlockedReason(tx, sess, turnRunning)
+func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session) string {
+	return chat.AgentTitleRegenBlockedReason(tx, sess)
 }
 func (h *sidebarHost) IsUntouchedEmptySession(s agentproto.Session) bool {
 	return chat.IsUntouchedEmptySession(s)

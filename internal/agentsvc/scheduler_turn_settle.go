@@ -51,11 +51,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 
 	case "agent_delta":
 		if ev.Delta != "" {
-			s.sched.schedMu.Lock()
-			if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
-				tr.appendAssistantDelta(ev.ItemID, ev.Delta)
-			}
-			s.sched.schedMu.Unlock()
+			s.noteAnswerDelta(sessionID, ev.ItemID, ev.Delta)
 		}
 		s.batcher.Add(ev)
 		return
@@ -132,11 +128,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 				ev.Text = cleaned
 			}
 			if (ev.Item.Kind == "assistant" || ev.Item.Kind == "commentary") && ev.Item.Text != "" {
-				s.sched.schedMu.Lock()
-				if tr := s.sched.turnTrackBySess[sessionID]; tr != nil && tr.assistantText.Len() == 0 {
-					tr.assistantText.WriteString(ev.Item.Text)
-				}
-				s.sched.schedMu.Unlock()
+				s.noteAnswerItem(sessionID, ev.Item.Text)
 			}
 			s.dropRestrictedAnswerText(sessionID, *ev.Item)
 			if ev.Item.Kind == "compaction" && strings.EqualFold(strings.TrimSpace(ev.Item.Status), "completed") {
@@ -542,8 +534,10 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		if !sess.IsSubagent() && (outcome.completed() || outcome.Status == "failed") && outcome.TurnID != "" && !willDrainQueue {
 			s.sched.triage.updateTurnTriageOnSettled(sess, settledEpoch, outcome)
 		}
+		if (outcome.completed() || outcome.Status == "interrupted") && outcome.TurnID != "" {
+			s.titleAfterTurn(sessionID, outcome)
+		}
 		if !sess.IsSubagent() && outcome.completed() && outcome.TurnID != "" {
-			nativeTitleSample := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID, outcome, willDrainQueue)
 			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 				s.invalidatePromptSuggestion(sessionID)
 				if len(restoreItems) > 0 {
@@ -558,7 +552,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			if !willDrainQueue {
 				driverSuggested := s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID) ||
 					s.driverPromptSuggestionForTurn(sessionID, outcome.TurnID)
-				s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID, outcome, nativeTitleSample, driverSuggested)
+				s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID, outcome, driverSuggested)
 			}
 			return
 		}

@@ -86,6 +86,7 @@ type activeTurnTracking struct {
 	lastRetryError       string
 	isRateLimited        bool
 	isTransientFault     bool
+	titleTimer           *time.Timer // set until the early title of the turn is due
 }
 
 // turnDirection records who directs a turn: what started it, and whether
@@ -115,6 +116,33 @@ func (tr *activeTurnTracking) appendAssistantDelta(itemID, delta string) {
 	}
 	tr.assistantText.WriteString(delta)
 	tr.lastDeltaItemID = itemID
+}
+
+// noteAnswerDelta records streamed answer text of the running turn.
+func (s *Service) noteAnswerDelta(sessionID, itemID, delta string) {
+	s.noteAnswer(sessionID, func(tr *activeTurnTracking) { tr.appendAssistantDelta(itemID, delta) })
+}
+
+// noteAnswerItem records a finished answer item of an engine that streams none.
+func (s *Service) noteAnswerItem(sessionID, text string) {
+	s.noteAnswer(sessionID, func(tr *activeTurnTracking) {
+		if tr.assistantText.Len() == 0 {
+			tr.assistantText.WriteString(text)
+		}
+	})
+}
+
+func (s *Service) noteAnswer(sessionID string, record func(tr *activeTurnTracking)) {
+	titleDue := false
+	s.sched.schedMu.Lock()
+	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+		record(tr)
+		titleDue = tr.takeTitleDue(sessionTitleFirstWords)
+	}
+	s.sched.schedMu.Unlock()
+	if titleDue {
+		s.titleDuringTurn(sessionID)
+	}
 }
 
 // dropAssistantItemText removes the text that one answer item streamed before the provider

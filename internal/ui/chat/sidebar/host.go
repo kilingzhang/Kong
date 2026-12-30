@@ -230,7 +230,7 @@ type Host interface {
 	EffectiveSessionEngine(sess agentproto.Session) string
 	SessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) SessionSelectionDisplay
 	SessionTitleText(title string) string
-	TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string
+	TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session) string
 	IsUntouchedEmptySession(sess agentproto.Session) bool
 	SessionCopyID(sess agentproto.Session) string
 	FormatTurnStallText(tx locales.Messages, now time.Time, stall *agentproto.SessionStallState) string

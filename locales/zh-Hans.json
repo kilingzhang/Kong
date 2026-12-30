@@ -590,7 +590,6 @@
   "agentRegeneratingTitle": "正在生成标题…",
   "agentTitleUnchangedToast": "标题没有变化",
   "agentTitleRegenBlockedPending": "正在生成标题，稍等一下。",
-  "agentTitleRegenBlockedRunning": "会话正在运行，这一轮结束后再重新生成。",
   "agentTitleRegenBlockedArchived": "会话已归档，先恢复会话再重新生成。",
   "agentTitleRegenBlockedCreation": "创造模式会话保持自己的标题。",
   "agentTitleRegenBlockedNoThread": "这个会话还没有对话线程，先发一条消息。",

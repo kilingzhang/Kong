@@ -176,7 +176,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			threadItems = append(threadItems, kit.ActionSheetItem{
 				Label:    regenLbl,
 				Icon:     &regenIc,
-				Disabled: turnRunning || (hasSess && sess.TitlePending),
+				Disabled: hasSess && sess.TitlePending,
 				Run:      func() { w.host.RegenerateSessionTitle(sid) },
 			})
 			refIc := kit.RefreshIcon

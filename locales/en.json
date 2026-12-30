@@ -731,7 +731,6 @@
   "agentRegeneratingTitle": "Regenerating…",
   "agentTitleUnchangedToast": "Title unchanged",
   "agentTitleRegenBlockedPending": "Already generating.",
-  "agentTitleRegenBlockedRunning": "Wait for this turn to end.",
   "agentTitleRegenBlockedArchived": "Reopen it first.",
   "agentTitleRegenBlockedCreation": "Creation Mode keeps its title.",
   "agentTitleRegenBlockedNoThread": "Send a message first.",

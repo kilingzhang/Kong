@@ -551,14 +551,12 @@ func (a *Controller) HandleAgentTitleEvent(ev agentproto.TitleEvent) {
 	}
 }
 
-// codexTitleRegenBlockedReason says why Regenerate Title cannot run right now;
-// an empty reason means the action is available.
-func AgentTitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
+// AgentTitleRegenBlockedReason says why Regenerate Title cannot run right now;
+// an empty reason means the action is available, also while a turn works.
+func AgentTitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session) string {
 	switch {
 	case sess.TitlePending:
 		return tx.AgentTitleRegenBlockedPending()
-	case turnRunning:
-		return tx.AgentTitleRegenBlockedRunning()
 	case sess.ArchivedAt != nil:
 		return tx.AgentTitleRegenBlockedArchived()
 	case sess.IsCreation():

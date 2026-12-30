@@ -852,10 +852,6 @@ func (s *Service) NotifyIndexChanged(snap agentproto.IndexSnapshot) {
 	s.notifyIndexChanged(snap)
 }
 
-func (s *Service) SessionTitlePrompt(sess agentproto.Session, regenerate bool) string {
-	return s.sessionTitlePrompt(sess, regenerate)
-}
-
 func (s *Service) ImportExternalThread(projID string, rec agentproto.ThreadImportRecord) (agentproto.Session, bool, error) {
 	if s == nil || s.store == nil {
 		return agentproto.Session{}, false, ErrUnsupportedCapability

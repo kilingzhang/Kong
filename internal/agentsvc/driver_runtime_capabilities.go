@@ -166,7 +166,7 @@ type SkillsReloadProvider interface {
 	ListUnionProjectSkills(ctx context.Context, proj agentproto.Project, forceReload bool) ([]agentproto.SkillMeta, error)
 }
 
-// SamplingDriver executes and cancels side-effect-free thread text sampling (titles, prompt suggestions, handoffs).
+// SamplingDriver executes and cancels side-effect-free thread text sampling (prompt suggestions, task analysis, handoffs).
 type SamplingDriver interface {
 	SampleThreadText(ctx context.Context, req ThreadSampleRequest) (ThreadSampleResult, error)
 	CancelThreadSample(reqID string)
@@ -225,9 +225,10 @@ type InstanceConfigDirResolver interface {
 	AllConfigDirs() []string
 }
 
-// SessionTitleGenerator generates a concise session title from persisted conversation turns.
+// SessionTitleGenerator answers a title prompt with a small request of its own,
+// beside the conversation of sess, so it also works while a turn runs.
 type SessionTitleGenerator interface {
-	GenerateSessionTitle(ctx context.Context, sess agentproto.Session, force bool) (string, error)
+	GenerateSessionTitle(ctx context.Context, sess agentproto.Session, prompt string) (string, error)
 }
 
 // BinaryChangeObserver reacts when the managed CLI binary configuration, path, or state changes.

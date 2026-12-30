@@ -324,6 +324,7 @@ func (svc *Service) initRuntimeState(opts Options) {
 		inFlightSamples:       make(map[string]*inFlightPromptSample),
 		titleSamples:          make(map[string]*inFlightTitleSample),
 		titleAttempts:         make(map[string]int),
+		titleWait:             sessionTitleWait,
 	}
 	svc.reqs = pendingRequestStore{
 		pendingReqs: make(map[string]*pendingRequestEntry),

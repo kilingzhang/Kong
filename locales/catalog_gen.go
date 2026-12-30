@@ -5512,16 +5512,6 @@ func (msgs Messages) AgentTitleRegenBlockedPending() string {
 	return Catalog.Format(msgs.locale, "agentTitleRegenBlockedPending", nil)
 }
 
-// AgentTitleRegenBlockedRunning says "Wait for this turn to end."
-// in the language the app shows.
-func AgentTitleRegenBlockedRunning() string { return In(i18n.Locale()).AgentTitleRegenBlockedRunning() }
-
-// AgentTitleRegenBlockedRunning says "Wait for this turn to end."
-// in the language of msgs.
-func (msgs Messages) AgentTitleRegenBlockedRunning() string {
-	return Catalog.Format(msgs.locale, "agentTitleRegenBlockedRunning", nil)
-}
-
 // AgentTitleRegenBlockedArchived says "Reopen it first."
 // in the language the app shows.
 func AgentTitleRegenBlockedArchived() string {

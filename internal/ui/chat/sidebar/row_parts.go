@@ -499,7 +499,7 @@ func (s *Controller) buildSidebarSessionTailMenuItems(sess agentproto.Session, t
 			Label: regenLbl,
 			Icon:  &regenIc,
 			Run: func() {
-				if reason := s.h.TitleRegenBlockedReason(tx, sess, turnRunning); reason != "" {
+				if reason := s.h.TitleRegenBlockedReason(tx, sess); reason != "" {
 					s.h.ShowActionBlockedToast(tx.AgentRegenerateTitle(), reason)
 				} else {
 					s.h.RegenerateSessionTitle(sess.ID)

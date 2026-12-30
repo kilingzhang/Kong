@@ -436,36 +436,14 @@ func TestGatewayAuxSourceResolution(t *testing.T) {
 	}
 }
 
-// auxWantTitlePlan is the title generator an engine gets from a gateway kind:
-// "none", "default" (default model only), or "dedicated" (background model).
-func auxWantTitlePlan(engine string, messageCount int, gateway string) (titleGenerator, bool) {
-	switch gateway {
-	case "dedicated":
-		return titleGeneratorGateway, true
-	case "default":
-		switch engine {
-		case agentproto.EngineAntigravity:
-			if messageCount > 1 {
-				return titleGeneratorGateway, true
-			}
-			return titleGeneratorUpstream, true
-		case agentproto.EngineCodex, agentproto.EngineClaude:
-			return titleGeneratorNative, true
-		}
-		return titleGeneratorGateway, true
-	}
-	switch engine {
-	case agentproto.EngineCodex, agentproto.EngineClaude:
-		return titleGeneratorNative, false
-	case agentproto.EngineAntigravity:
-		return titleGeneratorUpstream, false
-	}
-	return titleGeneratorNone, false
-}
-
-func TestAutoTitlePlanChoosesGeneratorPerEngine(t *testing.T) {
+// An engine with a title generator keeps it, Antigravity waits for its own
+// service during the first turn, and a dedicated background model writes for
+// everybody.
+func TestSessionTitlePlanChoosesGeneratorPerEngine(t *testing.T) {
 	stub := newAuxGatewayStub(t)
 	env := newAuxTestEnv(t, nil)
+	env.svc.RegisterDriver(newTitlingDriver(agentproto.DriverCodex))
+	env.svc.RegisterDriver(newTitlingDriver(agentproto.DriverClaude))
 	gateways := []struct{ kind, backgroundModel, defaultModel string }{
 		{kind: "none"},
 		{kind: "default", backgroundModel: "", defaultModel: "main-model"},
@@ -477,21 +455,23 @@ func TestAutoTitlePlanChoosesGeneratorPerEngine(t *testing.T) {
 		agentproto.EngineGrok, agentproto.EngineKimi,
 	} {
 		t.Run(engine, func(t *testing.T) {
+			hasNative := engine == agentproto.EngineCodex || engine == agentproto.EngineClaude
 			for _, gateway := range gateways {
 				env.svc.aiProviders = nil
 				if gateway.kind != "none" {
 					env.svc.aiProviders = newAuxGatewayRegistry(t, stub, gateway.backgroundModel, gateway.defaultModel)
 				}
+				dedicated := gateway.kind == "dedicated"
 				for _, messageCount := range []int{1, 2} {
-					sess := agentproto.Session{UserSelection: auxProfile(engine), MessageCount: messageCount}
-					plan := env.svc.autoTitlePlan(sess)
-					wantKind, wantGateway := auxWantTitlePlan(engine, messageCount, gateway.kind)
-					if plan.kind != wantKind || plan.hasGateway() != wantGateway {
-						t.Fatalf("%s gateway=%q messages=%d: plan = kind %d gateway %v; want kind %d gateway %v",
-							engine, gateway.kind, messageCount, plan.kind, plan.hasGateway(), wantKind, wantGateway)
+					plan := env.svc.sessionTitlePlan(agentproto.Session{UserSelection: auxProfile(engine), MessageCount: messageCount})
+					if got, want := plan.native != nil, hasNative && !dedicated; got != want {
+						t.Fatalf("%s gateway=%q: native = %v, want %v", engine, gateway.kind, got, want)
 					}
-					if wantGateway && plan.gateway.model != firstNonEmptyString(gateway.backgroundModel, gateway.defaultModel) {
-						t.Fatalf("%s gateway=%q: gateway model = %q", engine, gateway.kind, plan.gateway.model)
+					if got, want := plan.waitUpstream, engine == agentproto.EngineAntigravity && messageCount == 1 && !dedicated; got != want {
+						t.Fatalf("%s gateway=%q messages=%d: waits for upstream = %v, want %v", engine, gateway.kind, messageCount, got, want)
+					}
+					if got, want := plan.gateway.model, firstNonEmptyString(gateway.backgroundModel, gateway.defaultModel); got != want {
+						t.Fatalf("%s gateway=%q: gateway model = %q, want %q", engine, gateway.kind, got, want)
 					}
 				}
 			}
@@ -509,9 +489,10 @@ func TestGatewayAuxPromptsCarryModelAndConversation(t *testing.T) {
 	ctx := context.Background()
 	conv := []auxMessage{{Role: "USER", Text: auxUserPrompt}, {Role: "ASSISTANT", Text: auxAssistantReply}}
 
-	title, err := gatewaySessionTitle(ctx, SessionTitlePrompt, conv, gw)
+	plan := titlePlan{gateway: gw}
+	title, _, err := env.svc.writeSessionTitle(ctx, agentproto.Session{}, plan, titleSampleAuto, conv)
 	if err != nil || title != auxGatewayTitle {
-		t.Fatalf("gatewaySessionTitle = %q, %v; want %q", title, err, auxGatewayTitle)
+		t.Fatalf("writeSessionTitle = %q, %v; want %q", title, err, auxGatewayTitle)
 	}
 	suggestion, err := gatewayPromptSuggestion(ctx, conv, gw)
 	if err != nil || suggestion != auxSuggestion {
@@ -553,7 +534,7 @@ func TestGatewayAuxPromptsCarryModelAndConversation(t *testing.T) {
 		t.Fatalf("missing reply was not marked: %q", reqs[3].Prompt)
 	}
 
-	if _, err := gatewaySessionTitle(ctx, SessionTitlePrompt, nil, gw); err == nil {
+	if _, _, err := env.svc.writeSessionTitle(ctx, agentproto.Session{}, plan, titleSampleAuto, nil); err == nil {
 		t.Fatal("titling an empty conversation must fail")
 	}
 	if _, err := gatewayPromptSuggestion(ctx, []auxMessage{{Role: "ASSISTANT", Text: "only a reply"}}, gw); err == nil {
@@ -583,27 +564,27 @@ func TestSanitizePromptSuggestionKeepsOneCleanLine(t *testing.T) {
 
 func TestAuxConversationHelpers(t *testing.T) {
 	t.Run("trim keeps the session start and the latest exchange", func(t *testing.T) {
-		conv := make([]auxMessage, 6)
+		conv := make([]auxMessage, 10)
 		for i := range conv {
-			conv[i] = auxMessage{Role: "USER", Text: strings.Repeat("x", gatewayMessageMaxRunes)}
+			conv[i] = auxMessage{Role: "USER", Text: strings.Repeat(string(rune('a'+i)), gatewayMessageMaxRunes)}
 		}
 		got := trimAuxConversation(conv)
-		if len(got) != 3 {
-			t.Fatalf("kept %d messages, want 3: %+v", len(got), got)
+		if len(got) != 6 {
+			t.Fatalf("kept %d messages, want 6: %+v", len(got), got)
 		}
-		if got[0].Text != conv[0].Text || got[1].Text != conv[4].Text || got[2].Text != conv[5].Text {
+		if got[0] != conv[0] || got[1] != conv[5] || got[5] != conv[9] {
 			t.Fatalf("kept the wrong messages: %+v", got)
 		}
 	})
 
 	t.Run("trim never drops the latest user message", func(t *testing.T) {
-		// The session start and the capped final reply exceed the budget on
+		// The session start and the latest exchange exceed the budget on
 		// their own, so the latest question must survive although nothing else
 		// can be dropped.
 		conv := []auxMessage{
-			{Role: "USER", Text: strings.Repeat("问", 500)},
+			{Role: "USER", Text: strings.Repeat("问", gatewayMessageMaxRunes)},
 			{Role: "ASSISTANT", Text: strings.Repeat("答", 300)},
-			{Role: "USER", Text: "再补一个回归测试"},
+			{Role: "USER", Text: strings.Repeat("再", 300)},
 			{Role: "ASSISTANT", Text: strings.Repeat("复", gatewayMessageMaxRunes)},
 		}
 		got := trimAuxConversation(conv)
@@ -787,11 +768,8 @@ func TestDedicatedBackgroundModelSkipsCodexNativeSamplers(t *testing.T) {
 	sess := env.placeholderSession(t, agentproto.EngineCodex)
 	outcome := auxOutcome()
 
-	nativeTitle := env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, false)
-	if nativeTitle {
-		t.Fatal("a dedicated background model must not start the native title sample")
-	}
-	env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, nativeTitle, false)
+	env.svc.titleAfterTurn(sess.ID, outcome)
+	env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, false)
 
 	auxWaitFor(t, "the gateway title", func() bool { return env.session(t, sess.ID).Title == auxGatewayTitle })
 	auxWaitFor(t, "the gateway suggestion", func() bool { return env.storedSuggestion(sess.ID) == auxSuggestion })
@@ -809,163 +787,40 @@ func TestDedicatedBackgroundModelSkipsCodexNativeSamplers(t *testing.T) {
 	}
 }
 
-func TestCodexNativeTitleFailureFallsBackToGateway(t *testing.T) {
-	stub := newAuxGatewayStub(t)
-	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	drv := newAuxSamplingDriver()
-	drv.sampleScript = func(context.Context, ThreadSampleRequest) (ThreadSampleResult, error) {
-		return ThreadSampleResult{}, errors.New("sample source must be idle")
-	}
-	env.svc.RegisterDriver(drv)
-	sess := env.placeholderSession(t, agentproto.EngineCodex)
-	outcome := auxOutcome()
-
-	if !env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, false) {
-		t.Fatal("the native title sample did not start")
-	}
-	auxWaitFor(t, "the gateway title", func() bool { return env.session(t, sess.ID).Title == auxGatewayTitle })
-	auxWaitFor(t, "the title record", func() bool {
-		return env.hasDiag("session.title_sample", "source", string(auxSourceGateway), "status", agentproto.TitleStatusUpdated)
-	})
-	reqs := stub.requests()
-	if len(reqs) != 1 || reqs[0].Model != "main-model" || !strings.Contains(reqs[0].Prompt, "ASSISTANT: "+auxAssistantReply) {
-		t.Fatalf("fallback requests = %+v", reqs)
-	}
-}
-
-func TestCodexNativeTitleSuccessNeedsNoGateway(t *testing.T) {
-	stub := newAuxGatewayStub(t)
-	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	env.svc.RegisterDriver(newAuxSamplingDriver())
-	sess := env.placeholderSession(t, agentproto.EngineCodex)
-	outcome := auxOutcome()
-
-	if !env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, false) {
-		t.Fatal("the native title sample did not start")
-	}
-	auxWaitFor(t, "the native title", func() bool { return env.session(t, sess.ID).Title == "Native title" })
-	if reqs := stub.requests(); len(reqs) != 0 {
-		t.Fatalf("the gateway was asked after a native success: %+v", reqs)
-	}
-}
-
-// The thread sampler rejects a busy thread, so a turn that hands off to a
-// queued turn leaves the title to the turn that settles last.
-func TestQueuedTurnDefersCodexTitleSample(t *testing.T) {
-	stub := newAuxGatewayStub(t)
-	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	drv := newAuxSamplingDriver()
-	env.svc.RegisterDriver(drv)
-	sess := env.placeholderSession(t, agentproto.EngineCodex)
-	outcome := auxOutcome()
-
-	if env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, true) {
-		t.Fatal("a queued turn must not start the native title sample")
-	}
-	if got := drv.samplePrompts(); len(got) != 0 {
-		t.Fatalf("the native sampler ran for a queued turn: %+v", got)
-	}
-	if env.titleAttempts(sess.ID) != 0 || len(stub.requests()) != 0 {
-		t.Fatalf("a queued turn spent attempts=%d gateway requests=%d", env.titleAttempts(sess.ID), len(stub.requests()))
-	}
-
-	// The turn that settles without a queued successor samples normally.
-	if !env.svc.maybeGenerateSessionTitle(env.session(t, sess.ID), "thr-codex", "turn-2", outcome, false) {
-		t.Fatal("the settled turn did not start the native title sample")
-	}
-	auxWaitFor(t, "the native title", func() bool { return env.session(t, sess.ID).Title == "Native title" })
-}
-
-// Only a generator's own failure counts against the title attempts. A sample
-// a newer turn interrupts gets its attempt back, so that turn retries.
-func TestInterruptedTitleSampleRefundsAttempt(t *testing.T) {
-	cases := []struct {
-		name        string
-		newerTurn   bool
-		wantAttempt int
-	}{
-		{name: "newer turn started", newerTurn: true, wantAttempt: 0},
-		{name: "no newer turn", newerTurn: false, wantAttempt: 1},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			env := newAuxTestEnv(t, nil)
-			release := make(chan struct{})
-			drv := newAuxSamplingDriver()
-			drv.sampleScript = func(ctx context.Context, _ ThreadSampleRequest) (ThreadSampleResult, error) {
-				select {
-				case <-release:
-					return ThreadSampleResult{}, errors.New("sample source must be idle")
-				case <-ctx.Done():
-					return ThreadSampleResult{}, ctx.Err()
-				}
-			}
+func TestNativeTitleFailureFallsBackToGateway(t *testing.T) {
+	for _, driver := range []string{agentproto.DriverCodex, agentproto.DriverClaude} {
+		t.Run(driver, func(t *testing.T) {
+			stub := newAuxGatewayStub(t)
+			env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
+			drv := newTitlingDriver(driver)
+			drv.answer = func(context.Context, string) (string, error) { return "", errors.New("not signed in") }
 			env.svc.RegisterDriver(drv)
-			sess := env.placeholderSession(t, agentproto.EngineCodex)
-			outcome := auxOutcome()
-			if !env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, false) {
-				t.Fatal("the native title sample did not start")
-			}
-			if tc.newerTurn {
-				env.svc.markTurnSlotActive(sess.ID)
-				env.svc.releaseTurnSlot(sess.ID)
-			}
-			close(release)
+			sess := env.placeholderSession(t, driver)
 
-			auxWaitFor(t, "the failed title record", func() bool {
-				return env.hasDiag("session.title_sample", "source", string(auxSourceNative), "status", agentproto.TitleStatusFailed)
+			env.svc.titleAfterTurn(sess.ID, auxOutcome())
+
+			auxWaitFor(t, "the gateway title", func() bool { return env.session(t, sess.ID).Title == auxGatewayTitle })
+			auxWaitFor(t, "the title record", func() bool {
+				return env.hasDiag("session.title_sample", "source", string(auxSourceGateway), "status", agentproto.TitleStatusUpdated)
 			})
-			if got := env.titleAttempts(sess.ID); got != tc.wantAttempt {
-				t.Fatalf("title attempts = %d, want %d", got, tc.wantAttempt)
-			}
-			got := env.session(t, sess.ID)
-			if got.Title != auxPlaceholder || !got.TitleAuto || got.TitlePending {
-				t.Fatalf("session after a failed title: title=%q auto=%v pending=%v", got.Title, got.TitleAuto, got.TitlePending)
+			reqs := stub.requests()
+			if len(reqs) != 1 || reqs[0].Model != "main-model" || !strings.Contains(reqs[0].Prompt, "ASSISTANT: "+auxAssistantReply) {
+				t.Fatalf("fallback requests = %+v", reqs)
 			}
 		})
 	}
 }
 
-// Codex serves one sample per thread. While the title sample holds the
-// thread, the suggestion is predicted on the gateway instead of being dropped.
-func TestCodexSuggestionMovesToGatewayWhileNativeTitleRuns(t *testing.T) {
+func TestNativeTitleSuccessNeedsNoGateway(t *testing.T) {
 	stub := newAuxGatewayStub(t)
 	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	release := make(chan struct{})
-	drv := newAuxSamplingDriver()
-	drv.sampleScript = func(ctx context.Context, req ThreadSampleRequest) (ThreadSampleResult, error) {
-		if strings.Contains(req.Prompt, "Predict the next message") {
-			return ThreadSampleResult{SourceTurnID: req.ExpectedTurnID, Text: "Native suggestion"}, nil
-		}
-		select {
-		case <-release:
-			return ThreadSampleResult{SourceTurnID: req.ExpectedTurnID, Text: "Native title"}, nil
-		case <-ctx.Done():
-			return ThreadSampleResult{}, ctx.Err()
-		}
-	}
-	env.svc.RegisterDriver(drv)
-	env.svc.SetPromptSuggestionsEnabled(true)
+	env.svc.RegisterDriver(newTitlingDriver(agentproto.DriverCodex))
 	sess := env.placeholderSession(t, agentproto.EngineCodex)
-	outcome := auxOutcome()
 
-	nativeTitle := env.svc.maybeGenerateSessionTitle(sess, "thr-codex", outcome.TurnID, outcome, false)
-	if !nativeTitle {
-		t.Fatal("the native title sample did not start")
-	}
-	env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, nativeTitle, false)
-
-	auxWaitFor(t, "the gateway suggestion", func() bool { return env.storedSuggestion(sess.ID) == auxSuggestion })
-	close(release)
+	env.svc.titleAfterTurn(sess.ID, auxOutcome())
 	auxWaitFor(t, "the native title", func() bool { return env.session(t, sess.ID).Title == "Native title" })
-
-	prompts := drv.samplePrompts()
-	if len(prompts) != 1 || strings.Contains(prompts[0], "Predict the next message") {
-		t.Fatalf("native samples = %d, want only the title: %+v", len(prompts), prompts)
-	}
-	reqs := stub.requests()
-	if len(reqs) != 1 || !strings.Contains(reqs[0].Prompt, "Predict the next message") {
-		t.Fatalf("gateway requests = %+v, want one suggestion", reqs)
+	if reqs := stub.requests(); len(reqs) != 0 {
+		t.Fatalf("the gateway was asked after a native success: %+v", reqs)
 	}
 }
 
@@ -995,7 +850,7 @@ func TestCodexSuggestionNativeFailureUsesGateway(t *testing.T) {
 			sess := env.placeholderSession(t, agentproto.EngineCodex)
 			outcome := auxOutcome()
 
-			env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, false, false)
+			env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, false)
 
 			if tc.wantSource == auxSourceNative {
 				auxWaitFor(t, "the empty suggestion record", func() bool {
@@ -1039,7 +894,7 @@ func TestStaleCodexSuggestionIsNotRetriedOnGateway(t *testing.T) {
 	sess := env.placeholderSession(t, agentproto.EngineCodex)
 	outcome := auxOutcome()
 
-	env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, false, false)
+	env.svc.maybeSamplePromptSuggestion(sess, "thr-codex", outcome.TurnID, outcome, false)
 	// The user sends the next message while the native sample is still running.
 	env.svc.markTurnSlotActive(sess.ID)
 	close(release)
@@ -1058,14 +913,13 @@ func TestStaleCodexSuggestionIsNotRetriedOnGateway(t *testing.T) {
 	env.svc.releaseTurnSlot(sess.ID)
 }
 
-func TestClaudeTitleFallsBackToGatewayWhenCLIFails(t *testing.T) {
+func TestTitleComesFromGatewayWithoutADriver(t *testing.T) {
 	stub := newAuxGatewayStub(t)
 	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	// No Claude driver is registered, so the CLI title generation fails.
 	sess := env.placeholderSession(t, agentproto.EngineClaude)
 	outcome := auxOutcome()
 
-	env.svc.maybeGenerateSessionTitle(sess, "thr-claude", outcome.TurnID, outcome, false)
+	env.svc.titleAfterTurn(sess.ID, outcome)
 
 	auxWaitFor(t, "the gateway title", func() bool { return env.session(t, sess.ID).Title == auxGatewayTitle })
 	auxWaitFor(t, "the title record", func() bool {
@@ -1077,16 +931,13 @@ func TestClaudeTitleFallsBackToGatewayWhenCLIFails(t *testing.T) {
 	}
 }
 
-// A regeneration the user asked for on Codex keeps the native sample first
-// and is still delivered when that sample fails.
-func TestManualCodexTitleFallsBackToGatewayWhenNativeSampleFails(t *testing.T) {
+// A regeneration the user asked for asks the engine's own generator first and
+// is still delivered when that one fails.
+func TestManualTitleFallsBackToGatewayWhenNativeFails(t *testing.T) {
 	stub := newAuxGatewayStub(t)
 	env := newAuxTestEnv(t, newAuxGatewayRegistry(t, stub, "", "main-model"))
-	drv := newAuxSamplingDriver()
-	drv.latestTurn = "turn-1"
-	drv.sampleScript = func(context.Context, ThreadSampleRequest) (ThreadSampleResult, error) {
-		return ThreadSampleResult{}, context.DeadlineExceeded
-	}
+	drv := newTitlingDriver(agentproto.DriverCodex)
+	drv.answer = func(context.Context, string) (string, error) { return "", context.DeadlineExceeded }
 	env.svc.RegisterDriver(drv)
 	sess := env.createSession(t, agentproto.EngineCodex)
 	const previousTitle = "Old manual name"
@@ -1114,8 +965,8 @@ func TestManualCodexTitleFallsBackToGatewayWhenNativeSampleFails(t *testing.T) {
 		}
 		return false
 	})
-	if got := drv.samplePrompts(); len(got) != 1 {
-		t.Fatalf("native samples = %d, want the title sample first: %+v", len(got), got)
+	if got := drv.titlePrompts(); len(got) != 1 {
+		t.Fatalf("native titles = %d, want one before the gateway: %+v", len(got), got)
 	}
 	reqs := stub.requests()
 	if len(reqs) != 1 || !strings.Contains(reqs[0].Prompt, "Regenerate the title") || !strings.Contains(reqs[0].Prompt, previousTitle) {
@@ -1144,7 +995,7 @@ func TestDriverPromptSuggestionIsKept(t *testing.T) {
 	outcome := auxOutcome()
 
 	// A sample is still running when the engine delivers its own suggestion.
-	env.svc.maybeSamplePromptSuggestion(sess, "", outcome.TurnID, outcome, false, false)
+	env.svc.maybeSamplePromptSuggestion(sess, "", outcome.TurnID, outcome, false)
 	auxWaitFor(t, "the gateway suggestion request", func() bool { return len(stub.requests()) == 1 })
 	if !env.svc.recordDriverPromptSuggestion(sess.ID, outcome.TurnID, "Run it again") {
 		t.Fatal("the driver's suggestion was not shown for an idle session")
@@ -1163,7 +1014,7 @@ func TestDriverPromptSuggestionIsKept(t *testing.T) {
 
 	// A suggestion the engine delivers after a sample landed replaces it.
 	outcome.TurnID = "turn-2"
-	env.svc.maybeSamplePromptSuggestion(env.session(t, sess.ID), "", outcome.TurnID, outcome, false, false)
+	env.svc.maybeSamplePromptSuggestion(env.session(t, sess.ID), "", outcome.TurnID, outcome, false)
 	auxWaitFor(t, "the gateway suggestion", func() bool { return env.storedSuggestion(sess.ID) == auxSuggestion })
 	env.svc.recordDriverPromptSuggestion(sess.ID, outcome.TurnID, "Run it again")
 	if got := env.storedSuggestion(sess.ID); got != "Run it again" {
@@ -1171,7 +1022,7 @@ func TestDriverPromptSuggestionIsKept(t *testing.T) {
 	}
 
 	// A turn the engine already answered is never sampled again.
-	env.svc.maybeSamplePromptSuggestion(env.session(t, sess.ID), "", outcome.TurnID, outcome, false, true)
+	env.svc.maybeSamplePromptSuggestion(env.session(t, sess.ID), "", outcome.TurnID, outcome, true)
 	if reqs := stub.requests(); len(reqs) != 2 {
 		t.Fatalf("a driver suggestion was sampled again: %+v", reqs)
 	}
@@ -1188,13 +1039,14 @@ func TestNoGatewayLeavesTitlesAndSuggestionsToEngines(t *testing.T) {
 	sess := env.placeholderSession(t, agentproto.EngineOpenCode)
 	outcome := auxOutcome()
 
-	if env.svc.maybeGenerateSessionTitle(sess, "", outcome.TurnID, outcome, false) {
+	env.svc.titleAfterTurn(sess.ID, outcome)
+	if env.svc.sessionTitleSampleInFlight(sess.ID) {
 		t.Fatal("OpenCode has no title generator without a gateway")
 	}
 	if got := env.titleAttempts(sess.ID); got != 0 {
 		t.Fatalf("title attempts = %d without a generator", got)
 	}
-	env.svc.maybeSamplePromptSuggestion(sess, "", outcome.TurnID, outcome, false, false)
+	env.svc.maybeSamplePromptSuggestion(sess, "", outcome.TurnID, outcome, false)
 	inFlight := env.inFlightSamples()
 	if inFlight != 0 || env.storedSuggestion(sess.ID) != "" {
 		t.Fatalf("a suggestion sample ran without a gateway: in flight=%d stored=%q", inFlight, env.storedSuggestion(sess.ID))
@@ -1210,7 +1062,7 @@ func TestGatewayTitleFailureKeepsPlaceholderAndLogsNoText(t *testing.T) {
 	const privateText = "sk-user-private-marker"
 	outcome.TurnItems[0].Text = privateText
 
-	env.svc.maybeGenerateSessionTitle(sess, "", outcome.TurnID, outcome, false)
+	env.svc.titleAfterTurn(sess.ID, outcome)
 
 	auxWaitFor(t, "the failed title record", func() bool {
 		return env.hasDiag("session.title_sample", "source", string(auxSourceGateway), "status", agentproto.TitleStatusFailed)
@@ -1250,7 +1102,7 @@ func TestManualRenameWinsOverRunningGatewayTitle(t *testing.T) {
 	sess := env.placeholderSession(t, agentproto.EngineOpenCode)
 	outcome := auxOutcome()
 
-	env.svc.maybeGenerateSessionTitle(sess, "", outcome.TurnID, outcome, false)
+	env.svc.titleAfterTurn(sess.ID, outcome)
 	auxWaitFor(t, "the gateway title request", func() bool { return len(stub.requests()) == 1 })
 	if !env.session(t, sess.ID).TitlePending {
 		t.Fatal("the title was not marked pending while the gateway runs")

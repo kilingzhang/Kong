@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"maps"
@@ -336,57 +335,6 @@ func (d *Driver) RequeueClaudeUnreadSteer(sessionID string, req agentsvc.Provide
 			SkipTranslation: true,
 		})
 	}()
-}
-
-// GenerateClaudeSessionTitle runs a lightweight non-persistent Claude CLI text-generation call
-// to generate a concise title for a Claude Code session (matching T3 Code ClaudeTextGeneration).
-func (d *Driver) GenerateClaudeSessionTitle(ctx context.Context, sess agentproto.Session, regenerate bool) (string, error) {
-	if d == nil || d.rt == nil || d.svc == nil {
-		return "", agentsvc.ErrUnsupportedCapability
-	}
-	binPath := d.ResolveClaudeBinaryPath(ctx)
-	if binPath == "" {
-		return "", errors.New("Claude Code CLI (`claude`) is not installed")
-	}
-	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
-	turns := hist.Turns
-	var snippetParts []string
-	totalChars := 0
-	const maxTitleContextChars = 8000
-	for _, tr := range turns {
-		for _, it := range tr.Items {
-			if (it.Kind == "user" || it.Kind == "assistant") && strings.TrimSpace(it.Text) != "" {
-				remaining := maxTitleContextChars - totalChars
-				if remaining <= 0 {
-					break
-				}
-				// The title model needs what the user said, not the inline
-				// session references and citation links stored in the prompt.
-				txt := agentsvc.TruncateUTF8Runes(strings.TrimSpace(citation.PromptDisplayText(it.Text)), min(1200, remaining))
-				part := strings.ToUpper(it.Kind) + ": " + txt
-				snippetParts = append(snippetParts, part)
-				totalChars += len(part)
-			}
-		}
-		if totalChars >= maxTitleContextChars {
-			break
-		}
-	}
-	if len(snippetParts) == 0 {
-		return "", errors.New("session has no completed turns to title yet")
-	}
-	prompt := d.svc.SessionTitlePrompt(sess, regenerate) + "\n\nConversation:\n" + strings.Join(snippetParts, "\n")
-	res, err := d.GenerateText(ctx, agentproto.ProviderTextGenRequest{
-		Kind:              agentproto.ClaudeTextGenKindTitle,
-		Prompt:            prompt,
-		Model:             "claude-haiku-4-5",
-		InstanceID:        sess.UserSelection.ProviderInstanceID,
-		IncludeJSONSchema: true,
-	})
-	if err != nil {
-		return "", err
-	}
-	return agentsvc.SanitizeGeneratedSessionTitle(res.Title), nil
 }
 
 // IsClaudeTextOnlyModel reports whether model previously rejected image attachments.

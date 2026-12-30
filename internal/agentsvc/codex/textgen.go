@@ -52,6 +52,19 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 	return out, nil
 }
 
+// GenerateSessionTitle answers a title prompt in a throwaway thread. The model
+// of the session writes it: that one is known to work for the user, while the
+// default of the engine may be slow or missing behind a gateway.
+func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Session, prompt string) (string, error) {
+	res, err := d.GenerateText(ctx, agentproto.ProviderTextGenRequest{
+		Kind:   agentproto.ClaudeTextGenKindTitle,
+		Prompt: prompt,
+		Model:  sess.EffectiveUserSelection().Model,
+		Effort: "low",
+	})
+	return res.Text, err
+}
+
 // runBare runs one turn in a throwaway thread: never saved, in an empty folder
 // it cannot write to, and with nothing it may ask for. change sets what the
 // thread needs beyond the bare one.
@@ -145,4 +158,7 @@ func bareThreadConfig(ctx context.Context, proc *appserver.Process) map[string]a
 	return cfg
 }
 
-var _ agentsvc.TextGeneratorProvider = (*Driver)(nil)
+var (
+	_ agentsvc.TextGeneratorProvider = (*Driver)(nil)
+	_ agentsvc.SessionTitleGenerator = (*Driver)(nil)
+)

@@ -240,7 +240,7 @@ func (s *Service) beginTurnTracking(
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
 	}
-	s.sched.turnTrackBySess[sessionID] = &activeTurnTracking{
+	tr := &activeTurnTracking{
 		prompt:              prompt,
 		activeProfile:       profile.Clone(),
 		isSchedulerTurn:     isSchedulerTurn,
@@ -250,8 +250,14 @@ func (s *Service) beginTurnTracking(
 		use:                 use,
 	}
 	if len(diagnosisIDs) > 0 {
-		s.sched.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
+		tr.resourceDiagnosticID = diagnosisIDs[0]
 	}
+	// An engine that prepares the turn itself gives a new session its
+	// placeholder title only after this.
+	if found && (latest.TitleAuto || latest.Title == "") {
+		s.awaitTitle(sessionID, tr)
+	}
+	s.sched.turnTrackBySess[sessionID] = tr
 	s.sched.schedMu.Unlock()
 	s.noteBotTurnBegins(sessionID, prompt, direction.origin)
 	s.noteAskTurnStarted(sessionID, direction.origin, direction.refs)

@@ -24,8 +24,8 @@ const (
 	gatewayAuxMaxTokens = 2048
 	// gatewayMessageMaxRunes caps each conversation message a sample reads.
 	gatewayMessageMaxRunes = 1200
-	// gatewayTitleContextBytes caps the conversation a title sample reads.
-	gatewayTitleContextBytes = 4000
+	// titleContextBytes caps the conversation a title sample reads.
+	titleContextBytes = 8000
 	// gatewayReplyMaxRunes caps the assistant reply a suggestion sample reads.
 	gatewayReplyMaxRunes = 1500
 	// promptSuggestionMaxRunes caps a predicted prompt.
@@ -93,32 +93,6 @@ func (g gatewayAuxSource) ask(ctx context.Context, prompt string, maxTokens int,
 		return "", err
 	}
 	return strings.TrimSpace(res.Text), nil
-}
-
-// gatewaySessionTitle titles a session on the gateway with the same
-// instructions the native title samples use.
-func gatewaySessionTitle(ctx context.Context, instructions string, conv []auxMessage, gw gatewayAuxSource) (string, error) {
-	if len(conv) == 0 {
-		return "", errors.New("session has no completed turns to title yet")
-	}
-	var prompt strings.Builder
-	prompt.WriteString(instructions)
-	prompt.WriteString("\n\nConversation:\n")
-	for _, message := range conv {
-		prompt.WriteString(message.Role)
-		prompt.WriteString(": ")
-		prompt.WriteString(message.Text)
-		prompt.WriteString("\n")
-	}
-	text, err := gw.complete(ctx, prompt.String())
-	if err != nil {
-		return "", err
-	}
-	title := SanitizeGeneratedSessionTitle(text)
-	if title == "" {
-		return "", errors.New("empty generated title")
-	}
-	return title, nil
 }
 
 // gatewayPromptSuggestion predicts the user's next message on the gateway. An
@@ -231,25 +205,77 @@ func (s *Service) auxConversationFromSettledTurn(sess agentproto.Session, outcom
 			}
 		}
 	}
+	reply := firstNonEmptyTrimmed(outcome.AssistantItemText, outcome.AssistantText, agentproto.FinalAssistantReply(outcome.TurnItems))
+	return openingAndLatest(sess, lastUser, auxReplyText(reply))
+}
+
+// openingAndLatest builds a conversation from the latest exchange, behind the
+// start of the first message while the placeholder title still carries it.
+func openingAndLatest(sess agentproto.Session, lastUser, reply string) []auxMessage {
 	var conv []auxMessage
 	first := ""
 	if sess.TitleAuto {
 		first = auxUserText(sess, sess.Title)
 	}
-	if first != "" && !strings.HasPrefix(lastUser, first) {
+	// A long first message is cut in the placeholder and ends in "…".
+	if first != "" && !strings.HasPrefix(lastUser, strings.TrimSuffix(first, "…")) {
 		conv = append(conv,
 			auxMessage{Role: "USER", Text: first},
 			auxMessage{Role: "ASSISTANT", Text: "(earlier reply omitted)"},
 		)
 	}
-	if lastUser != "" {
-		conv = append(conv, auxMessage{Role: "USER", Text: lastUser})
+	return trimAuxConversation(appendExchange(conv, lastUser, reply))
+}
+
+// appendExchange adds one exchange to conv. A user message that conv already
+// ends with, because the history holds the running turn, is not repeated.
+func appendExchange(conv []auxMessage, user, reply string) []auxMessage {
+	last, _ := lastAuxExchange(conv)
+	if user != "" && user != last {
+		conv = append(conv, auxMessage{Role: "USER", Text: user})
 	}
-	reply := firstNonEmptyTrimmed(outcome.AssistantItemText, outcome.AssistantText, agentproto.FinalAssistantReply(outcome.TurnItems))
-	if text := auxReplyText(reply); text != "" {
-		conv = append(conv, auxMessage{Role: "ASSISTANT", Text: text})
+	if reply != "" && (len(conv) == 0 || conv[len(conv)-1].Role == "USER" || user != last) {
+		conv = append(conv, auxMessage{Role: "ASSISTANT", Text: reply})
 	}
-	return trimAuxConversation(conv)
+	return conv
+}
+
+// turnExchange is what one turn holds so far.
+type turnExchange struct {
+	user, reply string
+}
+
+// runningExchange returns what the user asked in the running turn, messages
+// sent into it included, and what the agent has written so far. It reports
+// false when no turn runs.
+func (s *Service) runningExchange(sess agentproto.Session) (turnExchange, bool) {
+	s.sched.schedMu.Lock()
+	tr := s.sched.turnTrackBySess[sess.ID]
+	if tr == nil {
+		s.sched.schedMu.Unlock()
+		return turnExchange{}, false
+	}
+	asked := []string{tr.prompt}
+	for _, item := range tr.steeredUsers {
+		asked = append(asked, item.Text)
+	}
+	reply := tr.assistantText.String()
+	s.sched.schedMu.Unlock()
+	for i := range asked {
+		asked[i] = auxUserText(sess, asked[i])
+	}
+	return turnExchange{
+		user:  strings.TrimSpace(strings.Join(asked, " ")),
+		reply: auxReplyText(shown(s, sess.ID, reply)),
+	}, true
+}
+
+// conversationSoFar lists the stored messages of sess, then the running turn.
+func (s *Service) conversationSoFar(sess agentproto.Session, running turnExchange) []auxMessage {
+	if conv := s.storedConversation(sess); len(conv) > 0 {
+		return trimAuxConversation(appendExchange(conv, running.user, running.reply))
+	}
+	return openingAndLatest(sess, running.user, running.reply)
 }
 
 // lastTurnUserPrompt returns the latest prompt the user sent to sessionID.
@@ -260,30 +286,41 @@ func (s *Service) lastTurnUserPrompt(sessionID string) string {
 	return rec.Text
 }
 
-// backgroundConversation lists the messages a background sample may read.
-// Engines with a local history supply their stored turns. The settled turn is
-// used when no stored user message exists.
+// storedConversation lists the messages of the turns Kong stores itself. It is
+// empty for an engine that keeps its own history.
+func (s *Service) storedConversation(sess agentproto.Session) []auxMessage {
+	ns, ok := s.localHistoryNamespaceForSession(sess)
+	if !ok {
+		return nil
+	}
+	return auxConversationFromTurns(sess, s.loadSharedLocalHistory(ns, sess.ID).Turns)
+}
+
+// backgroundConversation lists the messages a sample may read once a turn has
+// settled. The settled turn is used when no stored user message exists.
 func (s *Service) backgroundConversation(sess agentproto.Session, outcome TurnOutcome) []auxMessage {
-	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
-		if conv := auxConversationFromTurns(sess, s.loadSharedLocalHistory(ns, sess.ID).Turns); len(conv) > 0 {
-			return conv
-		}
+	if conv := s.storedConversation(sess); len(conv) > 0 {
+		return conv
 	}
 	return s.auxConversationFromSettledTurn(sess, outcome)
 }
 
-// manualTitleConversation collects the conversation for a regeneration the user
-// asked for. After a restart the messages may only exist in the provider's
-// history, so that history is read when nothing else is available.
-func (s *Service) manualTitleConversation(ctx context.Context, sess agentproto.Session, proj agentproto.Project) []auxMessage {
-	if conv := s.backgroundConversation(sess, TurnOutcome{}); len(conv) > 0 {
-		return conv
+// wholeConversation collects the messages for a regeneration the user asked
+// for: the stored turns or the provider's own history, then the running turn.
+func (s *Service) wholeConversation(ctx context.Context, sess agentproto.Session, proj agentproto.Project) []auxMessage {
+	conv := s.storedConversation(sess)
+	if len(conv) == 0 {
+		if snap, handled, err := s.loadPersistedHistory(ctx, sess, proj, HistoryLoadOptions{AllowSpawn: true}); err == nil && handled {
+			conv = auxConversationFromTurns(sess, snap.Turns)
+		}
 	}
-	snap, handled, err := s.loadPersistedHistory(ctx, sess, proj, HistoryLoadOptions{})
-	if err != nil || !handled {
-		return nil
+	if running, ok := s.runningExchange(sess); ok {
+		conv = trimAuxConversation(appendExchange(conv, running.user, running.reply))
 	}
-	return auxConversationFromTurns(sess, snap.Turns)
+	if len(conv) == 0 {
+		return s.auxConversationFromSettledTurn(sess, TurnOutcome{})
+	}
+	return conv
 }
 
 // trimAuxConversation bounds what a sample reads: every message is capped, and
@@ -306,7 +343,7 @@ func trimAuxConversation(conv []auxMessage) []auxMessage {
 		}
 	}
 	start := 1
-	for total > gatewayTitleContextBytes && start < latestStart {
+	for total > titleContextBytes && start < latestStart {
 		total -= len(conv[start].Text)
 		start++
 	}

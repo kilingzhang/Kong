@@ -353,11 +353,10 @@ func (s *Service) suggestionPlan(sess agentproto.Session) suggestionPlan {
 }
 
 // maybeSamplePromptSuggestion predicts the user's next message once a turn
-// settles. Codex samples its own thread, except while the title sample occupies
-// the thread or when the gateway is the dedicated source; every other engine
-// predicts on the gateway. A suggestion the driver already delivered for the
-// turn is kept as is.
-func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string, outcome TurnOutcome, nativeTitleSample, driverSuggested bool) {
+// settles. Codex samples its own thread, except when the gateway is the
+// dedicated source; every other engine predicts on the gateway. A suggestion
+// the driver already delivered for the turn is kept as is.
+func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string, outcome TurnOutcome, driverSuggested bool) {
 	if sess.ID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil ||
 		sess.IsSubagent() || sess.EffectiveEngine() == agentproto.EngineFake || driverSuggested {
 		return
@@ -370,7 +369,7 @@ func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID,
 	if !codexNative && !plan.hasGateway() {
 		return
 	}
-	if codexNative && !nativeTitleSample {
+	if codexNative {
 		_, ok := s.codexSamplingDriver()
 		if threadID != "" && ok && s.ProtocolProfile().SupportsPromptSuggestion {
 			s.startCodexPromptSample(sess, threadID, turnID, outcome, plan)

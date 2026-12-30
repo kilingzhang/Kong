@@ -59,7 +59,7 @@ type turnRuntimeState struct {
 	sampleSeq               atomic.Uint64
 	titleSamples            map[string]*inFlightTitleSample
 	titleAttempts           map[string]int
-	titleSeq                atomic.Uint64
+	titleWait               time.Duration // see sessionTitleWait
 	mcpAppContext           mcpAppModelContextState
 
 	// turnClientMu guards turnClientMessages alone, so stamping an event never

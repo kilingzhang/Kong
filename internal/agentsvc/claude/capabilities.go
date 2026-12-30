@@ -262,11 +262,20 @@ func (d *Driver) AllConfigDirs() []string {
 	return d.ClaudeConfigDirs()
 }
 
-func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Session, force bool) (string, error) {
+// GenerateSessionTitle answers a title prompt with a one-shot run of the Claude CLI
+// that is not saved (matching T3 Code ClaudeTextGeneration).
+func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Session, prompt string) (string, error) {
 	if d == nil || d.rt == nil {
 		return "", agentsvc.ErrUnsupportedCapability
 	}
-	return d.GenerateClaudeSessionTitle(ctx, sess, force)
+	res, err := d.GenerateText(ctx, agentproto.ProviderTextGenRequest{
+		Kind:              agentproto.ClaudeTextGenKindTitle,
+		Prompt:            prompt,
+		Model:             "claude-haiku-4-5",
+		InstanceID:        sess.UserSelection.ProviderInstanceID,
+		IncludeJSONSchema: true,
+	})
+	return res.Title, err
 }
 
 func (d *Driver) OnExternalCLIBinaryChanged() {
