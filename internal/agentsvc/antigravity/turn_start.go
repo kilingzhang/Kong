@@ -119,7 +119,7 @@ func (d *Driver) startAntigravityTurn(ctx context.Context, req antigravityTurnSt
 	}
 	d.supersedeAntigravityOutOfTurn(ctx, threadID)
 
-	autoTitle := deriveAntigravityAutoTitle(sess.Title, opts, trimmedPrompt, cleanMedia, cleanMentions, cleanSkills)
+	autoTitle := deriveAntigravityAutoTitle(sess, opts, trimmedPrompt, cleanMedia, cleanMentions, cleanSkills)
 	prep, err := d.prepareAntigravityContextualPrompt(sess, proj, client, agyPromptPrepInput{
 		prompt:           prompt,
 		threadID:         threadID,

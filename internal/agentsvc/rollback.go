@@ -67,6 +67,7 @@ type rollbackState struct {
 	PendingHandoff   *agentproto.PendingHandoffState    `json:"pending_handoff,omitempty"`
 	SideChat         *agentproto.SideChatState          `json:"side_chat,omitempty"`
 	MessageCount     int                                `json:"message_count,omitempty"`
+	TitleOutdated    bool                               `json:"title_outdated,omitempty"`
 }
 
 func rollbackStateOf(sess agentproto.Session) rollbackState {
@@ -74,7 +75,7 @@ func rollbackStateOf(sess agentproto.Session) rollbackState {
 	return rollbackState{
 		ProviderThreads: cp.ProviderThreads, ActiveThreadRef: cp.ActiveThreadRef, RetiredThreads: cp.RetiredThreads,
 		UserSelection: cp.UserSelection, PendingSelection: cp.PendingSelection, PendingHandoff: cp.PendingHandoff,
-		SideChat: cp.SideChat, MessageCount: cp.MessageCount,
+		SideChat: cp.SideChat, MessageCount: cp.MessageCount, TitleOutdated: cp.TitleOutdated,
 	}
 }
 
@@ -226,6 +227,9 @@ func (s *Service) rollback(ctx context.Context, sessionID string, keep func([]ag
 	}
 	if err := s.stopForRollback(ctx, sess, proj); err != nil {
 		return agentproto.HydrateResult{}, err
+	}
+	if len(plan.kept) == 0 {
+		s.titleStartsOver(sess.ID)
 	}
 	// What was stopped has saved its last turn by now.
 	if sess, proj, ok = s.store.FindSession(sessionID); !ok {
@@ -645,6 +649,7 @@ func (st rollbackState) apply(sess *agentproto.Session) {
 	}
 	sess.UserSelection, sess.PendingSelection, sess.PendingHandoff = cp.UserSelection, cp.PendingSelection, cp.PendingHandoff
 	sess.SideChat, sess.MessageCount = cp.SideChat, st.MessageCount
+	sess.TitleOutdated = st.TitleOutdated && (sess.TitleAuto || sess.TitleWritten) // a typed name stays
 	sess.Status = "idle"
 	sess.AwaitingInput = false
 	sess.TurnStartedAt = nil
@@ -662,6 +667,7 @@ func (s *Service) rolledBackState(ctx context.Context, sess agentproto.Session, 
 	next := rollbackStateOf(sess)
 	next.MessageCount = messagesIn(plan.kept)
 	next.PendingHandoff = nil
+	next.TitleOutdated = len(plan.kept) == 0
 
 	cuts := make(map[string]agentCut, len(plan.cuts))
 	engineOf := map[string]string{}

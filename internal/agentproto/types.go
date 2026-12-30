@@ -591,6 +591,8 @@ type Session struct {
 	ProjectHost      string                `json:"project_host,omitempty"`
 	Title            string                `json:"title,omitempty"`
 	TitleAuto        bool                  `json:"title_auto,omitempty"`
+	TitleWritten     bool                  `json:"title_written,omitempty"`  // made from the conversation, not chosen by the user
+	TitleOutdated    bool                  `json:"title_outdated,omitempty"` // a rewind removed the messages it was made from
 	Branch           string                `json:"branch,omitempty"`
 	TitlePending     bool                  `json:"title_pending,omitempty"`
 	Lineage          SessionLineage        `json:"lineage"`

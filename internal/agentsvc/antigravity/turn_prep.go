@@ -115,11 +115,11 @@ func (d *Driver) supersedeAntigravityOutOfTurn(ctx context.Context, threadID str
 }
 
 func deriveAntigravityAutoTitle(
-	existing string, opts agentproto.TurnOptions, trimmedPrompt string,
+	sess agentproto.Session, opts agentproto.TurnOptions, trimmedPrompt string,
 	cleanMedia []agentproto.MediaInput, cleanMentions []agentproto.MentionInput, cleanSkills []agentproto.SkillInput,
 ) string {
-	if strings.TrimSpace(existing) != "" {
-		return existing
+	if !sess.WantsPlaceholderTitle() {
+		return sess.Title
 	}
 	titleSeed := agentsvc.FirstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed, trimmedPrompt)
 	if titleSeed == "" && len(cleanMedia) > 0 {
@@ -331,10 +331,7 @@ func (d *Driver) commitAntigravityTurnSession(
 				st.UserSelection.ServiceTier = ""
 			}
 		}
-		if st.Title == "" && autoTitle != "" {
-			st.Title = autoTitle
-			st.TitleAuto = true
-		}
+		st.SetPlaceholderTitle(autoTitle)
 		if opts.Handoff != nil && !isSlashCmd {
 			st.PendingHandoff = nil
 		}

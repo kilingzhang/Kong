@@ -47,17 +47,17 @@ func (d *Driver) handleAntigravityOutOfBandSessionUpdate(notif agySessionNotific
 			cleanTitle := agentsvc.UpstreamSessionTitle(*u.Title)
 			if cleanTitle != "" {
 				if sess, _, ok := d.svc.Store().FindSessionByThreadID(notif.SessionID); ok {
+					cleanTitle = agentsvc.CapSessionTitle(cleanTitle)
 					if sess.Title == "" || sess.TitleAuto {
 						if _, snap, uErr := d.svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-							st.Title = agentsvc.CapSessionTitle(cleanTitle)
-							st.TitleAuto = false
+							st.SetTitle(cleanTitle, true)
 						}); uErr == nil {
 							d.svc.NotifyIndexChanged(snap)
 							d.svc.EmitSessionEvent(agentproto.SessionEvent{
 								Type:      "thread_name_updated",
 								SessionID: sess.ID,
 								ThreadID:  notif.SessionID,
-								Title:     agentsvc.CapSessionTitle(cleanTitle),
+								Title:     cleanTitle,
 							})
 						}
 					}

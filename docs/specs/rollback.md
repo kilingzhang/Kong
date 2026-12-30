@@ -72,6 +72,8 @@ If an agent rewinds itself, step 4 comes before step 3. A server that stops in b
 
 Without a rewind of that kind, the record holds the old state. A server that starts and finds the mark restores it, and undo restores the same record. Undo works until the next message is sent; then the record is deleted.
 
+A rollback that removes every message also outdates a title made from them ([scheduling-and-sessions.md](scheduling-and-sessions.md), session titles). A title still being written is stopped.
+
 ### 4.3 Exact anchors, no counting
 
 Each turn stores the agent's own position when it happens: Codex turn id, Claude message ids, Grok prompt index, Antigravity `messageId`, Pi entry id, or ACP cursor, with the native thread it belongs to. After a branch, kept turns are re-anchored to the new thread where the agent changes its ids.

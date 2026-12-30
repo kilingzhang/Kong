@@ -450,8 +450,7 @@ func (d *Driver) HandleClaudeSessionTitleChanged(sessionID, title string) {
 		return
 	}
 	if _, snap, err := d.svc.UpdateSessionWithIndex(sid, func(st *agentproto.Session) {
-		st.Title = clean
-		st.TitleAuto = false
+		st.SetUpstreamTitle(clean)
 	}); err == nil {
 		d.svc.NotifyIndexChanged(d.svc.WithPendingCounts(snap))
 	}

@@ -547,9 +547,7 @@ func (s *Service) HandleUpstreamThreadNameUpdated(threadID, newTitle string) {
 		return
 	}
 	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.Title = newTitle
-		st.TitleAuto = false
-		st.TitlePending = false
+		st.SetUpstreamTitle(newTitle)
 	}); err == nil {
 		s.notifyIndexChanged(snap)
 	}

@@ -254,7 +254,7 @@ func (s *Service) beginTurnTracking(
 	}
 	// An engine that prepares the turn itself gives a new session its
 	// placeholder title only after this.
-	if found && (latest.TitleAuto || latest.Title == "") {
+	if found && (latest.TitleAuto || latest.WantsPlaceholderTitle()) {
 		s.awaitTitle(sessionID, tr)
 	}
 	s.sched.turnTrackBySess[sessionID] = tr

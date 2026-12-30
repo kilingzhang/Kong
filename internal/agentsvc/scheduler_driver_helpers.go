@@ -203,7 +203,7 @@ func (s *Service) prepareDriverTurnPromptAndTitle(
 ) (agentproto.Session, driverTurnPreparedInput) {
 	sessionID := sess.ID
 	autoTitle := sess.Title
-	if strings.TrimSpace(autoTitle) == "" {
+	if sess.WantsPlaceholderTitle() {
 		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed)
 		if titleSeed == "" {
 			titleSeed = strings.TrimSpace(prompt)
@@ -313,10 +313,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 			st.UserSelection = kept.Clone()
 			st.PendingSelection = nil
 		}
-		if st.Title == "" && prep.autoTitle != "" {
-			st.Title = prep.autoTitle
-			st.TitleAuto = true
-		}
+		st.SetPlaceholderTitle(prep.autoTitle)
 		if prep.deliveredSideContext != "" {
 			sc := st.EnsureSideChatState()
 			if !sc.ForkedFromParent {

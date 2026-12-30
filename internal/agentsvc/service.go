@@ -721,8 +721,13 @@ func (s *Service) EnsureCreationSession(projectName, repoDir, title string, crea
 	return proj, sess, snap2, nil
 }
 
-// RenameSession updates a session's display title locally and upstream if backed by a thread.
+// RenameSession gives a session the title the user or an agent chose, here and
+// upstream if backed by a thread.
 func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.renameSession(ctx, sessionID, title, false)
+}
+
+func (s *Service) renameSession(ctx context.Context, sessionID, title string, written bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	cleanTitle := strings.TrimSpace(title)
 	if cleanTitle == "" {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session title must not be empty")
@@ -730,9 +735,7 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (a
 	// A manual rename wins over any title sample still in flight.
 	s.cancelSessionTitleSample(sessionID)
 	sess, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
-		st.Title = cleanTitle
-		st.TitleAuto = false
-		st.TitlePending = false
+		st.SetTitle(cleanTitle, written)
 	})
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err

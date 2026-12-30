@@ -279,9 +279,7 @@ func (s *Service) titleFromFirstMessage(sess agentproto.Session) (agentproto.Ses
 		return sess, s.Index(), nil
 	}
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.Title = title
-		st.TitleAuto = false
-		st.TitlePending = false
+		st.SetTitle(title, true)
 	})
 	if err != nil {
 		return sess, s.Index(), nil
@@ -306,10 +304,23 @@ func firstUserPromptTitleInTurns(sess agentproto.Session, turns []agentproto.Hyd
 }
 
 // automaticTitleSession returns the session when it still carries the
-// placeholder title Kong replaces by itself.
+// placeholder title Kong replaces by itself. A rewind may be removing the
+// messages the title would be made from.
 func (s *Service) automaticTitleSession(sessionID string) (agentproto.Session, bool) {
 	sess, _, found := s.store.FindSession(sessionID)
-	return sess, found && sess.TitleAuto && sess.ArchivedAt == nil && !sess.IsCreation() && !sess.IsSubagent()
+	return sess, found && sess.TitleAuto && !sess.WantsPlaceholderTitle() && !s.isRollingBack(sessionID) &&
+		sess.ArchivedAt == nil && !sess.IsCreation() && !sess.IsSubagent()
+}
+
+// titleStartsOver stops a title being written about messages that a rewind
+// removes, and gives the session its attempts back.
+func (s *Service) titleStartsOver(sessionID string) {
+	if s.cancelSessionTitleSample(sessionID) {
+		s.clearSessionTitlePending(sessionID)
+	}
+	s.turnRT.runtimeMu.Lock()
+	delete(s.turnRT.titleAttempts, sessionID)
+	s.turnRT.runtimeMu.Unlock()
 }
 
 // awaitTitle arms the early title of a turn whose session may still need one.
@@ -566,7 +577,9 @@ func (s *Service) finishSessionTitleSample(sess agentproto.Session, entry *inFli
 	}
 	if strings.TrimSpace(current.Title) == title {
 		if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
-			st.TitleAuto = st.TitleAuto && origin == titleSampleManual
+			if origin != titleSampleManual {
+				st.SetTitle(title, true)
+			}
 			st.TitlePending = false
 		}); err == nil {
 			s.notifyIndexChanged(snap)
@@ -577,7 +590,7 @@ func (s *Service) finishSessionTitleSample(sess agentproto.Session, entry *inFli
 
 	renameCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, _, err := s.RenameSession(renameCtx, sessionID, title); err != nil {
+	if _, _, err := s.renameSession(renameCtx, sessionID, title, true); err != nil {
 		s.clearSessionTitlePending(sessionID)
 		report(agentproto.TitleStatusFailed, err.Error())
 		return
@@ -627,16 +640,20 @@ func (s *Service) removeSessionTitleSample(sessionID string, entry *inFlightTitl
 	return true
 }
 
-func (s *Service) cancelSessionTitleSample(sessionID string) {
+// cancelSessionTitleSample stops the title being written and reports whether
+// there was one.
+func (s *Service) cancelSessionTitleSample(sessionID string) bool {
 	s.turnRT.runtimeMu.Lock()
 	entry := s.turnRT.titleSamples[sessionID]
 	if entry != nil {
 		delete(s.turnRT.titleSamples, sessionID)
 	}
 	s.turnRT.runtimeMu.Unlock()
-	if entry != nil {
-		entry.cancel()
+	if entry == nil {
+		return false
 	}
+	entry.cancel()
+	return true
 }
 
 func (s *Service) cancelAllSessionTitleSamples() {
