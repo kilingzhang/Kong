@@ -27,8 +27,21 @@ type DefaultOpenerState struct {
 	PresetsInit bool
 	Current     FileAssociationStatus
 	HasCurrent  bool
-	Err         string
+	// WaitingExt is the extension macOS has been asked about and has not
+	// answered yet.
+	WaitingExt string
+	Notice     defaultOpenerNotice
 }
+
+type defaultOpenerNotice int
+
+const (
+	defaultOpenerNoticeNone defaultOpenerNotice = iota
+	// The extension could not be read.
+	defaultOpenerNoticeUnreadable
+	// macOS answered, and another app is still the default.
+	defaultOpenerNoticeKept
+)
 
 func (s *Controller) ensureDefaultOpenerLoaded() {
 	if s.DefaultOpener.Presets == nil {
@@ -56,47 +69,65 @@ func (s *Controller) refreshDefaultOpenerPresets() {
 
 func (s *Controller) inspectDefaultOpenerInput() {
 	raw := strings.TrimSpace(s.DefaultOpener.ExtInput)
+	s.DefaultOpener.Notice = defaultOpenerNoticeNone
 	if raw == "" {
 		s.DefaultOpener.HasCurrent = false
-		s.DefaultOpener.Err = ""
 		return
 	}
 	info, err := s.host.InspectFileExtensionDefault(raw)
 	if err != nil {
 		s.DefaultOpener.HasCurrent = false
-		s.DefaultOpener.Err = err.Error()
+		s.DefaultOpener.Notice = defaultOpenerNoticeUnreadable
 		return
 	}
+	s.showDefaultOpenerStatus(info)
+}
+
+func (s *Controller) showDefaultOpenerStatus(info FileAssociationStatus) {
 	s.DefaultOpener.Current = info
 	s.DefaultOpener.HasCurrent = true
-	s.DefaultOpener.Err = ""
-	if s.DefaultOpener.Presets == nil {
-		s.DefaultOpener.Presets = make(map[string]FileAssociationStatus)
-	}
+	s.storeDefaultOpenerPreset(info)
+}
+
+func (s *Controller) storeDefaultOpenerPreset(info FileAssociationStatus) {
 	if _, isPreset := s.DefaultOpener.Presets[info.Extension]; isPreset {
 		s.DefaultOpener.Presets[info.Extension] = info
 	}
 }
 
-func (s *Controller) setDefaultOpenerForExt(raw string) {
-	info, err := s.host.SetKongDefaultForExtension(raw)
-	if err != nil {
-		s.DefaultOpener.Err = err.Error()
-		if info.Extension != "" {
-			s.DefaultOpener.Current = info
-			s.DefaultOpener.HasCurrent = true
-		}
+// setDefaultOpenerFromInput asks macOS to open the typed extension with Kong.
+// macOS may ask the user first, so the answer arrives later.
+func (s *Controller) setDefaultOpenerFromInput() {
+	if s.DefaultOpener.WaitingExt != "" {
 		return
 	}
-	s.DefaultOpener.Current = info
-	s.DefaultOpener.HasCurrent = true
-	s.DefaultOpener.Err = ""
-	if s.DefaultOpener.Presets == nil {
-		s.DefaultOpener.Presets = make(map[string]FileAssociationStatus)
+	s.inspectDefaultOpenerInput()
+	current := s.DefaultOpener.Current
+	if !s.DefaultOpener.HasCurrent || current.IsKongDefault || !current.CanSetDefault {
+		return
 	}
-	if _, isPreset := s.DefaultOpener.Presets[info.Extension]; isPreset {
-		s.DefaultOpener.Presets[info.Extension] = info
-	}
+	ext := current.Extension
+	s.DefaultOpener.WaitingExt = ext
+	go func() {
+		info, err := s.host.SetKongDefaultForExtension(ext)
+		s.host.PostHubUIUpdate(func() {
+			s.DefaultOpener.WaitingExt = ""
+			if err == nil {
+				s.storeDefaultOpenerPreset(info)
+			}
+			// The user may have looked up another extension in the meantime.
+			if s.DefaultOpener.HasCurrent && s.DefaultOpener.Current.Extension == ext {
+				if err == nil {
+					s.DefaultOpener.Current = info
+				}
+				s.DefaultOpener.Notice = defaultOpenerNoticeNone
+				if !s.DefaultOpener.Current.IsKongDefault {
+					s.DefaultOpener.Notice = defaultOpenerNoticeKept
+				}
+			}
+			s.host.InvalidateAllWindows()
+		})
+	}()
 }
 
 func (s *Controller) defaultOpenerSummaryCard(c *ui.Context, p kit.Palette, card ui.Color) {
@@ -147,20 +178,16 @@ func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, c
 				})
 				kit.SettingsButton(c, "default-opener-check", p, tx.DefaultOpenerCheck()).
 					OnClick(func() { s.inspectDefaultOpenerInput() })
-				canApply := strings.TrimSpace(s.DefaultOpener.ExtInput) != "" &&
+				canApply := s.DefaultOpener.WaitingExt == "" && strings.TrimSpace(s.DefaultOpener.ExtInput) != "" &&
 					(!s.DefaultOpener.HasCurrent || (s.DefaultOpener.Current.CanSetDefault && !s.DefaultOpener.Current.IsKongDefault))
 				kit.SettingsPrimaryButton(c, "default-opener-set", p, tx.DefaultOpenerSetDefault()).
 					Disabled(!canApply).
-					OnClick(func() {
-						s.setDefaultOpenerForExt(s.DefaultOpener.ExtInput)
-					})
+					OnClick(func() { s.setDefaultOpenerFromInput() })
 			})
 			if s.DefaultOpener.HasCurrent {
 				s.renderDefaultOpenerStatusLine(c, p, tx, s.DefaultOpener.Current)
 			}
-			if s.DefaultOpener.Err != "" {
-				ui.Text(c, s.DefaultOpener.Err).FontSize(kit.FontLabel).TextColor(p.Danger).MaxLines(3)
-			}
+			s.renderDefaultOpenerNotice(c, p, tx)
 		})
 	})
 
@@ -198,19 +225,40 @@ func (s *Controller) renderDefaultOpenerStatusLine(c *ui.Context, p kit.Palette,
 	}
 }
 
+func (s *Controller) renderDefaultOpenerNotice(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	st := &s.DefaultOpener
+	text, color := "", p.Muted
+	switch {
+	case st.HasCurrent && st.WaitingExt == st.Current.Extension:
+		text = tx.DefaultOpenerWaiting()
+	case st.Notice == defaultOpenerNoticeUnreadable:
+		text, color = tx.DefaultOpenerUnreadable(), p.Danger
+	case st.Notice == defaultOpenerNoticeKept && st.Current.DefaultAppName != "":
+		text = tx.DefaultOpenerKeptFmt(st.Current.DefaultAppName, st.Current.Extension)
+	case st.Notice == defaultOpenerNoticeKept:
+		text = tx.DefaultOpenerKeptNoAppFmt(st.Current.Extension)
+	default:
+		return
+	}
+	ui.Text(c, text).FontSize(kit.FontLabel).TextColor(color).MaxLines(4)
+}
+
 func (s *Controller) renderDefaultOpenerPresetRow(c *ui.Context, p kit.Palette, tx locales.Messages, info FileAssociationStatus) {
 	ext := info.Extension
 	detail := defaultOpenerStatusText(tx, info)
+	if s.DefaultOpener.WaitingExt == ext {
+		detail = tx.DefaultOpenerWaiting()
+	}
 	kit.SettingsRow(c, p, "."+ext, detail, func() {
 		if info.IsKongDefault {
 			ui.Text(c, tx.DefaultOpenerAlreadyDefault()).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine()
 			return
 		}
 		kit.SettingsButton(c, "default-opener-preset-"+ext, p, tx.DefaultOpenerSetDefault()).
-			Disabled(!info.CanSetDefault).
+			Disabled(!info.CanSetDefault || s.DefaultOpener.WaitingExt != "").
 			OnClick(func() {
 				s.DefaultOpener.ExtInput = ext
-				s.setDefaultOpenerForExt(ext)
+				s.setDefaultOpenerFromInput()
 			})
 	})
 }

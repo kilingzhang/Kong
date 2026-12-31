@@ -9,17 +9,24 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
-const lsRolesAll uint32 = 0xffffffff
+const (
+	// macOS may ask the user before it changes a default app, so the answer can
+	// take as long as a person needs to read a dialog.
+	defaultAppAnswerWait = 2 * time.Minute
+	// Launch Services can report the old app for a moment after the answer.
+	defaultAppSettleWait = 3 * time.Second
+	defaultAppSettleStep = 100 * time.Millisecond
+)
 
 var (
 	fileAssocOnce    sync.Once
 	fileAssocLoadErr error
-	lsSetDefaultRole uintptr
 )
 
 func loadFileAssocFrameworks() error {
@@ -33,17 +40,6 @@ func loadFileAssocFrameworks() error {
 			fileAssocLoadErr = err
 			return
 		}
-		cs, err := purego.Dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", purego.RTLD_LAZY)
-		if err != nil {
-			fileAssocLoadErr = err
-			return
-		}
-		sym, err := purego.Dlsym(cs, "LSSetDefaultRoleHandlerForContentType")
-		if err != nil {
-			fileAssocLoadErr = err
-			return
-		}
-		lsSetDefaultRole = sym
 	})
 	return fileAssocLoadErr
 }
@@ -130,54 +126,54 @@ func InspectFileExtensionDefault(rawExt string) (FileAssociationInfo, error) {
 	return info, nil
 }
 
-// SetKongDefaultForExtension sets the packaged Kong app bundle as the macOS
-// default handler for rawExt via LaunchServices.
+// SetKongDefaultForExtension asks macOS to open rawExt with the packaged Kong
+// app. It blocks until macOS answers, which can include a question to the user,
+// so never call it on the UI thread. When the user or macOS keeps another app,
+// the returned info names that app and the error is nil.
 func SetKongDefaultForExtension(rawExt string) (FileAssociationInfo, error) {
 	info, err := InspectFileExtensionDefault(rawExt)
-	if err != nil {
+	if err != nil || info.IsKongDefault {
 		return info, err
 	}
-	selfID, canSet := currentAppBundleIdentity()
-	if !canSet || selfID == "" {
+	if !info.CanSetDefault {
 		return info, errors.New("setting default opener requires packaged Kong.app")
 	}
 	if info.UTI == "" {
 		return info, fmt.Errorf("cannot resolve content type for .%s", info.Extension)
 	}
-	if lsSetDefaultRole == 0 || cfRelease == nil {
-		return info, errors.New("launch services handler API is unavailable")
+	answered := make(chan struct{}, 1)
+	if err := requestKongAsDefaultApp(info.Extension, func() { answered <- struct{}{} }); err != nil {
+		return info, err
 	}
-	cfUTI := cfString(info.UTI)
-	cfSelf := cfString(selfID)
-	if cfUTI == 0 || cfSelf == 0 {
-		if cfUTI != 0 {
-			cfRelease(cfUTI)
-		}
-		if cfSelf != 0 {
-			cfRelease(cfSelf)
-		}
-		return info, errors.New("failed to allocate CoreFoundation strings")
+	select {
+	case <-answered:
+	case <-time.After(defaultAppAnswerWait):
 	}
-	defer cfRelease(cfUTI)
-	defer cfRelease(cfSelf)
-
-	st, _, _ := purego.SyscallN(lsSetDefaultRole, cfUTI, uintptr(lsRolesAll), cfSelf)
-	if int32(st) != 0 {
-		return info, fmt.Errorf("launch services status %d", int32(st))
-	}
-	updated, err := InspectFileExtensionDefault(info.Extension)
-	if err != nil {
-		return updated, err
-	}
-	if !updated.IsKongDefault {
-		return updated, fmt.Errorf("macOS kept %s as default for .%s; set Kong via Finder Get Info -> Open with -> Change All", nonEmptyAppName(updated.DefaultAppName), updated.Extension)
-	}
-	return updated, nil
+	return settledDefaultApp(info.Extension, InspectFileExtensionDefault, defaultAppSettleWait, defaultAppSettleStep)
 }
 
-func nonEmptyAppName(name string) string {
-	if strings.TrimSpace(name) == "" {
-		return "the system handler"
+// requestKongAsDefaultApp sends the request and returns at once; onAnswer runs
+// on a system queue after macOS has applied or refused it.
+func requestKongAsDefaultApp(ext string, onAnswer func()) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	class := func(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
+	sel := objc.RegisterName
+	pool := class("NSAutoreleasePool").Send(sel("new"))
+	defer pool.Send(sel("drain"))
+
+	appURL := class("NSBundle").Send(sel("mainBundle")).Send(sel("bundleURL"))
+	nsExt := class("NSString").Send(sel("stringWithUTF8String:"), ext)
+	contentType := class("UTType").Send(sel("typeWithFilenameExtension:"), nsExt)
+	ws := class("NSWorkspace").Send(sel("sharedWorkspace"))
+	if appURL == 0 || contentType == 0 || ws == 0 {
+		return fmt.Errorf("cannot ask macOS to change the default app for .%s", ext)
 	}
-	return name
+	// The refusal reason is not needed: reading the default app back tells what
+	// macOS decided. AppKit keeps its own reference to the block.
+	block := objc.NewBlock(func(_ objc.Block, _ objc.ID) { onAnswer() })
+	defer block.Release()
+	ws.Send(sel("setDefaultApplicationAtURL:toOpenContentType:completionHandler:"), appURL, contentType, block)
+	return nil
 }

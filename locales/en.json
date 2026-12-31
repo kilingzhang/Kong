@@ -9268,6 +9268,27 @@
   "defaultOpenerNoDefault": "No default app assigned yet",
   "defaultOpenerPresetsHeading": "Common Extensions",
   "defaultOpenerBundleRequired": "Packaged Kong.app is required to update system file associations.",
+  "defaultOpenerWaiting": "Waiting for macOS to confirm…",
+  "defaultOpenerUnreadable": "This file extension could not be read. Check it and try again.",
+  "defaultOpenerKeptFmt": "macOS still opens .{ext} files with {app}. To change it yourself, select a .{ext} file in Finder, choose File > Get Info, pick Kong under Open with, then click Change All.",
+  "@defaultOpenerKeptFmt": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      },
+      "ext": {
+        "type": "String"
+      }
+    }
+  },
+  "defaultOpenerKeptNoAppFmt": "macOS did not make Kong the default for .{ext} files. To change it yourself, select a .{ext} file in Finder, choose File > Get Info, pick Kong under Open with, then click Change All.",
+  "@defaultOpenerKeptNoAppFmt": {
+    "placeholders": {
+      "ext": {
+        "type": "String"
+      }
+    }
+  },
   "defaultOpenerRefresh": "Refresh",
   "workbenchStripHeading": "Workbenches",
   "workbenchOpenFolder": "Open Folder…",

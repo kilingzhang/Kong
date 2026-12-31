@@ -49172,6 +49172,50 @@ func (msgs Messages) DefaultOpenerBundleRequired() string {
 	return Catalog.Format(msgs.locale, "defaultOpenerBundleRequired", nil)
 }
 
+// DefaultOpenerWaiting says "Waiting for macOS to confirm…"
+// in the language the app shows.
+func DefaultOpenerWaiting() string { return In(i18n.Locale()).DefaultOpenerWaiting() }
+
+// DefaultOpenerWaiting says "Waiting for macOS to confirm…"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerWaiting() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerWaiting", nil)
+}
+
+// DefaultOpenerUnreadable says "This file extension could not be read. Check it and try again."
+// in the language the app shows.
+func DefaultOpenerUnreadable() string { return In(i18n.Locale()).DefaultOpenerUnreadable() }
+
+// DefaultOpenerUnreadable says "This file extension could not be read. Check it and try again."
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerUnreadable() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerUnreadable", nil)
+}
+
+// DefaultOpenerKeptFmt says "macOS still opens .{ext} files with {app}. To change it yourself, select a .{ext} file in Finder, choose File > Get I…"
+// in the language the app shows.
+func DefaultOpenerKeptFmt(app string, ext string) string {
+	return In(i18n.Locale()).DefaultOpenerKeptFmt(app, ext)
+}
+
+// DefaultOpenerKeptFmt says "macOS still opens .{ext} files with {app}. To change it yourself, select a .{ext} file in Finder, choose File > Get I…"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerKeptFmt(app string, ext string) string {
+	return Catalog.Format(msgs.locale, "defaultOpenerKeptFmt", map[string]any{"app": app, "ext": ext})
+}
+
+// DefaultOpenerKeptNoAppFmt says "macOS did not make Kong the default for .{ext} files. To change it yourself, select a .{ext} file in Finder, choose F…"
+// in the language the app shows.
+func DefaultOpenerKeptNoAppFmt(ext string) string {
+	return In(i18n.Locale()).DefaultOpenerKeptNoAppFmt(ext)
+}
+
+// DefaultOpenerKeptNoAppFmt says "macOS did not make Kong the default for .{ext} files. To change it yourself, select a .{ext} file in Finder, choose F…"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerKeptNoAppFmt(ext string) string {
+	return Catalog.Format(msgs.locale, "defaultOpenerKeptNoAppFmt", map[string]any{"ext": ext})
+}
+
 // DefaultOpenerRefresh says "Refresh"
 // in the language the app shows.
 func DefaultOpenerRefresh() string { return In(i18n.Locale()).DefaultOpenerRefresh() }

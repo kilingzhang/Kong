@@ -3,6 +3,7 @@ package hostsys
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 // FileAssociationInfo describes the macOS LaunchServices default opener state
@@ -28,4 +29,17 @@ func NormalizeFileExtension(raw string) (string, error) {
 		return "", errors.New("invalid file extension")
 	}
 	return ext, nil
+}
+
+// settledDefaultApp reads the default app until it is Kong or wait has passed,
+// and returns the last reading.
+func settledDefaultApp(ext string, inspect func(string) (FileAssociationInfo, error), wait, step time.Duration) (FileAssociationInfo, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		info, err := inspect(ext)
+		if err != nil || info.IsKongDefault || !time.Now().Before(deadline) {
+			return info, err
+		}
+		time.Sleep(step)
+	}
 }
