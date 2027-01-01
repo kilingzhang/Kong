@@ -50,6 +50,9 @@ type historyTestGatewayHost struct {
 
 func (*historyTestGatewayHost) IsRuntimeReady() bool     { return true }
 func (*historyTestGatewayHost) SetAgentIndexLoaded(bool) {}
+
+// IsAllowQuit keeps the gateway from starting a server of its own.
+func (*historyTestGatewayHost) IsAllowQuit() bool { return true }
 func (h *historyTestGatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 	h.ctrl.State.Index = snap
 }
@@ -117,7 +120,7 @@ func TestDetachedSessionHistoryBudgetKeepsRecentAndPreservesSessionState(t *test
 	small := addDetachedHistory(a, "small", now.Add(-time.Minute), "short")
 	item := old.Items[0]
 	old.TurnCache = agentchat.SessionTurnCache{TurnMetaFirst: item, TurnFirstUserPtr: map[string]*AgentRenderItem{"t": item},
-		CachedTraceGroups:  map[string][]AgentTimelineGroup{"t": {{Items: old.Items}}},
+		CachedTraceGroups:  map[agentchat.TraceOf][]AgentTimelineGroup{{Key: "t", Steps: 1}: {{Items: old.Items}}},
 		CachedDisplayTurns: [][]AgentTurnSegment{{{AnswerItem: item}}}}
 	old.TurnDiff = "settled diff"
 	old.LastSeq = 99
@@ -161,7 +164,7 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 	blk := host.layout.CreateBlock(kit.BlockKindAgentChat)
 	blk.SessionID, blk.SideChatTabs = "visible", []string{"companion"}
 	pv := a.State.EnsurePaneView("selection-block")
-	pv.ScrollAnchor.LastSessionID, pv.MdLayout.HasChatSelection = "selected", true
+	pv.Shown, pv.Citations.Selecting = "selected", true
 	a.State.Attached["attached"] = true
 	busy.Hydration.AttachInFlight = true
 	for i := range a.State.Index.Sessions {

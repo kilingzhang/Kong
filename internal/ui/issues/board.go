@@ -3,71 +3,106 @@ package issues
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // cardDrag is a card held over the board.
 type cardDrag struct{ id string }
 
+const (
+	columnW   = float32(218) // at least
+	columnGap = float32(12)
+	boardSide = float32(20)
+)
+
 // board draws the tasks as cards, a column for each stage. Dragging a card to
 // another column changes its stage.
-func (d *pen) board(c *ui.Context, a PageArgs, s shown) {
-	ctl, st := d.ctl, &d.ctl.list
-	all := s.tasks()
-	cols := ctl.columns(d.tx, all)
-	st.ids = st.ids[:0]
-	st.line = map[string]int{}
-	for _, g := range cols {
-		for _, t := range g.tasks {
-			st.ids = append(st.ids, t.ID)
-		}
-	}
-	colW := max(float32(218), (a.W-40-12*float32(len(cols)-1))/float32(len(cols)))
-	ui.ScrollHorizontal(c.Key("issues-board")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Row(c.Key("columns")).FillHeight().Padding(14, 20, 20, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
-			for _, g := range cols {
-				d.column(c, g, colW, s)
+func (l *listing) board() {
+	ctl, st := l.ctl, &l.ctl.list
+	cols := live.Memo(func() []*group { return ctl.columns(l.tx, l.shows().tasks()) })
+	live.Sync(func() {
+		st.ids, st.line, st.reveal = nil, map[string]int{}, nil
+		for _, g := range cols() {
+			for _, t := range g.tasks {
+				st.ids = append(st.ids, t.ID)
 			}
+		}
+	})
+	w := live.Of(func() float32 {
+		n := float32(len(cols()))
+		return max(columnW, (l.a.W()-2*boardSide-columnGap*(n-1))/n)
+	})
+	heads := func() (out []band) {
+		for _, g := range cols() {
+			out = append(out, band{id: g.id, stage: g.stage, label: g.label, count: len(g.tasks)})
+		}
+		return out
+	}
+	ui.ScrollView().Key("issues-board").TrackScroll(&st.cols).Style(wide, s.Grow(1), s.MinHeight(0), s.Overflow(s.ScrollX)).Children(func() {
+		ui.Row().Style(s.Height(s.Fill), s.Padding(14, boardSide, 20, boardSide), s.Gap(columnGap), s.Align(s.Stretch)).Children(func() {
+			live.Each(heads, func(g band) string { return g.id }, func(id string, now func() band) {
+				l.column(live.Read(now), w, func() []*task {
+					for _, g := range cols() {
+						if g.id == id {
+							return g.tasks
+						}
+					}
+					return nil
+				})
+			})
 		})
 	})
 }
 
-func (d *pen) column(c *ui.Context, g *group, w float32, s shown) {
-	p, ctl := d.p, d.ctl
-	col := ui.Column(c.Key(g.id)).Width(w).FillHeight().MinHeight(0).Radius(12).Padding(4, 0, 0, 0).Shrink(0).Label(g.label)
-	held, over := ui.DragOver[cardDrag](col)
+func (l *listing) column(g band, w func() float32, tasks func() []*task) {
+	d, p, ctl := l.pen, l.p, l.ctl
+	// over is a card held over the column that would come into it.
+	over := ui.NewSignal(false)
 	comes := func(card cardDrag) bool {
-		return !slices.ContainsFunc(g.tasks, func(t *task) bool { return t.ID == card.id })
+		return !slices.ContainsFunc(tasks(), func(t *task) bool { return t.ID == card.id })
 	}
-	fits := over && comes(held)
-	if fits {
-		col.Background(p.Accent.Alpha(.07)).Border(1, p.Accent.Alpha(.45))
-	} else {
-		col.Background(p.Text.Alpha(.03))
-	}
-	if card, ok := ui.Drop[cardDrag](col); ok && comes(card) {
-		ctl.setStage(d.tx, []string{card.id}, g.stage)
-	}
-	col.Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Height(32).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			d.stageMark(c, g.stage, d.stagesWith(g.stage), p.Text.Alpha(.5))
-			d.line(c, g.label, kit.FontLabel, kit.WeightStrong, p.Text)
-			d.line(c, itoa(int64(len(g.tasks))), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Grow(1)
-			d.iconButton(c, "add", kit.NewTabIcon, 24, 0, d.tx.IssuesNewIn(g.label), d.tones.Tertiary).OnClick(func() { ctl.newTask(*g.add) })
+	ui.Column().Key("column").Style(s.Width(w), s.Height(s.Fill), s.MinHeight(0), s.Radius(12), s.Padding(4, 0, 0, 0), stays, s.Background(p.Text.Alpha(.03)),
+		s.When(over.Get, s.Background(p.Accent.Alpha(.07)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.45)))).Label(g.label).
+		OnDragOver(func(card cardDrag, in bool) { over.Set(in && comes(card)) }).
+		OnDrop(func(card cardDrag, _ ui.Point) {
+			if comes(card) {
+				ctl.setStage(d.tx, []string{card.id}, g.stage)
+			}
+		}).Children(func() {
+		ui.Row().Style(wide, s.Height(32), s.Padding(0, 8, 0, 12), s.Gap(8), middle, stays).Children(func() {
+			live.From(func() mark { return stageMarkOf(g.stage, d.stagesWith(g.stage)) }, func(m mark) { m.draw(16, p.Text.Alpha(.5)) })
+			d.line(g.label, kit.FontLabel, kit.WeightStrong, p.Text)
+			d.line(itoa(int64(g.count)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits, s.Grow(1))
+			d.iconButton("add", kit.NewTabIcon, 24, 0, d.tx.IssuesNewIn(g.label), d.tones.Tertiary).OnClick(func() { ctl.newTask(agentproto.IssueOpen{Stage: g.stage}) })
 		})
-		ui.Scroll(c.Key("cards")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(4, 8, 76, 8).Gap(8).Children(func() {
-				if fits {
-					ui.Box(c.Key("slot")).FillWidth().Height(92).Radius(10).Shrink(0).Background(p.Accent.Alpha(.08)).Border(1, p.Accent.Alpha(.35))
-				}
-				for _, t := range g.tasks {
-					d.card(c, t, s)
-				}
+		ui.ScrollView().Style(wide, s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(wide, s.Padding(4, 8, 76, 8), s.Gap(8)).Children(func() {
+				ui.Show(over, func() {
+					ui.Box().Style(wide, s.Height(92), s.Radius(10), stays, s.Background(p.Accent.Alpha(.08)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.35)))
+				})
+				live.Each(func() []string { return idsOf(tasks()) }, func(id string) string { return id }, func(id string, _ func() string) {
+					look := l.looks(id)
+					live.From(func() rowLook {
+						t := look()
+						t.stage, t.tight = "", false
+						return t
+					}, l.card)
+				})
 			})
 		})
 	})
+}
+
+func idsOf(tasks []*task) []string {
+	out := make([]string, len(tasks))
+	for i, t := range tasks {
+		out[i] = t.ID
+	}
+	return out
 }
 
 // stagesWith are the stages of the first project that has this one, so that a
@@ -84,60 +119,51 @@ func (d *pen) stagesWith(stage string) []string {
 }
 
 // card draws a task on the board.
-func (d *pen) card(c *ui.Context, t *task, s shown) {
-	p, ctl, st := d.p, d.ctl, &d.ctl.list
-	name := ctl.name(t.IssueEntry)
-	picked := st.picked[t.ID]
-	card := ui.ButtonBase(c.Key(t.ID)).Column().FillWidth().Radius(10).Padding(10, 12).Gap(7).AlignItems(ui.Stretch).Shrink(0).
-		KeepFocus().TabStop(false).FocusRing(false).Label(name+" "+t.Title).AccessSelected(picked).
-		Background(p.SurfaceRaised).Border(.5, p.Text.Alpha(.08)).Shadow(0, 1, 3, 0, ui.RGBA(23, 25, 38, .07))
-	if st.byKeys && st.at == t.ID {
-		card.ScrollIntoView()
-	}
-	over := kit.TouchHover(c, card)
-	if over && st.hover != t.ID {
-		st.hover, st.at, st.byKeys = t.ID, t.ID, false
-	}
-	switch {
-	case picked:
-		card.Border(1, p.Accent.Alpha(.6))
-	case over || st.byKeys && st.at == t.ID || d.rowMenuOpen(t.ID):
-		card.Border(.5, p.Text.Alpha(.22))
-	}
-	if ctl.issues().Reachable(t.IssueEntry) {
-		card.Drag(cardDrag{t.ID})
-	}
-	if card.Dragging() {
+func (l *listing) card(t rowLook) {
+	d, p, ctl, st := l.pen, l.p, l.ctl, &l.ctl.list
+	card := ui.ButtonBase().Key("card").Style(column, wide, s.Radius(10), s.Padding(10, 12), s.Gap(7), s.Align(s.Stretch), s.Justify(s.Start), stays,
+		s.Background(p.SurfaceRaised), s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.08)), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(23, 25, 38, .07)})).
+		KeepFocus().TabStop(false).FocusRing(false).Label(t.name + " " + t.title)
+	picked, held := d.follow(card, t.id)
+	card.AccessSelected(picked).Style(kit.Hovered(s.BorderColor(p.Text.Alpha(.22))), kit.Holds(held, s.BorderColor(p.Text.Alpha(.22))),
+		kit.Holds(picked, s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.6))))
+	ui.Watch(live.Of(func() bool { return st.byKeys && st.at == t.id }), func(on, _ bool) {
+		if on {
+			card.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+	})
+	if e, ok := ctl.issues().Get(t.id); ok && ctl.issues().Reachable(e) {
 		// Where the card came from, while it is held.
-		card.Opacity(.32)
+		away := ui.NewSignal(false)
+		card.Drag(cardDrag{t.id}).OnDragging(away.Set).Style(s.When(away.Get, s.Opacity(.32)))
 	}
 	card.Children(func() {
-		ui.Row(c.Key("top")).FillWidth().Height(16).Gap(6).AlignItems(ui.Center).Children(func() {
-			if ctl.shows(partNumber) {
-				d.line(c, name, kit.FontCaption, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Grow(1).MinWidth(0)
+		ui.Row().Style(wide, s.Height(16), s.Gap(6), middle).Children(func() {
+			if t.hasName {
+				d.line(t.name, kit.FontCaption, kit.WeightRegular, d.side.Meta).Style(digits, s.Grow(1), s.MinWidth(0))
 			} else {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
-			if ctl.shows(partAgent) && !t.over() {
-				d.agents(c, "agents", t.agents, 0)
+			if t.hasAgents {
+				d.agents(t.agents)
 			}
 		})
-		ui.Row(c.Key("title")).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Box(c.Key("ring")).Padding(1, 0, 0, 0).Shrink(0).Children(func() { d.ring(c, "r", t, 16) })
-			ui.Column(c.Key("text")).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				d.text(c, t.Title, kit.FontBody, kit.WeightMedium, p.Text).LineHeight(1.4).MaxLines(4)
-				if line := d.quietLine(t, s.found); line != "" {
-					d.line(c, line, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
+		ui.Row().Style(wide, s.Gap(8), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(s.Padding(1, 0, 0, 0), stays).Children(func() { d.ring(t.ring, 16) })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				d.text(t.title, kit.FontBody, kit.WeightMedium, p.Text).Style(s.LineHeight(1.4), s.MaxLines(4))
+				if t.quiet != "" {
+					d.line(t.quiet, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
 				}
 			})
 		})
-		ui.Row(c.Key("foot")).FillWidth().MinHeight(22).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("tags")).Grow(1).Shrink(1).MinWidth(0).Gap(5).Clip().AlignItems(ui.Center).Children(func() { d.rowTags(c, t, false, false) })
-			if ctl.shows(partTime) {
-				d.timeCell(c, t)
+		ui.Row().Style(wide, s.MinHeight(22), s.Gap(5), middle).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(5), s.Overflow(s.Clip), middle).Children(func() { d.rowTags(t) })
+			if t.hasTime {
+				d.timeCell(t)
 			}
 		})
 	})
-	card.OnClick(func() { ctl.openTask(t.ID) })
-	d.rowMenus(c, card, t)
+	card.OnClick(func() { ctl.openTask(t.id) })
+	d.rowMenus(card, t.id)
 }

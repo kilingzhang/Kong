@@ -39,11 +39,6 @@ type edits struct {
 	// where it counts, and what says in a few words what it is.
 	open bool
 	what string
-	// placeH is the height of that question while it goes over an open panel, 0
-	// where it stands beside one.
-	placeH float32
-	// askH is its height wherever it stands, 0 while nothing is asked.
-	askH float32
 	// told is what a sentence of the user changed last, until the next change.
 	told *news
 	// draft says the canvas holds the script of a kind of the user's own
@@ -340,7 +335,6 @@ type kindMenu struct {
 	low bool
 	// text is what the user says the node is to do.
 	text string
-	born float32
 }
 
 // kinds are the kinds of node the menu offers. The others need more than the

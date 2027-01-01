@@ -4,13 +4,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 // fontsShown is a settings page on a device with a few fonts.
-func fontsShown(t *testing.T, host *fakeHost, draw func(s *Controller, c *ui.Context, p kit.Palette, card ui.Color)) (*Controller, *ui.Tester) {
+func fontsShown(t *testing.T, host *fakeHost, draw func(s *Controller, p kit.Palette, card style.Color)) (*Controller, *ui.Tester) {
 	t.Helper()
 	s := New(host)
 	s.listFonts = func(done func([]ui.FontFamily)) {
@@ -19,10 +20,11 @@ func fontsShown(t *testing.T, host *fakeHost, draw func(s *Controller, c *ui.Con
 			{Name: "Sarasa Mono SC"}, {Name: "Songti SC"}, {Name: "Wingdings 2"},
 		})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Column(c).FillWidth().Padding(20).Children(func() { draw(s, c, p, card) })
+		ui.Column().Style(style.Width(style.Fill), style.Padding(20)).Children(func() { draw(s, p, card) })
 	}, 900, 1100)
 	tt.Frame()
 	return s, tt
@@ -33,7 +35,7 @@ func fontsOffered(tt *ui.Tester) (out []string) {
 		tt.Frame()
 	}
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleOption {
+		if info.Role == ui.RoleListItem {
 			out = append(out, info.Name)
 		}
 	}
@@ -43,9 +45,9 @@ func fontsOffered(tt *ui.Tester) (out []string) {
 func pickIn(t *testing.T, tt *ui.Tester, setting, font string) {
 	t.Helper()
 	for _, step := range []struct {
-		role ui.Role
+		role ui.AccessRole
 		name string
-	}{{ui.RolePopUpButton, setting}, {ui.RoleOption, font}} {
+	}{{ui.RolePopUpButton, setting}, {ui.RoleListItem, font}} {
 		tt.Frame()
 		if step.name == "" {
 			return
@@ -54,7 +56,7 @@ func pickIn(t *testing.T, tt *ui.Tester, setting, font string) {
 		if !ok {
 			t.Fatalf("no %v %q; texts=%v", step.role, step.name, tt.Texts())
 		}
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Frame()
 	}
 }
@@ -63,9 +65,8 @@ func pickIn(t *testing.T, tt *ui.Tester, setting, font string) {
 // those that read well first, code only fonts for code, and the terminal the
 // code font on top. Fonts that draw signs are nobody's.
 func TestFontPickersOfferWhatIsInstalled(t *testing.T) {
-	t.Parallel()
 	host, tx := newFakeHost(), locales.In("en")
-	_, tt := fontsShown(t, host, func(s *Controller, c *ui.Context, p kit.Palette, _ ui.Color) { s.renderTypographyAdvancedRows(c, p) })
+	_, tt := fontsShown(t, host, func(s *Controller, p kit.Palette, _ style.Color) { s.renderTypographyAdvancedRows(p) })
 	pickIn(t, tt, tx.TypographyUIFont(), "")
 	want := []string{tx.FontSystem(), "Avenir Next", "PingFang SC", "Songti SC", "Avenir Next", "Courier New", "Menlo", "PingFang SC", "Sarasa Mono SC", "Songti SC"}
 	if got := fontsOffered(tt); !slices.Equal(got, want) || !tt.HasText(tx.FontSuggested()) {
@@ -99,10 +100,9 @@ func TestFontPickersOfferWhatIsInstalled(t *testing.T) {
 }
 
 func TestTheTerminalHasTheCodeFontUnlessPicked(t *testing.T) {
-	t.Parallel()
 	host, tx := newFakeHost(), locales.In("en")
-	_, tt := fontsShown(t, host, func(s *Controller, c *ui.Context, p kit.Palette, card ui.Color) {
-		s.terminalAdvancedSection(c, p, card, true)
+	_, tt := fontsShown(t, host, func(s *Controller, p kit.Palette, card style.Color) {
+		s.openPage().terminalAdvancedSection(p, card)
 	})
 	pickIn(t, tt, tx.TerminalFontFamily(), "")
 	if got, want := fontsOffered(tt), []string{tx.FontSameAsCode(), tx.FontSystem(), "Courier New", "Menlo", "Sarasa Mono SC"}; !slices.Equal(got, want) {
@@ -123,10 +123,9 @@ func TestTheTerminalHasTheCodeFontUnlessPicked(t *testing.T) {
 // TestAFontTheDeviceLacksIsSaid: a choice from another device stays, and the
 // setting says what is used here instead.
 func TestAFontTheDeviceLacksIsSaid(t *testing.T) {
-	t.Parallel()
 	host, tx := newFakeHost(), locales.In("en")
 	host.prefs.Interface.FontFamily, host.prefs.Interface.MonoFontFamily = "Inter", "Fira Code, Menlo"
-	_, tt := fontsShown(t, host, func(s *Controller, c *ui.Context, p kit.Palette, _ ui.Color) { s.renderTypographyAdvancedRows(c, p) })
+	_, tt := fontsShown(t, host, func(s *Controller, p kit.Palette, _ style.Color) { s.renderTypographyAdvancedRows(p) })
 	tt.Frame()
 	if !tt.HasText(tx.FontMissingFmt("Inter")) || tt.HasText(tx.FontMissingFmt("Fira Code")) {
 		t.Fatalf("texts=%v", tt.Texts())

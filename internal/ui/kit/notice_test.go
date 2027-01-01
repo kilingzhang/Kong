@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,44 +24,42 @@ func TestApplyNoticeSurfaceTouchWarningUsesNeutralCardSurface(t *testing.T) {
 			cardBg, cardBorder := PhoneCardSurface(tc.dark, p)
 			var warnStyle, dangerStyle NoticeSurfaceStyle
 
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func() {
 				canvas := PhonePageCanvas(tc.dark, p)
-				ui.Column(c).Fill().Background(canvas).Padding(16).Gap(12).Children(func() {
-					warn := ui.Column(c.Key("warn")).FillWidth().Padding(8, 10, 8, 12).Gap(8)
-					warnStyle = ApplyNoticeSurface(warn, c, NoticeSurfaceOpts{
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.Padding(16), s.Gap(12)).Children(func() {
+					warn := ui.Column().Key("warn").Style(s.Width(s.Fill), s.Padding(8, 10, 8, 12), s.Gap(8))
+					warnStyle = ApplyNoticeSurface(warn, NoticeSurfaceOpts{
 						Palette: p,
 						Tone:    NoticeToneWarning,
 						Radius:  16,
 					})
 					warn.Children(func() {
-						ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
-							ui.Text(c, "Sign in to Codex to continue").FontSize(12.5).FontWeight(500).TextColor(warnStyle.Text).Grow(1)
+						ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
+							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(p.Warning), s.NoShrink(true))
+							ui.Text("Sign in to Codex to continue").Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(warnStyle.Text), s.Grow(1))
 						})
-						ui.Row(c).FillWidth().Gap(6).Justify(ui.End).Children(func() {
-							NoticeActionButton(c, NoticeActionButtonOpts{
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Justify(s.End)).Children(func() {
+							NoticeActionButton(NoticeActionButtonOpts{
 								Palette: p, Key: "signin", Label: "Sign In", Variant: NoticeActionAccentTint,
 							})
-							NoticeActionButton(c, NoticeActionButtonOpts{
+							NoticeActionButton(NoticeActionButtonOpts{
 								Palette: p, Key: "refresh", Label: "Refresh", Variant: NoticeActionNeutral,
 							})
 						})
 					})
 
-					errBox := ui.Row(c.Key("danger")).FillWidth().MinHeight(36).Padding(4, 8, 4, 12).Gap(7).AlignItems(ui.Center)
-					dangerStyle = ApplyNoticeSurface(errBox, c, NoticeSurfaceOpts{
+					errBox := ui.Row().Key("danger").Style(s.Width(s.Fill), s.MinHeight(36), s.Padding(4, 8, 4, 12), s.Gap(7), s.Align(s.Center))
+					dangerStyle = ApplyNoticeSurface(errBox, NoticeSurfaceOpts{
 						Palette: p,
 						Tone:    NoticeToneDanger,
 						Radius:  18,
 					})
 					errBox.Children(func() {
-						ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Danger).Shrink(0)
-						ui.Text(c, "Turn failed: rate limit reached").FontSize(12.5).FontWeight(500).TextColor(dangerStyle.Text).Grow(1)
+						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(p.Danger), s.NoShrink(true))
+						ui.Text("Turn failed: rate limit reached").Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(dangerStyle.Text), s.Grow(1))
 					})
 				})
-			}, 390, 210)
-			tt.SetDark(tc.dark)
-			tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
+			}, 390, 210, ui.TesterOptions{Dark: tc.dark, Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 			tt.Frame()
 
 			wantBg := cardBg

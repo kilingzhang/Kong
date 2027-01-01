@@ -1,11 +1,12 @@
 package markdown
 
 import (
-	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	md "github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/kit"
 )
 
 var codeBlockRunIconSVG = ui.MustParseSVG([]byte(
@@ -280,8 +281,12 @@ func (ctl *Controller) ConfigureCodeBlock(opts *md.Options, sourceBlockID string
 	if opts == nil {
 		return
 	}
-	opts.CodeBlock = func(mc *ui.Context, b *md.CodeBlockView) {
-		ctl.renderCodeBlock(mc, opts, sourceBlockID, b)
+	opts.CodeBlock = func(b *md.CodeBlockView) {
+		if !IsRunnableShellLanguage(b.Language) {
+			renderCodeBlock(opts.Theme, b, nil)
+			return
+		}
+		renderCodeBlock(opts.Theme, b, func(look codeBlockLook) { ctl.renderRunButton(b, sourceBlockID, look) })
 	}
 }
 
@@ -291,203 +296,95 @@ func (ctl *Controller) ConfigureStaticCodeBlock(opts *md.Options) {
 	if opts == nil {
 		return
 	}
-	opts.CodeBlock = func(mc *ui.Context, b *md.CodeBlockView) {
-		ctl.renderStaticCodeBlock(mc, opts, b)
-	}
+	opts.CodeBlock = func(b *md.CodeBlockView) { renderCodeBlock(opts.Theme, b, nil) }
 }
 
-func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *md.Theme) (fontSize float32, text, muted, bg, border ui.Color, radius, pad float32) {
-	if custom != nil &&
-		custom.FontSize != 0 &&
-		custom.Text != (ui.Color{}) &&
-		custom.Muted != (ui.Color{}) &&
-		custom.CodeBlockBackground != (ui.Color{}) &&
-		custom.CodeBlockBorder != (ui.Color{}) &&
-		custom.CodeBlockRadius != 0 &&
-		custom.CodeBlockPadding != 0 {
-		return custom.FontSize, custom.Text, custom.Muted, custom.CodeBlockBackground, custom.CodeBlockBorder, custom.CodeBlockRadius, custom.CodeBlockPadding
-	}
-	def := md.DefaultTheme(c.Theme())
-	fontSize = def.FontSize
-	text = def.Text
-	muted = def.Muted
-	bg = def.CodeBlockBackground
-	border = def.CodeBlockBorder
-	radius = def.CodeBlockRadius
-	pad = def.CodeBlockPadding
+// codeBlockLook is what a code block takes from the theme of its text.
+type codeBlockLook struct {
+	fontSize, radius, pad   float32
+	text, muted, bg, border s.Color
+}
+
+func (l codeBlockLook) em(v float32) float32 { return v * l.fontSize }
+
+// codeBlockLookOf reads the look from custom, and what it leaves open from the
+// window's theme.
+func codeBlockLookOf(custom *md.Theme) codeBlockLook {
+	def := md.DefaultTheme(kit.Theme())
 	if custom == nil {
-		return
+		custom = def
 	}
-	if custom.FontSize != 0 {
-		fontSize = custom.FontSize
-	}
-	if custom.Text != (ui.Color{}) {
-		text = custom.Text
-	}
-	if custom.Muted != (ui.Color{}) {
-		muted = custom.Muted
-	}
-	if custom.CodeBlockBackground != (ui.Color{}) {
-		bg = custom.CodeBlockBackground
-	}
-	if custom.CodeBlockBorder != (ui.Color{}) {
-		border = custom.CodeBlockBorder
-	}
-	if custom.CodeBlockRadius != 0 {
-		radius = custom.CodeBlockRadius
-	}
-	if custom.CodeBlockPadding != 0 {
-		pad = custom.CodeBlockPadding
-	}
-	return
-}
-
-func (ctl *Controller) cachedShellCodeBlockCommand(lang, code string) (string, bool) {
-	if ctl == nil {
-		return ExtractShellCodeBlockCommand(lang, code)
-	}
-	const prime64 = uint64(1099511628211)
-	h := uint64(14695981039346656037)
-	for i := 0; i < len(code); i++ {
-		h ^= uint64(code[i])
-		h *= prime64
-	}
-	k := shellCmdCacheKey{lang: lang, len: len(code), hash: h}
-	if ctl.shellCmdMemo != nil {
-		if entry, ok := ctl.shellCmdMemo[k]; ok && entry.code == code {
-			return entry.cmd, entry.ok
+	num := func(own, other float32) float32 {
+		if own != 0 {
+			return own
 		}
-	} else {
-		ctl.shellCmdMemo = make(map[shellCmdCacheKey]shellCmdCacheVal, 32)
+		return other
 	}
-	cmd, ok := ExtractShellCodeBlockCommand(lang, code)
-	if len(ctl.shellCmdMemo) >= 256 {
-		clear(ctl.shellCmdMemo)
+	col := func(own, other s.Color) s.Color {
+		if own != (s.Color{}) {
+			return own
+		}
+		return other
 	}
-	ctl.shellCmdMemo[k] = shellCmdCacheVal{code: code, cmd: cmd, ok: ok}
-	return cmd, ok
+	return codeBlockLook{
+		fontSize: num(custom.FontSize, def.FontSize),
+		radius:   num(custom.CodeBlockRadius, def.CodeBlockRadius),
+		pad:      num(custom.CodeBlockPadding, def.CodeBlockPadding),
+		text:     col(custom.Text, def.Text),
+		muted:    col(custom.Muted, def.Muted),
+		bg:       col(custom.CodeBlockBackground, def.CodeBlockBackground),
+		border:   col(custom.CodeBlockBorder, def.CodeBlockBorder),
+	}
 }
 
-func (ctl *Controller) renderCodeBlock(c *ui.Context, opts *md.Options, sourceBlockID string, b *md.CodeBlockView) {
-	if b == nil {
-		return
-	}
-	if !IsRunnableShellLanguage(b.Language) {
-		ctl.renderStaticCodeBlock(c, opts, b)
-		return
-	}
-	cmd, ok := ctl.cachedShellCodeBlockCommand(b.Language, b.Code())
-	if !b.Open && !ok {
-		ctl.renderStaticCodeBlock(c, opts, b)
-		return
-	}
-
-	fontSize, text, muted, bg, border, radius, pad := resolveMarkdownCodeBlockTheme(c, codeBlockTheme(opts))
-	em := func(v float32) float32 { return v * fontSize }
-	box := codeBlockBox(c, b, bg, border, radius)
-	box.Children(func() {
-		head := codeBlockHeader(c, fontSize, pad)
-		head.Children(func() {
-			ui.Text(c, b.Language).FontSize(em(0.8)).TextColor(muted).Unselectable()
-			ui.Spacer(c)
-			ctl.renderCodeBlockRunButton(c, b, sourceBlockID, cmd, fontSize, text, muted)
-			b.CopyButton(c)
-		})
-		codeBlockBody(c, b)
-	})
-}
-
-func (ctl *Controller) renderStaticCodeBlock(c *ui.Context, opts *md.Options, b *md.CodeBlockView) {
-	if b == nil {
-		return
-	}
-	fontSize, _, muted, bg, border, radius, pad := resolveMarkdownCodeBlockTheme(c, codeBlockTheme(opts))
-	em := func(v float32) float32 { return v * fontSize }
-	box := codeBlockBox(c, b, bg, border, radius)
-	box.Children(func() {
-		head := codeBlockHeader(c, fontSize, pad)
-		head.Children(func() {
-			ui.Text(c, b.Language).FontSize(em(0.8)).TextColor(muted).Unselectable()
-			ui.Spacer(c)
-			b.CopyButton(c)
-		})
-		codeBlockBody(c, b)
-	})
-}
-
-func codeBlockTheme(opts *md.Options) *md.Theme {
-	if opts == nil {
-		return nil
-	}
-	return opts.Theme
-}
-
-// codeBlockBox keeps a horizontally scrolling code block inside the transcript
-// column. Without an explicit zero minimum, the scroller's content width
-// becomes the box's minimum width on desktop and paints past the window.
-func codeBlockBox(c *ui.Context, b *md.CodeBlockView, bg, border ui.Color, radius float32) ui.Element {
-	box := ui.Column(c).Direction(ui.LeftToRight).
-		Background(bg).Border(1, border).Radius(radius).
-		FillWidth().MinWidth(0).Shrink(1).AlignSelf(ui.Stretch).Clip()
+// renderCodeBlock makes b with its language, run if there is one, and a copy
+// button above its code.
+func renderCodeBlock(theme *md.Theme, b *md.CodeBlockView, run func(codeBlockLook)) {
+	look := codeBlockLookOf(theme)
 	label := "Code"
-	if b != nil && b.Language != "" {
+	if b.Language != "" {
 		label = "Code, " + b.Language
 	}
-	box.Role(ui.RoleGroup).Label(label)
-	return box
+	// A code block scrolls sideways within the transcript's column. Without an
+	// explicit zero minimum the width of its code becomes the box's least width
+	// on desktop, and it paints past the window.
+	ui.Column().Direction(ui.LeftToRight).Role(ui.RoleGroup).Label(label).
+		Style(s.Background(look.bg), s.BorderWidth(1), s.BorderColor(look.border), s.Radius(look.radius), s.Width(s.Fill), s.MinWidth(0), s.Shrink(1), s.AlignSelf(s.Stretch), s.Overflow(s.Clip)).
+		Children(func() {
+			ui.Row().Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(look.em(0.18)), s.Padding(look.em(0.35), look.em(0.4), 0, look.em(look.pad))).Children(func() {
+				ui.Text(b.Language).Style(s.FontSize(look.em(0.8)), s.TextColor(look.muted)).Unselectable()
+				ui.Spacer()
+				if run != nil {
+					run(look)
+				}
+				b.CopyButton()
+			})
+			b.Body().Style(s.MinWidth(0), s.Shrink(1))
+		})
 }
 
-func codeBlockHeader(c *ui.Context, fontSize, pad float32) ui.Element {
-	em := func(v float32) float32 { return v * fontSize }
-	return ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(em(0.18)).
-		Padding(em(0.35), em(0.4), 0, em(pad))
-}
-
-func codeBlockBody(c *ui.Context, b *md.CodeBlockView) ui.Element {
-	return b.Body(c).MinWidth(0).Shrink(1)
-}
-
-func (ctl *Controller) renderCodeBlockRunButton(
-	c *ui.Context,
-	b *md.CodeBlockView,
-	sourceBlockID, cmd string,
-	fontSize float32,
-	text, muted ui.Color,
-) ui.Element {
-	tx := ctl.host.Messages(c)
-	services := c.Services()
-	em := func(v float32) float32 { return v * fontSize }
-	disabled := b.Open || strings.TrimSpace(cmd) == ""
-	tip := tx.CodeBlockRunInTerminal()
-	btn := ui.ButtonBase(c.Key("md-code-run-"+strconv.FormatInt(int64(b.Index), 10))).
-		Padding(em(0.2), em(0.45)).
-		Radius(5).
-		Gap(em(0.3)).
-		Label(tip).
-		Tooltip(tip).
-		Disabled(disabled)
-
-	fg := muted
-	if !disabled {
-		if btn.Pressed() {
-			btn.Background(text.Alpha(0.13))
-			fg = text
-		} else if btn.Hovered() {
-			btn.Background(text.Alpha(0.08))
-			fg = text.Alpha(0.88)
+// renderRunButton makes the button that puts the command of b in a terminal: it
+// waits for a block being written to close, and shows only where b says one.
+func (ctl *Controller) renderRunButton(b *md.CodeBlockView, sourceBlockID string, look codeBlockLook) {
+	command := ui.NewMemo(func() string {
+		if b.Open() {
+			return ""
 		}
-	}
-	btn.Children(func() {
-		size := em(0.95)
-		ui.Icon(c, codeBlockRunIconSVG).Size(size, size).TextColor(fg)
-		ui.Text(c, tx.CodeBlockRun()).FontSize(em(0.8)).TextColor(fg).Unselectable()
+		cmd, _ := ExtractShellCodeBlockCommand(b.Language, b.Code())
+		return cmd
 	})
-	btn.OnClick(func() {
-		if cmd == "" {
-			return
-		}
-		ctl.host.StageCommandInWorkspaceTerminal(sourceBlockID, cmd)
-		services.Invalidate()
+	tx := ctl.host.Tx()
+	ui.Show(func() bool { return b.Open() || command.Get() != "" }, func() {
+		ui.ButtonBase().Label(tx.CodeBlockRunInTerminal()).Tooltip(tx.CodeBlockRunInTerminal()).
+			Disabled(func() bool { return command.Get() == "" }).
+			Style(s.Padding(look.em(0.2), look.em(0.45)), s.Radius(5), s.Gap(look.em(0.3)), s.TextColor(look.muted),
+				s.Hover(s.Background(look.text.Alpha(0.08)), s.TextColor(look.text.Alpha(0.88))),
+				s.Pressed(s.Background(look.text.Alpha(0.13)), s.TextColor(look.text)),
+				s.Disabled(s.Background(s.Transparent), s.TextColor(look.muted))).
+			OnClick(func() { ctl.host.StageCommandInWorkspaceTerminal(sourceBlockID, command.Peek()) }).
+			Children(func() {
+				ui.Icon(codeBlockRunIconSVG).Style(s.Width(look.em(0.95)), s.Height(look.em(0.95)))
+				ui.Text(tx.CodeBlockRun()).Style(s.FontSize(look.em(0.8))).Unselectable()
+			})
 	})
-	return btn
 }

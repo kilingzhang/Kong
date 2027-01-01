@@ -103,18 +103,18 @@ func TestAgentModeratedAnswerRendersAsInstructed(t *testing.T) {
 			noticeFor := func(kind string) string {
 				switch kind {
 				case "wellbeing":
-					return a.msg().SysNotifAnswerWellbeing()
+					return a.tx().SysNotifAnswerWellbeing()
 				case "blocked":
-					return a.msg().SysNotifAnswerBlocked()
+					return a.tx().SysNotifAnswerBlocked()
 				}
 				return ""
 			}
 			noteFor := func(kind string) string {
 				switch kind {
 				case "prompt":
-					return a.msg().SysWellbeingNotePrompt()
+					return a.tx().SysWellbeingNotePrompt()
 				case "answer":
-					return a.msg().SysWellbeingNoteAnswer()
+					return a.tx().SysWellbeingNoteAnswer()
 				}
 				return ""
 			}
@@ -232,7 +232,7 @@ func TestAgentUnreadableModerationHidesAnswerAndEndsTurn(t *testing.T) {
 			if tt.HasText(secret) {
 				t.Fatalf("the hidden answer is still rendered; texts=%v", tt.Texts())
 			}
-			if notice := a.msg().SysNotifAnswerHidden(); !tt.HasText(notice) {
+			if notice := a.tx().SysNotifAnswerHidden(); !tt.HasText(notice) {
 				t.Fatalf("missing moderation notice %q; texts=%v", notice, tt.Texts())
 			}
 			if sv.ActiveTurnID != "" || sv.Status != "idle" {

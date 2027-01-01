@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // showChat draws what a chat shows of its tasks: the chip in its header, the
@@ -18,34 +20,36 @@ import (
 // chat.
 func showChat(t *testing.T, a *fakeApp, sess string, paneW float32) *screen {
 	t.Helper()
-	const w, h = 1000, 860
 	ctl := newController(a)
-	return drawn(t, a, ctl, w, h, func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		args := ChatArgs{Args: Args{Theme: th, Palette: p, Tx: tx, W: paneW, H: 22}, Place: "pane", Block: "blk", Draft: a.draft, Project: kongProject}
-		args.Project = &agentproto.IssueProject{Device: devRemote, ID: "p-kong", Name: "Kong"}
-		if sess != "" {
-			args.Session, _ = a.Chat("", sess)
+	return drawn(t, a, ctl, 1000, 860, func(base Args) {
+		p := base.Palette
+		args := func(w, h float32) ChatArgs {
+			base.W, base.H = live.Just(w), live.Just(h)
+			return ChatArgs{Args: base, Place: "pane", Block: "blk", Now: func() Chat {
+				at := Chat{Draft: a.draft, Project: &agentproto.IssueProject{Device: devRemote, ID: "p-kong", Name: "Kong"}}
+				if sess != "" {
+					at.Session, _ = a.Chat("", sess)
+				}
+				return at
+			}}
 		}
-		ui.Row(c.Key("root")).Fill().Background(p.Canvas).Children(func() {
-			ui.Column(c.Key("chat")).Width(580).FillHeight().Children(func() {
-				ui.Row(c.Key("head")).FillWidth().Height(44).Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, args.Session.Title).FontSize(kit.FontBody).TextColor(p.Text)
-					ctl.RenderChip(c, args)
+		ui.Row().Style(wide, style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Width(580)).Children(func() {
+				ui.Row().Style(wide, style.Height(44), style.Padding(0, 14), style.Gap(8), middle).Children(func() {
+					title := live.Of(func() string { return args(0, 0).Now().Session.Title })
+					ui.Text(title).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+					ctl.RenderChip(args(paneW, 22))
 				})
-				ui.Column(c.Key("details")).Width(280).Margin(300, 0, 0, 14).Padding(6).Radius(14).Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
-					args.W, args.H = 268, 0
-					ctl.RenderChatTasks(c, args)
+				ui.Column().Style(style.Width(280), style.Margin(300, 0, 0, 14), style.Padding(6), style.Radius(14), style.Background(p.SurfaceRaised), style.BorderWidth(1), style.BorderColor(p.Border)).Children(func() {
+					ctl.RenderChatTasks(args(268, 0))
 				})
 			})
-			ui.Column(c.Key("tab")).Width(420).FillHeight().Children(func() {
+			ui.Column().Style(style.Width(420)).Children(func() {
 				if sess != "" {
-					args.W, args.H = 420, h
-					ctl.RenderAutomatic(c, args)
+					ctl.RenderAutomatic(args(420, 860))
 				}
 			})
-			ctl.RenderDialogs(c, args.Args)
+			ctl.RenderDialogs(base)
 		})
 	})
 }
@@ -137,8 +141,7 @@ func TestChipNamesTheTask(t *testing.T) {
 func TestChipMenu(t *testing.T) {
 	a := worked()
 	s := showChat(t, a, "s-fix", 700)
-	n := s.button("T-129 · dev-remote")
-	s.RightClickAt(n.X+n.W/2, n.Y+n.H/2)
+	s.RightClickAt(middleOf(s.button("T-129 · dev-remote")))
 	s.settle()
 	s.press("不再处理这个任务")
 	s.sent(`unbind {"session_id":"s-fix"}`)
@@ -280,7 +283,7 @@ func (s *screen) toggle(name string) {
 	s.t.Helper()
 	for _, n := range s.AccessAll() {
 		if n.Name == name && n.Role == ui.RoleCheckBox {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.ClickAt(middleOf(n.Bounds))
 			s.settle()
 			return
 		}

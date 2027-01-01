@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/locales"
@@ -35,11 +34,11 @@ func (ctl *Controller) auto(tx locales.Messages, at agentchat.FlowPlace) (agentc
 }
 
 // FlowFit is the Workflow that Auto picks for the words in the message box of a
-// pane.
-func (ctl *Controller) FlowFit(c *ui.Context, tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit {
+// pane. The chat asks as they change, in a live.Sync.
+func (ctl *Controller) FlowFit(tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit {
 	a, now := ctl.autoAt(pane, at), ctl.now()
 	a.write(text, now)
-	ctl.pickFor(c, tx, a, now)
+	ctl.pickFor(tx, a, now)
 	if a.unread == a.text {
 		a.sent = false // nobody chose: the user sees what stands in, and sends it again
 	}
@@ -56,7 +55,7 @@ func (ctl *Controller) FlowFitNow(tx locales.Messages, pane string, at agentchat
 	fit := ctl.fitOf(tx, a)
 	if !fit.Known {
 		a.sent = true
-		ctl.pickFor(nil, tx, a, now)
+		ctl.pickFor(tx, a, now)
 		if fit = ctl.fitOf(tx, a); !fit.Known {
 			return fit
 		}
@@ -78,8 +77,8 @@ func (ctl *Controller) autoAt(pane string, at agentchat.FlowPlace) *autoPick {
 }
 
 // pickFor has a model pick for the words, once they stand still.
-func (ctl *Controller) pickFor(c *ui.Context, tx locales.Messages, a *autoPick, now time.Time) {
-	ctl.have(c, now, &a.reading, ctl.models(a.at.ServerID), func() agentproto.FlowChoose {
+func (ctl *Controller) pickFor(tx locales.Messages, a *autoPick, now time.Time) {
+	ctl.have(now, &a.reading, ctl.models(a.at.ServerID), func() agentproto.FlowChoose {
 		in := agentproto.FlowChoose{For: agentproto.FlowChooseWorkflow}
 		a.asked = a.asked[:0:0]
 		for _, o := range ctl.offersAt(tx, a.at) {

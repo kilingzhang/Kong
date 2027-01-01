@@ -281,7 +281,7 @@ func TestTasksSide(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q to press; texts=%v", text, tt.Texts())
 		}
-		tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+		tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 		settleTasks(tt)
 	}
 	press("The phone app closes after signing in")
@@ -316,8 +316,8 @@ func TestTasksSide(t *testing.T) {
 		for _, step := range []struct {
 			dx    float32
 			phase ui.ScrollPhase
-		}{{0, ui.ScrollPhaseBegan}, {dx, ui.ScrollPhaseChanged}, {dx, ui.ScrollPhaseChanged}, {0, ui.ScrollPhaseEnded}} {
-			tt.ScrollPhaseDirection(700, 360, step.dx, 0, step.phase, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+		}{{0, ui.ScrollBegan}, {dx, ui.ScrollMoved}, {dx, ui.ScrollMoved}, {0, ui.ScrollEnded}} {
+			tt.SendScroll(ui.Point{X: 700, Y: 360}, ui.ScrollEvent{DX: step.dx, Precise: true, Phase: step.phase, Traditional: true})
 		}
 		settleTasks(tt)
 	}
@@ -353,7 +353,7 @@ func TestTheWorkOfABotOnATask(t *testing.T) {
 	if !ok {
 		t.Fatalf("the task does not show the chat; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	settleTasks(tt)
 	if got := a.wsCtrl().ChatBesideTasks(); got != "sess-1" || !a.wsCtrl().EnsureLayout().InTasks() {
 		t.Fatalf("beside the task: %q", got)
@@ -435,8 +435,8 @@ func TestTaskInTheMessageBox(t *testing.T) {
 	a.chatCtrl().BindWorkspaceSession("sess-1", "")
 	settleTasks(tt)
 	pane := a.chatCtrl().State.Panes[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	box := pane.ComposerCardBounds
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/3)
+	box := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/3})
 	settleTasks(tt)
 	tt.Type("Go on with @phone")
 	settleTasks(tt)
@@ -459,8 +459,8 @@ func TestHashInTheMessageBox(t *testing.T) {
 	a.chatCtrl().BindWorkspaceSession("sess-1", "")
 	settleTasks(tt)
 	pane := a.chatCtrl().State.Panes[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	box := pane.ComposerCardBounds
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/3)
+	box := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/3})
 	settleTasks(tt)
 	shotTasks(tt, "root-task-hash-placeholder")
 	tt.Type("Go on with #")
@@ -486,15 +486,15 @@ func TestHashInTheMessageBox(t *testing.T) {
 		t.Fatalf("draft = %q, want %q", pane.Draft, want)
 	}
 	// The name is a card, which one Backspace takes away.
-	if len(pane.ComposerChips.Rects) != 1 {
-		t.Fatalf("the task has %d cards in the message box", len(pane.ComposerChips.Rects))
+	if len(pane.ComposerCards()) != 1 {
+		t.Fatalf("the task has %d cards in the message box", len(pane.ComposerCards()))
 	}
 	shotTasks(tt, "root-task-card")
 	tt.Key(0, ui.KeyBackspace)
 	tt.Key(0, ui.KeyBackspace)
 	settleTasks(tt)
-	if pane.Draft != "Go on with " || len(pane.ComposerChips.Rects) != 0 {
-		t.Fatalf("after Backspace: %q with %d cards", pane.Draft, len(pane.ComposerChips.Rects))
+	if pane.Draft != "Go on with " || len(pane.ComposerCards()) != 0 {
+		t.Fatalf("after Backspace: %q with %d cards", pane.Draft, len(pane.ComposerCards()))
 	}
 }
 
@@ -512,14 +512,14 @@ func TestPhoneNamesATaskFromThePlus(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q to press; texts=%v", text, tt.Texts())
 		}
-		tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+		tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 		settleTasks(tt)
 	}
 	press("Fix the release script")
 	waitTasks(t, tt, "the chat", func() bool { return !a.wsCtrl().NavA.PhoneOnSessionList })
 	pane := a.chatCtrl().State.Panes[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	card := pane.ComposerCardBounds
-	tt.ClickAt(card.X+card.W/2, card.Y+card.H/3)
+	card := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/3})
 	settleTasks(tt)
 	shotTasks(tt, "phone-task-placeholder")
 	clickNamed(t, tt, ui.RoleButton, tx.AgentComposerActionsLabel())
@@ -637,7 +637,7 @@ func TestPhoneTasks(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q to press; texts=%v", text, tt.Texts())
 		}
-		tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+		tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 		settleTasks(tt)
 	}
 	back := func() {
@@ -813,8 +813,8 @@ func TestPhoneChatNamesItsTask(t *testing.T) {
 func TestTabletTasks(t *testing.T) {
 	a, _, tt, tx := newPhoneTasksTestApp(t)
 	ws := a.wsCtrl()
-	at := func(w, h int) {
-		tt.SetSize(w, h)
+	at := func(w, h float32) {
+		tt.Resize(w, h)
 		tt.SetInsets(24, 0, 20, 0)
 		settleTasks(tt)
 	}
@@ -858,24 +858,24 @@ func TestTabletTasks(t *testing.T) {
 func TestNarrowTasks(t *testing.T) {
 	a, _, tt, tx := newTasksTestApp(t)
 	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
-	for _, w := range []int{740, 540, 400} {
-		tt.SetSize(w, 760)
+	for _, w := range []float32{740, 540, 400} {
+		tt.Resize(w, 760)
 		settleTasks(tt)
 		a.showTasks("")
 		settleTasks(tt)
 		if !tt.HasText("New screenshots for the website") {
-			t.Fatalf("%d: the tasks do not show; texts=%v", w, tt.Texts())
+			t.Fatalf("%.0f: the tasks do not show; texts=%v", w, tt.Texts())
 		}
-		shotTasks(tt, fmt.Sprintf("narrow-%d-list", w))
+		shotTasks(tt, fmt.Sprintf("narrow-%.0f-list", w))
 		a.showTasks("i1")
 		settleTasks(tt)
-		shotTasks(tt, fmt.Sprintf("narrow-%d-task", w))
+		shotTasks(tt, fmt.Sprintf("narrow-%.0f-task", w))
 		(&issuesUIHost{a: a}).OpenChat("sess-1")
 		settleTasks(tt)
 		if !tt.HasText("Two PRs are ready for review. Nothing else needs you.") {
-			t.Fatalf("%d: the chat does not show; texts=%v", w, tt.Texts())
+			t.Fatalf("%.0f: the chat does not show; texts=%v", w, tt.Texts())
 		}
-		shotTasks(tt, fmt.Sprintf("narrow-%d-chat", w))
+		shotTasks(tt, fmt.Sprintf("narrow-%.0f-chat", w))
 		back := tx.WorkspaceToggleChangesTooltip()
 		if a.wsCtrl().UsesPhoneSessionRoot() {
 			back = tx.NavBack() // the chat is a page of its own
@@ -883,7 +883,7 @@ func TestNarrowTasks(t *testing.T) {
 		clickNamed(t, tt, ui.RoleButton, back)
 		settleTasks(tt)
 		if tt.HasText("Two PRs are ready for review. Nothing else needs you.") {
-			t.Fatalf("%d: the chat does not go away", w)
+			t.Fatalf("%.0f: the chat does not go away", w)
 		}
 	}
 }

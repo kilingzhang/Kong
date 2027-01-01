@@ -1,383 +1,180 @@
 package chat
 
 import (
-	"context"
-	"fmt"
-	"kong/internal/agentproto"
-	"kong/internal/pathfmt"
-	"slices"
-	"strings"
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type AgentSandboxSelectProps struct {
-	ServerID  string
-	Engine    string
-	Cwd       string
-	Selected  *string
-	Effective string
-	IconOnly  bool
-	// Labeled keeps the mode's name on a narrow screen, for a form field that
-	// has room for it.
-	Labeled  bool
-	OnSelect func(string)
+// SandboxSelect is a button that picks what an agent may do.
+type SandboxSelect struct {
+	Key string
+	// Server runs Engine in the folder Cwd, which is empty where that says
+	// nothing on the computer.
+	Server, Engine, Cwd func() string
+	// Mode is what it may do now.
+	Mode func() string
+	// IconOnly leaves the name of the mode out. Labeled keeps it on a narrow
+	// screen, for a form that has room for it.
+	IconOnly, Labeled bool
+	Pick              func(mode string)
 }
 
-type agentSandboxPhoneRenderArgs struct {
-	Surf        kit.AgentSurfaceSpec
-	props       AgentSandboxSelectProps
-	eff         string
-	shownLabel  string
-	options     []kit.SelectOption
-	disabledMap map[string]agentproto.RuntimeModeLimit
-	compactSand bool
-	sandPadX    float32
-	sandGap     float32
-	iconColor   ui.Color
-	labelColor  ui.Color
+// sandboxPicker is a SandboxSelect as it is drawn.
+type sandboxPicker struct {
+	look
+	SandboxSelect
+	mode    func() string
+	choices func() []sandboxChoice
 }
 
-func agentSandboxIcon(mode string) kit.IconRef {
-	switch agentproto.NormalizeRuntimeMode(mode) {
-	case agentproto.RuntimeModeReadOnly:
-		return kit.AgentShieldReadIcon
-	case agentproto.RuntimeModeAuto:
-		return kit.AgentSparkIcon
-	case agentproto.RuntimeModeFullAccess:
-		return kit.AgentShieldFullIcon
-	default:
-		return kit.AgentShieldWriteIcon
+// RenderSandboxSelect is the button o. Nobody picks RuntimeModeReviewed, which
+// Kong runs the turns of a Bot with on a computer it may not use by itself: a
+// caller shows no button for it.
+func (a *Controller) RenderSandboxSelect(o SandboxSelect) ui.Element {
+	d := sandboxPicker{look: a.lookHere(), SandboxSelect: o, mode: live.Of(func() string { return agentproto.NormalizeRuntimeMode(o.Mode()) })}
+	d.choices = live.Memo(func() []sandboxChoice { return d.sandboxChoices(d.Tx, o.Server(), o.Engine(), o.Cwd(), o.Mode()) })
+	if kit.IsPhoneWorkspace() {
+		return d.onPhone()
 	}
+	return d.onComputer()
 }
 
-func runtimeModeLimitsCacheKey(serverID, engine, cwd string) string {
-	return pathfmt.NormalizeServerID(serverID) + "\x00" + agentproto.NormalizeEngine(engine) + "\x00" + strings.TrimSpace(cwd)
-}
+// asks looks for what the computer allows.
+func (d sandboxPicker) asks() { d.ensureRuntimeModeLimitsAsync(d.Server(), d.Engine(), d.Cwd()) }
 
-func (a *Controller) runtimeModeLimitsFor(serverID, engine, cwd string) ([]string, []agentproto.RuntimeModeLimit, bool) {
-	if a == nil || a.State.StatCaches.runtimeModeLimits == nil {
-		return nil, nil, false
+// button is the look of the button, which has no words where there is no room.
+func (d sandboxPicker) button(btn ui.Element) {
+	small := live.Of(func() bool {
+		vp := d.Host.Viewport()
+		return d.IconOnly || !d.Labeled && vp.DockedComposer && vp.IsCompact() && vp.UsableW < 460
+	})
+	label := live.Of(func() string { return sandboxModeLabel(d.Tx, d.choices(), d.mode()) })
+	btn.Key(d.Key).Label(label).Style(s.Height(live.Of(d.composerMetaControlHeight)), s.Radius(6), s.Align(s.Center), s.NoShrink(true),
+		s.PaddingX(live.Of(func() float32 { return kit.MapBoolFloat(small(), 5, 7) })), s.Gap(live.Of(func() float32 { return kit.MapBoolFloat(small(), 3, 5) })))
+	if d.IconOnly {
+		btn.Tooltip(label)
 	}
-	entry := a.State.StatCaches.runtimeModeLimits[runtimeModeLimitsCacheKey(serverID, engine, cwd)]
-	if entry == nil || entry.fetchedAt.IsZero() {
-		return nil, nil, false
-	}
-	return entry.supported, entry.limits, true
-}
-
-func (a *Controller) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
-	if a == nil {
-		return
-	}
-	norm := agentproto.NormalizeEngine(engine)
-	if !a.Host.ProviderCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits {
-		return
-	}
-	sid := pathfmt.NormalizeServerID(serverID)
-	if !a.gwMgr.HasControlBackendFor(sid) {
-		return
-	}
-	if a.State.StatCaches.runtimeModeLimits == nil {
-		a.State.StatCaches.runtimeModeLimits = make(map[string]*agentRuntimeModeLimitEntry)
-	}
-	cleanCwd := strings.TrimSpace(cwd)
-	key := runtimeModeLimitsCacheKey(sid, norm, cleanCwd)
-	entry := a.State.StatCaches.runtimeModeLimits[key]
-	if entry == nil {
-		entry = &agentRuntimeModeLimitEntry{}
-		a.State.StatCaches.runtimeModeLimits[key] = entry
-	}
-	if entry.inFlight || (!entry.fetchedAt.IsZero() && time.Since(entry.fetchedAt) < 30*time.Second) {
-		return
-	}
-	entry.inFlight = true
-	gen := a.gwMgr.ServerGenFor(sid)
-	go func() {
-		ctx := context.Background()
-		var resp agentproto.RuntimeModeLimitsResponse
-		err := a.gwMgr.CallServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
-			"driver": norm,
-			"cwd":    cleanCwd,
-		}, &resp)
-		a.Host.RunOnCodexBinaryMain(func() {
-			if a.State.StatCaches.runtimeModeLimits == nil {
-				a.State.StatCaches.runtimeModeLimits = make(map[string]*agentRuntimeModeLimitEntry)
-			}
-			cur := a.State.StatCaches.runtimeModeLimits[key]
-			if cur == nil {
-				cur = &agentRuntimeModeLimitEntry{}
-				a.State.StatCaches.runtimeModeLimits[key] = cur
-			}
-			cur.inFlight = false
-			if a.gwMgr.ServerGenFor(sid) != gen || !a.gwMgr.HasControlBackendFor(sid) {
-				return
-			}
-			cur.fetchedAt = time.Now()
-			if err != nil {
-				return
-			}
-			changed := !slices.Equal(cur.supported, resp.SupportedModes) || !slices.Equal(cur.limits, resp.Limits)
-			cur.supported = slices.Clone(resp.SupportedModes)
-			cur.limits = slices.Clone(resp.Limits)
-			if changed {
-				a.Host.InvalidateAllWindows()
-			}
+	btn.Children(func() {
+		live.From(d.mode, func(mode string) { d.sign(mode, d.Tones.Secondary) })
+		live.Show(func() bool { return !small() }, func() {
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.TextColor(d.Tones.Secondary), s.SingleLine(true))
 		})
-	}()
+	})
 }
 
-func (a *Controller) SandboxModesAndLimitsFor(tx locales.Messages, serverID, engine, cwd, effective string) ([]kit.SelectOption, map[string]agentproto.RuntimeModeLimit) {
-	norm := agentproto.NormalizeEngine(engine)
-	eff := agentproto.NormalizeRuntimeMode(effective)
-	supported, limits, hasCached := a.runtimeModeLimitsFor(serverID, norm, cwd)
-
-	supportsAuto := eff == agentproto.RuntimeModeAuto
-	if !supportsAuto {
-		catModes := a.Host.SupportedRuntimeModesForServer(serverID, norm)
-		switch {
-		case hasCached && len(supported) > 0 && a.Host.ProviderCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits:
-			supportsAuto = slices.Contains(supported, agentproto.RuntimeModeAuto)
-		case len(catModes) > 0:
-			supportsAuto = slices.Contains(catModes, agentproto.RuntimeModeAuto)
-		}
+// sign is the icon of mode, which warns of full access.
+func (d sandboxPicker) sign(mode string, color s.Color) {
+	if mode == agentproto.RuntimeModeFullAccess {
+		color = d.P.Warning
 	}
-
-	options := make([]kit.SelectOption, 0, 4)
-	options = append(options, kit.SelectOption{Value: agentproto.RuntimeModeFullAccess, Label: tx.AgentSandboxFullAccess()})
-	if supportsAuto {
-		options = append(options, kit.SelectOption{Value: agentproto.RuntimeModeAuto, Label: tx.AgentSandboxAuto()})
-	}
-	options = append(options,
-		kit.SelectOption{Value: agentproto.RuntimeModeWorkspaceWrite, Label: tx.AgentSandboxWorkspaceWrite()},
-		kit.SelectOption{Value: agentproto.RuntimeModeReadOnly, Label: tx.AgentSandboxReadOnly()},
-	)
-
-	var disabledMap map[string]agentproto.RuntimeModeLimit
-	for _, lim := range limits {
-		if !lim.Disabled {
-			continue
-		}
-		if disabledMap == nil {
-			disabledMap = make(map[string]agentproto.RuntimeModeLimit, len(limits))
-		}
-		disabledMap[agentproto.NormalizeRuntimeMode(lim.Mode)] = lim
-	}
-	return options, disabledMap
+	agentSandboxIcon(mode).StandardView(color).Style(s.NoShrink(true))
 }
 
-func sandboxModeLabel(tx locales.Messages, options []kit.SelectOption, eff string) string {
-	for _, opt := range options {
-		if opt.Value == eff {
-			return opt.Label
-		}
-	}
-	return tx.AgentSandboxFullAccess()
-}
-
-func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages, props AgentSandboxSelectProps) ui.Element {
-	eff := agentproto.NormalizeRuntimeMode(props.Effective)
-	if eff == agentproto.RuntimeModeReviewed {
-		// Kong runs a Bot's turns like this on a computer it may not use by
-		// itself. Nobody picks it.
-		return ui.Box(c)
-	}
-	options, disabledMap := a.SandboxModesAndLimitsFor(tx, props.ServerID, props.Engine, props.Cwd, eff)
-	surf := a.Host.AgentSurfaces(t, p)
-	shownLabel := sandboxModeLabel(tx, options, eff)
-
-	compactSand := props.IconOnly || (!props.Labeled && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() && a.Host.Viewport().UsableW < 460)
-	sandPadX := float32(7)
-	sandGap := float32(5)
-	if compactSand {
-		sandPadX = 5
-		sandGap = 3
-	}
-	iconColor := tones.Secondary
-	labelColor := tones.Secondary
-	if eff == agentproto.RuntimeModeFullAccess {
-		iconColor = p.Warning
-	}
-
-	if kit.IsPhoneWorkspace(c) {
-		return a.renderAgentSandboxPhoneButton(c, p, tones, tx, agentSandboxPhoneRenderArgs{
-			Surf: surf, props: props, eff: eff, shownLabel: shownLabel,
-			options: options, disabledMap: disabledMap,
-			compactSand: compactSand, sandPadX: sandPadX, sandGap: sandGap,
-			iconColor: iconColor, labelColor: labelColor,
-		})
-	}
-
-	sel := ui.SelectBase(c, props.Selected)
-	b := sel.Trigger
-	b.Height(a.composerMetaControlHeight(c)).Padding(0, sandPadX).Radius(6).Gap(sandGap).AlignItems(ui.Center).Shrink(0).Label(shownLabel)
-	if props.IconOnly {
-		b.Tooltip(shownLabel)
-	}
-	if b.Pressed() {
-		b.Background(p.Pressed)
-		a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
-	} else if kit.TouchHover(c, b) {
-		b.Background(surf.RowHover)
-	}
-	b.Children(func() {
-		agentSandboxIcon(eff).StandardView(c, iconColor).Shrink(0)
-		if !compactSand {
-			ui.Text(c, shownLabel).FontSize(kit.FontLabel).TextColor(labelColor).SingleLine()
+func (d sandboxPicker) onComputer() ui.Element {
+	surf, picked := d.surf(), ui.NewSignal(ui.Untrack(d.mode))
+	ui.Watch(d.mode, func(mode, _ string) { picked.Set(mode) })
+	sel := ui.SelectBaseOpen(picked, kit.KeptOpen("sandbox-"+d.Key))
+	sel.Trigger.Style(kit.Hovered(s.Background(surf.RowHover)), s.Pressed(s.Background(d.P.Pressed)))
+	d.button(sel.Trigger)
+	sel.Trigger.OnChange(func() {
+		if mode := picked.Peek(); mode != d.mode() {
+			d.Pick(mode)
 		}
 	})
-
 	sel.Popup(func(panel ui.Element) {
-		a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
-		panel.Margin(4, 0, 0, 0).Padding(4).Radius(8).MinWidth(172).MaxWidth(280).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.22))
-		kit.ApplyAttachedPopoverMotion(c, panel)
-		for _, opt := range options {
-			isActive := opt.Value == eff
-			lim, isDisabled := disabledMap[opt.Value]
-			reason := strings.TrimSpace(lim.Reason)
-			item := sel.Item(opt.Value).Row().AlignItems(ui.Center).Gap(8).
-				Padding(4, 10).Radius(5).Label(opt.Label)
-			if isDisabled && reason != "" {
-				item.MinHeight(kit.WorkspaceControlSize(c, 38))
-			} else {
-				item.Height(kit.WorkspaceControlSize(c, 26))
-			}
-			if isDisabled {
-				item.Disabled(true).Opacity(0.5)
-				if reason != "" {
-					item.Tooltip(tx.AgentSandboxModeRestricted(reason))
-				}
-			} else {
-				if props.OnSelect != nil {
-					value := opt.Value
-					item.OnClick(func() {
-						if props.Selected != nil {
-							*props.Selected = value
-						}
-						props.OnSelect(value)
-					})
-				}
-				if item.Highlighted() {
-					item.Background(surf.RowSelected)
-				}
-			}
-			itemIconColor := tones.Secondary
-			if opt.Value == agentproto.RuntimeModeFullAccess {
-				itemIconColor = p.Warning
-			}
-			item.Children(func() {
-				agentSandboxIcon(opt.Value).StandardView(c, itemIconColor).Shrink(0)
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, opt.Label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").MinWidth(0)
-					if isDisabled && reason != "" {
-						ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
-							SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
-					}
-				})
-				if isActive {
-					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-				} else {
-					ui.Box(c).Size(16, 16).Shrink(0)
-				}
-			})
-		}
-	})
-	return b
+		d.asks()
+		panel.Style(s.Padding(4), s.Radius(8), s.MinWidth(172), s.MaxWidth(280), s.Background(surf.PopoverBg), s.BorderWidth(1), s.BorderColor(surf.PopoverBorder),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, .22)}))
+		kit.ApplyAttachedPopoverMotion(panel)
+		live.Each(d.choices, func(choice sandboxChoice) string { return choice.Mode }, func(mode string, choice func() sandboxChoice) {
+			live.From(choice, func(choice sandboxChoice) { d.item(sel.Item(mode), choice) })
+		})
+	}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4})
+	return sel.Trigger
 }
 
-func (a *Controller) renderAgentSandboxPhoneButton(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, args agentSandboxPhoneRenderArgs,
-) ui.Element {
-	surf, props, eff, shownLabel := args.Surf, args.props, args.eff, args.shownLabel
-	options, disabledMap := args.options, args.disabledMap
-	compactSand, sandPadX, sandGap := args.compactSand, args.sandPadX, args.sandGap
-	iconColor, labelColor := args.iconColor, args.labelColor
-
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	sheetOpen := ui.Local(c.Root(), agentBottomSheetOpenKey{"sandbox-sheet", props.Selected}, func() bool { return false })
-	b := ui.ButtonBase(c).
-		Height(a.composerMetaControlHeight(c)).Padding(0, sandPadX).Radius(6).Gap(sandGap).
-		AlignItems(ui.Center).Shrink(0).Role(ui.RolePopUpButton).Label(shownLabel)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if *sheetOpen {
-		b.Background(surf.RowSelected)
+// item is a line of the menu on a computer.
+func (d sandboxPicker) item(line ui.Element, choice sandboxChoice) {
+	line.Label(choice.Label).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(4, 10), s.Radius(5), s.Height(kit.WorkspaceControlSize(26)))
+	if choice.Off {
+		line.Disabled(true).Style(s.Disabled(s.Opacity(.5)))
+		if choice.Reason != "" {
+			line.Tooltip(d.Tx.AgentSandboxModeRestricted(choice.Reason)).Style(s.Height(s.Auto), s.MinHeight(kit.WorkspaceControlSize(38)))
+		}
+	} else {
+		line.Style(s.Focused(s.Background(d.surf().RowSelected)))
 	}
-	kit.ApplyTouchPressScale(c, b, 0.95, disableMotion)
-	b.Children(func() {
-		agentSandboxIcon(eff).StandardView(c, iconColor).Shrink(0)
-		if !compactSand {
-			ui.Text(c, shownLabel).FontSize(kit.FontLabel).TextColor(labelColor).SingleLine()
-		}
-	})
-	b.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		*sheetOpen = !*sheetOpen
-		if *sheetOpen {
-			a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
-		}
-	})
-	kit.PhonePopoverOrSheet(c, b, kit.PhonePopoverSheetOpts{Key: fmt.Sprintf("sandbox-sheet-%p", props.Selected), Open: sheetOpen, Title: shownLabel,
-		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.Host.BlurFocusedInputs(c) }}, func(panel ui.Element, _ bool) {
-		a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
-		ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
-			for _, opt := range options {
-				itemOpt := opt
-				isActive := itemOpt.Value == eff
-				lim, isDisabled := disabledMap[itemOpt.Value]
-				reason := strings.TrimSpace(lim.Reason)
-				row := ui.ButtonBase(c.Key("sandbox-opt-"+itemOpt.Value)).
-					FillWidth().MinHeight(46).Padding(6, 14).Radius(10).Gap(10).
-					AlignItems(ui.Center).Justify(ui.Start).Label(itemOpt.Label).AccessSelected(isActive).Disabled(isDisabled)
-				if isDisabled {
-					row.Opacity(0.5)
-				} else if row.Pressed() {
-					row.Background(p.Pressed)
-				} else if isActive {
-					row.Background(surf.RowSelected)
-				}
-				if !isDisabled {
-					kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
-				}
-				rowIconCol := tones.Secondary
-				if itemOpt.Value == agentproto.RuntimeModeFullAccess {
-					rowIconCol = p.Warning
-				} else if isActive {
-					rowIconCol = p.Accent
-				}
-				row.Children(func() {
-					agentSandboxIcon(itemOpt.Value).StandardView(c, rowIconCol).Shrink(0)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, itemOpt.Label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-						if isDisabled && reason != "" {
-							ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
-								SingleLine().Ellipsis("…").MinWidth(0)
-						}
-					})
-					if isActive {
-						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-					}
-				})
-				if !isDisabled {
-					row.OnClick(func() {
-						a.Host.TouchHapticSelection(c)
-						if props.Selected != nil {
-							*props.Selected = itemOpt.Value
-						}
-						if props.OnSelect != nil {
-							props.OnSelect(itemOpt.Value)
-						}
-						*sheetOpen = false
-						c.Invalidate()
-					})
-				}
+	line.Children(func() {
+		d.sign(choice.Mode, d.Tones.Secondary)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(choice.Label).Style(s.FontSize(kit.FontLabel), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+			if choice.Reason != "" {
+				ui.Text(d.Tx.AgentSandboxModeRestricted(choice.Reason)).Style(s.FontSize(kit.FontCaption), s.TextColor(d.Tones.Tertiary),
+					s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(210), s.MinWidth(0))
 			}
 		})
+		ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			live.Show(func() bool { return d.mode() == choice.Mode }, func() { kit.CheckIcon.StandardView(d.P.Accent) })
+		})
 	})
-	return b
+}
+
+func (d sandboxPicker) onPhone() ui.Element {
+	surf, sheet := d.surf(), "sandbox-sheet-"+d.Key
+	open := kit.SheetOpen(sheet)
+	btn := ui.ButtonBase().Role(ui.RolePopUpButton).Style(s.When(open.Get, s.Background(surf.RowSelected)), s.Pressed(s.Background(d.P.Pressed)))
+	d.button(btn)
+	kit.ApplyTouchPressScale(btn, .95, kit.MotionContextDisabled())
+	btn.OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		open.Set(!open.Peek())
+	})
+	kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+		Key: sheet, Open: open, Title: sandboxModeLabel(d.Tx, ui.Untrack(d.choices), ui.Untrack(d.mode)),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: d.Host.BlurFocusedInputs,
+	}, func(ui.Element, bool) {
+		d.asks()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(4, 0, 8, 0)).Children(func() {
+			live.Each(d.choices, func(choice sandboxChoice) string { return choice.Mode }, func(_ string, choice func() sandboxChoice) {
+				live.From(choice, func(choice sandboxChoice) { d.row(choice, func() { open.Set(false) }) })
+			})
+		})
+	})
+	return btn
+}
+
+// row is a line of the sheet on a phone.
+func (d sandboxPicker) row(choice sandboxChoice, shut func()) {
+	is := live.Of(func() bool { return d.mode() == choice.Mode })
+	row := ui.ButtonBase().Key("sandbox-opt-"+choice.Mode).Label(choice.Label).AccessSelected(is).Disabled(choice.Off).
+		Style(s.Width(s.Fill), s.MinHeight(46), s.Padding(6, 14), s.Radius(10), s.Gap(10), s.Align(s.Center), s.Justify(s.Start), s.Disabled(s.Opacity(.5)))
+	if !choice.Off {
+		row.Style(s.When(is, s.Background(d.surf().RowSelected)), s.Pressed(s.Background(d.P.Pressed)))
+		kit.ApplyTouchPressScale(row, .98, kit.MotionContextDisabled())
+	}
+	row.Children(func() {
+		live.From(is, func(is bool) {
+			color := d.Tones.Secondary
+			if is {
+				color = d.P.Accent
+			}
+			d.sign(choice.Mode, color)
+		})
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(choice.Label).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightMedium), s.TextColor(d.P.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+			if choice.Reason != "" {
+				ui.Text(d.Tx.AgentSandboxModeRestricted(choice.Reason)).Style(s.FontSize(kit.FontLabel), s.TextColor(d.Tones.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+			}
+		})
+		live.Show(is, func() { kit.CheckIcon.StandardView(d.P.Accent).Style(s.NoShrink(true)) })
+	})
+	row.OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		d.Pick(choice.Mode)
+		shut()
+	})
 }

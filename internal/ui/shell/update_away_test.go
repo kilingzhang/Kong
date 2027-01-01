@@ -132,7 +132,7 @@ func TestKongReturnsFromAnUpdateTheWayItWas(t *testing.T) {
 // click.
 func TestReadyUpdateSaysHowItInstalls(t *testing.T) {
 	fh, ctl, _ := awayRig(t, time.Minute)
-	tx := fh.Messages(nil)
+	tx := fh.Tx()
 	ctl.postUpdatePillForPhase()
 	if toast := ctl.Notices.Toast; toast == nil || toast.Body != tx.UpdatesPillAway() || toast.Persist || toast.OnAction == nil {
 		t.Fatalf("notice of an automatic update: %+v", toast)

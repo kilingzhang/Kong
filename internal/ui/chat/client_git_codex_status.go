@@ -148,10 +148,9 @@ func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
 	if blockID != "" {
 		pv := a.State.EnsurePaneView(blockID)
 		if prevProjID != projectID {
-			pv.PickerUI.ModelPickerScope = ""
-			pv.PickerUI.modelPickerFavOnly = false
-			pv.PickerUI.modelPickerExpanded = false
-			pv.PickerUI.ModelPickerQuery = ""
+			pv.PickerUI.Models.Scope = ""
+			pv.PickerUI.Models.Expanded = false
+			pv.PickerUI.Models.Query = ""
 		}
 		blk := a.Host.EnsureLayout().Blocks[blockID]
 		flow := a.flowToTake(blk, pv)
@@ -774,7 +773,7 @@ func (a *Controller) BindWorkspaceSession(sessionID, preferredBlockID string) {
 			return
 		}
 	} else if blk := a.BindWorkspaceChat(sessionID, preferredBlockID); blk != nil {
-		openAtNewestTurn(a.State.EnsurePaneView(blk.ID))
+		a.State.EnsurePaneView(blk.ID).OpenAtNewest()
 	} else {
 		return
 	}

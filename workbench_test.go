@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,10 +110,10 @@ func TestWorkbenchEndToEndUIAndKeepAlive(t *testing.T) {
 	}
 
 	// Click parked workbench in sidebar strip to bring it back to foreground.
-	if info, ok := tt.Access(tempBase); !ok {
+	if info, ok := tt.AccessNamed(tempBase); !ok {
 		t.Fatalf("missing accessible workbench row %q in sidebar", tempBase)
 	} else {
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	}
 	tt.Frame()
 	if a.wsCtrl().ActiveWorkbench(win) == nil || a.wsCtrl().ActiveWorkbench(win).Key != wb.Key {
@@ -177,7 +178,7 @@ func TestWorkbenchHostModeAndSidebarClose(t *testing.T) {
 	if !closeRect.found {
 		t.Fatalf("expected %q button in sidebar strip", tx.WorkbenchClose())
 	}
-	tt.ClickAt(closeRect.x+closeRect.w/2, closeRect.y+closeRect.h/2)
+	tt.ClickAt(ui.Point{X: closeRect.x + closeRect.w/2, Y: closeRect.y + closeRect.h/2})
 	tt.Frame()
 	if len(a.wsCtrl().Workbenches) != 0 {
 		t.Fatalf("expected host workbench closed via sidebar strip button")

@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 
 	"kong/internal/client/previewfs"
 )
@@ -40,7 +41,7 @@ func newHTMLPreviewRegistry() *htmlPreviewRegistry {
 var defaultHTMLPreviewRegistry = newHTMLPreviewRegistry()
 
 func init() {
-	_ = mygo.Protocol.HandleFunc(htmlPreviewScheme, defaultHTMLPreviewRegistry.ServeHTTP)
+	_ = protocol.HandleFunc(htmlPreviewScheme, defaultHTMLPreviewRegistry.ServeHTTP)
 }
 
 // htmlPreviewMount serves files under rootDir (from local disk or serverID)
@@ -109,7 +110,7 @@ func (r *htmlPreviewRegistry) lookup(token string) *htmlPreviewMount {
 	return m
 }
 
-// ServeHTTP handles kong-file:// scheme requests from mygo.Protocol.
+// ServeHTTP handles kong-file:// scheme requests.
 func (r *htmlPreviewRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var caller any
 	if page := mygo.CallerPage(req.Context()); page != nil {

@@ -53,6 +53,17 @@ type SessionState struct {
 	copiedAt        time.Time
 }
 
+// sort is the order the turns show in.
+func (st *SessionState) sort() string {
+	switch {
+	case st.SortMode != "":
+		return st.SortMode
+	case st.newestFirst:
+		return "newest"
+	}
+	return "oldest"
+}
+
 // Controller owns wire trace state, debounced trace polling, and inspector UI rendering.
 type Controller struct {
 	host   Host

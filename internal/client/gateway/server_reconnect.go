@@ -41,7 +41,7 @@ func (g *Manager) onServerStreamDown(err error) {
 // onServerStreamUp takes the local server back after its events stream
 // reopened with every event it missed.
 func (g *Manager) onServerStreamUp() {
-	if g.srv.Client == nil || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
+	if g.srv.Client == nil || g.host.IsAllowQuit() || g.serverBackAfterStop() {
 		return
 	}
 	g.StopLocalServerSupervisor()
@@ -52,15 +52,30 @@ func (g *Manager) onServerStreamUp() {
 	g.host.RecordDiag("server", "reconnected", map[string]any{"server_id": LocalServerID, "resumed": true})
 	g.FlushServerEdits()
 	g.profileSync().FlushPending()
+	g.host.OnGatewayConnectedFlush()
 	g.host.InvalidateAllWindows()
 	g.host.SyncTrayMenu()
+}
+
+// serverBackAfterStop connects anew to a server that runs again after somebody
+// else stopped it, however late: what hung on it was let go when it stopped,
+// and a server that is stopping opens no stream. It reports whether the server
+// was stopped. A stop by this app leaves no client that could come back.
+func (g *Manager) serverBackAfterStop() bool {
+	if !g.srv.ConnLife.StopRequested {
+		return false
+	}
+	if g.awaitingExternalRestart(g.srv.Gen) {
+		g.ConnectServerAsync()
+	}
+	return true
 }
 
 // onServerEventsLost takes the local server back after its events stream
 // came back without the events it missed: what hangs on them starts over from
 // boot, the server's state now.
 func (g *Manager) onServerEventsLost(gen uint64, boot kongrpc.BootstrapOutput) {
-	if g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
+	if g.host.IsAllowQuit() || g.serverBackAfterStop() {
 		return
 	}
 	g.StopLocalServerSupervisor()

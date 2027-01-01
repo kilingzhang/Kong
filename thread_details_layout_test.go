@@ -147,12 +147,12 @@ func TestThreadDetailsServicesFollowTheServersSwitch(t *testing.T) {
 		a.gwMgr().SetThreadDetailsItemVisible(id, false)
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	waitText := func(want string) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
@@ -255,7 +255,7 @@ func TestThreadDetailsServersAreTheOnesOfTheChat(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	wait := func(what string, cond func() bool) {
 		t.Helper()
@@ -287,7 +287,7 @@ func TestThreadDetailsServersAreTheOnesOfTheChat(t *testing.T) {
 		t.Fatal("a managed service is listed a second time")
 	}
 	saveWorkspaceSnapshot(t, tt, "td-servers")
-	click(t, tt, a.msg().TdServerStop())
+	click(t, tt, a.tx().TdServerStop())
 	wait("the stopped server to leave", func() bool { return !tt.HasText(":5173 · node") })
 	mu.Lock()
 	defer mu.Unlock()
@@ -327,33 +327,29 @@ func TestDesktopChatGuttersOnResize(t *testing.T) {
 	sv.ContentSeq++
 
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	var window *ui.Context
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		window = c
-		a.view(c)
-	}, 1360, 720)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 720)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
-	column, input := pv.MdLayout.ChatColHandle.Bounds(window), pv.CompFocus.ComposerHandle.Bounds(window)
+	column, input := chatColumn(pv), pv.ComposerPlace()
 	if column.W != 840 || input.W <= 0 {
 		t.Fatalf("wide window reading column and input: %+v, %+v", column, input)
 	}
 	inputInset := input.X - column.X
-	for _, width := range []int{1080, 800} {
-		tt.SetSize(width, 720)
+	for _, width := range []float32{1080, 800} {
+		tt.Resize(width, 720)
 		tt.Frame()
-		pane := blk.LeafHandle.Bounds(window)
-		column, input := pv.MdLayout.ChatColHandle.Bounds(window), pv.CompFocus.ComposerHandle.Bounds(window)
+		pane := blk.LeafHandle.LayoutBounds()
+		column, input := chatColumn(pv), pv.ComposerPlace()
 		left, right := column.X-pane.X, pane.X+pane.W-column.X-column.W
 		want := min(float32(34), pane.W*0.05)
 		if math.Abs(float64(left-want)) > 1 || math.Abs(float64(right-want)) > 1 {
-			t.Errorf("window %d, pane %.1f: left/right gutters %.1f/%.1f, want %.1f", width, pane.W, left, right, want)
+			t.Errorf("window %.0f, pane %.1f: left/right gutters %.1f/%.1f, want %.1f", width, pane.W, left, right, want)
 		}
 		if math.Abs(float64(input.X-column.X-inputInset)) > 1 || math.Abs(float64(column.X+column.W-input.X-input.W-inputInset)) > 1 {
-			t.Errorf("window %d: composer input %+v no longer aligns with column %+v (inside padding %.1f)", width, input, column, inputInset)
+			t.Errorf("window %.0f: composer input %+v no longer aligns with column %+v (inside padding %.1f)", width, input, column, inputInset)
 		}
-		saveWorkspaceSnapshot(t, tt, fmt.Sprintf("chat-gutters-%d", width))
+		saveWorkspaceSnapshot(t, tt, fmt.Sprintf("chat-gutters-%.0f", width))
 	}
 }
 
@@ -425,13 +421,13 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 
 	// 1. Wide window (1360x840 -> chat pane ~1072px >= 980px):
 	//    Inline card opens AND shifts composer left so composer and card have >= 32px clearance!
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	if !tt.HasText("Live Verifier") {
 		t.Fatal("expected active subagent to stay visible under Helpers")
 	}
@@ -481,7 +477,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 
 	// 2. Narrow window (1080x840 -> chat pane ~792px < 980px, matching user's screenshot):
 	//    Inline card must NOT overlap composer; it falls back to popover mode!
-	tt.SetSize(1080, 840)
+	tt.Resize(1080, 840)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Live Verifier") {
@@ -495,11 +491,11 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 		t.Fatal("expected clicking Toggle thread details on narrow pane to open popover with Lineage")
 	}
 	saveWorkspaceSnapshot(t, tt, "td-float-03-narrow-popover-over-composer")
-	tt.SetSize(1360, 840)
+	tt.Resize(1360, 840)
 	tt.Frame()
 	tt.Frame()
 	// Returning to narrow width must NOT reopen the popover unasked (T3 Code ThreadDetailsCard invariant).
-	tt.SetSize(1080, 840)
+	tt.Resize(1080, 840)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Live Verifier") {
@@ -576,13 +572,14 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 
 	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
+	var c *ui.Context
+	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
@@ -597,7 +594,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 
 	// Open ThreadDetails bottom sheet on iPhone.
-	a.threadDetails().OpenWorkspacePopover(nil, chatBlk.ID, "")
+	c.Do(func() { a.threadDetails().OpenWorkspacePopover(chatBlk.ID, "") })
 	tt.Frame()
 	tt.Frame()
 	td := a.paneTD(chatBlk.ID, true)
@@ -631,7 +628,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 
 	// Unfold Finished inside mobile sheet -> shows first 6 + Show 4 more.
 	prevBtn, _ := tt.AccessByRole(ui.RoleButton, tx.HelpersFinished())
-	tt.ClickAt(prevBtn.Bounds.X+prevBtn.Bounds.W/2, prevBtn.Bounds.Y+prevBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: prevBtn.Bounds.X + prevBtn.Bounds.W/2, Y: prevBtn.Bounds.Y + prevBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("Past Check 01") || !tt.HasText("Past Check 06") || tt.HasText("Past Check 07") {
 		t.Fatal("expected mobile sheet Finished to paginate at 6 items")
@@ -650,7 +647,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if commitBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("Commit & push split button height=%.1f < %dpt on mobile", commitBtn.Bounds.H, kit.MinTouchTarget)
 	}
-	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: commitBtn.Bounds.X + commitBtn.Bounds.W/2, Y: commitBtn.Bounds.Y + commitBtn.Bounds.H/2})
 	tt.Frame()
 	if td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected opening Commit modal from mobile sheet to dismiss the sheet")
@@ -662,13 +659,13 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	tt.Frame()
 
 	// Tapping a subagent row inside the mobile sheet dismisses the sheet and opens the subagent pane.
-	a.threadDetails().OpenWorkspacePopover(nil, chatBlk.ID, "")
+	c.Do(func() { a.threadDetails().OpenWorkspacePopover(chatBlk.ID, "") })
 	tt.Frame()
 	subBtn, ok := tt.AccessByRole(ui.RoleButton, "Mobile Verifier")
 	if !ok {
 		t.Fatal("missing Mobile Verifier button in reopened mobile sheet")
 	}
-	tt.ClickAt(subBtn.Bounds.X+subBtn.Bounds.W/2, subBtn.Bounds.Y+subBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: subBtn.Bounds.X + subBtn.Bounds.W/2, Y: subBtn.Bounds.Y + subBtn.Bounds.H/2})
 	tt.Frame()
 	if td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
@@ -683,7 +680,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	// 2. iPad Pro Landscape (1366x1024, SafeTop=24, SafeBottom=20):
 	//    Sidebar (288) leaves 1078pt >= 980pt -> inline card renders side-by-side with >=32pt clearance,
 	//    and automatically yields when the software keyboard opens (SafeBottom=360)!
-	tt.SetSize(1366, 1024)
+	tt.Resize(1366, 1024)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()

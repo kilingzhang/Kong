@@ -3,571 +3,522 @@ package usage
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type usageViewCtx struct {
-	t      *ui.Theme
-	p      kit.Palette
-	tx     locales.Messages
-	win    kongproto.Window
-	merged kongproto.MergedUsage
+// overview shows what was spent, or how many tokens, added up over the devices.
+// With other numbers the whole of it is made anew.
+func (pg page) overview(metric string) {
+	u, p, tx := pg.Controller, pg.p, pg.tx
+	type answers struct {
+		window  kongproto.Window
+		parts   []kongproto.EnvSummaryInput
+		hidden  []string
+		errors  []string
+		none    bool
+		loading bool
+	}
+	live.From(func() answers {
+		now := answers{window: u.shownWindow(), parts: u.shownSummaries(), hidden: u.host.UsagePrefs().HiddenProviders}
+		ids := u.usageSelectedHostIDs()
+		now.none = len(ids) == 0
+		for _, sid := range ids {
+			now.loading = now.loading || u.HostData.SummaryLoading[sid]
+			if e := u.HostData.SummaryErr[sid]; e != "" {
+				now.errors = append(now.errors, u.host.ServerLabel(sid)+": "+e)
+			}
+		}
+		return now
+	}, func(now answers) {
+		if now.none {
+			pg.noDevices()
+			return
+		}
+		sum := kongproto.MergeSummaries(now.parts, u.usageHiddenProvidersSet())
+		if now.loading && len(sum.Buckets) == 0 && len(now.errors) == 0 {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+				ui.Box().Style(pg.card(kit.PhoneCardRadius), s.Width(s.Fill), s.Height(220), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					kit.RenderPixelOrbitSpinner(18, pg.t.Dark, p, kit.MotionContextDisabled())
+				})
+				ui.Box().Style(pg.card(kit.PhoneCardRadius), s.Width(s.Fill), s.Height(76))
+			})
+			return
+		}
+		nb := numbers{page: pg, window: now.window, sum: sum, cost: metric != "tokens", metric: metric}
+		nb.notices(now.errors)
+		nb.hero()
+		totals := sum.Totals
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10)).Children(func() {
+			pg.stat(tx.UsageStatProcessed(), kongproto.FormatTokens(totals.Total()))
+			pg.stat(tx.UsageStatCachedInput(), kongproto.FormatTokens(totals.CachedInputTokens))
+			pg.stat(tx.UsageStatUncachedInput(), kongproto.FormatTokens(totals.UncachedInputTokens))
+			pg.stat(tx.UsageStatOutput(), kongproto.FormatTokens(totals.OutputTokens))
+			pg.stat(tx.UsageStatCacheSavings(), kongproto.FormatUSD(sum.CacheSavingsUSD))
+		})
+		if totals.Total() > 0 {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+				if !nb.cost {
+					pg.tokenTypes("overview-tok-cat", totals)
+					return
+				}
+				pg.costTypes("overview-cost-cat", sum.CategoryCost)
+				if sum.SpeedCost.Fast+sum.SpeedCost.Ultrafast > 0 {
+					pg.costSpeeds("overview-speed-cat", sum.SpeedCost)
+				}
+			})
+		}
+		nb.breakdown()
+	})
 }
 
-func renderUsageNoticesCard(c *ui.Context, p kit.Palette, tx locales.Messages, merged kongproto.MergedUsage, hostErrors []string) {
-	if len(hostErrors) == 0 && len(merged.Warnings) == 0 && len(merged.DuplicateSources) == 0 && len(merged.ContractMismatches) == 0 {
+// noDevices stands where the numbers go while no device is chosen.
+func (pg page) noDevices() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(48, 24), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		kit.RenderEmptyMark(pg.p)
+		ui.Text(pg.tx.UsageEmptyHosts()).Style(s.FontSize(kit.FontBody), s.TextColor(pg.p.Muted))
+	})
+}
+
+// numbers are what the overview is made of.
+type numbers struct {
+	page
+	window kongproto.Window
+	sum    kongproto.MergedUsage
+	metric string
+	cost   bool // counts money, not tokens
+}
+
+func (nb numbers) notices(errors []string) {
+	p, tx, sum := nb.p, nb.tx, nb.sum
+	if len(errors) == 0 && len(sum.Warnings) == 0 && len(sum.DuplicateSources) == 0 && len(sum.ContractMismatches) == 0 {
 		return
 	}
-	ui.Column(c.Key("usage-notices")).FillWidth().Padding(10, 12).Radius(10).
-		Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Selectable().Children(func() {
-		for _, he := range hostErrors {
-			ui.Text(c, he).FontSize(kit.FontLabel).TextColor(p.Warning)
+	ui.Column().Key("usage-notices").Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(10), s.Background(p.SurfaceSubtle), s.BorderWidth(1), s.BorderColor(p.Border), s.Gap(4), s.FontSize(kit.FontLabel), s.TextColor(p.Muted)).Selectable().Children(func() {
+		for _, e := range errors {
+			ui.Text(e).Style(s.TextColor(p.Warning))
 		}
-		if len(merged.DuplicateSources) > 0 {
-			ui.Text(c, tx.UsageDuplicateNotice(strings.Join(merged.DuplicateSources, ", "))).FontSize(kit.FontLabel).TextColor(p.Muted)
+		if len(sum.DuplicateSources) > 0 {
+			ui.Text(tx.UsageDuplicateNotice(strings.Join(sum.DuplicateSources, ", ")))
 		}
-		if len(merged.ContractMismatches) > 0 {
+		if len(sum.ContractMismatches) > 0 {
 			var names []string
-			for _, mm := range merged.ContractMismatches {
+			for _, mm := range sum.ContractMismatches {
 				names = append(names, mm.ServerLabel)
 			}
-			ui.Text(c, tx.UsageMismatchNotice(strings.Join(names, ", "))).FontSize(kit.FontLabel).TextColor(p.Warning)
+			ui.Text(tx.UsageMismatchNotice(strings.Join(names, ", "))).Style(s.TextColor(p.Warning))
 		}
-		for _, w := range merged.Warnings {
-			ui.Text(c, w).FontSize(kit.FontLabel).TextColor(p.Muted)
+		for _, w := range sum.Warnings {
+			ui.Text(w)
 		}
 	})
 }
 
-func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
-	t, p, tx, win, merged := uv.t, uv.p, uv.tx, uv.win, uv.merged
-	metric := u.host.UsagePrefs().Metric
-	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
-	cardBorderW := usageCardBorderWidth(compact)
-	heroLeft := func() {
-		col := ui.Column(c).Gap(12)
-		if compact {
-			col.FillWidth()
-		} else {
-			col.Width(312).Shrink(0)
+// hero is the sum with the providers it is made of, and how it went over time.
+func (nb numbers) hero() {
+	stand, first := s.Of(s.Direction(s.Horizontal), s.Gap(18), s.Align(s.Start)), s.Of(s.Width(312), s.NoShrink(true))
+	if nb.compact {
+		stand, first = s.Of(s.Gap(14)), s.Width(s.Fill)
+	}
+	ui.Box().Style(s.Width(s.Fill), stand).Children(func() {
+		ui.Column().Style(s.Gap(12), first).Children(func() {
+			nb.headline()
+			nb.providers()
+		})
+		title := nb.tx.UsageDailyCostTitle()
+		switch hourly := nb.window.Resolution == kongproto.ResolutionHour; {
+		case hourly && nb.cost:
+			title = nb.tx.UsageHourlyCostTitle()
+		case hourly:
+			title = nb.tx.UsageHourlyTokensTitle()
+		case !nb.cost:
+			title = nb.tx.UsageDailyTokensTitle()
 		}
-		col.Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				headline := kongproto.FormatTokens(merged.Totals.Total())
-				if isCost {
-					headline = kongproto.FormatUSD(merged.CostUSD)
-				}
-				kit.ApplyNumericRollTransition(c, ui.Text(c, headline).FontSize(kit.FontFigure).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		ui.Column().Style(nb.card(kit.PhoneCardRadius), s.Grow(1), s.MinWidth(0), s.Padding(14, 16), s.Gap(10)).Children(func() {
+			ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(nb.p.Text))
+			nb.chart("usage-main-chart", nb.window, nb.sum, nb.metric, false)
+		})
+	})
+}
 
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-					if isCost && merged.UnpricedShare > 0 {
-						infoBtn := ui.ButtonBase(c.Key("usage-unpriced-info")).Size(18, 18).Radius(9).Center().
-							Label(tx.UsageUnpriced()).Tooltip(tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare)))
-						if kit.TouchHover(c, infoBtn) {
-							infoBtn.Background(p.Hover)
-						}
-						infoBtn.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
-						infoBtn.OnClick(func() { u.HostData.UnpricedInfoOpen = !u.HostData.UnpricedInfoOpen })
-						popBg, popBorder := u.host.PopoverSurface(t, p)
-						kit.PhonePopoverOrSheet(c, infoBtn, kit.PhonePopoverSheetOpts{Key: "usage-unpriced-info-sheet", Open: &u.HostData.UnpricedInfoOpen, Title: tx.UsageUnpriced(), SheetBg: popBg, BorderCol: popBorder}, func(panel ui.Element, sheet bool) {
-							if sheet {
-								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
-									ui.Text(c, tx.UsageUnpriced()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-									ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
-										FontSize(kit.FontBody).TextColor(p.Muted).LineHeight(1.45)
-								})
-								return
-							}
-							panel.Width(240).Padding(10, 12).Radius(8).
-								Background(popBg).Border(1, popBorder).
-								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
-								ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
-									FontSize(kit.FontLabel).TextColor(p.Text)
-							})
-						})
-					}
+func (nb numbers) headline() {
+	u, p, tx, sum := nb.Controller, nb.p, nb.tx, nb.sum
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		headline := kongproto.FormatTokens(sum.Totals.Total())
+		if nb.cost {
+			headline = kongproto.FormatUSD(sum.CostUSD)
+		}
+		kit.ApplyNumericRollTransition(ui.Text(headline).Key("usage-headline").Style(s.FontSize(kit.FontFigure), s.FontWeight(kit.WeightStrong), s.FontFeatures("tnum"), s.TextColor(p.Text), s.SingleLine(true)))
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(tx.UsageSessionsEstimate(sum.Sessions)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+			if !nb.cost || sum.UnpricedShare <= 0 {
+				return
+			}
+			about := tx.UsageUnpricedInfo(kongproto.FormatPercent(sum.UnpricedShare))
+			btn := ui.ButtonBase().Key("usage-unpriced-info").Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), kit.Hovered(s.Background(p.Hover))).
+				Label(tx.UsageUnpriced()).Tooltip(about).Children(func() { kit.InfoIcon.StandardView(p.Muted) })
+			btn.OnClick(func() { u.HostData.UnpricedInfoOpen = !u.HostData.UnpricedInfoOpen })
+			bg, border := u.host.PopoverSurface(nb.t, p)
+			kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+				Key: "usage-unpriced-info-sheet", Open: live.Field(func() *bool { return &u.HostData.UnpricedInfoOpen }), Title: tx.UsageUnpriced(), SheetBg: bg, BorderCol: border,
+			}, func(panel ui.Element, sheet bool) {
+				if !sheet {
+					panel.Style(s.Width(240), s.Padding(10, 12), s.Radius(8), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Shadow(s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.22)}))
+					ui.Text(about).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Text))
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 10, 4), s.Gap(6)).Children(func() {
+					ui.Text(tx.UsageUnpriced()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+					ui.Text(about).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.LineHeight(1.45))
 				})
 			})
+		})
+	})
+}
 
-			type usageRankCacheKey struct{}
-			type usageRankCache struct {
-				valid      bool
-				summaryGen uint64
-				metric     string
-				provs      int
-				sessions   int
-				cost       float64
-				tokens     int64
-				ranked     []kongproto.MergedProviderTotal
+// providers are what each of them has in the sum, the most first.
+func (nb numbers) providers() {
+	p, tx, sum := nb.p, nb.tx, nb.sum
+	ranked := kongproto.RankProvidersByMetric(sum, nb.metric)
+	if len(ranked) == 0 {
+		return
+	}
+	share := func(part, whole float64) string {
+		if whole <= 0 {
+			return kongproto.FormatPercent(0)
+		}
+		return kongproto.FormatPercent(part / whole)
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		for _, pt := range ranked {
+			col, tokens := usageProviderSeriesColor(nb.t, p, pt.Provider), pt.Totals.Total()
+			value := kongproto.FormatTokens(tokens)
+			note := tx.UsageProviderSecondaryTokens(share(float64(tokens), float64(sum.Totals.Total())), kongproto.FormatUSD(pt.CostUSD))
+			if nb.cost {
+				value, note = kongproto.FormatUSD(pt.CostUSD), tx.UsageProviderSecondaryCost(share(pt.CostUSD, sum.CostUSD), value)
 			}
-			rc := ui.Local(c.Root(), usageRankCacheKey{}, func() usageRankCache { return usageRankCache{} })
-			totTok := merged.Totals.Total()
-			if !rc.valid || rc.summaryGen != u.HostData.SummaryGen || rc.metric != metric ||
-				rc.provs != len(merged.Providers) || rc.sessions != merged.Sessions ||
-				rc.cost != merged.CostUSD || rc.tokens != totTok {
-				rc.valid = true
-				rc.summaryGen = u.HostData.SummaryGen
-				rc.metric = metric
-				rc.provs = len(merged.Providers)
-				rc.sessions = merged.Sessions
-				rc.cost = merged.CostUSD
-				rc.tokens = totTok
-				rc.ranked = kongproto.RankProvidersByMetric(merged, metric)
-			}
-			ranked := rc.ranked
-			if len(ranked) > 0 {
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					for _, pt := range ranked {
-						col := usageProviderSeriesColor(t, p, pt.Provider)
-						primary := kongproto.FormatTokens(pt.Totals.Total())
-						var secondary string
-						if isCost {
-							primary = kongproto.FormatUSD(pt.CostUSD)
-							share := 0.0
-							if merged.CostUSD > 0 {
-								share = pt.CostUSD / merged.CostUSD
-							}
-							secondary = tx.UsageProviderSecondaryCost(kongproto.FormatPercent(share), kongproto.FormatTokens(pt.Totals.Total()))
-						} else {
-							share := 0.0
-							if tot := merged.Totals.Total(); tot > 0 {
-								share = float64(pt.Totals.Total()) / float64(tot)
-							}
-							secondary = tx.UsageProviderSecondaryTokens(kongproto.FormatPercent(share), kongproto.FormatUSD(pt.CostUSD))
-						}
-						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(kit.PhoneCardRadius).
-							Background(cardBg).Border(cardBorderW, cardBorder).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(7, 7).Radius(2).Shrink(0).Background(col)
-							usageProviderIcon(pt.Provider).StandardView(c, col)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, kit.ProviderDisplayName(pt.Provider)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-									ui.Text(c, primary).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-								})
-								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, secondary).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
-									ui.Text(c, tx.UsageSessionsCount(pt.Sessions)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine().Shrink(0)
-								})
-							})
-						})
-					}
+			line := s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Justify(s.SpaceBetween))
+			ui.Row().Key("prov-rank-"+string(pt.Provider)).Style(nb.card(kit.PhoneCardRadius), s.Width(s.Fill), s.Padding(7, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(2), s.NoShrink(true), s.Background(col))
+				usageProviderIcon(pt.Provider).StandardView(col)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Row().Style(line, s.FontSize(kit.FontBody), s.TextColor(p.Text)).Children(func() {
+						ui.Text(kit.ProviderDisplayName(pt.Provider)).Style(s.FontWeight(kit.WeightMedium), s.SingleLine(true))
+						ui.Text(value).Style(s.FontWeight(kit.WeightStrong), s.FontFeatures("tnum"), s.SingleLine(true))
+					})
+					ui.Row().Style(line, s.FontSize(kit.FontCaption)).Children(func() {
+						ui.Text(note).Style(s.TextColor(p.Muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+						ui.Text(tx.UsageSessionsCount(pt.Sessions)).Style(s.TextColor(p.Tertiary), s.SingleLine(true), s.NoShrink(true))
+					})
 				})
-			}
-		})
-	}
-
-	heroRight := func() {
-		chartTitle := tx.UsageDailyCostTitle()
-		if win.Resolution == kongproto.ResolutionHour {
-			if isCost {
-				chartTitle = tx.UsageHourlyCostTitle()
-			} else {
-				chartTitle = tx.UsageHourlyTokensTitle()
-			}
-		} else if !isCost {
-			chartTitle = tx.UsageDailyTokensTitle()
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(kit.PhoneCardRadius).
-			Background(cardBg).Border(cardBorderW, cardBorder).Children(func() {
-			ui.Text(c, chartTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			u.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: metric})
-		})
-	}
-
-	if compact {
-		ui.Column(c).FillWidth().Gap(14).Children(func() {
-			heroLeft()
-			heroRight()
-		})
-		return
-	}
-	ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-		heroLeft()
-		heroRight()
-	})
-}
-
-func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compact bool) {
-	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
-	isCost := u.host.UsagePrefs().Metric != "tokens"
-	targetIDs := u.usageSelectedHostIDs()
-	if len(targetIDs) == 0 {
-		ui.Column(c).FillWidth().Padding(48, 24).Center().Gap(12).Children(func() {
-			kit.RenderEmptyMark(c, p)
-			ui.Text(c, tx.UsageEmptyHosts()).FontSize(kit.FontBody).TextColor(p.Muted)
-		})
-		return
-	}
-
-	var hostErrors []string
-	for _, sid := range targetIDs {
-		if e := u.HostData.SummaryErr[sid]; e != "" {
-			hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+e)
-		}
-	}
-	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
-	cardBorderW := usageCardBorderWidth(compact)
-	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
-		ui.Column(c).FillWidth().Gap(14).Children(func() {
-			ui.Box(c).FillWidth().Height(220).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder).Center().Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, u.host.MotionDisabled(c))
 			})
-			ui.Box(c).FillWidth().Height(76).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder)
-		})
-		return
-	}
-
-	renderUsageNoticesCard(c, p, tx, merged, hostErrors)
-	u.renderUsageOverviewHero(c, uv, isCost, compact)
-
-	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-		renderUsageStatCard(c, t, p, compact, tx.UsageStatProcessed(), kongproto.FormatTokens(merged.Totals.Total()))
-		renderUsageStatCard(c, t, p, compact, tx.UsageStatCachedInput(), kongproto.FormatTokens(merged.Totals.CachedInputTokens))
-		renderUsageStatCard(c, t, p, compact, tx.UsageStatUncachedInput(), kongproto.FormatTokens(merged.Totals.UncachedInputTokens))
-		renderUsageStatCard(c, t, p, compact, tx.UsageStatOutput(), kongproto.FormatTokens(merged.Totals.OutputTokens))
-		renderUsageStatCard(c, t, p, compact, tx.UsageStatCacheSavings(), kongproto.FormatUSD(merged.CacheSavingsUSD))
-	})
-
-	if merged.Totals.Total() > 0 {
-		ui.Column(c).FillWidth().Gap(14).Children(func() {
-			if isCost {
-				renderUsageCategoryCostBar(c, t, p, tx, compact, "overview-cost-cat", merged.CategoryCost)
-				if merged.SpeedCost.Fast+merged.SpeedCost.Ultrafast > 0 {
-					renderUsageSpeedCostBar(c, t, p, tx, compact, "overview-speed-cat", merged.SpeedCost)
-				}
-			} else {
-				renderUsageTokenTypeBar(c, t, p, tx, compact, "overview-tok-cat", merged.Totals)
-			}
-		})
-	}
-
-	u.renderUsageBreakdownSection(c, uv, isCost, compact)
-}
-
-func renderUsageStatCard(c *ui.Context, t *ui.Theme, p kit.Palette, compact bool, label, value string) {
-	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
-	radius := float32(11)
-	if compact {
-		radius = kit.PhoneCardRadius
-	}
-	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(radius).
-		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
-		kit.ApplyNumericRollTransition(c, ui.Text(c, value).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		}
 	})
 }
 
-func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, tot kongproto.TokenTotals) {
-	segs := []usageShareSegment{
-		{key: "in", label: tx.UsageSegInput(), value: float64(tot.UncachedInputTokens), valueLabel: kongproto.FormatTokens(tot.UncachedInputTokens), color: p.Text.Mix(p.Canvas, 0.40)},
-		{key: "cr", label: tx.UsageSegCacheRead(), value: float64(tot.CachedInputTokens), valueLabel: kongproto.FormatTokens(tot.CachedInputTokens), color: p.Text.Mix(p.Canvas, 0.70)},
-		{key: "cw", label: tx.UsageSegCacheWrite(), value: float64(tot.CacheCreationTokens), valueLabel: kongproto.FormatTokens(tot.CacheCreationTokens), color: p.Text.Mix(p.Canvas, 0.28)},
-		{key: "out", label: tx.UsageSegOutput(), value: float64(tot.OutputTokens), valueLabel: kongproto.FormatTokens(tot.OutputTokens), color: p.Text},
-	}
-	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageTokensByType(), segments: segs})
+// stat is a card with one number.
+func (pg page) stat(label, value string) {
+	ui.Column().Key("stat-"+label).Style(pg.card(11), s.Grow(1), s.MinWidth(130), s.Padding(10, 12), s.Gap(3)).Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontCaption), s.TextColor(pg.p.Muted), s.SingleLine(true))
+		kit.ApplyNumericRollTransition(ui.Text(value).Key("value").Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.FontFeatures("tnum"), s.TextColor(pg.p.Text), s.SingleLine(true)))
+	})
 }
 
-func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, cat kongproto.MergedCategoryCost) {
-	segs := []usageShareSegment{
-		{key: "in", label: tx.UsageSegInput(), value: cat.Input, valueLabel: kongproto.FormatUSD(cat.Input), color: p.Text.Mix(p.Canvas, 0.40)},
-		{key: "cr", label: tx.UsageSegCacheRead(), value: cat.CacheRead, valueLabel: kongproto.FormatUSD(cat.CacheRead), color: p.Text.Mix(p.Canvas, 0.70)},
-		{key: "cw", label: tx.UsageSegCacheWrite(), value: cat.CacheWrite, valueLabel: kongproto.FormatUSD(cat.CacheWrite), color: p.Text.Mix(p.Canvas, 0.28)},
-		{key: "out", label: tx.UsageSegOutput(), value: cat.Output, valueLabel: kongproto.FormatUSD(cat.Output), color: p.Text},
+type usageShareSegment struct {
+	key, label string
+	value      float64
+	text       string
+	color      s.Color
+}
+
+func (pg page) tokenTypes(key string, tot kongproto.TokenTotals) {
+	seg := func(key, label string, n int64, faint float32) usageShareSegment {
+		return usageShareSegment{key, label, float64(n), kongproto.FormatTokens(n), pg.p.Text.Mix(pg.p.Canvas, faint)}
+	}
+	pg.shares(key, pg.tx.UsageTokensByType(), "", []usageShareSegment{
+		seg("in", pg.tx.UsageSegInput(), tot.UncachedInputTokens, 0.40),
+		seg("cr", pg.tx.UsageSegCacheRead(), tot.CachedInputTokens, 0.70),
+		seg("cw", pg.tx.UsageSegCacheWrite(), tot.CacheCreationTokens, 0.28),
+		seg("out", pg.tx.UsageSegOutput(), tot.OutputTokens, 0),
+	})
+}
+
+func (pg page) costPart(key, label string, usd float64, faint float32) usageShareSegment {
+	return usageShareSegment{key, label, usd, kongproto.FormatUSD(usd), pg.p.Text.Mix(pg.p.Canvas, faint)}
+}
+
+func (pg page) costTypes(key string, cat kongproto.MergedCategoryCost) {
+	parts := []usageShareSegment{
+		pg.costPart("in", pg.tx.UsageSegInput(), cat.Input, 0.40),
+		pg.costPart("cr", pg.tx.UsageSegCacheRead(), cat.CacheRead, 0.70),
+		pg.costPart("cw", pg.tx.UsageSegCacheWrite(), cat.CacheWrite, 0.28),
+		pg.costPart("out", pg.tx.UsageSegOutput(), cat.Output, 0),
 	}
 	if cat.Unsplit >= 0.005 {
-		segs = append(segs, usageShareSegment{key: "other", label: tx.UsageSegOther(), value: cat.Unsplit, valueLabel: kongproto.FormatUSD(cat.Unsplit), color: p.Text.Mix(p.Canvas, 0.56)})
+		parts = append(parts, pg.costPart("other", pg.tx.UsageSegOther(), cat.Unsplit, 0.56))
 	}
-	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageCostByType(), segments: segs})
+	pg.shares(key, pg.tx.UsageCostByType(), "", parts)
 }
 
-func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, sp kongproto.MergedSpeedCost) {
+func (pg page) costSpeeds(key string, sp kongproto.MergedSpeedCost) {
 	aside := ""
 	if sp.Premium > 0.005 {
-		aside = tx.UsageSpeedPremium(kongproto.FormatUSD(sp.Premium))
+		aside = pg.tx.UsageSpeedPremium(kongproto.FormatUSD(sp.Premium))
 	}
-	segs := []usageShareSegment{
-		{key: "std", label: tx.UsageSegStandard(), value: sp.Standard, valueLabel: kongproto.FormatUSD(sp.Standard), color: p.Text.Mix(p.Canvas, 0.66)},
-		{key: "fast", label: tx.UsageSegFast(), value: sp.Fast, valueLabel: kongproto.FormatUSD(sp.Fast), color: p.Text.Mix(p.Canvas, 0.34)},
-		{key: "ultra", label: tx.UsageSegUltrafast(), value: sp.Ultrafast, valueLabel: kongproto.FormatUSD(sp.Ultrafast), color: p.Text},
-	}
-	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageCostBySpeed(), aside: aside, segments: segs})
+	pg.shares(key, pg.tx.UsageCostBySpeed(), aside, []usageShareSegment{
+		pg.costPart("std", pg.tx.UsageSegStandard(), sp.Standard, 0.66),
+		pg.costPart("fast", pg.tx.UsageSegFast(), sp.Fast, 0.34),
+		pg.costPart("ultra", pg.tx.UsageSegUltrafast(), sp.Ultrafast, 0),
+	})
 }
 
-type usageShareBarArgs struct {
-	t        *ui.Theme
-	p        kit.Palette
-	compact  bool
-	key      string
-	title    string
-	aside    string
-	segments []usageShareSegment
-}
-
-func renderUsageShareBar(c *ui.Context, args usageShareBarArgs) {
-	t, p, compact, key, title, aside, segments := args.t, args.p, args.compact, args.key, args.title, args.aside, args.segments
-	var nonZero []usageShareSegment
+// shares is a card with one bar of all parts of a whole.
+func (pg page) shares(key, title, aside string, segments []usageShareSegment) {
+	p := pg.p
+	var parts []usageShareSegment
 	total := 0.0
-	for _, s := range segments {
-		if s.value > 0 {
-			nonZero = append(nonZero, s)
-			total += s.value
+	for _, seg := range segments {
+		if seg.value > 0 {
+			parts = append(parts, seg)
+			total += seg.value
 		}
 	}
-	if total <= 0 || len(nonZero) == 0 {
+	if total <= 0 {
 		return
 	}
-
-	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
-	radius := float32(12)
-	if compact {
-		radius = kit.PhoneCardRadius
-	}
-	ui.Column(c.Key("share-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(radius).
-		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text)
+	ui.Column().Key("share-"+key).Style(pg.card(12), s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.FontSize(kit.FontLabel)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
 			if aside != "" {
-				ui.Text(c, aside).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted)
+				ui.Text(aside).Style(s.FontFeatures("tnum"), s.TextColor(p.Muted))
 			}
 		})
-
-		ui.Row(c).FillWidth().Height(8).Gap(2).Radius(4).Clip().Children(func() {
-			for _, s := range nonZero {
-				w := max(float32(0.01), float32(s.value/total))
-				tip := fmt.Sprintf("%s · %s · %s", s.label, s.valueLabel, kongproto.FormatPercent(s.value/total))
-				ui.Box(c.Key(key + "-bar-" + s.key)).Grow(w).FillHeight().Background(s.color).Tooltip(tip)
+		ui.Row().Style(s.Width(s.Fill), s.Height(8), s.Gap(2), s.Radius(4), s.Overflow(s.Clip)).Children(func() {
+			for _, seg := range parts {
+				ui.Box().Key(key+"-bar-"+seg.key).Style(s.Grow(max(float32(0.01), float32(seg.value/total))), s.Height(s.Fill), s.Background(seg.color)).
+					Tooltip(fmt.Sprintf("%s · %s · %s", seg.label, seg.text, kongproto.FormatPercent(seg.value/total)))
 			}
 		})
-
-		ui.Row(c).FillWidth().Wrap().Gap(12).Children(func() {
-			for _, s := range nonZero {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(2).Background(s.color)
-					ui.Text(c, s.label).FontSize(kit.FontCaption).TextColor(p.Muted)
-					ui.Text(c, s.valueLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text)
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(12), s.FontSize(kit.FontCaption)).Children(func() {
+			for _, seg := range parts {
+				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(2), s.Background(seg.color))
+					ui.Text(seg.label).Style(s.TextColor(p.Muted))
+					ui.Text(seg.text).Style(s.FontWeight(kit.WeightMedium), s.FontFeatures("tnum"), s.TextColor(p.Text))
 				})
 			}
 		})
 	})
 }
 
-func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
-	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
-	models := kongproto.SortModelsByMetric(merged.Models, u.host.UsagePrefs().Metric)
-	if len(models) == 0 {
-		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyActivity()).FontSize(kit.FontBody).TextColor(p.Muted)
+// breakdown lists the numbers by model, or by day.
+func (nb numbers) breakdown() {
+	u, tx := nb.Controller, nb.tx
+	byTime := tx.UsageBreakdownTabDay()
+	if nb.window.Resolution == kongproto.ResolutionHour {
+		byTime = tx.UsageBreakdownTabHour()
+	}
+	tabs := []string{"model", "time"}
+	time := func() bool { return u.host.UsagePrefs().BreakdownTab == "time" }
+	ui.Column().Key("usage-breakdown").Style(nb.card(kit.PhoneCardRadius), s.Width(s.Fill), s.Padding(14, 16), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			usageSegmented("usage-breakdown-seg", live.Via(func() int { return max(0, slices.Index(tabs, u.host.UsagePrefs().BreakdownTab)) }, func(i int) { u.selectUsageBreakdownTab(tabs[i]) }), tx.UsageBreakdownTabModel(), byTime)
 		})
+		live.Show(time, func() { nb.times(byTime) }, nb.models)
+	})
+}
+
+// column is one of a table: a number stands at its end.
+type column struct {
+	text  string
+	width float32 // 0 takes the room that is left
+	look  s.Attr
+}
+
+func (cl column) show(more ...s.Attr) {
+	place := s.Of(s.Width(cl.width), s.TextAlign(s.End), s.SingleLine(true), s.FontFeatures("tnum"))
+	if cl.width == 0 {
+		place = s.Of(s.Grow(1), s.MinWidth(0))
+	}
+	ui.Text(cl.text).Style(place).Style(more...).Style(cl.look)
+}
+
+func (nb numbers) tableHead(columns ...column) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 8, 4, 8), s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(nb.p.Border), s.Gap(8), s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(nb.p.Muted)).Children(func() {
+		for _, cl := range columns {
+			cl.show(s.FontFeatures(""))
+		}
+	})
+}
+
+func (nb numbers) emptyTable() {
+	ui.Box().Style(s.Width(s.Fill), s.Padding(20, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(nb.tx.UsageEmptyActivity()).Style(s.FontSize(kit.FontBody), s.TextColor(nb.p.Muted))
+	})
+}
+
+func (nb numbers) models() {
+	u, p, tx, sum := nb.Controller, nb.p, nb.tx, nb.sum
+	models := kongproto.SortModelsByMetric(sum.Models, nb.metric)
+	if len(models) == 0 {
+		nb.emptyTable()
 		return
 	}
-	peak := 0.0
-	for _, m := range models {
-		v := float64(m.Totals.Total())
-		if isCost {
-			v = 0
-			if !m.IsCostUnknown() {
-				v = m.CostUSD
-			}
+	value := func(m kongproto.MergedModelTotal) float64 {
+		switch {
+		case !nb.cost:
+			return float64(m.Totals.Total())
+		case m.IsCostUnknown():
+			return 0
 		}
-		if v > peak {
-			peak = v
+		return m.CostUSD
+	}
+	costText := func(m kongproto.MergedModelTotal) string {
+		if m.IsCostUnknown() {
+			return tx.UsageUnpriced()
 		}
+		return kongproto.FormatUSD(m.CostUSD)
+	}
+	share := func(m kongproto.MergedModelTotal) string {
+		switch total := float64(sum.Totals.Total()); {
+		case nb.cost && !m.IsCostUnknown() && sum.CostUSD > 0:
+			return kongproto.FormatPercent(m.CostUSD / sum.CostUSD)
+		case !nb.cost && total > 0:
+			return kongproto.FormatPercent(float64(m.Totals.Total()) / total)
+		}
+		return "—"
 	}
 	// Size the number columns to their widest value so a narrow phone leaves
 	// the model name readable room instead of fixed desktop widths.
-	costW, tokW := usageTextW(c, tx.UsageColCost(), kit.FontCaption, kit.WeightStrong), usageTextW(c, tx.UsageColTokens(), kit.FontCaption, kit.WeightStrong)
+	most, costW, tokW := 0.0, usageTextW(tx.UsageColCost(), kit.FontCaption, kit.WeightStrong), usageTextW(tx.UsageColTokens(), kit.FontCaption, kit.WeightStrong)
 	for _, m := range models {
-		costTxt := kongproto.FormatUSD(m.CostUSD)
-		if m.IsCostUnknown() {
-			costTxt = tx.UsageUnpriced()
-		}
-		costW = max(costW, usageNumW(c, costTxt, kit.FontLabel))
-		tokW = max(tokW, usageNumW(c, kongproto.FormatTokens(m.Totals.Total()), kit.FontLabel))
+		most = max(most, value(m))
+		costW = max(costW, usageNumW(costText(m), kit.FontLabel))
+		tokW = max(tokW, usageNumW(kongproto.FormatTokens(m.Totals.Total()), kit.FontLabel))
 	}
 	costW, tokW = max(costW+4, 48), max(tokW+4, 44)
 	rankW := float32(24)
-	if compact {
+	if nb.compact {
 		rankW = 16
 	}
-	rankW = max(rankW, usageNumW(c, strconv.Itoa(len(models)), kit.FontLabel)+1)
-	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-		ui.Text(c, tx.UsageColRank()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(rankW)
-		ui.Text(c, tx.UsageColModel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(1).MinWidth(0)
-		ui.Text(c, tx.UsageColCost()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(costW).TextAlign(ui.End)
-		if !compact {
-			ui.Text(c, tx.UsageColShare()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(64).TextAlign(ui.End)
+	rankW = max(rankW, usageNumW(strconv.Itoa(len(models)), kit.FontLabel)+1)
+	row := func(rank, name, cost, share, tokens column) []column {
+		rank.width, rank.look = rankW, s.Of(s.TextAlign(s.Start), rank.look)
+		cost.width, share.width, tokens.width = costW, 64, tokW
+		if nb.compact {
+			return []column{rank, name, cost, tokens}
 		}
-		ui.Text(c, tx.UsageColTokens()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(tokW).TextAlign(ui.End)
-	})
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		for idx, m := range models {
-			col := usageProviderSeriesColor(t, p, m.Provider)
-			val := float64(m.Totals.Total())
-			if isCost {
-				val = 0
-				if !m.IsCostUnknown() {
-					val = m.CostUSD
-				}
+		return []column{rank, name, cost, share, tokens}
+	}
+	nb.tableHead(row(column{text: tx.UsageColRank()}, column{text: tx.UsageColModel()}, column{text: tx.UsageColCost()}, column{text: tx.UsageColShare()}, column{text: tx.UsageColTokens()})...)
+	quiet := s.TextColor(p.Muted)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		for i, m := range models {
+			col, bar := usageProviderSeriesColor(nb.t, p, m.Provider), float32(0)
+			if v := value(m); v > 0 {
+				bar = max(0.02, float32(v/most))
 			}
-			barFrac := float32(0)
-			if peak > 0 && val > 0 {
-				barFrac = max(0.02, float32(val/peak))
-			}
-			costTxt := kongproto.FormatUSD(m.CostUSD)
-			if m.IsCostUnknown() {
-				costTxt = tx.UsageUnpriced()
-			}
-			shareTxt := "—"
-			if isCost {
-				if !m.IsCostUnknown() && merged.CostUSD > 0 {
-					shareTxt = kongproto.FormatPercent(m.CostUSD / merged.CostUSD)
-				}
-			} else if merged.Totals.Total() > 0 {
-				shareTxt = kongproto.FormatPercent(float64(m.Totals.Total()) / float64(merged.Totals.Total()))
-			}
-			rowKey := fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, idx)
-			btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(8).Label(m.Model)
-			if kit.TouchHover(c, btn) {
-				btn.Background(p.Hover)
-			}
+			btn := ui.ButtonBase().Key(fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, i)).Style(s.Width(s.Fill), s.Padding(8, 8), s.Radius(8), kit.Hovered(s.Background(p.Hover))).Label(m.Model)
+			btn.OnClick(func() { u.openUsageModelDialog(m.Provider, m.Model) })
 			btn.Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(rankW).NoWrap()
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-							usageProviderIcon(m.Provider).StandardView(c, col).Shrink(0)
-							name := ui.Text(c, m.Model).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Shrink(1).MinWidth(0)
-							if compact {
-								name.MaxLines(2).Ellipsis("…")
-							} else {
-								name.SingleLine().Ellipsis("…")
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.FontSize(kit.FontLabel), s.TextColor(p.Text)).Children(func() {
+					for _, cl := range row(column{text: strconv.Itoa(i + 1), look: quiet}, column{}, column{text: costText(m)}, column{text: share(m), look: quiet}, column{text: kongproto.FormatTokens(m.Totals.Total())}) {
+						if cl.width > 0 {
+							cl.show()
+							continue
+						}
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+								usageProviderIcon(m.Provider).StandardView(col).Style(s.NoShrink(true))
+								name := ui.Text(m.Model).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.Shrink(1), s.MinWidth(0), s.Ellipsis("…"))
+								if nb.compact {
+									name.Style(s.MaxLines(2))
+								} else {
+									name.Style(s.SingleLine(true))
+								}
+							})
+							if bar > 0 {
+								ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(p.SurfaceSubtle)).Children(func() {
+									ui.Box().Style(s.Width(s.Percent(bar*100)), s.Height(s.Fill), s.Radius(1), s.Background(col))
+								})
 							}
 						})
-						if barFrac > 0 {
-							ui.Box(c).FillWidth().Height(2).Radius(1).Background(p.SurfaceSubtle).Children(func() {
-								ui.Box(c).WidthPercent(barFrac * 100).FillHeight().Radius(1).Background(col)
-							})
-						}
-					})
-					ui.Text(c, costTxt).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).Width(costW).TextAlign(ui.End).SingleLine()
-					if !compact {
-						ui.Text(c, shareTxt).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
 					}
-					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).Width(tokW).TextAlign(ui.End).SingleLine()
 				})
 			})
-			provCopy, modelCopy := m.Provider, m.Model
-			btn.OnClick(func() { u.openUsageModelDialog(provCopy, modelCopy) })
 		}
 	})
 }
 
 // usageTextW measures one line of table text.
-func usageTextW(c *ui.Context, text string, size float32, weight int) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
-	return w
+func usageTextW(text string, size float32, weight int) float32 {
+	return ui.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(s.Weight(weight))), 0).Width
 }
 
 // usageNumW measures a table number with the tabular figures it shows
 // with, which run wider than plain digits: "$111.11" by about a fifth.
-func usageNumW(c *ui.Context, text string, size float32) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Features: "tnum"})
-	return w
+func usageNumW(text string, size float32) float32 {
+	return ui.ShapeText(text, s.Of(s.FontSize(size), s.FontFeatures("tnum")), 0).Width
 }
 
-func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel string, compact bool) {
-	p, tx, win, merged := uv.p, uv.tx, uv.win, uv.merged
-	var keys []string
-	if win.Resolution == kongproto.ResolutionHour {
-		keys = kongproto.EnumerateHourStarts(win.SinceTime, win.UntilTime)
-	} else {
-		keys = kongproto.EnumerateDays(win.SinceDay, win.UntilDay)
+// times lists the numbers by day or by hour, the newest first.
+func (nb numbers) times(title string) {
+	p, tx, sum := nb.p, nb.tx, nb.sum
+	hourly := nb.window.Resolution == kongproto.ResolutionHour
+	keys := kongproto.EnumerateDays(nb.window.SinceDay, nb.window.UntilDay)
+	if hourly {
+		keys = kongproto.EnumerateHourStarts(nb.window.SinceTime, nb.window.UntilTime)
 	}
 	if len(keys) == 0 {
-		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyActivity()).FontSize(kit.FontBody).TextColor(p.Muted)
-		})
+		nb.emptyTable()
 		return
 	}
-	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-		ui.Text(c, timeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(1).MinWidth(80)
-		if !compact {
-			for _, prov := range merged.ActiveProviders {
-				ui.Text(c, kit.ProviderDisplayName(prov)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-			}
+	first := s.MinWidth(80)
+	quiet := s.TextColor(p.Muted)
+	columns := []column{{text: title, look: first}}
+	if !nb.compact {
+		for _, prov := range sum.ActiveProviders {
+			columns = append(columns, column{text: kit.ProviderDisplayName(prov), width: 76})
 		}
-		ui.Text(c, tx.UsageColTotal()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(80).TextAlign(ui.End)
-		ui.Text(c, tx.UsageColTokens()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End)
-	})
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		for i := len(keys) - 1; i >= 0; i-- {
-			k := keys[i]
-			lbl := usageFormatDayLabel(k, tx)
-			if win.Resolution == kongproto.ResolutionHour {
-				lbl = usageFormatHourLabel(k, tx)
-			}
-			per := merged.Periods[k]
-			totalStr, tokStr := "—", "—"
-			if per.Totals.Total() > 0 || math.Abs(per.CostUSD) > 0 {
-				totalStr = kongproto.FormatUSD(per.CostUSD)
-				tokStr = kongproto.FormatTokens(per.Totals.Total())
-			}
-			ui.Row(c.Key("time-row-"+k)).FillWidth().Padding(6, 8).Radius(6).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lbl).FontSize(kit.FontLabel).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
-				if !compact {
-					for _, prov := range merged.ActiveProviders {
-						pp := per.ByProvider[prov]
-						pStr := "—"
-						if pp.Totals.Total() > 0 || math.Abs(pp.CostUSD) > 0 {
-							pStr = kongproto.FormatUSD(pp.CostUSD)
-						}
-						ui.Text(c, pStr).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-					}
-				}
-				ui.Text(c, totalStr).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).Width(80).TextAlign(ui.End).SingleLine()
-				ui.Text(c, tokStr).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-			})
-		}
-	})
-}
-
-func (u *Controller) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
-	t, p, tx, win := uv.t, uv.p, uv.tx, uv.win
-	timeLabel := tx.UsageBreakdownTabDay()
-	if win.Resolution == kongproto.ResolutionHour {
-		timeLabel = tx.UsageBreakdownTabHour()
 	}
-	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
-	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(kit.PhoneCardRadius).
-		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			usageSegmented(c, "usage-breakdown-seg", u.usageSegmentedAnim(), &u.BreakdownSeg, tx.UsageBreakdownTabModel(), timeLabel).OnChange(func() {
-				if u.BreakdownSeg == 1 {
-					u.selectUsageBreakdownTab("time")
-				} else {
-					u.selectUsageBreakdownTab("model")
+	nb.tableHead(append(columns, column{text: tx.UsageColTotal(), width: 80}, column{text: tx.UsageColTokens(), width: 76})...)
+	money := func(t kongproto.TokenTotals, usd float64) string {
+		if t.Total() > 0 || math.Abs(usd) > 0 {
+			return kongproto.FormatUSD(usd)
+		}
+		return "—"
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		for i := len(keys) - 1; i >= 0; i-- {
+			key := keys[i]
+			name := usageFormatDayLabel(key, tx)
+			if hourly {
+				name = usageFormatHourLabel(key, tx)
+			}
+			per := sum.Periods[key]
+			row := []column{{text: name, look: s.Of(first, s.SingleLine(true))}}
+			if !nb.compact {
+				for _, prov := range sum.ActiveProviders {
+					row = append(row, column{text: money(per.ByProvider[prov].Totals, per.ByProvider[prov].CostUSD), width: 76, look: quiet})
+				}
+			}
+			tokens := "—"
+			if per.Totals.Total() > 0 || math.Abs(per.CostUSD) > 0 {
+				tokens = kongproto.FormatTokens(per.Totals.Total())
+			}
+			row = append(row, column{text: money(per.Totals, per.CostUSD), width: 80, look: s.FontWeight(kit.WeightMedium)}, column{text: tokens, width: 76, look: quiet})
+			ui.Row().Key("time-row-"+key).Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(6), s.Gap(8), s.Align(s.Center), s.FontSize(kit.FontLabel), s.TextColor(p.Text)).Children(func() {
+				for _, cl := range row {
+					cl.show()
 				}
 			})
-		})
-		if u.host.UsagePrefs().BreakdownTab != "time" {
-			u.renderUsageModelBreakdownTable(c, uv, isCost, compact)
-			return
 		}
-		renderUsageTimeBreakdownTable(c, uv, timeLabel, compact)
 	})
-}
-
-func (u *Controller) usageSegmentedAnim() ui.Animation {
-	return kit.MotionControlAnim(u.host.MotionMode())
-}
-
-func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, labels ...string) ui.Element {
-	return kit.SegmentedControlBase(c, key, anim, 10, false, value, labels...)
 }

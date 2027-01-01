@@ -16,10 +16,11 @@ import (
 
 func renderCodexAccountSection(t *testing.T, host *fakeHost, s *Controller) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.codexAccountSettingsSection(c, p, card)
+		s.openPage().codexAccountSettingsSection(p, card)
 	}, 920, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	return tt
@@ -35,7 +36,6 @@ func installedCodexStatus() agentproto.DaemonStatus {
 }
 
 func TestCodexAccountSectionSignedOut(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.codexStatus = installedCodexStatus()
 	host.codexLoaded = true
@@ -50,7 +50,6 @@ func TestCodexAccountSectionSignedOut(t *testing.T) {
 }
 
 func TestCodexAccountSectionWaiting(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.codexStatus = installedCodexStatus()
 	host.codexStatus.AuthState = agentproto.CodexAuthState{
@@ -72,7 +71,6 @@ func TestCodexAccountSectionWaiting(t *testing.T) {
 }
 
 func TestCodexAccountSectionSignedIn(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.codexStatus = installedCodexStatus()
 	host.codexStatus.Account = agentproto.AccountStatus{
@@ -94,7 +92,6 @@ func TestCodexAccountSectionSignedIn(t *testing.T) {
 }
 
 func TestCodexAccountSectionExpiredCode(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.codexStatus = installedCodexStatus()
 	host.codexStatus.AuthState = agentproto.CodexAuthState{
@@ -113,13 +110,12 @@ func TestCodexAccountSectionExpiredCode(t *testing.T) {
 }
 
 func TestCodexHooksSettingsSectionRendersTrustAndEnabledStates(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.codexStatus = installedCodexStatus()
 	host.codexLoaded = true
 	s := New(host)
 	sid := s.SettingsPreviewServerID()
-	st := s.ensureCodexHooksState(sid, 0)
+	st := s.ensureCodexHooksState(sid, host.ServerGenFor(sid))
 	st.Loaded = true
 	st.UpdatedAt = time.Now()
 	st.Result = agentproto.HooksListResult{
@@ -158,10 +154,11 @@ func TestCodexHooksSettingsSectionRendersTrustAndEnabledStates(t *testing.T) {
 	}
 
 	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.codexHooksSettingsSection(c, p, card)
+		s.openPage().codexHooksSettingsSection(p, card)
 	}, 920, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 
@@ -198,10 +195,11 @@ func TestCodexHooksSettingsSectionRendersTrustAndEnabledStates(t *testing.T) {
 	hostLoading := newFakeHost()
 	hostLoading.codexLoaded = false
 	sLoading := New(hostLoading)
-	ttLoad := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := hostLoading.ApplyTheme(c)
+	ttLoad := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := hostLoading.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		sLoading.codexHooksSettingsSection(c, p, card)
+		sLoading.openPage().codexHooksSettingsSection(p, card)
 	}, 920, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	ttLoad.Frame()
 	if !ttLoad.HasText(tx.AgentHooksLoading()) {

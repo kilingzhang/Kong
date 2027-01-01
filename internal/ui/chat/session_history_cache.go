@@ -2,12 +2,12 @@ package chat
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 )
 
@@ -120,8 +120,8 @@ func (sv *SessionView) detachedHistoryWeight() int64 {
 func (a *Controller) pruneDetachedSessionHistory(budget int64) {
 	pins := a.workspaceHistoryPins(a.Host.WorkspaceLayout())
 	for _, pv := range a.State.Panes {
-		if pv != nil && (pv.MdLayout.HasChatSelection || pv.ScrollAnchor.prependAnchor || pv.ScrollAnchor.HoldScrollFrames > 0) {
-			pins[pv.ScrollAnchor.LastSessionID] = struct{}{}
+		if pv != nil && (pv.Citations.Selecting || pv.Hold.holds != nil && pv.Hold.holds()) {
+			pins[pv.Shown] = struct{}{}
 		}
 	}
 	type candidate struct {
@@ -186,7 +186,6 @@ func (sv *SessionView) evictDetachedHistory() {
 	sv.Disclosures.TurnCompletedAtMs = nil
 	sv.Disclosures.TraceCompletedAt = nil
 	sv.Disclosures.UserMsgOverflow, sv.Disclosures.UserMsgMeasured = nil, nil
-	sv.Disclosures.ToolCompactHeights, sv.Disclosures.ToolSectionOffsets = nil, nil
 	sv.Diag.TraceSig, sv.Diag.StaleTools = nil, nil
 	sv.retainTimelineDisclosure()
 	sv.LastSeq = 0
@@ -201,7 +200,7 @@ func (sv *SessionView) evictDetachedHistory() {
 func (sv *SessionView) retainTimelineDisclosure() {
 	var groups map[string]*AgentTimelineGroupState
 	for key, state := range sv.TimelineGroups {
-		if state != nil && (state.Override != 0 || (state.Scroll != nil && state.Scroll.Y != 0)) {
+		if state != nil && (state.Override != 0 || (state.Scroll != nil && state.Scroll.Y() != 0)) {
 			if groups == nil {
 				groups = make(map[string]*AgentTimelineGroupState)
 			}
@@ -209,14 +208,5 @@ func (sv *SessionView) retainTimelineDisclosure() {
 		}
 	}
 	sv.TimelineGroups = groups
-	var scrolls map[string]*ui.ScrollState
-	for key, state := range sv.ToolScrolls {
-		if state != nil && state.Y != 0 {
-			if scrolls == nil {
-				scrolls = make(map[string]*ui.ScrollState)
-			}
-			scrolls[key] = state
-		}
-	}
-	sv.ToolScrolls = scrolls
+	maps.DeleteFunc(sv.ToolCards, func(_ string, card *toolcards.CardState) bool { return card.AtRest() })
 }

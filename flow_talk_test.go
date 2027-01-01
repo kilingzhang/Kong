@@ -49,7 +49,7 @@ func talkBeside(a *app) (session, box string, shows bool) {
 // 4.8).
 func TestAWorkflowIsMadeInWords(t *testing.T) {
 	a, _, tt, tx, h := flowStartApp(t)
-	tt.SetSize(1680, 860)
+	tt.Resize(1680, 860)
 	settleTasks(tt)
 	place := func() string { return a.workflowsUI().Place() }
 	clickNamed(t, tt, ui.RoleTab, tx.FlowTitle())
@@ -127,7 +127,7 @@ func TestAWorkflowIsMadeInWords(t *testing.T) {
 // stands beside the canvas. One the user shuts stays shut until they want it.
 func TestTheChatOfARunStandsBesideIt(t *testing.T) {
 	a, _, tt, tx, h := flowStartApp(t)
-	tt.SetSize(1680, 860)
+	tt.Resize(1680, 860)
 	h.mu.Lock()
 	run, err := h.begin(agentproto.FlowBegin{Change: "one", Template: flow.BuiltInDevelopment, ProjectID: "proj-1", Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "sess-1"}, Wanted: "Sign in with a passkey"})
 	h.mu.Unlock()
@@ -206,6 +206,9 @@ func TestPhoneMakesAWorkflowInWords(t *testing.T) {
 	made := h.said(t, a, "sess-new-1", agentproto.FlowTemplate{Name: "Mend the tests", About: "One by one, until all pass", Drawing: small.Drawing.Clone()}, nil)
 	way := tx.FlowTitle() + " " + made.Name + " " + tx.FlowTalkOpen()
 	waitTasks(t, tt, "the way to the Workflow", func() bool { return flowButtonShows(tt, way) })
+	if !focusedPane(a).CompFocus.ComposerFocused {
+		t.Error("the keyboard went as the chat began")
+	}
 	shotTasks(tt, "phone-talk-made")
 
 	made.Changed, made.Drawing = "Asks before it merges", made.Drawing.Clone()

@@ -29,25 +29,21 @@ func TestNewChatPageComesToRest(t *testing.T) {
 			a.motion = int(kit.MotionSnappy)
 			a.setTestGateway(newFakeGateway(localServerID))
 			builds := 0
-			view := func(c *ui.Context) { builds++; a.view(c) }
+			view := func() { builds++; a.view() }
 			var tt *ui.Tester
 			if phone {
 				desktop := false
 				a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 				a.wsCtrl().EnsureLayout()
-				a.wsCtrl().ReturnToPhoneSessionList(nil)
+				a.wsCtrl().ReturnToPhoneSessionList()
 				a.chatCtrl().ApplyAgentIndex(scaleBenchIndex(5))
-				tt = ui.NewTesterWith(func(c *ui.Context) {
-					a.applyTheme(c)
-					a.wsCtrl().UpdateViewportProfile(c)
-					view(c)
-				}, 390, 844, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+				tt = ui.NewTesterWith(view, 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 				tt.SetInsets(59, 0, 34, 0)
 				tt.Frame()
 				a.chatCtrl().TriggerShortcutNewSession()
 			} else {
 				a.chatCtrl().ApplyAgentIndex(scaleBenchIndex(5))
-				tt = ui.NewTester(view, 1360, 840)
+				tt = newClockTester(view, 1360, 840)
 			}
 			tt.Frame()
 			sky := func() (elapsed float64) {
@@ -70,7 +66,7 @@ func TestNewChatPageComesToRest(t *testing.T) {
 			if phone {
 				return
 			}
-			tt.Move(700, 120)
+			tt.MoveTo(ui.Point{X: 700, Y: 120})
 			tt.Advance(2 * time.Second)
 			if moved := sky() - stood; moved < 0.5 {
 				t.Fatalf("with the pointer back the star map moved %.2fs in 2 s, want it awake", moved)

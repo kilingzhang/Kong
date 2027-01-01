@@ -144,7 +144,7 @@ func TestBotAttentionPageOnPhone(t *testing.T) {
 	host, _, s := newAttentionHost("en")
 	host.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) { s.RenderInWindow(c, kit.Colors(c.Theme().Dark)) }, 390, 844)
+	tt := ui.NewTester(func() { c := ui.Current(); s.RenderInWindow(kit.Colors(c.Theme().Dark)) }, 390, 844)
 	s.openBotAttention()
 	tt.Frame()
 	tt.Advance(time.Second)

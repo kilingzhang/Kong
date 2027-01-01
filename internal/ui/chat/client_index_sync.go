@@ -514,10 +514,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	}
 	if sessionID == "" {
 		if prevOwnerKey != nextOwnerKey || prevSessionID != sessionID || (draftProjectID != "" && pv.TargetProjectID != draftProjectID) {
-			pv.PickerUI.ModelPickerScope = ""
-			pv.PickerUI.modelPickerFavOnly = false
-			pv.PickerUI.modelPickerExpanded = false
-			pv.PickerUI.ModelPickerQuery = ""
+			pv.PickerUI.Models.Scope = ""
+			pv.PickerUI.Models.Expanded = false
+			pv.PickerUI.Models.Query = ""
 		}
 		if draftProjectID != "" {
 			pv.TargetProjectID = draftProjectID
@@ -528,8 +527,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
 		pv.ClearDraftAll()
-		openAtNewestTurn(pv)
-		pv.ScrollAnchor.DisclosureAnimating = false
+		pv.OpenAtNewest()
 		if !pv.ApartDraft {
 			a.restorePersistedUnboundDraftToPane(a.agentDraftProjectIDForPane(blk, pv, draftProjectID), pv)
 		}
@@ -544,15 +542,12 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		a.saveComposerSelectionIfChanged(pv)
 	}
 	pv.ComposerSelProject = ""
-	if prevSessionID != sessionID || pv.ScrollAnchor.LastSessionID != sessionID {
-		pv.PickerUI.ModelPickerScope = ""
-		pv.PickerUI.modelPickerFavOnly = false
-		pv.PickerUI.modelPickerExpanded = false
-		pv.PickerUI.ModelPickerQuery = ""
+	if prevSessionID != sessionID || pv.Shown != sessionID {
+		pv.PickerUI.Models.Scope = ""
+		pv.PickerUI.Models.Expanded = false
+		pv.PickerUI.Models.Query = ""
 		sv := a.State.EnsureSessionView(sessionID)
-		pv.ScrollAnchor.LastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
-		openAtNewestTurn(pv)
-		pv.ScrollAnchor.DisclosureAnimating = false
+		pv.OpenAtNewest()
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
 		if !sv.SavedPane.HasSavedPaneState {

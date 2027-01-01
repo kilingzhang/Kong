@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -65,52 +67,74 @@ func (d *pen) flowItem(e *entry) item {
 	return item{label: d.tx.FlowHandOver(), do: func() { d.ctl.host.StartWorkflow(e) }}
 }
 
-// runPill shows how far the run that works on a task has come.
-func (d *pen) runPill(c *ui.Context, t *task) {
-	if t.run == nil || t.run.Steps == "" {
+// runLook is how far the run that works on a task has come, and tip which one it
+// is and where.
+type runLook struct{ steps, tip string }
+
+func (d *pen) runLook(run *agentchat.FlowEntry) runLook {
+	if run == nil || run.Steps == "" {
+		return runLook{}
+	}
+	tip := d.ctl.runTitle(d.tx, run)
+	if len(run.At) > 0 {
+		tip += " · " + d.ctl.host.FlowWord(d.tx, run.At[0])
+	}
+	return runLook{run.Steps, tip}
+}
+
+func (d *pen) runPill(r runLook) {
+	if r.steps == "" {
 		return
 	}
-	at := ""
-	if len(t.run.At) > 0 {
-		at = " · " + d.ctl.host.FlowWord(d.tx, t.run.At[0])
-	}
-	d.pill(c, "run", func() {
-		kit.WorkflowIcon.DrawView(c, 11, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		kit.FlowSteps(c, d.p, d.st, t.run.Steps)
-	}).Tooltip(d.ctl.runTitle(d.tx, t.run) + at)
+	d.pill(func() {
+		kit.WorkflowIcon.DrawView(11, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		kit.FlowSteps(d.p, d.st, r.steps)
+	}).Tooltip(r.tip)
 }
 
 // ---- a task that seems done ----
 
 // finishedNotice asks whether a task is done, once its requests are merged or
 // the runs that worked on it came to their end. Kong never closes it by itself.
-func (v *view) finishedNotice(c *ui.Context) {
+func (v *view) finishedNotice() {
 	ctl, tx := v.ctl, v.tx
-	all := v.t.Finished(ctl.issues().Live)
-	if len(all) == 0 {
-		return
+	all := func() []agentproto.ResourceLink { return v.t().Finished(ctl.issues().Live) }
+	type finish struct {
+		text string
+		flow bool
 	}
-	first, id := all[0], v.t.ID
-	mark := func() { kit.WSPullRequestIcon.DrawView(c, 14, v.p.Success, 0, true) }
-	text := ""
-	if first.Kind == agentproto.ResourceFlow {
-		mark = func() { kit.WorkflowIcon.DrawView(c, 14, v.p.Success, sfsymbols.Medium, true) }
-		text = tx.IssueFlowDoneNotice(ctl.workTitle(tx, &first))
-	} else {
-		text = tx.IssueMergedNotice(hostName(first.ID), requestNumber(first))
-	}
-	v.banner(c, "finished", v.p.Success, mark, text, func() {
-		v.word(c, "later", tx.IssueNotYet()).OnClick(func() {
-			// One answer is for all that finished: they are not asked about one
-			// after another.
-			var keep []agentproto.IssueRecord
-			for _, l := range all {
-				l.KeptOpen = true
-				keep = append(keep, agentproto.IssueRecord{Kind: agentproto.IssueRecordLink, Link: &l})
+	live.From(func() finish {
+		done := all()
+		switch {
+		case len(done) == 0:
+			return finish{}
+		case done[0].Kind == agentproto.ResourceFlow:
+			return finish{tx.IssueFlowDoneNotice(ctl.workTitle(tx, &done[0])), true}
+		}
+		return finish{tx.IssueMergedNotice(hostName(done[0].ID), requestNumber(done[0])), false}
+	}, func(now finish) {
+		if now.text == "" {
+			return
+		}
+		v.banner("finished", v.p.Success, func() {
+			if now.flow {
+				kit.WorkflowIcon.DrawView(14, v.p.Success, sfsymbols.Medium, true)
+			} else {
+				kit.WSPullRequestIcon.DrawView(14, v.p.Success, 0, true)
 			}
-			v.do(keep...)
+		}, live.Just(now.text), func() {
+			v.word("later", tx.IssueNotYet()).OnClick(func() {
+				// One answer is for all that finished: they are not asked about one
+				// after another.
+				var keep []agentproto.IssueRecord
+				for _, l := range all() {
+					l.KeptOpen = true
+					keep = append(keep, agentproto.IssueRecord{Kind: agentproto.IssueRecordLink, Link: &l})
+				}
+				v.do(keep...)
+			})
+			v.solid("close", tx.IssueCloseDone(), 26, kit.FontLabel, false).OnClick(func() { ctl.close(tx, v.ids(), agentproto.IssueCompleted) })
 		})
-		v.solid(c, "close", tx.IssueCloseDone(), 26, kit.FontLabel, false).OnClick(func() { ctl.close(tx, []string{id}, agentproto.IssueCompleted) })
 	})
 }
 
@@ -148,9 +172,7 @@ type alongState struct {
 	over, gone bool
 	runs       []string
 	// text is what is to become different, in the user's words.
-	text  string
-	field ui.Handle
-	focus bool
+	text string
 }
 
 // asking reports whether a dialog lies over the page.
@@ -234,79 +256,80 @@ func (ctl *Controller) goAlong(tx locales.Messages) {
 }
 
 // alongDialog asks it.
-func (d *pen) alongDialog(c *ui.Context) {
-	p, ctl, tx, st := d.p, d.ctl, d.tx, &d.ctl.along
-	var runs []*agentchat.FlowEntry
-	for _, id := range st.runs {
-		if e, ok := ctl.host.Flows().Get(id); ok && !e.Over() {
-			runs = append(runs, e)
-		}
-	}
-	if len(runs) == 0 {
-		st.open = false
-	}
-	title, text, leave, go_ := tx.IssueBackTitle(stageLabel(tx, st.stage)), tx.IssueBackText(), tx.IssueBackLeave(), tx.IssueBackGo()
-	if st.over {
-		title, text, leave, go_ = tx.IssueEndTitle(), tx.IssueEndClosed(), tx.IssueEndLeave(), tx.IssueEndGo()
-		if st.gone {
-			text = tx.IssueEndDeleted()
-		}
-	}
-	shut := func() { st.open = false }
-	d.dialog(c, "issues-along", &st.open, 440, shut, func(sheet bool, _ float32) {
-		c.OnShortcut(0, ui.KeyEnter, func() { ctl.goAlong(tx) })
-		ui.Column(c.Key("body")).FillWidth().Padding(18, 18, 16, 18).Gap(6).Shrink(1).MinHeight(0).Children(func() {
-			d.text(c, title, kit.FontHeading, kit.WeightStrong, p.Text)
-			d.text(c, text, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.55)
-			ui.Column(c.Key("runs")).FillWidth().Margin(8, 0, 0, 0).Gap(6).Children(func() {
-				for _, e := range runs {
-					d.alongRun(c, e)
-				}
-			})
-			if st.over {
-				return
+func (d *pen) alongDialog() {
+	ctl, tx, st := d.ctl, d.tx, &d.ctl.along
+	runs := func() []*agentchat.FlowEntry {
+		var out []*agentchat.FlowEntry
+		for _, id := range st.runs {
+			if e, ok := ctl.host.Flows().Get(id); ok && !e.Over() {
+				out = append(out, e)
 			}
-			field := ui.TextAreaBase(c.Key("why"), &st.text).Bind(&st.field).FillWidth().Margin(4, 0, 0, 0).Padding(9, 11).Lines(2, 6).Radius(9).FontSize(kit.FontBody).LineHeight(1.5).
-				TextColor(p.Text).Placeholder(tx.IssueBackWhy()).PlaceholderColor(d.tones.Tertiary).Label(tx.IssueBackWhy()).Border(1, p.Text.Alpha(.12)).FocusRing(false)
-			field.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Cmd) && !d.touch {
-					ctl.goAlong(tx)
-					return true
-				}
-				return false
+		}
+		return out
+	}
+	live.Sync(func() {
+		if st.open && len(runs()) == 0 {
+			st.open = false
+		}
+	})
+	d.dialog("issues-along", 440, &st.open, func(o opened) {
+		title, text, leave, go_ := tx.IssueBackTitle(stageLabel(tx, st.stage)), tx.IssueBackText(), tx.IssueBackLeave(), tx.IssueBackGo()
+		if st.over {
+			title, text, leave, go_ = tx.IssueEndTitle(), tx.IssueEndClosed(), tx.IssueEndLeave(), tx.IssueEndGo()
+			if st.gone {
+				text = tx.IssueEndDeleted()
+			}
+		}
+		o.panel.OverlayShortcut(0, ui.KeyEnter, func() { ctl.goAlong(tx) })
+		ui.Column().Style(wide, s.Padding(18, 18, 16, 18), s.Gap(6), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			d.asks(o, title, text)
+			ui.Column().Style(wide, s.MarginTop(8), s.Gap(6)).Children(func() {
+				live.Each(runs, func(e *agentchat.FlowEntry) string { return e.ID }, func(_ string, now func() *agentchat.FlowEntry) { d.alongRun(live.Read(now)) })
 			})
-			if !st.focus && !d.touch {
-				st.focus = true
-				st.field.Focus(c)
+			if !st.over {
+				d.alongWhy()
 			}
 		})
-		ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0)
-		foot := ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 14).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
-		if sheet {
-			foot.Padding(12, 14, 20, 14)
-		}
-		foot.Children(func() {
-			d.quiet(c, "leave", leave).OnClick(shut)
-			d.accent(c, "go", go_, "", false, true).OnClick(func() { ctl.goAlong(tx) })
+		d.foot(o, 14, func() {
+			d.quiet("leave", leave).OnClick(func() { st.open = false })
+			d.accent("go", go_, "", nil, nil).OnClick(func() { ctl.goAlong(tx) })
 		})
 	})
 }
 
+// alongWhy is where the user says what is to become different.
+func (d *pen) alongWhy() {
+	p, hint := d.p, d.tx.IssueBackWhy()
+	field := ui.TextAreaBase(live.Field(func() *string { return &d.ctl.along.text })).Lines(2, 6).Placeholder(hint)
+	field.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Cmd) && !d.touch {
+			d.ctl.goAlong(d.tx)
+			return true
+		}
+		return false
+	})
+	field.Key("why").Style(wide, s.MarginTop(4), s.Padding(9, 11), s.Radius(9), s.FontSize(kit.FontBody), s.LineHeight(1.5), s.TextColor(p.Text), s.PlaceholderColor(d.tones.Tertiary), s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.12))).
+		Label(hint).FocusRing(false)
+	if !d.touch {
+		field.AutoFocus()
+	}
+}
+
 // alongRun is a run that is asked about: its Workflow, its task, and the stage
 // it is at.
-func (d *pen) alongRun(c *ui.Context, e *agentchat.FlowEntry) {
-	ui.Row(c.Key(e.ID)).FillWidth().Height(38).Padding(0, 12).Radius(9).Gap(9).AlignItems(ui.Center).Shrink(0).Background(d.p.Text.Alpha(.04)).Children(func() {
-		kit.WorkflowIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, d.ctl.runTitle(d.tx, e), kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
+func (d *pen) alongRun(e *agentchat.FlowEntry) {
+	ui.Row().Style(wide, s.Height(38), s.Padding(0, 12), s.Radius(9), s.Gap(9), middle, stays, s.Background(d.p.Text.Alpha(.04))).Children(func() {
+		kit.WorkflowIcon.DrawView(13, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		d.line(d.ctl.runTitle(d.tx, e), kit.FontBody, kit.WeightMedium, d.p.Text).Style(gives)
 		if ref, ok := e.Owner.ForTask(); ok {
 			if t, ok := d.ctl.issues().Get(ref.ID); ok {
-				d.line(c, d.ctl.name(t), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(1).MinWidth(0)
+				d.line(d.ctl.name(t), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits, gives)
 			}
 		}
-		ui.Spacer(c)
-		kit.FlowSteps(c, d.p, d.st, e.Steps)
+		ui.Spacer()
+		kit.FlowSteps(d.p, d.st, e.Steps)
 		if e.Stage != "" {
-			d.line(c, stageLabel(d.tx, e.Stage), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
+			d.line(stageLabel(d.tx, e.Stage), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(stays)
 		}
 	})
 }

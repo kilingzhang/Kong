@@ -1,157 +1,187 @@
 package chat
 
 import (
-	"math"
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	citpkg "kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-// agentItemRevealPendingTimeout bounds how long a reveal waits for a
-// virtualized or still-animating timeline to lay out the target step.
-const agentItemRevealPendingTimeout = 3 * time.Second
+// revealPatience is how long a jump waits for the place it leads to, which may
+// have to be loaded or unfolded first.
+const revealPatience = 3 * time.Second
 
-// paneItemRevealState tracks a jump from a composer banner to one timeline
-// step. It stays pending until the step has laid out and its disclosures
-// stopped animating, then the step stays highlighted until until.
-type paneItemRevealState struct {
-	ItemID  string
+// paneReveal is a place in the chat that the pane is led to: a step, from a
+// notice by the message box, or a passage of what the agent said, from a quote.
+// Once there it is marked for a moment.
+type paneReveal struct {
+	// Item is the step or the message, by its key or ID.
+	Item string
+	// Cit is the passage, nil for the whole of the item, and Alt the same one in
+	// the message's other language.
+	Cit, Alt *citpkg.Citation
+	// Pending says that the pane is on its way.
 	Pending bool
-	armedAt time.Time
-	until   time.Time
-	bounds  ui.Rect
-	scrollY float32
-	laid    bool
+	// at is when the pane came to it.
+	at time.Time
 }
 
-func (r paneItemRevealState) active() bool { return r.ItemID != "" }
-
-// agentCitationPendingTarget is the message a citation jump is waiting to lay
-// out. Highlight state alone must not reopen disclosures: the highlight
-// outlives its pending jump and the user may intentionally collapse the source
-// while it is still visible.
-func agentCitationPendingTarget(pv *PaneView) string {
-	if pv == nil || pv.Citations.citationPendingReveal == nil {
-		return ""
-	}
-	return pv.Citations.citationPendingReveal.MessageID
+// waitsFor reports whether the way leads to one of items. Whoever hides them
+// unfolds: what is not there can not be come to. A place that was come to and
+// is still marked may be folded away again.
+func (rv *paneReveal) waitsFor(items []*AgentRenderItem) bool {
+	return rv.Pending && rv.Item != "" && holdsItem(items, rv.Item)
 }
 
-// agentRevealPendingTargets reports whether a reveal is still waiting for one
-// of items to be laid out. Callers open the disclosure that hides it. A
-// citation jump counts because its target is otherwise not rendered and can
-// never produce the bounds the jump needs.
-func agentRevealPendingTargets(pv *PaneView, items []*AgentRenderItem) bool {
-	if pv == nil {
-		return false
-	}
-	itemTarget := ""
-	if pv.ItemReveal.Pending {
-		itemTarget = pv.ItemReveal.ItemID
-	}
-	citationTarget := agentCitationPendingTarget(pv)
-	if itemTarget == "" && citationTarget == "" {
-		return false
-	}
+// holdsItem reports whether the item named, by its ID or key, is one of items.
+func holdsItem(items []*AgentRenderItem, name string) bool {
 	return slices.ContainsFunc(items, func(it *AgentRenderItem) bool {
-		if it == nil {
-			return false
-		}
-		key := agentchat.ItemKey(it)
-		return (itemTarget != "" && (key == itemTarget || it.ID == itemTarget)) ||
-			(citationTarget != "" && (key == citationTarget || it.ID == citationTarget))
+		return it != nil && (it.ID == name || agentchat.ItemKey(it) == name)
 	})
 }
 
-// agentRevealTimelineItem expands a timeline step and asks the pane to scroll
-// to it. The scroll itself waits in reconcileAgentItemReveal until the step and
-// the disclosures above it have finished opening. The pane keeps following the
-// bottom until then, so disclosures opening above the viewport do not drag the
-// conversation down while the user waits.
-func (a *Controller) agentRevealTimelineItem(c *ui.Context, pv *PaneView, sv *SessionView, item *AgentRenderItem) {
+// agentRevealTimelineItem leads to a step, and opens it.
+func (a *Controller) agentRevealTimelineItem(pv *PaneView, sv *SessionView, item *AgentRenderItem) {
 	if pv == nil || sv == nil || item == nil {
 		return
 	}
 	sv.setToolExpanded(item, true)
-	pv.ItemReveal = paneItemRevealState{ItemID: agentchat.ItemKey(item), Pending: true, armedAt: c.Now()}
-	kit.PlayTouchHapticLight(c)
-	c.Invalidate()
+	pv.Reveal = paneReveal{Item: agentchat.ItemKey(item), Pending: true}
+	kit.PlayTouchHapticLight()
 }
 
-// applyAgentItemReveal records the laid-out bounds of the revealed step and
-// paints its highlight until the reveal ends.
-func (a *Controller) applyAgentItemReveal(c *ui.Context, p kit.Palette, pv *PaneView, item *AgentRenderItem, stepCol ui.Element) {
-	if pv == nil || item == nil || !pv.ItemReveal.active() || pv.ItemReveal.ItemID != agentchat.ItemKey(item) {
+// marked has el stand for a step, and marks it for a moment once a jump led there.
+func (cp chatPane) marked(item *AgentRenderItem, el ui.Element) {
+	pv := cp.Pv
+	if pv == nil {
 		return
 	}
-	rv := &pv.ItemReveal
-	if rv.Pending {
-		rv.bounds = stepCol.Bounds()
-		c.Invalidate()
-		return
-	}
-	if !c.Now().Before(rv.until) {
-		return
-	}
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	armedAt := rv.armedAt
-	stepCol.Draw(func(pt *ui.Painter, r ui.Rect) {
-		alpha, done := agentHighlightFrame(pt, pt.Now().Sub(armedAt), disableMotion)
-		if done || r.H <= 0 {
+	pv.stands(item, el)
+	still, accent := kit.MotionContextDisabled(), cp.P.Accent
+	at := live.Memo(func() time.Time {
+		if rv := &pv.Reveal; rv.Cit == nil && !rv.Pending && rv.Item != "" && (rv.Item == item.ID || rv.Item == agentchat.ItemKey(item)) {
+			return rv.at
+		}
+		return time.Time{}
+	})
+	ui.Watch(at, func(_, _ time.Time) { el.Repaint() })
+	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if at().IsZero() || r.H <= 0 {
 			return
 		}
-		pt.Fill(ui.Rect{X: r.X - 6, Y: r.Y - 2, W: r.W + 12, H: r.H + 4}, p.Accent.Alpha(alpha), 8)
+		if alpha, done := highlightFrame(pt, pt.Now().Sub(at()), still); !done {
+			pt.Fill(ui.Rect{X: r.X - 6, Y: r.Y - 2, W: r.W + 12, H: r.H + 4}, accent.Alpha(alpha), 8)
+		}
 	})
 }
 
-// reconcileAgentItemReveal scrolls the timeline to a revealed step once it has
-// laid out, then drops the state when the highlight ends.
-func (a *Controller) reconcileAgentItemReveal(c *ui.Context, pv *PaneView) {
-	rv := &pv.ItemReveal
-	if !rv.active() {
-		return
-	}
-	now := c.Now()
-	if rv.Pending {
-		if now.Sub(rv.armedAt) >= agentItemRevealPendingTimeout {
-			*rv = paneItemRevealState{}
-			return
+// place is where the item named stands, if it is there.
+func (pv *PaneView) place(name string) (ui.Element, bool) {
+	for _, el := range pv.Places[name] {
+		if el.Valid() && el.LayoutBounds().H > 0 {
+			return el, true
 		}
-		// Bounds come from the previous frame's layout. A pinned pane may have
-		// moved since (it follows a bottom that grows as disclosures open), so
-		// the recorded bounds do not share an origin with the current offset
-		// until one frame lays out at the offset the pane now shows.
-		settled := rv.laid && math.Abs(float64(pv.Scroll.Y-rv.scrollY)) <= 0.5
-		rv.scrollY, rv.laid = pv.Scroll.Y, true
-		if rv.bounds.H <= 0 || pv.ScrollAnchor.DisclosureAnimating || !settled {
-			c.Invalidate()
-			return
-		}
-		viewport := pv.MdLayout.ChatViewportBounds
-		inset := max(float32(24), min(float32(120), viewport.H*0.3))
-		target := pv.Scroll.Y + rv.bounds.Y - viewport.Y - inset
-		target = max(float32(0), min(target, pv.Scroll.MaxY))
-		pv.Scroll.ScrollTo(0, target, a.agentItemRevealGlide(c))
-		rv.Pending = false
-		rv.armedAt = now
-		rv.until = now.Add(citationHighlightTime)
-		pv.Creating.PinnedBottom = false
 	}
-	if !now.Before(rv.until) {
-		*rv = paneItemRevealState{}
-		return
-	}
-	if !c.WindowHidden() {
-		c.After(rv.until.Sub(now) + time.Millisecond)
-	}
+	return ui.Element{}, false
 }
 
-func (a *Controller) agentItemRevealGlide(c *ui.Context) ui.Animation {
-	if a.Host.AgentMotionDisabled(c) {
-		return ui.Animation{}
+// passageBelowTop is how far below the top of the view a passage stands that a
+// quote led to.
+const passageBelowTop = float32(120)
+
+// unfoldsFor is how long the list keeps its height once nothing in it unfolds.
+const unfoldsFor = 80 * time.Millisecond
+
+// reveals leads the list to what the pane is to show: to its row, which then
+// gets made, and from there, in steps the eye can follow, to the place itself.
+func (m *messageList) reveals() {
+	pv, c, still := m.Pv, ui.Current(), kit.MotionContextDisabled()
+	var to paneReveal
+	var began time.Time
+	var asked, glides bool
+	tries := 0
+	var end float32 // how far down the list goes, and since when it does
+	var ends time.Time
+	done := func() bool {
+		pv.Reveal.Pending, pv.Reveal.at = false, c.Now()
+		live.Changed()
+		return false
 	}
-	return a.Host.AgentScrollGlideAnim()
+	way := ui.OnFrame(func(f ui.Frame) bool {
+		rv := &pv.Reveal
+		switch {
+		case !rv.Pending:
+			return false
+		case rv.Item != to.Item || rv.Cit != to.Cit:
+			to, began, asked, glides, tries = *rv, f.Now, false, false, 0
+		case f.Now.Sub(began) > revealPatience:
+			pv.Reveal = paneReveal{}
+			live.Changed()
+			return false
+		}
+		m.keepsUntil = f.Now.Add(keepsFor)
+		if glides && ui.Untrack(pv.Scroll.Scrolling) {
+			return true
+		}
+		glides = false
+		el, ok := pv.place(rv.Item)
+		if !ok {
+			if i := slices.IndexFunc(m.rows.List, func(r chatRow) bool { return r.shows(rv.Item) }); i >= 0 && !asked {
+				asked = true
+				m.list.ScrollTo(i, s.Start)
+			}
+			return true
+		}
+		at, below := el.LayoutBounds(), m.shownBelowTop()
+		if rv.Cit != nil {
+			if words := around(rectsOf(quoteTextOf(el).find(rv.Cit, rv.Alt))); words.H > 0 {
+				at, below = words, passageBelowTop
+			}
+		}
+		if box := pv.boxOf(rv.Item); box != nil && box.el.Valid() && tries == 0 {
+			view := box.el.LayoutBounds()
+			y := ui.Untrack(box.scroll.Y)
+			in := y
+			if at.Y < view.Y || at.Y+at.H > view.Y+view.H {
+				in = max(0, min(ui.Untrack(box.scroll.MaxY), y+at.Y-view.Y-24))
+			}
+			tries++
+			// Also where it stands already: a box that just opened is about to go
+			// to its end.
+			box.scroll.ScrollTo(0, in)
+			if in != y {
+				return true // it stands there in the next frame
+			}
+		}
+		y, most := ui.Untrack(pv.Scroll.Y), ui.Untrack(pv.Scroll.MaxY)
+		if most != end {
+			end, ends = most, f.Now
+		}
+		goal := y + at.Y - m.list.LayoutBounds().Y - below
+		if goal > most && f.Now.Sub(ends) < unfoldsFor {
+			return true // what holds it still unfolds: soon there is more to scroll
+		}
+		goal = max(0, min(most, goal))
+		if d := goal - y; d > -1 && d < 1 || tries > 4 {
+			return done()
+		}
+		tries++
+		glides = true
+		if still {
+			pv.Scroll.ScrollTo(0, goal)
+		} else {
+			pv.Scroll.ScrollTo(0, goal, kit.MotionScrollGlideAnimForMode(kit.MotionContextMode()))
+		}
+		return true
+	})
+	live.Sync(func() {
+		if pv.Reveal.Pending {
+			way.Start()
+		}
+	})
 }

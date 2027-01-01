@@ -6,8 +6,16 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+
+	"kong/internal/previewfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
+
+func drawMermaid(code string, dark bool) *mermaidRendered {
+	theme, _ := mermaidThemeFor(dark, kit.Colors(dark), "", "")
+	return previewfmt.RenderMermaidSVG(code, theme)
+}
 
 func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 	cases := []struct {
@@ -169,16 +177,10 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 		},
 	}
 
-	lightPal := kit.Colors(false)
-	darkPal := kit.Colors(true)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dark := range []bool{false, true} {
-				pal := lightPal
-				if dark {
-					pal = darkPal
-				}
-				res := renderMermaidSVG(nil, tc.code, dark, pal, "", "")
+				res := drawMermaid(tc.code, dark)
 				if res == nil || res.SVG == nil {
 					t.Fatalf("dark=%v render failed: %+v", dark, res)
 				}
@@ -203,62 +205,72 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 }
 
 func TestMermaidRenderInvalidFallback(t *testing.T) {
-	res := renderMermaidSVG(nil, "notADiagramType\n  foo --> bar\n", false, kit.Colors(false), "", "")
+	res := drawMermaid("notADiagramType\n  foo --> bar\n", false)
 	if res == nil || res.SVG != nil {
 		t.Fatalf("expected nil svg for unknown diagram type, got %+v", res)
 	}
 }
 
 func TestMermaidRenderCacheHits(t *testing.T) {
-	pal := kit.Colors(false)
 	code := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
-	r1 := renderMermaidSVG(nil, code, false, pal, "", "")
-	r2 := renderMermaidSVG(nil, code, false, pal, "", "")
+	r1 := drawMermaid(code, false)
+	r2 := drawMermaid(code, false)
 	if r1 == nil || r1.SVG == nil || r1 != r2 {
 		t.Fatalf("expected cached pointer reuse, got r1=%p r2=%p", r1, r2)
 	}
 }
 
-func TestMermaidCardRestoresDiagramAfterSourceView(t *testing.T) {
+func TestDiagramAndItsSource(t *testing.T) {
 	ex, host := newTestController()
-	const source = "```mermaid\ngraph LR\n A[Alpha] --> B[Beta]\n```"
-	opts := &markdown.Options{
-		Code: map[string]func(*ui.Context, *markdown.CodeBlockView){
-			"mermaid": func(c *ui.Context, b *markdown.CodeBlockView) {
-				ex.RenderMermaidBlock(c, kit.Colors(c.Theme().Dark), b)
-			},
-		},
-	}
 	shown := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		if shown {
-			markdown.View(c, source, opts)
+	tt := host.open(t, 800, 550, func(_ *ui.Theme, p kit.Palette) {
+		live.Show(func() bool { return shown }, func() {
+			markdown.View("```mermaid\ngraph LR\n A[Alpha] --> B[Beta]\n```", &markdown.Options{
+				Code: map[string]func(*markdown.CodeBlockView){"mermaid": func(b *markdown.CodeBlockView) { ex.RenderMermaidBlock(p, b) }},
+			})
+		})
+	})
+	tx := host.Tx()
+	diagram := func() (ui.AccessInfo, bool) { return tt.AccessByRole(ui.RoleImage, "Mermaid · Flowchart") }
+	at, ok := diagram()
+	if !ok || at.Bounds.W < 50 || at.Bounds.H < 20 {
+		t.Fatalf("the diagram: %v, %+v, %v", ok, at.Bounds, tt.Texts())
+	}
+	tt.click(tx.FilePreviewModeSource())
+	if _, ok := diagram(); ok || !tt.HasText("A[Alpha]") {
+		t.Fatalf("the source shows %v", tt.Texts())
+	}
+	tt.click(tx.FilePreviewModeRendered())
+	if at, ok = diagram(); !ok {
+		t.Fatal("the diagram did not come back")
+	}
+	tt.ClickAt(ui.Point{X: at.Bounds.X + at.Bounds.W/2, Y: at.Bounds.Y + at.Bounds.H/2})
+	if v := host.viewer; v.Src == nil || v.Label != "Mermaid · Flowchart" || v.Width < 50 {
+		t.Errorf("a click opens %+v", v)
+	}
+	tt.set(func() { shown = false })
+	tt.set(func() { shown = true })
+	if _, ok := diagram(); !ok {
+		t.Fatal("the card shows no diagram when it opens again")
+	}
+}
+
+func TestDiagramFitsItsCard(t *testing.T) {
+	at := func(w, h, room float32) mermaidFit { return fitMermaid(&mermaidRendered{Width: w, Height: h}, room) }
+	for _, tc := range []struct {
+		name string
+		got  mermaidFit
+		want mermaidFit
+	}{
+		{"small", at(300, 200, 800), mermaidFit{w: 300, h: 200}},
+		{"a little wide", at(1000, 400, 820), mermaidFit{w: 800, h: 320}},
+		{"very wide", at(2000, 200, 820), mermaidFit{w: 1560, h: 156, aside: true}},
+		{"high", at(500, 1000, 820), mermaidFit{w: 500, h: 1000, upward: true}},
+		{"wide and high", at(2000, 4000, 820), mermaidFit{w: 1560, h: 3120, aside: true, upward: true}},
+		{"no room yet", at(500, 300, 0), mermaidFit{w: 500, h: 300}},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, tc.got, tc.want)
 		}
-	}, 800, 550)
-	const diagram = "Mermaid · Flowchart"
-	tt.Frame()
-	if _, ok := tt.Find(diagram); !ok {
-		t.Fatalf("diagram did not render: %v", tt.Texts())
-	}
-	if err := tt.Click(host.Msg().FilePreviewModeSource()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, ok := tt.Find(diagram); ok || !tt.HasText("A[Alpha]") {
-		t.Fatalf("the source view still showed the diagram or lost its text: %v", tt.Texts())
-	}
-	if err := tt.Click(host.Msg().FilePreviewModeRendered()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, ok := tt.Find(diagram); !ok {
-		t.Fatal("switching back did not restore the diagram")
-	}
-	shown = false
-	tt.Frame()
-	shown = true
-	tt.Frame()
-	if _, ok := tt.Find(diagram); !ok {
-		t.Fatal("reopening the card did not render the diagram")
 	}
 }

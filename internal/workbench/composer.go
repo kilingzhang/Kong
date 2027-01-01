@@ -1,16 +1,21 @@
 package workbench
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+)
 
 // ComposerStyle is the card surface shared by desktop and phone composers.
 type ComposerStyle struct {
 	Radius      float32
-	Background  ui.Color
+	Background  s.Color
 	BorderWidth float32
-	BorderColor ui.Color
-	ShadowY     float32
-	ShadowBlur  float32
-	ShadowColor ui.Color
+	BorderColor s.Color
+	Shadow      s.BoxShadow
 }
 
 // ComposerActionStyle is the look of the send and stop buttons.
@@ -18,110 +23,79 @@ type ComposerActionStyle struct {
 	Size   float32
 	Radius float32
 
-	SendBackground ui.Color
-	SendPressed    ui.Color
-	SendHover      ui.Color
-	SendForeground ui.Color
+	SendBackground s.Color
+	SendPressed    s.Color
+	SendHover      s.Color
+	SendForeground s.Color
 	SendInset      bool
-	SendLabel      string
-	SendTooltip    string
-	SendIcon       func(c *ui.Context, col ui.Color)
+	SendLabel      func() string
+	SendTooltip    func() string
+	SendIcon       func(col s.Color)
 
-	StopBackground ui.Color
-	StopBorder     ui.Color
-	StopPressed    ui.Color
-	StopHover      ui.Color
-	StopForeground ui.Color
+	StopBackground s.Color
+	StopBorder     s.Color
+	StopPressed    s.Color
+	StopHover      s.Color
+	StopForeground s.Color
 	StopLabel      string
 	StopTooltip    string
-	StopIcon       func(c *ui.Context, col ui.Color)
+	StopIcon       func(col s.Color)
 }
 
-// ComposerActions renders the send and stop cluster.
+// ComposerActions renders the send and stop cluster of an agent at work.
 type ComposerActions struct {
-	ShowSend         bool
-	Running          bool
-	OnSend           func()
-	OnStop           func()
-	Style            ComposerActionStyle
-	SendScale        float32
-	SendPressedScale float32
-	StopScale        float32
-	StopPressedScale float32
-	SendAlpha        float32
+	ShowSend func() bool
+	OnSend   func()
+	OnStop   func()
+	Style    ComposerActionStyle
 }
 
-// Render draws the action cluster into the current context.
-func (v *ComposerActions) Render(c *ui.Context) {
-	s := v.Style
-	if v.ShowSend {
-		b := ui.ButtonBase(c.Key("composer-send")).Size(s.Size, s.Size).Radius(s.Radius).Center().Shrink(0).
-			Background(s.SendBackground).Label(s.SendLabel).Tooltip(s.SendTooltip)
-		if s.SendInset {
-			b.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
+const (
+	sendPressedScale = 0.94
+	stopPressedScale = 0.96
+)
+
+// Render draws the cluster. Send comes in softly as there is something to send,
+// and both give way under the pointer.
+func (v *ComposerActions) Render() {
+	look := v.Style
+	live.Show(v.ShowSend, func() {
+		b := actionButton("composer-send", look, sendPressedScale, s.Background(look.SendBackground),
+			s.Background(look.SendHover), s.Background(look.SendPressed)).
+			Label(look.SendLabel).Tooltip(look.SendTooltip).OnClick(v.OnSend)
+		if look.SendInset {
+			b.Style(s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.28), Inset: true}))
 		}
-		if b.Pressed() {
-			b.Background(s.SendPressed)
-		} else if b.Hovered() {
-			b.Background(s.SendHover)
+		if !kit.MotionContextDisabled() {
+			b.Style(s.Enter(s.Opacity(0.72), s.Scale(0.94)))
 		}
-		scale := v.SendScale
-		if b.Pressed() && v.SendPressedScale > 0 {
-			scale = v.SendPressedScale
-		}
-		if scale > 0 && scale != 1 {
-			b.Scale(scale, scale)
-		}
-		if v.SendAlpha > 0 && v.SendAlpha < 1 {
-			b.Opacity(v.SendAlpha)
-		}
-		b.Children(func() {
-			if s.SendIcon != nil {
-				s.SendIcon(c, s.SendForeground)
-			}
-		})
-		b.OnClick(func() {
-			if v.OnSend != nil {
-				v.OnSend()
-			}
-		})
+		b.Children(func() { look.SendIcon(look.SendForeground) })
+	})
+	actionButton("composer-stop", look, stopPressedScale,
+		s.Of(s.Background(look.StopBackground), s.BorderWidth(0.5), s.BorderColor(look.StopBorder)),
+		s.Background(look.StopHover), s.Background(look.StopPressed)).
+		Label(look.StopLabel).Tooltip(look.StopTooltip).OnClick(v.OnStop).
+		Children(func() { look.StopIcon(look.StopForeground) })
+}
+
+// actionButton is a round button of the cluster, which shrinks to scale while
+// it is pressed unless nothing moves.
+func actionButton(key string, look ComposerActionStyle, scale float32, rest, hover, pressed s.Attr) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Width(look.Size), s.Height(look.Size), s.Radius(look.Radius),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), rest)
+	if kit.MotionContextDisabled() {
+		return b.Style(s.Hover(hover), s.Pressed(pressed))
 	}
-	if v.Running {
-		b := ui.ButtonBase(c.Key("composer-stop")).Size(s.Size, s.Size).Radius(s.Radius).Center().Shrink(0).
-			Background(s.StopBackground).Border(0.5, s.StopBorder).Label(s.StopLabel).Tooltip(s.StopTooltip)
-		if b.Pressed() {
-			b.Background(s.StopPressed)
-		} else if b.Hovered() {
-			b.Background(s.StopHover)
-		}
-		scale := v.StopScale
-		if b.Pressed() && v.StopPressedScale > 0 {
-			scale = v.StopPressedScale
-		}
-		if scale > 0 && scale != 1 {
-			b.Scale(scale, scale)
-		}
-		b.Children(func() {
-			if s.StopIcon != nil {
-				s.StopIcon(c, s.StopForeground)
-			}
-		})
-		b.OnClick(func() {
-			if v.OnStop != nil {
-				v.OnStop()
-			}
-		})
-	}
+	return b.Style(s.Hover(hover), s.Pressed(pressed, s.Scale(scale)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.PixelEaseOut}, Pose: true, Opacity: true}))
 }
 
 // ComposerCard builds the composer's card surface. configure receives the
-// card before its children, as ui.Local and drag-and-drop need.
-func ComposerCard(c *ui.Context, style ComposerStyle, configure func(card ui.Element)) ui.Element {
-	card := ui.Column(c).FillWidth().MinWidth(0).
-		Radius(style.Radius).Clip().
-		Background(style.Background).
-		Border(style.BorderWidth, style.BorderColor).
-		Shadow(0, style.ShadowY, style.ShadowBlur, 0, style.ShadowColor).
+// card before its children, as drag and drop needs it.
+func ComposerCard(style ComposerStyle, configure func(card ui.Element)) ui.Element {
+	card := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(style.Radius), s.Overflow(s.Clip),
+		s.Background(style.Background), s.BorderWidth(style.BorderWidth), s.BorderColor(style.BorderColor),
+		s.Shadow(style.Shadow)).
 		Role(ui.RoleNone)
 	if configure != nil {
 		configure(card)

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
 )
 
 // DraftState borrows pointers to a pane's persisted request draft fields so edits inside
@@ -244,175 +245,46 @@ func (d DraftState) clampQuestionIdx(total int) int {
 	return idx
 }
 
-type deckFoldAnim struct {
-	seenClosed   bool
-	openPrimed   bool
-	animatingOut bool
-	lastH        float32
-}
-
-// DeckState stores transient animation, scroll, focus, and burst geometry per pane block.
+// DeckState is what the requests of a pane keep beside what the user filled in.
 type DeckState struct {
-	approvalAnim        deckFoldAnim
-	userInputAnim       deckFoldAnim
-	snap                agentproto.PendingRequest
-	snapQueueLen        int
-	uiSnap              agentproto.PendingRequest
-	uiSnapQueueLen      int
-	lastQReqID          string
-	lastQIdx            int
-	qStepDir            int
-	qSwitchAt           time.Time
-	qAdvanceAt          time.Time
-	qAdvanceReqID       string
-	qAdvanceFrom        int
-	cmdScroll           *ui.ScrollState
-	cmdScrollReqID      string
-	fcScroll            *ui.ScrollState
-	fcScrollReqID       string
-	qScroll             *ui.ScrollState
-	qScrollReqID        string
-	qFocusIdx           int
-	qFocusReqID         string
-	otherInputHandle    ui.Handle
-	wantFocusOther      bool
-	lastGroupBounds     ui.Rect
-	dockedCardBounds    ui.Rect
-	primaryBtnBounds    ui.Rect
-	burstAt             time.Time
-	burstDXFromRight    float32
-	burstDYFromBottom   float32
-	groupBoundsPtr      *ui.Rect
-	dockedCardBoundsPtr *ui.Rect
-	burstAtPtr          *time.Time
+	// group is the message box with all it stands with, which the wave of an
+	// approval runs over, and primary the button that sends it out.
+	group, primary ui.Element
+	// other is the field for an answer the user writes.
+	other *ui.TextInputElement
+	wave  wave
+	// advance calls off going on to the next question by itself, and turned is
+	// which way the last one went: 1 on, -1 back.
+	advance func()
+	turned  int
 }
 
-// Init binds shared root geometry and burst timestamps so root callers observe updates live.
-func (st *DeckState) Init(groupBounds, dockedCardBounds *ui.Rect, burstAt *time.Time) {
-	if st == nil {
+// wave is what runs over the message box as the user approves something.
+type wave struct {
+	began time.Time
+	// x is how far from the left of the message box it begins, and up how far
+	// over its bottom, which stays where it is while the card closes.
+	x, up float32
+}
+
+// startWave has the wave go out from the button pressed.
+func (st *DeckState) startWave() {
+	if kit.MotionContextDisabled() {
 		return
 	}
-	st.qFocusIdx = -1
-	st.groupBoundsPtr = groupBounds
-	st.dockedCardBoundsPtr = dockedCardBounds
-	st.burstAtPtr = burstAt
-}
-
-func (st *DeckState) groupBounds() ui.Rect {
-	if st == nil {
-		return ui.Rect{}
-	}
-	if st.groupBoundsPtr != nil {
-		return *st.groupBoundsPtr
-	}
-	return st.lastGroupBounds
-}
-
-func (st *DeckState) clearGroupBounds() {
-	if st == nil {
-		return
-	}
-	st.lastGroupBounds = ui.Rect{}
-	if st.groupBoundsPtr != nil {
-		*st.groupBoundsPtr = ui.Rect{}
+	st.wave = wave{began: ui.Current().Now(), x: -1, up: 132}
+	if b, g := st.primary.Bounds(), st.group.Bounds(); b.W > 0 && g.W > 0 {
+		st.wave.x, st.wave.up = b.X+b.W/2-g.X, g.Y+g.H-(b.Y+b.H/2)
 	}
 }
 
-func (st *DeckState) setDockedCardBounds(r ui.Rect) {
-	if st == nil {
-		return
+// keepQuestion has the question shown stay, where it was about to give way to
+// the next one.
+func (st *DeckState) keepQuestion() {
+	if st.advance != nil {
+		st.advance()
+		st.advance = nil
 	}
-	st.dockedCardBounds = r
-	if st.dockedCardBoundsPtr != nil {
-		*st.dockedCardBoundsPtr = r
-	}
-}
-
-func (st *DeckState) getBurstAt() time.Time {
-	if st == nil {
-		return time.Time{}
-	}
-	if st.burstAtPtr != nil {
-		return *st.burstAtPtr
-	}
-	return st.burstAt
-}
-
-func (st *DeckState) setBurstAt(t time.Time) {
-	if st == nil {
-		return
-	}
-	st.burstAt = t
-	if st.burstAtPtr != nil {
-		*st.burstAtPtr = t
-	}
-}
-
-func (st *DeckState) scheduleQuestionAdvance(c *ui.Context, draft DraftState, req agentproto.PendingRequest, qIdx int, disableMotion bool) {
-	if st == nil || qIdx < 0 || qIdx >= len(req.Questions)-1 {
-		return
-	}
-	if QuestionMultiSelect(draft, req.Questions[qIdx]) {
-		return
-	}
-	if disableMotion || c.Instant() {
-		draft.setQuestionIdx(qIdx + 1)
-		st.wantFocusOther = false
-		st.qAdvanceAt = time.Time{}
-		return
-	}
-	st.qAdvanceReqID = req.ID
-	st.qAdvanceFrom = qIdx
-	st.qAdvanceAt = c.Now().Add(200 * time.Millisecond)
-	c.After(200 * time.Millisecond)
-}
-
-func (st *DeckState) cancelQuestionAdvance() {
-	if st != nil {
-		st.qAdvanceAt = time.Time{}
-	}
-}
-
-func (st *DeckState) triggerBurst(c *ui.Context, disableMotion bool) {
-	if st == nil || disableMotion {
-		if st != nil {
-			st.setBurstAt(time.Time{})
-		}
-		return
-	}
-	st.setBurstAt(c.Now())
-	st.burstDXFromRight = 44
-	st.burstDYFromBottom = 132
-	br := st.primaryBtnBounds
-	gr := st.groupBounds()
-	if br.W > 0 && gr.W > 0 {
-		st.burstDXFromRight = (gr.X + gr.W) - (br.X + br.W*0.5)
-		st.burstDYFromBottom = (gr.Y + gr.H) - (br.Y + br.H*0.5)
-	}
-}
-
-func (st *DeckState) scrollForCommand(reqID string) *ui.ScrollState {
-	if st.cmdScroll == nil || st.cmdScrollReqID != reqID {
-		st.cmdScroll = &ui.ScrollState{}
-		st.cmdScrollReqID = reqID
-	}
-	return st.cmdScroll
-}
-
-func (st *DeckState) scrollForChanges(reqID string) *ui.ScrollState {
-	if st.fcScroll == nil || st.fcScrollReqID != reqID {
-		st.fcScroll = &ui.ScrollState{}
-		st.fcScrollReqID = reqID
-	}
-	return st.fcScroll
-}
-
-func (st *DeckState) scrollForQuestions(reqID string) *ui.ScrollState {
-	if st.qScroll == nil || st.qScrollReqID != reqID {
-		st.qScroll = &ui.ScrollState{}
-		st.qScrollReqID = reqID
-	}
-	return st.qScroll
 }
 
 // QuestionMultiSelect reports whether a question allows selecting multiple options.

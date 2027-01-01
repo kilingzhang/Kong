@@ -27,14 +27,16 @@ type HivePlace struct {
 	Issue       *agentproto.IssueRef
 }
 
-// HiveBox is a message box a hive starts in, as the parts drawn into it need
-// it. Height is that of the buttons beside them.
+// HiveBox is the message box of a block that a hive starts in, as the parts
+// drawn into it need it. Height is that of the buttons beside them.
 type HiveBox struct {
 	Palette Palette
 	Surface AgentSurfaceSpec
 	Tx      locales.Messages
-	Place   HivePlace
+	BlockID string
 	Height  float32
+	// Place is the chat it belongs to as it is now.
+	Place func() HivePlace
 	// PutAway takes the row of people away, as too few would be left in it.
 	PutAway func()
 }

@@ -6,18 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
 
-	"kong/internal/testpreview"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 // TestVideoWaitingLiesOverThePicture checks that a video still loading keeps
 // the whole stage: the notice lies over its middle and takes no room of it.
 func TestVideoWaitingLiesOverThePicture(t *testing.T) {
-	t.Setenv("CI", "true")
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
@@ -33,18 +29,13 @@ func TestVideoWaitingLiesOverThePicture(t *testing.T) {
 	}
 	defer player.Close()
 
-	ex, _ := newTestController()
+	_, h := newTestController()
 	fp := newFilePreviewPane()
 	fp.kind = fileKindVideo
 	fp.path = "/tmp/clip.mp4"
-	fp.mediaView.videoPlayer = player
+	fp.mediaView.movie = player
 	tx := locales.In("en")
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.renderFilePreviewVideoView(c, filePreviewViewArgs{
-			t: c.Theme(), p: kit.Colors(c.Theme().Dark), tx: tx, blockID: "fp-1", fp: fp,
-		})
-	}, 592, 1000)
-	tt.Frame()
+	tt := h.part(t, fp, 592, 1000, (*preview).video)
 	tt.Advance(time.Second)
 	if player.Ready() || player.Err() != nil {
 		t.Fatalf("the video must still be loading: ready=%v err=%v", player.Ready(), player.Err())

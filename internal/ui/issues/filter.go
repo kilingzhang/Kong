@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -33,25 +35,25 @@ func propLabelText(tx locales.Messages, prop string) string {
 }
 
 // propMark is the icon of a property.
-func (d *pen) propMark(c *ui.Context, prop string) {
+func (d *pen) propMark(prop string) {
 	tone := d.tones.Secondary
 	switch prop {
 	case propActivity:
-		nowIcon.StandardView(c, tone)
+		nowIcon.StandardView(tone)
 	case propStage:
-		d.stageMark(c, agentproto.IssueStageBuild, agentproto.DefaultIssueStages, d.p.Text.Alpha(.55))
+		d.stageMark(agentproto.IssueStageBuild, agentproto.DefaultIssueStages, d.p.Text.Alpha(.55))
 	case propProject:
-		kit.AgentFolderIcon.StandardView(c, tone)
+		kit.AgentFolderIcon.StandardView(tone)
 	case propDevice:
-		computerIcon.StandardView(c, tone)
+		computerIcon.StandardView(tone)
 	case propAgent:
-		kit.MobileBotsIcon.StandardView(c, tone)
+		kit.MobileBotsIcon.StandardView(tone)
 	case propPriority:
-		d.bars(c, "bars", agentproto.IssuePriorityMedium)
+		d.bars(agentproto.IssuePriorityMedium)
 	case propLabel:
-		labelIcon.StandardView(c, tone)
+		labelIcon.StandardView(tone)
 	default:
-		kit.WSPullRequestIcon.StandardView(c, tone)
+		kit.WSPullRequestIcon.StandardView(tone)
 	}
 }
 
@@ -66,7 +68,7 @@ type filterValue struct {
 // filterValues lists the values of a property that the tasks of this tab have,
 // counted among those that fit the other filters. A value in use is always
 // there, so it can be taken out again.
-func (d *pen) filterValues(c *ui.Context, prop string) []filterValue {
+func (d *pen) filterValues(prop string) []filterValue {
 	ctl, tx := d.ctl, d.tx
 	filters := ctl.prefs().Filters
 	count := map[string]int{}
@@ -107,25 +109,25 @@ func (d *pen) filterValues(c *ui.Context, prop string) []filterValue {
 		f := filterValue{value: v, count: count[v]}
 		switch prop {
 		case propActivity:
-			f.label, f.mark = activityLabel(tx, v), func() { d.actMark(c, "mark", v) }
+			f.label, f.mark = activityLabel(tx, v), func() { d.actMark(v) }
 		case propStage:
-			f.label, f.mark = stageLabel(tx, v), func() { d.stageMark(c, v, agentproto.DefaultIssueStages, d.p.Text.Alpha(.55)) }
+			f.label, f.mark = stageLabel(tx, v), func() { d.stageMark(v, agentproto.DefaultIssueStages, d.p.Text.Alpha(.55)) }
 		case propProject:
 			f.label = projects[v]
 			if v == "" {
 				f.label = tx.IssuesNoProject()
 			}
-			f.mark = func() { d.monogram(c, f.label, 14) }
+			f.mark = func() { d.monogram(f.label, 14) }
 		case propDevice:
-			f.label, f.mark = ctl.host.DeviceLabel(v), func() { computerIcon.StandardView(c, d.tones.Secondary) }
+			f.label, f.mark = ctl.host.DeviceLabel(v), func() { computerIcon.StandardView(d.tones.Secondary) }
 		case propAgent:
 			f.label = kit.EngineName(v)
-			f.mark = func() { d.engine(c, "mark", v, 13) }
+			f.mark = func() { d.engine(v, 13) }
 			if v == "" {
 				f.label, f.mark = tx.IssuesNoAgent(), nil
 			}
 		case propPriority:
-			f.label, f.mark = priorityLabel(tx, v), func() { d.bars(c, "mark", v) }
+			f.label, f.mark = priorityLabel(tx, v), func() { d.bars(v) }
 		case propLabel:
 			if f.label = labels[v]; v == "" {
 				f.label = tx.IssueNoLabel()
@@ -190,9 +192,9 @@ func (ctl *Controller) clearFilters() {
 }
 
 // valueItems are the values of a property as boxes.
-func (d *pen) valueItems(c *ui.Context, prop, find string, withProp bool) []item {
+func (d *pen) valueItems(prop, find string, withProp bool) []item {
 	var out []item
-	for _, v := range d.filterValues(c, prop) {
+	for _, v := range d.filterValues(prop) {
 		label := v.label
 		if find != "" && !strings.Contains(strings.ToLower(label), strings.ToLower(find)) {
 			continue
@@ -208,18 +210,18 @@ func (d *pen) valueItems(c *ui.Context, prop, find string, withProp bool) []item
 
 // filterMenu is what Filter opens: the properties, each with its values beside
 // it. Typing finds a value of any of them.
-func (d *pen) filterMenu(c *ui.Context, anchor ui.Element, key string) {
-	d.picker(c, anchor, picker{
+func (d *pen) filterMenu(anchor ui.Element, key string) {
+	d.opener(anchor, picker{
 		key: key, title: d.tx.IssuesFilter(), width: 216, field: d.tx.IssuesFilterHint(),
 		items: func(find string) []item {
 			var out []item
 			for _, prop := range filterProps {
 				if find != "" {
-					out = append(out, d.valueItems(c, prop, find, true)...)
+					out = append(out, d.valueItems(prop, find, true)...)
 					continue
 				}
-				out = append(out, item{mark: func() { d.propMark(c, prop) }, label: propLabelText(d.tx, prop), sub: func() []item {
-					if vals := d.valueItems(c, prop, "", false); len(vals) > 0 {
+				out = append(out, item{mark: func() { d.propMark(prop) }, label: propLabelText(d.tx, prop), sub: func() []item {
+					if vals := d.valueItems(prop, "", false); len(vals) > 0 {
 						return vals
 					}
 					return []item{{head: d.tx.IssuesNothingFound()}}
@@ -234,9 +236,9 @@ func (d *pen) filterMenu(c *ui.Context, anchor ui.Element, key string) {
 }
 
 // pickedValues are the values of a property that a filter lets through.
-func (d *pen) pickedValues(c *ui.Context, prop string) []filterValue {
+func (d *pen) pickedValues(prop string) []filterValue {
 	want := d.ctl.prefs().Filters[prop]
-	return slices.DeleteFunc(d.filterValues(c, prop), func(v filterValue) bool { return !slices.Contains(want, v.value) })
+	return slices.DeleteFunc(d.filterValues(prop), func(v filterValue) bool { return !slices.Contains(want, v.value) })
 }
 
 // filterWords names them, or says how many there are.
@@ -252,56 +254,56 @@ func (d *pen) filterWords(picked []filterValue) string {
 }
 
 // filterChips is the row of the filters in use.
-func (d *pen) filterChips(c *ui.Context, _ shown) {
-	p, ctl := d.p, d.ctl
-	filters := ctl.prefs().Filters
-	if len(filters) == 0 {
-		return
+func (d *pen) filterChips() {
+	ctl := d.ctl
+	inUse := func() []string {
+		filters := ctl.prefs().Filters
+		return slices.DeleteFunc(slices.Clone(filterProps), func(prop string) bool { return len(filters[prop]) == 0 })
 	}
-	ui.Row(c.Key("issues-filters")).FillWidth().Padding(7, 20, 7, 22).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Row(c.Key("chips")).Grow(1).MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			for _, prop := range filterProps {
-				if len(filters[prop]) == 0 {
-					continue
-				}
-				d.filterChip(c, prop)
-			}
-			more := d.iconButton(c, "more", kit.NewTabIcon, 24, 0, d.tx.IssuesAddFilter(), d.tones.Tertiary)
-			more.OnClick(func() { ctl.openMenu("filter:more") })
-			d.filterMenu(c, more, "filter:more")
+	live.Show(func() bool { return len(ctl.prefs().Filters) > 0 }, func() {
+		ui.Row().Key("issues-filters").Style(wide, s.Padding(7, 20, 7, 22), s.Gap(8), middle, stays).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Wrap(true), middle).Children(func() {
+				live.Each(inUse, func(prop string) string { return prop }, func(prop string, _ func() string) { d.filterChip(prop) })
+				d.filterMenu(d.iconButton("more", kit.NewTabIcon, 24, 0, d.tx.IssuesAddFilter(), d.tones.Tertiary), "filter:more")
+			})
+			d.plain("clear", d.tx.IssuesClearFilters(), 24, 6).OnClick(ctl.clearFilters)
 		})
-		clear := ui.ButtonBase(c.Key("clear")).Height(d.reach(24)).Padding(0, 6).Radius(6).Center().Shrink(0).KeepFocus().Label(d.tx.IssuesClearFilters())
-		col := d.tones.Secondary
-		if kit.TouchHover(c, clear) {
-			col = p.Text
-		}
-		clear.Children(func() { d.line(c, d.tx.IssuesClearFilters(), kit.FontLabel, kit.WeightMedium, col) }).OnClick(ctl.clearFilters)
+		d.rule()
 	})
-	d.rule(c, "issues-filters-line")
+}
+
+// plain is a word to press, which gets darker under the pointer.
+func (d *pen) plain(key, label string, h, side float32) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(h)), s.Padding(0, side), s.Radius(6), centre, stays, s.TextColor(d.tones.Secondary), kit.Hovered(s.TextColor(d.p.Text))).KeepFocus().Label(label)
+	return b.Children(func() { d.line(label, kit.FontLabel, kit.WeightMedium, s.Color{}) })
 }
 
 // filterChip says one filter in words: "Project is Kong". Pressing the value
 // opens the values, and the cross drops the filter.
-func (d *pen) filterChip(c *ui.Context, prop string) {
-	p, ctl := d.p, d.ctl
-	key := "chip:" + prop
-	chip := ui.Row(c.Key(key)).Height(d.reach(24)).Padding(0, 3, 0, 9).Radius(7).Gap(6).AlignItems(ui.Center).Shrink(0).
-		Border(.5, p.Text.Alpha(.18)).Background(p.Text.Alpha(.03))
+func (d *pen) filterChip(prop string) {
+	p, ctl, key, label := d.p, d.ctl, "chip:"+prop, propLabelText(d.tx, prop)
+	chip := ui.Row().Style(s.Height(kit.TouchReach(24)), s.Padding(0, 3, 0, 9), s.Radius(7), s.Gap(6), middle, stays,
+		s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.18)), s.Background(p.Text.Alpha(.03)))
 	chip.Children(func() {
-		b := ui.ButtonBase(c.Key("value")).FillHeight().Gap(6).AlignItems(ui.Center).KeepFocus().FocusRing(false).Label(propLabelText(d.tx, prop))
-		b.Children(func() {
-			d.line(c, propLabelText(d.tx, prop), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
-			d.line(c, d.tx.IssuesFilterIs(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
-			picked := d.pickedValues(c, prop)
-			if len(picked) == 1 && picked[0].mark != nil {
-				ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(picked[0].mark)
-			}
-			d.line(c, d.filterWords(picked), kit.FontLabel, kit.WeightMedium, p.Text).MaxWidth(260)
-		})
-		b.OnClick(func() { ctl.openMenu(key) })
-		d.iconButton(c, "drop", crossIcon, 18, 8, d.tx.IssuesDropFilter(), d.tones.Tertiary).OnClick(func() { ctl.dropFilter(prop) })
+		ui.ButtonBase().Style(s.Height(s.Fill), s.Gap(6), middle).KeepFocus().FocusRing(false).Label(label).Children(func() {
+			d.line(label, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+			d.line(d.tx.IssuesFilterIs(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
+			// The one value it has shows with its mark.
+			live.From(func() string {
+				if want := ctl.prefs().Filters[prop]; len(want) == 1 {
+					return "=" + want[0]
+				}
+				return ""
+			}, func(string) {
+				if picked := d.pickedValues(prop); len(picked) == 1 && picked[0].mark != nil {
+					ui.Box().Style(square(16)).Children(picked[0].mark)
+				}
+			})
+			d.line(live.Of(func() string { return d.filterWords(d.pickedValues(prop)) }), kit.FontLabel, kit.WeightMedium, p.Text).Style(s.MaxWidth(260))
+		}).OnClick(func() { ctl.openMenu(key) })
+		d.iconButton("drop", crossIcon, 18, 8, d.tx.IssuesDropFilter(), d.tones.Tertiary).OnClick(func() { ctl.dropFilter(prop) })
 	})
-	d.picker(c, chip, picker{key: key, title: propLabelText(d.tx, prop), width: 216, items: func(find string) []item { return d.valueItems(c, prop, find, false) }})
+	d.picker(chip, picker{key: key, title: label, width: 216, items: func(find string) []item { return d.valueItems(prop, find, false) }})
 }
 
 func groupingLabel(tx locales.Messages, g string) string {
@@ -351,140 +353,111 @@ func partLabel(tx locales.Messages, part string) string {
 }
 
 // value is a small button that shows a value and opens what it can be.
-func (d *pen) value(c *ui.Context, key any, label string, body func()) ui.Element {
-	p := d.p
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(28)).Padding(0, 6, 0, 9).Radius(8).Gap(6).AlignItems(ui.Center).MinWidth(0).
-		KeepFocus().FocusRing(false).Label(label).Background(p.Text.Alpha(.055))
-	if b.Pressed() || kit.TouchHover(c, b) {
-		b.Background(p.Text.Alpha(.09))
-	}
+func (d *pen) value(key any, label string, body func()) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(28)), s.Padding(0, 6, 0, 9), s.Radius(8), s.Gap(6), middle, s.MinWidth(0),
+		s.Background(d.p.Text.Alpha(.055)), lit(s.Background(d.p.Text.Alpha(.09)))).KeepFocus().FocusRing(false).Label(label)
 	return b.Children(func() {
 		body()
-		kit.WSChevronDownIcon.StandardView(c, d.tones.Tertiary).Shrink(0)
+		kit.WSChevronDownIcon.StandardView(d.tones.Tertiary).Style(stays)
 	})
 }
 
-// displayPanel is what Display opens: how the list is grouped and ordered, and
+// displayMenu is what Display opens: how the list is grouped and ordered, and
 // what a row shows.
-func (d *pen) displayPanel(c *ui.Context, anchor ui.Element) {
-	p, ctl := d.p, d.ctl
-	st := ctl.menu("display")
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: "display", Open: &st.open, Title: d.tx.IssuesDisplay(), SheetBg: d.surf.PopoverBg, BorderCol: d.surf.PopoverBorder,
+func (d *pen) displayMenu(anchor ui.Element) {
+	ctl := d.ctl
+	anchor.OnClick(func() { ctl.openMenu("display") })
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: "display", Open: ctl.opens("display"), Title: d.tx.IssuesDisplay(), SheetBg: d.surf.PopoverBg, BorderCol: d.surf.PopoverBorder,
+		Place: ui.Placement{Align: s.End, Offset: 6, EdgeMargin: 10},
 	}, func(panel ui.Element, sheet bool) {
-		if !sheet {
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(6, 0, 0, 0).AttachEdgeMargin(10).Label(d.tx.IssuesDisplay())
-			d.menuPanel(panel, 300)
-			panel.Padding(10, 14, 12, 14).Gap(8)
-		}
-		line := func(key, label string, body func()) {
-			ui.Row(c.Key(key)).FillWidth().Height(d.reach(30)).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				d.line(c, label, kit.FontBody, kit.WeightRegular, p.Text).Grow(1)
-				body()
-			})
-		}
-		choice := func(key, label, now string, all []string, name func(locales.Messages, string) string, set func(string)) {
-			line(key, label, func() {
-				b := d.value(c, "value", label, func() { d.line(c, name(d.tx, now), kit.FontLabel, kit.WeightMedium, p.Text) })
-				b.OnClick(func() { ctl.openMenu("display:" + key) })
-				d.picker(c, b, picker{key: "display:" + key, title: label, width: 200, end: true, items: func(string) []item {
-					var out []item
-					for _, v := range all {
-						out = append(out, item{label: name(d.tx, v), check: v == now, do: func() { set(v) }})
-					}
-					return out
-				}})
-			})
-		}
-		body := func() {
-			pr := ctl.prefs()
-			if !pr.Board {
-				choice("group", d.tx.IssuesGroupBy(), pr.Group, groupings, groupingLabel, func(v string) {
-					ctl.choose(func(pr *prefs.TaskPreferences) { pr.Group = v })
-				})
-			}
-			choice("order", d.tx.IssuesOrderBy(), pr.Order, orders, orderLabel, func(v string) {
-				ctl.choose(func(pr *prefs.TaskPreferences) { pr.Order = v })
-			})
-			if !pr.Board && pr.Group != groupByNothing {
-				line("empty", d.tx.IssuesShowEmpty(), func() {
-					on := pr.ShowEmpty
-					d.toggle(c, "switch", d.tx.IssuesShowEmpty(), on).OnClick(func() {
-						ctl.choose(func(pr *prefs.TaskPreferences) { pr.ShowEmpty = !on })
-					})
-				})
-			}
-			d.rule(c, "line-1")
-			d.line(c, d.tx.IssuesRowShows(), kit.FontCaption, kit.WeightMedium, d.tones.Tertiary)
-			ui.Row(c.Key("parts")).FillWidth().Gap(6).Wrap().Shrink(0).Children(func() {
-				for _, part := range rowParts {
-					on := ctl.shows(part)
-					label := partLabel(d.tx, part)
-					chip := ui.ButtonBase(c.Key(part)).Height(d.reach(24)).Padding(0, 9).Radius(7).Center().Shrink(0).KeepFocus().FocusRing(false).Label(label).AccessSelected(on)
-					col := d.tones.Tertiary
-					if on {
-						chip.Background(p.Text.Alpha(.075))
-						col = p.Text
-					} else {
-						chip.Border(.5, p.Text.Alpha(.16))
-					}
-					if kit.TouchHover(c, chip) {
-						col = p.Text
-					}
-					chip.Children(func() { d.line(c, label, kit.FontLabel, kit.WeightMedium, col) })
-					chip.OnClick(func() {
-						ctl.choose(func(pr *prefs.TaskPreferences) {
-							next := pr.Clone()
-							if next.Parts == nil {
-								next.Parts = map[string]bool{}
-							}
-							next.Parts[part] = !on
-							*pr = next
-						})
-					})
-				}
-			})
-			d.rule(c, "line-2")
-			ui.Row(c.Key("reset")).FillWidth().Justify(ui.End).Shrink(0).Children(func() {
-				b := ui.ButtonBase(c.Key("b")).Height(d.reach(22)).Padding(0, 4).Center().KeepFocus().Label(d.tx.IssuesResetDisplay())
-				col := d.tones.Secondary
-				if kit.TouchHover(c, b) {
-					col = p.Text
-				}
-				b.Children(func() { d.line(c, d.tx.IssuesResetDisplay(), kit.FontLabel, kit.WeightMedium, col) })
-				b.OnClick(func() {
-					ctl.choose(func(pr *prefs.TaskPreferences) {
-						pr.Group, pr.Order, pr.ShowEmpty, pr.Parts, pr.Folded = "", "", false, nil, nil
-					})
-				})
-			})
-		}
 		if sheet {
-			ui.Column(c.Key("display-body")).FillWidth().Padding(4, 14, 18, 14).Gap(10).Children(body)
+			ui.Column().Style(wide, s.Padding(4, 14, 18, 14), s.Gap(10)).Children(d.display)
 			return
 		}
-		panel.Children(body)
+		d.menuPanel(panel, 300).Style(s.Padding(10, 14, 12, 14), s.Gap(8)).Children(d.display)
+	})
+}
+
+func (d *pen) display() {
+	p, ctl := d.p, d.ctl
+	line := func(label string, body func()) {
+		ui.Row().Style(wide, s.Height(kit.TouchReach(30)), s.Gap(8), middle, stays).Children(func() {
+			d.line(label, kit.FontBody, kit.WeightRegular, p.Text).Style(s.Grow(1))
+			body()
+		})
+	}
+	choice := func(key, label string, all []string, name func(locales.Messages, string) string, at func(*prefs.TaskPreferences) *string) {
+		now := func() string { return *at(ctl.prefs()) }
+		line(label, func() {
+			d.opener(d.value(key, label, func() {
+				d.line(live.Of(func() string { return name(d.tx, now()) }), kit.FontLabel, kit.WeightMedium, p.Text)
+			}), picker{key: "display:" + key, title: label, width: 200, end: true, items: func(string) []item {
+				var out []item
+				for _, v := range all {
+					out = append(out, item{label: name(d.tx, v), check: v == now(), do: func() {
+						ctl.choose(func(pr *prefs.TaskPreferences) { *at(pr) = v })
+					}})
+				}
+				return out
+			}})
+		})
+	}
+	board := func() bool { return ctl.prefs().Board }
+	live.Show(func() bool { return !board() }, func() {
+		choice("group", d.tx.IssuesGroupBy(), groupings, groupingLabel, func(pr *prefs.TaskPreferences) *string { return &pr.Group })
+	})
+	choice("order", d.tx.IssuesOrderBy(), orders, orderLabel, func(pr *prefs.TaskPreferences) *string { return &pr.Order })
+	live.Show(func() bool { return !board() && ctl.prefs().Group != groupByNothing }, func() {
+		line(d.tx.IssuesShowEmpty(), func() {
+			d.toggle("empty", d.tx.IssuesShowEmpty(), func() bool { return ctl.prefs().ShowEmpty }).OnClick(func() {
+				ctl.choose(func(pr *prefs.TaskPreferences) { pr.ShowEmpty = !pr.ShowEmpty })
+			})
+		})
+	})
+	d.rule()
+	d.line(d.tx.IssuesRowShows(), kit.FontCaption, kit.WeightMedium, d.tones.Tertiary)
+	ui.Row().Style(wide, s.Gap(6), s.Wrap(true), stays).Children(func() {
+		for _, part := range rowParts {
+			d.partChip(part)
+		}
+	})
+	d.rule()
+	ui.Row().Style(wide, s.Justify(s.End), stays).Children(func() {
+		d.plain("reset", d.tx.IssuesResetDisplay(), 22, 4).OnClick(func() {
+			ctl.choose(func(pr *prefs.TaskPreferences) {
+				pr.Group, pr.Order, pr.ShowEmpty, pr.Parts, pr.Folded = "", "", false, nil, nil
+			})
+		})
+	})
+}
+
+// partChip turns a part of the rows on and off.
+func (d *pen) partChip(part string) {
+	p, ctl, label := d.p, d.ctl, partLabel(d.tx, part)
+	on := live.Of(func() bool { return ctl.shows(part) })
+	chip := ui.ButtonBase().Key(part).Style(s.Height(kit.TouchReach(24)), s.Padding(0, 9), s.Radius(7), centre, stays, s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.16)), s.TextColor(d.tones.Tertiary),
+		kit.Hovered(s.TextColor(p.Text)), s.When(on, s.BorderWidth(0), s.Background(p.Text.Alpha(.075)), s.TextColor(p.Text))).KeepFocus().FocusRing(false).Label(label).AccessSelected(on)
+	chip.Children(func() { d.line(label, kit.FontLabel, kit.WeightMedium, s.Color{}) })
+	chip.OnClick(func() {
+		ctl.choose(func(pr *prefs.TaskPreferences) {
+			next := pr.Clone()
+			if next.Parts == nil {
+				next.Parts = map[string]bool{}
+			}
+			next.Parts[part] = !on()
+			*pr = next
+		})
 	})
 }
 
 // toggle is a small switch.
-func (d *pen) toggle(c *ui.Context, key any, label string, on bool) ui.Element {
-	p := d.p
-	b := ui.ButtonBase(c.Key(key)).Size(30, 18).Radius(9).Padding(0, 2).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
-		KeepFocus().Label(label).AccessSelected(on)
-	x := float32(0)
-	if on {
-		b.Background(p.Accent)
-		x = 12
-	} else {
-		b.Background(p.Text.Alpha(.18))
-	}
+func (d *pen) toggle(key any, label string, on func() bool) ui.Element {
+	on = live.Of(on)
+	b := ui.ButtonBase().Key(key).Style(s.Width(30), s.Height(18), s.Radius(9), s.Padding(0, 2), s.Justify(s.Start), middle, stays,
+		s.Background(d.p.Text.Alpha(.18)), s.When(on, s.Background(d.p.Accent))).KeepFocus().Label(label).AccessSelected(on)
+	at := kit.Moving(func() float32 { return 12 * kit.BoolToFloat(on()) }, kit.MotionSelectionGlideAnim(kit.MotionMode(d.ctl.host.Motion())), d.still)
 	return b.Children(func() {
-		knob := ui.Box(c.Key("knob")).Size(14, 14).Radius(7).Background(ui.RGB(255, 255, 255))
-		if d.still {
-			knob.Translate(x, 0)
-			return
-		}
-		knob.Translate(knob.AnimateTo("x", x, kit.MotionSelectionGlideAnim(kit.MotionMode(d.ctl.host.Motion()))), 0)
+		ui.Box().Style(s.Width(14), s.Height(14), s.Radius(7), s.Background(s.RGB(255, 255, 255)), s.X(at.Get))
 	})
 }

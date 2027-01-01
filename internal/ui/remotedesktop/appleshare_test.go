@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -429,9 +430,9 @@ func TestAppleShareGoesThroughKongOnTheMac(t *testing.T) {
 	t.Cleanup(func() { st.teardownLocal() })
 
 	r.openAppleShareAuthStage(st, "")
-	tx := h.Msg()
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.renderRDAppleShareAuthStage(c, kit.Colors(false), remoteDesktopChrome(kit.Colors(false)), tx, nil)
+	tx := h.Tx()
+	tt := ui.NewTester(func() {
+		r.renderRDAppleShareAuthStage(kit.Colors(false), remoteDesktopChrome(kit.Colors(false)), tx, st, nil)
 	}, 480, 640)
 	tt.Frame()
 	if tt.HasText(tx.RemoteDesktopAppleShareAddrLabel()) {
@@ -476,7 +477,7 @@ func TestAppleShareThroughKongNamesTheMacWhenScreenSharingIsOff(t *testing.T) {
 	as.password = "s3cr3t"
 	r.startAppleShareConnect(st, false)
 	waitRDPhase(t, st, remoteDesktopError)
-	if want := h.Msg().RemoteDesktopAppleShareNoAnswer("Studio"); st.errText != want {
+	if want := h.Tx().RemoteDesktopAppleShareNoAnswer("Studio"); st.errText != want {
 		t.Fatalf("errText = %q, want %q", st.errText, want)
 	}
 }
@@ -761,17 +762,17 @@ func TestAppleShareNoAnswerExplainsItselfAndRetries(t *testing.T) {
 				}
 			}
 			waitForPhase(remoteDesktopError)
-			if want := h.Msg().RemoteDesktopAppleShareNoAnswer(ln.Addr().String()); st.errText != want {
+			if want := h.Tx().RemoteDesktopAppleShareNoAnswer(ln.Addr().String()); st.errText != want {
 				t.Fatalf("errText = %q, want %q", st.errText, want)
 			}
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				r.remoteDesktopDialog(c, kit.Colors(true))
+			tt := ui.NewTester(func() {
+				overlay(r)
 			}, 720, 460)
 			tt.Frame()
 			saveRemoteHostSnapshot(t, tt, "rd-appleshare-no-answer-"+lang)
 
-			if err := tt.Click(h.Msg().RemoteDesktopRetry()); err != nil {
+			if err := tt.Click(h.Tx().RemoteDesktopRetry()); err != nil {
 				t.Fatalf("Click Retry: %v", err)
 			}
 			waitForPhase(remoteDesktopStreaming)
@@ -827,7 +828,7 @@ func TestAppleShareReconnectsWithoutHighPerformance(t *testing.T) {
 	if !as.highPerfDisabled {
 		t.Fatal("High-Performance still on")
 	}
-	if want := h.Msg().RemoteDesktopToastAppleShareStandard(); st.softKB.toastText != want {
+	if want := h.Tx().RemoteDesktopToastAppleShareStandard(); st.softKB.toastText != want {
 		t.Fatalf("toast = %q, want %q", st.softKB.toastText, want)
 	}
 	waitForStream()
@@ -856,15 +857,15 @@ func TestAppleShareModeSwitchFallbackUI(t *testing.T) {
 	st.errText = "kong server unreachable"
 	t.Cleanup(func() { st.teardownLocal() })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopDialog(c, kit.Colors(false))
+	tt := ui.NewTester(func() {
+		overlay(r)
 	}, 1000, 760)
 	tt.Frame()
 	if !tt.HasText("Try Apple Screen Sharing") {
 		t.Fatal("expected Try Apple Screen Sharing fallback button on error stage")
 	}
 
-	if err := tt.Click(h.Msg().RemoteDesktopTryAppleShare()); err != nil {
+	if err := tt.Click(h.Tx().RemoteDesktopTryAppleShare()); err != nil {
 		t.Fatalf("Click Try Apple Screen Sharing: %v", err)
 	}
 	tt.Frame()
@@ -878,7 +879,7 @@ func TestAppleShareModeSwitchFallbackUI(t *testing.T) {
 		t.Fatalf("expected derived address 10.0.0.5:5900, got %q", st.apple.addr)
 	}
 
-	if err := tt.Click(h.Msg().RemoteDesktopSwitchToKong()); err != nil {
+	if err := tt.Click(h.Tx().RemoteDesktopSwitchToKong()); err != nil {
 		t.Fatalf("Click Switch to Kong Server: %v", err)
 	}
 	tt.Frame()
@@ -924,8 +925,8 @@ func TestAppleShareHighPerformanceUIAndFallback(t *testing.T) {
 	st.decoder.frameH = 2160
 	st.decoder.measuredFPS = 60
 
-	if got := r.remoteDesktopRouteSummary(h.Msg()); got != h.Msg().RemoteDesktopRouteAppleShareHP() {
-		t.Fatalf("route summary=%q, want %q", got, h.Msg().RemoteDesktopRouteAppleShareHP())
+	if got := r.remoteDesktopRouteSummary(h.Tx()); got != h.Tx().RemoteDesktopRouteAppleShareHP() {
+		t.Fatalf("route summary=%q, want %q", got, h.Tx().RemoteDesktopRouteAppleShareHP())
 	}
 	if got := r.remoteDesktopHUDTransportLabel(); got != "Apple HP" {
 		t.Fatalf("HUD label=%q, want Apple HP", got)
@@ -961,8 +962,8 @@ func TestAppleShareHighPerformanceUIAndFallback(t *testing.T) {
 		t.Fatal("expected SetAudioEnabled(true) after toggling audio on in Apple HP")
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopDialog(c, kit.Colors(false))
+	tt := ui.NewTester(func() {
+		overlay(r)
 	}, 1100, 760)
 	tt.Frame()
 	if !tt.HasText("HEVC 60fps") {
@@ -1195,13 +1196,13 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 		t.Fatalf("expected no Apple Screen Sharing attempt without saved creds, got %d", probeHits.Load())
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Children(func() {
-			r.renderRDConnectionModeSwitch(c, remoteDesktopChrome(kit.Colors(false)), h.Msg(), st, false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			r.renderRDConnectionMode(remoteDesktopChrome(kit.Colors(false)), h.Tx(), st, false)
 		})
 	}, 420, 120)
 	tt.Frame()
-	tx := h.Msg()
+	tx := h.Tx()
 	for _, want := range []string{tx.RemoteDesktopConnModeAuto(), tx.RemoteDesktopConnModeKong(), tx.RemoteDesktopConnModeAppleShare()} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing mode switch segment %q", want)

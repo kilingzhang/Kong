@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -193,4 +195,34 @@ func (d *treeDecoder) nodes(list []any, depth int) []Node {
 		}
 	}
 	return out
+}
+
+// Alike reports whether n and o are the same component with the same
+// attributes, but for those of except and for which handlers its events have:
+// only that they have one. What the two hold is not looked at.
+func (n *Node) Alike(o *Node, except ...string) bool {
+	if n.Type != o.Type || n.Text != o.Text || len(n.Props) != len(o.Props) {
+		return false
+	}
+	for name, v := range n.Props {
+		w, ok := o.Props[name]
+		if !ok {
+			return false
+		}
+		if slices.Contains(except, name) {
+			continue
+		}
+		_, nh := n.Handler(name)
+		_, oh := o.Handler(name)
+		if nh != oh || !nh && !reflect.DeepEqual(v, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// SameAs is Alike for the two and all they hold.
+func (n *Node) SameAs(o *Node, except ...string) bool {
+	return n == o || n.Alike(o, except...) &&
+		slices.EqualFunc(n.Children, o.Children, func(a, b Node) bool { return a.SameAs(&b) })
 }

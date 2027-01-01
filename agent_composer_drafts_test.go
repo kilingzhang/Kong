@@ -68,7 +68,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	}
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 
@@ -89,11 +89,11 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	a.chatCtrl().SwitchBlockSession(blk, s1.ID)
 	tt.Frame()
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	rIn, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	rIn, ok := tt.Find(a.tx().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatalf("missing composer input in s1")
 	}
-	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
+	tt.ClickAt(ui.Point{X: rIn.X + 20, Y: rIn.Y + rIn.H/2})
 	tt.Type("unsent draft in s1")
 	pv.Attachments = []string{noteFile}
 	pv.SelectedSkills = []agentproto.SkillInput{{Name: "review", Path: "/tmp/review"}}
@@ -165,7 +165,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	// 5. Simulate an unexpected crash/restart: construct a fresh app reading the same StateDir.
 	b := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	ttB := newTester(t, b)
-	ttB.SetSize(1100, 760)
+	ttB.Resize(1100, 760)
 	ttB.Frame()
 
 	winB := b.wsCtrl().EnsureLayout().ActiveWindow()
@@ -193,7 +193,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if !slices.Equal(pvB.ReqDeck.ReqDraftAnswers["q1"], []string{"Allow"}) {
 		t.Fatalf("expected s1 reqDraftAnswers after restart, got %+v", pvB.ReqDeck.ReqDraftAnswers)
 	}
-	if _, ok := ttB.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder()); !ok {
+	if _, ok := ttB.AccessByRole(ui.RoleTextField, a.tx().AgentComposerPlaceholder()); !ok {
 		t.Fatalf("expected composer text field in restarted app")
 	}
 
@@ -245,7 +245,7 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
@@ -318,7 +318,7 @@ func TestComposerDraftsRestoredToOriginatingSessionOnAsyncError(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
@@ -367,7 +367,7 @@ func TestComposerDraftsProjectSwitchCarriesDraftCleanly(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
@@ -400,7 +400,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	a := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
-	a.winLifecycle.runtimeReady = true // Simulate active desktop runtime using debounced timer.
+	a.winLifecycle.runtimeReady = true                                   // Simulate active desktop runtime using debounced timer.
 	a.subsystems.botNotices.idleTime = func() time.Duration { return 0 } // no window loop to ask
 	a.chatCtrl().State.ComposerDrafts.NowFn = func() time.Time { return time.Unix(1700000000, 0) }
 
@@ -587,12 +587,12 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	if !found {
 		t.Fatal("assistant text not found in access tree")
 	}
-	tt.Press(bounds.X+40, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Press(ui.Point{X: bounds.X + 40, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 
-	click(t, tt, a.msg().AgentCiteSelection())
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
 
@@ -601,7 +601,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	if pv == nil || pv.Citations.CitationComment == nil {
 		t.Fatal("expected citation comment editor to open after clicking Cite")
 	}
-	if !tt.Focused(a.msg().AgentCitationComment()) {
+	if !tt.Focused(a.tx().AgentCitationComment()) {
 		t.Fatal("expected citation comment input to hold focus")
 	}
 
@@ -623,7 +623,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	if pv.Citations.CitationComment == nil {
 		t.Fatal("self-echo draft_changed unexpectedly closed the citation comment popover")
 	}
-	if !tt.Focused(a.msg().AgentCitationComment()) {
+	if !tt.Focused(a.tx().AgentCitationComment()) {
 		t.Fatal("self-echo draft_changed unexpectedly stole focus from the citation comment input")
 	}
 

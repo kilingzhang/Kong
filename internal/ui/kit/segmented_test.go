@@ -3,6 +3,7 @@ package kit
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,28 +21,22 @@ func TestSegmentsKeepTheirWholeLabels(t *testing.T) {
 		{"tight", 306, labels, false},
 		{"natural", 0, []string{"By model", "By day"}, false},
 	} {
-		value := 0
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-				seg := SegmentedControlBase(c, "seg", ui.Animation{}, 10, tc.width > 0, &value, tc.labels...)
+		tt := ui.NewTesterWith(func() {
+			ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() {
+				seg := SegmentedControlBase("seg", ui.Animation{}, 10, tc.width > 0, ui.NewSignal(0), tc.labels...)
 				if tc.width > 0 {
-					seg.Width(tc.width)
+					seg.Style(s.Width(tc.width))
 				}
 			})
 		}, 700, 200, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
-		for range 3 {
-			tt.Frame()
-		}
+		tt.Frame()
 		var first, last ui.Rect
 		for i, label := range tc.labels {
 			node, ok := tt.AccessByRole(ui.RoleRadio, label)
 			if !ok {
 				t.Fatalf("%s: no segment %q", tc.name, label)
 			}
-			var need float32
-			ui.NewTesterWith(func(c *ui.Context) {
-				need, _ = c.MeasureText(0, ui.Span{Text: label, Size: FontBody, Weight: WeightMedium})
-			}, 100, 100, ui.TesterOptions{}).Frame()
+			need := ui.ShapeText(label, s.Of(s.FontSize(FontBody), s.FontWeight(s.Weight(WeightMedium))), 0).Width
 			if node.Bounds.W < need {
 				t.Errorf("%s: %q has %.1f, needs %.1f", tc.name, label, node.Bounds.W, need)
 			}

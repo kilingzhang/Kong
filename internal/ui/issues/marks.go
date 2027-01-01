@@ -3,9 +3,9 @@ package issues
 import (
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
@@ -61,15 +61,15 @@ func stageMarkOf(stage string, stages []string) mark {
 	return mark{kind: pixelart.RingOpen}
 }
 
-func (m mark) draw(c *ui.Context, size float32, tone ui.Color) ui.Element {
+func (m mark) draw(size float32, tone s.Color) ui.Element {
 	if m.kind == pixelart.RingPart {
-		return kit.RenderRingPart(c, m.step, m.of, size, tone)
+		return kit.RenderRingPart(m.step, m.of, size, tone)
 	}
-	return kit.RenderRingMark(c, m.kind, size, tone)
+	return kit.RenderRingMark(m.kind, size, tone)
 }
 
-// pen has the app's look for one frame. What draws with it is given the frame's
-// context.
+// pen has the look of the window. What draws with it is made anew with that, so
+// all of it stays as it is.
 type pen struct {
 	ctl   *Controller
 	th    *ui.Theme
@@ -79,31 +79,54 @@ type pen struct {
 	side  kit.AgentSidebarTones
 	surf  kit.AgentSurfaceSpec
 	st    kit.SidebarSessionColors
-	now   time.Time
 	// still leaves out motion.
 	still bool
 	touch bool
 	phone bool
 }
 
-func (ctl *Controller) pen(c *ui.Context, th *ui.Theme, p kit.Palette, tx locales.Messages) *pen {
+func (ctl *Controller) pen(a Args) *pen {
+	th, p := a.Theme, a.Palette
 	return &pen{
-		ctl: ctl, th: th, p: p, tx: tx, tones: ctl.host.AgentTones(th, p),
+		ctl: ctl, th: th, p: p, tx: a.Tx, tones: ctl.host.AgentTones(th, p),
 		side: kit.AgentSidebarTextTones(th, p), surf: kit.AgentSurfaces(ctl.host.Material(), th, p), st: kit.SidebarSessionStatusColors(th.Dark),
-		now: ctl.now(), still: kit.MotionDisabled(ctl.host.Motion(), c), touch: kit.UsesTouchControls(c), phone: kit.IsPhoneWorkspace(c),
+		still: kit.MotionDisabled(ctl.host.Motion()), touch: kit.UsesTouchControls(), phone: kit.IsPhoneWorkspace(),
 	}
 }
 
-func (d *pen) text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, s).FontSize(size).FontWeight(weight).TextColor(col)
+// Attributes that stand in many places here.
+var (
+	// takesRest gives a line what room the others leave.
+	takesRest = s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0))
+	// gives lets a line get shorter than its words.
+	gives  = s.Of(s.Shrink(1), s.MinWidth(0))
+	stays  = s.NoShrink(true)
+	middle = s.Align(s.Center)
+	centre = s.Of(s.Align(s.Center), s.Justify(s.Center))
+	wide   = s.Width(s.Fill)
+	digits = s.FontFeatures("tnum")
+	column = s.Direction(s.Vertical)
+)
+
+// lit is what something wears while the pointer is over it or presses it.
+func lit(attrs ...s.Attr) s.Attr { return s.Of(kit.Hovered(attrs...), s.Pressed(attrs...)) }
+
+// square is the room of a mark.
+func square(side float32) s.Attr { return s.Of(s.Width(side), s.Height(side), centre, stays) }
+
+// text is words of a size, a weight and a colour. What changes while it shows is
+// given as a function.
+func (d *pen) text[T ui.StringValue, C s.ColorValue](words T, size float32, weight s.Weight, col C) ui.Element {
+	return ui.Text(words).Style(s.FontSize(size), s.FontWeight(weight), s.TextColor(col))
 }
 
-func (d *pen) line(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return d.text(c, s, size, weight, col).SingleLine().Ellipsis("…")
+// line is text that is cut where its line ends.
+func (d *pen) line[T ui.StringValue, C s.ColorValue](words T, size float32, weight s.Weight, col C) ui.Element {
+	return d.text(words, size, weight, col).Style(s.SingleLine(true), s.Ellipsis("…"))
 }
 
 // tone is the colour of what a task is doing.
-func (d *pen) tone(act string) ui.Color {
+func (d *pen) tone(act string) s.Color {
 	switch act {
 	case agentproto.IssueWaiting:
 		return d.st.Pending
@@ -119,13 +142,16 @@ func (d *pen) tone(act string) ui.Color {
 	return d.p.Text.Alpha(.55)
 }
 
-// ring draws a task's mark.
-func (d *pen) ring(c *ui.Context, key any, t *task, size float32) {
-	m := stageMarkOf(t.Stage, d.ctl.stagesOf(t.Project))
+// ring is the mark of a task: how it stands in its stages, and in the colour of
+// act what it is doing.
+type ring struct {
+	mark
+	act string
+}
+
+func (ctl *Controller) ringOf(t *task) ring {
+	m := stageMarkOf(t.Stage, ctl.stagesOf(t.Project))
 	switch t.act {
-	case actGone:
-		d.actMark(c, key, actGone)
-		return
 	case agentproto.IssueCompleted:
 		m.kind = pixelart.RingDone
 	case agentproto.IssueNotPlanned:
@@ -137,26 +163,33 @@ func (d *pen) ring(c *ui.Context, key any, t *task, size float32) {
 			m.kind = pixelart.RingOpen
 		}
 	}
-	ui.Box(c.Key(key)).Shrink(0).Children(func() { m.draw(c, size, d.tone(t.act)) })
+	return ring{m, t.act}
+}
+
+func (d *pen) ring(r ring, size float32) {
+	if r.act == actGone {
+		d.actMark(actGone)
+		return
+	}
+	r.draw(size, d.tone(r.act)).Style(stays)
 }
 
 // actMark is the small mark of an activity or an ending, as the bands show it.
-func (d *pen) actMark(c *ui.Context, key any, act string) {
-	p := d.p
-	ui.Box(c.Key(key)).Size(16, 16).Center().Shrink(0).Children(func() {
+func (d *pen) actMark(act string) {
+	ui.Box().Style(square(16)).Children(func() {
 		m := mark{kind: pixelart.RingNew}
 		switch act {
 		case agentproto.IssueWaiting:
-			kit.RenderPixelPendingBeacon(c, markSide, d.st.Pending)
+			kit.RenderPixelPendingBeacon(markSide, d.st.Pending)
 			return
 		case agentproto.IssueWorking:
-			kit.RenderPixelOrbitSpinner(c, 11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
+			kit.RenderPixelOrbitSpinner(11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
 			return
 		case agentproto.IssueInReview:
-			kit.WSPullRequestIcon.DrawView(c, 13, d.st.PlanReady, 0, true)
+			kit.WSPullRequestIcon.DrawView(13, d.st.PlanReady, 0, true)
 			return
 		case actGone:
-			trashIcon.DrawView(c, 12, p.Text.Alpha(.5), sfsymbols.Medium, true)
+			trashIcon.DrawView(12, d.p.Text.Alpha(.5), sfsymbols.Medium, true)
 			return
 		case agentproto.IssueBlocked:
 			m.kind = pixelart.RingBlocked
@@ -169,86 +202,71 @@ func (d *pen) actMark(c *ui.Context, key any, act string) {
 		case agentproto.IssueDuplicate:
 			m.kind = pixelart.RingSame
 		}
-		m.draw(c, markSide, d.tone(act))
+		m.draw(markSide, d.tone(act))
 	})
 }
 
 // stageMark shows a stage without a task.
-func (d *pen) stageMark(c *ui.Context, stage string, stages []string, tone ui.Color) {
-	stageMarkOf(stage, stages).draw(c, 16, tone)
+func (d *pen) stageMark(stage string, stages []string, tone s.Color) {
+	stageMarkOf(stage, stages).draw(16, tone)
 }
 
 // bars draw a priority as three bars; Urgent has them all in red.
-func (d *pen) bars(c *ui.Context, key any, priority string) {
-	p := d.p
+func (d *pen) bars(priority string) {
 	level := len(agentproto.IssuePriorities) - 1 - priorityRank(priority)
-	ui.Row(c.Key(key)).Size(14, 12).Gap(2).AlignItems(ui.End).Justify(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Style(s.Width(14), s.Height(12), s.Gap(2), s.Align(s.End), s.Justify(s.Center), stays).Children(func() {
 		for i, h := range []float32{5, 8, 11} {
-			col := p.Text.Alpha(.22)
+			col := d.p.Text.Alpha(.22)
 			if i < level {
-				col = p.Text.Alpha(.72)
+				col = d.p.Text.Alpha(.72)
 			}
 			if priority == agentproto.IssuePriorityUrgent {
-				col = p.Danger
+				col = d.p.Danger
 			}
-			ui.Box(c.Key(i)).Size(3, h).Radius(1).Background(col)
+			ui.Box().Style(s.Width(3), s.Height(h), s.Radius(1), s.Background(col))
 		}
 	})
 }
 
-func (d *pen) monogram(c *ui.Context, name string, size float32) {
-	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: name, Size: size, Radius: 3.5})
+func (d *pen) monogram(name string, size float32) {
+	kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: name, Size: size, Radius: 3.5})
 }
 
-func (d *pen) engine(c *ui.Context, key any, engine string, size float32) {
-	ui.Box(c.Key(key)).Size(size+2, size+2).Center().Shrink(0).Children(func() {
-		kit.EngineBrandIcon(engine).DrawView(c, size, kit.EngineBrandColor(engine, d.th.Dark, d.side.Meta, true, false), 0, false)
+func (d *pen) engine(engine string, size float32) {
+	ui.Box().Style(square(size + 2)).Children(func() {
+		kit.EngineBrandIcon(engine).DrawView(size, kit.EngineBrandColor(engine, d.th.Dark, d.side.Meta, true, false), 0, false)
 	})
 }
 
 // agents draws the marks of the agents that work on a task, three at most.
-func (d *pen) agents(c *ui.Context, key any, engines []string, w float32) {
-	row := ui.Row(c.Key(key)).Gap(1).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
-	if w > 0 {
-		row.Width(w)
-	}
-	row.Children(func() {
-		for i, e := range engines[:min(3, len(engines))] {
-			d.engine(c, i, e, 13)
+func (d *pen) agents(engines []string) ui.Element {
+	return ui.Row().Style(s.Gap(1), middle, s.Justify(s.End), stays).Children(func() {
+		for _, e := range engines[:min(3, len(engines))] {
+			d.engine(e, 13)
 		}
 	})
 }
 
-func (d *pen) checkbox(c *ui.Context, key any, on bool) {
-	p := d.p
-	b := ui.Box(c.Key(key)).Size(15, 15).Radius(4.5).Center().Shrink(0)
+func (d *pen) checkbox(on bool) {
+	b := ui.Box().Style(square(15), s.Radius(4.5))
 	if on {
-		b.Background(p.Accent).Children(func() { kit.CheckIcon.DrawView(c, 9, p.AccentOnSolid, sfsymbols.Bold, false) })
+		b.Style(s.Background(d.p.Accent)).Children(func() { kit.CheckIcon.DrawView(9, d.p.AccentOnSolid, sfsymbols.Bold, false) })
 		return
 	}
-	b.Border(1.2, p.BorderStrong)
+	b.Style(s.BorderWidth(1.2), s.BorderColor(d.p.BorderStrong))
 }
 
 // pill is a small rounded tag with a thin line around it.
-func (d *pen) pill(c *ui.Context, key any, body func()) ui.Element {
-	return ui.Row(c.Key(key)).Height(22).Padding(0, 8).Radius(11).Gap(5).AlignItems(ui.Center).Shrink(0).
-		Border(.5, d.p.Text.Alpha(.16)).Children(body)
+func (d *pen) pill(body func()) ui.Element {
+	return ui.Row().Style(s.Height(22), s.Padding(0, 8), s.Radius(11), s.Gap(5), middle, stays, s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16))).Children(body)
 }
 
 // iconButton is a small button with an icon alone, named by label.
-func (d *pen) iconButton(c *ui.Context, key any, ic kit.IconRef, size, glyph float32, label string, tone ui.Color) ui.Element {
-	return kit.PageIconButton(c, key, d.p, kit.PageIcon{Icon: ic, Size: size, Glyph: glyph, Tone: tone}, label)
-}
-
-// reach is the size of something to press, larger for a finger.
-func (d *pen) reach(size float32) float32 {
-	if d.touch {
-		return max(size, 34)
-	}
-	return size
+func (d *pen) iconButton(key any, ic kit.IconRef, size, glyph float32, label string, tone s.Color) ui.Element {
+	return kit.PageIconButton(key, d.p, kit.PageIcon{Icon: ic, Size: size, Glyph: glyph, Tone: tone}, label)
 }
 
 // rule is a thin line across.
-func (d *pen) rule(c *ui.Context, key any) {
-	ui.Box(c.Key(key)).FillWidth().Height(0.5).Background(d.p.Text.Alpha(.08)).Shrink(0)
+func (d *pen) rule() {
+	ui.Box().Style(wide, s.Height(.5), s.Background(d.p.Text.Alpha(.08)), stays)
 }

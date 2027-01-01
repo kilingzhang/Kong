@@ -58,7 +58,7 @@ func (a *app) showFlowNotice(n agentproto.FlowNotice) {
 	if !slices.Contains(n.ClientIDs, a.bots().ClientID()) {
 		return
 	}
-	tx := a.msg()
+	tx := a.tx()
 	// A new question of the same run is told again.
 	a.shell().ClearActivityIfPresent(id)
 	a.shell().HandleActivity(shellui.ActivityEvent{

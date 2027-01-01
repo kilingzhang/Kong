@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	home "kong/internal/agentsvc/issues"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -362,9 +364,9 @@ func (a *fakeApp) FlowWord(_ locales.Messages, text string) string {
 }
 
 // RenderWorkflow stands in for the part that the Workflow side draws.
-func (a *fakeApp) RenderWorkflow(c *ui.Context, o WorkflowOpts) {
-	ui.Row(c.Key("flow-part")).FillWidth().Height(40).Shrink(0).Label("workflow part").Children(func() {
-		ui.Text(c, fmt.Sprintf("workflow part of %s fixed=%v", o.Task.ID, o.Fixed)).FontSize(kit.FontLabel)
+func (a *fakeApp) RenderWorkflow(o WorkflowOpts) {
+	ui.Row().Key("flow-part").Style(wide, style.Height(40), stays).Label("workflow part").Children(func() {
+		ui.Text(live.Of(func() string { return fmt.Sprintf("workflow part of %s fixed=%v", o.Task().ID, o.Fixed()) })).Style(style.FontSize(kit.FontLabel))
 	})
 }
 func (a *fakeApp) ShowTasks() { a.opened = append(a.opened, "tasks") }
@@ -435,24 +437,8 @@ func (a *fakeApp) Motion() int {
 	return int(kit.MotionOff)
 }
 func (a *fakeApp) ShortcutDisplayFor(string) string { return "" }
-func (a *fakeApp) RenderMarkdown(c *ui.Context, o MarkdownOpts) ui.Element {
-	return ui.Text(c, o.Source).FontSize(o.FontSize).LineHeight(1.6).TextColor(o.Tone)
-}
-func (a *fakeApp) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, w float32) (bool, float32) {
-	if winW, winH := c.Size(); winW < 600 {
-		backdrop.AlignItems(ui.Center).Justify(ui.End)
-		panel.Width(winW)
-		return true, winH - 60
-	}
-	backdrop.Center()
-	panel.Width(w)
-	return false, 640
-}
-func (a *fakeApp) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, o kit.AdaptiveDialogPanelOpts) {
-	panel.Radius(o.DesktopRadius).Border(1, o.BorderColor).Padding(o.TopPad, o.HorizPad, o.BottomPad, o.HorizPad)
-}
-func (a *fakeApp) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
+func (a *fakeApp) RenderMarkdown(o MarkdownOpts) ui.Element {
+	return ui.Text(live.Of(o.Source)).Style(style.FontSize(o.FontSize), style.LineHeight(1.6), style.TextColor(o.Tone))
 }
 
 func (a *fakeApp) takeCalls() []string {
@@ -475,36 +461,40 @@ func newController(a *fakeApp) *Controller {
 	return ctl
 }
 
+// inWindow draws a view with what the app gives every part, on its ground.
+func (a *fakeApp) inWindow(w, h float32, view func(args Args)) func() {
+	return func() {
+		kit.InLook(func() { kit.SetMotionContext(kit.MotionMode(a.Motion())) }, func() {
+			th := kit.Theme()
+			p := kit.Colors(th.Dark)
+			ui.Column().Style(wide, style.Height(style.Fill), style.Background(p.Canvas)).Children(func() {
+				view(Args{Theme: th, Palette: p, Tx: tx, W: live.Just(w), H: live.Just(h)})
+			})
+		})
+	}
+}
+
 // showPage draws the Tasks page at a size.
-func showPage(t *testing.T, a *fakeApp, w, h int) *screen {
+func showPage(t *testing.T, a *fakeApp, w, h float32) *screen {
 	t.Helper()
 	ctl := newController(a)
-	return drawn(t, a, ctl, w, h, func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Box(c.Key("root")).Fill().Background(p.Canvas).Children(func() {
-			args := Args{Theme: th, Palette: p, Tx: tx, W: float32(w), H: float32(h)}
-			ctl.RenderPage(c, PageArgs{Args: args, HeaderH: 44, Back: p.Canvas})
-			ctl.RenderDialogs(c, args)
-		})
+	return drawn(t, a, ctl, w, h, func(args Args) {
+		ctl.RenderPage(PageArgs{Args: args, HeaderH: live.Just(float32(44)), Back: live.Just(args.Palette.Canvas)})
+		ctl.RenderDialogs(args)
 	})
 }
 
 // showTask draws one task as a tab beside a chat.
-func showTask(t *testing.T, a *fakeApp, id, here string, w, h int) *screen {
+func showTask(t *testing.T, a *fakeApp, id, here string, w, h float32) *screen {
 	t.Helper()
 	ctl := newController(a)
-	return drawn(t, a, ctl, w, h, func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Box(c.Key("root")).Fill().Background(p.Canvas).Children(func() {
-			ctl.RenderTask(c, TaskArgs{Args: Args{Theme: th, Palette: p, Tx: tx, W: float32(w), H: float32(h)}, IssueID: id, Place: "tab", Here: here, Back: p.Canvas})
-		})
+	return drawn(t, a, ctl, w, h, func(args Args) {
+		ctl.RenderTask(TaskArgs{Args: args, IssueID: id, Place: "tab", Here: live.Just(here), Back: live.Just(args.Palette.Canvas)}, func() {})
 	})
 }
 
-func drawn(t *testing.T, a *fakeApp, ctl *Controller, w, h int, fn func(*ui.Context)) *screen {
-	tt := ui.NewTesterWith(fn, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
+func drawn(t *testing.T, a *fakeApp, ctl *Controller, w, h float32, view func(Args)) *screen {
+	tt := ui.NewTesterWith(a.inWindow(w, h, view), w, h, ui.TesterOptions{Now: testNow, ReduceMotion: !a.moves, Preferences: ui.Preferences{Pointer: ui.PointerFine}})
 	s := &screen{Tester: tt, t: t, app: a, ctl: ctl}
 	s.settle()
 	return s
@@ -516,11 +506,13 @@ func (s *screen) settle() {
 	}
 }
 
+func middleOf(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
 func (s *screen) press(name string) {
 	s.t.Helper()
 	for _, n := range s.AccessAll() {
-		if n.Name == name && (n.Role == ui.RoleButton || n.Role == ui.RolePopUpButton || n.Role == ui.RoleMenuItem || n.Role == ui.RoleTextField) && !n.Disabled && n.Bounds.W > 0 {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+		if n.Name == name && (n.Role == ui.RoleButton || n.Role == ui.RolePopUpButton || n.Role == ui.RoleMenuButton || n.Role == ui.RoleMenuItem || n.Role == ui.RoleTextField) && !n.Disabled && n.Bounds.W > 0 {
+			s.ClickAt(middleOf(n.Bounds))
 			s.settle()
 			return
 		}

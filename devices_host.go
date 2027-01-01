@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
@@ -19,6 +18,7 @@ import (
 	"kong/internal/transport/p2p"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	"kong/internal/ui/workspace"
@@ -32,37 +32,12 @@ type devicesHost struct {
 func (h *devicesHost) Prefs() *prefs.Preferences { return &h.a.prefs }
 func (h *devicesHost) PreferencesChanged()       { h.a.preferencesChanged() }
 func (h *devicesHost) IsDesktopPlatform() bool   { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *devicesHost) EffectiveLocale(c *ui.Context) string {
-	return h.a.effectiveLocale(c)
+func (h *devicesHost) EffectiveLocale() string {
+	return h.a.currentLocale()
 }
-func (h *devicesHost) Msg() locales.Messages             { return h.a.msg() }
-func (h *devicesHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *devicesHost) MotionMode() kit.MotionMode        { return kit.MotionMode(h.a.motion) }
-func (h *devicesHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *devicesHost) DisclosureAnim(c *ui.Context) ui.Animation {
-	return h.a.agentDisclosureAnim()
-}
-func (h *devicesHost) MonoFontFamily() string { return h.a.monoFontFamily() }
-func (h *devicesHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, base)
-}
-func (h *devicesHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *devicesHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *devicesHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         opts.Sheet,
-		BorderColor:   opts.BorderColor,
-		DesktopRadius: opts.DesktopRadius,
-		TopPad:        opts.TopPad,
-		HorizPad:      opts.HorizPad,
-		BottomPad:     opts.BottomPad,
-	})
-}
-func (h *devicesHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
+func (h *devicesHost) Tx() locales.Messages            { return h.a.tx() }
+func (h *devicesHost) MotionMode() kit.MotionMode      { return kit.MotionMode(h.a.motion) }
+func (h *devicesHost) MonoFontFamily() string          { return h.a.monoFontFamily() }
 func (h *devicesHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *devicesHost) RunHubUIUpdate(fn func())        { h.a.gwMgr().RunHubUIUpdate(fn) }
 func (h *devicesHost) RunServerMain(fn func())         { h.a.gwMgr().RunServerMain(fn) }
@@ -87,7 +62,7 @@ func (h *devicesHost) NotifyDevicesQuestion(id, title, body string) {
 	h.a.shell().ClearActivityIfPresent(id)
 	h.a.shell().HandleActivity(shellui.ActivityEvent{
 		ID: id, Title: title, Body: body, Status: "blocked",
-		ActionLabel: h.a.msg().DevicesJoinedShow(), OnAction: (&settingsHost{a: h.a}).ShowMainWindow,
+		ActionLabel: h.a.tx().DevicesJoinedShow(), OnAction: (&settingsHost{a: h.a}).ShowMainWindow,
 	})
 }
 
@@ -169,9 +144,6 @@ func (h *devicesHost) UpdateLocalServerDraft(fn func(*kongproto.ServerSettings))
 		fn(&h.a.server.PrefsSync.Draft)
 	}
 }
-func (h *devicesHost) MarkLocalServerSettingsDirty() {
-	h.a.server.PrefsSync.SettingsDirty = true
-}
 func (h *devicesHost) ClearLocalServerSettingsQueue() {
 	h.a.server.PrefsSync.SettingsDirty = false
 	h.a.server.PrefsSync.SettingsQueued = false
@@ -216,10 +188,6 @@ func (h *devicesHost) RunServerOperation(work func(context.Context, *kongrpc.Cli
 }
 func (h *devicesHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *devicesHost) Gateway() gateway.Client            { return h.a.gateway() }
-func (h *devicesHost) CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error) {
-	raw, err := h.a.gwMgr().CallNodeRaw(ctx, target, method, params)
-	return raw, err
-}
 func (h *devicesHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
@@ -292,13 +260,6 @@ func (h *devicesHost) RemoteConnSnapshot(serverID string) (devicesui.RemoteConnI
 	}
 	return toDevicesConnInfo(conn), true
 }
-func (h *devicesHost) ClearRemoteNodeErr(serverID string) {
-	h.a.gw.Mu.Lock()
-	if cur := h.a.gw.Nodes[serverID]; cur != nil {
-		cur.LastErr = ""
-	}
-	h.a.gw.Mu.Unlock()
-}
 func (h *devicesHost) RemoteHostStore() devicesui.RemoteHostStore {
 	return h.a.gwMgr().RemoteHostStore()
 }
@@ -333,9 +294,6 @@ func (h *devicesHost) ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable
 	h.a.toggleRemoteHostDisabled(rec, disable)
 }
 func (h *devicesHost) PingRemoteHost(serverID string) { h.a.gwMgr().PingRemoteHost(serverID) }
-func (h *devicesHost) InstallRemoteServerOverSSH(serverID string, onDone func(error)) {
-	h.a.gwMgr().InstallRemoteServerOverSSH(serverID, onDone)
-}
 func (h *devicesHost) StartMobileIngress(force bool) {
 	h.a.gwMgr().StartMobileIngress(force)
 }
@@ -347,21 +305,6 @@ func (h *devicesHost) AppleCloudStatusSnapshot() devicesui.AppleCloudSnapshot {
 		LastAt:  lastAt,
 		LastErr: lastErr,
 	}
-}
-func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
-	raw := h.a.cloudMesh().RegistrySnapshot()
-	out := make([]devicesui.CloudRegistryHost, len(raw))
-	for i, item := range raw {
-		out[i] = devicesui.CloudRegistryHost{
-			HostID:          item.HostID,
-			Label:           kit.FirstDisplayHostLabel(item.Label),
-			Endpoints:       item.Endpoints,
-			IrohRelayURLs:   item.IrohRelayURLs,
-			IrohDirectAddrs: item.IrohDirectAddrs,
-			Card:            item.Card,
-		}
-	}
-	return out
 }
 func (h *devicesHost) CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost {
 	return h.a.cloudMesh().DiscoveredHosts()
@@ -442,8 +385,8 @@ func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
 }
 func (h *devicesHost) OpenIngressRemoteDesktop() { h.a.openRemoteDesktopOn(localServerID) }
-func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
-	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
+func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(p kit.Palette, card style.Color, serverID string) {
+	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(p, card, serverID)
 }
 
 // NewChatOnDevice asks for a folder on the device and opens a new chat in
@@ -459,7 +402,7 @@ func (h *devicesHost) NewChatOnDevice(serverID string) {
 		})
 		return
 	}
-	tx := a.msg()
+	tx := a.tx()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:            a.winLifecycle.settingsWin,
@@ -559,30 +502,29 @@ func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {
 	}
 }
 
-func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
-	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
-	if !bothOpen || !inSettingsWindow {
-		// The question and the link confirmation show over the main
-		// window, or the settings window when it is the only one.
-		a.subsystems.devices.RenderAskDialogs(c, p)
-	}
-	if !bothOpen || inSettingsWindow == (a.subsystems.devices.ConnMonitor.OpenedInSettings == 1) {
-		a.subsystems.devices.RenderConnectionsMonitorDialog(c, p)
-	}
-	if bothOpen {
-		onRemoteSettings := a.settings.Nav.Selected >= 0 &&
-			a.settings.Nav.Selected < len(settingsui.Categories) &&
-			settingsui.Categories[a.settings.Nav.Selected].ID == "devices"
-		if inSettingsWindow != onRemoteSettings {
-			return
-		}
-	}
-	a.subsystems.devices.RenderRemoteFolderPickerOverlay(c, p)
-	a.subsystems.devices.RenderSSHPromptOverlay(c, p)
-	a.subsystems.devices.RenderRemoteHostEditorDialog(c, p)
-	a.renderPlatformQRScanner(c, p)
-	a.subsystems.devices.RenderSendFilesSheet(c, p)
+func (a *app) renderGlobalRemoteModals(p kit.Palette, inSettingsWindow bool) {
+	devices := a.subsystems.devices
+	bothOpen := live.Of(func() bool {
+		return a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
+	})
+	a.remoteDesktop().RenderGlobalOverlays(p, bothOpen, inSettingsWindow)
+	// The question and the link confirmation show over the main window, or the
+	// settings window when it is the only one.
+	live.Show(func() bool { return !bothOpen() || !inSettingsWindow }, func() { devices.RenderAskDialogs(p) })
+	live.Show(func() bool {
+		return !bothOpen() || inSettingsWindow == (devices.ConnMonitor.OpenedInSettings == 1)
+	}, func() { devices.RenderConnectionsMonitorDialog(p) })
+	live.Show(func() bool {
+		nav := a.settings.Nav.Selected
+		onDevices := nav >= 0 && nav < len(settingsui.Categories) && settingsui.Categories[nav].ID == "devices"
+		return !bothOpen() || inSettingsWindow == onDevices
+	}, func() {
+		devices.RenderRemoteFolderPickerOverlay(p)
+		devices.RenderSSHPromptOverlay(p)
+		devices.RenderRemoteHostEditorDialog(p)
+		a.renderPlatformQRScanner(p)
+		devices.RenderSendFilesSheet(p)
+	})
 }
 
 func (a *app) handleOpenURL(rawURL string) {

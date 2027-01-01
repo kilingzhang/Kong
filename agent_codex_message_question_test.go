@@ -34,7 +34,7 @@ func TestAgentCodexMessageQuestionCards(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tx := a.msg()
+	tx := a.tx()
 	sent := func() (int, int) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -79,7 +79,7 @@ func TestAgentCodexMessageQuestionCards(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %q, texts=%v", label, tt.Texts())
 		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 
@@ -127,7 +127,7 @@ func TestAgentCodexMessageQuestionCards(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing typed-answer field, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("Northwind")
 	tt.Frame()

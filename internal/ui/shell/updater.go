@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
 	"kong/internal/silence"
 )
@@ -121,8 +120,6 @@ type UpdaterState struct {
 	FailedVersion    string
 	LastCheck        time.Time
 	StartupCheck     bool
-	MdOptsLight      *markdown.Options
-	MdOptsDark       *markdown.Options
 	MenuItem         *mygo.MenuItem
 }
 
@@ -534,7 +531,7 @@ func (ctl *Controller) skipAvailableUpdate() {
 	ctl.host.PreferencesChanged()
 	ctl.ClearActivity(UpdatePillID)
 	ctl.refreshUpdaterChrome()
-	ctl.QueueToast("success", ctl.host.Messages(nil).UpdatesVersionSkippedFmt(ver), "")
+	ctl.QueueToast("success", ctl.host.Tx().UpdatesVersionSkippedFmt(ver), "")
 }
 
 func (ctl *Controller) AcceptOrInstallUpdate(parent *mygo.Window) {

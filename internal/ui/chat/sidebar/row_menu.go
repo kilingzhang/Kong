@@ -1,260 +1,140 @@
 package sidebar
 
 import (
-
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-// The menu of a session row.
+// The menu of a chat's row.
 
-func (s *Controller) buildSidebarSessionPinMenuItems(sess agentproto.Session, tx locales.Messages) []kit.ActionSheetItem {
-	pinLbl, pinShort := tx.AgentPinSession(), tx.SessionMenuPin()
-	pinMenuIc := kit.AgentPinIcon
-	if sess.PinnedAt != nil {
-		pinLbl, pinShort = tx.AgentUnpinSession(), tx.SessionMenuUnpin()
-		pinMenuIc = kit.AgentPinSlashIcon
-	}
-	items := []kit.ActionSheetItem{{
-		Label: pinLbl,
-		Quick: 3,
-		Short: pinShort,
-		Icon:  &pinMenuIc,
-		Run:   func() { s.h.ToggleSessionPin(sess.ID) },
-	}}
+// pinMenu pins the chat, or takes its pin off and moves it among the others.
+func (ctl *Controller) pinMenu(tx locales.Messages, sess agentproto.Session) []kit.ActionSheetItem {
+	pin := kit.ActionSheetItem{Label: tx.AgentPinSession(), Quick: 3, Short: tx.SessionMenuPin(), Icon: &kit.AgentPinIcon, Run: func() { ctl.h.ToggleSessionPin(sess.ID) }}
 	if sess.PinnedAt == nil {
-		return items
+		return []kit.ActionSheetItem{pin}
 	}
-	canUp, canDown := s.h.PinnedSessionMoveBounds(sess.ID)
-	moveUpIc := kit.RDChevronUpIcon
-	moveDownIc := kit.RDChevronDownIcon
-	return append(items,
-		kit.ActionSheetItem{
-			Label: tx.AgentMovePinUp(),
-			Icon:  &moveUpIc,
-			Run: func() {
-				if canUp {
-					s.h.MovePinnedSession(sess.ID, -1)
-				} else {
-					s.h.ShowActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
-				}
-			},
-		},
-		kit.ActionSheetItem{
-			Label: tx.AgentMovePinDown(),
-			Icon:  &moveDownIc,
-			Run: func() {
-				if canDown {
-					s.h.MovePinnedSession(sess.ID, 1)
-				} else {
-					s.h.ShowActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
-				}
-			},
-		},
-	)
+	pin.Label, pin.Short, pin.Icon = tx.AgentUnpinSession(), tx.SessionMenuUnpin(), &kit.AgentPinSlashIcon
+	up, down := ctl.h.PinnedSessionMoveBounds(sess.ID)
+	move := func(label string, icon *kit.IconRef, by int, can bool, why string) kit.ActionSheetItem {
+		return kit.ActionSheetItem{Label: label, Icon: icon, Run: func() {
+			if can {
+				ctl.h.MovePinnedSession(sess.ID, by)
+			} else {
+				ctl.h.ShowActionBlockedToast(label, why)
+			}
+		}}
+	}
+	return []kit.ActionSheetItem{
+		pin,
+		move(tx.AgentMovePinUp(), &kit.RDChevronUpIcon, -1, up, tx.AgentPinMoveBlockedTop()),
+		move(tx.AgentMovePinDown(), &kit.RDChevronDownIcon, 1, down, tx.AgentPinMoveBlockedBottom()),
+	}
 }
 
-func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []kit.ActionSheetItem {
-	tx, sess, proj := rc.tx, rc.sess, rc.proj
-	keyPrefix := rc.keyPrefix
-	hasProj := rc.flags.hasProj
-	singleProjFiltered, turnRunning := rc.work.singleProjFiltered, rc.work.turnRunning
-	services := c.Services()
-	settleIc := kit.AgentSettleCheckIcon
-	if sess.SettledAt != nil {
-		settleIc = kit.AgentResetIcon
+// chatMenu is what can be done with a chat. One that is busy can't be put away.
+func (ctl *Controller) chatMenu(tx locales.Messages, sess agentproto.Session, sp rowSpec, busy bool) []kit.ActionSheetItem {
+	c := ui.Current()
+	items := ctl.pinMenu(tx, sess)
+	add := func(label string, icon *kit.IconRef, run func()) {
+		items = append(items, kit.ActionSheetItem{Label: label, Icon: icon, Run: run})
 	}
-	filterIc := kit.AgentListFilterIcon
-	copyMenuIc := kit.CopyIcon
-	sessionMenuItems := s.buildSidebarSessionPinMenuItems(sess, tx)
-	// A folder has more chats to read, and so has the row of a schedule.
-	var unreadIDs []string
-	if rc.rowRole == rowFamilyParent || s.helpers(sess.ID).Unread {
-		unreadIDs = agentproto.ResolveSessionFamilyUnreadIDs(s.h.IndexSessions(), s.h.SidebarSessionGroups(), sess.ID)
-	}
-	hasUnreadChildren := len(unreadIDs) > 1 || (len(unreadIDs) == 1 && unreadIDs[0] != sess.ID)
-	addMarkFamilyRead := func() {
-		markReadIc := kit.AgentMarkReadIcon
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentMarkFamilyRead(),
-			Icon:  &markReadIc,
-			Run: func() {
-				s.h.SetSessionUnread(sess.ID, false)
-			},
-		})
-	}
-	if !turnRunning {
-		settleLbl := tx.AgentSettleSession()
+	if !busy {
+		settle := kit.ActionSheetItem{Label: tx.AgentSettleSession(), Quick: 1, Icon: &kit.AgentSettleCheckIcon, Run: func() { ctl.h.ToggleSessionSettled(sess.ID) }}
 		if sess.SettledAt != nil {
-			settleLbl = tx.AgentReopenSession()
+			settle.Label, settle.Icon = tx.AgentReopenSession(), &kit.AgentResetIcon
 		}
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: settleLbl,
-			Quick: 1,
-			Icon:  &settleIc,
-			Run: func() {
-				s.h.ToggleSessionSettled(sess.ID)
-			},
+		items = append(items, settle)
+	}
+	items = append(items, ctl.readMenu(tx, sess, sp, busy)...)
+	if _, grouped := ctl.isGroupedChildSession(sess.ID); grouped {
+		add(tx.SidebarFamilyRemoveFromFolder(), &kit.AgentFolderRemoveIcon, func() { ctl.h.SetSidebarSessionGroup(sess.ID, "") })
+	}
+	copies := func(label, text string) {
+		add(label, &kit.CopyIcon, func() {
+			c.WriteClipboard(text)
+			ctl.h.QueueToast("success", tx.ServerCopied(), "")
 		})
-		if hasUnreadChildren {
-			addMarkFamilyRead()
-			if !sess.HasUnread {
-				unreadIc := kit.AgentMarkUnreadIcon
-				sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-					Label: tx.AgentMarkSessionUnread(),
-					Icon:  &unreadIc,
-					Run: func() {
-						s.h.SetSessionUnread(sess.ID, true)
-					},
-				})
-			}
+	}
+	if proj, ok := ctl.h.FindProject(sess.ProjectID); ok {
+		if ids := ctl.search.ProjectFilterIDs; len(ids) == 1 && ids[proj.ID] {
+			add(tx.SidebarShowAllProjects(), &kit.AgentListFilterIcon, ctl.h.ClearProjectFilter)
 		} else {
-			unreadLbl, unreadShort := tx.AgentMarkSessionUnread(), tx.SessionMenuUnread()
-			unreadIc := kit.AgentMarkUnreadIcon
-			if sess.HasUnread {
-				unreadLbl, unreadShort = tx.AgentMarkSessionRead(), tx.SessionMenuRead()
-				unreadIc = kit.AgentMarkReadIcon
-			}
-			sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-				Label: unreadLbl,
-				Quick: 4,
-				Short: unreadShort,
-				Icon:  &unreadIc,
-				Run: func() {
-					s.h.ToggleSessionUnread(sess.ID)
-				},
-			})
+			add(tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj)), &kit.AgentListFilterIcon, func() { ctl.h.SetSingleProjectFilter(proj.ID) })
 		}
-	} else if hasUnreadChildren {
-		addMarkFamilyRead()
-	}
-	if _, isGrouped := s.isGroupedChildSession(sess.ID); isGrouped {
-		removeFolderIc := kit.AgentFolderRemoveIcon
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.SidebarFamilyRemoveFromFolder(),
-			Icon:  &removeFolderIc,
-			Run: func() {
-				s.h.SetSidebarSessionGroup(sess.ID, "")
-			},
-		})
-	}
-	if hasProj {
-		filterLbl := tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj))
-		if singleProjFiltered {
-			filterLbl = tx.SidebarShowAllProjects()
+		if proj.RootPath != "" {
+			copies(tx.AgentCopyPath(), proj.RootPath)
 		}
-		projID := proj.ID
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: filterLbl,
-			Icon:  &filterIc,
-			Run: func() {
-				if singleProjFiltered {
-					s.h.ClearProjectFilter()
-				} else {
-					s.h.SetSingleProjectFilter(projID)
-				}
-			},
-		})
 	}
-	if hasProj && proj.RootPath != "" {
-		rootPath := proj.RootPath
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentCopyPath(),
-			Icon:  &copyMenuIc,
-			Run: func() {
-				services.WriteClipboard(rootPath)
-				s.h.QueueToast("success", tx.ServerCopied(), "")
-			},
-		})
+	if id := ctl.h.SessionCopyID(sess); id != "" {
+		copies(tx.AgentCopySessionID(), id)
 	}
-	if copyID := s.h.SessionCopyID(sess); copyID != "" {
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentCopySessionID(),
-			Icon:  &copyMenuIc,
-			Run: func() {
-				services.WriteClipboard(copyID)
-				s.h.QueueToast("success", tx.ServerCopied(), "")
-			},
-		})
-	}
-	sessionMenuItems = append(sessionMenuItems, s.buildSidebarSessionTailMenuItems(sess, tx, keyPrefix, turnRunning)...)
-	return sessionMenuItems
-}
-
-func (s *Controller) buildSidebarSessionTailMenuItems(sess agentproto.Session, tx locales.Messages, keyPrefix string, turnRunning bool) []kit.ActionSheetItem {
-	renameIc := kit.WSEditIcon
-	regenIc := kit.AgentSparkIcon
-	forkIc := kit.AgentForkIcon
-	archiveIc := kit.AgentArchiveIcon
-	regenLbl := tx.AgentRegenerateTitle()
+	add(tx.AgentRenameSession(), &kit.WSEditIcon, func() {
+		// The field edits the title the user reads. It keeps the stored
+		// value as the unchanged baseline, so confirming a legacy title
+		// that still carries wire text stores the readable form.
+		ctl.search.RenamingSessionID, ctl.search.RenamingSessionSource = sess.ID, sp.prefix
+		ctl.search.RenameOriginalTitle = sess.Title
+		ctl.search.RenameDraft = ctl.h.SessionTitleText(sess.Title)
+	})
+	title := tx.AgentRegenerateTitle()
 	if sess.TitlePending {
-		regenLbl = tx.AgentRegeneratingTitle()
+		title = tx.AgentRegeneratingTitle()
 	}
-	items := []kit.ActionSheetItem{
-		{
-			Label: tx.AgentRenameSession(),
-			Icon:  &renameIc,
-			Run: func() {
-				s.search.RenamingSessionID = sess.ID
-				s.search.RenamingSessionSource = keyPrefix
-				// The field edits the title the user reads. It keeps the stored
-				// value as the unchanged baseline, so confirming a legacy title
-				// that still carries wire text stores the readable form.
-				s.search.RenameOriginalTitle = sess.Title
-				s.search.RenameDraft = s.h.SessionTitleText(sess.Title)
-			},
-		},
-		{
-			Label: regenLbl,
-			Icon:  &regenIc,
-			Run: func() {
-				if reason := s.h.TitleRegenBlockedReason(tx, sess); reason != "" {
-					s.h.ShowActionBlockedToast(tx.AgentRegenerateTitle(), reason)
-				} else {
-					s.h.RegenerateSessionTitle(sess.ID)
-				}
-			},
-		},
-		{
-			Label: tx.AgentTurnForkAction(),
-			Icon:  &forkIc,
-			Run: func() {
-				s.h.ForkSession(sess.ID, "")
-			},
-		},
-	}
-	if item, ok := s.showInListItem(tx, &sess); ok {
+	add(title, &kit.AgentSparkIcon, func() {
+		if reason := ctl.h.TitleRegenBlockedReason(tx, sess); reason != "" {
+			ctl.h.ShowActionBlockedToast(tx.AgentRegenerateTitle(), reason)
+		} else {
+			ctl.h.RegenerateSessionTitle(sess.ID)
+		}
+	})
+	add(tx.AgentTurnForkAction(), &kit.AgentForkIcon, func() { ctl.h.ForkSession(sess.ID, "") })
+	if item, ok := ctl.showInListItem(tx, &sess); ok {
 		items = append(items, item)
 	}
-	if !turnRunning {
-		items = append(items,
-			kit.ActionSheetItem{Separator: true},
-			kit.ActionSheetItem{
-				Label:       tx.AgentArchiveSession(),
-				Quick:       2,
-				Short:       tx.CatArchive(),
-				Icon:        &archiveIc,
-				Destructive: true,
-				Run: func() {
-					s.h.RequestArchiveWithCheck(sess.ID)
-				},
-			},
-		)
+	if !busy {
+		items = append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{
+			Label: tx.AgentArchiveSession(), Quick: 2, Short: tx.CatArchive(), Icon: &kit.AgentArchiveIcon, Destructive: true,
+			Run: func() { ctl.h.RequestArchiveWithCheck(sess.ID) },
+		})
 	}
 	return items
 }
 
+// readMenu marks a chat as read or unread. A folder has more chats to read, and
+// so has the row of a schedule.
+func (ctl *Controller) readMenu(tx locales.Messages, sess agentproto.Session, sp rowSpec, busy bool) []kit.ActionSheetItem {
+	var unread []string
+	if sp.role == rowFolder || ctl.helpers(sess.ID).Unread {
+		unread = agentproto.ResolveSessionFamilyUnreadIDs(ctl.h.IndexSessions(), ctl.h.SidebarSessionGroups(), sess.ID)
+	}
+	if len(unread) > 1 || len(unread) == 1 && unread[0] != sess.ID {
+		items := []kit.ActionSheetItem{{Label: tx.AgentMarkFamilyRead(), Icon: &kit.AgentMarkReadIcon, Run: func() { ctl.h.SetSessionUnread(sess.ID, false) }}}
+		if !busy && !sess.HasUnread {
+			items = append(items, kit.ActionSheetItem{Label: tx.AgentMarkSessionUnread(), Icon: &kit.AgentMarkUnreadIcon, Run: func() { ctl.h.SetSessionUnread(sess.ID, true) }})
+		}
+		return items
+	}
+	if busy {
+		return nil
+	}
+	item := kit.ActionSheetItem{Label: tx.AgentMarkSessionUnread(), Quick: 4, Short: tx.SessionMenuUnread(), Icon: &kit.AgentMarkUnreadIcon, Run: func() { ctl.h.ToggleSessionUnread(sess.ID) }}
+	if sess.HasUnread {
+		item.Label, item.Short, item.Icon = tx.AgentMarkSessionRead(), tx.SessionMenuRead(), &kit.AgentMarkReadIcon
+	}
+	return []kit.ActionSheetItem{item}
+}
+
 // showInListItem takes a chat that works for something else into the user's list,
 // or out of it.
-func (s *Controller) showInListItem(tx locales.Messages, sess *agentproto.Session) (kit.ActionSheetItem, bool) {
+func (ctl *Controller) showInListItem(tx locales.Messages, sess *agentproto.Session) (kit.ActionSheetItem, bool) {
 	if !agentproto.MayShowInList(sess) || sess.ArchivedAt != nil {
 		return kit.ActionSheetItem{}, false
 	}
-	icon, label, show := kit.AgentListPlusIcon, tx.HelperShowInList(), true
+	id := sess.ID
 	if agentproto.InUserList(sess) {
-		icon, label, show = kit.AgentListMinusIcon, tx.HelperTakeOutOfList(), false
+		return kit.ActionSheetItem{Label: tx.HelperTakeOutOfList(), Icon: &kit.AgentListMinusIcon, Run: func() { ctl.h.SetSessionShowInSessions(id, false) }}, true
 	}
-	return kit.ActionSheetItem{Label: label, Icon: &icon, Run: func() { s.h.SetSessionShowInSessions(sess.ID, show) }}, true
+	return kit.ActionSheetItem{Label: tx.HelperShowInList(), Icon: &kit.AgentListPlusIcon, Run: func() { ctl.h.SetSessionShowInSessions(id, true) }}, true
 }

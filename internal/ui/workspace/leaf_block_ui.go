@@ -1,171 +1,214 @@
 package workspace
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-type leafPaneRenderSpec struct {
-	t               *ui.Theme
-	p               kit.Palette
-	m               kit.UIMetrics
-	wl              *kit.WorkspaceLayout
-	win             *kit.WorkspaceWindow
-	layer           *kit.WindowLayer
-	h               float32
-	titleRoom       float32
-	availW          float32
-	isTopLeft       bool
-	isTopRight      bool
-	isTopRow        bool
-	isSingleInLayer bool
-	glide           *paneGlide
+// leaf is a pane as it is drawn: one block of the layout in its place.
+type leaf struct {
+	*tiles
+	blk *kit.UIBlock
+	at  func() pane
+	// tiled tells it from a pane of a floating window.
+	tiled bool
+	// surface is what is under it, and busy whether its buttons show: while the
+	// user is in it, or the pointer is over it.
+	surface func() s.Color
+	busy    func() bool
 }
 
-func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock) {
-	t, p, m, wl, win, layer := spec.t, spec.p, spec.m, spec.wl, spec.win, spec.layer
-	h, titleRoom, availW := spec.h, spec.titleRoom, spec.availW
-	isTopLeft, isTopRight, isTopRow, isSingleInLayer := spec.isTopLeft, spec.isTopRight, spec.isTopRow, spec.isSingleInLayer
-	tx := w.host.Tx(c)
-	isTiled := layer.Kind == kit.LayerKindTiled
+// alone reports whether the pane has its layer to itself.
+func (l *leaf) alone() bool { return l.layer.Layout == nil || !isSplit(l.layer.Layout) }
 
-	leaf := ui.Column(c.Key("leaf-" + blk.ID)).Bind(&blk.LeafHandle).Fill()
-	w.host.TrackLayoutGuide(w.BlockTitle(tx, blk), &blk.LeafHandle)
-	if b := blk.LeafHandle.Bounds(c); b.W > 0 {
-		blk.LastBounds = b
-	}
-	leafW := blk.LeafHandle.Bounds(c).W
-	if leafW <= 0 {
-		leafW = availW
-	}
-	focusWithin := leaf.FocusWithin()
-	if leaf.PressedInside() || (focusWithin && !blk.LastFocusWithin) {
-		win.FocusedBlockID = blk.ID
-		if layer.Kind == kit.LayerKindFloating {
-			wl.BringLayerToFront(layer.ID)
-		}
-	}
-	blk.LastFocusWithin = focusWithin
-	focused := win.FocusedBlockID == blk.ID
-	// A phone shows one pane at a time, and none of them waits in the background:
-	// one that slides away keeps its look.
-	isActivePane := isSingleInLayer || focused || w.UsesPhoneSessionRoot()
+func (l *leaf) focused() bool { return l.win.FocusedBlockID == l.blk.ID }
 
-	dim := kit.PaneDim(c, blk.ID, !isSingleInLayer && !isActivePane && !w.talkIsPartOf(win))
-	bg, fadeContent := w.PaneSurface(t, p, dim), dim > 0
-	if isTiled {
-		// Tiled panes are square and borderless; the window's own rounded
-		// clip shapes the outer corners. A transparent surface leaves the
-		// shell's native material showing, which is what carries the glass.
-		leaf.Label(tx.ContentPaneLabel()).Radius(m.PaneRadius).Clip()
-		if bg.A > 0 {
-			leaf.Background(bg)
-		}
-	} else {
-		leaf.Clip()
+// active reports whether the pane is the one in use. A phone shows one pane at a
+// time, and none of them waits in the background.
+func (l *leaf) active() bool { return l.alone() || l.focused() || l.UsesPhoneSessionRoot() }
+
+func (l *leaf) width() float32 { return l.at().at.W }
+
+func (l *leaf) height() float32 { return l.at().at.H }
+
+// take puts the user in the pane.
+func (l *leaf) take() {
+	l.win.FocusedBlockID, l.win.EnteredBlockID = l.blk.ID, l.blk.ID
+	if !l.tiled {
+		l.wl.BringLayerToFront(l.layer.ID)
 	}
+}
 
-	hovered := leaf.Hovered()
-	noHover := kit.EffectiveNoHover(c)
-	showHeaderActions := (c.WindowActive() && focused) || hovered || noHover || (w.UseTouchUI(c) && isActivePane)
-
-	leaf.Children(func() {
-		if isBotPane(win, blk) {
-			w.renderBotLeaf(c, spec, blk, leafW, fadeContent)
-			return
+func (t *tiles) renderLeaf(blk *kit.UIBlock, at func() pane) {
+	l := &leaf{tiles: t, blk: blk, at: at, tiled: t.layer.Kind == kit.LayerKindTiled}
+	kit.PaneStepsBack(func() bool { return !l.active() && !l.talkIsPartOf(l.win) }, func() {
+		dim := kit.PaneDim()
+		l.surface = live.Of(func() s.Color { return l.PaneSurface(l.t, l.p, dim()) })
+		el := ui.Column().Key("leaf-"+blk.ID).Ref(&blk.LeafHandle).Style(filled, s.Overflow(s.Clip))
+		if l.tiled {
+			// The window's own rounded edge shapes the outer corners. What the
+			// surface leaves through is the material of the window, the glass.
+			el.Label(l.tx.ContentPaneLabel()).Style(s.Radius(l.m.PaneRadius), s.Background(l.surface))
 		}
-		if blk.Kind == kit.BlockKindTasks {
-			w.renderTasksLeaf(c, spec, blk, leafW, bg)
-			return
-		}
-		if blk.Kind == kit.BlockKindSchedules {
-			w.renderSchedulesLeaf(c, spec, blk, leafW)
-			return
-		}
-		if blk.Kind == kit.BlockKindWorkflows {
-			w.renderWorkflowsLeaf(c, spec, blk, leafW, bg)
-			return
-		}
-		isCreationPane := false
-		isSideChatPane := false
-		var companionSess agentproto.Session
-		if blk.Kind == kit.BlockKindAgentChat {
-			proj, _ := w.host.PaneProject(blk)
-			isCreationPane = proj.IsCreation()
-			if blk.SessionID != "" {
-				if sess, ok := w.host.FindSession(blk.SessionID); ok {
-					if !isCreationPane {
-						isCreationPane = sess.IsCreation()
-					}
-					if !isCreationPane && w.IsCompanionBlock(blk) {
-						isSideChatPane = true
-						companionSess = sess
-					}
-				}
+		l.host.TrackLayoutGuide(func() string { return l.BlockTitle(l.tx, blk) }, el)
+		el.OnPressInside(l.take)
+		ui.Watch(el.FocusWithin, func(in, _ bool) {
+			// Back from a menu, or from words that were drawn anew, the keyboard
+			// does not take the use from what opened meanwhile.
+			if in && l.win.EnteredBlockID != l.blk.ID {
+				l.take()
+				live.Changed()
 			}
-			isCreationPane = isCreationPane && w.host.CreationModeEnabled()
-		}
-		if !isCreationPane {
-			if _, _, _, _, popOpen := w.host.ChatPaneUIState(blk.ID); popOpen != nil && *popOpen {
-				*popOpen = false
-			}
-		}
-		if blk.Kind != kit.BlockKindRightPanel && (isTiled || !isSingleInLayer || isSideChatPane) {
-			w.RenderLeafHeaderArea(c, &leafHeaderCtx{
-				t: t, p: p, m: m, tx: tx,
-				wl: wl, win: win, layer: layer, blk: blk,
-				companionSess: companionSess,
-				h:             h, titleRoom: titleRoom, availW: availW, leafW: leafW,
-				geo: leafHeaderGeoFlags{
-					isTiled: isTiled, isTopLeft: isTopLeft, isTopRight: isTopRight,
-					isTopRow: isTopRow, isSingleInLayer: isSingleInLayer, isActivePane: isActivePane,
-				},
-				vis: leafHeaderVisFlags{
-					fadeContent:       fadeContent,
-					showHeaderActions: showHeaderActions, isCreationPane: isCreationPane, isSideChatPane: isSideChatPane,
-				},
-			})
-		}
-		contentPaneW := leafW
-		if isTiled {
-			if availW > 0 {
-				contentPaneW = availW
-			} else {
-				contentPaneW = w.EstimatedCanvasWidth(c)
-			}
-		}
+		})
+		over, inWindow, noHover := kit.Over(el), ui.Current().WindowActive(), kit.EffectiveNoHover()
+		l.busy = live.Of(func() bool {
+			return noHover || over() || inWindow.Get() && l.focused() || l.touch && l.active()
+		})
+		el.Children(l.render)
+	})
+}
 
-		switch blk.Kind {
+// chatPane tells what kind of chat a pane shows.
+type chatPane struct {
+	creation  bool // Kong working on itself
+	companion bool // a side chat or a helper
+}
+
+func (l *leaf) chatPane() chatPane {
+	if l.blk.Kind != kit.BlockKindAgentChat {
+		return chatPane{}
+	}
+	proj, _ := l.host.PaneProject(l.blk)
+	out := chatPane{creation: proj.IsCreation()}
+	if sess, ok := l.session(); ok {
+		out.creation = out.creation || sess.IsCreation()
+		out.companion = !out.creation && l.IsCompanionBlock(l.blk)
+	}
+	out.creation = out.creation && l.host.CreationModeEnabled()
+	return out
+}
+
+func (l *leaf) session() (agentproto.Session, bool) {
+	if l.blk.SessionID == "" {
+		return agentproto.Session{}, false
+	}
+	return l.host.FindSession(l.blk.SessionID)
+}
+
+// render draws what the block is.
+func (l *leaf) render() {
+	type what struct {
+		kind string
+		bot  bool
+	}
+	live.From(func() what { return what{l.blk.Kind, isBotPane(l.win, l.blk)} }, func(w what) {
+		switch {
+		case w.bot:
+			l.host.RenderBotPane(l.page())
+			return
+		case w.kind == kit.BlockKindTasks:
+			l.host.RenderTasksPane(l.page())
+			return
+		case w.kind == kit.BlockKindSchedules:
+			l.host.RenderSchedulesPane(l.page())
+			return
+		case w.kind == kit.BlockKindWorkflows:
+			l.host.RenderWorkflowsPane(l.page())
+			return
+		}
+		live.Sync(func() {
+			if l.chatPane().creation {
+				return
+			}
+			if _, _, _, _, open := l.host.ChatPaneUIState(l.blk.ID); open != nil && *open {
+				*open = false
+			}
+		})
+		if w.kind == kit.BlockKindRightPanel {
+			l.renderRightPanel()
+			return
+		}
+		live.Show(func() bool { return l.tiled || !l.alone() || l.chatPane().companion }, l.renderHeader)
+		switch w.kind {
 		case kit.BlockKindTerminal:
-			w.host.TerminalRenderBlock(c, t, p, m, blk, fadeContent)
+			l.host.TerminalRenderBlock(l.p, l.blk)
 		case kit.BlockKindWireInspector:
-			w.host.WireRenderBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			l.host.WireRenderBlock(l.t, l.p, l.m, l.blk, l.width)
 		case kit.BlockKindGitChanges:
-			w.host.GitPanelRenderBlock(c, t, p, m, blk.ID, fadeContent, contentPaneW)
-		case kit.BlockKindRightPanel:
-			rpHdrH := w.TouchControlSize(c, m.PaneHeaderHeight)
-			if isTiled && isTopRow {
-				rpHdrH = max(rpHdrH, h)
-			}
-			w.RenderRightPanelBlock(c, blk, RightPanelBlockOpts{
-				Theme: t, Pal: p, Met: m, FadeContent: fadeContent,
-				ContentPaneW: contentPaneW, HeaderHeight: rpHdrH,
-				ReserveTitleBarLft: isTiled && isTopLeft,
-				ReserveTitleBarRgt: isTiled && isTopRow && isTopRight,
-				ShowSidebarToggle:  blk.ID == w.NavA.CompactTogglePane,
-				TitleRoom:          titleRoom,
-			})
+			l.host.GitPanelRenderBlock(l.t, l.p, l.blk.ID, l.width)
 		default:
-			w.host.RenderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			l.host.RenderAgentChatBlock(l.t, l.p, l.m, l.blk, l.width)
 		}
 	})
 }
 
-func (w *Controller) EstimatedCanvasWidth(c *ui.Context) float32 {
-	winW, _ := c.Size()
-	if winW <= 0 {
-		return 900
+// PageArgs describe a pane that one of the app's sides draws: a page, or a Bot's
+// chat with its own header.
+type PageArgs struct {
+	Theme   *ui.Theme
+	Palette kit.Palette
+	Metrics kit.UIMetrics
+	Block   *kit.UIBlock
+	W, H    func() float32
+	// HeaderH is the height of the strip at the top, 0 under a bar that has the
+	// title. The window's buttons take Left and Right of it.
+	HeaderH, Left, Right func() float32
+	// Lead draws the button that opens the drawer of a narrow window, and Tail the
+	// one that brings back the Right Panel, each while the pane has it.
+	Lead, Tail func()
+	// Back is the color under the page.
+	Back func() s.Color
+}
+
+func (l *leaf) page() PageArgs {
+	bar := func(size func() float32) func() float32 {
+		return live.Of(func() float32 {
+			if l.UsesPhoneSessionRoot() {
+				return 0 // the bar above has the title
+			}
+			return size()
+		})
 	}
-	return min(winW, max(320, winW-w.SideWidth(winW)))
+	return PageArgs{
+		Theme: l.t, Palette: l.p, Metrics: l.m, Block: l.blk, W: live.Of(l.width), H: live.Of(l.height),
+		HeaderH: bar(func() float32 { return max(l.barH(), l.m.PaneHeaderHeight) }), Left: bar(l.headerLeft), Right: bar(l.headerRight),
+		Lead: func() {
+			live.Show(func() bool { return !l.UsesPhoneSessionRoot() && l.hasSidebarToggle() }, func() { l.renderSidebarToggle(false) })
+		},
+		Tail: func() {
+			live.Show(func() bool {
+				return !l.UsesPhoneSessionRoot() && l.HasPanelBesidePage(l.win) && !l.panelShowsBesidePage(l.win)
+			}, func() { l.renderPanelButton(l.blk.ID) })
+		},
+		Back: l.surface,
+	}
+}
+
+// hasSidebarToggle reports whether the pane has the button that opens the sidebar
+// of a narrow window.
+func (l *leaf) hasSidebarToggle() bool { return l.blk.ID == l.togglePane() }
+
+// headerLeft and headerRight are what the window's own buttons take of the pane's
+// header.
+func (l *leaf) headerLeft() float32 {
+	switch bar := ui.Current().TitleBar().Get(); {
+	case l.hasSidebarToggle() && l.IsDesktopPlatform() && bar.Left > 0:
+		return float32(bar.Left) + 8
+	case l.hasSidebarToggle():
+		return 4
+	case l.at().left:
+		return l.titleRoom()
+	}
+	return 0
+}
+
+func (l *leaf) headerRight() float32 {
+	if at := l.at(); at.right && l.IsDesktopPlatform() {
+		return float32(ui.Current().TitleBar().Get().Right)
+	}
+	return 0
 }

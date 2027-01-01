@@ -3,13 +3,14 @@ package kit
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 // Kong says which agent does something the same way everywhere: a picture, a
 // name, and one quiet line of what it runs on. A press opens the card about it,
 // where the user changes the rest (DESIGN.md 5.1).
-
 const (
 	// WhoSide is the picture in a line, WhoCardSide the one at the top of a
 	// card, and WhoCardWidth how wide that card is.
@@ -42,22 +43,22 @@ func JoinWords(words ...string) string {
 }
 
 // RenderWhoPicture draws look on a tile of its color.
-func RenderWhoPicture(c *ui.Context, look WhoLook, side float32) ui.Element {
+func RenderWhoPicture(look WhoLook, side float32) ui.Element {
 	if look.Face != nil {
-		return RenderHiveFace(c, *look.Face, side)
+		return RenderHiveFace(*look.Face, side)
 	}
-	dark := c.Theme().Dark
+	dark := IsDark()
 	p := Colors(dark)
-	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Center().Shrink(0)
+	tile := ui.Box().Style(s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
 	if look.Agent == "" {
-		tile.Background(p.Text.Alpha(.055)).Children(func() { MobileBotsIcon.DrawView(c, side*.5, p.Muted, 0, false) })
+		tile.Style(s.Background(p.Text.Alpha(.055))).Children(func() { MobileBotsIcon.DrawView(side*.5, p.Muted, 0, false) })
 		return tile
 	}
 	ink, tint := EngineBrandColor(look.Agent, dark, p.Muted, true, false), float32(.13)
 	if dark {
 		tint = .18
 	}
-	tile.Background(ink.Alpha(tint)).Children(func() { EngineBrandIcon(look.Agent).DrawView(c, side*.52, ink, 0, false) })
+	tile.Style(s.Background(ink.Alpha(tint))).Children(func() { EngineBrandIcon(look.Agent).DrawView(side*.52, ink, 0, false) })
 	return tile
 }
 
@@ -94,65 +95,76 @@ type WhoCard struct {
 // WhoOut is the cross at the end of a line.
 type WhoOut struct {
 	Label string
-	Busy  bool
-	Run   func()
+	// Busy, when given, tells while it cannot be pressed.
+	Busy func() bool
+	Run  func()
+}
+
+// KeptOpen is whether what is named key is open, also after the part it belongs
+// to was made anew.
+func KeptOpen(key string) *ui.Signal[bool] {
+	open := live.Keep[bool](key)
+	return live.Field(func() *bool { return open })
 }
 
 // Render draws the line.
-func (w WhoLine) Render(c *ui.Context) ui.Element {
+func (w WhoLine) Render() ui.Element {
 	p := w.Palette
-	whole := ui.Row(c.Key(w.Key)).AlignSelf(ui.Stretch).MinWidth(0).Margin(0, -w.Bleed).Radius(9).AlignItems(ui.Center)
-	open := ui.Local(whole, "card", func() bool { return false })
+	open := ui.NewSignal(false)
+	if w.Card != nil {
+		open = KeptOpen("who-card-" + w.Card.Key)
+	}
+	whole := ui.Row().Key(w.Key).Style(s.AlignSelf(s.Stretch), s.MinWidth(0), s.Margin(0, -w.Bleed), s.Radius(9), s.Align(s.Center))
 	if w.Field {
-		whole.Border(1, p.BorderStrong).Background(p.SurfaceRaised)
+		whole.Style(s.BorderWidth(1), s.BorderColor(p.BorderStrong), s.Background(p.SurfaceRaised))
 	}
-	if *open || (w.Card != nil || w.Press != nil) && TouchHover(c, whole) {
-		whole.Background(p.Hover)
+	if w.Card != nil || w.Press != nil {
+		whole.Style(Hovered(s.Background(p.Hover)), s.When(open.Get, s.Background(p.Hover)))
 	}
-	ApplyHoverColorTransition(c, whole)
+	ApplyHoverColorTransition(whole)
 	if w.Faded {
-		whole.Opacity(.55)
+		whole.Style(s.Opacity(.55))
 	}
 	whole.Children(func() {
-		who := w.button(c, *open)
+		who := w.button(open.Get)
 		switch {
 		case w.Card != nil:
-			BindTouchClick(c, who, func() { *open = !*open })
+			BindTouchClick(who, func() { open.Set(!open.Peek()) })
 			AnchoredCard{Key: "who-card-" + w.Card.Key, Open: open, Width: WhoCardWidth, Surface: w.Card.Surface, End: w.Field}.
-				Show(c, who, func() { w.Card.Build(func() { *open = false }) })
+				Show(who, func() { w.Card.Build(func() { open.Set(false) }) })
 		case w.Press != nil:
 			who.OnClick(w.Press)
 		}
 		if w.Out != nil {
-			out := RenderWhoOut(c, p, "out", w.Out.Label).Margin(0, max(w.Bleed, 5), 0, 0).Disabled(w.Out.Busy)
-			BindTouchClickEnabled(c, out, !w.Out.Busy, w.Out.Run)
+			out := RenderWhoOut(p, "out", w.Out.Label).Style(s.Margin(0, max(w.Bleed, 5), 0, 0))
+			if w.Out.Busy != nil {
+				out.Disabled(live.Of(w.Out.Busy))
+			}
+			BindTouchClick(out, w.Out.Run)
 		}
 	})
 	return whole
 }
 
 // button is who it is, as one thing to press.
-func (w WhoLine) button(c *ui.Context, open bool) ui.Element {
+func (w WhoLine) button(open func() bool) ui.Element {
 	p := w.Palette
 	base := ui.ButtonBase
 	if w.Card == nil && w.Press == nil {
 		base = ui.Row // it only says who it is
 	}
-	who := base(c.Key("who")).Grow(1).Shrink(1).MinWidth(0).MinHeight(WorkspaceControlSize(c, WhoSide+12)).Padding(5, max(w.Bleed, whoPad)).Radius(9).Gap(9).
-		AlignItems(ui.Center).Justify(ui.Start).Label(w.Name).Description(w.Runs)
+	who := base().Key("who").Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(WorkspaceControlSize(WhoSide+12)), s.Padding(5, max(w.Bleed, whoPad)), s.Radius(9), s.Gap(9), s.Align(s.Center), s.Justify(s.Start)).Label(w.Name).Description(w.Runs)
 	if w.Card != nil {
 		who.Role(ui.RolePopUpButton).Expanded(open)
 	}
-	if who.Pressed() {
-		who.Background(p.Pressed)
-	}
+	who.Style(s.Pressed(s.Background(p.Pressed)))
 	who.Children(func() {
-		RenderWhoPicture(c, w.Look, WhoSide)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, w.Name).FontSize(FontBody).LineHeight(1.3).FontWeight(WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		RenderWhoPicture(w.Look, WhoSide)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Row().Style(s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(w.Name).Style(s.FontSize(FontBody), s.LineHeight(1.3), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 				if w.Tag != "" {
-					RenderWhoTag(c, p, w.Tag)
+					RenderWhoTag(p, w.Tag)
 				}
 			})
 			if w.Runs != "" {
@@ -160,11 +172,11 @@ func (w WhoLine) button(c *ui.Context, open bool) ui.Element {
 				if w.Troubled {
 					tone = p.Warning
 				}
-				ui.Text(c, w.Runs).FontSize(FontLabel).LineHeight(1.3).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(w.Runs).Style(s.FontSize(FontLabel), s.LineHeight(1.3), s.TextColor(tone), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 			}
 		})
 		if w.Field {
-			ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
+			ChevronUpDown.StandardView(p.Muted).Style(s.NoShrink(true))
 		}
 	})
 	return who
@@ -181,59 +193,42 @@ type WhoAdd struct {
 }
 
 // Render draws the line.
-func (a WhoAdd) Render(c *ui.Context) ui.Element {
+func (a WhoAdd) Render() ui.Element {
 	p := a.Palette
-	row := ui.ButtonBase(c.Key(a.Key)).AlignSelf(ui.Stretch).MinHeight(WorkspaceControlSize(c, WhoSide+12)).Margin(0, -a.Bleed).Padding(5, max(a.Bleed, whoPad)).Radius(9).Gap(9).
-		AlignItems(ui.Center).Justify(ui.Start).Label(a.Label)
-	open := ui.Local(row, "card", func() bool { return false })
+	row := ui.ButtonBase().Key(a.Key).Style(s.AlignSelf(s.Stretch), s.MinHeight(WorkspaceControlSize(WhoSide+12)), s.Margin(0, -a.Bleed), s.Padding(5, max(a.Bleed, whoPad)), s.Radius(9), s.Gap(9), s.Align(s.Center), s.Justify(s.Start)).Label(a.Label)
+	row.Style(s.TextColor(p.Muted), Hovered(s.Background(p.Hover), s.TextColor(p.Text)), s.Pressed(s.Background(p.Pressed), s.TextColor(p.Text)))
 	if a.Card != nil {
-		row.Role(ui.RolePopUpButton).Expanded(*open)
-		BindTouchClick(c, row, func() { *open = !*open })
+		open := KeptOpen("who-add-" + a.Card.Key)
+		row.Role(ui.RolePopUpButton).Expanded(open).Style(s.When(open.Get, s.Background(p.Hover), s.TextColor(p.Text)))
+		BindTouchClick(row, func() { open.Set(!open.Peek()) })
 		AnchoredCard{Key: "who-add-" + a.Card.Key, Open: open, Width: whoAddWidth, Surface: a.Card.Surface}.
-			Show(c, row, func() { a.Card.Build(func() { *open = false }) })
+			Show(row, func() { a.Card.Build(func() { open.Set(false) }) })
 	}
-	tone := p.Muted
-	switch {
-	case row.Pressed():
-		row.Background(p.Pressed)
-		tone = p.Text
-	case *open || TouchHover(c, row):
-		row.Background(p.Hover)
-		tone = p.Text
-	}
-	ApplyHoverColorTransition(c, row)
+	ApplyHoverColorTransition(row)
 	row.Children(func() {
-		ui.Box(c).Size(WhoSide, WhoSide).Radius(BotPictureRadius(WhoSide)).Center().Shrink(0).Background(p.Text.Alpha(.055)).Children(func() { NewTabIcon.View(c, 12, tone) })
-		ui.Text(c, a.Label).FontSize(FontBody).FontWeight(WeightMedium).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Box().Style(s.Width(WhoSide), s.Height(WhoSide), s.Radius(BotPictureRadius(WhoSide)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(p.Text.Alpha(.055))).Children(func() { NewTabIcon.View(12, s.Color{}) })
+		ui.Text(a.Label).Style(s.FontSize(FontBody), s.FontWeight(s.Weight(WeightMedium)), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 	})
 	return row
 }
 
 // RenderWhoTag marks the one of a team that leads.
-func RenderWhoTag(c *ui.Context, p Palette, words string) ui.Element {
-	tag := ui.Box(c.Key("lead")).Padding(0, 5).Radius(5).Background(p.Text.Alpha(.07)).Shrink(0)
+func RenderWhoTag(p Palette, words string) ui.Element {
+	tag := ui.Box().Key("lead").Style(s.Padding(0, 5), s.Radius(5), s.Background(p.Text.Alpha(.07)), s.NoShrink(true))
 	tag.Children(func() {
-		ui.Text(c, words).FontSize(FontCaption).FontWeight(WeightStrong).TextColor(p.Muted).SingleLine()
+		ui.Text(words).Style(s.FontSize(FontCaption), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(p.Muted), s.SingleLine(true))
 	})
 	return tag
 }
 
 // RenderWhoOut is the cross that takes an agent out of a team.
-func RenderWhoOut(c *ui.Context, p Palette, key, label string) ui.Element {
+func RenderWhoOut(p Palette, key, label string) ui.Element {
 	w, h := float32(20), float32(20)
-	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
+	if UsesTouchControls() || IsPhoneWorkspace() {
 		w, h = 30, 40
 	}
-	b := ui.ButtonBase(c.Key(key)).Size(w, h).Radius(6).Center().Shrink(0).Label(label).Tooltip(label)
-	tone := p.Tertiary
-	switch {
-	case b.Pressed():
-		b.Background(p.Pressed)
-		tone = p.Text
-	case TouchHover(c, b):
-		b.Background(p.Text.Alpha(.08))
-		tone = p.Text
-	}
-	b.Children(func() { CloseIcon.View(c, 11, tone) })
+	b := ui.ButtonBase().Key(key).Style(s.Width(w), s.Height(h), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(label).Tooltip(label)
+	b.Style(s.TextColor(p.Tertiary), Hovered(s.Background(p.Text.Alpha(.08)), s.TextColor(p.Text)), s.Pressed(s.Background(p.Pressed), s.TextColor(p.Text)))
+	b.Children(func() { CloseIcon.View(11, s.Color{}) })
 	return b
 }

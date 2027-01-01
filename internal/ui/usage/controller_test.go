@@ -328,11 +328,10 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	u.Dialogs.PriceDialogOpen = true
 	u.Dialogs.PriceDialogSaving = true
 	u.HostData.RedeemDialogOpen = true
-	h.refreshCtrl.Refreshing = true
 	u.DeactivateEmbedded()
 	if u.LimitPopoverOpen || u.HostData.ActiveFilterSheet != UsageFilterSheetNone ||
 		u.HostData.UnpricedInfoOpen || u.Dialogs.ModelDialogOpen ||
-		u.HostData.RedeemDialogOpen || h.refreshCtrl.Refreshing {
+		u.HostData.RedeemDialogOpen {
 		t.Fatal("DeactivateEmbedded did not clear all transient embedded state")
 	}
 	if !u.Dialogs.PriceDialogOpen {

@@ -1,7 +1,7 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
@@ -46,13 +46,13 @@ var markdownScales = [...]markdownScale{
 	},
 }
 
-var markdownHeadingWeights = [6]int{700, 650, 600, 600, 600, 600}
+var markdownHeadingWeights = [6]style.Weight{700, 650, 600, 600, 600, 600}
 
 // ApplyMarkdownReadingTheme sets the type scale, rhythm and block shapes of th
 // for surface. The caller sets fonts and colors first: headings take th.Strong,
 // the smallest th.Muted. A compact (phone) viewport gets gentler headings, less
 // room above them and narrower indents, since its lines are short.
-func ApplyMarkdownReadingTheme(th *markdown.Theme, surface MarkdownSurface, dark, compactViewport bool, text, border ui.Color) {
+func ApplyMarkdownReadingTheme(th *markdown.Theme, surface MarkdownSurface, dark, compactViewport bool, text, border style.Color) {
 	s := markdownScales[surface]
 	th.BlockSpacing, th.ItemSpacing, th.FigureSpacing, th.ListIndent = s.block, s.item, s.figure, s.indent
 	if compactViewport {
@@ -76,6 +76,7 @@ func ApplyMarkdownReadingTheme(th *markdown.Theme, surface MarkdownSurface, dark
 			Rule: surface == MarkdownDocument && i < 2,
 		}
 	}
+	HeadingLines(th)
 	th.LinkWeight = 500
 	th.AlertFill = 0.07
 	if dark {
@@ -89,13 +90,27 @@ func ApplyMarkdownReadingTheme(th *markdown.Theme, surface MarkdownSurface, dark
 	ApplyMarkdownTableTheme(th, dark, text, border, compactViewport, false)
 }
 
+// HeadingLines keeps the lines of the headings of th as close as those of its
+// text, and no closer than their letters allow.
+func HeadingLines(th *markdown.Theme) {
+	line := th.LineHeight
+	if line <= 0 {
+		line = 1.5
+	}
+	for i := range th.Headings {
+		if h := &th.Headings[i]; h.Size > 0 {
+			h.LineHeight = max(line/h.Size, 1.18)
+		}
+	}
+}
+
 // ApplyMarkdownTableTheme sets how th draws tables; compactExcerpt is for a few
 // lines shown inside a list or card.
-func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Color, compactViewport, compactExcerpt bool) {
+func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border style.Color, compactViewport, compactExcerpt bool) {
 	if th == nil {
 		return
 	}
-	if border != (ui.Color{}) {
+	if border != (style.Color{}) {
 		th.TableBorder = border
 	}
 	if dark {
@@ -131,7 +146,7 @@ type TranslatedMarkdownLook struct {
 	Palette              Palette
 	Dark                 bool
 	FontSize, LineHeight float32
-	Text, Muted          ui.Color
+	Text, Muted          style.Color
 }
 
 // TranslatedMarkdownTheme is base for a translation shown under its original:
@@ -155,5 +170,6 @@ func TranslatedMarkdownTheme(base *markdown.Theme, look TranslatedMarkdownLook) 
 	th.BlockSpacing = max(float32(0.35), base.BlockSpacing*0.72)
 	th.ItemSpacing = max(float32(0.20), base.ItemSpacing*0.75)
 	th.FigureSpacing = base.FigureSpacing * 0.72
+	HeadingLines(&th)
 	return &th
 }

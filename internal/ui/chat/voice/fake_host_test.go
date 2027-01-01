@@ -19,25 +19,18 @@ type fakeHost struct {
 	commits    []DraftCommit
 }
 
-func (f *fakeHost) RuntimeReady() bool              { return false }
-func (f *fakeHost) RunOnMain(fn func())             { fn() }
-func (f *fakeHost) InvalidateAllWindows()           {}
-func (f *fakeHost) StateDir() string                { return f.stateDir }
-func (f *fakeHost) Window() *mygo.Window            { return nil }
-func (f *fakeHost) IsDesktopPlatform() bool         { return false }
-func (f *fakeHost) GlassMaterial() bool             { return true }
-func (f *fakeHost) BottomInset() float32            { return 0 }
-func (f *fakeHost) PreferBuiltInMic() bool          { return false }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool     { return false }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool { return true }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages           { return locales.In("en") }
+func (f *fakeHost) RuntimeReady() bool      { return false }
+func (f *fakeHost) RunOnMain(fn func())     { fn() }
+func (f *fakeHost) InvalidateAllWindows()   {}
+func (f *fakeHost) StateDir() string        { return f.stateDir }
+func (f *fakeHost) Window() *mygo.Window    { return nil }
+func (f *fakeHost) IsDesktopPlatform() bool { return false }
+func (f *fakeHost) BottomInset() float32    { return 0 }
+func (f *fakeHost) PreferBuiltInMic() bool  { return false }
+func (f *fakeHost) Tx() locales.Messages    { return locales.In("en") }
 func (f *fakeHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentChatTones(0, t, p)
 }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)    {}
-func (f *fakeHost) TouchHapticLight(*ui.Context)        {}
-func (f *fakeHost) TouchHapticMedium(*ui.Context)       {}
 func (f *fakeHost) PauseAllVideoPreviews()              {}
 func (f *fakeHost) UsesGatewayFS(string) bool           { return false }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return false }

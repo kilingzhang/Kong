@@ -3,8 +3,10 @@ package shell
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Controller owns shell-level interactive overlays (onboarding, idle screensaver,
@@ -36,45 +38,45 @@ func New(host Host) *Controller {
 	}
 }
 
-func (ctrl *Controller) modalVisibilityProgress(root ui.Element, c *ui.Context, key string, open bool) float32 {
-	target := kit.BoolToFloat(open)
-	if ctrl.host.MotionDisabled(c) {
-		return root.Jump(key, target)
-	}
-	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: kit.MotionEaseOut}
-	switch kit.MotionMode(*ctrl.host.MotionPtr()) {
+// coverMotion is how something that covers the window comes in and goes, as fast
+// as the animation style the user chose has it, with the bounce given.
+func coverMotion(bounce float32) ui.Animation {
+	switch kit.MotionContextMode() {
 	case kit.MotionNatural:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: float64(bounce), Precision: 0.001}}
 	case kit.MotionOverdrive:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	}
-	return root.AnimateTo(key, target, anim)
+	return ui.Animation{Duration: 220 * time.Millisecond, Ease: kit.MotionEaseOut}
 }
 
-func (ctrl *Controller) modalTransitionLayer(c *ui.Context, key string, prog float32, interactive bool, content func()) {
-	prog = max(0, min(1, prog))
-	layer := ui.Box(c.Key(key)).Absolute().Top(0).Right(0).Bottom(0).Left(0).Opacity(prog).Clip()
-	if !ctrl.host.MotionDisabled(c) && prog < 0.999 {
-		sc := 0.985 + 0.015*prog
-		layer.Scale(sc, sc)
-	}
-	if !interactive {
-		layer.IgnoreInput(true)
-	}
-	layer.Children(content)
+// coverProgress is how far something that covers the window is in, from 0 to 1.
+func coverProgress(open func() bool) *ui.Animated {
+	return kit.Moving(func() float32 { return kit.BoolToFloat(open()) }, coverMotion(0.06), kit.MotionContextDisabled())
 }
 
-func (ctrl *Controller) pixelFluidEnv(c *ui.Context, disableMotion bool, seedOverride uint64) kit.PixelFluidEnv {
-	var safeTop float32
-	if c != nil && !ctrl.host.IsDesktopPlatform() {
-		safeTop = ctrl.host.Viewport().SafeTop
-	}
+// cover shows content over the whole window while it is open, and as it comes
+// and goes by progress.
+func cover(key string, open func() bool, progress func() float32, content func()) {
+	still := kit.MotionContextDisabled()
+	live.Show(func() bool { return open() || progress() > 0.005 }, func() {
+		ui.Box().Key(key).Style(s.Position(s.Absolute), s.Insets(0), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+			in := max(0, min(1, progress()))
+			if still || in >= 0.999 {
+				return s.Opacity(in)
+			}
+			return s.Of(s.Opacity(in), s.Scale(0.985+0.015*in))
+		})).IgnoreInput(live.Of(func() bool { return !open() })).Children(content)
+	})
+}
+
+// fluidEnv is what the moving pixels behind onboarding and the screensaver go by.
+func (ctrl *Controller) fluidEnv() kit.PixelFluidEnv {
 	return kit.PixelFluidEnv{
-		SeedOverride:  seedOverride,
-		Motion:        kit.MotionMode(*ctrl.host.MotionPtr()),
+		SeedOverride:  ctrl.Onboarding.SeedOverride,
+		Motion:        kit.MotionContextMode(),
 		Desktop:       ctrl.host.IsDesktopPlatform(),
 		GlassMaterial: *ctrl.host.MaterialPtr() == 0,
-		SafeTop:       safeTop,
-		DisableMotion: disableMotion,
+		DisableMotion: kit.MotionContextDisabled(),
 	}
 }

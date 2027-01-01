@@ -847,4 +847,3 @@ func (w *Controller) PromoteWorkbenchChatToSession(key string) bool {
 	w.host.BindWorkspaceSession(sessID, "")
 	return true
 }
-

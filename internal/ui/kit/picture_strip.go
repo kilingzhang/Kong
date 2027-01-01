@@ -3,6 +3,7 @@ package kit
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,7 +24,7 @@ const (
 
 // PictureStrip shows pictures in one line, as many as find room, and how many
 // more there are. A press on one opens it, by its place in all.
-func PictureStrip(c *ui.Context, p Palette, all []Picture, room float32, open func(i int)) {
+func PictureStrip(p Palette, all []Picture, room float32, open func(i int)) {
 	if len(all) == 0 {
 		return
 	}
@@ -48,24 +49,21 @@ func PictureStrip(c *ui.Context, p Palette, all []Picture, room float32, open fu
 		}
 		used, count = used+need, i+1
 	}
-	ui.Row(c.Key("pictures")).FillWidth().Gap(pictureStripGap).Shrink(0).Children(func() {
+	ui.Row().Key("pictures").Style(s.Width(s.Fill), s.Gap(pictureStripGap), s.NoShrink(true)).Children(func() {
 		for i, pic := range all[:count] {
-			tile := ui.ButtonBase(c.Key(i)).Size(width(pic), pictureStripH).Radius(8).Clip().Shrink(0).KeepFocus().FocusRing(false).Label(pic.Name).Tooltip(pic.Name).
-				Background(p.Text.Alpha(.05)).Border(.5, p.Text.Alpha(.16))
+			tile := ui.ButtonBase().Key(i).Style(s.Radius(8), s.Overflow(s.Clip), s.NoShrink(true), s.Background(p.Text.Alpha(.05)), s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.16)), s.Width(width(pic)), s.Height(pictureStripH)).KeepFocus().FocusRing(false).Label(pic.Name).Tooltip(pic.Name)
 			tile.OnClick(func() { open(i) }).Children(func() {
 				if pic.Src != nil {
-					ui.Image(c, pic.Src).Fill().Radius(8).Fit(ui.Cover)
+					ui.Image(shown(pic.Src)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8))
 				}
 			})
 		}
 		if more := len(all) - count; more > 0 {
 			words := "+" + strconv.Itoa(more)
-			tile := ui.ButtonBase(c.Key("more")).Size(pictureStripMore, pictureStripH).Radius(8).Center().Shrink(0).KeepFocus().FocusRing(false).Label(words).Background(p.Text.Alpha(.05))
-			if TouchHover(c, tile) {
-				tile.Background(p.Text.Alpha(.09))
-			}
+			tile := ui.ButtonBase().Key("more").Style(s.Width(pictureStripMore), s.Height(pictureStripH), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(p.Text.Alpha(.05))).KeepFocus().FocusRing(false).Label(words)
+			tile.Style(s.Hover(s.Background(p.Text.Alpha(.09))))
 			tile.OnClick(func() { open(count) }).Children(func() {
-				ui.Text(c, words).FontSize(FontLabel).FontWeight(WeightMedium).TextColor(p.Muted)
+				ui.Text(words).Style(s.FontSize(FontLabel), s.FontWeight(s.Weight(WeightMedium)), s.TextColor(p.Muted))
 			})
 		}
 	})

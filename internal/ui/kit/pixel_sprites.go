@@ -3,6 +3,7 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
 	"kong/internal/pixelart"
@@ -49,66 +50,69 @@ func toPixelArtPalette(dark bool, p Palette) pixelart.Palette {
 	}
 }
 
-func RenderPixelKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunning, disableMotion bool) ui.Element {
-	return pixelart.RenderKongMark(c, size, dark, toPixelArtPalette(dark, p), anyRunning, disableMotion)
+func RenderPixelKongMark(size float32, dark bool, p Palette, running func() bool, disableMotion bool) ui.Element {
+	return pixelart.RenderKongMark(size, dark, toPixelArtPalette(dark, p), running, disableMotion)
 }
 
-func RenderPixelOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return pixelart.RenderOrbitSpinner(c, size, dark, toPixelArtPalette(dark, p), disableMotion)
+func RenderPixelOrbitSpinner(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return pixelart.RenderOrbitSpinner(size, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
-func RenderSessionLoadingSprite(c *ui.Context, sessionID string, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return pixelart.RenderSessionLoader(c, sessionID, size, dark, toPixelArtPalette(dark, p), disableMotion)
+func RenderSessionLoadingSprite(sessionID string, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return pixelart.RenderSessionLoader(sessionID, size, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
-func RenderPixelPlanetBadge(c *ui.Context, size float32, dark bool, p Palette) ui.Element {
-	return pixelart.RenderPlanetBadge(c, size, toPixelArtPalette(dark, p))
+func RenderPixelPlanetBadge(size float32, dark bool, p Palette) ui.Element {
+	return pixelart.RenderPlanetBadge(size, toPixelArtPalette(dark, p))
 }
 
-func RenderPixelStatusGlyph(c *ui.Context, status string, size float32, overrideCol ui.Color, dark bool, p Palette, disableMotion bool) ui.Element {
-	return pixelart.RenderStatusGlyph(c, status, size, overrideCol, dark, toPixelArtPalette(dark, p), disableMotion)
+func RenderPixelStatusGlyph(status string, size float32, overrideCol s.Color, dark bool, p Palette, disableMotion bool) ui.Element {
+	return pixelart.RenderStatusGlyph(status, size, overrideCol, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
-func RenderPixelProgressRing(c *ui.Context, key string, size, pct float32, accent ui.Color, disableMotion bool) ui.Element {
-	return pixelart.RenderProgressRing(c, key, size, pct, accent, disableMotion)
+func RenderPixelProgressRing(key string, size float32, pct func() float32, accent s.Color, disableMotion bool) ui.Element {
+	return pixelart.RenderProgressRing(key, size, pct, accent, disableMotion)
 }
 
-func RenderPixelStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disableMotion bool) ui.Element {
-	return pixelart.RenderStateDot(c, size, base, hi, busy, disableMotion)
+func RenderPixelStateDot(size float32, base, hi s.Color, busy, disableMotion bool) ui.Element {
+	return pixelart.RenderStateDot(size, base, hi, busy, disableMotion)
 }
 
-func DrawPixelCornerBrackets(pt *ui.Painter, r ui.Rect, arm float32, thick float32, col ui.Color) {
+func DrawPixelCornerBrackets(pt *ui.Painter, r ui.Rect, arm float32, thick float32, col s.Color) {
 	pixelart.DrawCornerBrackets(pt, r, arm, thick, col)
 }
 
-func RenderPixelChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
-	return pixelart.RenderChoiceBackdrop(c, dark, toPixelArtPalette(dark, p))
+func RenderPixelChoiceBackdrop(dark bool, p Palette) ui.Element {
+	return pixelart.RenderChoiceBackdrop(dark, toPixelArtPalette(dark, p))
 }
 
-func RenderPixelPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
-	return pixelart.RenderPendingBeacon(c, size, col)
+func RenderPixelPendingBeacon(size float32, col s.Color) ui.Element {
+	return pixelart.RenderPendingBeacon(size, col)
 }
 
-func DrawTrayPixelBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Color, hdrH, rightReserve float32, dark bool, p Palette) {
+func DrawTrayPixelBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg s.Color, hdrH, rightReserve float32, dark bool, p Palette) {
 	pixelart.DrawTrayBackgroundAndHeader(pt, cardRect, trayBg, hdrH, rightReserve, dark, toPixelArtPalette(dark, p))
 }
 
-func DrawHD2DGlow(pt *ui.Painter, cx, cy, r float32, c ui.Color, a float32) {
+func DrawHD2DGlow(pt *ui.Painter, cx, cy, r float32, c s.Color, a float32) {
 	cosmos.DrawGlow(pt, cx, cy, r, c, a)
 }
 
-func ApplyHD2DCrystalRim(el ui.Element, dark, highContrast bool, p Palette, _ float32, focusStrength float32) {
-	pixelart.ApplyCrystalRim(el, dark, highContrast, toPixelArtPalette(dark, p), focusStrength)
+// CrystalRim is the edge of a panel, lighter where light falls on it and tinted
+// by focus, from 0 to 1. It takes the place of the panel's shadows: under are
+// those it casts.
+func CrystalRim(dark, highContrast bool, p Palette, focus float32, under ...s.BoxShadow) s.Attr {
+	return pixelart.CrystalRim(dark, highContrast, toPixelArtPalette(dark, p), focus, under...)
 }
 
 func DrawHD2DPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark bool, p Palette) {
 	pixelart.DrawPixelLattice(pt, r, pitch, alpha, dark, p.Text)
 }
 
-func RenderHD2DDitherProgressBar(c *ui.Context, key string, p Palette, spec pixelart.DitherProgressBarSpec) ui.Element {
+func RenderHD2DDitherProgressBar(key string, p Palette, spec pixelart.DitherProgressBarSpec) ui.Element {
 	spec.Key = key
 	spec.Palette = toPixelArtPalette(spec.Dark, p)
-	return pixelart.RenderDitherProgressBar(c, spec)
+	return pixelart.RenderDitherProgressBar(spec)
 }
 
 func HD2DMicroShakeOffset(now, at time.Time, amp float32, disableMotion bool) (dx, dy float32, active bool) {
@@ -119,6 +123,6 @@ func DrawHD2DShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark boo
 	pixelart.DrawShockwaveBurst(pt, ox, oy, raw, scale, dark, toPixelArtPalette(dark, p))
 }
 
-func RenderHD2DStaggeredText(c *ui.Context, spec pixelart.StaggeredTextSpec) {
-	pixelart.RenderStaggeredText(c, spec)
+func RenderHD2DStaggeredText(spec pixelart.StaggeredTextSpec) ui.Element {
+	return pixelart.RenderStaggeredText(spec)
 }

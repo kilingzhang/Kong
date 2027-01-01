@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/client/viewerhtml"
 	"kong/internal/kongproto"
@@ -60,35 +60,21 @@ type ServerClientState struct {
 	eventLogs     map[string][]nodebridge.DeviceEventLogEntry
 }
 
-type floatingDragMode uint8
-
-const (
-	floatingDragNone floatingDragMode = iota
-	floatingDragMove
-	floatingDragResize
-)
-
 // FloatingState stores desktop floating device mini-player geometry and view state.
 type FloatingState struct {
-	Open             bool
-	serverID         string
-	threadID         string
-	anchorBlockID    string
-	target           TargetRef
-	viewID           string
-	webView          *mygo.WebView
-	webViewURL       string
-	webViewTheme     string
-	x, y             float32
-	w, h             float32
-	positioned       bool
-	dragMode         floatingDragMode
-	dragBase         ui.Point
-	dragStart        ui.Point
-	resizeLastPtr    ui.Point
-	resizeLastMoveAt time.Time
-	resizeMoving     bool
-	screenshotBusy   bool
+	Open           bool
+	serverID       string
+	threadID       string
+	anchorBlockID  string
+	target         TargetRef
+	viewID         string
+	webView        *mygo.WebView
+	webViewURL     string
+	webViewTheme   string
+	x, y           float32
+	w, h           float32
+	positioned     bool
+	screenshotBusy bool
 }
 
 // Controller manages simulator/emulator discovery, setup wizard state,
@@ -308,17 +294,19 @@ func (c *Controller) onAgentOpenedSession(serverID string, sess kongproto.Device
 	}
 }
 
-// EnsureStateLoaded fetches initial device state from serverID when unloaded or forced.
+// EnsureStateLoaded fetches initial device state from serverID when unloaded or
+// forced. After a failure the user asks again, or the computer coming back does.
 func (c *Controller) EnsureStateLoaded(serverID string, force bool) {
 	if c == nil || c.host == nil {
 		return
 	}
 	sid := kit.NormalizeServerID(serverID)
 	st := c.ensureServerState(sid)
-	if !force && (st.loaded || st.loading) {
+	if !c.host.HasControlBackendFor(sid) {
+		st.loadErr = ""
 		return
 	}
-	if !c.host.HasControlBackendFor(sid) {
+	if !force && (st.loaded || st.loading || st.loadErr != "") {
 		return
 	}
 	st.loading = true
@@ -430,7 +418,7 @@ func (c *Controller) openForSurfaceAsync(title *string, view *SurfaceViewerState
 	sid := kit.NormalizeServerID(serverID)
 	st := c.ensureServerState(sid)
 	if !c.host.HasControlBackendFor(sid) {
-		st.opErr = c.host.Msg().TrayServerDisconnected()
+		st.opErr = c.host.Tx().TrayServerDisconnected()
 		c.host.InvalidateAllWindows()
 		return
 	}
@@ -624,7 +612,7 @@ func (c *Controller) saveScreenshotAsync(serverID, hostID, deviceID, deviceName 
 			if onDone != nil {
 				onDone()
 			}
-			tx := c.host.Msg()
+			tx := c.host.Tx()
 			if err != nil {
 				c.host.QueueToast("error", tx.DevScreenshotFailed(), err.Error())
 			} else {
@@ -652,7 +640,7 @@ type ensureWebViewOpts struct {
 	curURL    *string
 	curTheme  *string
 	viewID    string
-	target    TargetRef
+	target    func() TargetRef
 	dark      bool
 	accentHex string
 	floating  bool
@@ -666,14 +654,14 @@ func (c *Controller) ensureWebView(win *mygo.Window, o ensureWebViewOpts) *mygo.
 	if o.dark {
 		themeStr = "dark"
 	}
-	c.ensureServerState(o.target.ServerID)
+	c.ensureServerState(o.target().ServerID)
 	wantURL, err := c.host.EnsureDeviceViewerURL(nodebridge.DeviceViewerParams{
-		NodeID:    c.host.TargetNodeID(o.target.ServerID),
+		NodeID:    c.host.TargetNodeID(o.target().ServerID),
 		ViewID:    o.viewID,
-		HostID:    o.target.HostID,
-		DeviceID:  o.target.DeviceID,
-		Platform:  o.target.Platform,
-		Name:      o.target.Name,
+		HostID:    o.target().HostID,
+		DeviceID:  o.target().DeviceID,
+		Platform:  o.target().Platform,
+		Name:      o.target().Name,
 		Dark:      o.dark,
 		AccentHex: o.accentHex,
 		Floating:  o.floating,
@@ -681,7 +669,7 @@ func (c *Controller) ensureWebView(win *mygo.Window, o ensureWebViewOpts) *mygo.
 	if err != nil {
 		return nil
 	}
-	c.viewerTargetByID[o.viewID] = o.target
+	c.viewerTargetByID[o.viewID] = o.target()
 	cur, curURL, curTheme := o.cur, o.curURL, o.curTheme
 	if *cur != nil && !(*cur).IsDestroyed() {
 		if *curURL != wantURL {
@@ -804,6 +792,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func uiColorHex(c ui.Color) string {
+func uiColorHex(c style.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }

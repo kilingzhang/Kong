@@ -60,7 +60,7 @@ func (r *Controller) startsInAppMode(st *remoteDesktopState) bool {
 		return false
 	}
 	mode := st.appLib.viewMode
-	return mode == rdViewModeApp || mode == "" && r.remoteDesktopDefaultViewModeFor(nil, st) == rdViewModeApp
+	return mode == rdViewModeApp || mode == "" && r.remoteDesktopDefaultViewModeFor(st, r.host.PhoneWorkspace()) == rdViewModeApp
 }
 
 // showAppAgain shows what app mode showed before the road broke: the open app,

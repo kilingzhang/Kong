@@ -31,6 +31,8 @@ type composerModelRowItem struct {
 	Modalities  []string
 	ShowAgent   bool
 	LockedOther bool
+	// Hotkey is the number that takes it with Command, 0 for none.
+	Hotkey int
 }
 
 // canSwitchPaneEngine reports whether the pane can switch agents/engines in place.
@@ -369,9 +371,9 @@ func (a *Controller) applyComposerSelectionReset(blk *kit.UIBlock, pv *PaneView,
 	pv.ProviderInstanceOverride = ""
 	a.AgentRememberComposerSelection(blk, pv)
 	a.agentSyncSessionSelectionWithEngine(blk, pv, false, nextTurn)
-	pv.PickerUI.ModelPickerOpen = false
-	pv.PickerUI.ModelPickerQuery = ""
-	pv.PickerUI.ModelListOpen = false
+	pv.PickerUI.Models.Open = false
+	pv.PickerUI.Models.Query = ""
+	pv.PickerUI.Models.ListOpen = false
 	a.Host.InvalidateAllWindows()
 }
 
@@ -455,10 +457,10 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 	}
 	a.AgentRememberComposerSelection(blk, pv)
 	a.agentSyncSessionSelectionExplicitEngine(blk, pv, pick.NextTurn)
-	pv.PickerUI.ModelPickerQuery = ""
-	pv.PickerUI.ModelListOpen = false
+	pv.PickerUI.Models.Query = ""
+	pv.PickerUI.Models.ListOpen = false
 	if pick.ClosePopover {
-		pv.PickerUI.ModelPickerOpen = false
+		pv.PickerUI.Models.Open = false
 	}
 	a.Host.InvalidateAllWindows()
 }

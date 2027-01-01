@@ -31,7 +31,7 @@ func TestAgentConversationNoticesDismissIndependently(t *testing.T) {
 	h.BindSession(tt, sess.ID)
 	ctrl := a.chatCtrl()
 	sv := ctrl.State.EnsureSessionView(sess.ID)
-	tx := a.msg()
+	tx := a.tx()
 	const failure = "API Error: 402 OpenAI: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
 	const prompt = "Show the current status."
 	sv.Items = []*chat.AgentRenderItem{{ID: "prompt", TurnID: "failed-turn", Kind: "user", Text: prompt, Completed: true}}
@@ -68,14 +68,14 @@ func TestAgentConversationNoticesDismissIndependently(t *testing.T) {
 	if tt.Clipboard() != failure {
 		t.Fatal("the copy action should still copy the full error")
 	}
-	tt.ClickAt(closeError.X+closeError.W/2, closeError.Y+closeError.H/2)
+	tt.ClickAt(ui.Point{X: closeError.X + closeError.W/2, Y: closeError.Y + closeError.H/2})
 	tt.Frame()
 	if tt.HasText(failure) || !tt.HasText(backgroundLabel) || !tt.HasText(prompt) || sv.TurnError != failure {
 		t.Fatal("closing the error should only hide its banner")
 	}
 
 	closeTasks := closeBeside(tx.AgentStop())
-	tt.ClickAt(closeTasks.X+closeTasks.W/2, closeTasks.Y+closeTasks.H/2)
+	tt.ClickAt(ui.Point{X: closeTasks.X + closeTasks.W/2, Y: closeTasks.Y + closeTasks.H/2})
 	tt.Frame()
 	if tt.HasText(backgroundLabel) {
 		t.Fatal("the background task notice is still visible")
@@ -107,7 +107,7 @@ func TestAgentConversationNoticesDismissIndependently(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 	closeError = closeBeside(tx.AgentCopyError())
-	tt.ClickAt(closeError.X+closeError.W/2, closeError.Y+closeError.H/2)
+	tt.ClickAt(ui.Point{X: closeError.X + closeError.W/2, Y: closeError.Y + closeError.H/2})
 	tt.Frame()
 	if !tt.HasText(newBackgroundLabel) {
 		t.Fatal("closing an error in an empty session should leave its background task notice visible")
@@ -152,15 +152,15 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Themes.LightID = "warm-clay-light"
 	a.invalidateThemeCache()
-	tx := a.msg()
+	tx := a.tx()
 
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 4)
 	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 
 	mobilePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: mobilePrefs, Dark: false})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -226,12 +226,12 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "bg-banner-mobile-stalled-warm-clay", tt)
 
 	// Verify Keep waiting (+30m) and close interactions work cleanly on mobile.
-	tt.ClickAt(keepBtn.Bounds.X+keepBtn.Bounds.W/2, keepBtn.Bounds.Y+keepBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: keepBtn.Bounds.X + keepBtn.Bounds.W/2, Y: keepBtn.Bounds.Y + keepBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText(stalledText) {
 		t.Fatalf("expected stalled banner still inspectable immediately after clicking Keep waiting")
 	}
-	tt.ClickAt(closeBtn.Bounds.X+closeBtn.Bounds.W/2, closeBtn.Bounds.Y+closeBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: closeBtn.Bounds.X + closeBtn.Bounds.W/2, Y: closeBtn.Bounds.Y + closeBtn.Bounds.H/2})
 	tt.Frame()
 	if tt.HasText(stalledText) {
 		t.Fatalf("expected stalled banner dismissed after clicking close button")
@@ -267,7 +267,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	if mobileRectsOverlap(keepBtn.Bounds, stopBtn.Bounds) {
 		t.Fatalf("expected turn-stall action buttons not to overlap: keep=%+v stop=%+v", keepBtn.Bounds, stopBtn.Bounds)
 	}
-	tt.ClickAt(stopBtn.Bounds.X+stopBtn.Bounds.W/2, stopBtn.Bounds.Y+stopBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: stopBtn.Bounds.X + stopBtn.Bounds.W/2, Y: stopBtn.Bounds.Y + stopBtn.Bounds.H/2})
 	tt.Frame()
 
 	// Case C: Dark Obsidian Dusk on mobile (393x852), stalled background task.
@@ -278,12 +278,12 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	ad.prefs.Interface.Scheme = 2
 	ad.prefs.Themes.DarkID = "obsidian-dusk"
 	ad.invalidateThemeCache()
-	txD := ad.msg()
+	txD := ad.tx()
 	seedLongScrollSession(t, ad, sessD.ID, t.TempDir(), 4)
 	ad.chatCtrl().SwitchBlockSession(blkD, sessD.ID)
 	pvD := ad.chatCtrl().State.EnsurePaneView(blkD.ID)
-	pvD.Creating.PinnedBottom = true
-	ttD := ui.NewTesterWith(ad.view, 393, 852, ui.TesterOptions{Preferences: mobilePrefs, Dark: true})
+	pvD.OpenAtNewest()
+	ttD := ui.NewTesterWith(ad.view, 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: true})
 	ttD.SetInsets(59, 0, 34, 0)
 	setSess(ad, sessD.ID, func(s *agentproto.Session) {
 		s.Status = "running"
@@ -305,11 +305,12 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	aw.prefs.Interface.Scheme = 1
 	aw.prefs.Themes.LightID = "warm-clay-light"
 	aw.invalidateThemeCache()
-	txW := aw.msg()
+	txW := aw.tx()
 	seedLongScrollSession(t, aw, sessW.ID, t.TempDir(), 4)
 	aw.chatCtrl().SwitchBlockSession(blkW, sessW.ID)
 	pvW := aw.chatCtrl().State.EnsurePaneView(blkW.ID)
 	ttW := ui.NewTesterWith(aw.view, 1360, 840, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
 	ttW.Frame()
@@ -369,15 +370,15 @@ func TestAgentGlobalBannersMobileHarmony(t *testing.T) {
 	a.prefs.Themes.LightID = "warm-clay-light"
 	a.prefs.Interface.HideModelServiceTierWarnings = false
 	a.invalidateThemeCache()
-	tx := a.msg()
+	tx := a.tx()
 
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 4)
 	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 
 	mobilePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: mobilePrefs, Dark: false})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 
 	// 1. Timeline session notices (ModelReroute + Warning) + TurnError with Verify & Retry on mobile.
@@ -467,7 +468,12 @@ func TestAgentGlobalBannersMobileHarmony(t *testing.T) {
 	tt.Frame()
 
 	micSettingsBtn := findBottomButton(tt, tx.AgentVoiceOpenSettings())
-	micCloseBtn := findBottomButton(tt, tx.AgentRemoveChip())
+	var micCloseBtn ui.AccessInfo
+	for _, node := range tt.AccessAll() { // the upper of the two
+		if node.Name == tx.AgentDismissNotice() && (micCloseBtn.Name == "" || node.Bounds.Y < micCloseBtn.Bounds.Y) {
+			micCloseBtn = node
+		}
+	}
 	if micSettingsBtn.Bounds.Y < micCloseBtn.Bounds.Y+micCloseBtn.Bounds.H-2 {
 		t.Fatalf("expected MicDenied Open Settings stacked below close: close=%+v btn=%+v", micCloseBtn.Bounds, micSettingsBtn.Bounds)
 	}
@@ -688,7 +694,7 @@ func TestAgentSessionWarningReadsAsCard(t *testing.T) {
 	raw := "MCP client for `codingspace-prod` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml:\n[mcp_servers.codingspace-prod]\nstartup_timeout_sec = XX"
 	for _, tc := range []struct {
 		name, lang string
-		width      int
+		width      float32
 		dark       bool
 	}{
 		{"desktop-light", "en", 1100, false},
@@ -704,17 +710,17 @@ func TestAgentSessionWarningReadsAsCard(t *testing.T) {
 		}
 		a.prefs.Interface.HideModelServiceTierWarnings = false
 		a.invalidateThemeCache()
-		tx := a.msg()
+		tx := a.tx()
 		seedLongScrollSession(t, a, sess.ID, t.TempDir(), 2)
 		a.chatCtrl().SwitchBlockSession(blk, sess.ID)
-		a.chatCtrl().State.EnsurePaneView(blk.ID).Creating.PinnedBottom = true
+		a.chatCtrl().State.EnsurePaneView(blk.ID).OpenAtNewest()
 		sv.Warnings = []string{raw, "Fast mode fell back to standard capacity for this turn."}
 
 		prefs := ui.Preferences{ReduceMotion: true}
 		if tc.width < 500 {
 			prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
 		}
-		tt := ui.NewTesterWith(a.view, tc.width, 800, ui.TesterOptions{Preferences: prefs, Dark: tc.dark})
+		tt := ui.NewTesterWith(a.inWindow(), tc.width, 800, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: tc.dark})
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText(tx.AgentMcpNotStartedFmt("codingspace-prod")) || !tt.HasText(tx.AgentMcpTimedOutFmt("30")) || tt.HasText(raw) {

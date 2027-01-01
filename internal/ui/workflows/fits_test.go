@@ -72,8 +72,8 @@ func (s *screen) pressIn(row, name string) {
 	}
 	for _, n := range s.AccessAll() {
 		r := n.Bounds
-		if n.Name == name && n.Role == ui.RoleButton && !n.Disabled && r.W > 0 && r.X >= in.X && r.X+r.W <= in.X+in.W && r.Y >= in.Y && r.Y+r.H <= in.Y+in.H {
-			s.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		if n.Name == name && isButton(n) && !n.Disabled && r.W > 0 && r.X >= in.X && r.X+r.W <= in.X+in.W && r.Y >= in.Y && r.Y+r.H <= in.Y+in.H {
+			s.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			s.settle()
 			return
 		}
@@ -490,7 +490,7 @@ func TestTheChangesOfARunInANarrowWindow(t *testing.T) {
 	if lists() != 1 {
 		t.Fatal("the sheet did not open again")
 	}
-	s.ClickAt(200, 160)
+	s.ClickAt(ui.Point{X: 200, Y: 160})
 	s.settle()
 	if s.ctl.board.fits != nil || lists() != 0 {
 		t.Fatal("a press beside the sheet left it open")

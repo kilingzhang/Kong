@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -13,53 +14,47 @@ import (
 
 // RenderRequestDetails shows the action a bot asks about with everything it
 // gets. Its card is in the bot's chat.
-func (ctrl *Controller) RenderRequestDetails(c *ui.Context, args DeckRenderArgs, req agentproto.PendingRequest) {
-	st := ctrl.host.DeckState(args.BlockID, true)
-	if st == nil {
-		return
-	}
-	rc := reqRenderCtx{
-		Theme: args.Theme, Palette: args.Palette, Tones: args.Tones, Surface: ctrl.host.Surfaces(args.Theme, args.Palette), Tx: args.Tx,
-		BlockID: args.BlockID, Draft: args.Draft, Deck: st, Req: req, SessionID: args.SessionID, DisableMotion: args.DisableMotion,
-	}
-	ctrl.renderCardDetails(c, rc)
+func (ctrl *Controller) RenderRequestDetails(args DeckRenderArgs, req agentproto.PendingRequest) {
+	ctrl.card(args, req).details()
 }
 
-// renderCardDetails shows the action itself with everything it gets.
-func (ctrl *Controller) renderCardDetails(c *ui.Context, rc reqRenderCtx) {
-	req := rc.Req
+// details shows the action itself with everything it gets.
+func (cd card) details() {
+	req := cd.req
 	command, rest, runs := remoteCommand(req)
 	switch {
 	case runs:
-		rc.Req = command
-		ctrl.renderCommandDetails(c, rc)
-		ctrl.renderInputRows(c, rc, rest)
+		cd.req = command
+		cd.commandDetails()
+		cd.inputs(rest)
 	case req.Kind == agentproto.PendingRequestCommandExecution:
-		ctrl.renderCommandDetails(c, rc)
+		cd.commandDetails()
 	case req.Kind == agentproto.PendingRequestFileChange:
-		ctrl.renderFileChangeDetails(c, rc)
+		cd.fileChangeDetails()
 	case req.Permissions != nil:
-		ctrl.renderPermissionDetails(c, rc)
+		cd.permissionDetails()
 	case req.ToolName == "" && req.ServerName == "":
 	default:
 		// A card whose title already asks about this tool does not name it again.
 		if r := req.Card; r == nil || r.Title == "" || r.Computer != nil {
-			ui.Row(c.Key("req-card-tool-" + req.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.ExtensionIcon.StandardView(c, rc.Tones.Secondary).Shrink(0)
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+				kit.ExtensionIcon.StandardView(cd.tones.Secondary).Style(s.NoShrink(true))
 				name := agentproto.PlainName(req.ToolName)
 				if server := strings.TrimSpace(req.ServerName); server != "" && !isConfirmCtrlMCPNamespace(server) && server != name {
 					name = strings.TrimSuffix(server+" · "+name, " · ")
 				}
-				ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				ui.Text(name).Style(s.FontSize(cd.host.ScaledDocFont(kit.FontBody)), s.FontWeight(kit.WeightMedium), s.TextColor(cd.p.Text),
+					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1))
 			})
 		}
-		ctrl.renderCardScroll(c, rc, func() { ctrl.renderCardInputs(c, rc) })
+		cd.scroll(160).Children(func() {
+			if inputs, ok := cardInputs(req.ToolArguments); ok {
+				cd.inputs(inputs)
+			} else {
+				cd.toolArguments()
+			}
+		})
 	}
-}
-
-func (ctrl *Controller) renderCardScroll(c *ui.Context, rc reqRenderCtx, content func()) {
-	ui.Scroll(c.Key("req-card-args-"+rc.Req.ID)).FillWidth().MaxHeight(160).MinWidth(0).TrackScroll(rc.Deck.scrollForCommand(rc.Req.ID)).
-		ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(rc.Tones)).Children(content)
 }
 
 // remoteCommand reads a command a bot wants to run on another computer. The
@@ -134,46 +129,27 @@ func cardInputs(raw string) (out []cardInput, ok bool) {
 	return out, true
 }
 
-// renderCardInputs shows the inputs of a tool call one by one.
-func (ctrl *Controller) renderCardInputs(c *ui.Context, rc reqRenderCtx) {
-	inputs, ok := cardInputs(rc.Req.ToolArguments)
-	if !ok {
-		ctrl.renderToolArguments(c, rc)
-		return
-	}
-	ctrl.renderInputRows(c, rc, inputs)
-}
-
-func (ctrl *Controller) renderInputRows(c *ui.Context, rc reqRenderCtx, inputs []cardInput) {
+// inputs shows what a tool call gets, each with its name in a column of its own,
+// so that a value cannot pass for another input.
+func (cd card) inputs(inputs []cardInput) {
 	if len(inputs) == 0 {
 		return
 	}
-	for i := range inputs {
-		inputs[i].name = agentproto.PlainName(inputs[i].name)
-	}
-	ctrl.renderCardRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(kit.FontLabel))
-}
-
-// renderCardRows shows names and values. Each name has its own column, so a
-// value cannot pass for another input.
-func (ctrl *Controller) renderCardRows(c *ui.Context, rc reqRenderCtx, inputs []cardInput, font string, size float32) {
-	p, tones, tx, req := rc.Palette, rc.Tones, rc.Tx, rc.Req
 	nameW := float32(112)
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		nameW = 84
 	}
-	text := func(key, text string, color ui.Color) ui.Element {
-		return kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-			Key: key + "-" + req.ID, Text: text, Font: font, FontSize: size, TextColor: color,
-		})
+	size := cd.host.ScaledDocFont(kit.FontLabel)
+	text := func(text string, col s.Color) {
+		kit.RenderApprovalText(cd.p, cd.tones, cd.tx, kit.ApprovalTextRenderOpts{Key: "text", Text: text, FontSize: size, TextColor: col})
 	}
-	box := ui.Column(c.Key("req-card-inputs-"+req.ID)).FillWidth().MinWidth(0).Padding(8, 10).Gap(5)
-	kit.AgentPixelBracketSurface(box, rc.dark(), p, tones, false)
+	box := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(8, 10), s.Gap(5))
+	kit.AgentPixelBracketSurface(box, cd.dark, cd.p, cd.tones, false)
 	box.Children(func() {
-		for i, in := range inputs {
-			ui.Row(c.Key(i)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Row(c).Width(nameW).Shrink(0).Children(func() { text("req-card-input", in.name, tones.Tertiary) })
-				ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { text("req-card-value", in.value, p.Text) })
+		for _, in := range inputs {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10), s.Align(s.Start)).Children(func() {
+				ui.Row().Style(s.Width(nameW), s.NoShrink(true)).Children(func() { text(agentproto.PlainName(in.name), cd.tones.Tertiary) })
+				ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() { text(in.value, cd.p.Text) })
 			})
 		}
 	})

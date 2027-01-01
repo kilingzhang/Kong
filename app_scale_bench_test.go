@@ -97,9 +97,9 @@ func newScaleBenchApp(b *testing.B, snap agentproto.IndexSnapshot) *scaleBenchAp
 	sb.a.motion = int(kit.MotionOff)
 	sb.a.setTestGateway(newFakeGateway(localServerID))
 	sb.a.chatCtrl().ApplyAgentIndex(cloneScaleBenchIndex(snap))
-	sb.tt = testpreview.NewTester(b, func(c *ui.Context) {
+	sb.tt = testpreview.NewTester(b, func() {
 		sb.frames++
-		sb.a.view(c)
+		sb.a.view()
 	}, 1360, 840)
 	sb.tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	sb.tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -138,9 +138,9 @@ func BenchmarkScaleBootFirstFrame(b *testing.B) {
 			a.motion = int(kit.MotionOff)
 			a.setTestGateway(newFakeGateway(localServerID))
 			a.chatCtrl().ApplyAgentIndex(own)
-			tt := testpreview.NewTester(b, func(c *ui.Context) {
+			tt := testpreview.NewTester(b, func() {
 				frames++
-				a.view(c)
+				a.view()
 			}, 1360, 840)
 			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 			tt.Frame()
@@ -169,12 +169,12 @@ func BenchmarkScaleSidebarScrollFrame(b *testing.B) {
 	forEachScaleSize(b, "sessions", func(b *testing.B, n int) {
 		sb := newScaleBenchApp(b, scaleBenchIndex(n))
 		scroll := &sb.a.chatCtrl().State.SidebarShelves.SidebarListScroll
-		maxY := max(scroll.MaxY, 1)
+		maxY := max(scroll.MaxY(), 1)
 		start := sb.frames
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := range b.N {
-			scroll.Y = float32((i * 37) % int(maxY))
+			scroll.ScrollTo(0, float32((i*37)%int(maxY)))
 			sb.tt.Frame()
 		}
 		sb.reportFrames(b, start)
@@ -414,15 +414,14 @@ func BenchmarkScaleThreadScrollFrame(b *testing.B) {
 	forEachThreadShape(b, func(b *testing.B, n, perTurn int) {
 		sb, _, _ := openScaleBenchThread(b, n, perTurn)
 		pv := sb.focusedPane()
-		pv.Creating.PinnedBottom = false
-		maxY := max(pv.Scroll.MaxY, 400)
-		pv.Scroll.Y = maxY / 2
+		maxY := max(pv.Scroll.MaxY(), 400)
+		pv.Scroll.ScrollTo(0, maxY/2)
 		sb.tt.Frame()
 		start := sb.frames
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := range b.N {
-			pv.Scroll.Y = maxY/2 + float32((i*23)%300)
+			pv.Scroll.ScrollTo(0, maxY/2+float32((i*23)%300))
 			sb.tt.Frame()
 		}
 		sb.reportFrames(b, start)

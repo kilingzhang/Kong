@@ -1,11 +1,15 @@
 package settings
 
 import (
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // copiedNoticeFor is how long the Copy button says Copied.
@@ -27,99 +31,110 @@ type BotsSettingsState struct {
 
 // botsSettings is the Bots page: the time zone routines run in, what each
 // computer keeps for bots, what the bots used, and Import memory.
-func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	switch s.Nav.Subpage {
+func (s *page) botsSettings(p kit.Palette, card style.Color) {
+	switch s.at.subpage {
 	case botsComputerPage:
-		s.botComputerSettings(c, p, card)
-		return
+		s.botComputerSettings(p, card)
 	case botsInboxPage:
-		s.botInboxSettings(c, p, card)
-		return
+		s.botInboxSettings(p, card)
 	case botsScreenPage:
-		s.botScreenSettings(c, p, card)
-		return
+		s.botScreenSettings(p, card)
 	case botsAttentionPage:
-		s.botAttentionSettings(c, p, card)
-		return
+		s.botAttentionSettings(p, card)
+	default:
+		s.botsMainPage(p, card)
 	}
-	tx := s.host.Tx(c)
-	st := &s.Bots
-	if !s.Nav.peeking {
-		st.Keys, st.Inbox.form = botKeysState{}, nil // what was typed on a computer's page does not stay
-	}
-	b := s.host.Bots()
-	setting, zone := b.TimeZone()
-	kit.SettingsHeading(c, p, tx.BotsSettingsHeading(), true)
-	kit.SettingsCard(c, card, func() {
-		s.botAlertsRow(c, p)
-		kit.SettingsRow(c, p, tx.BotsTimeZone(), tx.BotsTimeZoneDesc(), func() {
-			picked := setting
-			kit.SettingsSelect(c.Key("bots-time-zone"), &picked, botTimeZoneOptions(tx, setting, zone, c.Now())).
-				Label(tx.BotsTimeZone()).Disabled(!b.AnyLoaded())
-			if picked != setting {
-				b.SetTimeZoneAsync(picked, func(err error) {
-					if err != nil {
-						s.host.QueueToast("error", tx.BotsTimeZone(), s.host.FormatBotError(err))
-					}
-				})
-			}
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "bots-open-computer", p, tx.BotsComputer(), tx.BotsComputerDesc(), "", s.openBotComputer)
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "bots-open-inbox", p, tx.BotsInbox(), tx.BotsInboxDesc(), "", s.openBotInbox)
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "bots-open-screen", p, tx.BotsWatch(), tx.BotsWatchDesc(), "", s.openBotScreen)
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "bots-open-attention", p, tx.BotsKnow(), tx.BotsKnowDesc(), "", s.openBotAttention)
-	})
-	s.renderBotsUsage(c, p, card, tx)
+}
 
-	primary, hasPrimary := b.Primary()
-	kit.SettingsHeading(c, p, tx.BotsSettingsImportHeading(), false)
-	kit.SettingsCard(c, card, func() {
-		desc := tx.BotsImportMemoryDesc()
-		if !hasPrimary {
-			desc = tx.BotsImportMemoryNeedsAssistant()
+func (s *page) botsMainPage(p kit.Palette, card style.Color) {
+	tx, st, b := s.host.Tx(), &s.Bots, s.host.Bots()
+	live.Sync(func() {
+		if s.current() {
+			st.Keys, st.Inbox.form = botKeysState{}, nil // what was typed on a computer's page does not stay
 		}
-		kit.SettingsRow(c, p, tx.BotsImportMemoryTitle(), desc, func() {
-			if !hasPrimary {
-				kit.SettingsButton(c, "bots-import-memory-setup", p, tx.BotsImportMemorySetUp()).OnClick(func() {
+	})
+	kit.SettingsHeading(p, tx.BotsSettingsHeading(), true)
+	kit.SettingsCard(card, func() {
+		s.botAlertsRow(p)
+		kit.SettingsRow(p, tx.BotsTimeZone(), tx.BotsTimeZoneDesc(), func() { s.botTimeZone().Disabled(live.Of(func() bool { return !b.AnyLoaded() })) })
+		for _, to := range []struct {
+			key, title, note string
+			open             func()
+		}{
+			{"bots-open-computer", tx.BotsComputer(), tx.BotsComputerDesc(), s.openBotComputer},
+			{"bots-open-inbox", tx.BotsInbox(), tx.BotsInboxDesc(), s.openBotInbox},
+			{"bots-open-screen", tx.BotsWatch(), tx.BotsWatchDesc(), s.openBotScreen},
+			{"bots-open-attention", tx.BotsKnow(), tx.BotsKnowDesc(), s.openBotAttention},
+		} {
+			kit.SettingsRule(p)
+			kit.SettingsDrillRow(to.key, p, to.title, to.note, "", to.open)
+		}
+	})
+	s.renderBotsUsage(p, card)
+
+	hasPrimary := live.Of(func() bool { _, ok := b.Primary(); return ok })
+	kit.SettingsHeading(p, tx.BotsSettingsImportHeading(), false)
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.BotsImportMemoryTitle(), func() string {
+			if hasPrimary() {
+				return tx.BotsImportMemoryDesc()
+			}
+			return tx.BotsImportMemoryNeedsAssistant()
+		}, func() {
+			ui.Show(hasPrimary, func() {
+				kit.SettingsButton("bots-import-memory-start", p, tx.BotsImportMemoryStart()).Disabled(live.Of(func() bool { e, _ := b.Primary(); return e.Offline })).OnClick(func() {
+					st.ImportAnswer, st.CopiedAt, st.ImportOpen = "", time.Time{}, true
+				})
+			}, func() {
+				kit.SettingsButton("bots-import-memory-setup", p, tx.BotsImportMemorySetUp()).OnClick(func() {
 					s.leaveSettings()
 					s.host.MeetBot()
 				})
-				return
-			}
-			kit.SettingsButton(c, "bots-import-memory-start", p, tx.BotsImportMemoryStart()).Disabled(primary.Offline).OnClick(func() {
-				st.ImportAnswer = ""
-				st.CopiedAt = time.Time{}
-				st.ImportOpen = true
 			})
+		})
+	})
+}
+
+// botTimeZone picks the zone the bots' routines run in.
+func (s *page) botTimeZone() ui.Element {
+	type zones struct{ setting, here string }
+	c, tx, b := ui.Current(), s.host.Tx(), s.host.Bots()
+	at := ui.NewMemo(live.Of(func() zones { setting, here := b.TimeZone(); return zones{setting, here} }))
+	// The list reads every zone's file, so it is made only as these change.
+	options := ui.NewMemoFunc(func() []kit.SelectOption {
+		z := at.Get()
+		return botTimeZoneOptions(tx, z.setting, z.here, c.Now())
+	}, slices.Equal)
+	return pick("bots-time-zone", tx.BotsTimeZone(), func() string { setting, _ := b.TimeZone(); return setting }, options.Get, func(zone string) {
+		b.SetTimeZoneAsync(zone, func(err error) {
+			if err != nil {
+				s.host.QueueToast("error", tx.BotsTimeZone(), s.host.FormatBotError(err))
+			}
 		})
 	})
 }
 
 // botAlertsRow is whether bots may alert this phone at all. Each bot has its
 // own switch on its page.
-func (s *Controller) botAlertsRow(c *ui.Context, p kit.Palette) {
-	tx := s.host.Tx(c)
-	shown, refused := s.host.BotAlerts()
-	if !shown {
-		return
-	}
-	prefs := &s.host.Prefs().Notifications
-	if refused && !prefs.BotAlertsOff {
-		kit.SettingsRow(c, p, tx.BotsNotificationsOff(), tx.BotsNotificationsOffNote(), func() {
-			kit.SettingsButton(c, "bots-alerts-settings", p, tx.BotsNotificationsOpenSettings()).OnClick(s.host.OpenBotAlertSettings)
-		})
-		kit.SettingsRule(c, p)
-		return
-	}
-	kit.SettingsRow(c, p, tx.BotsNotifications(), tx.BotsNotificationsAllNote(), func() {
-		on := !prefs.BotAlertsOff
-		kit.SettingsSwitchKeyed(c.Key("bots-alerts"), &on).Label(tx.BotsNotifications()).OnChange(func() { s.host.SetBotAlertsOff(!on) })
+func (s *page) botAlertsRow(p kit.Palette) {
+	type alerts struct{ shown, refused bool }
+	tx, prefs := s.host.Tx(), &s.host.Prefs().Notifications
+	live.From(func() alerts {
+		shown, refused := s.host.BotAlerts()
+		return alerts{shown, refused && !prefs.BotAlertsOff}
+	}, func(a alerts) {
+		if !a.shown {
+			return
+		}
+		if a.refused {
+			kit.SettingsRow(p, tx.BotsNotificationsOff(), tx.BotsNotificationsOffNote(), func() {
+				kit.SettingsButton("bots-alerts-settings", p, tx.BotsNotificationsOpenSettings()).OnClick(s.host.OpenBotAlertSettings)
+			})
+		} else {
+			toggleRow(p, "bots-alerts", tx.BotsNotifications(), tx.BotsNotificationsAllNote(), func() bool { return !prefs.BotAlertsOff }, func(on bool) { s.host.SetBotAlertsOff(!on) })
+		}
+		kit.SettingsRule(p)
 	})
-	kit.SettingsRule(c, p)
 }
 
 // leaveSettings closes Settings, in its window or over the workspace, and
@@ -128,85 +143,69 @@ func (s *Controller) leaveSettings() {
 	s.Window.InWindowOpen = false
 	s.host.CloseSettingsWindow()
 	s.host.ShowMainWindow()
-	s.host.InvalidateAllWindows()
 }
 
 // importMemoryDialog shows the prompt to copy into another assistant and
 // takes its answer. Add to memory sends the answer to the primary bot as the
 // user's own message and opens that chat.
-func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
-	st := &s.Bots
-	if !st.ImportOpen {
-		return
+func (s *Controller) importMemoryDialog(p kit.Palette) {
+	c, tx, st := ui.Current(), s.host.Tx(), &s.Bots
+	ready := func() bool {
+		_, ok := s.host.Bots().Primary()
+		return ok && strings.TrimSpace(st.ImportAnswer) != ""
 	}
-	tx := s.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	primary, hasPrimary := s.host.Bots().Primary()
-	cancel := func() {
-		st.ImportOpen = false
-	}
-	answer := strings.TrimSpace(st.ImportAnswer)
-	add := func() {
-		if answer == "" || !hasPrimary {
-			return
+	kit.Dialog(live.Field(func() *bool { return &st.ImportOpen }), kit.DialogOpts{
+		Key: "bots-import-memory", Title: tx.BotsImportMemoryTitle(), Width: 520, Radius: 10, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+	}, func(ui.Element, kit.DialogRoom) {
+		step := func(what string, body func()) {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				ui.Text(what).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+				body()
+			})
 		}
-		if !s.host.SendToPrimaryBot(tx.BotsImportMemoryMessage(answer)) {
-			return
-		}
-		st.ImportOpen = false
-		st.ImportAnswer = ""
-		s.leaveSettings()
-	}
-	kit.DialogBase(c.Key("bots-import-memory"), &st.ImportOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
-		shadowAlpha, borderAlpha := float32(.24), float32(.12)
-		if t.Dark {
-			shadowAlpha, borderAlpha = .52, .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 520)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if s.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{Key: "bots-import-memory", Sheet: sheet, Open: &st.ImportOpen, OnDismiss: cancel, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := s.host.TouchControlSize(c, 30)
-		fill, border, width := kit.SettingsFieldColors(c)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancel)
-			ui.Text(c, tx.BotsImportMemoryTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, tx.BotsImportMemoryStepCopy()).FontSize(kit.FontBody).TextColor(p.Text)
-				ui.Column(c.Key("bots-import-memory-prompt")).FillWidth().Gap(8).Padding(10, 12).Radius(8).
-					Background(fill).Border(width, border).Children(func() {
-					ui.Text(c, tx.BotsImportMemoryPrompt()).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(p.Text).Selectable()
-					ui.Row(c).FillWidth().Children(func() {
-						ui.Box(c).Grow(1)
-						label := tx.BotsImportMemoryCopy()
-						if since := time.Since(st.CopiedAt); !st.CopiedAt.IsZero() && since < copiedNoticeFor {
-							label = tx.BotsImportMemoryCopied()
-							c.After(copiedNoticeFor - since)
+		// copied is how long the button still says Copied.
+		copied := func() time.Duration { return copiedNoticeFor - c.Now().Sub(st.CopiedAt) }
+		live.Sync(func() {
+			if left := copied(); left > 0 {
+				live.Again(left)
+			}
+		})
+		ui.Text(tx.BotsImportMemoryTitle()).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text))
+		step(tx.BotsImportMemoryStepCopy(), func() {
+			fill, border, width := kit.SettingsFieldColors()
+			ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Padding(10, 12), style.Radius(8), style.Background(fill), style.BorderWidth(width), style.BorderColor(border)).Children(func() {
+				ui.Text(tx.BotsImportMemoryPrompt()).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.45), style.TextColor(p.Text)).Selectable()
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					kit.SettingsButton("bots-import-memory-copy", p, func() string {
+						if copied() > 0 {
+							return tx.BotsImportMemoryCopied()
 						}
-						kit.SettingsButton(c, "bots-import-memory-copy", p, label).OnClick(func() {
-							c.Services().WriteClipboard(tx.BotsImportMemoryPrompt())
-							st.CopiedAt = time.Now()
-						})
+						return tx.BotsImportMemoryCopy()
+					}).OnClick(func() {
+						c.WriteClipboard(tx.BotsImportMemoryPrompt())
+						st.CopiedAt = c.Now()
 					})
 				})
 			})
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, tx.BotsImportMemoryStepPaste()).FontSize(kit.FontBody).TextColor(p.Text)
-				kit.SettingsTextArea(c, "bots-import-memory-answer", &st.ImportAnswer, tx.BotsImportMemoryStepPaste(), 120, 220).
-					Placeholder(tx.BotsImportMemoryPlaceholder())
-				if hasPrimary {
-					ui.Text(c, tx.BotsImportMemoryFootnote(primary.Name)).FontSize(kit.FontLabel).TextColor(p.Muted)
+		})
+		step(tx.BotsImportMemoryStepPaste(), func() {
+			kit.SettingsTextArea("bots-import-memory-answer", live.Field(func() *string { return &st.ImportAnswer }), tx.BotsImportMemoryStepPaste(), 120, 220).
+				Placeholder(tx.BotsImportMemoryPlaceholder())
+			kit.SomeText(func() string {
+				if e, ok := s.host.Bots().Primary(); ok {
+					return tx.BotsImportMemoryFootnote(e.Name)
 				}
-			})
-			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				kit.SettingsButton(c, "bots-import-memory-cancel", p, tx.BotsImportMemoryCancel()).Grow(1).MinHeight(btnH).OnClick(cancel)
-				kit.SettingsPrimaryButton(c, "bots-import-memory-add", p, tx.BotsImportMemoryAdd()).Grow(1).MinHeight(btnH).
-					Disabled(answer == "" || !hasPrimary).OnClick(add)
+				return ""
+			}, style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+		})
+		size := style.Of(style.Grow(1), style.MinHeight(kit.WorkspaceControlSize(30)))
+		ui.Row().Style(style.Gap(8), style.Width(style.Fill)).Children(func() {
+			kit.SettingsButton("bots-import-memory-cancel", p, tx.BotsImportMemoryCancel()).Style(size).OnClick(func() { st.ImportOpen = false })
+			kit.SettingsPrimaryButton("bots-import-memory-add", p, tx.BotsImportMemoryAdd()).Style(size).Disabled(live.Of(func() bool { return !ready() })).OnClick(func() {
+				if ready() && s.host.SendToPrimaryBot(tx.BotsImportMemoryMessage(strings.TrimSpace(st.ImportAnswer))) {
+					st.ImportOpen, st.ImportAnswer = false, ""
+					s.leaveSettings()
+				}
 			})
 		})
 	})

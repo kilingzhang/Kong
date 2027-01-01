@@ -5,9 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 )
 
@@ -80,21 +77,7 @@ func TestOpenSystemPathFolderAndFile(t *testing.T) {
 		t.Fatalf("expected inline preview cleared when opening a new folder")
 	}
 
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Box(c).Fill().Background(p.Pane).Children(func() {
-			ex.RenderExplorerBlock(c, RenderExplorerOpts{
-				Theme:   c.Theme(),
-				Palette: p,
-				BlockID: "exp-1",
-				PaneW:   760,
-			})
-		})
-	}, 760, 520)
-	tt.Frame()
-	if !tt.HasText("readme.md") {
-		t.Fatalf("expected folder contents rendered in split viewer, texts=%v", tt.Texts())
-	}
+	h.tab(t, "exp-1", 760, 520).wants("readme.md")
 }
 
 func TestRetryDisconnectedExplorers(t *testing.T) {

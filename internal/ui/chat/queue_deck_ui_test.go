@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -12,6 +13,7 @@ import (
 	markdownui "kong/internal/ui/chat/markdown"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -49,7 +51,7 @@ func (h *queueDeckTestHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentS
 	return kit.AgentSurfaces(1, t, p)
 }
 func (h *queueDeckTestHost) ServerConnected() bool { return false }
-func (h *queueDeckTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
+func (h *queueDeckTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(context.Context, string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }
@@ -97,6 +99,29 @@ func (queueScheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot {
 }
 func (queueScheduledTasksHost) EnsureModelCatalogsAsync(string) {}
 
+// waitsOverBox draws what waits in a chat over the text of its message box.
+func waitsOverBox(ctrl *Controller, blk *kit.UIBlock, width float32, running func() bool, deck func(composer)) {
+	b := newComposer(testPane(ctrl, blk, width), false)
+	live.Sync(func() {
+		b.followRoom()
+		b.now.Running = running()
+	})
+	pad := float32(24)
+	if width < 600 {
+		pad = 12
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(pad), s.Justify(s.End), s.Background(b.P.Canvas)).Children(func() {
+		workbench.ComposerCard(workbench.ComposerStyle{
+			Radius: 18, Background: b.surf().PopoverBg, BorderWidth: .5, BorderColor: b.Tones.CardBorder,
+		}, nil).Children(func() {
+			deck(b)
+			ui.Box().Style(s.Width(s.Fill), s.Padding(14)).Children(func() {
+				ui.Text(b.Tx.AgentComposerPlaceholder()).Style(s.FontSize(kit.FontReading), s.TextColor(b.Tones.Tertiary))
+			})
+		})
+	})
+}
+
 func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 	fake := newFakeChatHost()
 	ctrl, _ := newTestChatController(fake)
@@ -107,7 +132,7 @@ func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 	}
 	ctrl.Host = host
 
-	tx := locales.In("zh-Hans")
+	tx := locales.In("en")
 	blk := &kit.UIBlock{ID: "blk-queue-test", SessionID: "sess-queue-test"}
 	pv := ctrl.State.EnsurePaneView(blk.ID)
 	sv := ctrl.State.EnsureSessionView(blk.SessionID)
@@ -123,43 +148,7 @@ func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 		{ID: "q-2", Prompt: "跑完单测后顺手把文档里的配置项也更新一下。"},
 	}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		surf := kit.AgentSurfaces(1, tTheme, p)
-		cardBorderW := float32(0.75)
-		if !tTheme.Dark {
-			cardBorderW = 0.5
-		}
-		ui.Column(c.Key("queue-deck-harness")).Fill().Padding(24).Justify(ui.End).Background(p.Canvas).Children(func() {
-			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
-				Radius: 18, Background: surf.PopoverBg, BorderWidth: cardBorderW, BorderColor: tones.CardBorder,
-				ShadowY: 6, ShadowBlur: 24, ShadowColor: ui.RGBA(15, 18, 30, .065),
-			}, nil)
-			card.Children(func() {
-				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
-					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
-					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
-				})
-				ui.Column(c.Key("mock-composer-body")).FillWidth().Padding(14, 14, 14, 14).Gap(8).Children(func() {
-					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(14).TextColor(tones.Tertiary)
-					ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(28, 28).Center().Children(func() {
-							kit.AgentPaperclipIcon.StandardView(c, tones.Secondary)
-						})
-						ui.Box(c).Size(28, 28).Center().Children(func() {
-							kit.MicIcon.StandardView(c, tones.Secondary)
-						})
-						ui.Box(c).Grow(1)
-						ui.Box(c).Size(28, 28).Radius(14).Center().Background(p.Danger.Alpha(0.14)).Border(0.75, p.Danger.Alpha(0.4)).Children(func() {
-							ui.Box(c).Size(8, 8).Radius(2).Background(p.Danger)
-						})
-					})
-				})
-			})
-		})
-	}
+	view := func() { waitsOverBox(ctrl, blk, 760, func() bool { return true }, composer.queueDeck) }
 
 	for _, dark := range []bool{false, true} {
 		themeName := "light"
@@ -170,11 +159,8 @@ func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 			Preferences: ui.Preferences{ReduceMotion: true},
 			Dark:        dark,
 		})
-		// Ensure fresh expanded state for each theme pass.
-		if st := ctrl.getAgentQueueDeckState(blk.ID, false); st != nil {
-			st.collapse.collapsed = false
-			st.collapse.userToggled = false
-		}
+		t.Cleanup(tt.Close)
+		pv.queue = queueFold{} // unfolded in each theme
 		tt.Frame()
 		tt.Frame()
 
@@ -224,35 +210,15 @@ func TestQueueDeckScheduledTaskBadgeRendersMarkdown(t *testing.T) {
 	}
 	ctrl.Host = host
 
-	tx := locales.In("en")
 	blk := &kit.UIBlock{ID: "blk-queue-md", SessionID: "sess-queue-md"}
-	pv := ctrl.State.EnsurePaneView(blk.ID)
 	sv := ctrl.State.EnsureSessionView(blk.SessionID)
 	sv.Status = "running"
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{
 		ID: "q-md", Prompt: "Run the scheduled task", ScheduledTaskID: "task-md",
 	}}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		surf := kit.AgentSurfaces(1, tTheme, p)
-		ui.Column(c.Key("queue-deck-md-harness")).Fill().Padding(24).Justify(ui.End).Background(p.Canvas).Children(func() {
-			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
-				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
-			}, nil)
-			card.Children(func() {
-				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
-					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
-					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
-				})
-				ui.Column(c.Key("mock-composer-body")).FillWidth().Padding(14).Children(func() {
-					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(14).TextColor(tones.Tertiary)
-				})
-			})
-		})
-	}, 760, 460)
+	tester := ui.NewTester(func() { waitsOverBox(ctrl, blk, 760, func() bool { return true }, composer.queueDeck) }, 760, 460)
+	t.Cleanup(tester.Close)
 	tester.Frame()
 	tester.Frame()
 
@@ -278,9 +244,8 @@ func TestQueueDeckCollapsedRendersSessionReferenceChip(t *testing.T) {
 	}
 	ctrl.Host = host
 
-	tx := locales.In("zh-Hans")
+	tx := locales.In("en")
 	blk := &kit.UIBlock{ID: "blk-queue-ref", SessionID: "sess-queue-ref"}
-	pv := ctrl.State.EnsurePaneView(blk.ID)
 	sv := ctrl.State.EnsureSessionView(blk.SessionID)
 	sv.Status = "running"
 	ref := AgentSessionReference{
@@ -298,29 +263,11 @@ func TestQueueDeckCollapsedRendersSessionReferenceChip(t *testing.T) {
 		Prompt: ref.PromptText() + "看看你导致的这个问题",
 	}}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		surf := kit.AgentSurfaces(1, tTheme, p)
-		ui.Column(c.Key("queue-deck-ref-harness")).Fill().Padding(24).Justify(ui.End).Background(p.Canvas).Children(func() {
-			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
-				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
-			}, nil)
-			card.Children(func() {
-				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
-					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
-					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
-				})
-				ui.Column(c.Key("mock-composer-body")).FillWidth().Padding(14).Children(func() {
-					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(14).TextColor(tones.Tertiary)
-				})
-			})
-		})
-	}
+	view := func() { waitsOverBox(ctrl, blk, 760, func() bool { return true }, composer.queueDeck) }
 	tester := ui.NewTesterWith(view, 760, 460, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tester.Close)
 	tester.Frame()
 	tester.Frame()
 	if err := tester.Click(tx.AgentQueueDeckTitle(1)); err != nil {
@@ -341,7 +288,6 @@ func TestQueueDeckCollapsedRendersSessionReferenceChip(t *testing.T) {
 }
 
 func TestAgentQueuedTurnPreviewLineKeepsWholeSessionReference(t *testing.T) {
-	ctrl, _ := newTestChatController(newFakeChatHost())
 	ref := AgentSessionReference{
 		SessionID: "sess-8b164a497becda47",
 		ThreadID:  "01a2601f-c097-71e1-b811-06db3fd1596a",
@@ -355,7 +301,7 @@ func TestAgentQueuedTurnPreviewLineKeepsWholeSessionReference(t *testing.T) {
 		"same line": ref.PromptText() + tail,
 		"next line": ref.PromptText() + "\n" + tail,
 	} {
-		line := ctrl.agentQueuedTurnPreviewLine(agentproto.QueuedTurn{Prompt: prompt})
+		line := agentQueuedTurnPreviewLine(agentproto.QueuedTurn{Prompt: prompt})
 		refs := CollectAgentPromptReferences(line)
 		if len(refs) != 1 || refs[0].Session == nil || refs[0].Session.SessionID != ref.SessionID {
 			t.Fatalf("%s: preview cut the session reference: %q", name, line)
@@ -379,9 +325,7 @@ func TestQueueDeckCollapsedMobileBarRendersSessionReferenceChip(t *testing.T) {
 	}}
 	ctrl.Host = host
 
-	tx := locales.In("zh-Hans")
 	blk := &kit.UIBlock{ID: "blk-queue-ref-mobile", SessionID: "sess-queue-ref-mobile"}
-	pv := ctrl.State.EnsurePaneView(blk.ID)
 	sv := ctrl.State.EnsureSessionView(blk.SessionID)
 	sv.Status = "running"
 	ref := AgentSessionReference{
@@ -397,26 +341,11 @@ func TestQueueDeckCollapsedMobileBarRendersSessionReferenceChip(t *testing.T) {
 		Prompt: ref.PromptText() + "看看你导致的这个问题",
 	}}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		surf := kit.AgentSurfaces(1, tTheme, p)
-		ui.Column(c.Key("queue-deck-ref-mobile-harness")).Fill().Padding(12).Justify(ui.End).Background(p.Canvas).Children(func() {
-			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
-				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
-			}, nil)
-			card.Children(func() {
-				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
-					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
-					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
-				})
-			})
-		})
-	}
+	view := func() { waitsOverBox(ctrl, blk, 390, func() bool { return true }, composer.queueDeck) }
 	tester := ui.NewTesterWith(view, 390, 780, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tester.Close)
 	tester.Frame()
 	tester.Frame()
 

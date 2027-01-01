@@ -1,12 +1,14 @@
 package chat
 
 import (
+	"context"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
@@ -15,6 +17,7 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -76,9 +79,16 @@ func (h *userBubbleMDHost) NormalizeServerID(s string) string {
 	}
 	return s
 }
-func (h *userBubbleMDHost) CanOpenInLocalHostShell(string) bool            { return false }
-func (h *userBubbleMDHost) Messages(*ui.Context) locales.Messages          { return locales.In("zh-Hans") }
-func (h *userBubbleMDHost) Msg() locales.Messages                          { return locales.In("zh-Hans") }
+func (h *userBubbleMDHost) CanOpenInLocalHostShell(string) bool         { return false }
+func (h *userBubbleMDHost) DetachInlineVideoIfBorrowed(*ui.VideoPlayer) {}
+func (h *userBubbleMDHost) RuntimeReady() bool                          { return false }
+func (h *userBubbleMDHost) InvalidateAllWindows()                       {}
+func (h *userBubbleMDHost) MonoFontFamily() string                      { return "" }
+func (h *userBubbleMDHost) ScaledCardMonoFont(base float32) float32     { return base }
+func (h *userBubbleMDHost) Viewport() kit.ViewportProfile {
+	return kit.ViewportProfile{WindowW: 760, WindowH: 600, UsableW: 760, UsableH: 600}
+}
+func (h *userBubbleMDHost) Tx() locales.Messages                           { return locales.In("zh-Hans") }
 func (h *userBubbleMDHost) Language() string                               { return "zh-Hans" }
 func (h *userBubbleMDHost) ThemePalette(_ bool, p kit.Palette) kit.Palette { return p }
 func (h *userBubbleMDHost) ChatTones(t *ui.Theme, p kit.Palette) markdownui.Tones {
@@ -109,9 +119,8 @@ func (h *userBubbleTestHost) Translation() *translationui.Controller   { return 
 func (h *userBubbleTestHost) Markdown() *markdownui.Controller         { return h.md }
 func (h *userBubbleTestHost) Voice() *voiceui.Controller               { return nil }
 func (h *userBubbleTestHost) Material() int                            { return 0 }
-func (h *userBubbleTestHost) AgentMotionDisabled(*ui.Context) bool     { return true }
 func (h *userBubbleTestHost) ServerConnected() bool                    { return false }
-func (h *userBubbleTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
+func (h *userBubbleTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(context.Context, string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (bool, bool) {
@@ -119,7 +128,7 @@ func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (boo
 }
 func (h *userBubbleTestHost) ClaudeSlashCommandsForServer(string) []string      { return nil }
 func (h *userBubbleTestHost) AntigravitySlashCommandsForServer(string) []string { return nil }
-func (h *userBubbleTestHost) Tx(*ui.Context) locales.Messages                   { return locales.In("zh-Hans") }
+func (h *userBubbleTestHost) Tx() locales.Messages                              { return locales.In("zh-Hans") }
 func (h *userBubbleTestHost) EngineDisplayLabel(_ locales.Messages, engine string) string {
 	if engine == "" {
 		return "Codex"
@@ -172,10 +181,6 @@ func TestAgentUserMessageBubbleInlineCommandAndMentionRender(t *testing.T) {
 	}
 	ctrl.Host = host
 
-	pv := ctrl.State.EnsurePaneView(blk.ID)
-	sv := ctrl.State.EnsureSessionView(blk.SessionID)
-	tx := locales.In("zh-Hans")
-
 	inlineItem := &AgentRenderItem{
 		ID:     "u-inline",
 		TurnID: "t-1",
@@ -187,33 +192,24 @@ func TestAgentUserMessageBubbleInlineCommandAndMentionRender(t *testing.T) {
 		},
 	}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ui.Column(c.Key("user-bubble-harness")).Fill().Padding(24).Gap(16).Background(p.Canvas).AlignItems(ui.End).Children(func() {
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: inlineItem, PaneW: 720,
-			})
+	view := func() {
+		cp := testPane(ctrl, blk, 720)
+		live.Sync(func() { cp.Pv.Column.Set(720) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Gap(16), style.Background(cp.P.Canvas), style.Align(style.End)).Children(func() {
+			cp.userBubble(inlineItem)
 		})
 	}
 
 	tt := ui.NewTesterWith(view, 760, 220, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetScale(2)
 	tt.Frame()
 
 	// The inline mention must render once inside prose and unreferenced metadata mentions must not show above the text.
-	mentionCount := 0
-	for _, txt := range tt.Texts() {
-		if txt == "@docs/specs/remote-attached-workspaces.md" {
-			mentionCount++
-		}
-	}
-	if mentionCount != 1 {
-		t.Fatalf("expected inline mention chip once without duplicate top chip, got %d; texts=%v", mentionCount, tt.Texts())
+	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "@docs/specs/remote-attached-workspaces.md"); n != 1 {
+		t.Fatalf("expected inline mention chip once without duplicate top chip, got %d; texts=%v", n, tt.Texts())
 	}
 	if tt.HasText("@README.md") {
 		t.Fatalf("unexpected legacy top mention chip @README.md; texts=%v", tt.Texts())
@@ -228,7 +224,7 @@ func TestAgentUserMessageBubbleInlineCommandAndMentionRender(t *testing.T) {
 		t.Fatalf("missing inline mention rect; texts=%v", tt.Texts())
 	}
 	// Click the inline @mention chip and verify file preview opens.
-	tt.ClickAt(mentionRect.X+mentionRect.W*0.5, mentionRect.Y+mentionRect.H*0.5)
+	tt.ClickAt(ui.Point{X: mentionRect.X + mentionRect.W*0.5, Y: mentionRect.Y + mentionRect.H*0.5})
 	tt.Frame()
 	if host.openedCnt != 1 || filepath.Clean(host.openedFile.Path) != filepath.Clean(specPath) {
 		t.Fatalf("expected click on inline mention to open %q, got cnt=%d target=%+v", specPath, host.openedCnt, host.openedFile)
@@ -298,8 +294,6 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 		layout:                    &kit.WorkspaceLayout{Blocks: map[string]*kit.UIBlock{blk.ID: blk}},
 	}
 	ctrl.Host = host
-	pv := ctrl.State.EnsurePaneView(blk.ID)
-	sv := ctrl.State.EnsureSessionView(blk.SessionID)
 	tx := locales.In("zh-Hans")
 
 	fileCit := citpkg.Serialize(citpkg.Citation{
@@ -369,16 +363,12 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 		},
 	}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ui.Column(c.Key("user-bubble-gallery")).Fill().Padding(24).Gap(14).Background(p.Canvas).AlignItems(ui.End).Children(func() {
+	view := func() {
+		cp := testPane(ctrl, blk, 720)
+		live.Sync(func() { cp.Pv.Column.Set(720) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Gap(14), style.Background(cp.P.Canvas), style.Align(style.End)).Children(func() {
 			for _, it := range items {
-				ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-					Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-					BlockID: blk.ID, ProjectRoot: root, Item: it, PaneW: 720,
-				})
+				cp.userBubble(it)
 			}
 		})
 	}
@@ -386,6 +376,7 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 	tt := ui.NewTesterWith(view, 760, 560, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetScale(2)
 	tt.Frame()
 
@@ -503,9 +494,8 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 		layout:                    &kit.WorkspaceLayout{Blocks: map[string]*kit.UIBlock{blk.ID: blk}},
 	}
 	ctrl.Host = host
-	sv := ctrl.State.EnsureSessionView(blk.SessionID)
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tx := locales.In("en")
+	tx := locales.In("zh-Hans")
 
 	ctrl.AgentAttachFiles(blk.ID, imgPath, vidPath, audPath, logPath)
 	cits := citpkg.Collect(pv.Draft)
@@ -531,21 +521,18 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 		t.Fatalf("expected zero top-tray media items when all are inline citations, got %+v", topMedia)
 	}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ui.Column(c.Key("user-inline-media-gallery")).Fill().Padding(24).Gap(12).Background(p.Canvas).AlignItems(ui.End).Children(func() {
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: item, PaneW: 720,
-			})
+	view := func() {
+		cp := testPane(ctrl, blk, 720)
+		live.Sync(func() { cp.Pv.Column.Set(720) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Gap(12), style.Background(cp.P.Canvas), style.Align(style.End)).Children(func() {
+			cp.userBubble(item)
 		})
 	}
 
 	tt := ui.NewTesterWith(view, 760, 400, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetScale(2)
 	tt.Frame()
 
@@ -637,9 +624,6 @@ func TestAgentUserCitationCardsFitNarrowBubble(t *testing.T) {
 		md:                        markdownui.New(&userBubbleMDHost{}),
 		layout:                    &kit.WorkspaceLayout{Blocks: map[string]*kit.UIBlock{blk.ID: blk}},
 	}
-	sv := ctrl.State.EnsureSessionView(blk.SessionID)
-	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tx := locales.In("zh-Hans")
 	fileItem := &AgentRenderItem{
 		ID:     "u-narrow-file-citation",
 		TurnID: "t-narrow-file",
@@ -662,30 +646,20 @@ func TestAgentUserCitationCardsFitNarrowBubble(t *testing.T) {
 
 	const windowW float32 = 400
 	const padding float32 = 16
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ui.Column(c.Key("narrow-citation-gallery")).Fill().Padding(padding).Gap(12).
-			Background(p.Canvas).AlignItems(ui.End).Children(func() {
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: fileItem, PaneW: windowW,
-			})
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: quoteItem, PaneW: windowW,
-			})
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: mixedItem, PaneW: windowW,
-			})
+	view := func() {
+		cp := testPane(ctrl, blk, windowW)
+		live.Sync(func() { cp.Pv.Column.Set(windowW) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(padding), style.Gap(12), style.Background(cp.P.Canvas), style.Align(style.End)).Children(func() {
+			cp.userBubble(fileItem)
+			cp.userBubble(quoteItem)
+			cp.userBubble(mixedItem)
 		})
 	}
 
 	tt := ui.NewTesterWith(view, 400, 960, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetScale(2)
 	tt.Frame()
 
@@ -741,8 +715,6 @@ func TestAgentUserMessageInlineSkillFallbackWhenCatalogColdOrAgentsPrefixed(t *t
 	}
 	ctrl.Host = host
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	sv := ctrl.State.EnsureSessionView(blk.SessionID)
-	tx := locales.In("zh-Hans")
 
 	coldItem := &AgentRenderItem{
 		ID:     "u-cold-skill",
@@ -759,25 +731,19 @@ func TestAgentUserMessageInlineSkillFallbackWhenCatalogColdOrAgentsPrefixed(t *t
 		Skills: []agentproto.SkillInput{{Name: "agents-skills:lang-refactor", Path: skillPath}},
 	}
 
-	view := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ui.Column(c.Key("cold-skill-gallery")).Fill().Padding(24).Gap(12).Background(p.Canvas).AlignItems(ui.End).Children(func() {
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: coldItem, PaneW: 420,
-			})
-			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				BlockID: blk.ID, ProjectRoot: root, Item: prefixedItem, PaneW: 420,
-			})
+	view := func() {
+		cp := testPane(ctrl, blk, 720)
+		live.Sync(func() { cp.Pv.Column.Set(720) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Gap(12), style.Background(cp.P.Canvas), style.Align(style.End)).Children(func() {
+			cp.userBubble(coldItem)
+			cp.userBubble(prefixedItem)
 		})
 	}
 
 	tt := ui.NewTesterWith(view, 460, 220, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetScale(2)
 	tt.Frame()
 
@@ -793,7 +759,7 @@ func TestAgentUserMessageInlineSkillFallbackWhenCatalogColdOrAgentsPrefixed(t *t
 		t.Fatalf("expected 2 inline $lang-refactor chips, got %d; access=%v", len(skillRects), tt.AccessAll())
 	}
 	for i, rect := range skillRects {
-		tt.ClickAt(rect.Bounds.X+rect.Bounds.W/2, rect.Bounds.Y+rect.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: rect.Bounds.X + rect.Bounds.W/2, Y: rect.Bounds.Y + rect.Bounds.H/2})
 		tt.Frame()
 		if host.openedCnt != i+1 || filepath.Clean(host.openedFile.Path) != filepath.Clean(skillPath) {
 			t.Fatalf("bubble %d: expected click on cold inline skill to open %q, got cnt=%d target=%+v", i, skillPath, host.openedCnt, host.openedFile)

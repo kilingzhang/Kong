@@ -1,92 +1,72 @@
 package bots
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// renderProfileTabsBar stays above the Bot's profile and its sessions list:
-// the top switch between the two, and the line that parts it from the page.
-func (ctl *Controller) renderProfileTabsBar(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, active int) {
-	side := ctl.host.TouchControlSize(c, 30)
-	ui.Row(c.Key("bot-profile-tabs")).FillWidth().Height(ctl.barHeight(c)).Shrink(0).Padding(0, 2*side+pageEdge+10, 0, pageEdge).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(p.Border)
-		parts := ui.SegmentedBase(c, &st.profileTab, 2)
-		track := parts.Track
-		if track.Changed() {
-			kit.PlayTouchHapticSelection(c)
-			ctl.closeWorkDetail(st)
-		}
-		touch := kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c)
-		trackH, trackPad, trackRadius := float32(30), float32(2), float32(9)
-		segH, segRadius, fontSize := float32(26), float32(7), kit.FontLabel
-		if touch {
-			trackH, trackPad, trackRadius = 36, 3, 10
-			segH, segRadius, fontSize = 30, 8, kit.FontBody
-		}
-		_, _, _, _, _, trackColor, segmentColor, _ := kit.SettingsSurfacesFor(c.Theme())
-		track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor).Border(1, p.Text.Alpha(.08)).Grow(1).MinWidth(0).Label(tx.BotsProfileTabs())
-		handles := ui.Local(track, "segments", func() []ui.Handle { return make([]ui.Handle, 2) })
-		if len(*handles) != 2 {
-			*handles = make([]ui.Handle, 2)
-		}
-		var position float32
-		if kit.MotionContextDisabled(c) {
-			position = track.Jump("selection", float32(st.profileTab))
-		} else {
-			position = track.AnimateTo("selection", float32(st.profileTab), kit.MotionSelectionGlideAnim(kit.MotionContextMode(c)))
-		}
-		labels := [2]string{tx.BotsProfileTabProfile(), tx.BotsProfileTabSessions()}
+// renderTabsBar stays above the Bot's profile and its sessions list: the top
+// switch between the two, and the line that parts it from the page.
+func (v *profile) renderTabsBar() {
+	ctl, p, tx, st := v.ctl, v.p, v.tx, v.st
+	side := kit.WorkspaceControlSize(30)
+	trackH, trackPad, trackRadius := float32(30), float32(2), float32(9)
+	segH, segRadius, fontSize := float32(26), float32(7), kit.FontLabel
+	if kit.UsesTouchControls() || v.phone {
+		trackH, trackPad, trackRadius = 36, 3, 10
+		segH, segRadius, fontSize = 30, 8, kit.FontBody
+	}
+	_, _, _, _, _, ground, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	ui.Row().Key("bot-profile-tabs").Style(s.Width(s.Fill), s.Height(barHeight()), s.NoShrink(true), s.Padding(0, 2*side+pageEdge+10, 0, pageEdge), s.Align(s.Center)).Children(func() {
+		barLine(p)
+		tab := live.Field(func() *int { return &st.profileTab })
+		parts := ui.SegmentedBase(tab)
+		track := parts.Group.Label(tx.BotsProfileTabs()).
+			Style(s.Height(trackH), s.Padding(trackPad), s.Gap(2), s.Radius(trackRadius), s.Background(ground), s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.08)), s.Grow(1), s.MinWidth(0)).
+			OnChange(func() {
+				kit.PlayTouchHapticSelection()
+				ctl.closeWorkDetail(st)
+			})
+		var segments []ui.Element
 		track.Children(func() {
-			for i, label := range labels {
-				c.Key(i)
-				b := parts.Segment(i).Bind(&(*handles)[i]).Label(label).Height(segH).Padding(0, 8).Radius(segRadius).Center().Grow(1).MinWidth(0)
-				if i != st.profileTab && kit.TouchHover(c, b) {
-					b.Background(p.Text.Alpha(.05))
-				} else if i != st.profileTab && b.Pressed() {
-					b.Background(p.Text.Alpha(.08))
-				}
-				kit.ApplyHoverColorTransition(c, b)
-				tone, weight := p.Muted, kit.WeightRegular
-				if i == st.profileTab {
-					tone, weight = p.Text, kit.WeightMedium
-				}
+			for i, label := range []string{tx.BotsProfileTabProfile(), tx.BotsProfileTabSessions()} {
+				b := parts.Segment().Label(label).Style(s.Height(segH), s.Padding(0, 8), s.Radius(segRadius), s.Align(s.Center), s.Justify(s.Center), s.Grow(1), s.MinWidth(0), s.Gap(5),
+					s.FontSize(fontSize), s.FontWeight(kit.WeightRegular), s.TextColor(p.Muted),
+					kit.Hovered(s.Background(p.Text.Alpha(.05))), s.Pressed(s.Background(p.Text.Alpha(.08))),
+					s.Checked(s.Background(s.Transparent), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text)))
+				kit.ApplyHoverColorTransition(b)
 				b.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(5).MinWidth(0).Children(func() {
-						ui.Text(c, label).FontSize(fontSize).FontWeight(weight).TextColor(tone).SingleLine()
-						if i == profileTabSessions && active > 0 {
-							ui.Row(c.Key("count")).Padding(1, 6).Radius(8).Background(p.Accent.Alpha(.16)).AlignItems(ui.Center).Shrink(0).Children(func() {
-								ui.Text(c, strconv.Itoa(active)).FontSize(kit.Smaller(fontSize)).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine().FontFeatures("tnum")
-							})
-						}
-					})
+					ui.Text(label).Style(s.SingleLine(true))
+					if i == profileTabSessions {
+						v.renderWorkCount(kit.Smaller(fontSize))
+					}
 				})
+				segments = append(segments, b)
 			}
 		})
-		track.Draw(func(pa *ui.Painter, _ ui.Rect) {
-			if len(*handles) == 0 {
-				return
-			}
-			pos := max(0, min(position, float32(len(*handles)-1)))
-			left := int(math.Floor(float64(pos)))
-			right := min(left+1, len(*handles)-1)
-			a, b := (*handles)[left].Bounds(c), (*handles)[right].Bounds(c)
-			f := pos - float32(left)
-			r := ui.Rect{X: a.X + (b.X-a.X)*f, Y: a.Y, W: a.W + (b.W-a.W)*f, H: a.H}
-			rim := p.Text.Alpha(.14)
-			if c.Theme().Dark {
-				rim = p.Text.Alpha(.18)
-			}
-			pa.Shadow(r, segRadius, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, .14))
-			pa.Fill(r, segmentColor, segRadius)
-			pa.Stroke(r, rim, segRadius, .5)
+		kit.MarkSegment(track, segments, tab, kit.MotionSelectionGlideAnim(kit.MotionContextMode()), segRadius)
+	})
+}
+
+// renderWorkCount says how many sessions run or wait for the user.
+func (v *profile) renderWorkCount(font float32) {
+	p := v.p
+	live.From(func() int {
+		e := v.bot()
+		return workActiveCount(v.ctl.host.BotWorkSessions(e.ServerID, e.ID))
+	}, func(n int) {
+		if n == 0 {
+			return
+		}
+		ui.Row().Key("count").Style(s.Padding(1, 6), s.Radius(8), s.Background(p.Accent.Alpha(.16)), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Text(strconv.Itoa(n)).Style(s.FontSize(font), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true), s.FontFeatures("tnum"))
 		})
 	})
 }
@@ -98,45 +78,57 @@ const (
 	archivedWorkSearched = 1000
 )
 
-// renderWorkList shows every session a Bot started: a search field that stays
-// in place, and one line per session under what goes on with it.
-func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, list []WorkSession) {
+// workFound is every session a Bot started, as the list shows it.
+type workFound struct {
+	groups []workGroup // those the search asks for
+	total  int         // with those it does not ask for
+	hidden int         // in the archive, not asked for yet
+}
+
+func (v *profile) findWork() workFound {
+	e, st := v.bot(), v.st
 	limit := archivedWorkPage * (1 + st.workMore)
 	if st.workQuery != "" {
 		limit = max(limit, archivedWorkSearched)
 	}
-	archived, total := ctl.host.ArchivedBotWork(e.ServerID, e.ID, limit)
-	list, hidden := append(list, archived...), total-len(archived)
-	ui.Column(c.Key("bot-profile-body-work")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		if len(list) == 0 {
-			renderWorkEmpty(c, p, tx.BotsSessionsEmpty(), tx.BotsSessionsEmptyNote(e.Name))
-			return
-		}
-		groups := workGroups(tx, st.foundWork(tx, list))
-		ui.Box(c.Key("find")).FillWidth().Shrink(0).Padding(pageEdge, pageEdge, 8, pageEdge).Children(func() {
-			ctl.renderPageSearch(c, p, tx, pageSearch{key: "bot-work-search", label: tx.BotsSessionsSearch(), placeholder: tx.BotsSessionsSearchPlaceholder(), query: &st.workQuery, field: &st.workSearch, enter: func() bool {
-				if len(groups) > 0 {
-					ctl.openWork(st, groups[0].list[0])
-				}
-				return len(groups) > 0
-			}})
+	archived, total := v.ctl.host.ArchivedBotWork(e.ServerID, e.ID, limit)
+	list := slices.Concat(v.ctl.host.BotWorkSessions(e.ServerID, e.ID), archived)
+	return workFound{groups: workGroups(v.tx, st.foundWork(v.tx, list)), total: len(list), hidden: total - len(archived)}
+}
+
+// renderWorkList shows every session a Bot started: a search field that stays
+// in place, and one line per session under what goes on with it.
+func (v *profile) renderWorkList() {
+	p, tx, st := v.p, v.tx, v.st
+	found := live.Memo(v.findWork)
+	ui.Column().Key("bot-profile-body-work").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		live.Show(func() bool { return found().total > 0 }, func() {
+			ui.Box().Key("find").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(pageEdge, pageEdge, 8, pageEdge)).Children(func() {
+				pageSearch{key: "bot-work-search", label: tx.BotsSessionsSearch(), placeholder: tx.BotsSessionsSearchPlaceholder(), query: func() *string { return &st.workQuery }, enter: func() bool {
+					groups := v.findWork().groups
+					if len(groups) > 0 {
+						v.openWork(groups[0].list[0])
+					}
+					return len(groups) > 0
+				}}.render(p, tx)
+			})
+			live.Show(func() bool { return len(found().groups) > 0 }, func() { v.renderWorkRows(found) }, func() {
+				renderWorkEmpty(p, tx.BotsSessionsNoMatch(), "")
+			})
+		}, func() {
+			live.From(func() string { return v.bot().Name }, func(name string) { renderWorkEmpty(p, tx.BotsSessionsEmpty(), tx.BotsSessionsEmptyNote(name)) })
 		})
-		if len(groups) == 0 {
-			renderWorkEmpty(c, p, tx.BotsSessionsNoMatch(), "")
-			return
-		}
-		ctl.renderWorkRows(c, p, tx, e, st, groups, hidden)
 	})
 }
 
 // openWork shows a session here. One in the archive opens in Sessions, for that
 // brings it back.
-func (ctl *Controller) openWork(st *pageState, w WorkSession) {
+func (v *profile) openWork(w WorkSession) {
 	if w.Archived {
-		ctl.host.OpenWorkSession(w.ID)
+		v.ctl.host.OpenWorkSession(w.ID)
 		return
 	}
-	ctl.openWorkDetail(st, w.ID)
+	v.ctl.openWorkDetail(v.st, w.ID)
 }
 
 // workGroup is the sessions that stand alike, under one heading.
@@ -166,70 +158,75 @@ func workGroups(tx locales.Messages, list []WorkSession) []workGroup {
 	return slices.DeleteFunc(groups, func(g workGroup) bool { return len(g.list) == 0 })
 }
 
-// renderWorkRows draws the lines of the groups that are in view.
-func (ctl *Controller) renderWorkRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, groups []workGroup, hidden int) {
-	type line struct {
-		key string
-		g   *workGroup // a heading
-		w   WorkSession
-	}
-	var lines []line
-	for i := range groups {
-		lines = append(lines, line{key: "group:" + groups[i].key, g: &groups[i]})
-		for _, w := range groups[i].list {
-			lines = append(lines, line{key: w.ID, w: w})
-		}
-	}
-	if hidden > 0 {
-		lines = append(lines, line{key: "more"})
-	}
-	lines = append(lines, line{key: "end"})
-	_, _, bottom, _ := c.SafeArea()
-	st.workRows.Key = func(i int) any { return lines[i].key }
-	st.workRows.MoveAnimation = nil
-	if !kit.MotionDisabled(ctl.host.Motion(), c) {
-		glide := ui.Smooth
-		st.workRows.MoveAnimation = &glide
-	}
-	ui.List(c.Key("bot-work-list"), &st.workRows, len(lines), func(i int) {
-		switch l := lines[i]; {
-		case l.g != nil:
-			renderWorkHeading(c, p, *l.g, i == 0)
-		case l.key == "more":
-			label := tx.ShowMoreFmt(min(hidden, archivedWorkPage))
-			ui.Box(c.Key("more")).FillWidth().Padding(4, pageEdge).Children(func() {
-				btn := ui.ButtonBase(c.Key("btn")).Height(ctl.host.TouchControlSize(c, 30)).Padding(0, pageInset).Radius(8).AlignItems(ui.Center).Label(label)
-				if kit.TouchHover(c, btn) {
-					btn.Background(p.Hover)
-				}
-				btn.Children(func() {
-					ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
-				})
-				kit.BindTouchClick(c, btn, func() {
-					st.workMore++
-					c.Invalidate()
-				})
-			})
-		case l.key == "end":
-			ui.Box(c.Key("end")).Height(max(16, bottom))
-		default:
-			ctl.renderWorkRow(c, p, tx, e, st, l.w)
-		}
-	}).FillWidth().Grow(1).MinHeight(0).FocusRing(false).Label(tx.BotsProfileTabSessions())
+// workLine is a line of the list: a heading, a session, the way to more of the
+// archive, or the room at the end.
+type workLine struct {
+	key     string
+	heading string
+	count   int  // of the sessions below a heading
+	first   bool // the heading stands below the search field
+	more    int  // sessions a press brings
+	w       WorkSession
 }
 
-func renderWorkHeading(c *ui.Context, p kit.Palette, g workGroup, first bool) {
+func (found workFound) lines() []workLine {
+	var lines []workLine
+	for i, g := range found.groups {
+		lines = append(lines, workLine{key: "group:" + g.key, heading: g.title, count: len(g.list), first: i == 0})
+		for _, w := range g.list {
+			lines = append(lines, workLine{key: w.ID, w: w})
+		}
+	}
+	if found.hidden > 0 {
+		lines = append(lines, workLine{key: "more", more: min(found.hidden, archivedWorkPage)})
+	}
+	return append(lines, workLine{key: "end"})
+}
+
+// renderWorkRows draws the lines that are in view.
+func (v *profile) renderWorkRows(found func() workFound) {
+	c := ui.Current()
+	list := live.List(func() []workLine { return found().lines() }, func(l workLine) string { return l.key }, func(l workLine, _ ui.ListRow) {
+		switch {
+		case l.heading != "":
+			renderWorkHeading(v.p, l)
+		case l.more > 0:
+			v.renderWorkMore(l.more)
+		case l.key == "end":
+			ui.Box().Style(s.Height(func() float32 { return max(16, c.SafeArea().Get().Bottom) }))
+		default:
+			v.renderWorkRow(l.w)
+		}
+	}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Label(v.tx.BotsProfileTabSessions())
+	if !kit.MotionContextDisabled() {
+		list.MoveAnimation(ui.Smooth)
+	}
+	list.TrackScroll(&v.st.workScroll).Key("bot-work-list").FocusRing(false)
+}
+
+func (v *profile) renderWorkMore(n int) {
+	p, label := v.p, v.tx.ShowMoreFmt(n)
+	ui.Box().Style(s.Width(s.Fill), s.Padding(4, pageEdge)).Children(func() {
+		btn := ui.ButtonBase().Key("more").Label(label).Style(s.Height(kit.WorkspaceControlSize(30)), s.Padding(0, pageInset), s.Radius(8), s.Align(s.Center), kit.Hovered(s.Background(p.Hover)))
+		btn.Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Muted), s.SingleLine(true))
+		})
+		kit.BindTouchClick(btn, func() { v.st.workMore++ })
+	})
+}
+
+func renderWorkHeading(p kit.Palette, l workLine) {
 	top := sectionGap - rowPad - 1 // the row above ends with these
-	if first {
+	if l.first {
 		top = 8 // and so does the search field
 	}
 	line, font := rowNote, kit.FontLabel
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		line, font = rowLine, kit.FontBody
 	}
-	ui.Row(c.Key("heading")).FillWidth().Height(top+line+rowTop).Padding(top, pageEdge+pageInset, rowTop, pageEdge+pageInset).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, g.title).FontSize(font).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
-		ui.Text(c, strconv.Itoa(len(g.list))).FontSize(font).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine()
+	ui.Row().Key("heading").Style(s.Width(s.Fill), s.Height(top+line+rowTop), s.Padding(top, pageEdge+pageInset, rowTop, pageEdge+pageInset), s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(l.heading).Style(s.FontSize(font), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true))
+		ui.Text(strconv.Itoa(l.count)).Style(s.FontSize(font), s.FontFeatures("tnum"), s.TextColor(p.Tertiary), s.SingleLine(true))
 	})
 }
 
@@ -237,52 +234,36 @@ func renderWorkHeading(c *ui.Context, p kit.Palette, g workGroup, first bool) {
 type pageSearch struct {
 	key, label, placeholder string
 
-	query *string
-	field *ui.Handle
+	query func() *string
 	enter func() bool // handles Return, or nil
 }
 
-func (ctl *Controller) renderPageSearch(c *ui.Context, p kit.Palette, tx locales.Messages, s pageSearch) {
-	key, query := s.key, s.query
+func (find pageSearch) render(p kit.Palette, tx locales.Messages) {
 	h, font := float32(32), kit.FontBody
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		h, font = 42, kit.FontHeading
 	}
-	focused := s.field.Focused(c)
-	box := ui.Row(c.Key(key)).FillWidth().MinWidth(0).Height(h).Radius(9).Padding(0, cardPad).Gap(markGap).AlignItems(ui.Center)
-	switch {
-	case focused:
-		box.Background(p.SurfaceSubtle).Border(1, p.Accent.Alpha(.55))
-	case box.Hovered():
-		box.Background(p.Text.Alpha(.075)).Border(1, p.Border)
-	default:
-		box.Background(p.Text.Alpha(.04)).Border(1, p.Border.Alpha(.8))
-	}
-	kit.ApplyHoverColorTransition(c, box)
+	query := live.Field(find.query)
+	box := ui.Row().Key(find.key).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(h), s.Radius(9), s.Padding(0, cardPad), s.Gap(markGap), s.Align(s.Center),
+		s.Background(p.Text.Alpha(.04)), s.BorderWidth(1), s.BorderColor(p.Border.Alpha(.8)), kit.Hovered(s.Background(p.Text.Alpha(.075)), s.BorderColor(p.Border)))
+	box.Style(kit.Holds(box.FocusWithin, s.Background(p.SurfaceSubtle), s.BorderColor(p.Accent.Alpha(.55))))
+	kit.ApplyHoverColorTransition(box)
 	box.Children(func() {
-		ui.Box(c.Key(key+"-icon")).Size(markWidth, markWidth).Center().Shrink(0).Children(func() { kit.AgentSearchIcon.DrawView(c, font, p.Tertiary, 0, true) })
-		in := ui.TextInputBase(c.Key(key+"-in"), query).Bind(s.field).Grow(1).FillHeight().MinWidth(0).FontSize(font).
-			TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(s.placeholder).Label(s.label)
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape && *query != "" {
-				*query = ""
-				c.Invalidate()
+		ui.Box().Style(s.Width(markWidth), s.Height(markWidth), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() { kit.AgentSearchIcon.DrawView(font, p.Tertiary, 0, true) })
+		ui.TextInputBase(query).Placeholder(find.placeholder).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEscape && query.Peek() != "" {
+				query.Set("")
 				return true
 			}
-			return k.Key == ui.KeyEnter && k.Mods == 0 && s.enter != nil && s.enter()
+			return k.Key == ui.KeyEnter && k.Mods == 0 && find.enter != nil && find.enter()
+		}).Key(find.key+"-in").Label(find.label).
+			Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(font), s.TextColor(p.Text), s.PlaceholderColor(p.Tertiary))
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			clean := ui.ButtonBase().Key(find.key+"-clear").Style(s.Width(h-12), s.Height(h-12), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.TextColor(p.Tertiary), kit.Hovered(s.TextColor(p.Text))).TabStop(false).Label(tx.BotsSearchClear())
+			clean.Children(func() { kit.CloseIcon.DrawView(10, s.Color{}, 0, true) })
+			clean.OnClick(func() { query.Set("") })
 		})
-		if *query != "" {
-			clean := ui.ButtonBase(c.Key(key+"-clear")).Size(h-12, h-12).Radius(7).Center().Shrink(0).TabStop(false).Label(tx.BotsSearchClear())
-			tone := p.Tertiary
-			if kit.TouchHover(c, clean) {
-				tone = p.Text
-			}
-			clean.Children(func() { kit.CloseIcon.DrawView(c, 10, tone, 0, true) })
-			clean.OnClick(func() {
-				*query = ""
-				c.Invalidate()
-			})
-		}
 	})
 }
 
@@ -312,9 +293,10 @@ var (
 // renderWorkRow draws one session as a line that opens it here. Under the
 // pointer its time makes room for what can be done with it; a finger, which
 // cannot hover, always finds the menu at the end.
-func (ctl *Controller) renderWorkRow(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
-	sid, title := w.ID, workSessionTitle(tx, w)
-	touch := kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c)
+func (v *profile) renderWorkRow(w WorkSession) {
+	c, ctl, p, tx := ui.Current(), v.ctl, v.p, v.tx
+	title := workSessionTitle(tx, w)
+	touch := kit.UsesTouchControls() || v.phone
 	size := workRowPointer
 	if touch {
 		size = workRowTouch
@@ -324,60 +306,58 @@ func (ctl *Controller) renderWorkRow(c *ui.Context, p kit.Palette, tx locales.Me
 	if stop {
 		room += size.button + 2
 	}
-	at := ""
-	if !w.Running {
-		at = kit.ChatListTime(tx, w.UpdatedAt, c.Now())
-	}
-	notes := workNotes(tx, p, w)
-	if touch && at != "" { // the menu has its place
-		notes, at = append(notes, workNote{at, p.Tertiary}), ""
-	}
-	items := func() []kit.ActionSheetItem { return ctl.workSessionMenuItems(tx, e, w) }
-	ui.Box(c.Key("bot-work-line")).FillWidth().Padding(0, pageEdge, 1, pageEdge).Children(func() {
-		row := ui.Box(c.Key("row")).FillWidth().MinWidth(0).Radius(9)
-		over := kit.TouchHover(c, row)
+	at := live.Of(func() string { return kit.ChatListTime(tx, w.UpdatedAt, c.Now()) })
+	items := func() []kit.ActionSheetItem { return ctl.workSessionMenuItems(tx, v.bot(), w) }
+	ui.Box().Key("bot-work-line").Style(s.Width(s.Fill), s.Padding(0, pageEdge, 1, pageEdge)).Children(func() {
+		row := ui.Box().Key("row").Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(9), kit.Hovered(s.Background(p.Hover)))
+		kit.ApplyHoverColorTransition(row)
 		row.Children(func() {
-			open := ui.ButtonBase(c.Key("open")).Row().FillWidth().MinWidth(0).Padding(size.padV, pageInset).Gap(markGap).AlignItems(ui.Start).Radius(9).
-				Label(title).Description(workSpoken(tx, p, w))
-			switch {
-			case open.Pressed():
-				row.Background(p.Pressed)
-			case over:
-				row.Background(p.Hover)
-			}
-			kit.ApplyHoverColorTransition(c, row)
+			open := ui.ButtonBase().Key("open").Label(title).Description(workSpoken(tx, p, w)).
+				Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(size.padV, pageInset), s.Gap(markGap), s.Align(s.Start), s.Radius(9))
+			row.Style(kit.Holds(kit.Down(open), s.Background(p.Pressed)))
 			// The last button stands right below the close button of the profile.
-			end := (ctl.host.TouchControlSize(c, 30) - size.button) / 2
-			acts := ui.Row(c.Key("acts")).Absolute().Top(size.padV + (size.line1-size.button)/2).Right(end).Gap(2).AlignItems(ui.Center)
-			shown := touch || over || acts.FocusWithin()
-			if !shown {
-				acts.Opacity(0)
+			end := (kit.WorkspaceControlSize(30) - size.button) / 2
+			acts := ui.Row().Key("acts").Style(s.Position(s.Absolute), s.Top(size.padV+(size.line1-size.button)/2), s.Right(end), s.Gap(2), s.Align(s.Center))
+			idle := live.Just(false)
+			if !touch {
+				over := kit.Over(row)
+				idle = func() bool { return !over() && !acts.FocusWithin() }
+				acts.Style(s.When(idle, s.Opacity(0)))
 			}
 			open.Children(func() {
-				ui.Box(c.Key("lead")).Height(size.line1).Center().Shrink(0).Children(func() { ctl.renderWorkMark(c, p, tx, w) })
-				ui.Column(c).Grow(1).MinWidth(0).Gap(size.between).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Height(size.line1).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, title).FontSize(size.title).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Row(c.Key("end")).Shrink(0).MinWidth(room).Justify(ui.End).Children(func() {
-							if at != "" && !shown {
-								ui.Text(c, at).FontSize(size.note).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine()
+				ui.Box().Key("lead").Style(s.Height(size.line1), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() { renderWorkMark(p, tx, w) })
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(size.between)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(size.line1), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(title).Style(s.FontSize(size.title), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+						ui.Row().Key("end").Style(s.NoShrink(true), s.MinWidth(room), s.Justify(s.End)).Children(func() {
+							if touch || w.Running {
+								return
 							}
+							ui.Show(idle, func() {
+								ui.Text(at).Style(s.FontSize(size.note), s.FontFeatures("tnum"), s.TextColor(p.Tertiary), s.SingleLine(true))
+							})
 						})
 					})
-					ui.Row(c).FillWidth().MinWidth(0).Height(size.line2).AlignItems(ui.Center).Children(func() { renderWorkNotes(c, p, notes, size.note) })
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(size.line2), s.Align(s.Center)).Children(func() {
+						live.From(func() []workNote {
+							notes := workNotes(tx, p, w)
+							if touch && !w.Running && at() != "" { // the menu has its place
+								notes = append(notes, workNote{at(), p.Tertiary})
+							}
+							return notes
+						}, func(notes []workNote) { renderWorkNotes(p, notes, size.note) })
+					})
 				})
 			})
-			kit.BindTouchClick(c, open, func() {
-				ctl.host.TouchHapticSelection(c)
-				ctl.openWork(st, w)
-			})
-			ctl.host.AttachAdaptiveContextMenuLazy(c, p, open, "bot-work-menu-"+sid, title, items)
+			press(open, func() { v.openWork(w) })
+			ctl.host.AttachAdaptiveContextMenuLazy(p, open, "bot-work-menu-"+w.ID, title, items)
 			acts.Children(func() {
+				small := s.Of(s.Width(size.button), s.Height(size.button), s.Radius(7))
 				if stop {
-					ctl.quietButton(c, p, "stop", tx.BotsWorkStop(), kit.AgentStopIcon).Size(size.button, size.button).Radius(7).OnClick(func() { ctl.stopWork(tx, e, w) })
+					quietButton(p, "stop", tx.BotsWorkStop(), kit.AgentStopIcon).Style(small).OnClick(func() { ctl.stopWork(tx, v.bot(), w) })
 				}
-				more := ctl.quietButton(c, p, "more", tx.BotsMoreActions(title), kit.RDMoreIcon).Size(size.button, size.button).Radius(7)
-				ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bot-work-more-"+sid, title, items)
+				more := quietButton(p, "more", tx.BotsMoreActions(title), kit.RDMoreIcon).Style(small)
+				ctl.host.AttachAdaptiveMenuButtonLazy(p, more, "bot-work-more-"+w.ID, title, items)
 			})
 		})
 	})
@@ -385,14 +365,14 @@ func (ctl *Controller) renderWorkRow(c *ui.Context, p kit.Palette, tx locales.Me
 
 // renderWorkEmpty stands in place of the list: under the planet with a note, or
 // in words alone for a search that finds nothing.
-func renderWorkEmpty(c *ui.Context, p kit.Palette, title, note string) {
-	ui.Column(c.Key("bot-work-empty")).FillWidth().AlignItems(ui.Center).Gap(4).Padding(24, 12, 8, 12).Children(func() {
+func renderWorkEmpty(p kit.Palette, title, note string) {
+	ui.Column().Key("bot-work-empty").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4), s.Padding(24, 12, 8, 12)).Children(func() {
 		if note != "" {
-			kit.RenderEmptyMark(c, p).Margin(0, 0, 6, 0)
+			kit.RenderEmptyMark(p).Style(s.Margin(0, 0, 6, 0))
 		}
-		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).TextAlign(ui.Center)
+		ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Muted), s.TextAlign(s.Center))
 		if note != "" {
-			ui.Text(c, note).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Tertiary).TextAlign(ui.Center)
+			ui.Text(note).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.TextColor(p.Tertiary), s.TextAlign(s.Center))
 		}
 	})
 }

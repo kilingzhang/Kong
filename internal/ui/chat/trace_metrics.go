@@ -1,9 +1,8 @@
 package chat
 
 import (
+	"slices"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/agentchat"
 )
@@ -86,86 +85,65 @@ func inspectAgentWorkGroup(items []*AgentRenderItem) agentWorkGroupStats {
 	return st
 }
 
-func AgentLiveThinkingRawElapsedMs(c *ui.Context, gs *AgentTimelineGroupState, activeID string, items []*AgentRenderItem) int64 {
-	if gs.activeItemID != activeID || gs.started.IsZero() {
-		start := c.Now()
-		for i := len(items) - 1; i >= 0; i-- {
-			if items[i] == nil {
-				continue
-			}
-			ts := items[i].StartedAtMs
-			if ts <= 0 {
-				ts = items[i].SentAtMs
-			}
-			if ts > 0 {
-				start = time.UnixMilli(ts)
-				break
-			}
-		}
-		gs.activeItemID = activeID
-		gs.started = start
+// beganAt is when item began, zero when that is not known.
+func beganAt(item *AgentRenderItem) time.Time {
+	ms := item.StartedAtMs
+	if ms <= 0 {
+		ms = item.SentAtMs
 	}
-	elapsedMs := c.Now().Sub(gs.started).Milliseconds()
-	if elapsedMs < 0 {
-		elapsedMs = 0
+	if ms <= 0 {
+		return time.Time{}
 	}
-	if !c.WindowHidden() {
-		now := c.Now()
-		if gs.nextTick.IsZero() || !now.Before(gs.nextTick) {
-			gs.nextTick = now.Add(time.Second)
-			c.After(time.Second)
-		}
-	}
-	return elapsedMs
+	return time.UnixMilli(ms)
 }
 
-func AgentLiveGroupElapsedMs(c *ui.Context, gs *AgentTimelineGroupState, groupID string, items []*AgentRenderItem) int64 {
-	if gs.activeItemID != groupID || gs.started.IsZero() {
-		start := c.Now()
-		var sumMs int64
-		for _, it := range items {
-			if it == nil {
+// clock is since when what is named of goes on. begin says it the first time.
+func (gs *AgentTimelineGroupState) clock(of string, begin func() time.Time) time.Time {
+	if gs.activeItemID != of || gs.started.IsZero() {
+		gs.activeItemID, gs.started = of, begin()
+	}
+	return gs.started
+}
+
+// thinksFor is how many milliseconds the last of items, the thought activeID, goes
+// on at now.
+func (gs *AgentTimelineGroupState) thinksFor(now time.Time, activeID string, items []*AgentRenderItem) int64 {
+	since := gs.clock(activeID, func() time.Time {
+		for _, item := range slices.Backward(items) {
+			if item == nil {
 				continue
 			}
-			if it.DurationMs > 0 {
-				sumMs += it.DurationMs
-			}
-			ts := it.StartedAtMs
-			if ts <= 0 {
-				ts = it.SentAtMs
-			}
-			if ts > 0 {
-				t := time.UnixMilli(ts)
-				if t.Before(start) {
-					start = t
-				}
+			if at := beganAt(item); !at.IsZero() {
+				return at
 			}
 		}
-		if sumMs > 0 && c.Now().Sub(start).Milliseconds() < sumMs {
-			start = c.Now().Add(-time.Duration(sumMs) * time.Millisecond)
-		}
-		gs.activeItemID = groupID
-		gs.started = start
-	}
-	elapsedMs := c.Now().Sub(gs.started).Milliseconds()
-	if elapsedMs < 0 {
-		elapsedMs = 0
-	}
-	var sumMs int64
-	for _, it := range items {
-		if it != nil && it.DurationMs > 0 {
-			sumMs += it.DurationMs
+		return now
+	})
+	return max(0, now.Sub(since).Milliseconds())
+}
+
+// worksFor is how many milliseconds the work in items, known as of, goes on at now.
+func (gs *AgentTimelineGroupState) worksFor(now time.Time, of string, items []*AgentRenderItem) int64 {
+	var sum int64
+	for _, item := range items {
+		if item != nil && item.DurationMs > 0 {
+			sum += item.DurationMs
 		}
 	}
-	if sumMs > elapsedMs {
-		elapsedMs = sumMs
-	}
-	if !c.WindowHidden() {
-		now := c.Now()
-		if gs.nextTick.IsZero() || !now.Before(gs.nextTick) {
-			gs.nextTick = now.Add(time.Second)
-			c.After(time.Second)
+	since := gs.clock(of, func() time.Time {
+		begin := now
+		for _, item := range items {
+			if item == nil {
+				continue
+			}
+			if at := beganAt(item); !at.IsZero() && at.Before(begin) {
+				begin = at
+			}
 		}
-	}
-	return elapsedMs
+		if before := now.Add(-time.Duration(sum) * time.Millisecond); before.Before(begin) {
+			begin = before
+		}
+		return begin
+	})
+	return max(sum, now.Sub(since).Milliseconds())
 }

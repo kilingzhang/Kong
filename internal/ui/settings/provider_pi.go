@@ -5,10 +5,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -101,75 +103,66 @@ func (s *Controller) refreshPiProviderStatusFor(serverID string, refresh bool) {
 	})
 }
 
-func (s *Controller) piAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	sid := s.SettingsPreviewServerID()
-	state := s.piProviderStateFor(sid)
-	hasControl := s.host.HasControlBackendFor(sid)
-	s.ensurePiProviderStatusFor(sid)
-	st := state.Status
-
-	kit.SettingsHeading(c, p, tx.PiAccountHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.PiAccountStatusTitle(), piAccountStatusText(tx, st, state), func() {
-			kit.SettingsButton(c, "pi-account-refresh", p, tx.CodexAccountRefreshAction()).
-				Disabled(!hasControl || state.Busy).
-				OnClick(func() { s.refreshPiProviderStatusFor(sid, true) })
+func (s *page) piAccountSettingsSection(p kit.Palette, card style.Color) {
+	c, tx := ui.Current(), s.host.Tx()
+	pi := s.piProviderStateFor(s.target)
+	st := func() agentproto.PiStatus { return pi.Status }
+	loaded := live.Of(func() bool { return pi.Loaded })
+	copies := func(key, label string, text func() string) ui.Element {
+		return kit.SettingsButton(key, p, label).OnClick(func() {
+			c.WriteClipboard(text())
+			s.host.QueueToast("success", tx.ServerCopied(), "")
 		})
+	}
+	live.Sync(func() { s.ensurePiProviderStatusFor(s.target) })
 
-		if state.Err != "" {
-			kit.SettingsRule(c, p)
-			ui.Text(c, state.Err).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable().FillWidth()
-		}
-		if !state.Loaded {
-			return
-		}
-		if !st.Installed {
-			kit.SettingsRule(c, p)
-			ui.Text(c, tx.PiAccountInstallHint()).FontSize(kit.FontLabel).TextColor(p.Muted).FillWidth()
-		}
-		if len(st.AuthProviders) > 0 {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.PiAccountAuthProvidersTitle(), piAuthProviderList(tx, st.AuthProviders), nil)
-		}
-
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.PiAccountModelsTitle(), piModelsSummary(tx, st), nil)
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.PiAccountDefaultModelTitle(), piDefaultModelSummary(tx, st), nil)
-
-		for _, provider := range st.ModelProviders {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, provider.Name, piModelProviderSummary(tx, provider), nil)
-		}
-		for _, warning := range st.Warnings {
-			kit.SettingsRule(c, p)
-			ui.Text(c, warning).FontSize(kit.FontLabel).TextColor(p.Warning).Selectable().FillWidth()
-		}
+	kit.SettingsHeading(p, tx.PiAccountHeading())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.PiAccountStatusTitle(), func() string { return piAccountStatusText(tx, st(), pi) }, func() {
+			kit.SettingsButton("pi-account-refresh", p, tx.CodexAccountRefreshAction()).
+				Disabled(live.Of(func() bool { return !s.host.HasControlBackendFor(s.target) || pi.Busy })).
+				OnClick(func() { s.refreshPiProviderStatusFor(s.target, true) })
+		})
+		noted(p, p.Danger, func() string { return pi.Err })
+		ui.Show(loaded, func() {
+			noted(p, p.Muted, func() string {
+				if st().Installed {
+					return ""
+				}
+				return tx.PiAccountInstallHint()
+			})
+			live.Show(func() bool { return len(st().AuthProviders) > 0 }, func() {
+				kit.SettingsRule(p)
+				kit.SettingsRow(p, tx.PiAccountAuthProvidersTitle(), func() string { return piAuthProviderList(tx, st().AuthProviders) }, nil)
+			})
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, tx.PiAccountModelsTitle(), func() string { return piModelsSummary(tx, st()) }, nil)
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, tx.PiAccountDefaultModelTitle(), func() string { return piDefaultModelSummary(tx, st()) }, nil)
+			live.Each(func() []agentproto.PiModelProvider { return st().ModelProviders }, func(by agentproto.PiModelProvider) string { return by.Name },
+				func(name string, by func() agentproto.PiModelProvider) {
+					kit.SettingsRule(p)
+					kit.SettingsRow(p, name, func() string { return piModelProviderSummary(tx, by()) }, nil)
+				})
+			live.Each(func() []string { return st().Warnings }, func(line string) string { return line }, func(line string, _ func() string) {
+				noted(p, p.Warning, func() string { return line })
+			})
+		})
 	})
 
-	if !state.Loaded {
-		return
-	}
-	kit.SettingsHeading(c, p, tx.PiConfigHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.PiConfigDirTitle(), pathfmt.ShortenHome(st.ConfigDir), func() {
-			kit.SettingsButton(c, "pi-config-copy-dir", p, tx.PiAccountCopyPathAction()).
-				Disabled(strings.TrimSpace(st.ConfigDir) == "").
-				OnClick(func() {
-					c.Services().WriteClipboard(st.ConfigDir)
-					s.host.QueueToast("success", tx.ServerCopied(), "")
-				})
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.PiConfigFilesTitle(), tx.PiConfigFilesDesc(), nil)
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.PiConfigCommandTitle(), tx.PiConfigCommandDesc(), func() {
-			kit.SettingsButton(c, "pi-config-copy-command", p, tx.PiAccountCopyCommandAction()).
-				OnClick(func() {
-					c.Services().WriteClipboard("pi config")
-					s.host.QueueToast("success", tx.ServerCopied(), "")
-				})
+	ui.Show(loaded, func() {
+		kit.SettingsHeading(p, tx.PiConfigHeading())
+		kit.SettingsCard(card, func() {
+			dir := live.Of(func() string { return st().ConfigDir })
+			kit.SettingsRow(p, tx.PiConfigDirTitle(), func() string { return pathfmt.ShortenHome(dir()) }, func() {
+				copies("pi-config-copy-dir", tx.PiAccountCopyPathAction(), dir).Disabled(func() bool { return strings.TrimSpace(dir()) == "" })
+			})
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, tx.PiConfigFilesTitle(), tx.PiConfigFilesDesc(), nil)
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, tx.PiConfigCommandTitle(), tx.PiConfigCommandDesc(), func() {
+				copies("pi-config-copy-command", tx.PiAccountCopyCommandAction(), live.Just("pi config"))
+			})
 		})
 	})
 }

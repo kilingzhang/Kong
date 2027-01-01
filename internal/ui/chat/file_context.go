@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -65,7 +66,7 @@ func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSe
 	if citpkg.RuneLen(text) > citpkg.MaxTextLength {
 		// A numbered range the agent can read itself stands in for its text.
 		if src.StartLine == 0 || !sameMachine {
-			a.Host.QueueToast("warning", a.Host.Msg().AgentCitationTooLong(), "")
+			a.Host.QueueToast("warning", a.Host.Tx().AgentCitationTooLong(), "")
 			return fileChatAddition{}, false
 		}
 		text = ""
@@ -81,7 +82,7 @@ func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSe
 		}
 	}
 	if !sameMachine && text == "" {
-		a.Host.QueueToast("warning", a.Host.Msg().AgentAddToChatOtherMachine(), "")
+		a.Host.QueueToast("warning", a.Host.Tx().AgentAddToChatOtherMachine(), "")
 		return fileChatAddition{}, false
 	}
 
@@ -105,23 +106,23 @@ func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSe
 
 // AddFileToChat attaches the file, folder or excerpt described by src and text
 // to target's composer. Empty text with no line range attaches the whole file.
-func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string) {
+func (a *Controller) AddFileToChat(target *kit.UIBlock, src kit.TextSelectionSource, text string) {
 	add, ok := a.prepareFileChatAddition(target, src, text)
 	if !ok {
 		return
 	}
 	if add.attachPath != "" {
 		a.AgentAttachFiles(target.ID, add.attachPath)
-		a.revealComposerAddition(c, target)
+		a.revealComposerAddition(target)
 		return
 	}
-	a.insertIntoComposer(c, target, citpkg.Serialize(add.citation)+" ", " ")
+	a.insertIntoComposer(target, citpkg.Serialize(add.citation)+" ", " ")
 }
 
 // AddFileToChatAndComment inserts a file citation and opens its comment
 // editor. Cancelling keeps the citation in the composer.
 func (a *Controller) AddFileToChatAndComment(
-	c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string, anchor ui.Rect,
+	target *kit.UIBlock, src kit.TextSelectionSource, text string, anchor ui.Rect,
 ) {
 	add, ok := a.prepareFileChatAddition(target, src, text)
 	if !ok {
@@ -129,7 +130,7 @@ func (a *Controller) AddFileToChatAndComment(
 	}
 	if add.attachPath != "" {
 		a.AgentAttachFiles(target.ID, add.attachPath)
-		a.revealComposerAddition(c, target)
+		a.revealComposerAddition(target)
 		// The attachment is a media citation, so the comment lives on that
 		// citation like any other file reference.
 		pv := a.State.EnsurePaneView(target.ID)
@@ -146,12 +147,11 @@ func (a *Controller) AddFileToChatAndComment(
 			start, _ := AssistantCitationByteRangeToRune(pv.Draft, match.Start, match.End)
 			pv.openAgentCitationComment(match.Citation, start, anchor)
 			a.Host.InvalidateAllWindows()
-			c.Invalidate()
 			return
 		}
 		return
 	}
-	ins := a.insertIntoComposer(c, target, citpkg.Serialize(add.citation)+" ", " ")
+	ins := a.insertIntoComposer(target, citpkg.Serialize(add.citation)+" ", " ")
 	citationStart := ins.Start
 	if strings.HasPrefix(ins.Text, " ") {
 		citationStart++
@@ -159,7 +159,6 @@ func (a *Controller) AddFileToChatAndComment(
 	pv := a.State.EnsurePaneView(target.ID)
 	pv.openAgentCitationComment(add.citation, citationStart, anchor)
 	a.Host.InvalidateAllWindows()
-	c.Invalidate()
 }
 
 // remoteAbsPath accepts the absolute forms of every machine a chat can run on.
@@ -176,13 +175,13 @@ type composerInsertion struct {
 	Text  string
 }
 
-func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text, sep string) composerInsertion {
+func (a *Controller) insertIntoComposer(target *kit.UIBlock, text, sep string) composerInsertion {
 	pv := a.State.EnsurePaneView(target.ID)
-	el := c.Resolve(pv.CompFocus.ComposerHandle)
 	runes := []rune(pv.Draft)
 	start, end := len(runes), len(runes)
-	if el.Valid() {
-		if from, to := el.TextSelection(); to > 0 || el.Focused() {
+	box := pv.composer()
+	if box != nil {
+		if from, to := box.TextSelection(); to > 0 || box.Focused() {
 			start = max(0, min(from, len(runes)))
 			end = max(start, min(to, len(runes)))
 		}
@@ -190,23 +189,23 @@ func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text
 	if start > 0 && runes[start-1] != '\n' && (sep == "\n" || !unicode.IsSpace(runes[start-1])) {
 		text = sep + text
 	}
-	if el.Valid() {
+	if box != nil {
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: start, End: end, Text: text}
 	} else {
 		pv.Draft = string(runes[:start]) + text + string(runes[end:])
 	}
-	a.revealComposerAddition(c, target)
+	a.revealComposerAddition(target)
 	return composerInsertion{Start: start, Text: text}
 }
 
 // revealComposerAddition focuses the composer that just gained content, or says
 // so when it is not on screen.
-func (a *Controller) revealComposerAddition(c *ui.Context, target *kit.UIBlock) {
+func (a *Controller) revealComposerAddition(target *kit.UIBlock) {
 	pv := a.State.EnsurePaneView(target.ID)
-	if el := c.Resolve(pv.CompFocus.ComposerHandle); el.Valid() {
-		el.Focus()
+	if pv.composer() != nil {
+		pv.FocusComposer()
 	} else {
-		a.Host.QueueToast("success", a.Host.Msg().AgentAddedToChat(), "")
+		a.Host.QueueToast("success", a.Host.Tx().AgentAddedToChat(), "")
 	}
 	if layout := a.Host.WorkspaceLayout(); layout != nil {
 		if win := layout.ActiveWindow(); win != nil {
@@ -214,7 +213,6 @@ func (a *Controller) revealComposerAddition(c *ui.Context, target *kit.UIBlock) 
 		}
 	}
 	a.Host.InvalidateAllWindows()
-	c.Invalidate()
 }
 
 func fileCitationTooltip(cit citpkg.Citation) string {
@@ -287,90 +285,70 @@ func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
 	a.Host.OpenFilePreviewFromBlock(blk.ID, root, target)
 }
 
-// renderAgentFileContextChip is an attached file inside a sent message.
-func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitationCardArgs) ui.Element {
-	p, cit := args.P, args.cit
-	label := agentCitationChipLabel(args.Tx, cit)
-	if args.sidebarPreview {
-		label = agentCitationDisplayLabel(args.Tx, cit)
+// fileChip is a file that a message holds.
+type fileChip struct {
+	look
+	At  UserMessageLocation
+	Cit citpkg.Citation
+	// Pics are the pictures that stand above the message's words.
+	Pics *messagePictures
+	// Low is one within a row of a list.
+	Low bool
+}
+
+func (f fileChip) render() {
+	p, tip := f.P, fileCitationTooltip(f.Cit)
+	label := agentCitationChipLabel(f.Tx, f.Cit)
+	if f.Low {
+		label = agentCitationDisplayLabel(f.Tx, f.Cit)
 	}
-	tooltip := fileCitationTooltip(cit)
-	var mediaItem agentproto.MediaInput
-	isMedia := false
-	if m, ok := AgentCitationToMedia(cit); ok {
-		mediaItem = m
-		isMedia = true
-		if agentMediaHasRichPreview(m) {
-			tooltip = args.Tx.AgentPreviewFileTooltip(AgentMediaDisplayName(args.Tx, m))
-		}
+	media, isMedia := AgentCitationToMedia(f.Cit)
+	if isMedia && agentMediaHasRichPreview(media) {
+		tip = f.Tx.AgentPreviewFileTooltip(AgentMediaDisplayName(f.Tx, media))
 	}
 	// A picture above the text has only a mark here, by its number when there
 	// are several.
-	place, above := args.pictures.place(mediaItem)
+	place, above := f.Pics.place(media)
 	text := label
 	if above {
-		label = args.pictures.label(args.Tx, place)
+		label = f.Pics.label(f.Tx, place)
 		text = label
-		if args.pictures.numbered() {
+		if f.Pics.numbered() {
 			text = strconv.Itoa(place + 1)
 		}
 	}
-	renderChip := func() ui.Element {
-		chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
-			AlignSelf(ui.Start).MaxWidthPercent(100).MaxWidth(480).MinWidth(0).Shrink(1).
-			Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
-			Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
-			Role(ui.RoleLink).Label(label).Tooltip(tooltip)
-		if args.sidebarPreview {
-			chip.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight)
+	chip := ui.ButtonBase().Style(refChipLook(p, f.Low)).Role(ui.RoleLink).Label(label).Tooltip(tip).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		switch {
+		case above:
+			f.openMessagePicture(f.At, f.Pics, f.Tx, place)
+		case isMedia:
+			f.Host.PreviewMediaAt(f.At, media, label)
+		default:
+			f.openFileCitation(f.At.BlockID, f.Cit)
 		}
-		if chip.Hovered() || chip.FocusVisible() {
-			chip.Background(p.Accent.Alpha(0.15))
-		}
-		kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
-		chip.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			if above {
-				a.openMessagePicture(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), args.pictures, args.Tx, place)
-				return
-			}
-			if isMedia {
-				a.Host.PreviewMediaAt(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), mediaItem, label)
-				return
-			}
-			a.openFileCitation(args.BlockID, cit)
-		})
-		chip.Children(func() {
-			fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
-			ui.Text(c, text).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnContainer).
-				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-		})
-		return chip
-	}
-	comment := citpkg.Comment(cit)
-	if comment == "" || args.sidebarPreview || args.suppressComment {
-		return renderChip()
-	}
-	return ui.Column(c.Key("file-context-embed-" + args.Key)).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Gap(5).Children(func() {
-		renderChip()
-		ui.Text(c, comment).
-			FontSize(a.Host.ContentFontSize()).LineHeight(a.Host.ProseLineHeight()).
-			TextColor(p.Text).MinWidth(0)
+	})
+	kit.ApplyTouchPressScale(chip, 0.98, kit.MotionContextDisabled())
+	kit.KeepPreviewControlInView(chip, f.Low)
+	chip.Children(func() {
+		fileCitationIcon(f.Cit).View(14, p.AccentOnContainer).Style(s.NoShrink(true))
+		refChipText(p, text)
 	})
 }
 
-// Selecting reports whether text is selected in blockID's pane.
-func (a *Controller) Selecting(blockID string) bool {
-	st := a.PanelSelections[a.selectionHostBlockID(blockID)]
-	return st != nil && st.Text != ""
+// refChipLook is that of what a message refers to, standing in its text.
+func refChipLook(p kit.Palette, low bool) s.Attr {
+	over := s.Background(p.Accent.Alpha(0.15))
+	look := s.Of(
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MaxWidth(480), s.MinWidth(0), s.Padding(5, 8), s.Gap(5), s.Radius(8),
+		s.Background(p.Accent.Alpha(0.08)), s.Cursor(s.CursorPointer), s.Hover(over), s.FocusVisible(over),
+	)
+	if low {
+		look = s.Of(look, s.Padding(0, 8), s.Height(kit.AgentSidebarPreviewControlHeight))
+	}
+	return look
 }
 
-// PanelSelection returns the text selected in blockID's pane and where it came
-// from, when that is a file.
-func (a *Controller) PanelSelection(blockID string) (kit.TextSelectionSource, string, bool) {
-	st := a.PanelSelections[a.selectionHostBlockID(blockID)]
-	if st == nil || st.Text == "" || st.Source.FilePath == "" {
-		return kit.TextSelectionSource{}, "", false
-	}
-	return st.Source, st.Text, true
+func refChipText(p kit.Palette, text string) {
+	ui.Text(text).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.AccentOnContainer), s.SingleLine(true), s.MinWidth(0))
 }

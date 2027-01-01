@@ -109,30 +109,34 @@ func (fp *filePreviewPane) streamsVideo() bool {
 }
 
 // followVideoLine keeps the version that plays in step with what the line
-// carries and what the viewer chose. It runs with every frame that shows the
-// video.
-func (ex *Controller) followVideoLine(c *ui.Context, fp *filePreviewPane) {
+// carries and what the viewer chose, and says whether to look again soon.
+func (ex *Controller) followVideoLine(fp *filePreviewPane) (again bool) {
 	if !fp.streamsVideo() {
-		return
+		return false
 	}
 	s := &fp.mediaView.stream
 	if !s.asked {
 		s.asked = true
 		ex.askVideoLook(fp)
 	}
-	pos, playing, ready, failed := fp.videoState()
+	var pos time.Duration
+	var playing, ready, failed bool
+	movie := fp.mediaView.movie
+	if movie != nil {
+		pos, playing, ready, failed = movie.Position(), movie.IsPlaying(), movie.Ready(), movie.Err() != nil
+	}
 	if failed && s.light {
 		// The file as it is may still play.
 		s.look.Light = nil
 	}
 	if ready && !failed {
 		if s.resumeAt > 0 {
-			fp.seekVideo(s.resumeAt)
+			movie.Seek(s.resumeAt)
 			pos, s.resumeAt = s.resumeAt, 0
 		}
 		if s.resumePlays {
 			s.resumePlays, playing = false, true
-			fp.playVideo()
+			movie.Play()
 		}
 		s.at = pos
 	}
@@ -147,9 +151,7 @@ func (ex *Controller) followVideoLine(c *ui.Context, fp *filePreviewPane) {
 		moved = true
 	}
 	// A paused player that has loaded enough needs no more looks.
-	if !failed && (!ready || playing || moved) {
-		c.After(videoLinePoll)
-	}
+	return !failed && (!ready || playing || moved)
 }
 
 func (ex *Controller) askVideoLook(fp *filePreviewPane) {
@@ -176,44 +178,21 @@ func (ex *Controller) askVideoLook(fp *filePreviewPane) {
 // reopenVideo opens the other version in place of the one that plays, also in
 // the viewer over the window.
 func (ex *Controller) reopenVideo(fp *filePreviewPane) {
-	old := fp.mediaView.videoPlayer
+	old, _ := fp.mediaView.movie.(*ui.VideoPlayer)
 	fp.mediaView.localMediaPath = ex.mediaPath(fp, fp.load.shown)
 	if old == nil {
 		fp.closeVideoPlayer(ex)
 		fp.ensureVideoPlayer(ex)
 		return
 	}
-	fp.mediaView.videoPlayer = nil
+	fp.mediaView.movie = nil
 	fp.ensureVideoPlayer(ex)
-	if fp.mediaView.videoPlayer != nil {
-		ex.host.SwapVideoLightboxPlayer(old, fp.mediaView.videoPlayer)
+	if now, ok := fp.mediaView.movie.(*ui.VideoPlayer); ok {
+		ex.host.SwapVideoLightboxPlayer(old, now)
 	} else {
 		ex.host.ReleaseBorrowedVideoPlayer(old)
 	}
 	old.Close()
-}
-
-func (fp *filePreviewPane) videoState() (pos time.Duration, playing, ready, failed bool) {
-	if player := fp.mediaView.videoPlayer; player != nil {
-		return player.Position(), player.Playing(), player.Ready(), player.Err() != nil
-	}
-	return fp.platformVideoState()
-}
-
-func (fp *filePreviewPane) seekVideo(at time.Duration) {
-	if player := fp.mediaView.videoPlayer; player != nil {
-		player.Seek(at)
-		return
-	}
-	fp.seekPlatformVideo(at)
-}
-
-func (fp *filePreviewPane) playVideo() {
-	if player := fp.mediaView.videoPlayer; player != nil {
-		player.Play()
-		return
-	}
-	fp.playPlatformVideo()
 }
 
 // videoWaitDetail is what there is to say beside a wait for a video: how fast
@@ -246,39 +225,4 @@ func (fp *filePreviewPane) loadedVideo() (parts []kit.LoadedPart) {
 		parts = append(parts, kit.LoadedPart{From: share(part.From), To: share(part.To)})
 	}
 	return parts
-}
-
-// renderVideoQuality is the control that names the version that plays and lets
-// the viewer choose. It shows only where there are two.
-func (ex *Controller) renderVideoQuality(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	s := &fp.mediaView.stream
-	if !fp.streamsVideo() || len(s.look.Light) == 0 {
-		return
-	}
-	label := tx.FilePreviewVideoOriginal()
-	if s.light {
-		label = tx.FilePreviewVideoLight()
-	}
-	height := ex.host.TouchControlSize(c, 28)
-	button := ui.ButtonBase(c.Key("fp-video-quality-"+blockID)).Height(height).Padding(0, 8).Radius(6).Center().Shrink(0).
-		Label(tx.FilePreviewVideoQuality() + ": " + label).Tooltip(tx.FilePreviewVideoQualityHint())
-	if button.Pressed() {
-		button.Background(p.Pressed)
-	} else if kit.TouchHover(c, button) {
-		button.Background(p.Hover)
-	}
-	button.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
-	})
-	item := func(quality videoQuality, name string) filePreviewOverflowItem {
-		return filePreviewOverflowItem{label: name, checked: s.quality == quality, run: func() {
-			s.quality, s.recheck = quality, true
-			ex.host.InvalidateAllWindows()
-		}}
-	}
-	ex.attachPreviewMenu(c, p, button, "fp-video-quality-"+blockID, tx.FilePreviewVideoQuality(), []filePreviewOverflowItem{
-		item(videoAuto, tx.FilePreviewVideoAuto()),
-		item(videoLight, tx.FilePreviewVideoLight()),
-		item(videoOriginal, tx.FilePreviewVideoOriginal()),
-	})
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"testing"
+	"time"
 
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
@@ -21,12 +22,12 @@ type settingsFinger struct {
 	tx locales.Messages
 }
 
-func newSettingsFinger(t *testing.T, height int) *settingsFinger {
+func newSettingsFinger(t *testing.T, height float32) *settingsFinger {
 	t.Helper()
 	a, _, _, tx := newMobileHomeTestApp(t)
 	a.motion = 0
 	a.prefs.Interface.Motion = 0
-	tt := ui.NewTesterWith(a.view, 390, height, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+	tt := ui.NewTesterWith(a.inWindow(), 390, height, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 	tt.SetInsets(59, 0, 34, 0)
 	f := &settingsFinger{phoneFinger: phoneFinger{tt}, t: t, a: a, tx: tx}
 	f.frames(2)
@@ -89,8 +90,8 @@ func TestPhoneSettingsSwipeGoesBackFromEveryPage(t *testing.T) {
 			} else if !f.a.settings.Window.InWindowOpen || !f.a.settings.Nav.ShowCategories {
 				t.Errorf("%s: did not go back to the list: %+v", when, f.a.settings.Nav)
 			}
-			if off := *(&settingsHost{a: f.a}).BackOffset(); off != (ui.Point{}) {
-				t.Errorf("%s: left at %v", when, off)
+			if f.tt.Animating() {
+				t.Errorf("%s: did not come to rest", when)
 			}
 		}
 	}
@@ -116,31 +117,32 @@ func TestPhoneSettingsSwipeLeavesOtherDragsAlone(t *testing.T) {
 	slider := func(category, subpage, label string, value *float64) {
 		t.Helper()
 		f.open(category, subpage)
-		f.a.settings.PageScroll().Y = 0
+		f.a.settings.PageScroll().ScrollTo(0, 0)
 		f.frames(2)
 		at, ok := f.tt.AccessByRole(ui.RoleSlider, label)
 		if !ok {
 			t.Fatalf("no slider %q on %s/%s", label, category, subpage)
 		}
 		if over := at.Bounds.Y - 500; over > 0 {
-			f.a.settings.PageScroll().Y = over
+			f.a.settings.PageScroll().ScrollTo(0, over)
 			f.frames(2)
 			at, _ = f.tt.AccessByRole(ui.RoleSlider, label)
 		}
 		b := at.Bounds
 		f.drag(b.X+10, b.Y+b.H/2, b.W-20, 2)
-		if off := *(&settingsHost{a: f.a}).BackOffset(); off.X != 0 {
-			t.Errorf("dragging %s moved the page by %v", label, off.X)
+		// The interface's size moves its own slider away from the finger.
+		scales := value == &f.a.prefs.Interface.UIScale
+		if now, _ := f.tt.AccessByRole(ui.RoleSlider, label); !scales && now.Bounds.X != b.X {
+			t.Errorf("dragging %s moved the page by %v", label, now.Bounds.X-b.X)
 		}
-		f.tt.FingerUp(b.X+b.W-10, b.Y+b.H/2+2)
+		f.tt.FingerUp(ui.Point{X: b.X + b.W - 10, Y: b.Y + b.H/2 + 2})
 		f.frames(28)
 		f.at("after dragging "+label+" right", category, subpage)
 		right := *value
 		at, _ = f.tt.AccessByRole(ui.RoleSlider, label)
 		b = at.Bounds
 		f.swipe(b.X+b.W-10, b.Y+b.H/2, -(b.W - 20), 2)
-		// The interface's size moves its own slider away from the finger.
-		if value != &f.a.prefs.Interface.UIScale && *value >= right {
+		if !scales && *value >= right {
 			t.Errorf("%s: dragged right %v, then left %v", label, right, *value)
 		}
 	}
@@ -157,17 +159,17 @@ func TestPhoneSettingsSwipeLeavesOtherDragsAlone(t *testing.T) {
 	f.open("general", "shortcuts")
 	f.swipe(150, 640, 40, -260)
 	f.at("after scrolling", "general", "shortcuts")
-	place := f.a.settings.PageScroll().Y
+	place := f.a.settings.PageScroll().Y()
 	if place < 100 {
 		t.Errorf("the page did not scroll: %v", place)
 	}
 	// A swipe given up stays, and leaves the page where it was.
 	f.drag(150, 500, 60, 2)
 	f.frames(10)
-	f.tt.FingerUp(210, 502)
+	f.tt.FingerUp(ui.Point{X: 210, Y: 502})
 	f.frames(28)
 	f.at("after giving up", "general", "shortcuts")
-	if got := f.a.settings.PageScroll().Y; got != place {
+	if got := f.a.settings.PageScroll().Y(); got != place {
 		t.Errorf("a swipe given up scrolled the page from %v to %v", place, got)
 	}
 
@@ -188,7 +190,7 @@ func TestPhoneSettingsSwipeLeavesOtherDragsAlone(t *testing.T) {
 	savePhoneSnapshotPNG(t, dir, "settings-swipe-sheet", f.tt)
 	f.swipe(120, 700, 230, 4)
 	f.at("after swiping on an open choice", "general", "")
-	f.tt.ClickAt(195, 90)
+	f.tt.ClickAt(ui.Point{X: 195, Y: 90})
 	f.frames(28)
 	f.open("advanced", "")
 	f.a.settings.ResetConfirm.Open = true
@@ -204,7 +206,7 @@ func TestPhoneSettingsSwipeLeavesOtherDragsAlone(t *testing.T) {
 		f.open(page[0], page[1])
 		f.drag(120, 420, 170, 4)
 		savePhoneSnapshotPNG(t, dir, "settings-swipe-"+page[0]+"-"+page[1], f.tt)
-		f.tt.FingerUp(290, 424)
+		f.tt.FingerUp(ui.Point{X: 290, Y: 424})
 		f.frames(28)
 		savePhoneSnapshotPNG(t, dir, "settings-swiped-"+page[0]+"-"+page[1], f.tt)
 	}
@@ -216,20 +218,20 @@ func TestSettingsPagesKeepTheirPlace(t *testing.T) {
 	f := newSettingsFinger(t, 560)
 	s := f.a.settingsCtrl()
 	f.open("sessions", "")
-	s.PageScroll().Y = 90
+	s.PageScroll().ScrollTo(0, 90)
 	f.frames(2)
-	left := s.PageScroll().Y
+	left := s.PageScroll().Y()
 	if left <= 0 {
 		t.Fatalf("the Sessions page does not scroll: %+v", s.PageScroll())
 	}
 	s.NavigateSubpage("archive")
 	f.frames(28)
-	if y := s.PageScroll().Y; y != 0 {
+	if y := s.PageScroll().Y(); y != 0 {
 		t.Errorf("a page opened at %v, not at its top", y)
 	}
 	f.swipe(150, 420, 220, 2)
 	f.at("after swiping back", "sessions", "")
-	if y := s.PageScroll().Y; y != left {
+	if y := s.PageScroll().Y(); y != left {
 		t.Errorf("went back to %v, left at %v", y, left)
 	}
 }

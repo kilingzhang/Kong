@@ -283,7 +283,7 @@ func (ctl *Controller) submitFeedbackReportAsync() {
 		if idLabel == "" {
 			idLabel = "ok"
 		}
-		ctl.pushFeedbackToast(ctl.host.Messages(nil).FeedbackSentToastFmt(idLabel))
+		ctl.pushFeedbackToast(ctl.host.Tx().FeedbackSentToastFmt(idLabel))
 		ctl.host.InvalidateAllWindows()
 	}
 

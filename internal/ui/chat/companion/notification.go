@@ -5,10 +5,12 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -110,324 +112,285 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 
 // SentTimeLabel is the time a notification shows for ms.
 func (ctrl *Controller) SentTimeLabel(ms int64, now time.Time) string {
-	if ctrl == nil || ctrl.host == nil || ms <= 0 {
+	if ctrl == nil || ms <= 0 {
 		return ""
 	}
 	return ctrl.host.FormatSentTime(ms, now)
 }
 
 // RenderNotificationRow draws a system-initiated wake or event notification in the timeline.
-func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRowArgs) {
-	if ctrl == nil || args.Item == nil {
-		return
-	}
-	it, tones := args.Item, args.Tones
-	if it.Source == agentproto.TurnItemSourceSubagentWake || len(it.Subagents) > 0 {
-		ctrl.renderSubagentNotificationRow(c, args)
-		return
-	}
-	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
-	timeLabel := ""
-	if ctrl.host != nil {
-		timeLabel = ctrl.host.FormatSentTime(tsMs, c.Now())
-	}
-	key := firstNonEmptyString(it.ItemKey, "notif")
-	if len(it.SystemEvents) > 1 {
-		ui.Column(c.Key("generic-notif-batch-"+key)).FillWidth().MinWidth(0).
-			Radius(8).Padding(6, 10).Gap(5).
-			Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder).Children(func() {
-			for idx, ev := range it.SystemEvents {
-				entryKey := key + "-" + strconv.Itoa(idx)
-				entryItem := &RenderItem{
-					ItemKey: entryKey,
-					Source:  ev.Kind,
-					Status:  firstNonEmptyString(ev.Status, agentproto.SubagentStatusCompleted),
-					Text:    ev.Title,
-					Query:   ev.SourceSessionID,
-					Cwd:     ev.Detail,
-					Output:  ev.Body,
-				}
-				rowTime := ""
-				if idx == 0 {
-					rowTime = timeLabel
-				}
-				ctrl.renderSystemNotificationEntry(c, args, entryKey, entryItem, rowTime, true)
-			}
+func (ctrl *Controller) RenderNotificationRow(args NotificationRowArgs) {
+	c := ui.Current()
+	live.Show(func() bool { return ctrl != nil && args.Item() != nil }, func() {
+		it := live.Of(args.Item)
+		tones := args.Tones
+		if live.Read(func() bool { return it().Source == agentproto.TurnItemSourceSubagentWake || len(it().Subagents) > 0 }) {
+			ctrl.renderSubagentNotificationRow(args)
+			return
+		}
+		tsMs := live.Of(func() int64 { return firstPositiveInt64(it().CompletedAtMs, it().StartedAtMs, it().SentAtMs) })
+		timeLabel := live.Of(func() string {
+			return ctrl.host.FormatSentTime(tsMs(), c.Now())
 		})
-		return
-	}
-	ctrl.renderSystemNotificationEntry(c, args, key, it, timeLabel, false)
+		key := live.Of(func() string { return firstNonEmptyString(it().ItemKey, "notif") })
+		if live.Read(func() bool { return len(it().SystemEvents) > 1 }) {
+			ui.Column().Key("generic-notif-batch-"+key()).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(8), s.Padding(6, 10), s.Gap(5), s.Background(tones.CardBg.Alpha(0.45)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder)).Children(func() {
+				for idx, ev := range live.Read(func() []agentproto.PendingSystemEvent { return it().SystemEvents }) {
+					entryKey := live.Of(func() string { return key() + "-" + strconv.Itoa(idx) })
+					entryItem := live.Of(func() *RenderItem {
+						return &RenderItem{
+							ItemKey: entryKey(),
+							Source:  ev.Kind,
+							Status:  firstNonEmptyString(ev.Status, agentproto.SubagentStatusCompleted),
+							Text:    ev.Title,
+							Query:   ev.SourceSessionID,
+							Cwd:     ev.Detail,
+							Output:  ev.Body,
+						}
+					})
+					rowTime := live.Of(func() string {
+						if idx == 0 {
+							return timeLabel()
+						}
+						return ""
+					})
+					ctrl.renderSystemNotificationEntry(args, live.Read(entryKey), entryItem, rowTime, true)
+				}
+			})
+			return
+		}
+		ctrl.renderSystemNotificationEntry(args, live.Read(key), it, timeLabel, false)
+	})
 }
 
 func (ctrl *Controller) renderSystemNotificationEntry(
-	c *ui.Context,
+
 	args NotificationRowArgs,
 	key string,
-	it *RenderItem,
-	timeLabel string,
+	it func() *RenderItem,
+	timeLabel func() string,
 	nested bool,
 ) {
-	p, tones, tx := args.Palette, args.Tones, args.Tx
-	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
-	label, badge, tooltip := SystemEventNotificationLabel(tx, it)
-	bodyText := strings.TrimSpace(citation.PromptDisplayText(it.Output))
-	linkedSessionID := strings.TrimSpace(it.Query)
-	canOpenSession := linkedSessionID != "" && args.OnOpenSession != nil
-	hasBody := bodyText != ""
+	live.View(func() {
+		p, tones, tx := args.Palette, args.Tones, args.Tx
+		status := live.Of(func() string { return firstNonEmptyString(it().Status, agentproto.SubagentStatusCompleted) })
+		label, badge, tooltip := live.Three(func() (string, string, string) { return SystemEventNotificationLabel(tx, it()) })
+		bodyText := live.Of(func() string { return strings.TrimSpace(citation.PromptDisplayText(it().Output)) })
+		linkedSessionID := live.Of(func() string { return strings.TrimSpace(it().Query) })
+		canOpenSession := live.Of(func() bool { return linkedSessionID() != "" && args.OnOpenSession != nil })
+		hasBody := live.Of(func() bool { return bodyText() != "" })
 
-	docFont12 := kit.FontLabel
-	docFont11 := kit.FontCaption
-	if ctrl.host != nil {
-		docFont12 = ctrl.host.ScaledDocFont(kit.FontLabel)
-		docFont11 = ctrl.host.ScaledDocFont(kit.FontCaption)
-	}
-	expanded := hasBody && ctrl.notifExpanded != nil && ctrl.notifExpanded[key]
-
-	bgAlpha := float32(0.45)
-	padY, padX, gap, radius := float32(6), float32(10), float32(6), float32(8)
-	if nested {
-		bgAlpha = 0.62
-		padY, padX, gap, radius = 5, 8, 5, 7
-	}
-	col := ui.Column(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
-		Radius(radius).Padding(padY, padX).Gap(gap).
-		Background(tones.CardBg.Alpha(bgAlpha)).Border(0.5, tones.CardBorder)
-	if tooltip != "" {
-		col.Tooltip(cleanAgentLabel(tooltip))
-	}
-	col.Children(func() {
-		// A helpline note must read in full, so it wraps instead of truncating and
-		// the status dot stays centered on its first line.
-		wrapsLabel := it.Source == agentproto.TurnItemSourceAnswerWellbeing
-		header := ui.Row(c.Key("generic-notif-hdr-" + key)).FillWidth().MinWidth(0).Gap(8)
-		if wrapsLabel {
-			header = header.AlignItems(ui.Start)
-		} else {
-			header = header.AlignItems(ui.Center)
-		}
-		header.Children(func() {
-			dot := kit.RenderStatusDot(c, 6, SubagentStatusTone(p, tones, status))
-			maxLines := 1
-			if wrapsLabel {
-				maxLines = 3
-				dot.MarginTop(docFont12*0.68 - 3)
-			}
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID: args.BlockID, Source: label, Tone: tones.Secondary, ToneOverride: true, MaxLines: maxLines,
-			}); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				labelText := ui.Text(c, cleanAgentLabel(label)).FontSize(docFont12).TextColor(tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
-				if wrapsLabel {
-					labelText.LineHeight(1.45)
-				} else {
-					labelText.SingleLine().Ellipsis("…")
-				}
-			}
-			if badge != "" {
-				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
-					ui.Text(c, badge).FontSize(docFont11).TextColor(tones.Tertiary).SingleLine()
-				})
-			}
-			if canOpenSession {
-				openBtn := ui.ButtonBase(c.Key("notif-open-"+key)).Padding(2, 7).Radius(6).
-					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
-				openBtn.Children(func() {
-					ui.Text(c, tx.SysNotifOpenSession()).FontSize(docFont11).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-				})
-				target := linkedSessionID
-				onOpen := args.OnOpenSession
-				openBtn.OnClick(func() {
-					onOpen(target)
-					c.Services().Invalidate()
-				})
-			}
-			if hasBody {
-				toggleLabel := tx.SysNotifShowDetails()
-				if expanded {
-					toggleLabel = tx.SysNotifHideDetails()
-				}
-				detBtn := ui.ButtonBase(c.Key("notif-det-"+key)).Padding(2, 6).Radius(6).
-					Background(p.Hover).Label(toggleLabel).Shrink(0)
-				detBtn.Children(func() {
-					ui.Text(c, toggleLabel).FontSize(docFont11).TextColor(tones.Secondary).SingleLine()
-				})
-				k := key
-				detBtn.OnClick(func() {
-					if ctrl.notifExpanded == nil {
-						ctrl.notifExpanded = make(map[string]bool)
-					}
-					ctrl.notifExpanded[k] = !ctrl.notifExpanded[k]
-					c.Services().Invalidate()
-				})
-			}
-			if timeLabel != "" {
-				ui.Text(c, timeLabel).FontSize(docFont11).FontFeatures("tnum").
-					TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			}
+		docFont12 := live.Of(func() float32 {
+			return ctrl.host.ScaledDocFont(kit.FontLabel)
 		})
-		if expanded {
-			ui.Box(c.Key("notif-body-"+key)).FillWidth().MinWidth(0).Padding(6, 8).Radius(6).
-				Background(p.Canvas.Alpha(0.6)).Border(0.5, tones.CardBorder).Children(func() {
-				if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: args.BlockID, Source: bodyText, Tone: tones.Secondary, ToneOverride: true,
-				}); !ok {
-					ui.Text(c, cleanAgentLabel(bodyText)).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-				}
-			})
+		docFont11 := live.Of(func() float32 {
+			return ctrl.host.ScaledDocFont(kit.FontCaption)
+		})
+		expanded := live.Of(func() bool { return hasBody() && ctrl.notifExpanded != nil && ctrl.notifExpanded[key] })
+
+		bgAlpha := float32(0.45)
+		padY, padX, gap, radius := float32(6), float32(10), float32(6), float32(8)
+		if nested {
+			bgAlpha = 0.62
+			padY, padX, gap, radius = 5, 8, 5, 7
 		}
+		col := ui.Column().Key("generic-notif-"+key).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(radius), s.Padding(padY, padX), s.Gap(gap), s.Background(tones.CardBg.Alpha(bgAlpha)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder))
+		if live.Read(func() bool { return tooltip() != "" }) {
+			col.Tooltip(live.Of(func() string { return cleanAgentLabel(tooltip()) }))
+		}
+		col.Children(func() {
+			// A helpline note must read in full, so it wraps instead of truncating and
+			// the status dot stays centered on its first line.
+			wrapsLabel := live.Of(func() bool { return it().Source == agentproto.TurnItemSourceAnswerWellbeing })
+			ui.Row().Key("generic-notif-hdr-"+key).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), live.Style(func() s.Attr {
+				if wrapsLabel() {
+					return s.Align(s.Start)
+				}
+				return s.Align(s.Center)
+			})).Children(func() {
+				dot := kit.RenderStatusDot(6, live.Of(func() s.Color { return SubagentStatusTone(p, tones, status()) }))
+				maxLines := live.Of(func() int {
+					if wrapsLabel() {
+						return 3
+					}
+					return 1
+				})
+				dot.Style(live.Style(func() s.Attr {
+					if wrapsLabel() {
+						return s.Margin(docFont12()*0.68-3, 0, 0, 0)
+					}
+					return s.Of()
+				}))
+				live.Show(func() bool { return strings.TrimSpace(label()) != "" }, func() {
+					ctrl.host.RenderAgentMarkdown(AgentMarkdownOpts{
+						BlockID: args.BlockID, Source: label, Tone: tones.Secondary, ToneOverride: true, MaxLines: maxLines,
+					}).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0))
+				}, func() {
+					ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0))
+				})
+				live.Show(func() bool { return badge() != "" }, func() {
+					ui.Box().Style(s.Padding(1, 6), s.Radius(99), s.Background(p.Hover), s.NoShrink(true)).Children(func() {
+						ui.Text(badge).Style(s.FontSize(docFont11), s.TextColor(tones.Tertiary), s.SingleLine(true))
+					})
+				})
+				live.Show(canOpenSession, func() {
+					openBtn := ui.ButtonBase().Key("notif-open-"+key).Style(s.Padding(2, 7), s.Radius(6), s.Background(p.Accent.Alpha(0.12)), s.NoShrink(true)).Label(tx.SysNotifOpenSession())
+					openBtn.Children(func() {
+						ui.Text(tx.SysNotifOpenSession()).Style(s.FontSize(docFont11), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
+					})
+					target := linkedSessionID
+					onOpen := args.OnOpenSession
+					openBtn.OnClick(func() {
+						onOpen(target())
+					})
+				})
+				live.Show(hasBody, func() {
+					toggleLabel := live.Of(func() string {
+						if expanded() {
+							return tx.SysNotifHideDetails()
+						}
+						return tx.SysNotifShowDetails()
+					})
+					detBtn := ui.ButtonBase().Key("notif-det-"+key).Style(s.Padding(2, 6), s.Radius(6), s.Background(p.Hover), s.NoShrink(true)).Label(toggleLabel)
+					detBtn.Children(func() {
+						ui.Text(toggleLabel).Style(s.FontSize(docFont11), s.TextColor(tones.Secondary), s.SingleLine(true))
+					})
+					k := key
+					detBtn.OnClick(func() {
+						if ctrl.notifExpanded == nil {
+							ctrl.notifExpanded = make(map[string]bool)
+						}
+						ctrl.notifExpanded[k] = !ctrl.notifExpanded[k]
+					})
+				})
+				live.Show(func() bool { return timeLabel() != "" }, func() {
+					ui.Text(timeLabel).Style(s.FontSize(docFont11), s.FontFeatures("tnum"), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+				})
+			})
+			live.Show(expanded, func() {
+				ui.Box().Key("notif-body-"+key).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(6, 8), s.Radius(6), s.Background(p.Canvas.Alpha(0.6)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder)).Children(func() {
+					ctrl.host.RenderAgentMarkdown(AgentMarkdownOpts{
+						MaxLines: live.Just(0), BlockID: args.BlockID, Source: bodyText, Tone: tones.Secondary, ToneOverride: true,
+					})
+				})
+			})
+		})
 	})
 }
 
-func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args NotificationRowArgs) {
-	t, p, tones, tx, blockID, it := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item
-	meta, sess := ctrl.SubagentMetaForItem(it)
-	title := FormatSubagentDisplayTitle(meta, sess)
-	status := firstNonEmptyString(it.Status, meta.Status, agentproto.SubagentStatusCompleted)
-	statusLabel := SubagentStatusLabel(tx, status)
-
-	model := meta.Model
-	effort := meta.ReasoningEffort
-	branch := meta.Branch
-	worktree := meta.WorktreePath
-	envLabel := meta.RemoteEnvironmentLabel
-	promptSource := strings.TrimSpace(meta.Message)
-	fallbackResult := meta.Result
-	if sess != nil {
-		selection := sess.EffectiveUserSelection()
-		model = firstNonEmptyString(model, selection.Model)
-		effort = firstNonEmptyString(effort, selection.Effort)
-		if sess.ProviderSubagent != nil {
-			branch = firstNonEmptyString(branch, sess.ProviderSubagent.Branch)
-			worktree = firstNonEmptyString(worktree, sess.ProviderSubagent.WorktreePath)
-			envLabel = firstNonEmptyString(envLabel, sess.ProviderSubagent.RemoteEnvironmentLabel)
-			if promptSource == "" {
-				promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
-			}
-			if fallbackResult == "" {
-				fallbackResult = sess.ProviderSubagent.Result
-			}
+// renderSubagentNotificationRow says that a helper is done, or waits, and what
+// it said.
+func (ctrl *Controller) renderSubagentNotificationRow(args NotificationRowArgs) {
+	c := ui.Current()
+	t, p, tones, tx, blockID := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID
+	type note struct {
+		subagentCardText
+		target, key, card string
+		face              string // the seed of its character
+		at                int64
+	}
+	now := live.Memo(func() note {
+		it := args.Item()
+		meta, sess := ctrl.SubagentMetaForItem(it)
+		v := ctrl.resolveSubagentRowView(SubagentRowArgs{Tx: tx, BlockID: blockID}, it, subagentRowIDs{})
+		n := note{
+			subagentCardText: v.subagentCardText,
+			card:             firstNonEmptyString(it.ItemKey, it.ID),
+			face:             firstNonEmptyString(kit.SubagentSeed(meta), it.ItemKey),
+			at:               firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs),
 		}
-	}
-
-	previewSource := firstNonEmptyString(it.Text, fallbackResult)
-	promptSource = citation.PromptDisplayText(promptSource)
-	previewSource = citation.PromptDisplayText(previewSource)
-	_, _, elapsedMs, _ := SubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
-	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
-	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs)
-	timeLabel := ctrl.host.FormatSentTime(tsMs, c.Now())
-
-	targetID := ""
-	if sess != nil && sess.ID != "" {
-		targetID = sess.ID
-	}
-	canOpen := targetID != ""
-	rowKey := "subagent-notif-" + firstNonEmptyString(it.ItemKey, targetID, "item")
-
-	borderCol := tones.CardBorder
-	if status == agentproto.SubagentStatusFailed {
-		borderCol = p.Danger.Alpha(0.28)
-	}
-
-	var row ui.Element
-	var hovered, pressed bool
-	if canOpen {
-		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
-			Radius(9).Padding(7, 10, 7, 9).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
-			Label(cleanAgentLabel(title) + " · " + statusLabel).
-			Description(tx.AgentSubagentOpenHint())
-		switch {
-		case btn.Pressed():
-			btn.Background(p.Pressed).Border(0.5, borderCol)
-			pressed = true
-		case btn.Hovered():
-			btn.Background(p.Hover).Border(0.5, borderCol)
-			hovered = true
-		default:
-			btn.Background(tones.CardBg.Alpha(0.55)).Border(0.5, borderCol)
+		if sess != nil {
+			n.target, n.face = sess.ID, kit.HelperSeed(sess)
 		}
-		target := targetID
-		btn.OnClick(func() {
-			ctrl.OpenSubagentPane(target, blockID)
-			c.Services().Invalidate()
-		})
-		row = btn
-	} else {
-		row = ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).
-			Radius(9).Padding(7, 10, 7, 9).Gap(9).AlignItems(ui.Center).
-			Background(tones.CardBg.Alpha(0.55)).Border(0.5, borderCol)
-	}
-
-	activeRow := hovered || pressed
-	metaCol := ctrl.host.TraceMetaColor(t.Dark, p, activeRow)
-	seed := firstNonEmptyString(kit.SubagentSeed(meta), it.ItemKey)
-	if sess != nil {
-		seed = kit.HelperSeed(sess)
-	}
-
-	row.Children(func() {
-		kit.RenderHelperFace(c, seed, status, 26)
-
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(ctrl.host.ScaledDocFont(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(p.Text).
-						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		n.seed = ""
+		n.key = "subagent-notif-" + firstNonEmptyString(it.ItemKey, n.target, "item")
+		// The note says how the helper went as it was written.
+		n.status = firstNonEmptyString(it.Status, meta.Status, agentproto.SubagentStatusCompleted)
+		n.statusLabel = SubagentStatusLabel(tx, n.status)
+		result := meta.Result
+		if sess != nil && sess.ProviderSubagent != nil {
+			result = firstNonEmptyString(result, sess.ProviderSubagent.Result)
+		}
+		n.prompt = citation.PromptDisplayText(n.prompt)
+		n.result = citation.PromptDisplayText(firstNonEmptyString(it.Text, result))
+		return n
+	})
+	failed := func() bool { return now().status == agentproto.SubagentStatusFailed }
+	live.From(func() (ids struct{ target, key, card string }) {
+		ids.target, ids.key, ids.card = now().target, now().key, now().card
+		return ids
+	}, func(ids struct{ target, key, card string }) {
+		look := s.Of(s.Width(s.Fill), s.MinWidth(0), s.Radius(9), s.Padding(7, 10, 7, 9), s.Gap(9), s.Align(s.Center),
+			s.Background(tones.CardBg.Alpha(0.55)), s.BorderWidth(0.5), s.BorderColor(live.Of(func() s.Color {
+				if failed() {
+					return p.Danger.Alpha(0.28)
 				}
-				if envLabel != "" {
-					ui.Box(c).Padding(1, 5).Radius(99).
-						Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).
-						Children(func() {
-							ui.Text(c, envLabel).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-						})
+				return tones.CardBorder
+			})))
+		var row ui.Element
+		if ids.target == "" {
+			row = ui.Row().Key(ids.key).Style(look)
+		} else {
+			row = ui.ButtonBase().Key(ids.key).
+				Style(look, s.Justify(s.Start), s.Hover(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))).
+				Label(live.Of(func() string { return cleanAgentLabel(now().title) + " · " + now().statusLabel })).
+				Description(tx.AgentSubagentOpenHint()).
+				OnClick(func() { ctrl.OpenSubagentPane(ids.target, blockID) })
+		}
+		over, down := kit.Over(row), kit.Down(row)
+		small := live.Of(func() float32 { return ctrl.host.ScaledDocFont(kit.FontLabel) })
+		row.Children(func() {
+			live.From(func() string { return now().face }, func(seed string) {
+				kit.RenderHelperFace(seed, func() string { return now().status }, 26)
+			})
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ctrl.agentLine(blockID, func() string { return now().title }, live.Just(p.Text))
+					env := live.Of(func() string { return now().envLabel })
+					live.Show(func() bool { return env() != "" }, func() {
+						ui.Box().Style(s.Padding(1, 5), s.Radius(99), s.Background(p.Accent.Alpha(0.10)), s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.24)), s.NoShrink(true)).
+							Children(func() {
+								ui.Text(env).Style(s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
+							})
+					})
+				})
+				tone := live.Of(func() s.Color {
+					if failed() {
+						return p.Danger
+					}
+					return tones.Secondary
+				})
+				live.Show(func() bool { return strings.TrimSpace(now().result) != "" }, func() {
+					ctrl.host.RenderAgentMarkdown(AgentMarkdownOpts{
+						BlockID: blockID, Source: live.Of(func() string { return now().result }), Tone: live.Read(tone),
+						ToneOverride: true, Preview: true, MaxLines: live.Just(1),
+					})
+				}, func() {
+					ui.Text(live.Of(func() string { return now().statusLabel })).Style(s.FontSize(small), s.TextColor(tone), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill), s.MinWidth(0))
+				})
+			})
+			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+				live.Show(func() bool { return strings.TrimSpace(now().result) != "" }, func() {
+					ui.Text(live.Of(func() string { return now().statusLabel })).Style(s.FontSize(small), s.SingleLine(true), s.NoShrink(true), s.TextColor(live.Of(func() s.Color {
+						if failed() {
+							return p.Danger
+						}
+						return tones.Tertiary
+					})))
+				})
+				at := live.Of(func() string { return ctrl.host.FormatSentTime(now().at, c.Now()) })
+				live.Show(func() bool { return at() != "" }, func() {
+					ui.Text(at).Style(s.FontSize(small), s.FontFeatures("tnum"), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+				})
+				if ids.target != "" {
+					ctrl.host.RenderTraceChevron(nil, live.Of(func() s.Color { return ctrl.host.TraceMetaColor(t.Dark, p, over() || down()) }))
 				}
 			})
-
-			detailLine := strings.TrimSpace(previewSource)
-			if detailLine == "" {
-				detailLine = statusLabel
-			}
-			detailColor := tones.Secondary
-			if status == agentproto.SubagentStatusFailed {
-				detailColor = p.Danger
-			}
-			if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID: args.BlockID, Source: previewSource, Tone: detailColor,
-				ToneOverride: true, Preview: true, MaxLines: 1,
-			}); !ok {
-				ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).TextColor(detailColor).
-					SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
-			}
 		})
-
-		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if strings.TrimSpace(previewSource) != "" {
-				statusCol := tones.Tertiary
-				if status == agentproto.SubagentStatusFailed {
-					statusCol = p.Danger
-				}
-				ui.Text(c, statusLabel).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).TextColor(statusCol).SingleLine().Shrink(0)
-			}
-			if timeLabel != "" {
-				ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).FontFeatures("tnum").
-					TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			}
-			if canOpen {
-				ctrl.host.RenderTraceChevron(c, 0, metaCol)
-			}
+		ctrl.renderSubagentCard(row, subagentCardArgs{
+			t: t, p: p, tones: tones, tx: tx, rowKey: ids.card, blockID: blockID,
+			now:     func() subagentCardText { return now().subagentCardText },
+			elapsed: ctrl.elapsedLabel(args.Item, live.Just(false)),
 		})
-	})
-
-	ctrl.renderSubagentCard(c, row, subagentTooltipArgs{
-		t: t, p: p, tones: tones, tx: tx,
-		rowKey: firstNonEmptyString(it.ItemKey, it.ID),
-		title:  title, model: model, effort: effort, statusLabel: statusLabel,
-		elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,
-		envLabel: envLabel, blockID: args.BlockID,
-		promptSource: promptSource, resultSource: previewSource,
-		status: status,
 	})
 }

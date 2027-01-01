@@ -7,11 +7,13 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -99,7 +101,7 @@ func (d *Controller) sendFilesTo(server, name string) {
 func (d *Controller) filesSent(offer int, paths []string, sent int, name string) {
 	st := &d.SendFiles
 	here := st.offer == offer
-	tx := d.host.Msg()
+	tx := d.host.Tx()
 	if sent == 0 && here && st.Open {
 		st.problem = tx.RemoteDesktopFilesFailed()
 		if d.host.WakeState(st.to) == gateway.WakeFailed {
@@ -152,99 +154,93 @@ func forgetShared(paths []string) {
 	}
 }
 
-// RenderSendFilesSheet renders the sheet when it is open.
-func (d *Controller) RenderSendFilesSheet(c *ui.Context, p kit.Palette) {
+// RenderSendFilesSheet is the sheet, for as long as it is open.
+func (d *Controller) RenderSendFilesSheet(p kit.Palette) {
 	st := &d.SendFiles
-	if !st.Open {
-		return
-	}
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	kit.DialogBase(c.Key("send-files-sheet"), &st.Open, func(backdrop, panel ui.Element) {
-		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			borderAlpha = .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 400)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(.4)).Gap(12).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "send-files-sheet", Sheet: sheet, Open: &st.Open, OnDismiss: d.closeSendFiles, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, d.closeSendFiles)
-			tx := d.host.Tx(c)
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, tx.SendFilesTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, filesLine(tx, st.paths, st.size)).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
-			})
-			d.renderSendTargets(c, p, tx)
-			if st.problem != "" {
-				ui.Text(c, st.problem).FontSize(kit.FontLabel).TextColor(p.Danger)
-			}
+	kit.Dialog(live.Field(func() *bool { return &st.Open }), kit.DialogOpts{
+		Key: "send-files-sheet", Title: d.host.Tx().SendFilesTitle(),
+		Width: 400, Radius: 14, Top: 18, Side: 18, Bottom: 18, Gap: 12,
+		Shadow: s.BoxShadow{Y: 18, Blur: 48, Color: s.RGBA(0, 0, 0, .4)},
+		Shut:   d.closeSendFiles,
+	}, func(ui.Element, kit.DialogRoom) {
+		ui.Shortcut(0, ui.KeyEscape, d.closeSendFiles)
+		tx := d.host.Tx()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.NoShrink(true)).Children(func() {
+			ui.Text(tx.SendFilesTitle()).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+			ui.Text(live.Of(func() string { return filesLine(tx, st.paths, st.size) })).
+				Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"))
+		})
+		d.renderSendTargets(p, tx)
+		live.Show(func() bool { return st.problem != "" }, func() {
+			ui.Text(live.Of(func() string { return st.problem })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger))
 		})
 	})
 }
 
-func (d *Controller) renderSendTargets(c *ui.Context, p kit.Palette, tx locales.Messages) {
+func (d *Controller) renderSendTargets(p kit.Palette, tx locales.Messages) {
 	st := &d.SendFiles
-	some := false
+	computers := live.Of(func() []deviceItem {
+		return slices.DeleteFunc(d.yourDeviceItems(tx), func(item deviceItem) bool { return item.self || item.server == "" })
+	})
 	// The list is wider than the words over it by what a row has beside its own.
-	ui.Scroll(c.Key("send-files-computers")).AlignSelf(ui.Stretch).Margin(0, -10).Shrink(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			for _, item := range d.yourDeviceItems(tx) {
-				if item.self || item.server == "" {
-					continue
-				}
-				some = true
-				d.renderSendTarget(c, p, tx, item)
-			}
+	ui.ScrollView().Key("send-files-computers").Style(s.AlignSelf(s.Stretch), s.Margin(0, -10), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			live.Each(computers, func(item deviceItem) string { return item.id }, func(_ string, item func() deviceItem) {
+				live.View(func() { d.renderSendTarget(p, tx, live.Read(item)) })
+			})
 		})
 	})
-	if !some && st.to == "" {
-		ui.Text(c, tx.SendFilesNoComputer()).FontSize(kit.FontBody).TextColor(p.Muted)
+	live.Show(func() bool { return len(computers()) == 0 && st.to == "" }, func() {
+		ui.Text(tx.SendFilesNoComputer()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+	})
+}
+
+// sendTarget is how a computer stands as the place that files go to.
+type sendTarget struct {
+	status deviceStatus
+	word   string
+	// picked says the files go there, and can that they may.
+	picked, can bool
+}
+
+func (d *Controller) sendTarget(tx locales.Messages, p kit.Palette, item deviceItem) sendTarget {
+	st := &d.SendFiles
+	status := d.deviceItemStatus(tx, p, item)
+	at := sendTarget{
+		status: status, word: status.word, picked: st.to == item.server,
+		can: st.to == "" && (status.online || status.pulsing || d.host.CanWake(item.server)),
 	}
+	if at.picked && st.moving {
+		at.word = tx.RemoteDesktopFilesSending(len(st.paths))
+	}
+	return at
 }
 
 // renderSendTarget is one computer. One that is off can be picked when another
 // can wake it.
-func (d *Controller) renderSendTarget(c *ui.Context, p kit.Palette, tx locales.Messages, item deviceItem) {
-	st := &d.SendFiles
-	status := d.deviceItemStatus(tx, p, item)
-	picked := st.to == item.server
-	can := st.to == "" && (status.online || status.pulsing || d.host.CanWake(item.server))
-	word := status.word
-	if picked && st.moving {
-		word = tx.RemoteDesktopFilesSending(len(st.paths))
+func (d *Controller) renderSendTarget(p kit.Palette, tx locales.Messages, item deviceItem) {
+	at := live.Read(func() sendTarget { return d.sendTarget(tx, p, item) })
+	row := ui.ButtonBase().Key("send-files-to-"+item.id).Label(item.name+", "+at.word).
+		Style(s.AlignSelf(s.Stretch), s.MinHeight(kit.WorkspaceControlSize(40)), s.Padding(8, 10), s.Radius(10), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).
+		Disabled(!at.can && !at.picked)
+	if at.can {
+		row.Style(kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed)))
 	}
-	row := ui.ButtonBase(c.Key("send-files-to-"+item.id)).Label(item.name+", "+word).AlignSelf(ui.Stretch).
-		MinHeight(d.host.TouchControlSize(c, 40)).Padding(8, 10).Radius(10).Gap(12).AlignItems(ui.Center).Justify(ui.Start).
-		Disabled(!can && !picked)
-	if row.Pressed() && can {
-		row.Background(p.Pressed)
-	} else if can && kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	if !can && !picked {
-		row.Opacity(0.45)
-	}
+	row.Style(s.Disabled(s.Opacity(.225)))
 	row.Children(func() {
-		kit.PlatformDeviceIcon(item.kind).DrawView(c, 20, p.Muted, 0, true)
-		ui.Text(c, item.name).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-			busy := status.pulsing || picked
-			dot := status.dot
-			if picked {
+		kit.PlatformDeviceIcon(item.kind).DrawView(20, p.Muted, 0, true)
+		ui.Text(item.name).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			dot := at.status.dot
+			if at.picked {
 				dot = p.Accent
 			}
-			kit.RenderPixelStateDot(c, 7, dot, dot.Mix(ui.Hex("#ffffff"), 0.28), busy, d.host.MotionDisabled(c))
-			ui.Text(c, word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			kit.RenderPixelStateDot(7, dot, dot.Mix(s.Hex("#ffffff"), .28), at.status.pulsing || at.picked, kit.MotionContextDisabled())
+			ui.Text(at.word).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 		})
 	})
 	row.OnClick(func() {
-		d.host.TouchHapticSelection(c)
+		kit.PlayTouchHapticSelection()
 		d.sendFilesTo(item.server, item.name)
 	})
 }

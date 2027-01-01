@@ -3,7 +3,6 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
@@ -41,9 +40,8 @@ type Controller struct {
 	fullscreenCard       *agentCardFullscreen
 	answerUI             answerUIStore
 	text                 textPace
+	links                linkStore
 	mcpAppApprovedTools  map[string]map[string]bool
-	titleThemeMu         sync.Mutex
-	titleThemes          map[agentTitleThemeKey]*markdown.Theme
 
 	notices agentNoticeLog
 }

@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -21,7 +23,7 @@ type OwnerRow struct {
 	Says string
 	Icon kit.IconRef
 	// Face is the picture of a Bot, in place of the icon.
-	Face *kit.BotFace
+	Face kit.BotFace
 	// Open is nil when there is nothing to open.
 	Open func()
 }
@@ -60,205 +62,242 @@ func (g helperGroups) empty() bool {
 
 // renderOwnerSection says what the chat is part of. A run of a schedule lists
 // the schedule's other runs under it.
-func (ctrl *Controller) renderOwnerSection(c *ui.Context, tc *cardRenderCtx, owner OwnerRow, runs []agentproto.Session, total int) {
-	p, tones, tx, blk, st := tc.p, tc.tones, tc.tx, tc.blk, tc.st
-	sec := tc.beginSection("td-sec-owner-" + blk.ID)
-	tc.trackDynamic(sec)
-	sec.Children(func() {
-		btn := ui.ButtonBase(c.Key("td-owner-" + blk.ID)).FillWidth().Label(owner.Says).Disabled(owner.Open == nil)
-		ctrl.styleRow(c, btn, p, tc.surf, false, owner.Open == nil)
-		btn.Children(func() {
-			if owner.Face != nil {
-				kit.RenderBotPicture(c, *owner.Face, 16)
-			} else {
-				owner.Icon.StandardView(c, tones.Secondary).Shrink(0)
-			}
-			ui.Text(c, owner.Says).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if owner.Open != nil {
-				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			}
-		})
-		if owner.Open != nil {
-			btn.Tooltip(tx.HelperGoToOwnerHint()).OnClick(func() {
-				st.DismissTransient()
-				owner.Open()
+func (ctrl *Controller) renderOwnerSection(tc *cardRenderCtx, owner func() OwnerRow, runs func() []agentproto.Session, total func() int) {
+	live.View(func() {
+		p, tones, tx, blk, st := tc.p, tc.tones, tc.tx, tc.blk, tc.st
+		sec := tc.beginSection("td-sec-owner-" + blk.ID)
+		tc.trackDynamic(sec)
+		sec.Children(func() {
+			btn := ui.ButtonBase().Key("td-owner-" + blk.ID).Style(style.Width(style.Fill)).Label(live.Of(func() string { return owner().Says })).Disabled(live.Of(func() bool { return owner().Open == nil }))
+			ctrl.styleRow(btn, p, tc.surf, false, live.Read(func() bool { return owner().Open == nil }))
+			btn.Children(func() {
+				live.Show(func() bool { return owner().Face.ID != "" }, func() {
+					live.View(func() {
+						kit.RenderBotPicture(live.Read(func() kit.BotFace { return owner().Face }), 16)
+					})
+				}, func() {
+					live.View(func() {
+						live.Read(func() kit.IconRef { return owner().Icon }).StandardView(tones.Secondary).Style(style.NoShrink(true))
+					})
+				})
+				ui.Text(live.Of(func() string { return owner().Says })).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+				live.Show(func() bool { return owner().Open != nil }, func() {
+					kit.WSChevronRightIcon.StandardView(tones.Tertiary).Style(style.NoShrink(true))
+				})
 			})
-		}
-
-		earlier := slices.DeleteFunc(slices.Clone(runs), func(s agentproto.Session) bool { return s.ID == tc.sess.ID })
-		if total -= len(runs) - len(earlier); len(earlier) == 0 {
-			return
-		}
-		ctrl.sectionTitle(c, tc, tx.HelperEarlierRuns())
-		shown, _ := ResolveLineageWindow(len(earlier), st.Layout.RunsVisibleCount)
-		now := time.Now()
-		ctrl.renderRows(c, tc, "td-runs-scroll-"+blk.ID, &st.Layout.RunsScroll, func() {
-			for i := range earlier[:shown] {
-				ctrl.renderHelperRow(c, tc, &earlier[i], kit.ChatTime(tx, time.UnixMilli(earlier[i].CreatedAt), now))
+			if live.Read(func() bool { return owner().Open != nil }) {
+				btn.Tooltip(tx.HelperGoToOwnerHint()).OnClick(func() {
+					st.DismissTransient()
+					owner().Open()
+				})
 			}
+
+			earlier := live.Memo(func() []agentproto.Session {
+				return slices.DeleteFunc(slices.Clone(runs()), func(s agentproto.Session) bool { return s.ID == tc.sess().ID })
+			})
+			live.Show(func() bool { return len(earlier()) > 0 }, func() {
+				ctrl.sectionTitle(tc, tx.HelperEarlierRuns())
+				shown := live.Read(func() int {
+					shown, _ := ResolveLineageWindow(len(earlier()), st.Layout.RunsVisibleCount)
+					return shown
+				})
+				ctrl.renderRows(tc, "td-runs-scroll-"+blk.ID, &st.Layout.RunsScroll, func() {
+					for i := range shown {
+						sess := nth(earlier, i)
+						ctrl.renderHelperRow(tc, sess, live.Of(func() string { return kit.ChatTime(tx, time.UnixMilli(sess().CreatedAt), time.Now()) }))
+					}
+				})
+				ctrl.renderShowMore(tc, "td-runs-more-"+blk.ID, live.Read(func() int { return total() - (len(runs()) - len(earlier())) - shown }), &st.Layout.RunsVisibleCount)
+			})
 		})
-		ctrl.renderShowMore(c, tc, "td-runs-more-"+blk.ID, total-shown, &st.Layout.RunsVisibleCount)
 	})
 }
 
 // renderHelpersSection lists the helpers of the chat: those that need the user,
 // those at work, and folded those that are done.
-func (ctrl *Controller) renderHelpersSection(c *ui.Context, tc *cardRenderCtx, g helperGroups) {
-	tx, blk, st := tc.tx, tc.blk, tc.st
-	sec := tc.beginSection("td-sec-helpers-" + blk.ID)
-	tc.trackDynamic(sec)
-	sec.Children(func() {
-		title := tx.HelpersTitle()
-		if all := len(g.waiting) + len(g.working); all > 0 {
-			title += " · " + strconv.Itoa(all)
-		}
-		ctrl.sectionTitle(c, tc, title)
-		if active := slices.Concat(g.waiting, g.working); len(active) > 0 {
-			shown, hidden := ResolveLineageWindow(len(active), st.Layout.ActiveVisibleCount)
-			ctrl.renderRows(c, tc, "td-helpers-active-"+blk.ID, &st.Layout.ActiveScroll, func() {
-				for _, s := range active[:shown] {
-					ctrl.renderHelperRow(c, tc, s, "")
+func (ctrl *Controller) renderHelpersSection(tc *cardRenderCtx, g func() helperGroups) {
+	live.View(func() {
+		tx, blk, st := tc.tx, tc.blk, tc.st
+		sec := tc.beginSection("td-sec-helpers-" + blk.ID)
+		tc.trackDynamic(sec)
+		sec.Children(func() {
+			title := live.Of(func() string {
+				title := tx.HelpersTitle()
+				if all := len(g().waiting) + len(g().working); all > 0 {
+					title += " · " + strconv.Itoa(all)
 				}
+				return title
 			})
-			ctrl.renderShowMore(c, tc, "td-helpers-active-more-"+blk.ID, hidden, &st.Layout.ActiveVisibleCount)
-		}
-		total := len(g.finished) + g.archivedTotal
-		if total == 0 {
-			return
-		}
-		ctrl.renderFinishedToggle(c, tc, total, g.failed)
-		if !st.MenusB.PrevAgentsExpanded {
-			return
-		}
-		done := make([]agentproto.Session, 0, len(g.finished)+len(g.archived))
-		for _, s := range g.finished {
-			done = append(done, *s)
-		}
-		done = append(done, g.archived...)
-		shown, _ := ResolveLineageWindow(len(done), st.Layout.PrevVisibleCount)
-		ctrl.renderRows(c, tc, "td-helpers-done-"+blk.ID, &st.Layout.PrevScroll, func() {
-			for i := range done[:shown] {
-				ctrl.renderHelperRow(c, tc, &done[i], "")
+			live.View(func() {
+				ctrl.sectionTitle(tc, live.Read(title))
+			})
+			if active := live.Read(func() []*agentproto.Session { return slices.Concat(g().waiting, g().working) }); len(active) > 0 {
+				shown, hidden := live.Two(func() (int, int) { return ResolveLineageWindow(len(active), st.Layout.ActiveVisibleCount) })
+				ctrl.renderRows(tc, "td-helpers-active-"+blk.ID, &st.Layout.ActiveScroll, func() {
+					live.View(func() {
+						for _, s := range live.Read(func() []*agentproto.Session { return active[:shown()] }) {
+							ctrl.renderHelperRow(tc, live.Just(s), live.Just(""))
+						}
+					})
+				})
+				live.View(func() {
+					ctrl.renderShowMore(tc, "td-helpers-active-more-"+blk.ID, live.Read(hidden), &st.Layout.ActiveVisibleCount)
+				})
 			}
+			total := live.Of(func() int { return len(g().finished) + g().archivedTotal })
+			live.Show(func() bool { return total() != 0 }, func() {
+				ctrl.renderFinishedToggle(tc, live.Read(total), live.Read(func() int { return g().failed }))
+				if live.Read(func() bool { return !st.MenusB.PrevAgentsExpanded }) {
+					return
+				}
+				done := live.Memo(func() []agentproto.Session {
+					done := make([]agentproto.Session, 0, len(g().finished)+len(g().archived))
+					for _, s := range g().finished {
+						done = append(done, *s)
+					}
+					return append(done, g().archived...)
+				})
+				shown := live.Read(func() int {
+					shown, _ := ResolveLineageWindow(len(done()), st.Layout.PrevVisibleCount)
+					return shown
+				})
+				ctrl.renderRows(tc, "td-helpers-done-"+blk.ID, &st.Layout.PrevScroll, func() {
+					for i := range shown {
+						ctrl.renderHelperRow(tc, nth(done, i), live.Just(""))
+					}
+				})
+				ctrl.renderShowMore(tc, "td-helpers-done-more-"+blk.ID, live.Read(func() int { return total() - shown }), &st.Layout.PrevVisibleCount)
+			})
 		})
-		ctrl.renderShowMore(c, tc, "td-helpers-done-more-"+blk.ID, total-shown, &st.Layout.PrevVisibleCount)
 	})
 }
 
-func (ctrl *Controller) sectionTitle(c *ui.Context, tc *cardRenderCtx, title string) {
-	ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(tc.tones.Tertiary).SingleLine()
+// nth tells the chat at a place of a list, which may just have become shorter.
+func nth(list func() []agentproto.Session, i int) func() *agentproto.Session {
+	return func() *agentproto.Session {
+		if l := list(); i < len(l) {
+			return &l[i]
+		}
+		return &agentproto.Session{}
+	}
+}
+
+func (ctrl *Controller) sectionTitle(tc *cardRenderCtx, title string) {
+	ui.Row().Style(style.Width(style.Fill), style.Padding(2, 8), style.Align(style.Center)).Children(func() {
+		ui.Text(title).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightStrong), style.FontFeatures("tnum"), style.TextColor(tc.tones.Tertiary), style.SingleLine(true))
 	})
 }
 
 // renderRows draws a list that scrolls by itself, or with its sheet on a phone.
-func (ctrl *Controller) renderRows(c *ui.Context, tc *cardRenderCtx, key string, scroll *ui.ScrollState, rows func()) {
+func (ctrl *Controller) renderRows(tc *cardRenderCtx, key string, scroll *ui.ScrollState, rows func()) {
 	if tc.inSheet {
-		ui.Column(c).FillWidth().Gap(2).Children(rows)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(rows)
 		return
 	}
-	ui.Scroll(c.Key(key)).FillWidth().MaxHeight(LineageMaxListHeight).TrackScroll(scroll).ScrollbarAxes(false, true).Children(func() {
-		ui.Column(c).FillWidth().Gap(2).Children(rows)
+	ui.ScrollView().Key(key).Style(style.Width(style.Fill), style.MaxHeight(LineageMaxListHeight)).TrackScroll(scroll).ScrollbarAxes(false, true).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(rows)
 	})
 }
 
 // renderShowMore shows the next ones of a list that has hidden more of them.
-func (ctrl *Controller) renderShowMore(c *ui.Context, tc *cardRenderCtx, key string, hidden int, visible *int) {
+func (ctrl *Controller) renderShowMore(tc *cardRenderCtx, key string, hidden int, visible *int) {
 	if hidden <= 0 {
 		return
 	}
 	label := tc.tx.ShowMoreFmt(min(hidden, LineagePageCount))
-	btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(label)
-	ctrl.styleRow(c, btn, tc.p, tc.surf, false, false)
+	btn := ui.ButtonBase().Key(key).Style(style.Width(style.Fill)).Label(label)
+	ctrl.styleRow(btn, tc.p, tc.surf, false, false)
 	btn.Children(func() {
-		kit.NewTabIcon.StandardView(c, tc.tones.Tertiary).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tc.tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.NewTabIcon.StandardView(tc.tones.Tertiary).Style(style.NoShrink(true))
+		ui.Text(label).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(tc.tones.Secondary), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 	})
 	btn.OnClick(func() {
 		*visible = cmp.Or(max(*visible, 0), LineageInitialCount) + LineagePageCount
-		c.Services().Invalidate()
 	})
 }
 
 // renderFinishedToggle folds and unfolds the finished helpers, and says how
 // many there are and how many of them failed.
-func (ctrl *Controller) renderFinishedToggle(c *ui.Context, tc *cardRenderCtx, total, failed int) {
+func (ctrl *Controller) renderFinishedToggle(tc *cardRenderCtx, total, failed int) {
 	p, tones, tx, st := tc.p, tc.tones, tc.tx, tc.st
 	open := &st.MenusB.PrevAgentsExpanded
-	btn := ui.ButtonBase(c.Key("td-helpers-done-toggle-" + tc.blk.ID)).FillWidth().Label(tx.HelpersFinished()).Expanded(*open)
-	ctrl.styleRow(c, btn, p, tc.surf, false, false)
+	btn := ui.ButtonBase().Key("td-helpers-done-toggle-" + tc.blk.ID).Style(style.Width(style.Fill)).Label(tx.HelpersFinished()).Expanded(*open)
+	ctrl.styleRow(btn, p, tc.surf, false, false)
 	btn.Children(func() {
-		kit.CheckIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.HelpersFinished()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.CheckIcon.StandardView(tones.Secondary).Style(style.NoShrink(true))
+		ui.Text(tx.HelpersFinished()).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
 		if failed > 0 {
-			ui.Box(c).Padding(1, 5).Radius(99).Background(p.Danger.Alpha(.12)).Shrink(0).Children(func() {
-				ui.Text(c, tx.HelpersFailedFmt(failed)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+			ui.Box().Style(style.Padding(1, 5), style.Radius(99), style.Background(p.Danger.Alpha(.12)), style.NoShrink(true)).Children(func() {
+				ui.Text(tx.HelpersFailedFmt(failed)).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.TextColor(p.Danger), style.FontFeatures("tnum"), style.SingleLine(true))
 			})
 		}
-		ui.Text(c, strconv.Itoa(total)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-		angle := float32(0)
+		ui.Text(strconv.Itoa(total)).Style(style.FontSize(kit.FontLabel), style.TextColor(tones.Tertiary), style.FontFeatures("tnum"), style.SingleLine(true), style.NoShrink(true))
+		chevron := ui.Box().Style(style.Width(12), style.Height(12), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true))
 		if *open {
-			angle = 90
+			chevron.Style(style.Rotate(90))
 		}
-		ui.Box(c).Size(12, 12).Center().Rotate(angle).Shrink(0).Children(func() {
-			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
+		chevron.Children(func() {
+			kit.WSChevronRightIcon.StandardView(tones.Tertiary)
 		})
 	})
 	btn.OnClick(func() {
 		*open = !*open
-		c.Services().Invalidate()
 	})
 }
 
 // renderHelperRow draws one helper on one line: its character, its name, and a
 // word where the user should look. title replaces the name when it is set.
-func (ctrl *Controller) renderHelperRow(c *ui.Context, tc *cardRenderCtx, sess *agentproto.Session, title string) {
-	if ctrl.host.IsWorkflowSession(*sess) {
-		ctrl.host.RenderWorkflowLineageRow(c, WorkflowLineageRowArgs{
-			Palette: tc.p, Tones: tc.tones, Surface: tc.surf, Tx: tc.tx, BlockID: tc.blk.ID, Session: *sess,
+func (ctrl *Controller) renderHelperRow(tc *cardRenderCtx, sess func() *agentproto.Session, title func() string) {
+	live.Show(func() bool { return ctrl.host.IsWorkflowSession(*sess()) }, func() {
+		ctrl.host.RenderWorkflowLineageRow(live.Read(func() WorkflowLineageRowArgs {
+			return WorkflowLineageRowArgs{
+				Palette: tc.p, Tones: tc.tones, Surface: tc.surf, Tx: tc.tx, BlockID: tc.blk.ID, Session: *sess(),
+			}
+		}))
+	}, func() {
+		p, tones, tx, blk, st := tc.p, tc.tones, tc.tx, tc.blk, tc.st
+		status := live.Of(func() string { return agentproto.HelperStatus(sess()) })
+		name := live.Of(func() string { return cmp.Or(title(), helperName(tx, sess())) })
+		btn := ui.ButtonBase().Key("td-helper-" + blk.ID + "-" + sess().ID).Style(style.Width(style.Fill)).Label(live.Read(func() string { return cleanAgentLabel(name()) })).
+			Tooltip(live.Read(func() string { return cleanAgentLabel(name()) + " · " + ctrl.host.SubagentStatusLabel(tx, status()) }))
+		ctrl.styleRow(btn, p, tc.surf, false, false)
+		btn.Children(func() {
+			// The character stands where other rows have their icon, and is a little
+			// larger than one.
+			ui.Box().Style(style.Width(kit.UIIconSize), style.Height(kit.UIIconSize), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				kit.RenderHelperFace(live.Read(func() string { return kit.HelperSeed(sess()) }), status, 18)
+			})
+			if live.Read(func() bool { return title() != "" }) {
+				ui.Text(title).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.FontFeatures("tnum"), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			} else if md, ok := ctrl.renderAgentTitleLine(blk.ID, name, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
+				md.Style(style.Grow(1)).Style(style.Shrink(1), style.MinWidth(0))
+			} else {
+				ui.Text(name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+			}
+			word, wordTone := live.Two(func() (string, style.Color) {
+				word, wordTone := "", p.Warning
+				switch {
+				case sess().PendingCount > 0 || status() == agentproto.SubagentStatusWaiting:
+					word = tx.HelperNeedsYou()
+				case status() == agentproto.SubagentStatusFailed:
+					word, wordTone = tx.HelperFailed(), p.Danger
+				case agentproto.MayShowInList(sess()) && agentproto.InUserList(sess()):
+					word, wordTone = tx.HelperInList(), tones.Tertiary
+				}
+				return word, wordTone
+			})
+			live.Show(func() bool { return word() != "" }, func() {
+				ui.Text(word).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.TextColor(wordTone), style.SingleLine(true), style.NoShrink(true))
+			})
+			kit.WSChevronRightIcon.StandardView(tones.Tertiary).Style(style.NoShrink(true))
 		})
-		return
-	}
-	p, tones, tx, blk, st := tc.p, tc.tones, tc.tx, tc.blk, tc.st
-	status := agentproto.HelperStatus(sess)
-	name := cmp.Or(title, helperName(tx, sess))
-	btn := ui.ButtonBase(c.Key("td-helper-" + blk.ID + "-" + sess.ID)).FillWidth().Label(cleanAgentLabel(name)).
-		Tooltip(cleanAgentLabel(name) + " · " + ctrl.host.SubagentStatusLabel(tx, status))
-	ctrl.styleRow(c, btn, p, tc.surf, false, false)
-	btn.Children(func() {
-		// The character stands where other rows have their icon, and is a little
-		// larger than one.
-		ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Center().Shrink(0).Children(func() {
-			kit.RenderHelperFace(c, kit.HelperSeed(sess), status, 18)
-		})
-		if title != "" {
-			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		} else if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, name, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
-			md.Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		open := func() {
+			st.DismissTransient()
+			ctrl.host.OpenOwnedChat(*sess(), blk.ID)
 		}
-		word, wordTone := "", p.Warning
-		switch {
-		case sess.PendingCount > 0 || status == agentproto.SubagentStatusWaiting:
-			word = tx.HelperNeedsYou()
-		case status == agentproto.SubagentStatusFailed:
-			word, wordTone = tx.HelperFailed(), p.Danger
-		case agentproto.MayShowInList(sess) && agentproto.InUserList(sess):
-			word, wordTone = tx.HelperInList(), tones.Tertiary
-		}
-		if word != "" {
-			ui.Text(c, word).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(wordTone).SingleLine().Shrink(0)
-		}
-		kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
+		btn.OnClick(open)
+		ctrl.host.AttachAdaptiveContextMenu(p, btn, live.Read(func() string { return "td-helper-menu-" + blk.ID + "-" + sess().ID }), live.Read(func() string { return cleanAgentLabel(name()) }), func() []MenuActionItem { return ctrl.helperActions(tx, sess(), open) })
 	})
-	open := func() {
-		st.DismissTransient()
-		ctrl.host.OpenOwnedChat(*sess, blk.ID)
-		c.Services().Invalidate()
-	}
-	btn.OnClick(open)
-	ctrl.host.AttachAdaptiveContextMenu(c, p, btn, "td-helper-menu-"+blk.ID+"-"+sess.ID, cleanAgentLabel(name), ctrl.helperActions(tx, sess, open))
 }
 
 func (ctrl *Controller) helperActions(tx locales.Messages, sess *agentproto.Session, open func()) []MenuActionItem {

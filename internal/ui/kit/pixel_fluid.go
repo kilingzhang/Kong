@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/cosmos"
@@ -115,15 +116,15 @@ type pixelFluidDrawCtx struct {
 	safeTop       float32
 	spec          PixelFluidSpec
 	p             Palette
-	cDeep         ui.Color
-	cMid          ui.Color
-	cWarm         ui.Color
-	cCore         ui.Color
-	cRose         ui.Color
-	cAmber        ui.Color
-	primary       ui.Color
-	cSecondary    ui.Color
-	cTertiary     ui.Color
+	cDeep         style.Color
+	cMid          style.Color
+	cWarm         style.Color
+	cCore         style.Color
+	cRose         style.Color
+	cAmber        style.Color
+	primary       style.Color
+	cSecondary    style.Color
+	cTertiary     style.Color
 	now           time.Time
 }
 
@@ -388,9 +389,9 @@ func stepPixelFluidTimeline(pt *ui.Painter, box ui.Rect, st *PixelFluidState, en
 		if st.hasRecentInteraction(now) {
 			pt.AnimationFrame()
 		} else if env.Desktop {
-			pt.After(50 * time.Millisecond)
+			pt.RepaintAfter(50 * time.Millisecond)
 		} else {
-			pt.After(66 * time.Millisecond)
+			pt.RepaintAfter(66 * time.Millisecond)
 		}
 	}
 	return flowT, stepShift, now
@@ -508,7 +509,7 @@ func paintPixelFluidTiles(pt *ui.Painter, st *PixelFluidState, d pixelFluidDrawC
 			}
 			tile := d.tileMin + (d.tileMax-d.tileMin)*fluidSmoothstep(0.08, 0.74, density)
 			hueShift := cosmos.Clamp((wx+wy)*0.9, -0.35, 0.35)
-			var col ui.Color
+			var col style.Color
 			switch {
 			case density < 0.34:
 				col = d.cDeep.Mix(d.cMid, density/0.34)
@@ -554,7 +555,7 @@ func paintPixelFluidSparks(pt *ui.Painter, st *PixelFluidState, d pixelFluidDraw
 			tw = 0.25 + 0.75*float32(0.5+0.5*math.Sin(d.flowT*sp.freq+sp.phase))
 		}
 		sz := cosmos.Clamp(3.6*sp.sizeMul, 2.8, d.tileMax*0.68)
-		var sparkCol ui.Color
+		var sparkCol style.Color
 		if d.dark {
 			sparkCol = d.p.Text
 			if sp.warm {
@@ -592,7 +593,7 @@ func DrawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p Palette, st 
 		translucent := env.Desktop && env.GlassMaterial && !pt.Preferences().ReduceTransparency
 		bg := p.Canvas
 		if dark {
-			bg = p.Canvas.Mix(ui.RGB(0, 0, 0), 0.38)
+			bg = p.Canvas.Mix(style.RGB(0, 0, 0), 0.38)
 			if translucent {
 				bg = bg.Alpha(0.76)
 			}
@@ -611,7 +612,7 @@ func DrawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p Palette, st 
 	if danger.A == 0 {
 		danger = Colors(dark).Danger
 	}
-	var cDeep, cMid, cWarm, cCore, cRose, cAmber ui.Color
+	var cDeep, cMid, cWarm, cCore, cRose, cAmber style.Color
 	if dark {
 		cDeep = primary.Mix(p.Canvas.Mix(cSecondary, 0.16), 0.78)
 		cMid, cWarm, cCore = primary, primary.Mix(warn, 0.45).Mix(p.Text, 0.22), primary.Mix(p.Text, 0.78)

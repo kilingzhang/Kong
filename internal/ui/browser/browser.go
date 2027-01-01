@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -26,7 +25,6 @@ type pageComputer struct {
 
 // pageAddress tracks the address bar's focus across renders.
 type pageAddress struct {
-	handle ui.Handle
 	// focusRequested focuses and selects the address bar on the next render.
 	focusRequested bool
 	// focused records the address bar's focus at the last render, so a
@@ -65,7 +63,6 @@ type PageSurface struct {
 	FindActive       int
 	FindMatchCase    bool
 	FindPendingFocus bool
-	FindHandle       ui.Handle
 
 	address pageAddress
 
@@ -143,9 +140,8 @@ type Host interface {
 	RuntimeReady() bool
 	IsDarkTheme() bool
 	IsDesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
 	WindowMinimizedOrBackgrounded() bool
-	MessagesForContext(c *ui.Context) locales.Messages
+	MessagesForContext() locales.Messages
 
 	BlockInfo(blockID string) (exists bool, sessionID, workspaceServerID string)
 	RightPanelPages() []*PageSurface
@@ -175,10 +171,8 @@ type Controller struct {
 
 	MobilePreview     *PageSurface
 	MobilePreviewBack []*PageSurface
-	// previewSwipe is a finger's swipe back from MobilePreview, and
-	// previewAside how far it had taken the page as last drawn.
-	previewSwipe ui.Point
-	previewAside float32
+	// previewAside tells that a finger has MobilePreview aside.
+	previewAside bool
 
 	// routes are the paths to other computers in use, by node.
 	routes map[string]*route

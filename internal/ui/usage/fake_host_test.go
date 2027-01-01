@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
@@ -14,7 +15,6 @@ type fakeHost struct {
 	mu                    sync.Mutex
 	prefs                 prefs.UsagePreferences
 	material              int
-	motionMode            kit.MotionMode
 	isDesktop             bool
 	embeddedVisible       bool
 	canActivateEmbedded   bool
@@ -30,8 +30,6 @@ type fakeHost struct {
 	shownWin              int
 	openedURLs            [][2]string
 	markRead              int
-	dismissOff            ui.Point
-	refreshCtrl           ui.RefreshState
 }
 
 func newFakeHost() *fakeHost {
@@ -47,14 +45,11 @@ func newFakeHost() *fakeHost {
 func (f *fakeHost) UsagePrefs() *prefs.UsagePreferences { return &f.prefs }
 func (f *fakeHost) PreferencesChanged()                 {}
 func (f *fakeHost) Material() int                       { return f.material }
-func (f *fakeHost) MotionMode() kit.MotionMode          { return f.motionMode }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool     { return f.motionMode == kit.MotionOff }
-func (f *fakeHost) PopoverSurface(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
+func (f *fakeHost) PopoverSurface(_ *ui.Theme, p kit.Palette) (s.Color, s.Color) {
 	return p.SurfaceRaised, p.Border
 }
-func (f *fakeHost) UsesTouchUI(*ui.Context) bool { return false }
-func (f *fakeHost) IsDesktopPlatform() bool      { return f.isDesktop }
-func (f *fakeHost) EmbeddedVisible() bool        { return f.embeddedVisible }
+func (f *fakeHost) IsDesktopPlatform() bool { return f.isDesktop }
+func (f *fakeHost) EmbeddedVisible() bool   { return f.embeddedVisible }
 func (f *fakeHost) ActivateEmbeddedHost() bool {
 	if !f.canActivateEmbedded {
 		return false
@@ -69,28 +64,20 @@ func (f *fakeHost) Viewport() kit.ViewportProfile {
 	}
 	return f.viewport
 }
-func (f *fakeHost) EnsureViewport(*ui.Context) kit.ViewportProfile { return f.Viewport() }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 {
-	return base
-}
-func (f *fakeHost) TouchHapticSelection(*ui.Context) {}
-func (f *fakeHost) TouchHapticLight(*ui.Context)     {}
-func (f *fakeHost) Tx(*ui.Context) locales.Messages  { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages            { return locales.In("en") }
+func (f *fakeHost) Tx() locales.Messages { return locales.In("en") }
 func (f *fakeHost) FormatAppError(_ locales.Messages, err error) string {
 	if err == nil {
 		return ""
 	}
 	return err.Error()
 }
-func (f *fakeHost) PaletteOpen() bool                  { return false }
-func (f *fakeHost) DismissOffset() *ui.Point           { return &f.dismissOff }
-func (f *fakeHost) RefreshControl() *ui.RefreshState   { return &f.refreshCtrl }
-func (f *fakeHost) CloseCompactSidebar()               { f.closedSide++ }
-func (f *fakeHost) ShowMainWindow()                    { f.shownWin++ }
-func (f *fakeHost) MobileToggleAppearance(*ui.Context) {}
-func (f *fakeHost) OpenSettings()                      {}
-func (f *fakeHost) AnySessionRunning() bool            { return false }
+func (f *fakeHost) PaletteOpen() bool { return false }
+
+func (f *fakeHost) CloseCompactSidebar()    { f.closedSide++ }
+func (f *fakeHost) ShowMainWindow()         { f.shownWin++ }
+func (f *fakeHost) MobileToggleAppearance() {}
+func (f *fakeHost) OpenSettings()           {}
+func (f *fakeHost) AnySessionRunning() bool { return false }
 func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
 	f.mu.Lock()
 	f.openedURLs = append(f.openedURLs, [2]string{serverID, rawURL})
@@ -98,20 +85,6 @@ func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
 }
 func (f *fakeHost) InvalidateAllWindows()         { f.invalidated++ }
 func (f *fakeHost) MarkVisibleActiveSessionRead() { f.markRead++ }
-
-func (f *fakeHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	backdrop.Center()
-	panel.Width(maxW)
-	return false, 520
-}
-
-func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	panel.Radius(opts.DesktopRadius).Border(1, opts.BorderColor)
-}
-
-func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
-}
 
 func (f *fakeHost) AllHostIDs() []string { return f.hostIDs }
 func (f *fakeHost) HostReady(serverID string) (bool, bool, string) {

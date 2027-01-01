@@ -29,7 +29,7 @@ func TestAStuckLeadersWordsGoToItsStandIn(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	if !rt.hints(tx.RoomToStandInFmt("Lyra", tx.RoomLeadNoQuotaFmt("Jade"))) {
 		t.Fatalf("the composer does not say that Lyra hears the message, and why; texts=%v", rt.tt.Texts())
 	}
@@ -78,7 +78,7 @@ func TestTheLeadersPageSaysWhyItStays(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomDetails())
 	rt.settle()
 	rt.see(tx.RoomLeadTagHere())
@@ -120,8 +120,8 @@ func (rt *roomUITest) toMembers() {
 	rt.t.Helper()
 	for _, info := range rt.tt.AccessAll() {
 		// The bar's own way to the details is on the other side of the panel.
-		if info.Role == ui.RoleButton && info.Name == rt.a.msg().RoomDetails() && info.Bounds.X > 700 && info.Bounds.W < 40 {
-			rt.tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		if info.Role == ui.RoleButton && info.Name == rt.a.tx().RoomDetails() && info.Bounds.X > 700 && info.Bounds.W < 40 {
+			rt.tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 			rt.settle()
 			return
 		}
@@ -173,7 +173,7 @@ func TestTheLastHelperTakesTheHiveWithIt(t *testing.T) {
 		d, rooms, h, asked := lastHelper(t)
 		h.room.Brought, h.room.BroughtSeq = &agentproto.RoomBrought{Commit: "9e1", Files: []string{"proxy.go"}}, 2
 		d.serve(h)
-		tx := d.a.msg()
+		tx := d.a.tx()
 		d.press(ui.RoleButton, tx.RoomTasksTitle())
 		d.press(ui.RoleButton, tx.RoomStartLeaveFmt("Mira"))
 		rooms.answer()
@@ -185,7 +185,7 @@ func TestTheLastHelperTakesTheHiveWithIt(t *testing.T) {
 
 	t.Run("not now", func(t *testing.T) {
 		d, rooms, h, asked := lastHelper(t)
-		tx := d.a.msg()
+		tx := d.a.tx()
 		d.press(ui.RoleButton, tx.RoomTasksTitle())
 		d.press(ui.RoleButton, tx.RoomStartLeaveFmt("Mira"))
 		if len(*asked) != 0 || !d.tt.HasText(tx.RoomRemoveLastTitleFmt("Mira")) || !d.tt.HasText(tx.RoomRemoveLastUnmergedFmt(2, "main")) {
@@ -202,7 +202,7 @@ func TestTheLastHelperTakesTheHiveWithIt(t *testing.T) {
 
 	t.Run("merge", func(t *testing.T) {
 		d, rooms, h, asked := lastHelper(t)
-		tx := d.a.msg()
+		tx := d.a.tx()
 		var answer agentchat.RoomBringResult
 		var refused error
 		d.gw.Handle("agent.room.bring", func(context.Context, string, json.RawMessage) (any, error) {
@@ -263,7 +263,7 @@ func TestAPhoneAsksAboutTheLastHelper(t *testing.T) {
 	rt.put(r, recs[:14])
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, "Ledger CLI")
 	rt.settle()
 	rt.click(ui.RoleButton, tx.RoomStartLeaveFmt("Lyra"))

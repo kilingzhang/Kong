@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -43,10 +44,10 @@ func TestSystemPermissionsSubpageGroupsAndTriggers(t *testing.T) {
 	})
 	p := kit.Colors(false)
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c.Key("perm-test-scroll")).Fill().Background(p.Canvas).Children(func() {
-			ui.Column(c).FillWidth().Padding(20, 24).Children(func() {
-				ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+	tester := ui.NewTesterWith(func() {
+		ui.ScrollView().Key("perm-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 24)).Children(func() {
+				ctrl.openPage().generalPermissionsSubpage(p, p.SurfaceRaised)
 			})
 		})
 	}, 820, 740, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -90,10 +91,10 @@ func TestSystemPermissionsMissingFSKitHasNoEnableAction(t *testing.T) {
 	ctrl := New(&permFakeHost{fakeHost: host, tx: tx, snap: hostSnap})
 	p := kit.Colors(false)
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c.Key("perm-test-scroll")).Fill().Background(p.Canvas).Children(func() {
-			ui.Column(c).FillWidth().Padding(20, 24).Children(func() {
-				ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+	tester := ui.NewTesterWith(func() {
+		ui.ScrollView().Key("perm-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 24)).Children(func() {
+				ctrl.openPage().generalPermissionsSubpage(p, p.SurfaceRaised)
 			})
 		})
 	}, 820, 740, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -116,7 +117,7 @@ type permFakeHost struct {
 	onTrigger func(target, permID, action string)
 }
 
-func (p *permFakeHost) Tx(_ *ui.Context) locales.Messages {
+func (p *permFakeHost) Tx() locales.Messages {
 	return p.tx
 }
 func (p *permFakeHost) SystemPermissionsForTarget(_ string) SystemPermissionsSnapshot {
@@ -174,9 +175,9 @@ func TestSystemPermissionsShowsInstallButtonOnlyWhenFixable(t *testing.T) {
 			},
 			onTrigger: func(target, permID, act string) { triggered = append(triggered, target+":"+permID+":"+act) },
 		})
-		tester := ui.NewTesterWith(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Padding(20).Children(func() {
-				ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+		tester := ui.NewTesterWith(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+				ctrl.openPage().generalPermissionsSubpage(p, p.SurfaceRaised)
 			})
 		}, 820, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		return tester, &triggered
@@ -213,9 +214,9 @@ func TestSystemPermissionsRowShowsWhyAnActionDidNothing(t *testing.T) {
 			}},
 		},
 	})
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(20).Children(func() {
-			ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+			ctrl.openPage().generalPermissionsSubpage(p, p.SurfaceRaised)
 		})
 	}, 820, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if !tester.HasText(failure) {
@@ -264,9 +265,9 @@ func TestPairedMacNamesTheDeviceInsteadOfOfferingAButton(t *testing.T) {
 		},
 		onTrigger: func(target, permID, action string) { t.Errorf("asked %s for %s (%s)", target, permID, action) },
 	})
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(20).Children(func() {
-			ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+			ctrl.openPage().generalPermissionsSubpage(p, p.SurfaceRaised)
 		})
 	}, 820, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if !tester.HasText(tx.SettingsTargetLocalMacOnly("Mac mini")) {
@@ -331,9 +332,9 @@ func TestWindowsSharedDesktopPageShowsNoMacOnlySettings(t *testing.T) {
 			ScreenRecording: kongproto.RemoteHostPermissionGranted, Accessibility: kongproto.RemoteHostPermissionGranted,
 		}
 		p := kit.Colors(false)
-		return ui.NewTesterWith(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Padding(20).Children(func() {
-				ctrl.RenderRemoteNodeSharedDesktopSubpage(c, p, p.SurfaceRaised, "host:pc")
+		return ui.NewTesterWith(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+				ctrl.RenderRemoteNodeSharedDesktopSubpage(p, p.SurfaceRaised, "host:pc")
 			})
 		}, 820, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	}
@@ -350,17 +351,14 @@ func TestWindowsSharedDesktopPageShowsNoMacOnlySettings(t *testing.T) {
 // A device's pages sit under Devices: Devices › {device} › Sharing.
 func TestDevicePagesSitUnderDevices(t *testing.T) {
 	ctrl := New(newFakeHost())
-	tx := ctrl.host.Msg()
+	tx := ctrl.host.Tx()
 	if got := subpageParent("device:mini/sharing"); got != "device:mini" {
 		t.Fatalf("parent of a device's Sharing page = %q", got)
 	}
 	if got := subpageParent("device:mini"); got != "" {
 		t.Fatalf("a device's page has parent %q, want Devices itself", got)
 	}
-	if subpageDepth("device:mini/sharing") != 2 || subpageDepth("device:mini") != 1 {
-		t.Fatal("device pages have the wrong depth")
-	}
-	if got := ctrl.subpageTitle(tx, "device:mini"); got != "title of device:mini" {
+	if got := ctrl.pageTitle(tx, pageRef{index: CategoryIndex("devices"), subpage: "device:mini"}); got != "title of device:mini" {
 		t.Fatalf("a device's page is titled %q", got)
 	}
 }

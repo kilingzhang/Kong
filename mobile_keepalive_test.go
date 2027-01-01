@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/mobilekeepalive"
@@ -233,11 +234,12 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.settings.NavigateSubpage("network")
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			a.subsystems.devices.RenderDevicesSettings(c, p, card)
+	tt := testpreview.NewTester(t, func() {
+		a.inWindowLook(nil, func(l windowLook) {
+			_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(l.Theme)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+				a.subsystems.devices.RenderDevicesSettings(l.Palette, card, "network")
+			})
 		})
 	}, 390, 960)
 	tt.Frame()
@@ -250,7 +252,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	if !ok {
 		t.Fatal("expected accessible Stay Connected in Background switch")
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 	if a.prefs.Network.BackgroundKeepAlive {
 		t.Fatal("expected clicking switch to disable BackgroundKeepAlive")
@@ -260,7 +262,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	}
 
 	// Click again to re-enable.
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 	if !a.prefs.Network.BackgroundKeepAlive {
 		t.Fatal("expected second click to re-enable BackgroundKeepAlive")

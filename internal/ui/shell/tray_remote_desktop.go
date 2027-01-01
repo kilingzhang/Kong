@@ -4,8 +4,10 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -37,7 +39,7 @@ func (ctl *Controller) trayRemoteDesktopExtraHeight() int {
 	return trayRDHeaderHeight + len(items)*trayRDRowHeight + trayDividerHeight
 }
 
-func (ctl *Controller) trayRemoteDesktopStatus(tx locales.Messages, p kit.Palette, it TrayRemoteDesktopItem) (ui.Color, string) {
+func trayRemoteDesktopStatus(tx locales.Messages, p kit.Palette, it TrayRemoteDesktopItem) (s.Color, string) {
 	switch {
 	case it.Phase == "reconnecting":
 		lbl := tx.RemoteDesktopStatusReconnecting()
@@ -58,66 +60,43 @@ func (ctl *Controller) trayRemoteDesktopStatus(tx locales.Messages, p kit.Palett
 	}
 }
 
-func (ctl *Controller) renderTrayRemoteDesktops(c *ui.Context, fc *trayPanelFrameCtx) bool {
-	items := ctl.host.ResidentRemoteDesktops()
-	if len(items) == 0 {
-		return false
-	}
-	p, tx := fc.p, fc.tx
-	ui.Column(c.Key("tray-rd-section")).FillWidth().Padding(1, 0, 1, 0).Gap(0).Shrink(0).Children(func() {
-		ui.Row(c).FillWidth().Height(trayRDHeaderHeight).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.RemoteDesktopResidentSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-				TextColor(p.Muted).SingleLine()
+// renderTrayRemoteDesktops shows the computers whose screens are open.
+func (ctl *Controller) renderTrayRemoteDesktops(p kit.Palette, tx locales.Messages) {
+	ui.Column().Key("tray-rd-section").Style(s.Width(s.Fill), s.Padding(1, 0), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(trayRDHeaderHeight), s.Padding(0, 10)).Children(func() {
+			ui.Text(tx.RemoteDesktopResidentSection()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true))
 		})
-		for _, item := range items {
-			it := item
-			dotCol, statusLbl := ctl.trayRemoteDesktopStatus(tx, p, it)
-			label := kit.FirstDisplayHostLabel(it.Label)
-			if label == "" {
-				label = tx.RemoteDesktopTitle()
-			}
-			ui.Row(c.Key("tray-rd-row-"+it.Key)).FillWidth().Height(trayRDRowHeight).Radius(trayRowRadius).
-				Padding(0, 6).Gap(4).AlignItems(ui.Center).Children(func() {
-				focusBtn := ui.ButtonBase(c.Key("tray-rd-focus-"+it.Key)).Grow(1).MinWidth(0).Height(trayRDRowHeight-2).
-					Padding(0, 4).Radius(5).AlignItems(ui.Center).Label(label)
-				if focusBtn.Hovered() {
-					focusBtn.Background(p.Hover)
-				}
-				focusBtn.Children(func() {
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						kit.RenderStatusDot(c, 6, dotCol)
-						ui.Text(c, label).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-						ui.Text(c, statusLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(0)
-					})
-				})
-				focusBtn.OnClick(func() { ctl.host.FocusRemoteDesktopSession(it.Key) })
-
-				pipBtn := ui.ButtonBase(c.Key("tray-rd-pip-"+it.Key)).Size(22, 22).Radius(5).Center().Shrink(0).
-					Label(tx.RemoteDesktopMiniMonitor()).Tooltip(tx.RemoteDesktopMiniMonitor()).AccessSelected(it.PiP)
-				pipFg := p.Muted
-				if it.PiP {
-					pipBtn.Background(p.AccentContainer)
-					pipFg = p.AccentOnContainer
-				} else if pipBtn.Hovered() {
-					pipBtn.Background(p.Hover)
-					pipFg = p.Text
-				}
-				pipBtn.Children(func() { kit.RDPiPIcon.StandardView(c, pipFg) })
-				pipBtn.OnClick(func() { ctl.host.ToggleRemoteDesktopPiP(it.Key) })
-
-				discBtn := ui.ButtonBase(c.Key("tray-rd-disc-"+it.Key)).Size(22, 22).Radius(5).Center().Shrink(0).
-					Label(tx.RemoteDesktopDisconnect()).Tooltip(tx.RemoteDesktopDisconnect())
-				discFg := p.Muted
-				if discBtn.Hovered() {
-					discBtn.Background(p.DangerContainer)
-					discFg = p.Danger
-				}
-				discBtn.Children(func() { kit.CloseIcon.StandardView(c, discFg) })
-				discBtn.OnClick(func() { ctl.host.DisconnectRemoteDesktopSession(it.Key) })
+		live.Each(ctl.host.ResidentRemoteDesktops, func(it TrayRemoteDesktopItem) string { return it.Key }, func(key string, item func() TrayRemoteDesktopItem) {
+			ui.Row().Style(s.Width(s.Fill), s.Height(trayRDRowHeight), s.Padding(0, 6), s.Gap(4)).Children(func() {
+				live.From(item, func(it TrayRemoteDesktopItem) { ctl.trayRemoteDesktopRow(p, tx, key, it) })
 			})
-		}
+		})
 	})
-	return true
+}
+
+func (ctl *Controller) trayRemoteDesktopRow(p kit.Palette, tx locales.Messages, key string, it TrayRemoteDesktopItem) {
+	tone, status := trayRemoteDesktopStatus(tx, p, it)
+	name := kit.FirstDisplayHostLabelOr(tx.RemoteDesktopTitle(), it.Label)
+	ui.ButtonBase().Key("tray-rd-focus").Label(name).OnClick(func() { ctl.host.FocusRemoteDesktopSession(key) }).
+		Style(s.Grow(1), s.MinWidth(0), s.Height(trayRDRowHeight-2), s.Padding(0, 4), s.Radius(5), s.Gap(6), kit.Hovered(s.Background(p.Hover))).Children(func() {
+		kit.RenderStatusDot(6, tone)
+		ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true))
+		ui.Text(status).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted), s.SingleLine(true), s.NoShrink(true))
+	})
+	icon := func(key, label string, look ...s.Attr) ui.Element {
+		return ui.ButtonBase().Key(key).Label(label).Tooltip(label).
+			Style(s.Width(22), s.Height(22), s.Radius(5), s.NoShrink(true), s.TextColor(p.Muted)).Style(look...)
+	}
+	small := kit.Hovered(s.Background(p.Hover), s.TextColor(p.Text))
+	if it.PiP {
+		small = s.Of(s.Background(p.AccentContainer), s.TextColor(p.AccentOnContainer))
+	}
+	icon("tray-rd-pip", tx.RemoteDesktopMiniMonitor(), small).AccessSelected(it.PiP).
+		OnClick(func() { ctl.host.ToggleRemoteDesktopPiP(key) }).
+		Children(func() { kit.RDPiPIcon.StandardView(s.Color{}) })
+	icon("tray-rd-disc", tx.RemoteDesktopDisconnect(), kit.Hovered(s.Background(p.DangerContainer), s.TextColor(p.Danger))).
+		OnClick(func() { ctl.host.DisconnectRemoteDesktopSession(key) }).
+		Children(func() { kit.CloseIcon.StandardView(s.Color{}) })
 }
 
 func (ctl *Controller) appendTrayRemoteDesktopMenuItems(items []*mygo.MenuItem, m locales.Messages) []*mygo.MenuItem {
@@ -128,10 +107,7 @@ func (ctl *Controller) appendTrayRemoteDesktopMenuItems(items []*mygo.MenuItem, 
 	items = append(items, mygo.Separator())
 	for _, item := range rdItems {
 		it := item
-		label := kit.FirstDisplayHostLabel(it.Label)
-		if label == "" {
-			label = m.RemoteDesktopTitle()
-		}
+		label := kit.FirstDisplayHostLabelOr(m.RemoteDesktopTitle(), it.Label)
 		pipLabel := m.RemoteDesktopMiniMonitor()
 		if it.PiP {
 			pipLabel = m.RemoteDesktopMiniMonitorExit()

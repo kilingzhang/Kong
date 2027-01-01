@@ -84,7 +84,7 @@ func typeInto(t *testing.T, tt *ui.Tester, label, text string) {
 	if !ok {
 		t.Fatalf("no field %q", label)
 	}
-	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+min(box.Bounds.H/2, 14))
+	tt.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + min(box.Bounds.H/2, 14)})
 	tt.Type(text)
 	tt.Frame()
 }
@@ -123,7 +123,7 @@ func TestBotComputerPage(t *testing.T) {
 			ch.refuse = errors.New("not yours to change")
 			clickLabel(t, tt, tx.BotsAccess())
 			clickLabel(t, tt, tx.BotsAccessAsk())
-			if s.Bots.Computer.info.Access != agentproto.BotsNever || s.Bots.Computer.busy {
+			if s.Bots.Computer.info.Access != agentproto.BotsNever || s.Bots.Computer.isBusy() {
 				t.Errorf("after a refusal: %+v", s.Bots.Computer)
 			}
 

@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -53,10 +55,8 @@ type saying struct {
 
 // draft is what is being written in one place.
 type draft struct {
-	text   string
-	field  ui.Handle
-	ink    kit.MarkdownInk
-	typing kit.MarkdownTyping
+	text string
+	ink  kit.MarkdownInk
 }
 
 // sayings are what the user says of the drawing on a canvas: the sentence that
@@ -66,23 +66,26 @@ type sayings struct {
 	drafts map[string]*draft
 }
 
-func (s *sayings) draft(at string) *draft {
-	if s.drafts == nil {
-		s.drafts = map[string]*draft{}
+func (says *sayings) draft(at string) *draft {
+	if says.drafts == nil {
+		says.drafts = map[string]*draft{}
 	}
-	if s.drafts[at] == nil {
-		s.drafts[at] = &draft{}
+	if says.drafts[at] == nil {
+		says.drafts[at] = &draft{}
 	}
-	return s.drafts[at]
+	return says.drafts[at]
 }
 
 // saidAt is the sentence that was written in a place, nil for none.
-func (s *sayings) saidAt(at string) *saying {
-	if s.said != nil && s.said.at == at {
-		return s.said
+func (says *sayings) saidAt(at string) *saying {
+	if says.said != nil && says.said.at == at {
+		return says.said
 	}
 	return nil
 }
+
+// saysBusy reports whether a model works on a sentence now: it takes one at a time.
+func (says *sayings) saysBusy() bool { return says.said != nil && says.said.busy }
 
 // canSay reports whether a sentence can change what the canvas shows.
 func (ctl *Controller) canSay(b *board) bool {
@@ -357,11 +360,10 @@ func (ctl *Controller) mend(b *board, tx locales.Messages) {
 }
 
 // mendButton has Kong put right what does not add up.
-func (d *pen) mendButton(c *ui.Context, b *board, tone ui.Color) {
-	if !d.ctl.canSay(b) {
-		return
-	}
-	d.ghostWord(c, "mend", d.tx.FlowMend(), tone).Shrink(0).Disabled(b.said != nil && b.said.busy).OnClick(func() { d.ctl.mend(b, d.tx) })
+func (d *pen) mendButton(b *board, tone s.Color) {
+	live.Show(func() bool { return d.ctl.canSay(b) }, func() {
+		d.ghostWord("mend", d.tx.FlowMend(), tone).Style(stays).Disabled(live.Of(b.saysBusy)).OnClick(func() { d.ctl.mend(b, d.tx) })
+	})
 }
 
 // wordsField is a field like that of a message, formatted while it is written,
@@ -369,81 +371,73 @@ func (d *pen) mendButton(c *ui.Context, b *board, tone ui.Color) {
 type wordsField struct {
 	draft *draft
 	hint  string
-	off   bool
-	// focus gives it the caret now, and auto when it is first drawn.
-	focus, auto bool
-	// wrote hears the words as they are written.
-	wrote func(text string)
-	send  func()
+	// off has it take nothing now.
+	off func() bool
+	// auto gives it the caret as it is made.
+	auto bool
+	send func()
 }
 
-func (d *pen) wordsField(c *ui.Context, o wordsField) {
-	row := ui.Row(c.Key("say")).FillWidth().MinHeight(34).Padding(3, 4, 3, 11).Radius(9).Gap(6).AlignItems(ui.End).Shrink(0).Background(d.p.Text.Alpha(.05))
-	row.Children(func() {
-		in := ui.TextAreaBase(c.Key("words"), &o.draft.text).Bind(&o.draft.field).Grow(1).Basis(0).MinWidth(0).Lines(1, 7).Margin(5, 0).FontSize(kit.FontBody).LineHeight(1.4).
-			TextColor(d.p.Text).Placeholder(o.hint).PlaceholderColor(d.tones.Tertiary).Label(o.hint).Disabled(o.off)
+func (d *pen) wordsField(o wordsField) (in *ui.TextAreaElement) {
+	if o.off == nil {
+		o.off = live.Just(false)
+	}
+	ui.Row().Style(wide, s.MinHeight(34), s.Padding(3, 4, 3, 11), s.Radius(9), s.Gap(6), s.Align(s.End), stays, s.Background(d.p.Text.Alpha(.05))).Children(func() {
+		value := live.Field(func() *string { return &o.draft.text })
+		in = ui.TextAreaBase(value).Lines(1, 7).Placeholder(o.hint)
+		in.Style(takesRest, s.Margin(5, 0), s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(d.p.Text), s.PlaceholderColor(d.tones.Tertiary)).Label(o.hint).Disabled(o.off)
 		if o.auto {
 			in.AutoFocus()
 		}
-		if !o.off {
-			o.draft.typing.Space(in, &o.draft.text)
-		}
-		o.draft.ink.Apply(c, row, in, &o.draft.text, kit.MarkdownInkOpts{
-			Theme: kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, kit.FontBody), LineHeight: 1.4, Bleed: 5, Lines: [2]int{1, 7}, Off: o.off,
-		})
-		o.draft.ink.Layer(c, in)
 		in.OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key != ui.KeyEnter:
 				return o.draft.ink.Key(k)
-			case k.Mods == ui.Shift || k.Mods == 0 && d.touch:
+			case k.Mods == ui.Shift || k.Mods == 0 && kit.UsesTouchControls():
 				return kit.ContinueList(k) // a finger's keyboard starts a new line
 			case k.Mods != 0:
 				return false
 			}
-			o.draft.text = k.Text()
-			if o.wrote != nil {
-				o.wrote(o.draft.text)
-			}
 			o.send()
 			return true
 		})
-		d.sendButton(c, o.off || strings.TrimSpace(o.draft.text) == "", o.send)
-		if o.focus {
-			o.draft.field.Focus(c)
-		}
+		o.draft.ink.Format(in, value, kit.MarkdownInkOpts{Theme: kit.MarkdownThemeOf(d.ctl.host, kit.MarkdownNotes, kit.FontBody), Bleed: 5, Off: o.off})
+		kit.SpaceMarkers(in, value)
+		d.sendButton(func() bool { return o.off() || strings.TrimSpace(value.Get()) == "" }, o.send)
 	})
+	return in
 }
 
 // sendButton sends what stands in the field before it.
-func (d *pen) sendButton(c *ui.Context, off bool, send func()) {
-	ink, fill := d.p.AccentOnSolid, d.p.Accent
-	if off {
-		ink, fill = d.tones.Tertiary, d.p.Text.Alpha(.06)
-	}
-	btn := ui.ButtonBase(c.Key("send")).Size(26, 26).Margin(1).Radius(13).Center().Shrink(0).KeepFocus().Label(d.tx.AgentSend()).Tooltip(d.tx.AgentSend()).Background(fill).Disabled(off)
-	if btn.Pressed() || kit.TouchHover(c, btn) {
-		btn.Opacity(.88)
-	}
-	btn.OnClick(send).Children(func() { kit.AgentSendIcon.DrawView(c, 12, ink, sfsymbols.Bold, true) })
+func (d *pen) sendButton(off func() bool, send func()) {
+	btn := ui.ButtonBase().Key("send").Style(s.Width(26), s.Height(26), s.Margin(1), s.Radius(13), centre, stays, s.Background(d.p.Accent), s.When(off, s.Background(d.p.Text.Alpha(.06))), lit(s.Opacity(.88))).
+		KeepFocus().Label(d.tx.AgentSend()).Tooltip(d.tx.AgentSend()).Disabled(off)
+	btn.OnClick(send).Children(func() {
+		kit.AgentSendIcon.DrawView(12, func() s.Color {
+			if off() {
+				return d.tones.Tertiary
+			}
+			return d.p.AccentOnSolid
+		}, sfsymbols.Bold, true)
+	})
 }
 
 // saysHere is the field in which the user says how something is to be, with what
 // a model makes of it: it works, it asks, or nothing came of it.
-func (d *pen) saysHere(c *ui.Context, b *board, at, hint string, in agentproto.FlowDraw) {
+func (d *pen) saysHere(b *board, at, hint string, in agentproto.FlowDraw) {
 	it := b.saidAt(at)
 	if it != nil && it.busy {
-		d.saidBusy(c, b, it)
+		d.saidBusy(b, it)
 		return
 	}
 	dr := b.draft(at)
 	if it != nil {
-		d.saidBack(c, b, it, false)
+		d.saidBack(b, it, false)
 		if !it.failed {
 			hint = d.tx.FlowSayAnswer()
 		}
 	}
-	d.wordsField(c, wordsField{draft: dr, hint: hint, off: b.said != nil && b.said.busy, send: func() {
+	d.wordsField(wordsField{draft: dr, hint: hint, off: live.Of(b.saysBusy), send: func() {
 		if words := strings.TrimSpace(dr.text); words != "" {
 			in.Words = words
 			d.ctl.say(b, d.tx, saying{at: at, in: in})
@@ -452,15 +446,15 @@ func (d *pen) saysHere(c *ui.Context, b *board, at, hint string, in agentproto.F
 }
 
 // saidBusy stands in place of the field while a model works on what was said.
-func (d *pen) saidBusy(c *ui.Context, b *board, it *saying) {
-	ui.Row(c.Key("busy")).FillWidth().MinHeight(34).Padding(3, 4, 3, 11).Radius(9).Gap(8).AlignItems(ui.Center).Shrink(0).Background(d.p.Text.Alpha(.05)).Children(func() { d.saidLine(c, b, it) })
+func (d *pen) saidBusy(b *board, it *saying) {
+	ui.Row().Style(wide, s.MinHeight(34), s.Padding(3, 4, 3, 11), s.Radius(9), s.Gap(8), middle, stays, s.Background(d.p.Text.Alpha(.05))).Children(func() { d.saidLine(b, it) })
 }
 
 // saidLine says what a model works on, with the way to call it off.
-func (d *pen) saidLine(c *ui.Context, b *board, it *saying) {
-	kit.RenderPixelStateDot(c, 7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
-	d.line(c, d.saidWords(it), kit.FontBody, kit.WeightRegular, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-	d.iconButton(c, "off", crossIcon, 26, 9, d.tx.FlowSayStop(), d.tones.Secondary).OnClick(b.callOff)
+func (d *pen) saidLine(b *board, it *saying) {
+	kit.RenderPixelStateDot(7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
+	d.line(d.saidWords(it), kit.FontBody, kit.WeightRegular, d.p.Text).Style(takesRest)
+	d.iconButton("off", crossIcon, 26, 9, d.tx.FlowSayStop(), d.tones.Secondary).OnClick(b.callOff)
 }
 
 // saidWords say what a model does now.
@@ -476,17 +470,17 @@ func (d *pen) saidWords(it *saying) string {
 
 // saidBack is what the model asks before it can do it, or why nothing came of
 // it. again offers to try once more, where no field has the words again.
-func (d *pen) saidBack(c *ui.Context, b *board, it *saying, again bool) {
+func (d *pen) saidBack(b *board, it *saying, again bool) {
 	tone := d.p.Text
 	if it.failed {
 		tone = d.p.Danger.Mix(d.p.Text, .35)
 	}
-	ui.Row(c.Key("back")).FillWidth().Gap(6).AlignItems(ui.Start).Padding(0, 0, 0, 3).Children(func() {
-		d.text(c, it.back, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.45).MaxLines(6).Grow(1).Basis(0).MinWidth(0).Selectable()
+	ui.Row().Style(wide, s.Gap(6), s.Align(s.Start), s.Padding(0, 0, 0, 3)).Children(func() {
+		d.text(it.back, kit.FontLabel, kit.WeightRegular, tone).Style(s.LineHeight(1.45), s.MaxLines(6), takesRest).Selectable()
 		if it.failed && again {
-			d.ghostWord(c, "again", d.tx.FlowSayAgain(), d.p.Text).OnClick(func() { d.ctl.sayAgain(b, d.tx) })
+			d.ghostWord("again", d.tx.FlowSayAgain(), d.p.Text).OnClick(func() { d.ctl.sayAgain(b, d.tx) })
 		}
-		d.iconButton(c, "seen", crossIcon, 22, 9, d.tx.FlowNewsSeen(), d.tones.Tertiary).OnClick(b.callOff)
+		d.iconButton("seen", crossIcon, 22, 9, d.tx.FlowNewsSeen(), d.tones.Tertiary).OnClick(b.callOff)
 	})
 }
 
@@ -498,17 +492,17 @@ func (d *pen) takesSaying(b *board, n *node) bool {
 
 // panelSays is the foot of a node's panel: the answers where the run asks here,
 // else the field in which the user says what is to be otherwise at the node.
-func (d *pen) panelSays(c *ui.Context, b *board, n *node, side float32) {
+func (d *pen) panelSays(b *board, n *node, side float32) {
 	if d.asksHere(b, n) {
-		d.panelAnswers(c, b, side)
+		d.panelAnswers(b, side)
 		return
 	}
 	if !d.takesSaying(b, n) {
 		return
 	}
-	d.rule(c, "says-line")
-	ui.Column(c.Key("says")).FillWidth().Padding(10, side, side, side).Gap(7).Shrink(0).Children(func() {
-		d.saysHere(c, b, saidNode+n.ID, d.tx.FlowSayNode(), agentproto.FlowDraw{For: agentproto.FlowDrawChange, Node: n.ID})
+	d.rule()
+	ui.Column().Style(wide, s.Padding(10, side, side, side), s.Gap(7), stays).Children(func() {
+		d.saysHere(b, saidNode+n.ID, d.tx.FlowSayNode(), agentproto.FlowDraw{For: agentproto.FlowDrawChange, Node: n.ID})
 	})
 }
 
@@ -534,18 +528,18 @@ func (d *pen) saidOver(b *board) *saying {
 
 // saidBar is that bar: what a model works on, or what it asks, with a field for
 // the answer.
-func (d *pen) saidBar(c *ui.Context, b *board, it *saying, w float32) {
+func (d *pen) saidBar(b *board, it *saying, w func() float32) {
 	if it.busy {
-		d.saidLine(c, b, it)
+		d.saidLine(b, it)
 		return
 	}
-	ui.Column(c.Key("said")).Width(w).Gap(8).Children(func() {
-		d.saidBack(c, b, it, true)
+	ui.Column().Style(s.Width(w), s.Gap(8)).Children(func() {
+		d.saidBack(b, it, true)
 		if it.failed {
 			return
 		}
 		dr := b.draft(it.at)
-		d.wordsField(c, wordsField{draft: dr, hint: d.tx.FlowSayAnswer(), send: func() {
+		d.wordsField(wordsField{draft: dr, hint: d.tx.FlowSayAnswer(), send: func() {
 			if words := strings.TrimSpace(dr.text); words != "" {
 				in := it.in
 				in.Words = words

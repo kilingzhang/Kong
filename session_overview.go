@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/agentchat"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	overviewui "kong/internal/ui/overview"
 	roomui "kong/internal/ui/room"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -42,7 +43,7 @@ func (a *app) ToggleSessionOverview() {
 		a.wsCtrl().OpenMainWindow()
 	}
 	if a.shell().Screensaver.Open {
-		a.shell().StopScreensaver(time.Time{})
+		a.shell().StopScreensaver()
 	}
 	a.sidebarUI().CloseQuickPalette()
 	a.sidebarUI().CloseDecisionDeck()
@@ -63,21 +64,22 @@ func (a *app) closeSessionOverview() {
 	a.refreshMain()
 }
 
-func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, windowW, windowH float32, bar ui.TitleBar) overviewui.RenderArgs {
+func (a *app) sessionOverviewArgs(t *ui.Theme, p kit.Palette) overviewui.RenderArgs {
 	shortcut := func(action string) overviewui.Shortcut {
 		mods, key, ok := shortcutsui.Parse(shortcutsui.Key(a.prefs.Shortcuts, action))
 		return overviewui.Shortcut{Mods: mods, Key: key, Set: ok}
 	}
+	tones := a.agentChatTones(t, p)
 	return overviewui.RenderArgs{
 		Theme:          t,
 		Palette:        p,
-		Tones:          a.agentChatTones(t, p),
-		Messages:       a.tx(c),
-		Sessions:       a.sessionOverviewCards(c),
-		WindowW:        windowW,
-		WindowH:        windowH,
-		TitleBar:       bar,
-		MotionDisabled: a.agentMotionDisabled(c),
+		Tones:          tones,
+		Messages:       a.tx(),
+		Sessions:       live.Of(a.sessionOverviewCards),
+		WindowW:        live.Of(func() float32 { return a.viewport.WindowW }),
+		WindowH:        live.Of(func() float32 { return a.viewport.WindowH }),
+		TitleBar:       live.Of(a.wsCtrl().TitleBar),
+		MotionDisabled: live.Just(kit.MotionContextDisabled()),
 		Toggle:         shortcut("session.overview"),
 		Sidebar:        shortcut("client.sidebar.toggle"),
 		OnClose:        a.closeSessionOverview,
@@ -93,8 +95,7 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, win
 			}
 		},
 		OnFilterChange: func(filter overviewui.StatusFilter) {
-			ctrl := a.overviewCtrl()
-			ctrl.SetFilter(filter)
+			a.overviewCtrl().SetFilter(filter)
 			a.refreshMain()
 		},
 		OnQuickSend: func(sessionID, prompt string) {
@@ -111,38 +112,27 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, win
 			}
 			a.chatCtrl().AgentRespondRequest(sessionID, requestID, agentproto.RequestDecision{Action: action, HandlerAttribution: "user"})
 		},
-		RenderTranscript: func(previewCtx *ui.Context, sessionID string, width, height float32) {
-			if _, ok := a.rooms().Room(sessionID); ok {
-				a.roomUI().RenderOverview(previewCtx, roomui.OverviewArgs{
-					Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(previewCtx), RoomKey: sessionID, Width: width, Height: height,
+		RenderTranscript: func(sessionID string, width, height func() float32) {
+			live.Show(func() bool { _, room := a.rooms().Room(sessionID); return room }, func() {
+				a.roomUI().RenderOverview(roomui.OverviewArgs{Theme: t, Palette: p, Tones: tones, Tx: a.tx(), RoomKey: sessionID, Width: width, Height: height})
+			}, func() {
+				live.Show(func() bool { _, ok := a.chatCtrl().AgentFindSession(sessionID); return ok }, func() {
+					sess, _ := a.chatCtrl().AgentFindSession(sessionID)
+					a.chatCtrl().RenderSessionTranscriptPreview(chat.SessionTranscriptPreviewArgs{
+						Theme: t, Palette: p, Messages: a.tx(), Session: sess, Width: width, Height: height,
+					})
 				})
-				return
-			}
-			sess, ok := a.chatCtrl().AgentFindSession(sessionID)
-			if !ok {
-				return
-			}
-			a.chatCtrl().RenderSessionTranscriptPreview(previewCtx, chat.SessionTranscriptPreviewArgs{
-				Theme:    t,
-				Palette:  p,
-				Messages: a.tx(previewCtx),
-				Session:  sess,
-				Width:    width,
-				Height:   height,
 			})
 		},
 	}
 }
 
-func (a *app) renderSessionOverview(c *ui.Context, t *ui.Theme, p kit.Palette, windowW, windowH float32, bar ui.TitleBar) {
-	a.overviewCtrl().Render(c, a.sessionOverviewArgs(c, t, p, windowW, windowH, bar))
-}
-
-func (a *app) sessionOverviewCards(c *ui.Context) []overviewui.SessionCard {
+func (a *app) sessionOverviewCards() []overviewui.SessionCard {
+	c := ui.Current()
 	if a == nil {
 		return nil
 	}
-	tx := a.tx(c)
+	tx := a.tx()
 	now := c.Now()
 	chatCtrl := a.chatCtrl()
 	activeID := chatCtrl.ActiveSidebarSessionID(nil)
@@ -340,10 +330,7 @@ func (a *app) sessionOverviewFocusedChatBlock() string {
 // focusComposerAfterSessionOverview gives the keyboard back to the composer
 // of the pane the overview was opened from, or of the session the user
 // picked in the overview.
-func (a *app) focusComposerAfterSessionOverview(c *ui.Context) {
-	if a == nil || c == nil {
-		return
-	}
+func (a *app) focusComposerAfterSessionOverview() {
 	wl := a.wsCtrl().EnsureLayout()
 	blockID := a.overviewFocusBlock
 	if blk := wl.Blocks[blockID]; blk == nil || blk.Kind != kit.BlockKindAgentChat {
@@ -357,9 +344,7 @@ func (a *app) focusComposerAfterSessionOverview(c *ui.Context) {
 			return
 		}
 	}
-	pv := a.chatCtrl().State.Panes[blockID]
-	if pv == nil || !c.Resolve(pv.CompFocus.ComposerHandle).Valid() {
-		return
+	if pv := a.chatCtrl().State.Panes[blockID]; pv != nil {
+		pv.FocusComposer()
 	}
-	pv.CompFocus.ComposerHandle.Focus(c)
 }

@@ -1,13 +1,14 @@
 package toolcards
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 type toolMediaKind uint8
@@ -31,12 +32,6 @@ type PreviewImage struct {
 	Load  func() *ThumbEntry
 }
 
-type toolOutputMediaState struct {
-	output, baseDir string
-	remote          bool
-	files           []toolFileMedia
-}
-
 func toolFileMediaKind(path string) toolMediaKind {
 	switch {
 	case kit.IsImageFileExt(path):
@@ -51,9 +46,6 @@ func toolFileMediaKind(path string) toolMediaKind {
 }
 
 func (ctrl *Controller) resolveToolFileMedia(raw, baseDir string, remote bool) toolFileMedia {
-	if ctrl == nil || ctrl.host == nil {
-		return toolFileMedia{}
-	}
 	paths := ctrl.host.ResolveMediaCandidates(raw, baseDir, remote, func(path string) bool {
 		return toolFileMediaKind(path) != mediaNone
 	})
@@ -63,8 +55,11 @@ func (ctrl *Controller) resolveToolFileMedia(raw, baseDir string, remote bool) t
 	return toolFileMedia{kind: toolFileMediaKind(paths[0]), raw: raw, path: paths[0]}
 }
 
+// toolOutputMedia finds the pictures, videos and sounds that output names on lines
+// of their own, up to four of them.
 func (ctrl *Controller) toolOutputMedia(output, baseDir string, remote bool) []toolFileMedia {
 	var files []toolFileMedia
+	seen := map[string]bool{}
 	for line := range strings.Lines(output) {
 		path := strings.TrimSpace(line)
 		if path == "" || (strings.ContainsAny(path, " \t") && !kit.IsAnyOSAbsPath(path) &&
@@ -74,202 +69,284 @@ func (ctrl *Controller) toolOutputMedia(output, baseDir string, remote bool) []t
 			continue
 		}
 		media := ctrl.resolveToolFileMedia(path, baseDir, remote)
-		if media.kind == mediaNone {
+		if media.kind == mediaNone || seen[media.path] {
 			continue
 		}
-		duplicate := false
-		for _, file := range files {
-			if file.path == media.path {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			files = append(files, media)
-			if len(files) == 4 {
-				break
-			}
+		seen[media.path] = true
+		if files = append(files, media); len(files) == 4 {
+			break
 		}
 	}
 	return files
 }
 
-type toolMediaArgs struct {
-	p           kit.Palette
-	tones       kit.AgentTones
-	tx          locales.Messages
-	serverID    string
-	blockID     string
-	baseDir     string
-	projectRoot string
-	key         string
-	label       string
-	item        *Item
-	media       toolFileMedia
-	// openImage previews this tile's image among the card's.
-	openImage func()
-}
-
-func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, args toolMediaArgs) {
-	tones, p, tx, blockID, projectRoot, item :=
-		args.tones, args.p, args.tx, args.blockID, args.projectRoot, args.item
-	output := kit.FirstNonEmptyString(item.Output, item.Text)
-	if output == "" {
-		return
+// outputMedia shows the files a tool names in what it printed.
+func (c card) outputMedia() {
+	host := c.ctrl.host
+	type output struct {
+		text, folder string
+		remote       bool
 	}
-	baseDir := kit.FirstNonEmptyString(item.Cwd, projectRoot)
-	remote := ctrl.host.UsesGatewayFS(ctrl.host.FilesServerID(blockID))
-	key := cardItemKey(item)
-	state := ui.Local(card, "tool-output-media", func() toolOutputMediaState { return toolOutputMediaState{} })
-	if state.output != output || state.baseDir != baseDir || state.remote != remote {
-		state.output, state.baseDir, state.remote = output, baseDir, remote
-		state.files = ctrl.toolOutputMedia(output, baseDir, remote)
-	}
-	if len(state.files) == 0 {
-		return
-	}
-	ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
-	ui.Row(c.Key("tool-output-media-"+key)).Padding(8, 10).Gap(6).Wrap().FillWidth().MinWidth(0).
-		Children(func() {
-			openAt := func(path string) {
-				var images []PreviewImage
-				index := 0
-				for _, file := range state.files {
-					if file.kind != mediaImage {
-						continue
+	live.From(func() output {
+		item := c.Item()
+		return output{kit.FirstNonEmptyString(item.Output, item.Text), kit.FirstNonEmptyString(item.Cwd, c.ProjectRoot), host.UsesGatewayFS(host.FilesServerID(c.BlockID))}
+	}, func(out output) {
+		files := c.ctrl.toolOutputMedia(out.text, out.folder, out.remote)
+		if len(files) == 0 {
+			return
+		}
+		rule(c.Tones.CardBorder)
+		ui.Row().Style(s.Padding(8, 10), s.Gap(6), s.Wrap(true), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			for _, media := range files {
+				c.mediaTile(mediaTile{media: media, folder: out.folder, label: kit.RemotePathBase(media.path), openImage: func() {
+					var images []PreviewImage
+					at := 0
+					for _, file := range files {
+						if file.kind != mediaImage {
+							continue
+						}
+						if file == media {
+							at = len(images)
+						}
+						images = append(images, c.fileImage(out.folder, file, kit.RemotePathBase(file.path)))
 					}
-					if file.path == path {
-						index = len(images)
-					}
-					images = append(images, ctrl.fileImage(ctrl.host.FileServerID(blockID, file.path), baseDir, file, kit.RemotePathBase(file.path)))
-				}
-				ctrl.host.OpenImagePreviewSet(images, index)
-			}
-			for i, media := range state.files {
-				ctrl.renderToolFileMedia(c, toolMediaArgs{
-					p: p, tones: tones, tx: tx, serverID: ctrl.host.FileServerID(blockID, media.path), blockID: blockID, baseDir: baseDir,
-					key: key + "-output-" + strconv.Itoa(i), label: kit.RemotePathBase(media.path), media: media,
-					openImage: func() { openAt(media.path) },
-				})
+					host.OpenImagePreviewSet(images, at)
+				}})
 			}
 		})
+	})
 }
 
-func (ctrl *Controller) fileImage(serverID, baseDir string, media toolFileMedia, label string) PreviewImage {
+func (c card) fileImage(folder string, media toolFileMedia, label string) PreviewImage {
 	return PreviewImage{Label: label, Load: func() *ThumbEntry {
-		return ctrl.LoadMarkdownImage(serverID, baseDir, media.raw)
+		return c.ctrl.LoadMarkdownImage(c.ctrl.host.FileServerID(c.BlockID, media.path), folder, media.raw)
 	}}
 }
 
-func (ctrl *Controller) renderToolFileMedia(c *ui.Context, args toolMediaArgs) {
-	p, tones, tx, serverID, blockID, baseDir, key, label, media :=
-		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.key, args.label, args.media
-	action := tx.AgentPreviewFileTooltip(label)
-	if media.kind == mediaVideo {
-		action = tx.FilePreviewVideoPlay() + ": " + label
-	} else if media.kind == mediaAudio {
-		action = tx.AgentAudioPlay() + ": " + label
-	}
-	tile := ui.ButtonBase(c.Key("tool-file-media-"+key)).
-		Width(176).MaxWidthPercent(100).MinWidth(0).Radius(6).Clip().
-		Background(tones.CardBg).Border(0.5, tones.CardBorder).Label(action).Tooltip(label)
-	if tile.Hovered() || tile.FocusVisible() {
-		tile.Border(1, p.Accent)
-	}
-	var image *ThumbEntry
+// shown is the picture that load brings, which is asked for again and again while
+// the window shows, so that a newer version replaces it.
+func shown(load func() ui.ImageSource) func() ui.ImageSource {
+	hidden := ui.Current().WindowHidden()
 	var src ui.ImageSource
-	if !c.WindowHidden() {
-		switch media.kind {
-		case mediaImage:
-			image = ctrl.LoadMarkdownImage(serverID, baseDir, media.raw)
-			if image != nil && image.OK {
-				src = image.Src
-			}
-		case mediaVideo:
-			src = ctrl.toolVideoPoster(c, tile, serverID, media.path)
-		}
-	}
-
-	tile.OnClick(func() {
-		switch {
-		case media.kind == mediaImage && src != nil:
-			if args.openImage != nil {
-				args.openImage()
-			} else {
-				ctrl.host.OpenImagePreviewFromThumb(label, image)
-			}
-		case media.kind == mediaVideo && src != nil && ctrl.host.CanOpenInLocalHostShell(serverID):
-			ctrl.host.OpenVideoPreview(label, media.path, blockID, baseDir)
-		default:
-			ctrl.host.OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: media.path, ServerID: serverID})
+	live.Sync(func() {
+		if !hidden.Peek() {
+			src = load()
 		}
 	})
-	tile.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			if media.kind != mediaAudio {
-				ui.Box(c).FillWidth().Height(99).Center().Background(p.SurfaceRaised).IgnoreInput(true).Children(func() {
+	ui.Watch(hidden.Get, func(now, before bool) {
+		if before && !now {
+			live.Changed()
+		}
+	})
+	return live.Of(func() ui.ImageSource { return src })
+}
+
+// source is the picture of a thumbnail once it loaded.
+func (e *ThumbEntry) source() ui.ImageSource {
+	if e == nil || !e.OK {
+		return nil
+	}
+	return e.Src
+}
+
+// fitted fills its place with a picture, as fit says.
+func fitted(src ui.ImageSource, fit ui.Fit) {
+	ui.Image(func() ui.ImageSource { return src }).Fit(fit).Style(s.Width(s.Fill), s.Height(s.Fill))
+}
+
+// mediaTile is a file a tool made, with its picture where it has one.
+type mediaTile struct {
+	media         toolFileMedia
+	folder, label string
+	// openImage previews the image among those of the card.
+	openImage func()
+}
+
+func (c card) mediaTile(m mediaTile) {
+	p, tones, host, media := c.P, c.Tones, c.ctrl.host, m.media
+	action := c.Tx.AgentPreviewFileTooltip(m.label)
+	picture := live.Just[ui.ImageSource](nil)
+	switch media.kind {
+	case mediaImage:
+		picture = shown(func() ui.ImageSource { return c.fileImage(m.folder, media, m.label).Load().source() })
+	case mediaVideo:
+		action = c.Tx.FilePreviewVideoPlay() + ": " + m.label
+		picture = c.videoPoster(media.path)
+	case mediaAudio:
+		action = c.Tx.AgentAudioPlay() + ": " + m.label
+	}
+	marked := s.Of(s.BorderWidth(1), s.BorderColor(p.Accent))
+	ui.ButtonBase().Label(action).Tooltip(m.label).OnClick(func() {
+		server := host.FileServerID(c.BlockID, media.path)
+		switch {
+		case media.kind == mediaImage && picture() != nil:
+			m.openImage()
+		case media.kind == mediaVideo && picture() != nil && host.CanOpenInLocalHostShell(server):
+			host.OpenVideoPreview(m.label, media.path, c.BlockID, m.folder)
+		default:
+			host.OpenFilePreviewFromBlock(c.BlockID, m.folder, kit.FilePreviewTarget{Path: media.path, ServerID: server})
+		}
+	}).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(176), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Radius(6), s.Overflow(s.Clip),
+		s.Background(tones.CardBg), s.BorderWidth(.5), s.BorderColor(tones.CardBorder), kit.Hovered(marked), s.FocusVisible(marked)).Children(func() {
+		if media.kind != mediaAudio {
+			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(99), s.Align(s.Center), s.Justify(s.Center), s.Background(p.SurfaceRaised)).Children(func() {
+				live.From(picture, func(src ui.ImageSource) {
 					if src != nil {
-						ui.Image(c, src).Fill().Fit(ui.Contain)
+						fitted(src, ui.Contain)
 					} else if media.kind != mediaVideo {
-						kit.FilePreviewIconForPath(media.path).StandardView(c, tones.Secondary)
-					}
-					if media.kind == mediaVideo {
-						ui.Box(c).Absolute().Fill().Center().Children(func() {
-							ui.Box(c).Size(30, 30).Radius(15).Center().Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
-								kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 1))
-							})
-						})
+						kit.FilePreviewIconForPath(media.path).StandardView(tones.Secondary)
 					}
 				})
-			}
-			ui.Row(c).MinHeight(23).Padding(4, 7).Gap(5).FillWidth().AlignItems(ui.Center).Children(func() {
-				if media.kind == mediaAudio {
-					kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
+				if media.kind == mediaVideo {
+					playMark()
 				}
-				ui.Text(c, label).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			})
+		}
+		ui.Row().Style(s.MinHeight(23), s.Padding(4, 7), s.Gap(5), s.Width(s.Fill)).Children(func() {
+			if media.kind == mediaAudio {
+				kit.AudioWaveIcon.StandardView(tones.Secondary)
+			}
+			ui.Text(m.label).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Text), s.SingleLine(true), s.MinWidth(0))
+		})
+	})
+}
+
+// playMark stands over the picture of a video.
+func playMark() {
+	ui.Box().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, .62))).Children(func() {
+			kit.PlayIcon.StandardView(s.RGBA(255, 255, 255, 1))
+		})
+	})
+}
+
+// videoPoster is a picture out of a video, which stays while its card shows.
+type videoPoster struct {
+	started bool
+	src     ui.ImageSource
+}
+
+// posterSlots is how many videos are looked into at a time.
+var posterSlots = make(chan struct{}, 2)
+
+func (c card) videoPoster(path string) func() ui.ImageSource {
+	host := c.ctrl.host
+	server := host.FileServerID(c.BlockID, path)
+	poster := live.Keep[videoPoster]("video-poster-" + server + "\x00" + path)
+	return shown(func() ui.ImageSource {
+		if !poster.started {
+			source := path
+			if host.UsesGatewayFS(server) && !host.CanOpenInLocalHostShell(server) {
+				source = ""
+				if host.RuntimeReady() {
+					source = host.RemoteMediaStreamURL(server, path)
+				}
+			}
+			if source != "" {
+				poster.started = true
+				poster.load(source, host)
+			}
+		}
+		return poster.src
+	})
+}
+
+func (v *videoPoster) load(source string, host Host) {
+	if !host.RuntimeReady() {
+		v.src = kit.LoadVideoPoster(source)
+		return
+	}
+	go func() {
+		posterSlots <- struct{}{}
+		src := kit.LoadVideoPoster(source)
+		<-posterSlots
+		if src != nil {
+			mygo.RunOnMain(func() {
+				v.src = src
+				host.InvalidateAllWindows()
+			})
+		}
+	}()
+}
+
+// mediaRow shows the pictures and files an MCP server gave back.
+func (c card) mediaRow(item Item, full bool) {
+	host := c.ctrl.host
+	remote := host.UsesGatewayFS(host.FilesServerID(c.BlockID))
+	files := make([]toolFileMedia, len(item.Media))
+	for i, m := range item.Media {
+		files[i] = c.ctrl.resolveToolFileMedia(m.Path, c.ProjectRoot, remote)
+	}
+	openImage := func(which int) {
+		var images []PreviewImage
+		at := 0
+		for i, m := range item.Media {
+			label := host.MediaDisplayName(c.Tx, m)
+			image := PreviewImage{Label: label, Load: func() *ThumbEntry { return c.ctrl.LoadImageThumbForBlock(c.BlockID, mediaSource(m)) }}
+			if files[i].kind == mediaImage {
+				image = c.fileImage(c.ProjectRoot, files[i], label)
+			} else if files[i].kind != mediaNone || !mediaIsImage(m) {
+				continue
+			}
+			if i == which {
+				at = len(images)
+			}
+			images = append(images, image)
+		}
+		host.OpenImagePreviewSet(images, at)
+	}
+	ui.Row().Style(s.Padding(7, inset(full), 7, 9), s.Wrap(true), s.Gap(6), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		for i, m := range item.Media {
+			label := host.MediaDisplayName(c.Tx, m)
+			if files[i].kind != mediaNone {
+				c.mediaTile(mediaTile{media: files[i], folder: c.ProjectRoot, label: label, openImage: func() { openImage(i) }})
+			} else {
+				c.sentTile(m, label, func() { openImage(i) })
+			}
+		}
+	})
+}
+
+// sentTile is a picture or file that came with the answer itself, or from the web.
+func (c card) sentTile(m agentproto.MediaInput, label string, openImage func()) {
+	host, tones := c.ctrl.host, c.Tones
+	picture := live.Just[ui.ImageSource](nil)
+	if mediaIsImage(m) {
+		picture = shown(func() ui.ImageSource { return c.ctrl.LoadImageThumbForBlock(c.BlockID, mediaSource(m)).source() })
+	}
+	ui.ButtonBase().Label(label).OnClick(func() {
+		switch {
+		case picture() != nil:
+			openImage()
+		case m.Path != "" || mediaIsHTTPURL(m.URL):
+			host.PreviewMedia(c.BlockID, c.ProjectRoot, m, label)
+		default:
+			host.ActionBlockedToast(label, c.Tx.AgentMediaPreviewBlocked())
+		}
+	}).Style(s.Width(120), s.Height(84), s.Radius(6), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(tones.CardBg), s.BorderWidth(.5), s.BorderColor(c.ct.Sep)).Children(func() {
+		live.From(picture, func(src ui.ImageSource) {
+			if src != nil {
+				fitted(src, ui.Cover)
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(6), s.Gap(3)).Children(func() {
+				kit.AgentVisionIcon.StandardView(tones.Secondary)
+				ui.Text(label).Style(s.FontSize(kit.FontMicro), s.TextColor(tones.Secondary), s.MaxWidth(104), s.SingleLine(true))
 			})
 		})
 	})
 }
 
-type toolVideoPosterState struct {
-	started bool
-	src     ui.ImageSource
+// mediaSource is where the file of m is.
+func mediaSource(m agentproto.MediaInput) string {
+	return kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
 }
 
-var toolVideoPosterSlots = make(chan struct{}, 2)
+func mediaIsImage(m agentproto.MediaInput) bool {
+	return m.Kind == agentproto.MediaKindLocalImage || m.Kind == agentproto.MediaKindImage
+}
 
-func (ctrl *Controller) toolVideoPoster(c *ui.Context, tile ui.Element, serverID, path string) ui.ImageSource {
-	key := struct{ serverID, path string }{serverID, path}
-	state := ui.Local(tile, key, func() toolVideoPosterState { return toolVideoPosterState{} })
-	if !state.started {
-		source := path
-		if ctrl.host.UsesGatewayFS(serverID) && !ctrl.host.CanOpenInLocalHostShell(serverID) {
-			if !ctrl.host.RuntimeReady() {
-				return nil
-			}
-			source = ctrl.host.RemoteMediaStreamURL(serverID, path)
-			if source == "" {
-				return nil
-			}
-		}
-		state.started = true
-		if !ctrl.host.RuntimeReady() {
-			state.src = kit.LoadVideoPoster(source)
-		} else {
-			services := c.Services()
-			go func() {
-				toolVideoPosterSlots <- struct{}{}
-				src := kit.LoadVideoPoster(source)
-				<-toolVideoPosterSlots
-				if src != nil {
-					mygo.RunOnMain(func() {
-						state.src = src
-						services.Invalidate()
-					})
-				}
-			}()
-		}
-	}
-	return state.src
+func mediaIsHTTPURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }

@@ -112,7 +112,7 @@ func TestAgentCodexPersistentEffortPickAndSend(t *testing.T) {
 		t.Helper()
 		click(t, tt, trigger)
 		tt.Frame()
-		slider, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+		slider, ok := tt.AccessByRole(ui.RoleSlider, a.tx().AgentEffortGroupLabel())
 		if !ok {
 			t.Fatalf("missing effort slider, texts=%v", tt.Texts())
 		}
@@ -124,9 +124,9 @@ func TestAgentCodexPersistentEffortPickAndSend(t *testing.T) {
 		}
 		frac := float32(idx) / float32(len(efforts)-1)
 		x := slider.Bounds.X + chat.EffortStopInset + (slider.Bounds.W-2*chat.EffortStopInset)*frac
-		tt.ClickAt(x, slider.Bounds.Y+slider.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: x, Y: slider.Bounds.Y + slider.Bounds.H/2})
 		tt.Frame()
-		label := kit.AgentEffortLabel(a.msg(), effort)
+		label := kit.AgentEffortLabel(a.tx(), effort)
 		if !tt.HasText(label) {
 			t.Fatalf("effort title %q not shown after picking %s, texts=%v", label, effort, tt.Texts())
 		}
@@ -136,8 +136,8 @@ func TestAgentCodexPersistentEffortPickAndSend(t *testing.T) {
 	}
 	send := func(text string) {
 		t.Helper()
-		if in, ok := tt.Find(a.msg().AgentComposerPlaceholder()); ok {
-			tt.ClickAt(in.X+16, in.Y+14)
+		if in, ok := tt.Find(a.tx().AgentComposerPlaceholder()); ok {
+			tt.ClickAt(ui.Point{X: in.X + 16, Y: in.Y + 14})
 		}
 		tt.Type(text)
 		tt.Frame()

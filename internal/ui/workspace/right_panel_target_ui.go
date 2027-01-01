@@ -1,10 +1,13 @@
 package workspace
 
 import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"strings"
 )
 
 // rpTarget is a computer that a surface of the Right Panel can open on.
@@ -15,13 +18,8 @@ type rpTarget struct {
 	ready    bool
 }
 
-const (
-	rpTargetNameMaxW = float32(120)
-	// rpTargetChromeW is the padding, gap and arrow around a name.
-	rpTargetChromeW = float32(26)
-)
-
-type rpTargetOpenKey struct{ id string }
+// rpTargetNameMaxW is the widest a computer's name gets in a row.
+const rpTargetNameMaxW = float32(120)
 
 // setLauncherTargets names the computer that Terminal, Files and Remote Desktop
 // open on, for a chat whose agent runs on another one than its project's. The
@@ -69,99 +67,69 @@ func (w *Controller) setLauncherTargets(tx locales.Messages, ownerChat *kit.UIBl
 	}
 }
 
-// launcherTargetSlot shows the computer a launcher row opens on. With more than
-// one it only keeps the room for renderLauncherTarget's menu, which is a button
-// of its own and cannot be inside the row's.
-func (w *Controller) launcherTargetSlot(c *ui.Context, rc *rightPanelRenderCtx, item rpLauncherOption) ui.Element {
-	if len(item.targets) == 0 {
-		return ui.Element{}
-	}
-	name := item.targets[0].name
-	textW, _ := c.MeasureText(0, ui.Span{Text: name, Size: kit.FontLabel})
-	slot := ui.Row(c).Width(min(textW, rpTargetNameMaxW)+rpTargetChromeW).Height(24).Padding(0, 6).AlignItems(ui.Center).Shrink(0)
-	if len(item.targets) == 1 {
-		slot.Children(func() { launcherTargetName(c, name, rc.tones.Tertiary) })
-	}
-	return slot
-}
-
-func launcherTargetName(c *ui.Context, name string, col ui.Color) {
-	ui.Text(c, name).FontSize(kit.FontLabel).TextColor(col).SingleLine().Ellipsis("…").MaxWidth(rpTargetNameMaxW + 1).MinWidth(0)
-}
-
-// renderLauncherTarget puts the menu of a launcher row's computers over the
-// row's slot. Picking the other one opens the surface there once.
-func (w *Controller) renderLauncherTarget(c *ui.Context, rc *rightPanelRenderCtx, item rpLauncherOption, slot ui.Element, onPick func()) {
-	if len(item.targets) < 2 {
+// renderTarget names the computer a row opens on, and where there is a choice has
+// a menu with the others. Picking another one opens the row there once.
+func (g *panel) renderTarget(o rpLauncherOption, now func() rpLauncherOption, picked func()) {
+	if len(o.targets) == 0 {
 		return
 	}
-	p, tones, surf := rc.p, rc.tones, rc.surf
-	first := item.targets[0]
-	id := "rp-target-" + rc.blk.ID + "-" + item.kind
-	open := ui.Local(c.Root(), rpTargetOpenKey{id}, func() bool { return false })
-	chip := ui.ButtonBase(c.Key(id)).Height(w.TouchControlSize(c, 24)).Padding(0, 6).Radius(6).Gap(4).
-		AlignItems(ui.Center).Justify(ui.Center).Shrink(0).AttachTo(slot, ui.AnchorCenter, ui.AnchorCenter).AttachEdgeMargin(0).
-		Role(ui.RolePopUpButton).Label(item.label + ", " + first.name)
-	switch {
-	case *open:
-		chip.Background(surf.RowSelected)
-	case chip.Pressed():
-		chip.Background(p.Pressed)
-	case kit.TouchHover(c, chip):
-		chip.Background(p.Hover)
+	p, first := g.p, o.targets[0]
+	name := func(tone s.Color) {
+		ui.Text(first.name).Style(s.FontSize(kit.FontLabel), s.TextColor(tone), s.SingleLine(true), s.MaxWidth(rpTargetNameMaxW+1), s.MinWidth(0))
 	}
+	if len(o.targets) == 1 {
+		ui.Row().Style(s.Height(24), s.Padding(0, 20, 0, 6), s.NoShrink(true)).Children(func() { name(g.tones.Tertiary) })
+		return
+	}
+	id := "rp-target-" + g.blk.ID + "-" + o.kind
+	open := kit.SheetOpen(id)
+	chip := ui.ButtonBase().Key(id).Style(s.Height(kit.WorkspaceControlSize(24)), s.Padding(0, 6), s.Radius(6), s.Gap(4), s.NoShrink(true),
+		kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed)), kit.Holds(open.Get, s.Background(g.surf.RowSelected))).
+		Role(ui.RolePopUpButton).Label(o.label + ", " + first.name)
 	chip.Children(func() {
-		launcherTargetName(c, first.name, tones.Secondary)
-		kit.WSChevronDownIcon.DrawView(c, 9, tones.Tertiary, 0, true).Shrink(0)
+		name(g.tones.Secondary)
+		kit.WSChevronDownIcon.DrawView(9, g.tones.Tertiary, 0, true).Style(s.NoShrink(true))
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		open.Update(func(on bool) bool { return !on })
 	})
-	chip.OnClick(func() {
-		w.TouchHapticSelection(c)
-		*open = !*open
-	})
-	if !*open && !kit.PhoneSheetShown(c, id) {
-		return
-	}
-	kit.PhonePopoverOrSheet(c, chip, kit.PhonePopoverSheetOpts{
-		Key: id, Open: open, Title: item.label, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder,
+	kit.PhonePopoverOrSheet(chip, kit.PhonePopoverSheetOpts{
+		Key: id, Open: open, Title: o.label, SheetBg: g.surf.PopoverBg, BorderCol: g.surf.PopoverBorder, Place: ui.Placement{Align: s.End, Offset: 4},
 	}, func(panel ui.Element, sheet bool) {
-		rowH := w.TouchControlSize(c, 44)
 		rows := func() {
-			for i, target := range item.targets {
-				row := ui.ButtonBase(c.Key(id+"-"+target.serverID)).FillWidth().Height(rowH).Padding(0, 10).Radius(8).Gap(10).
-					AlignItems(ui.Center).Label(target.name + ", " + target.role).Disabled(!target.ready)
-				if !target.ready {
-					row.Opacity(0.48)
-				} else if row.Pressed() {
-					row.Background(p.Pressed)
-				} else if kit.TouchHover(c, row) {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, target.name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-						ui.Text(c, target.role).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-					})
-					if i == 0 {
-						kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
+			for i, target := range now().targets {
+				g.renderTargetRow(id, target, i == 0, func() {
+					open.Set(false)
+					if picked != nil {
+						picked()
 					}
-				})
-				row.OnClick(func() {
-					w.TouchHapticSelection(c)
-					*open = false
-					if onPick != nil {
-						onPick()
-					}
-					item.openOn(target.serverID)
+					now().openOn(target.serverID)
 				})
 			}
 		}
 		if sheet {
-			ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 10, 0).Children(rows)
+			ui.Column().Style(s.Gap(4), s.Padding(4, 0, 10, 0)).Children(rows)
 			return
 		}
-		panel.AttachTo(chip, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).Width(212).Padding(5).Gap(2).Radius(11).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Children(rows)
+		g.styleMenu(panel, 212).Children(rows)
+	})
+}
+
+func (g *panel) renderTargetRow(key string, target rpTarget, chosen bool, pick func()) {
+	row := ui.ButtonBase().Key(key+"-"+target.serverID).Style(s.Width(s.Fill), s.Height(kit.WorkspaceControlSize(44)), s.Padding(0, 10), s.Radius(8), s.Gap(10), s.NoShrink(true),
+		kit.Hovered(s.Background(g.surf.RowHover)), s.Pressed(s.Background(g.p.Pressed)), s.Disabled(s.Opacity(0.24))).
+		Label(target.name + ", " + target.role).Disabled(!target.ready)
+	row.Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(target.name).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(g.p.Text), s.SingleLine(true))
+			ui.Text(target.role).Style(s.FontSize(kit.FontCaption), s.TextColor(g.tones.Secondary), s.SingleLine(true))
+		})
+		if chosen {
+			kit.AgentCheckIcon.StandardView(g.p.Accent).Style(s.NoShrink(true))
+		}
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		pick()
 	})
 }
 
@@ -178,16 +146,17 @@ func (w *Controller) terminalElsewhere(wl *kit.WorkspaceLayout, s *RightPanelSur
 	return ""
 }
 
-// terminalTabTitle adds the computer to the title of a terminal that is not
-// beside the project's folder.
-func (w *Controller) terminalTabTitle(rc *rightPanelRenderCtx, s *RightPanelSurface) string {
-	sid := w.terminalElsewhere(rc.wl, s, rc.sid)
+// terminalTitle adds the computer to the title of a terminal that is not beside
+// the project's folder.
+func (g *panel) terminalTitle(it *RightPanelSurface) string {
+	folder, _, _ := g.folder()
+	sid := g.terminalElsewhere(g.EnsureLayout(), it, folder)
 	if sid == "" {
-		return s.Title
+		return it.Title
 	}
-	name := strings.TrimSpace(w.host.MobileServerLabel(sid))
+	name := strings.TrimSpace(g.host.MobileServerLabel(sid))
 	if name == "" && sid == kit.LocalServerID {
-		name = rc.tx.DevicePlacementThisDevice()
+		name = g.tx.DevicePlacementThisDevice()
 	}
-	return s.Title + " · " + kit.FirstDisplayHostLabelOr(rc.tx.DevicesUnnamed(), name)
+	return it.Title + " · " + kit.FirstDisplayHostLabelOr(g.tx.DevicesUnnamed(), name)
 }

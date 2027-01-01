@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -28,7 +27,7 @@ func TestAgentCitationRunningThoughtSelection(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
@@ -44,29 +43,18 @@ func TestAgentCitationRunningThoughtSelection(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "Alpha beta gamma") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("running thinking text not found: %v", tt.Texts())
-	}
-	tt.Press(bounds.X+4, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	bounds := wordsAt(t, tt, "Alpha beta gamma")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
 	sel := chat.CitationSelectionFor(pv)
 	if sel == nil || sel.Citation.MessageID != "th1" {
-		t.Fatalf("selection in running thinking did not cite its thought item: sel=%+v ids=%v elements=%v selected=%v hasSelection=%v bounds=%v",
-			sel, pv.Citations.CitationMessageIDs, pv.Citations.CitationMessageElementIDs,
-			tt.SelectedTexts(pv.MdLayout.ChatColID), pv.MdLayout.HasChatSelection, bounds)
+		t.Fatalf("selection in running thinking did not cite its thought item: sel=%+v selected=%v bounds=%v",
+			sel, pv.Messages.SelectedTexts(), bounds)
 	}
 }
 
@@ -87,7 +75,7 @@ func TestAgentCitationLinkInRunningThoughtRevealsSource(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
@@ -120,12 +108,12 @@ func TestAgentCitationLinkInRunningThoughtRevealsSource(t *testing.T) {
 	if !ok {
 		t.Fatalf("running thought citation link not found: %v", tt.Texts())
 	}
-	tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: link.Bounds.X + link.Bounds.W/2, Y: link.Bounds.Y + link.Bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
-	if pv == nil || pv.Citations.CitationHighlight.MessageID != "a0" {
+	if pv == nil || pv.Reveal.Item != "a0" {
 		t.Fatalf("running thought citation link did not reveal its source: %+v", pv)
 	}
 }

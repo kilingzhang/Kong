@@ -3,6 +3,7 @@ package usage
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,10 +12,10 @@ import (
 func TestUsageNumWMatchesTabularText(t *testing.T) {
 	t.Setenv("CI", "true")
 	var measured float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		measured = usageNumW(c, "$1,111.11", 12)
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "$1,111.11").FontSize(12).FontFeatures("tnum").NoWrap()
+	tt := ui.NewTester(func() {
+		measured = usageNumW("$1,111.11", 12)
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			ui.Text("$1,111.11").Style(s.FontSize(12), s.FontFeatures("tnum"), s.NoWrap(true))
 		})
 	}, 400, 200)
 	r, ok := tt.Find("$1,111.11")

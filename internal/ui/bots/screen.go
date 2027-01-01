@@ -1,10 +1,12 @@
 package bots
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -15,8 +17,7 @@ import (
 // screenView is the full view of one of a Bot's screens.
 type screenView struct {
 	open    bool
-	grown   bool // the view has begun to grow
-	closing bool
+	swept   bool   // it goes at once, without shrinking back into the preview
 	chat    string // whose Bot it is
 	session string // the session whose screen shows
 	from    ui.Rect
@@ -39,7 +40,10 @@ func (ctl *Controller) OpenScreen(chatSessionID, screenSessionID string, take bo
 }
 
 // closeScreen shrinks the full view back into the preview.
-func (ctl *Controller) closeScreen() { ctl.screen.closing = true }
+func (ctl *Controller) closeScreen() { ctl.screen.open = false }
+
+// dropScreen takes the full view away at once.
+func (ctl *Controller) dropScreen() { ctl.screen.open, ctl.screen.swept = false, true }
 
 // pick returns the screen the view shows. It stays with one until that is closed.
 func (v *screenView) pick(list []agentproto.BotScreen) (agentproto.BotScreen, bool) {
@@ -56,10 +60,28 @@ func (v *screenView) pick(list []agentproto.BotScreen) (agentproto.BotScreen, bo
 }
 
 func (v *screenView) stage(sessionID string) *stageState {
+	if v.stages == nil {
+		v.stages = map[string]*stageState{}
+	}
 	if v.stages[sessionID] == nil {
 		v.stages[sessionID] = &stageState{}
 	}
 	return v.stages[sessionID]
+}
+
+// followScreen has the view go once there is nothing to look at any more.
+func (ctl *Controller) followScreen() {
+	st := &ctl.screen
+	if !st.open {
+		return
+	}
+	e, ok := ctl.host.Bots().FindByChat(st.chat)
+	if ok && !e.Offline {
+		_, ok = st.pick(ctl.host.Bots().Screens(e.ServerID, e.ID))
+	}
+	if !ok || e.Offline {
+		ctl.dropScreen()
+	}
 }
 
 // takeScreen takes a screen over for the user, or hands it back to the Bot.
@@ -68,7 +90,7 @@ func (ctl *Controller) takeScreen(e agentchat.BotEntry, scr agentproto.BotScreen
 	ctl.host.Bots().TakeScreenAsync(e.ServerID, scr.SessionID, user, func(err error) {
 		switch {
 		case err != nil:
-			ctl.toastError(ctl.host.Tx(nil).BotsScreen(), err)
+			ctl.toastError(ctl.host.Tx().BotsScreen(), err)
 		case user:
 			sg.focus = true
 		default:
@@ -90,28 +112,36 @@ func screenTitle(tx locales.Messages, e agentchat.BotEntry, scr agentproto.BotSc
 	return where + " · " + name
 }
 
+// screenBitmap is the picture of a screen, ready to draw.
 type screenBitmap struct {
 	server, session string
 	bitmap          *ui.Bitmap
 	rev             uint64
+	// width and height are the page's own size, and pointer is where the Bot
+	// points, if it does.
+	width, height float32
+	pointer       *agentproto.BotPointer
 }
 
-// picture returns what is on a screen now, ready to draw.
-func (ctl *Controller) picture(e agentchat.BotEntry, sessionID string, closely bool) (agentchat.ScreenPicture, *ui.Bitmap) {
+func screenKey(serverID, sessionID string) string { return serverID + "/" + sessionID }
+
+// lookAt keeps the pictures of a screen coming while a view shows them. closely
+// asks for every one.
+func (ctl *Controller) lookAt(e agentchat.BotEntry, sessionID string, closely bool) {
 	pic := ctl.host.Bots().LookAtScreen(e.ServerID, sessionID, closely)
 	if pic.Image == nil {
-		return pic, nil
+		return
 	}
 	if ctl.bitmaps == nil {
 		ctl.bitmaps = map[string]*screenBitmap{}
 	}
-	key := e.ServerID + "/" + sessionID
+	key := screenKey(e.ServerID, sessionID)
 	b := ctl.bitmaps[key]
 	switch {
 	case b == nil:
 		// Old pictures go when their screens are closed.
-		for old := range ctl.bitmaps {
-			if _, ok := ctl.host.Bots().Screen(ctl.bitmaps[old].server, ctl.bitmaps[old].session); !ok {
+		for old, b := range ctl.bitmaps {
+			if _, ok := ctl.host.Bots().Screen(b.server, b.session); !ok {
 				delete(ctl.bitmaps, old)
 			}
 		}
@@ -121,275 +151,323 @@ func (ctl *Controller) picture(e agentchat.BotEntry, sessionID string, closely b
 		b.rev = pic.Rev
 		b.bitmap.Update(pic.Image)
 	}
-	return pic, b.bitmap
+	b.width, b.height, b.pointer = pic.Width, pic.Height, pic.Pointer
 }
 
-// computerView draws one screen.
-type computerView struct {
-	ctl   *Controller
-	p     kit.Palette
-	tx    locales.Messages
-	e     agentchat.BotEntry
-	scr   agentproto.BotScreen
-	mine  bool // what the user does here goes to the page
-	sg    *stageState
-	phone bool
+// bitmap is what is on a screen now, nil until the first picture is here.
+func (ctl *Controller) bitmap(serverID, sessionID string) *ui.Bitmap {
+	if b := ctl.bitmaps[screenKey(serverID, sessionID)]; b != nil {
+		return b.bitmap
+	}
+	return nil
 }
 
 // renderScreen draws the full view over the window. While it shows, the keys
 // are its own, so none of them gets into the chat behind it.
-func (ctl *Controller) renderScreen(c *ui.Context, p kit.Palette) {
-	st := &ctl.screen
-	e, ok := ctl.host.Bots().FindByChat(st.chat)
-	var scr agentproto.BotScreen
-	var list []agentproto.BotScreen
-	if ok && !e.Offline {
-		list = ctl.host.Bots().Screens(e.ServerID, e.ID)
-		scr, ok = st.pick(list)
-	}
-	if !ok || e.Offline {
-		// The page is gone, so there is nothing to look at.
-		*st = screenView{}
-		return
-	}
-	winW, winH := c.Size()
-	if box := ctl.previewBox.Bounds(c); box.W > 40 && ctl.profileOpen {
-		st.from = box
-	} else if st.from.W == 0 {
-		st.from = ui.Rect{X: winW * .35, Y: winH * .4, W: winW * .3, H: winH * .3}
-	}
-	ui.Overlay(c, func() {
-		layer := ui.Column(c.Key("bot-screen-view")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(p.Canvas).Clip().Modal()
-		target := float32(1)
-		if st.closing {
-			target = 0
-		}
-		at := target
-		if !kit.MotionDisabled(ctl.host.Motion(), c) {
-			if !st.grown {
-				st.grown = true
-				layer.Jump("grown", 0)
-			}
-			at = layer.AnimateTo("grown", target, kit.MotionNavPushAnimForMode(kit.MotionContextMode(c)))
-		}
-		if st.closing && at < .01 {
-			*st = screenView{}
-			c.Invalidate()
+func (ctl *Controller) renderScreen(p kit.Palette, tx locales.Messages) {
+	c, st := ui.Current(), &ctl.screen
+	live.Sync(ctl.followScreen)
+	open := live.Of(func() bool { return st.open })
+	at := ui.NewAnimated(kit.BoolToFloat(st.open), kit.Sharing(kit.MotionNavPushAnimForMode(kit.MotionContextMode())))
+	ui.Watch(open, func(open, _ bool) {
+		to := kit.BoolToFloat(open)
+		if kit.MotionContextDisabled() || !open && st.swept {
+			at.Jump(to)
 			return
 		}
-		if at < .999 {
-			shrink := 1 - at
-			layer.TransformOrigin(0, 0).Translate(st.from.X*shrink, st.from.Y*shrink).
-				Scale(1-shrink*(1-st.from.W/max(winW, 1)), 1-shrink*(1-st.from.H/max(winH, 1))).Opacity(min(1, .3+at)).Radius(13 * shrink)
+		if at.Target() == to {
+			return
 		}
-		v := &computerView{
-			ctl: ctl, p: p, tx: ctl.host.Tx(c), e: e, scr: scr, mine: scr.User && !scr.Elsewhere, sg: st.stage(scr.SessionID), phone: kit.IsPhoneWorkspace(c),
+		st.from = ctl.previewBox.LayoutBounds()
+		if win := c.Size().Peek(); st.from.W <= 40 || !ctl.profileOpen {
+			st.from = ui.Rect{X: win.Width * .35, Y: win.Height * .4, W: win.Width * .3, H: win.Height * .3}
 		}
-		if v.phone && !st.closing {
-			// The page takes the finger while the user has control, and a
-			// picture larger than the view moves with it.
-			swipe := kit.BackSwipe{Offset: &ctl.screenSwipe}
-			if v.mine || v.sg.zoom > 1 {
-				swipe.Edge = kit.BackSwipeEdge
+		at.Set(to)
+	})
+	ui.Show(func() bool { return open() || at.Get() >= .01 }, func() {
+		ui.Overlay(func() { ctl.renderScreenLayer(p, tx, at) })
+	})
+}
+
+func (ctl *Controller) renderScreenLayer(p kit.Palette, tx locales.Messages, at *ui.Animated) {
+	c, st := ui.Current(), &ctl.screen
+	layer := ui.Column().Key("bot-screen-view").TabStop(false).FocusRing(false).
+		Style(s.Position(s.Absolute), s.Insets(0), s.Background(p.Canvas), s.Overflow(s.Clip), s.Origin(0, 0), s.Dynamic(func() s.Attr {
+			at := at.Get()
+			if at >= .999 {
+				return s.Attr{}
 			}
-			x, back := swipe.Follow(c, layer)
-			if x > 0 {
-				layer.Shadow(-6, 0, 24, 0, ui.RGBA(10, 12, 24, .16))
-			}
-			if back {
-				kit.PlayTouchHapticLight(c)
-				*st = screenView{}
-				c.Invalidate()
-				return
-			}
-		}
-		layer.Children(func() {
-			if !v.mine {
-				c.OnWindowShortcut(0, ui.KeyEscape, ctl.closeScreen)
-			}
-			v.renderBar(c, list)
-			if v.mine && !v.phone {
-				v.renderTools(c)
-			}
-			v.renderStage(c)
-			if v.phone {
-				v.renderPhoneBar(c)
-			}
+			shrink, win := 1-at, c.Size().Get()
+			return s.Of(s.X(st.from.X*shrink), s.Y(st.from.Y*shrink),
+				s.ScaleX(1-shrink*(1-st.from.W/max(win.Width, 1))), s.ScaleY(1-shrink*(1-st.from.H/max(win.Height, 1))),
+				s.Opacity(min(1, .3+at)), s.Radius(13*shrink))
+		}))
+	layer.Modal()
+	layer.Focus()
+	if kit.IsPhoneWorkspace() {
+		// The page takes the finger while the user has control, and a picture
+		// larger than the view moves with it.
+		swiped := kit.BackSwipe{
+			Only: func(x, _ float32) bool { return !ctl.screenHeld() || x <= c.SafeArea().Peek().Left+kit.BackSwipeEdge },
+			Back: func() {
+				kit.PlayTouchHapticLight()
+				ctl.dropScreen()
+			},
+		}.Follow(layer)
+		layer.Style(s.When(func() bool { return swiped.X() > 0 }, s.Shadow(s.BoxShadow{X: -6, Blur: 24, Color: s.RGBA(10, 12, 24, .16)})))
+	}
+	type shown struct {
+		chat, session string
+		stage         *stageState
+	}
+	layer.Children(func() {
+		ui.DynamicOn(live.Of(func() shown { return shown{st.chat, st.session, st.stage(st.session)} }), func(at shown) {
+			(&computerView{ctl: ctl, p: p, tx: tx, phone: kit.IsPhoneWorkspace(), chat: at.chat, session: at.session, sg: at.stage}).render()
 		})
 	})
 }
 
+// screenHeld reports that a finger on the picture belongs to the picture.
+func (ctl *Controller) screenHeld() bool {
+	st := &ctl.screen
+	e, _ := ctl.host.Bots().FindByChat(st.chat)
+	scr, _ := ctl.host.Bots().Screen(e.ServerID, st.session)
+	return st.stage(st.session).held(scr) != stageWatched
+}
+
+// computerView draws one screen.
+type computerView struct {
+	ctl           *Controller
+	p             kit.Palette
+	tx            locales.Messages
+	phone         bool
+	chat, session string
+	sg            *stageState
+	// e and screen are the Bot and its screen as they were last known, which
+	// the view shows on its way out.
+	e      agentchat.BotEntry
+	screen agentproto.BotScreen
+}
+
+func (v *computerView) bot() agentchat.BotEntry {
+	if e, ok := v.ctl.host.Bots().FindByChat(v.chat); ok {
+		v.e = e
+	}
+	return v.e
+}
+
+func (v *computerView) scr() agentproto.BotScreen {
+	if scr, ok := v.ctl.host.Bots().Screen(v.bot().ServerID, v.session); ok {
+		v.screen = scr
+	}
+	return v.screen
+}
+
+// all are the Bot's screens.
+func (v *computerView) all() []agentproto.BotScreen {
+	e := v.bot()
+	return v.ctl.host.Bots().Screens(e.ServerID, e.ID)
+}
+
+// mine reports that what the user does here goes to the page.
+func (v *computerView) mine() bool { scr := v.scr(); return scr.User && !scr.Elsewhere }
+
 func (v *computerView) send(e agentproto.BotScreenEvent) {
-	v.ctl.host.Bots().UseScreen(v.e.ServerID, v.scr.SessionID, e)
+	v.ctl.host.Bots().UseScreen(v.bot().ServerID, v.session, e)
 }
 
-func (v *computerView) hairline(c *ui.Context) {
-	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(v.p.Border)
+func (v *computerView) render() {
+	live.Show(func() bool { return !v.mine() }, func() { ui.Shortcut(0, ui.KeyEscape, v.ctl.closeScreen) })
+	v.renderBar()
+	if !v.phone {
+		live.Show(v.mine, v.renderTools)
+	}
+	v.renderStage()
+	if v.phone {
+		live.Sync(v.followKeyboard)
+		live.Show(v.mine, v.renderPhoneBar)
+	}
 }
 
-// barText says who uses the page, and for what.
-func (v *computerView) barText() (lead, rest string) {
-	name := v.e.Name
+func (v *computerView) hairline() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.NoShrink(true), s.Background(v.p.Border))
+}
+
+// screenUse says who uses the page, and for what.
+type screenUse struct{ lead, rest string }
+
+func (v *computerView) use() screenUse {
+	e, scr := v.bot(), v.scr()
 	switch {
-	case v.scr.User && v.scr.Elsewhere:
-		return v.tx.BotsComputerElsewhere(v.tx.BotsScreenPlace(v.scr.Browser, v.ctl.host.ServerLabel(v.e.ServerID))), v.tx.BotsComputerElsewhereNote()
-	case v.scr.User:
-		rest = v.scr.Ask
-		if rest == "" {
-			rest = v.tx.BotsComputerYoursNote(name)
-		}
-		return v.tx.BotsComputerYours(), rest
-	case v.scr.Ask != "":
-		return name, v.scr.Ask
+	case scr.User && scr.Elsewhere:
+		return screenUse{v.tx.BotsComputerElsewhere(v.tx.BotsScreenPlace(scr.Browser, v.ctl.host.ServerLabel(e.ServerID))), v.tx.BotsComputerElsewhereNote()}
+	case scr.User && scr.Ask != "":
+		return screenUse{v.tx.BotsComputerYours(), scr.Ask}
+	case scr.User:
+		return screenUse{v.tx.BotsComputerYours(), v.tx.BotsComputerYoursNote(e.Name)}
+	case scr.Ask != "":
+		return screenUse{e.Name, scr.Ask}
 	}
-	if step := v.ctl.host.BotNow(v.e.ChatSessionID).Step; step != "" && v.scr.SessionID == v.e.BotView.ChatSessionID {
-		return name, step
+	if step := v.ctl.host.BotNow(e.ChatSessionID).Step; step != "" && v.session == e.BotView.ChatSessionID {
+		return screenUse{e.Name, step}
 	}
-	return name, agentproto.SiteName(v.scr.URL)
+	return screenUse{e.Name, agentproto.SiteName(scr.URL)}
 }
 
 // renderBar has the way back, who uses the page, and the button to take over
 // or hand back. It is tinted while the user has control.
-func (v *computerView) renderBar(c *ui.Context, list []agentproto.BotScreen) {
-	p := v.p
-	left, top, h := float32(12), float32(0), float32(54)
-	if v.phone {
-		top, h = kit.PhoneTopSafeInset(v.ctl.host.Viewport(), kit.PlatformDesktop), 62
-	} else if bar := c.TitleBar(); bar.Left > 0 {
-		left = bar.Left + 10
-	}
-	row := ui.Row(c.Key("bot-screen-bar")).FillWidth().MinWidth(0).Height(h+top).Padding(top, 12, 0, left).Gap(11).Shrink(0).AlignItems(ui.Center)
-	if v.scr.User {
-		row.Background(p.AccentContainer)
-	} else {
-		row.Background(p.Pane)
-	}
+func (v *computerView) renderBar() {
+	c, ctl, p, tx := ui.Current(), v.ctl, v.p, v.tx
+	row := ui.Row().Key("bot-screen-bar").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(11), s.NoShrink(true), s.Align(s.Center),
+		live.Style(func() s.Attr {
+			left, top, h := float32(12), float32(0), float32(54)
+			if v.phone {
+				top, h = kit.PhoneTopSafeInset(ctl.host.Viewport(), kit.PlatformDesktop), 62
+			} else if bar := c.TitleBar().Get(); bar.Left > 0 {
+				left = bar.Left + 10
+			}
+			return s.Of(s.Height(h+top), s.Padding(top, 12, 0, left))
+		}),
+		s.Background(live.Of(func() s.Color {
+			if v.scr().User {
+				return p.AccentContainer
+			}
+			return p.Pane
+		})))
 	if !v.phone {
 		row.DragWindow()
 	}
 	row.Children(func() {
-		v.ctl.quietButton(c, p, "bot-screen-back-to-chat", v.tx.BotsScreenClose(), kit.BackIcon).OnClick(func() {
-			v.ctl.host.TouchHapticSelection(c)
-			v.ctl.closeScreen()
+		press(quietButton(p, "bot-screen-back-to-chat", tx.BotsScreenClose(), kit.BackIcon), ctl.closeScreen)
+		ctl.ShowFace(v.bot, func(f kit.BotFace) { kit.RenderBotFace(f, 27) })
+		live.From(v.use, v.renderUse)
+		live.Show(func() bool { return len(v.all()) > 1 }, func() {
+			btn := quietButton(p, "bot-screen-which", tx.BotsComputerWhich(), kit.RDMoreIcon)
+			ctl.host.AttachAdaptiveMenuButtonLazy(p, btn, "bot-screen-which-menu", tx.BotsComputerWhich(), v.screensMenu)
 		})
-		kit.RenderBotFace(c, v.ctl.Face(c, v.e), 27)
-		lead, rest := v.barText()
-		ui.Column(c).Grow(1).MinWidth(0).Justify(ui.Center).Label(lead + ". " + rest).Children(func() {
-			if v.phone {
-				// The request is the reason to be here, so it gets two lines.
-				ui.Text(c, lead).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, rest).FontSize(kit.FontBody).LineHeight(1.25).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
-				return
+		type control struct{ user, asked bool }
+		live.From(func() control { scr := v.scr(); return control{scr.User, scr.Ask != ""} }, func(now control) {
+			label := tx.BotsComputerTake()
+			if now.user {
+				label = tx.BotsComputerHandBack()
 			}
-			ui.RichText(c, ui.Span{Text: lead + "  ", Weight: kit.WeightStrong, Color: p.Text}, ui.Span{Text: rest, Color: p.Muted}).FontSize(kit.FontReading).MaxLines(2).Ellipsis("…").MinWidth(0)
-		})
-		if len(list) > 1 {
-			btn := v.ctl.quietButton(c, p, "bot-screen-which", v.tx.BotsComputerWhich(), kit.RDMoreIcon)
-			v.ctl.host.AttachAdaptiveMenuButtonLazy(c, p, btn, "bot-screen-which-menu", v.tx.BotsComputerWhich(), func() []kit.ActionSheetItem {
-				items := make([]kit.ActionSheetItem, 0, len(list))
-				for _, scr := range list {
-					items = append(items, kit.ActionSheetItem{Label: screenTitle(v.tx, v.e, scr), Checked: scr.SessionID == v.scr.SessionID, Run: func() { v.ctl.screen.session = scr.SessionID }})
-				}
-				return items
+			press(kit.ChatButton("bot-screen-control", label, now.user || now.asked).
+				Disabled(live.Of(func() bool { return ctl.host.Bots().TakingScreen(v.bot().ServerID, v.session) })), func() {
+				ctl.takeScreen(v.bot(), v.scr(), v.sg, !now.user)
 			})
-		}
-		label := v.tx.BotsComputerTake()
-		if v.scr.User {
-			label = v.tx.BotsComputerHandBack()
-		}
-		kit.ChatButton(c, "bot-screen-control", label, v.scr.User || v.scr.Ask != "").
-			Disabled(v.ctl.host.Bots().TakingScreen(v.e.ServerID, v.scr.SessionID)).OnClick(func() {
-			v.ctl.host.TouchHapticSelection(c)
-			v.ctl.takeScreen(v.e, v.scr, v.sg, !v.scr.User)
 		})
 	})
-	v.hairline(c)
+	v.hairline()
+}
+
+func (v *computerView) renderUse(now screenUse) {
+	p := v.p
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Label(now.lead + ". " + now.rest).Children(func() {
+		if v.phone {
+			// The request is the reason to be here, so it gets two lines.
+			ui.Text(now.lead).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(now.rest).Style(s.FontSize(kit.FontBody), s.LineHeight(1.25), s.TextColor(p.Muted), s.MaxLines(2), s.Ellipsis("…"))
+			return
+		}
+		ui.RichText(func() {
+			ui.Text(now.lead+"  ").Style(s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+			ui.Text(now.rest).Style(s.TextColor(p.Muted))
+		}).Style(s.FontSize(kit.FontReading), s.MaxLines(2), s.Ellipsis("…"), s.MinWidth(0))
+	})
+}
+
+// screensMenu leads to the Bot's other screens.
+func (v *computerView) screensMenu() []kit.ActionSheetItem {
+	var items []kit.ActionSheetItem
+	for _, scr := range v.all() {
+		items = append(items, kit.ActionSheetItem{
+			Label: screenTitle(v.tx, v.bot(), scr), Checked: scr.SessionID == v.session,
+			Run: func() { v.ctl.screen.session = scr.SessionID },
+		})
+	}
+	return items
 }
 
 // renderTools is the slim row of a browser while the user has control: back,
 // forward, reload, the address, and the pages.
-func (v *computerView) renderTools(c *ui.Context) {
-	ui.Row(c.Key("bot-screen-tools")).FillWidth().MinWidth(0).Height(40).Padding(0, 12).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-		v.navButtons(c)
-		v.renderAddress(c)
+func (v *computerView) renderTools() {
+	ui.Row().Key("bot-screen-tools").Style(s.Width(s.Fill), s.MinWidth(0), s.Height(40), s.Padding(0, 12), s.Gap(4), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+		v.navButtons()
+		v.renderAddress()
 	})
-	v.renderTabs(c)
-	v.hairline(c)
+	live.From(func() []agentproto.BotScreenTab { return v.scr().Tabs }, v.renderTabs)
+	v.hairline()
 }
 
-func (v *computerView) navButtons(c *ui.Context) {
+func (v *computerView) navButtons() {
 	nav := func(key, label, do string, icon kit.IconRef) {
-		v.ctl.quietButton(c, v.p, "bot-screen-"+key, label, icon).Disabled(!v.mine).OnClick(func() { v.send(agentproto.BotScreenEvent{Do: do}) })
+		quietButton(v.p, "bot-screen-"+key, label, icon).OnClick(func() { v.send(agentproto.BotScreenEvent{Do: do}) })
 	}
 	nav("back", v.tx.NavBack(), "back", kit.NavBackIcon)
 	nav("forward", v.tx.NavForward(), "forward", kit.NavForwardIcon)
 	nav("reload", v.tx.RpBrowserReload(), "reload", kit.RefreshIcon)
 }
 
-func (v *computerView) renderAddress(c *ui.Context) {
+func (v *computerView) renderAddress() {
 	sg := v.sg
-	in := kit.SettingsTextField(c, "bot-screen-address", &sg.address, v.tx.BotsComputerAddress(), v.tx.BotsComputerAddress(), 0).Grow(1).MinWidth(0).FontSize(kit.FontBody)
-	if !in.Focused() {
-		sg.address = v.scr.URL
-	}
+	in := kit.SettingsTextField("bot-screen-address", live.Field(func() *string { return &sg.address }), v.tx.BotsComputerAddress(), v.tx.BotsComputerAddress(), 0)
 	in.OnSubmit(func() {
 		v.send(agentproto.BotScreenEvent{Do: "open", Text: sg.address})
 		sg.focus = true
+	}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontBody))
+	live.Sync(func() {
+		if !in.Focused() {
+			sg.address = v.scr().URL
+		}
 	})
 }
 
 // renderTabs lists the pages when there is more than one.
-func (v *computerView) renderTabs(c *ui.Context) {
-	if len(v.scr.Tabs) < 2 {
+func (v *computerView) renderTabs(tabs []agentproto.BotScreenTab) {
+	if len(tabs) < 2 {
 		return
 	}
 	p := v.p
-	ui.ScrollHorizontal(c.Key("bot-screen-tabs")).FillWidth().Shrink(0).Children(func() {
-		ui.Row(c).Padding(0, 12, 7, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-			for i, tab := range v.scr.Tabs {
+	ui.ScrollView().Key("bot-screen-tabs").Style(s.Overflow(s.ScrollX), s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Padding(0, 12, 7, 12), s.Gap(4), s.Align(s.Center)).Children(func() {
+			for i, tab := range tabs {
 				name := kit.FirstNonEmptyString(tab.Title, agentproto.SiteName(tab.URL))
-				btn := ui.ButtonBase(c.Key(i)).Height(v.ctl.host.TouchControlSize(c, 26)).MaxWidth(200).Padding(0, 10).Radius(8).AlignItems(ui.Center).Shrink(0).
-					Label(name).AccessSelected(tab.Active)
+				btn := ui.ButtonBase().Key(i).Label(name).AccessSelected(tab.Active).
+					Style(s.Height(kit.WorkspaceControlSize(26)), s.MaxWidth(200), s.Padding(0, 10), s.Radius(8), s.Align(s.Center), s.NoShrink(true))
 				tone := p.Muted
 				if tab.Active {
-					btn.Background(p.Pressed)
 					tone = p.Text
-				} else if kit.TouchHover(c, btn) {
-					btn.Background(p.Hover)
+					btn.Style(s.Background(p.Pressed))
+				} else {
+					btn.Style(kit.Hovered(s.Background(p.Hover)))
+					btn.OnClick(func() { v.send(agentproto.BotScreenEvent{Do: "tab", Tab: i + 1}) })
 				}
 				btn.Children(func() {
-					ui.Text(c, name).FontSize(kit.FontLabel).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
-				})
-				btn.OnClick(func() {
-					if !tab.Active {
-						v.send(agentproto.BotScreenEvent{Do: "tab", Tab: i + 1})
-					}
+					ui.Text(name).Style(s.FontSize(kit.FontLabel), s.TextColor(tone), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 				})
 			}
-			v.ctl.quietButton(c, p, "bot-screen-tab-close", v.tx.RpTabClose(), kit.CloseIcon).OnClick(func() { v.send(agentproto.BotScreenEvent{Do: "close"}) })
+			quietButton(p, "bot-screen-tab-close", v.tx.RpTabClose(), kit.CloseIcon).OnClick(func() { v.send(agentproto.BotScreenEvent{Do: "close"}) })
 		})
 	})
 }
 
 // renderPhoneBar has the buttons under the page, where a thumb reaches them.
-func (v *computerView) renderPhoneBar(c *ui.Context) {
-	if !v.mine {
-		return
-	}
-	sg := v.sg
-	bottom, keyboard := kit.PhoneBottomInsets(c, v.ctl.host.Viewport())
-	if keyboard {
-		// The view lies over the whole window, so it makes room for the keyboard itself.
-		_, _, bottom, _ = c.SafeArea()
-	}
-	v.hairline(c)
-	ui.Row(c.Key("bot-screen-phone-bar")).FillWidth().Padding(8, 14, 8+bottom, 14).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-		v.navButtons(c)
-		ui.Spacer(c)
-		kit.SettingsIconButton(c, "bot-screen-keyboard", v.p, v.tx.BotsComputerKeyboard(), kit.RDKeyboardIcon).AccessSelected(sg.keys.open).KeepFocus().OnClick(func() {
-			v.ctl.host.TouchHapticSelection(c)
-			sg.setKeyboard(!sg.keys.open)
-		})
+func (v *computerView) renderPhoneBar() {
+	c, sg := ui.Current(), v.sg
+	v.hairline()
+	ui.Row().Key("bot-screen-phone-bar").Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true), s.Align(s.Center), live.Style(func() s.Attr {
+		bottom, keyboard := kit.PhoneBottomInsets(v.ctl.host.Viewport())
+		if keyboard {
+			// The view lies over the whole window, so it makes room for the keyboard itself.
+			bottom = c.SafeArea().Get().Bottom
+		}
+		return s.Padding(8, 14, 8+bottom, 14)
+	})).Children(func() {
+		v.navButtons()
+		ui.Spacer()
+		keyboard := kit.SettingsIconButton("bot-screen-keyboard", v.p, v.tx.BotsComputerKeyboard(), kit.RDKeyboardIcon).
+			AccessSelected(live.Of(func() bool { return sg.keys.open })).KeepFocus()
+		press(keyboard, func() { sg.setKeyboard(!sg.keys.open) })
 	})
-	v.renderPhoneKeyboard(c)
+	live.Show(func() bool { return sg.keys.open }, v.renderPhoneKeyboard)
 }

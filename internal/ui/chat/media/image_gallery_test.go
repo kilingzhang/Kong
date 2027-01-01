@@ -28,8 +28,8 @@ func newGalleryFixture(t *testing.T, sizes ...[2]int) *galleryFixture {
 			Height: size[1],
 		})
 	}
-	f.tt = ui.NewTester(func(c *ui.Context) {
-		f.ctr.RenderImagePreviewOverlayForWindow(c, c.Theme(), kit.Palette{}, false)
+	f.tt = ui.NewTester(func() {
+		f.ctr.RenderImagePreviewOverlayForWindow(kit.Palette{}, false)
 	}, 1120, 760)
 	open := func(i int) (ImagePreviewOpenOpts, PictureState) {
 		if f.loading[i] {
@@ -61,18 +61,23 @@ func (f *galleryFixture) swipe(dy float32) { f.swipeAlong(0, dy) }
 
 func (f *galleryFixture) swipeAlong(dx, dy float32) {
 	f.tt.Advance(time.Second)
-	f.tt.ScrollPhase(40, 380, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
-	for range 6 {
-		f.tt.ScrollPhase(40, 380, dx, dy, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+	scroll := func(ev ui.ScrollEvent) {
+		ev.Precise = true
+		f.tt.SendScroll(ui.Point{X: 40, Y: 380}, ev)
 	}
-	f.tt.ScrollPhase(40, 380, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
-	f.tt.ScrollPhase(40, 380, dx, dy, ui.ScrollPhaseNone, ui.ScrollPhaseBegan)
-	f.tt.ScrollPhase(40, 380, dx*4, dy*4, ui.ScrollPhaseNone, ui.ScrollPhaseChanged)
-	f.tt.ScrollPhase(40, 380, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+	scroll(ui.ScrollEvent{Phase: ui.ScrollBegan})
+	for range 6 {
+		scroll(ui.ScrollEvent{DX: dx, DY: dy, Phase: ui.ScrollMoved})
+	}
+	scroll(ui.ScrollEvent{Phase: ui.ScrollEnded})
+	for _, momentum := range [...]float32{1, 4, 0} {
+		scroll(ui.ScrollEvent{DX: dx * momentum, DY: dy * momentum, Momentum: true})
+	}
 }
 
 func TestImagePreviewGalleryScrollsThroughPictures(t *testing.T) {
 	f := newGalleryFixture(t, [2]int{400, 900}, [2]int{900, 300}, [2]int{600, 600})
+	f.tt.Advance(time.Second) // the picture grows as it comes in
 	for _, label := range []string{"Previous Image", "Next Image"} {
 		if _, ok := f.tt.AccessByRole(ui.RoleButton, label); !ok {
 			t.Fatalf("no %q button", label)
@@ -94,10 +99,10 @@ func TestImagePreviewGalleryScrollsThroughPictures(t *testing.T) {
 	f.want(t, 2, "one long swipe with momentum")
 	// Over the picture itself, too.
 	f.tt.Advance(time.Second)
-	f.tt.Wheel(560, 380, 0, 100)
+	f.tt.Wheel(ui.Point{X: 560, Y: 380}, 0, 100, false, 0)
 	f.want(t, 3, "a wheel notch over the picture")
 	f.tt.Advance(time.Second)
-	f.tt.Wheel(40, 380, 0, 100)
+	f.tt.Wheel(ui.Point{X: 40, Y: 380}, 0, 100, false, 0)
 	f.want(t, 3, "scrolling past the last picture")
 	f.swipe(-30)
 	f.want(t, 2, "a swipe back")
@@ -138,20 +143,20 @@ func TestImagePreviewGalleryWaitsAndPassesOver(t *testing.T) {
 
 func TestImagePreviewGalleryPansAZoomedPicture(t *testing.T) {
 	f := newGalleryFixture(t, [2]int{400, 900}, [2]int{400, 900})
-	f.ctr.ImagePreview.Zoom = 3
+	f.ctr.ImagePreview.look.zoom.Set(3)
 	f.tt.Frame()
 	f.tt.Frame()
 
 	f.tt.Advance(time.Second)
-	f.tt.Wheel(560, 380, 0, 100)
+	f.tt.Wheel(ui.Point{X: 560, Y: 380}, 0, 100, false, 0)
 	f.tt.Advance(time.Second)
 	f.want(t, 1, "scrolling over a zoomed picture")
-	if f.ctr.ImagePreview.Scroll.Y <= 0 {
+	if f.ctr.ImagePreview.look.scroll.Y() <= 0 {
 		t.Fatal("the zoomed picture did not pan")
 	}
-	f.tt.Wheel(40, 380, 0, 100)
+	f.tt.Wheel(ui.Point{X: 40, Y: 380}, 0, 100, false, 0)
 	f.want(t, 2, "scrolling beside a zoomed picture")
-	if f.ctr.ImagePreview.Zoom != 1 || f.ctr.ImagePreview.Scroll.Y != 0 {
+	if f.ctr.ImagePreview.Zoom() != 1 || f.ctr.ImagePreview.look.scroll.Y() != 0 {
 		t.Fatal("the next picture should open fitted")
 	}
 }
@@ -163,8 +168,8 @@ func TestImagePreviewGalleryClosesFromTheSurroundings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newGalleryFixture(t, [2]int{900, 100}, [2]int{900, 100})
-			f.tt.Press(at[0], at[1])
-			f.tt.Release(at[0], at[1])
+			f.tt.Press(ui.Point{X: at[0], Y: at[1]}, 0)
+			f.tt.Release(ui.Point{X: at[0], Y: at[1]})
 			f.tt.Frame()
 			if f.ctr.ImagePreview.Open {
 				t.Fatal("a click outside the picture left the preview open")
@@ -173,12 +178,11 @@ func TestImagePreviewGalleryClosesFromTheSurroundings(t *testing.T) {
 	}
 }
 
-type touchHost struct{ *fakeHost }
-
-func (touchHost) UseTouchUI(*ui.Context) bool { return true }
+// fingers is the preferences of a device with a touch screen alone.
+var fingers = ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 
 func TestImagePreviewGalleryFollowsAFinger(t *testing.T) {
-	ctr := New(touchHost{newFakeHost()})
+	ctr := New(newFakeHost())
 	t.Cleanup(ctr.CloseImagePreview)
 	pictures := make([]ImagePreviewOpenOpts, 3)
 	for i := range pictures {
@@ -189,9 +193,7 @@ func TestImagePreviewGalleryFollowsAFinger(t *testing.T) {
 		return pictures[i], PictureReady
 	}}
 	ctr.OpenImagePreview(first)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctr.RenderImagePreviewOverlayForWindow(c, c.Theme(), kit.Palette{}, false)
-	}, 1120, 760)
+	tt := ui.NewTesterWith(func() { ctr.RenderImagePreviewOverlayForWindow(kit.Palette{}, false) }, 1120, 760, ui.TesterOptions{Preferences: fingers})
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Next Image"); ok {
 		t.Fatal("a touch screen has side buttons over the picture")
@@ -200,13 +202,13 @@ func TestImagePreviewGalleryFollowsAFinger(t *testing.T) {
 	swipe := func(from, to float32, want string) {
 		t.Helper()
 		tt.Advance(time.Second)
-		tt.FingerDown(from, 380)
+		tt.FingerDown(ui.Point{X: from, Y: 380})
 		for i := 1; i <= 10; i++ {
 			tt.Advance(16 * time.Millisecond)
-			tt.FingerMove(from+(to-from)*float32(i)/10, 380)
+			tt.FingerMove(ui.Point{X: from + (to-from)*float32(i)/10, Y: 380})
 			tt.Frame()
 		}
-		tt.FingerUp(to, 380)
+		tt.FingerUp(ui.Point{X: to, Y: 380})
 		tt.Advance(time.Second)
 		tt.Frame()
 		if st := &ctr.ImagePreview; !st.Open || st.Label != want {

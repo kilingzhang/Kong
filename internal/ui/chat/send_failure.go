@@ -3,12 +3,10 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -107,7 +105,7 @@ func (a *Controller) draftPlace(blk *kit.UIBlock, pv *PaneView) string {
 }
 
 func (a *Controller) toastSendFailure(title string, f *SendFailure) {
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	if title == "" {
 		title = tx.NotifStatusError()
 	}
@@ -142,128 +140,127 @@ func (a *Controller) nodeCard(serverID string) *kongproto.NodeCard {
 	return nil
 }
 
-// sendFailureShown returns the failure to show above the message box of blk,
-// and forgets one that no longer holds.
-func (a *Controller) sendFailureShown(tx locales.Messages, blk *kit.UIBlock, pv *PaneView, sv *SessionView) (f *SendFailure, forget func()) {
-	if sv != nil {
-		f, forget = sv.SendFailure, func() { sv.SendFailure = nil }
-	} else {
-		f, forget = pv.Creating.Failure, func() { pv.Creating.Failure = nil }
-	}
-	if f == nil {
-		return nil, nil
-	}
-	if sv == nil && f.place != a.draftPlace(blk, pv) {
-		forget()
-		return nil, nil
-	}
-	if sv != nil && sv.TurnError != "" && sv.TurnError == f.cause {
-		return nil, nil // the server recorded it as the chat's error, which shows
-	}
-	if f.accessServerID != "" {
-		why, _ := kit.FileAccessNeed(tx, a.nodeCard(f.accessServerID))
-		if why != "" {
-			f.accessOff = true
-		} else if f.accessOff {
-			forget()
-			return nil, nil
+// sendNotices say why the last message did not go out, or what will keep the
+// next one from working.
+func (cp chatPane) sendNotices() {
+	live.Sync(cp.settleSendFailure)
+	cp.notices("send-"+cp.Blk.ID, func() []notice {
+		failed := cp.sendFailed()
+		if failed.Text == "" {
+			failed = cp.filesOff()
 		}
-	}
-	return f, forget
-}
-
-// renderSendFailure shows why the last message did not go out, and reports
-// whether it showed anything.
-func (a *Controller) renderSendFailure(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, sv *SessionView) bool {
-	if blk == nil || pv == nil {
-		return false
-	}
-	f, forget := a.sendFailureShown(tx, blk, pv, sv)
-	if f == nil {
-		return false
-	}
-	text, canSetUp := a.sendFailureText(tx, f)
-	notice := agentPillNotice{key: "send-failure-" + blk.ID, status: "error", message: text, dismiss: forget}
-	if !canSetUp {
-		a.renderAgentPillNotice(c, p, notice, nil)
-		return true
-	}
-	a.renderFileAccessNotice(c, p, tx, notice, f.accessServerID, &f.setUp)
-	return true
-}
-
-// renderFileAccessNotice shows notice with Set Up, which asks serverID to let
-// Kong open the files of other computers.
-func (a *Controller) renderFileAccessNotice(c *ui.Context, p kit.Palette, tx locales.Messages, notice agentPillNotice, serverID string, setUp *fileAccessSetUp) {
-	notice.status = "warning"
-	if setUp.running {
-		notice.message = tx.DevicePlacementSetupWaitingFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID)))
-	} else if setUp.problem != "" {
-		notice.message = setUp.problem
-	}
-	a.renderAgentPillNotice(c, p, notice, func() {
-		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-			Palette:       p,
-			Key:           notice.key + "-set-up",
-			Label:         tx.RunElsewhereSetUp(),
-			Variant:       kit.NoticeActionAccentTint,
-			Disabled:      setUp.running,
-			DisableMotion: a.Host.AgentMotionDisabled(c),
-			OnClick: func() {
-				*setUp = fileAccessSetUp{running: true}
-				a.SetUpFileAccess(tx, serverID, func(problem string) {
-					*setUp = fileAccessSetUp{problem: problem}
-				})
-			},
-		})
+		return some(failed, cp.openFilesLow())
 	})
 }
 
-// renderFilesOffNotice says that the computer of a chat cannot open the
-// project's files, which another computer has, and offers Set Up. It shows
-// while the agent works and before the next message, not only once a message
-// was refused: macOS can turn Kong's file access off when Kong.app is replaced
-// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md), and the
-// agent then finds nothing in the folder until someone turns it on again.
-func (a *Controller) renderFilesOffNotice(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, sess agentproto.Session, sv *SessionView) {
-	if blk == nil || sv == nil || !sess.BorrowsProject() {
-		return
+// sendFailure is where the last message that did not go out is told of. A chat
+// that has no session yet keeps that with its pane.
+func (cp chatPane) sendFailure() **SendFailure {
+	if cp.isNew() {
+		return &cp.Pv.Creating.Failure
 	}
-	serverID := chatOwnerServerID(blk, sess)
-	if _, canSetUp := kit.FileAccessNeed(tx, a.nodeCard(serverID)); !canSetUp {
-		sv.filesOffSetUp = fileAccessSetUp{}
-		return
-	}
-	device := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID))
-	notice := agentPillNotice{key: "files-off-" + blk.ID, message: tx.ChatFilesOffFmt(device)}
-	a.renderFileAccessNotice(c, p, tx, notice, serverID, &sv.filesOffSetUp)
+	return &cp.Sv.SendFailure
 }
 
-// renderOpenFilesNotice says that Kong on a computer the chat needs, the one it
-// lives on or the one with its files, has nearly used up the files it may have
-// open: soon no command starts there. It says so while there is still time to
-// do something about it.
-func (a *Controller) renderOpenFilesNotice(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, sess agentproto.Session) {
-	if blk == nil || sess.ID == "" {
-		return
+// isNew reports whether the chat has no session yet.
+func (cp chatPane) isNew() bool { return cp.Sv == nil || cp.sid() == "" }
+
+// settleSendFailure forgets a failure that no longer holds.
+func (cp chatPane) settleSendFailure() {
+	if cp.Sv != nil && cp.filesOff().Text == "" {
+		cp.Sv.filesOffSetUp = fileAccessSetUp{}
 	}
-	for _, serverID := range []string{chatOwnerServerID(blk, sess), kit.SessionFilesServerID(sess)} {
-		card := a.nodeCard(serverID)
-		if card == nil || !card.Capabilities.OpenFilesLow {
-			continue
+	at := cp.sendFailure()
+	f := *at
+	switch {
+	case f == nil:
+	case cp.isNew() && f.place != cp.draftPlace(cp.Blk, cp.Pv):
+		*at = nil
+	case f.accessServerID != "":
+		if why, _ := kit.FileAccessNeed(cp.Tx, cp.nodeCard(f.accessServerID)); why != "" {
+			f.accessOff = true
+		} else if f.accessOff {
+			*at = nil
 		}
-		device := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID))
-		notice := agentPillNotice{key: "open-files-low-" + blk.ID, status: "warning", message: tx.ChatOpenFilesLowFmt(device)}
-		a.renderAgentPillNotice(c, p, notice, func() {
-			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-				Palette:       p,
-				Key:           notice.key + "-device-page",
-				Label:         tx.ChatDevicePage(),
-				Variant:       kit.NoticeActionNeutral,
-				DisableMotion: a.Host.AgentMotionDisabled(c),
-				OnClick:       func() { a.Host.OpenDevicePage(serverID) },
-			})
-		})
-		return
 	}
+}
+
+func (cp chatPane) sendFailed() notice {
+	f := *cp.sendFailure()
+	if f == nil || cp.Sv != nil && cp.Sv.TurnError != "" && cp.Sv.TurnError == f.cause {
+		return notice{} // the server recorded it as the chat's error, which shows
+	}
+	text, canSetUp := cp.sendFailureText(cp.Tx, f)
+	n := notice{Key: "failed", Status: "error", Text: text, Forget: func() { *cp.sendFailure() = nil }}
+	if !canSetUp {
+		return n
+	}
+	return cp.offersFileAccess(n, f.accessServerID, func() *fileAccessSetUp {
+		if f := *cp.sendFailure(); f != nil {
+			return &f.setUp
+		}
+		return new(fileAccessSetUp)
+	})
+}
+
+// offersFileAccess adds Set Up to n, which asks serverID to let Kong open the
+// files of other computers. It goes on in what at points to.
+func (cp chatPane) offersFileAccess(n notice, serverID string, at func() *fileAccessSetUp) notice {
+	now := *at()
+	n.Status, n.Stacked = "warning", cp.noticesStack()
+	if now.running {
+		n.Text = cp.Tx.DevicePlacementSetupWaitingFmt(cp.deviceName(serverID))
+	} else if now.problem != "" {
+		n.Text = now.problem
+	}
+	n.Actions = []noticeAction{{Label: cp.Tx.RunElsewhereSetUp(), Variant: kit.NoticeActionAccentTint, Off: now.running, Run: func() {
+		setUp := at()
+		*setUp = fileAccessSetUp{running: true}
+		cp.SetUpFileAccess(cp.Tx, serverID, func(problem string) { *setUp = fileAccessSetUp{problem: problem} })
+	}}}
+	return n
+}
+
+// deviceName is what the user calls the computer serverID.
+func (l look) deviceName(serverID string) string {
+	return kit.FirstDisplayHostLabelOr(l.Tx.DevicesUnnamed(), l.gwMgr.ServerLabelOrEmpty(serverID))
+}
+
+// filesOff says that the computer of a chat cannot open the project's files,
+// which another computer has, and offers Set Up. It shows while the agent works
+// and before the next message, not only once a message was refused: macOS can
+// turn Kong's file access off when Kong.app is replaced
+// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md), and the
+// agent then finds nothing in the folder until someone turns it on again.
+func (cp chatPane) filesOff() notice {
+	if cp.Sv == nil {
+		return notice{}
+	}
+	sess := cp.Sess()
+	if !sess.BorrowsProject() {
+		return notice{}
+	}
+	serverID := chatOwnerServerID(cp.Blk, sess)
+	if _, canSetUp := kit.FileAccessNeed(cp.Tx, cp.nodeCard(serverID)); !canSetUp {
+		return notice{}
+	}
+	return cp.offersFileAccess(notice{Key: "files-off", Text: cp.Tx.ChatFilesOffFmt(cp.deviceName(serverID))}, serverID, func() *fileAccessSetUp { return &cp.Sv.filesOffSetUp })
+}
+
+// openFilesLow says that Kong on a computer the chat needs, the one it lives on
+// or the one with its files, has nearly used up the files it may have open: soon
+// no command starts there. It says so while there is still time to do something
+// about it.
+func (cp chatPane) openFilesLow() notice {
+	sess := cp.Sess()
+	if sess.ID == "" {
+		return notice{}
+	}
+	for _, serverID := range []string{chatOwnerServerID(cp.Blk, sess), kit.SessionFilesServerID(sess)} {
+		if card := cp.nodeCard(serverID); card != nil && card.Capabilities.OpenFilesLow {
+			return notice{Key: "open-files-low", Status: "warning", Text: cp.Tx.ChatOpenFilesLowFmt(cp.deviceName(serverID)), Stacked: cp.noticesStack(),
+				Actions: []noticeAction{{Label: cp.Tx.ChatDevicePage(), Run: func() { cp.Host.OpenDevicePage(serverID) }}}}
+		}
+	}
+	return notice{}
 }

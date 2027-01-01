@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,16 +36,18 @@ type IconRef struct {
 	ActionWeight sfsymbols.Weight
 }
 
-// drawView renders an iconRef with an optional stroke weight and Natural optical sizing.
-func (i IconRef) DrawView(c *ui.Context, size float32, color ui.Color, w sfsymbols.Weight, natural bool) ui.Element {
+// DrawView draws the icon with an optional stroke weight and Natural optical
+// sizing. Without a color it takes that of the text around it, and with one a
+// later Style may set another, for the hover or press of a group say.
+func (i IconRef) DrawView[V style.ColorValue](size float32, color V, w sfsymbols.Weight, natural bool) ui.Element {
 	if i.Symbol == "" {
 		s := size
 		if natural {
 			s *= symbolInkRatio
 		}
-		return ui.Image(c, i.SVG).Size(s, s).TextColor(color)
+		return ui.Image(i.SVG).Style(style.Width(s), style.Height(s), style.TextColor(color))
 	}
-	s := sfsymbols.Symbol(c, i.Symbol).Size(size).Color(color)
+	s := sfsymbols.Symbol(i.Symbol).Size(size)
 	if natural {
 		s = s.Natural()
 	}
@@ -54,7 +57,7 @@ func (i IconRef) DrawView(c *ui.Context, size float32, color ui.Color, w sfsymbo
 	if i.SVG != nil {
 		s = s.Fallback(i.SVG)
 	}
-	return s.Element
+	return s.Element.Style(style.TextColor(color))
 }
 
 // uiIconSize is the one size every functional UI icon draws at across the
@@ -67,15 +70,15 @@ const UIIconSize float32 = 16
 // empty/loading marks all share the sidebar footer's glyph size, stroke
 // weight, and cap height. Only composition glyphs etched into a fixed
 // plate, such as the terminal tab badge face, draw at their own size.
-func (i IconRef) StandardView(c *ui.Context, color ui.Color) ui.Element {
-	return i.DrawView(c, UIIconSize, color, i.Weight, true)
+func (i IconRef) StandardView[V style.ColorValue](color V) ui.Element {
+	return i.DrawView(UIIconSize, color, i.Weight, true)
 }
 
 // view draws a composition glyph at size DIPs in color, for artwork etched
 // into a fixed plate such as the terminal tab badge face. Functional icons
 // draw through standardView instead.
-func (i IconRef) View(c *ui.Context, size float32, color ui.Color) ui.Element {
-	return i.DrawView(c, size, color, i.Weight, false)
+func (i IconRef) View[V style.ColorValue](size float32, color V) ui.Element {
+	return i.DrawView(size, color, i.Weight, false)
 }
 
 // actionIconBox is the box of a pane header action's glyph, in DIPs. It is
@@ -92,12 +95,12 @@ const symbolInkRatio float32 = 0.85
 
 // actionView draws the glyph as a header action, at that shared optical
 // size.
-func (i IconRef) ActionView(c *ui.Context, color ui.Color) ui.Element {
+func (i IconRef) ActionView[V style.ColorValue](color V) ui.Element {
 	size := actionIconBox
 	if i.ActionSize > 0 {
 		size = i.ActionSize
 	}
-	return i.DrawView(c, size, color, i.ActionWeight, true)
+	return i.DrawView(size, color, i.ActionWeight, true)
 }
 
 var (
@@ -765,15 +768,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	RDCursorIcon = IconRef{
-		Symbol: "cursorarrow",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M3.5 2.25l9.25 5.25-4.35 1.35L7 13.25 3.5 2.25z"/>` +
-				`</svg>`,
-		)),
-	}
 	ChevronRightIcon = IconRef{
 		Symbol: "chevron.right",
 		Weight: sfsymbols.Medium,
@@ -980,7 +974,7 @@ var (
 
 // NotificationStatusGlyph draws a compact circular status badge for notification rows.
 // Full-color Kubai artwork is reserved for settings categories and application identity.
-func NotificationStatusGlyph(c *ui.Context, p Palette, name string) {
+func NotificationStatusGlyph(p Palette, name string) {
 	icon, color := StatusWorkingIcon, p.Info
 	switch name {
 	case "blocked":
@@ -990,7 +984,7 @@ func NotificationStatusGlyph(c *ui.Context, p Palette, name string) {
 	case "done":
 		icon, color = StatusDoneIcon, p.Success
 	}
-	ui.Box(c).Size(22, 22).Radius(11).Background(color).Shrink(0).Center().Children(func() {
-		icon.StandardView(c, p.Canvas)
+	ui.Box().Style(style.Width(22), style.Height(22), style.Radius(11), style.Background(color), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		icon.StandardView(p.Canvas)
 	})
 }

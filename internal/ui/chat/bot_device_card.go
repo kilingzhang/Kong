@@ -1,47 +1,53 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const botDeviceSource = "bot_device_card"
 
-// renderBotDevice asks the user to let Kong use an app of one of their
-// devices. They answer there, so on their other devices the card says where.
-func (a *Controller) renderBotDevice(c *ui.Context, args botTimelineRowArgs) {
-	tx := args.Tx
-	ask := *args.Item.SchedulerEvent.Bot.Device
-	bots := a.Host.Bots()
-	access := ""
-	if bots.AsksHere(ask) {
-		access = bots.DeviceApps().Access(ask.App)
-	}
-	card := botCard{
-		key:   args.Item.ID,
-		lead:  func() { kit.RenderDeviceAppTile(c, ask.App, 36) },
-		title: tx.BotsDeviceApp(tx.DeviceApp(ask.App), ask.Device), text: tx.BotsDeviceElsewhere(ask.Device),
-	}
-	action := ""
-	switch {
-	case ask.Allowed, access == agentproto.DeviceAllowed:
-		card.text, card.ended, card.good = "", tx.DeviceAllowed(), true
-	case access == agentproto.DeviceAsk:
-		card.text, action = tx.DeviceAppWhy(ask.App), tx.DeviceAllow()
-	case access == agentproto.DeviceDenied:
-		card.text, action = tx.BotsDeviceWasDenied(), tx.DeviceOpenSettings()
-	}
-	if card.ended == "" {
-		card.over = tx.BotsDeviceNeeds()
-	}
-	if action != "" {
-		card.buttons = func() {
-			kit.ChatButton(c, args.Item.ID+"-go", action, true).Disabled(bots.AskingDeviceApp() != "").OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				_ = bots.AllowDeviceApp(ask.App)
-			})
+// device asks the user to let Kong use an app of one of their devices. They
+// answer there, so on their other devices the card says where.
+func (r botRow) device() {
+	tx, bots, about := r.Tx, r.Host.Bots(), live.Of(r.about)
+	app := about().Device.App
+	access := func() string {
+		if ask := *about().Device; bots.AsksHere(ask) {
+			return bots.DeviceApps().Access(ask.App)
 		}
+		return ""
 	}
-	a.renderBotCard(c, args, card)
+	r.botCard(botCard{
+		key: r.Item.ID, fresh: r.fresh(),
+		lead: func() { kit.RenderDeviceAppTile(app, 36) },
+		says: func() botCardSays {
+			ask, can := *about().Device, access()
+			now := botCardSays{over: tx.BotsDeviceNeeds(), title: tx.BotsDeviceApp(tx.DeviceApp(app), ask.Device)}
+			switch {
+			case ask.Allowed, can == agentproto.DeviceAllowed:
+				now.over, now.ended, now.good = "", tx.DeviceAllowed(), true
+			case can == agentproto.DeviceAsk:
+				now.text = tx.DeviceAppWhy(app)
+			case can == agentproto.DeviceDenied:
+				now.text = tx.BotsDeviceWasDenied()
+			default:
+				now.text = tx.BotsDeviceElsewhere(ask.Device)
+			}
+			return now
+		},
+		buttons: func() []cardButton {
+			action := ""
+			switch access() {
+			case agentproto.DeviceAsk:
+				action = tx.DeviceAllow()
+			case agentproto.DeviceDenied:
+				action = tx.DeviceOpenSettings()
+			default:
+				return nil
+			}
+			return []cardButton{{r.Item.ID + "-go", action, true, func() bool { return bots.AskingDeviceApp() != "" }, func() { _ = bots.AllowDeviceApp(app) }}}
+		},
+	})
 }

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
@@ -29,7 +28,6 @@ func TestSidebarOpenThreadStaysOutOfFoldedDrawers(t *testing.T) {
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}
 	host := &testHost{
 		projects: []agentproto.Project{proj},
-		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "recent-a", ProjectID: proj.ID, Title: "Recent A", Status: "idle", CreatedAt: nowMs - 120_000, UpdatedAt: nowMs - 60_000},
 			{ID: "recent-b", ProjectID: proj.ID, Title: "Recent B", Status: "idle", CreatedAt: nowMs - 180_000, UpdatedAt: nowMs - 120_000},
@@ -41,12 +39,7 @@ func TestSidebarOpenThreadStaysOutOfFoldedDrawers(t *testing.T) {
 	}
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, &ui.Theme{}, p, kit.Metrics(false), 10)
-		})
-	}, 288, 680)
+	tt := window(listed(ctrl), 288, 680)
 	shown := func() (working, recents, older []string) {
 		w, _, r, _, o, _, _ := ctrl.FamilyBuckets(now)
 		w, r, o = ctrl.KeepActiveFamilyOutOfFoldedDrawers(host.activeID, w, r, o)
@@ -132,7 +125,6 @@ func TestPhoneSessionListKeepsRunningSessionsInWorkingDrawer(t *testing.T) {
 	host := &mobileFeelHost{
 		testHost: testHost{
 			projects: []agentproto.Project{proj},
-			motion:   int(kit.MotionOff),
 			sessions: []agentproto.Session{
 				{ID: "recent-a", ProjectID: proj.ID, Title: "Recent Idle", Status: "idle", CreatedAt: nowMs - 120_000, UpdatedAt: nowMs - 60_000},
 				{ID: "run-1", ProjectID: proj.ID, Title: "Kong Bots vs Grok", Status: "running", TurnStartedAt: &nowMs, CreatedAt: nowMs - 30_000, UpdatedAt: nowMs - 30_000},
@@ -142,17 +134,11 @@ func TestPhoneSessionListKeepsRunningSessionsInWorkingDrawer(t *testing.T) {
 			activeID: "run-1",
 		},
 		phoneRoot: true,
-		touchUI:   true,
 		vp:        kit.ViewportProfile{WindowW: 393, WindowH: 852, UsableW: 393, UsableH: 759, PhoneLayout: true},
 	}
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{PhonePage: kit.PhonePageAll, ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, &ui.Theme{}, p, kit.Metrics(false), 10)
-		})
-	}, 393, 852)
+	tt := window(listed(ctrl), 393, 852)
 
 	tt.Frame()
 	if tt.HasText("Kong Bots vs Grok") {
@@ -163,7 +149,7 @@ func TestPhoneSessionListKeepsRunningSessionsInWorkingDrawer(t *testing.T) {
 	if !tt.HasText("Kong Bots vs Grok") || !tt.HasText("Pull Latest Repo") {
 		t.Fatalf("expected all running sessions inside expanded Working drawer on phone list; texts=%v", tt.Texts())
 	}
-	workHdr, okWork := tt.Find(host.Tx(nil).SidebarWorkingShelf())
+	workHdr, okWork := tt.Find(host.Tx().SidebarWorkingShelf())
 	run1Rect, okRun1 := tt.Find("Kong Bots vs Grok")
 	if !okWork || !okRun1 || run1Rect.Y <= workHdr.Y {
 		t.Fatalf("expected Kong Bots vs Grok under Working header (work=%.1f row=%.1f ok=%v,%v)", workHdr.Y, run1Rect.Y, okWork, okRun1)

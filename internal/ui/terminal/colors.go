@@ -4,25 +4,25 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 )
 
-func parseHexOr(raw string, fallback ui.Color) ui.Color {
+func parseHexOr(raw string, fallback s.Color) s.Color {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return fallback
 	}
-	c := ui.Hex(raw)
+	c := s.Hex(raw)
 	if c.A == 0 {
 		return fallback
 	}
 	return c
 }
 
-func themeColorToUI(tc prefs.ThemeColor, fallback ui.Color) ui.Color {
+func themeColorToUI(tc prefs.ThemeColor, fallback s.Color) s.Color {
 	if tc.ColorSpace == "" && tc.Alpha == 0 && tc.Red == 0 && tc.Green == 0 && tc.Blue == 0 {
 		return fallback
 	}
@@ -42,15 +42,15 @@ func themeColorToUI(tc prefs.ThemeColor, fallback ui.Color) ui.Color {
 	} else if alpha > 1 {
 		alpha = 1
 	}
-	return ui.RGBA(clampByte(tc.Red), clampByte(tc.Green), clampByte(tc.Blue), alpha)
+	return s.RGBA(clampByte(tc.Red), clampByte(tc.Green), clampByte(tc.Blue), alpha)
 }
 
-func contrastTextColor(bg ui.Color) ui.Color {
+func contrastTextColor(bg s.Color) s.Color {
 	luma := 0.2126*float64(bg.R)/255 + 0.7152*float64(bg.G)/255 + 0.0722*float64(bg.B)/255
 	if luma > 0.52 {
-		return ui.Hex("#111318")
+		return s.Hex("#111318")
 	}
-	return ui.Hex("#ffffff")
+	return s.Hex("#ffffff")
 }
 
 // ResolvedThemes returns light and dark terminal themes.
@@ -75,8 +75,8 @@ func (c *Controller) appTheme(dark bool) *Theme {
 		out.CursorText = contrastTextColor(p.Accent)
 		out.Selection = p.Accent.Alpha(0.32)
 		out.SelectionText = p.Text
-		out.Search = ui.Hex("#ffe082")
-		out.SearchText = ui.Hex("#111318")
+		out.Search = s.Hex("#ffe082")
+		out.SearchText = s.Hex("#111318")
 		out.SearchSelected = p.Accent
 		out.SearchSelectedText = contrastTextColor(p.Accent)
 		return out
@@ -103,11 +103,11 @@ func (c *Controller) appTheme(dark bool) *Theme {
 	if accent.A == 0 {
 		accent = out.Foreground
 	}
-	out.Search = ui.Hex("#ffe082")
+	out.Search = s.Hex("#ffe082")
 	if dark {
-		out.Search = ui.Hex("#f5c451")
+		out.Search = s.Hex("#f5c451")
 	}
-	out.SearchText = ui.Hex("#111318")
+	out.SearchText = s.Hex("#111318")
 	out.SearchSelected = accent
 	out.SearchSelectedText = contrastTextColor(accent)
 	return out

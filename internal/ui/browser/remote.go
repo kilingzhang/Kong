@@ -3,9 +3,12 @@ package browser
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/remoteview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -114,19 +117,17 @@ func (s *PageSurface) goForward() {
 
 // renderRemoteHostChip names the Mac a streamed page runs on, in the address
 // bar, so it is clear whose sign-ins the page uses.
-func renderRemoteHostChip(uc *ui.Context, key string, page *PageSurface, p kit.Palette, tone ui.Color, tx locales.Messages, touch bool) {
-	if page.Remote == nil || strings.TrimSpace(page.RemoteHost) == "" {
-		return
-	}
-	h, font := float32(22), kit.FontCaption
-	if touch {
-		h, font = 28, kit.FontLabel
-	}
-	tip := tx.RpBrowserRemoteHostTooltip(page.RemoteHost)
-	ui.Row(uc.Key(key)).Height(h).Padding(0, 7).Gap(4).Radius(h/2).AlignItems(ui.Center).Shrink(1).MinWidth(0).
-		MaxWidth(160).Background(p.SurfaceSubtle).Border(0.5, p.Border).Tooltip(tip).Label(tip).Children(func() {
-		kit.WSRemoteDesktopIcon.View(uc, 12, tone)
-		ui.Text(uc, page.RemoteHost).FontSize(font).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+func renderRemoteHostChip(key string, page *PageSurface, p kit.Palette, tone style.Color, tx locales.Messages, touch bool) {
+	live.Show(func() bool { return page.Remote != nil && strings.TrimSpace(page.RemoteHost) != "" }, func() {
+		h, font := float32(22), kit.FontCaption
+		if touch {
+			h, font = 28, kit.FontLabel
+		}
+		tip := live.Of(func() string { return tx.RpBrowserRemoteHostTooltip(page.RemoteHost) })
+		ui.Row().Key(key).Style(style.Height(h), style.Padding(0, 7), style.Gap(4), style.Radius(h/2), style.Align(style.Center), style.Shrink(1), style.MinWidth(0), style.MaxWidth(160), style.Background(p.SurfaceSubtle), style.BorderWidth(0.5), style.BorderColor(p.Border)).Tooltip(tip).Label(tip).Children(func() {
+			kit.WSRemoteDesktopIcon.View(12, tone)
+			ui.Text(live.Of(func() string { return page.RemoteHost })).Style(style.FontSize(font), style.FontWeight(kit.WeightMedium), style.TextColor(tone), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+		})
 	})
 }
 
@@ -134,96 +135,110 @@ type remoteBodyOpts struct {
 	key        string
 	palette    kit.Palette
 	tx         locales.Messages
-	secondary  ui.Color
-	tertiary   ui.Color
+	secondary  style.Color
+	tertiary   style.Color
 	padding    float32
 	radius     float32
-	background ui.Color
+	background style.Color
 	// safeBottom is how much of the bottom the device covers itself.
-	safeBottom float32
+	safeBottom func() float32
 }
 
 // renderRemoteBody draws a streamed page: the live picture once it streams
 // (kept up while it reconnects, with the notice over it: the page is as large
 // as its view), otherwise what is happening and what the user can do about it.
-func (c *Controller) renderRemoteBody(uc *ui.Context, page *PageSurface, opts remoteBodyOpts) {
-	rp := page.Remote
-	rp.Rendered()
-	host := kit.FirstNonEmptyString(strings.TrimSpace(page.RemoteHost), strings.TrimSpace(rp.Label()))
-	phase, surf := rp.Phase(), rp.Surface()
-	live := surf != nil && (phase == RemoteStreaming || (phase == RemoteConnecting && rp.HasStreamed()))
-	ui.Column(uc.Key(opts.key)).Grow(1).FillWidth().MinHeight(0).Padding(opts.padding).Children(func() {
-		box := ui.Box(uc.Key(opts.key + "-view")).Grow(1).FillWidth().MinHeight(0).Radius(opts.radius).Clip().Background(opts.background)
-		if b := box.LayoutBounds(); b.W > 0 && b.H > 0 {
-			rp.ViewSized(float64(b.W), float64(b.H))
+func (c *Controller) renderRemoteBody(page *PageSurface, opts remoteBodyOpts) {
+	rp := live.Of(func() *RemotePage { return page.Remote })
+	live.Sync(func() {
+		rp().Rendered()
+	})
+	host := live.Of(func() string {
+		return kit.FirstNonEmptyString(strings.TrimSpace(page.RemoteHost), strings.TrimSpace(rp().Label()))
+	})
+	phase := live.Of(func() RemotePhase { return rp().Phase() })
+	surf := live.Of(func() remoteview.Surface { return rp().Surface() })
+	streams := live.Of(func() bool {
+		return surf() != nil && (phase() == RemoteStreaming || (phase() == RemoteConnecting && rp().HasStreamed()))
+	})
+	ui.Column().Key(opts.key).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Padding(opts.padding)).Children(func() {
+		box := ui.Box().Key(opts.key+"-view").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Radius(opts.radius), style.Overflow(style.Clip), style.Background(opts.background))
+		size := box.Size()
+		tell := func() {
+			if room := size.Peek(); rp() != nil && room.Width > 0 && room.Height > 0 {
+				rp().ViewSized(float64(room.Width), float64(room.Height))
+			}
 		}
+		ui.Watch(size.Get, func(_, _ ui.Size) { tell() })
+		live.Sync(tell)
 		box.Children(func() {
-			if !live {
-				c.renderRemoteStatus(uc, page, host, opts)
-				return
-			}
-			ui.NativeView(uc, surf).Fill()
-			if phase == RemoteConnecting {
-				kit.RenderWaitingOver(uc, opts.key+"-reconnecting", opts.tx.RpBrowserRemoteReconnecting(host))
-				return
-			}
-			c.renderPageProblem(uc, opts.key+"-problem", opts.tx, page, opts.safeBottom)
-		})
-	})
-}
-
-func (c *Controller) renderRemoteStatus(uc *ui.Context, page *PageSurface, host string, opts remoteBodyOpts) {
-	rp, p, tx := page.Remote, opts.palette, opts.tx
-	ui.Column(uc.Key(opts.key + "-status")).Fill().Center().Padding(24).Gap(10).Children(func() {
-		if rp.Phase() != RemoteFailed {
-			kit.RenderPixelOrbitSpinner(uc, 18, uc.Theme().Dark, p, kit.MotionContextDisabled(uc))
-			msg := tx.RpBrowserRemoteOpening(host)
-			if rp.HasStreamed() {
-				msg = tx.RpBrowserRemoteReconnecting(host)
-			}
-			ui.Text(uc, msg).FontSize(kit.FontBody).TextColor(opts.secondary).TextAlign(ui.Center)
-			return
-		}
-		kit.RpBrowserIcon.StandardView(uc, opts.tertiary)
-		ui.Text(uc, tx.RpBrowserRemoteFailedTitle(host)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
-		failure, detail := rp.Failure()
-		ui.Text(uc, remoteFailureText(tx, failure, host)).FontSize(kit.FontLabel).TextColor(opts.secondary).TextAlign(ui.Center).MaxWidth(360)
-		if strings.TrimSpace(detail) != "" {
-			ui.Text(uc, detail).FontSize(kit.FontCaption).TextColor(opts.tertiary).TextAlign(ui.Center).MaxWidth(360).Selectable()
-		}
-		ui.Row(uc.Key(opts.key+"-actions")).Gap(8).Padding(6, 0, 0, 0).Children(func() {
-			renderRemoteAction(uc, opts.key+"-retry", tx.RpBrowserRemoteTryAgain(), p, true, func() {
-				rp.Retry()
-				uc.Services().Invalidate()
+			live.Show(streams, func() {
+				live.View(func() {
+					ui.NativeView(live.Read(surf)).Style(style.Width(style.Fill), style.Height(style.Fill))
+				})
+				live.Show(func() bool { return phase() == RemoteConnecting }, func() {
+					live.View(func() {
+						kit.RenderWaitingOver(opts.key+"-reconnecting", live.Of(func() string { return opts.tx.RpBrowserRemoteReconnecting(host()) }))
+					})
+				}, func() {
+					c.renderPageProblem(opts.key+"-problem", opts.tx, page, opts.safeBottom)
+				})
+			}, func() {
+				live.View(func() { c.renderRemoteStatus(page, live.Read(host), opts) })
 			})
-			renderRemoteAction(uc, opts.key+"-here", tx.RpBrowserRemoteOpenHere(), p, false, func() { c.OpenHere(page) })
 		})
 	})
 }
 
-func renderRemoteAction(uc *ui.Context, key, label string, p kit.Palette, primary bool, click func()) {
+func (c *Controller) renderRemoteStatus(page *PageSurface, host string, opts remoteBodyOpts) {
+	rp := live.Of(func() *RemotePage { return page.Remote })
+	p := opts.palette
+	tx := opts.tx
+	ui.Column().Key(opts.key+"-status").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(24), style.Gap(10)).Children(func() {
+		live.Show(func() bool { return rp().Phase() != RemoteFailed }, func() {
+			kit.RenderPixelOrbitSpinner(18, kit.IsDark(), p, kit.MotionContextDisabled())
+			msg := live.Of(func() string {
+				if rp().HasStreamed() {
+					return tx.RpBrowserRemoteReconnecting(host)
+				}
+				return tx.RpBrowserRemoteOpening(host)
+			})
+			ui.Text(msg).Style(style.FontSize(kit.FontBody), style.TextColor(opts.secondary), style.TextAlign(style.Center))
+		}, func() {
+			kit.RpBrowserIcon.StandardView(opts.tertiary)
+			ui.Text(tx.RpBrowserRemoteFailedTitle(host)).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.TextAlign(style.Center))
+			failure, detail := live.Two(func() (RemoteFailure, string) { return rp().Failure() })
+			ui.Text(live.Read(func() string { return remoteFailureText(tx, failure(), host) })).Style(style.FontSize(kit.FontLabel), style.TextColor(opts.secondary), style.TextAlign(style.Center), style.MaxWidth(360))
+			if live.Read(func() bool { return strings.TrimSpace(detail()) != "" }) {
+				ui.Text(detail).Style(style.FontSize(kit.FontCaption), style.TextColor(opts.tertiary), style.TextAlign(style.Center), style.MaxWidth(360)).Selectable()
+			}
+			ui.Row().Key(opts.key+"-actions").Style(style.Gap(8), style.Padding(6, 0, 0, 0)).Children(func() {
+				renderRemoteAction(opts.key+"-retry", tx.RpBrowserRemoteTryAgain(), p, true, func() {
+					rp().Retry()
+				})
+				renderRemoteAction(opts.key+"-here", tx.RpBrowserRemoteOpenHere(), p, false, func() { c.OpenHere(page) })
+			})
+		})
+	})
+}
+
+func renderRemoteAction(key, label string, p kit.Palette, primary bool, click func()) {
 	h := float32(26)
-	if kit.UsesTouchControls(uc) {
+	if kit.UsesTouchControls() {
 		h = 36
 	}
-	b := ui.ButtonBase(uc.Key(key)).Height(h).Padding(0, 12).Radius(8).Center().Label(label)
+	b := ui.ButtonBase().Key(key).Style(style.Height(h), style.Padding(0, 12), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Label(label)
 	fg := p.Text
 	if primary {
-		b.Background(p.AccentContainer)
+		b.Style(style.Background(p.AccentContainer))
 		fg = p.AccentOnContainer
-		if b.Pressed() {
-			b.Background(p.AccentContainer.Mix(p.Text, 0.08))
-		}
+		b.Style(style.Pressed(style.Background(p.AccentContainer.Mix(p.Text, 0.08))))
 	} else {
-		b.Background(p.Canvas).Border(0.5, p.Border)
-		if b.Pressed() {
-			b.Background(p.Pressed)
-		} else if kit.TouchHover(uc, b) {
-			b.Background(p.Hover)
-		}
+		b.Style(style.Background(p.Canvas), style.BorderWidth(0.5), style.BorderColor(p.Border))
+		b.Style(kit.Hovered(style.Background(p.Hover)))
+		b.Style(style.Pressed(style.Background(p.Pressed)))
 	}
 	b.Children(func() {
-		ui.Text(uc, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
+		ui.Text(label).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightStrong), style.TextColor(fg), style.SingleLine(true))
 	})
 	b.OnClick(click)
 }

@@ -4,11 +4,13 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // Cards in a bot's chat about the user's apps: Connect for an app that needs
@@ -23,17 +25,6 @@ const (
 var botCardEvents = []string{
 	agentproto.BotEventConnect, agentproto.BotEventDraft, agentproto.BotEventSecret, agentproto.BotEventDevice,
 	agentproto.BotEventHandover,
-}
-
-// botDraftEdit is a draft as the user is changing it.
-type botDraftEdit struct {
-	to, cc, bcc, subject, body string
-	// base is the draft the fields were filled from.
-	base    agentproto.BotDraft
-	busy    bool
-	problem string
-	// menuProblem is set when the choice about drafts could not be saved.
-	menuProblem bool
 }
 
 // botCardOf names the card an event changes and what draws it, "" for any other event.
@@ -89,244 +80,70 @@ func botAppCard(it *AgentRenderItem, newest map[string]*AgentRenderItem) *AgentR
 	return row
 }
 
-// renderBotConnect lets the user sign in to an app the bot needs. The card
-// shows where the app stands now, not where it stood when the bot asked.
-func (a *Controller) renderBotConnect(c *ui.Context, args botTimelineRowArgs) {
-	tx := args.Tx
-	card := *args.Item.SchedulerEvent.Bot.Connect
-	bots := a.Host.Bots()
-	e, ok := bots.FindByChat(args.Session.ID)
+// connect lets the user sign in to an app the bot needs. The card shows where
+// the app stands now, not where it stood when the bot asked.
+func (r botRow) connect() {
+	bots, card := r.Host.Bots(), *r.about().Connect
+	now := live.Memo(func() botConnect { return r.connecting(card) })
+	r.botCard(botCard{
+		key: "bot-connect-" + r.Item.ID, fresh: r.fresh(),
+		lead: func() {
+			tile := ui.ButtonBase().Style(s.Width(36), s.Height(36), s.Radius(9), s.NoShrink(true), s.Disabled(s.Opacity(1))).
+				Label(card.Name).Tooltip(card.Name).Disabled(live.Of(func() bool { return !now().have }))
+			tile.Children(func() { kit.RenderAppTile(card.CatalogID, card.Name, 36) })
+			tile.OnClick(func() { r.Host.OpenBotApp(now().bot.ServerID, card.AppID) })
+		},
+		says: func() botCardSays { return now().says },
+		buttons: func() []cardButton {
+			at := now()
+			if at.action == "" {
+				return nil
+			}
+			return []cardButton{{"bot-connect-go-" + r.Item.ID, at.action, at.primary, func() bool { return now().bot.Offline }, func() {
+				if at := now(); at.reopens {
+					bots.ReopenAppSignIn(at.bot.ServerID, card.AppID, at.account)
+				} else {
+					r.Host.ConnectBotApp(at.bot.ServerID, card.AppID, at.account)
+				}
+			}}}
+		},
+	})
+}
+
+// botConnect is how far a sign-in to an app is.
+type botConnect struct {
+	bot     agentchat.BotEntry
+	have    bool // the bot's computer still has the app
+	account string
+	says    botCardSays
+	// action is the button, if any. It reopens the page the user signs in on, or
+	// else begins anew.
+	action           string
+	primary, reopens bool
+}
+
+func (r botRow) connecting(card agentproto.BotConnectCard) botConnect {
+	tx, bots := r.Tx, r.Host.Bots()
+	e, ok := bots.FindByChat(r.sid())
 	app, have := bots.App(e.ServerID, card.AppID)
 	acc, _ := app.Account(card.AccountID)
 	signIn, busy := bots.AppSignIn(e.ServerID, card.AppID, acc.ID)
-	out := botCard{key: "bot-connect-" + args.Item.ID, title: card.Name, lead: func() {
-		tile := ui.ButtonBase(c.Key("bot-connect-open")).Size(36, 36).Radius(9).Shrink(0).Label(card.Name).Tooltip(card.Name).Disabled(!have).DimDisabled(false)
-		tile.Children(func() { kit.RenderAppTile(c, card.CatalogID, card.Name, 36) })
-		tile.OnClick(func() { a.Host.OpenBotApp(e.ServerID, card.AppID) })
-	}}
-	action, primary := "", false
-	run := func() { a.Host.ConnectBotApp(e.ServerID, card.AppID, acc.ID) }
+	at := botConnect{bot: e, have: have, account: acc.ID, says: botCardSays{title: card.Name}}
 	switch {
 	case !ok || !have:
-		out.ended = tx.BotsAppsRemoved()
+		at.says.ended = tx.BotsAppsRemoved()
 	case busy && signIn.URL != "" && !signIn.Finishing:
-		out.text, action = tx.BotsAppsInBrowser(), tx.BotsAppsReopen()
-		run = func() { bots.ReopenAppSignIn(e.ServerID, card.AppID, acc.ID) }
+		at.says.text, at.action, at.reopens = tx.BotsAppsInBrowser(), tx.BotsAppsReopen(), true
 	case busy, acc.State == agentproto.BotAppConnecting:
-		out.text = tx.BotsAppsConnecting()
+		at.says.text = tx.BotsAppsConnecting()
 	case acc.State == agentproto.BotAppReady:
-		out.ended, out.good = tx.BotsAppsReady(), true
+		at.says.ended, at.says.good = tx.BotsAppsReady(), true
 	case acc.State == agentproto.BotAppFailed:
-		out.text, action = tx.BotsAppsFailed(), tx.BotsAppsTryAgain()
+		at.says.text, at.action = tx.BotsAppsFailed(), tx.BotsAppsTryAgain()
 	default:
-		out.text, action, primary = tx.BotsAppsConnectWhy(e.Name), tx.BotsAppsConnect(), true
+		at.says.text, at.action, at.primary = tx.BotsAppsConnectWhy(e.Name), tx.BotsAppsConnect(), true
 	}
-	if action != "" {
-		out.buttons = func() {
-			kit.ChatButton(c, "bot-connect-go-"+args.Item.ID, action, primary).Disabled(e.Offline).OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				run()
-			})
-		}
-	}
-	a.renderBotCard(c, args, out)
-}
-
-func (a *Controller) draftEdit(d agentproto.BotDraft) *botDraftEdit {
-	if a.botDrafts == nil {
-		a.botDrafts = map[string]*botDraftEdit{}
-	}
-	ed := a.botDrafts[d.ID]
-	if ed == nil {
-		ed = &botDraftEdit{base: d, to: strings.Join(d.To, ", "), cc: strings.Join(d.Cc, ", "), bcc: strings.Join(d.Bcc, ", "), subject: d.Subject, body: d.Body}
-		a.botDrafts[d.ID] = ed
-	}
-	return ed
-}
-
-// answer is what the user changed, for the computer that keeps the draft.
-func (ed *botDraftEdit) answer(send bool) agentproto.BotDraftAnswerInput {
-	in := agentproto.BotDraftAnswerInput{DraftID: ed.base.ID, Send: send}
-	if !send {
-		return in
-	}
-	people := func(text string, before []string) *[]string {
-		if text == strings.Join(before, ", ") {
-			return nil
-		}
-		list := splitRecipients(text)
-		return &list
-	}
-	in.To, in.Cc, in.Bcc = people(ed.to, ed.base.To), people(ed.cc, ed.base.Cc), people(ed.bcc, ed.base.Bcc)
-	if ed.subject != ed.base.Subject {
-		in.Subject = &ed.subject
-	}
-	if ed.body != ed.base.Body {
-		in.Body = &ed.body
-	}
-	return in
-}
-
-// splitRecipients reads addresses set apart by commas, semicolons, or lines.
-// A comma inside quotes belongs to the name.
-func splitRecipients(text string) []string {
-	quoted := false
-	parts := strings.FieldsFunc(text, func(r rune) bool {
-		if r == '"' {
-			quoted = !quoted
-		}
-		return !quoted && (r == ',' || r == ';' || r == '\n')
-	})
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return slices.DeleteFunc(parts, func(s string) bool { return s == "" })
-}
-
-// renderBotDraft shows mail or a message that waits for the user, to change
-// and send, or to discard.
-func (a *Controller) renderBotDraft(c *ui.Context, args botTimelineRowArgs) {
-	p, tones, tx := args.P, args.Tones, args.Tx
-	d := *args.Item.SchedulerEvent.Bot.Draft
-	bots := a.Host.Bots()
-	e, ok := bots.FindByChat(args.Session.ID)
-	size := a.cardText(c)
-	email := d.Kind == agentproto.BotDraftEmail
-	if d.State != agentproto.BotDraftOpen {
-		delete(a.botDrafts, d.ID)
-		a.renderBotDraftDone(c, args, d)
-		return
-	}
-	ed := a.draftEdit(d)
-	card := botCard{key: "bot-draft-" + d.ID, title: d.App, problem: ed.problem, lead: func() { kit.RenderAppTile(c, d.CatalogID, d.App, 36) }}
-	if d.Account != "" {
-		card.text = d.Account
-	}
-	if ed.menuProblem {
-		card.problem = tx.BotsDraftChoiceFailed()
-	}
-	card.beside = func() { a.renderDraftChoice(c, args, e, ed) }
-	card.body = func() {
-		field := func(key, label string, value *string) {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(size).TextColor(tones.Tertiary).Width(56).SingleLine().Shrink(0)
-				kit.SettingsTextField(c, "bot-draft-"+key+"-"+d.ID, value, label, "", 0).Grow(1).MinWidth(0).FontSize(size).Disabled(ed.busy)
-			})
-		}
-		switch {
-		case email && d.Reply && len(d.To)+len(d.Cc)+len(d.Bcc) == 0:
-			ui.Text(c, tx.BotsDraftReplies()).FontSize(size).TextColor(tones.Secondary)
-		case email:
-			field("to", tx.BotsDraftTo(), &ed.to)
-			if len(d.Cc) > 0 {
-				field("cc", tx.BotsDraftCc(), &ed.cc)
-			}
-			if len(d.Bcc) > 0 {
-				field("bcc", tx.BotsDraftBcc(), &ed.bcc)
-			}
-		default:
-			ui.Text(c, tx.BotsDraftToName(kit.FirstNonEmptyString(d.ToName, strings.Join(d.To, ", ")))).FontSize(size).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-		}
-		if email && !d.Reply {
-			field("subject", tx.BotsDraftSubject(), &ed.subject)
-		}
-		kit.SettingsTextArea(c, "bot-draft-body-"+d.ID, &ed.body, tx.BotsDraftText(), 84, 320).FontSize(size).TextColor(p.Text).
-			MaxLength(agentproto.MaxBotDraftBodyRunes).Disabled(ed.busy)
-		a.renderDraftFiles(c, args, d)
-	}
-	card.buttons = func() { a.renderDraftButtons(c, args, e, ed, !ok || e.Offline) }
-	a.renderBotCard(c, args, card)
-}
-
-func (a *Controller) renderDraftFiles(c *ui.Context, args botTimelineRowArgs, d agentproto.BotDraft) {
-	if len(d.Files) == 0 {
-		return
-	}
-	ui.Row(c).FillWidth().MinWidth(0).Gap(6).Wrap().Children(func() {
-		for i, name := range d.Files {
-			ui.Row(c.Key(i)).MinWidth(0).MaxWidth(240).Height(24).Padding(0, 8).Gap(5).Radius(6).AlignItems(ui.Center).Background(args.T.Text.Alpha(.05)).Children(func() {
-				kit.AgentPaperclipIcon.DrawView(c, 11, args.Tones.Secondary, 0, true).Shrink(0)
-				ui.Text(c, name).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).TextColor(args.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-			})
-		}
-	})
-}
-
-func (a *Controller) renderDraftButtons(c *ui.Context, args botTimelineRowArgs, e agentchat.BotEntry, ed *botDraftEdit, away bool) {
-	tx := args.Tx
-	d := ed.base
-	answer := func(send bool) func() {
-		return func() {
-			a.Host.TouchHapticSelection(c)
-			ed.busy, ed.problem = true, ""
-			a.Host.Bots().AnswerDraftAsync(e, ed.answer(send), func(err error) {
-				ed.busy = false
-				if err != nil {
-					ed.problem = err.Error()
-				}
-			})
-		}
-	}
-	send := tx.BotsDraftSend()
-	if d.Kind == agentproto.BotDraftMessage {
-		send = tx.BotsDraftSendMessage()
-	}
-	empty := strings.TrimSpace(ed.body) == "" && len(d.Files) == 0 && !d.Reply ||
-		d.Kind == agentproto.BotDraftEmail && !d.Reply && strings.TrimSpace(ed.to+ed.cc+ed.bcc) == ""
-	if ed.problem != "" {
-		send = tx.BotsDraftRetry()
-	}
-	if ed.busy {
-		send = tx.BotsDraftSending()
-	}
-	kit.ChatButton(c, "bot-draft-send-"+d.ID, send, true).Disabled(away || ed.busy || empty).OnClick(answer(true))
-	kit.ChatButton(c, "bot-draft-discard-"+d.ID, tx.BotsDraftDiscard(), false).Disabled(away || ed.busy).OnClick(answer(false))
-}
-
-// renderDraftChoice says that the draft needs the user's approval. Its menu
-// turns drafts off for this bot, and back on.
-func (a *Controller) renderDraftChoice(c *ui.Context, args botTimelineRowArgs, e agentchat.BotEntry, ed *botDraftEdit) {
-	tones, tx := args.Tones, args.Tx
-	label := tx.BotsDraftNeedsApproval()
-	btn := ui.ButtonBase(c.Key("bot-draft-choice-"+ed.base.ID)).Row().Height(a.Host.TouchControlSize(c, 24)).Padding(0, 8).Gap(4).Radius(6).AlignItems(ui.Center).Shrink(0).
-		Label(label).Disabled(e.ID == "" || e.Offline)
-	if kit.TouchHover(c, btn) || btn.Pressed() {
-		btn.Background(args.P.Hover)
-	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).TextColor(tones.Secondary).SingleLine()
-		kit.WSChevronDownIcon.DrawView(c, 9, tones.Tertiary, 0, true)
-	})
-	choose := func(off bool) func() {
-		return func() {
-			ed.menuProblem = false
-			a.Host.Bots().UpsertAsync(e.ServerID, agentproto.BotUpsertInput{ID: e.ID, DraftsOff: &off}, func(_ agentproto.BotView, err error) { ed.menuProblem = err != nil })
-		}
-	}
-	a.Host.AttachAdaptiveMenuButton(c, args.P, btn, "bot-draft-choice-menu-"+ed.base.ID, label, []kit.ActionSheetItem{
-		{Label: label, Checked: !e.DraftsOff, Run: choose(false)},
-		{Label: tx.BotsDraftDisable(e.Name), Checked: e.DraftsOff, Run: choose(true)},
-	})
-}
-
-// renderBotDraftDone shows what became of a draft in a few lines.
-func (a *Controller) renderBotDraftDone(c *ui.Context, args botTimelineRowArgs, d agentproto.BotDraft) {
-	card := botCard{
-		key: "bot-draft-" + d.ID, title: kit.FirstNonEmptyString(d.Subject, d.App), text: strings.TrimSpace(d.Body),
-		lead: func() { kit.RenderAppTile(c, d.CatalogID, d.App, 36) }, ended: draftSentLabel(args.Tx, d), good: true,
-	}
-	if d.State == agentproto.BotDraftDiscarded {
-		card.ended, card.good = args.Tx.BotsDraftDiscarded(), false
-	}
-	a.renderBotCard(c, args, card)
-}
-
-func draftSentLabel(tx locales.Messages, d agentproto.BotDraft) string {
-	to := kit.FirstNonEmptyString(d.ToName, strings.Join(d.To, ", "))
-	if to == "" {
-		return tx.BotsDraftSent()
-	}
-	return tx.BotsDraftSentTo(to)
+	return at
 }
 
 // botChatApps lists the apps of the bot whose chat a pane shows.

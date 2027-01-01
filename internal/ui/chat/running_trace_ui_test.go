@@ -1,18 +1,19 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
-	"kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	markdownui "kong/internal/ui/chat/markdown"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -71,12 +72,24 @@ func (h *runningTraceTestHost) ContentFontSize() float32 {
 
 func (h *runningTraceTestHost) ServerConnected() bool { return false }
 
-func (h *runningTraceTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(string) (ui.ImageSource, error) {
+func (h *runningTraceTestHost) NewMarkdownImageLoader([]string, string, bool, bool) func(context.Context, string) (ui.ImageSource, error) {
 	return nil
 }
 
 func (h *runningTraceTestHost) ProseLineHeight() float32 {
 	return 1.62
+}
+
+// drawRunning draws the trace of a turn that the agent is at.
+func drawRunning(ctrl *Controller, blk *kit.UIBlock, width float32, turn string, items []*AgentRenderItem) {
+	ui.Column().Style(s.Padding(16)).Children(func() {
+		trace{
+			chatPane: testPane(ctrl, blk, width), Key: turn,
+			Seg:     live.Just(AgentTurnSegment{TurnID: turn, TraceItems: items}),
+			Sum:     live.Just(AgentTurnTraceSummary{AnyTraceRunning: true}),
+			NoReply: live.Just(false),
+		}.render()
+	})
 }
 
 func TestFocusedLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
@@ -97,29 +110,16 @@ func TestFocusedLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
 		Status: "running", Command: "go vet .",
 	}
 	items := []*AgentRenderItem{thought, command}
-	groups := BuildAgentTimelineGroups(items)
-	live := latestLiveThoughtSpan(items)
-	if live.key == "" {
+	span := latestLiveThoughtSpan(items)
+	if span.key == "" {
 		t.Fatal("expected a live thought span")
 	}
 
 	sv.TimelineGroupState("turn-live-thought:ephemeral").Override = 1
-	sv.TimelineGroupState("turn-live-thought:think:" + live.key).Override = 1
+	sv.TimelineGroupState("turn-live-thought:think:" + span.key).Override = 1
 
-	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				BlockID: "block-live-thought", Sv: sv, ProjectRoot: "/tmp",
-				TraceKey: "turn-live-thought",
-				Seg:      AgentTurnSegment{TurnID: "turn-live-thought", TraceItems: items},
-				Sum:      AgentTurnTraceSummary{AnyTraceRunning: true},
-				Groups:   groups, liveThought: live,
-			})
-		})
-	}, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() { drawRunning(ctrl, fake.layout.Blocks["block-live-thought"], 520, "turn-live-thought", items) }, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	count := 0
@@ -144,111 +144,34 @@ func TestFocusedLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
 }
 
 func TestCollapsedThoughtPendingCitationExpandsGroup(t *testing.T) {
-	fake := newFakeChatHost()
-	host := newRunningTraceTestHost(fake)
-	ctrl := newRunningTraceTestController(host)
-	fake.layout.Blocks["block-thought-citation"] = &kit.UIBlock{
-		ID: "block-thought-citation", SessionID: "sess-thought-citation",
-	}
-
-	sv := ctrl.State.EnsureSessionView("sess-thought-citation")
-	items := []*AgentRenderItem{
-		{ID: "th1", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Alpha beta gamma."},
-		{ID: "th2", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Second thought."},
-	}
-	const stateKey = "turn-1:think:th1"
-	text := items[0].ThoughtText
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      "sess-thought-citation",
-		MessageID:     "th1",
-		Text:          text,
-		Start:         0,
-		End:           citation.RuneLen(text),
-	}
-	pv := ctrl.State.EnsurePaneView("block-thought-citation")
-	pv.Citations.citationPendingReveal = &cit
-
-	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tc := AgentTimelineTraceCtx{
-			T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-			Pv: pv, BlockID: "block-thought-citation", Sv: sv, ProjectRoot: "/tmp",
-			TraceKey: "turn-1",
-		}
-		mdOpts := &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())}
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{
-				stateKey: stateKey,
-				items:    items,
-				openMode: agentThoughtOpenDefault,
-			})
-		})
-	}, 520, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Frame()
-	tt.Frame()
-
-	if gs := sv.TimelineGroupState(stateKey); gs.Override <= 0 {
-		t.Fatalf("pending citation did not expand its thought group: %+v", gs)
-	}
+	a := newChatWindow(t, 520, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}},
+		askedIn("turn-1", "Think about it"),
+		&AgentRenderItem{ID: "th1", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Alpha beta gamma."},
+		&AgentRenderItem{ID: "th2", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Second thought."},
+	)
+	a.leadsTo("th1", "Alpha beta gamma.")
 	for _, id := range []string{"th1", "th2"} {
-		if bounds, ok := pv.MdLayout.itemBounds[id]; !ok || bounds.H <= 0 {
-			t.Fatalf("thought item %q did not register its citation bounds: %+v", id, pv.MdLayout.itemBounds)
+		if _, ok := a.pv.place(id); !ok {
+			t.Fatalf("the quote did not open its thought: %q does not stand in the chat; texts=%v", id, a.Texts())
 		}
 	}
 }
 
 func TestPendingCitationOpensFocusedTraceHistory(t *testing.T) {
-	fake := newFakeChatHost()
-	host := newRunningTraceTestHost(fake)
-	ctrl := newRunningTraceTestController(host)
-	fake.layout.Blocks["block-history-citation"] = &kit.UIBlock{
-		ID: "block-history-citation", SessionID: "sess-history-citation",
+	a := newChatWindow(t, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	a.works("turn-history")
+	a.says(askedIn("turn-history", "Go on"),
+		&AgentRenderItem{ID: "th-old", TurnID: "turn-history", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Earlier thought."},
+		&AgentRenderItem{ID: "cmd-old", TurnID: "turn-history", Kind: "command", Completed: true, Status: "completed", Command: "go vet ."},
+		&AgentRenderItem{ID: "th-new", TurnID: "turn-history", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Newest thought."},
+		&AgentRenderItem{ID: "cmd-now", TurnID: "turn-history", Kind: "command", Status: "running", Command: "go test ."})
+	a.frames(3)
+	if _, ok := a.pv.place("th-old"); ok {
+		t.Fatal("what the agent did before shows while it works on something else")
 	}
-
-	sv := ctrl.State.EnsureSessionView("sess-history-citation")
-	thought := &AgentRenderItem{
-		ID: "th-old", TurnID: "turn-history", Kind: "thought",
-		Completed: true, Status: "completed", ThoughtText: "Earlier thought.",
-	}
-	command := &AgentRenderItem{
-		ID: "cmd-now", TurnID: "turn-history", Kind: "command",
-		Status: "running", Command: "go test .",
-	}
-	items := []*AgentRenderItem{thought, command}
-	const traceKey = "turn-history"
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      "sess-history-citation",
-		MessageID:     thought.ID,
-		Text:          thought.ThoughtText,
-		Start:         0,
-		End:           citation.RuneLen(thought.ThoughtText),
-	}
-	pv := ctrl.State.EnsurePaneView("block-history-citation")
-	pv.Citations.citationPendingReveal = &cit
-
-	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				Pv: pv, BlockID: "block-history-citation", Sv: sv, ProjectRoot: "/tmp",
-				TraceKey: traceKey,
-				Seg:      AgentTurnSegment{TurnID: traceKey, TraceItems: items},
-				Sum:      AgentTurnTraceSummary{AnyTraceRunning: true},
-				Groups:   BuildAgentTimelineGroups(items),
-			})
-		})
-	}, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Frame()
-
-	if gs := sv.TimelineGroupState(traceKey + ":ephemeral"); gs.Override <= 0 {
-		t.Fatalf("pending citation did not open the focused history drawer: %+v", gs)
+	a.leadsTo("th-old", "Earlier thought.")
+	if _, ok := a.pv.place("th-old"); !ok {
+		t.Fatalf("the quote did not open what the agent did before; texts=%v", a.Texts())
 	}
 }
 
@@ -273,26 +196,14 @@ func TestFocusedLiveThoughtStaysVisibleAfterToolsFinish(t *testing.T) {
 		Completed: true, Status: "completed", DurationMs: 40, Command: "rg -n liveThought .",
 	}
 	items := []*AgentRenderItem{thought, command}
-	groups := BuildAgentTimelineGroups(items)
-	live := latestLiveThoughtSpan(items)
-	if live.key == "" || live.running {
-		t.Fatalf("expected settled non-running liveThought span, got %+v", live)
+	span := latestLiveThoughtSpan(items)
+	if span.key == "" || span.running {
+		t.Fatalf("expected settled non-running liveThought span, got %+v", span)
 	}
 
 	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				BlockID: "block-post-tool-thought", Sv: sv, ProjectRoot: "/tmp",
-				TraceKey: "turn-post-tool",
-				Seg:      AgentTurnSegment{TurnID: "turn-post-tool", TraceItems: items},
-				Sum:      AgentTurnTraceSummary{AnyTraceRunning: true},
-				Groups:   groups, liveThought: live,
-			})
-		})
-	}, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() { drawRunning(ctrl, fake.layout.Blocks["block-post-tool-thought"], 520, "turn-post-tool", items) }, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	tt.Frame()
 
@@ -314,194 +225,64 @@ func TestFocusedLiveThoughtStaysVisibleAfterToolsFinish(t *testing.T) {
 	if occurrences != 1 {
 		t.Fatalf("expected thought line rendered once, got %d; texts=%v", occurrences, tt.Texts())
 	}
-	gs := sv.TimelineGroupState("turn-post-tool:think:" + live.key)
-	if gs.Scroll == nil || gs.Scroll.MaxY <= 0 || gs.Scroll.Y < gs.Scroll.MaxY-1 {
+	gs := sv.TimelineGroupState("turn-post-tool:think:" + span.key)
+	if gs.Scroll == nil || ui.Untrack(gs.Scroll.MaxY) <= 0 || ui.Untrack(gs.Scroll.Y) < ui.Untrack(gs.Scroll.MaxY)-1 {
 		t.Fatalf("expected completed long live thought opened mid-turn to start scrolled to bottom, scroll=%+v", gs.Scroll)
 	}
 }
 
-func TestCitationScrollsInsideRunningLiveThought(t *testing.T) {
-	fake := newFakeChatHost()
-	host := newRunningTraceTestHost(fake)
-	ctrl := newRunningTraceTestController(host)
-	const sessionID = "sess-live-citation"
-	fake.layout.Blocks["block-live-citation"] = &kit.UIBlock{ID: "block-live-citation", SessionID: sessionID}
-
-	sv := ctrl.State.EnsureSessionView(sessionID)
-	sv.Status, sv.ActiveTurnID = "running", "turn-live"
-	lines := make([]string, 0, 70)
+// longThought is a thought the agent is at, with more lines than its box shows.
+func longThought(turn string) (thought *AgentRenderItem, lines []string) {
 	for i := 1; i <= 70; i++ {
 		lines = append(lines, fmt.Sprintf("Live reasoning line %02d stays below the compact viewport.", i))
 	}
-	targetLine := lines[4]
-	thought := &AgentRenderItem{
-		ID: "th1", TurnID: "turn-live", Kind: "thought", Status: "running",
-		ThoughtText: strings.Join(lines, "\n\n"),
+	return &AgentRenderItem{ID: "th1", TurnID: turn, Kind: "thought", Status: "running", ThoughtText: strings.Join(lines, "\n\n")}, lines
+}
+
+// showsIn checks that a line can be read in the box that holds a thought.
+func (a *chatWindow) showsIn(box string, line string) {
+	a.t.Helper()
+	scroll := a.sv.TimelineGroupState(box).Scroll
+	if scroll == nil || ui.Untrack(scroll.MaxY) <= 0 || ui.Untrack(scroll.Y) >= ui.Untrack(scroll.MaxY)-1 {
+		a.t.Fatalf("the quote did not scroll inside the thought: %+v", scroll)
 	}
-	items := []*AgentRenderItem{thought}
-	live := latestLiveThoughtSpan(items)
-	if !live.running {
-		t.Fatalf("expected running live thought, got %+v", live)
-	}
-	start := len([]rune(thought.ThoughtText[:strings.Index(thought.ThoughtText, targetLine)]))
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      sessionID,
-		MessageID:     thought.ID,
-		Text:          targetLine,
-		Start:         start,
-		End:           start + citation.RuneLen(targetLine),
-	}
-	pv := ctrl.State.EnsurePaneView("block-live-citation")
-	pv.ScrollAnchor.LastSessionID = sessionID
-	phase := 0
-	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				Pv: pv, BlockID: "block-live-citation", Sv: sv, ProjectRoot: "/tmp",
-				TraceKey: "turn-live",
-				Seg:      AgentTurnSegment{TurnID: "turn-live", TraceItems: items},
-				Sum:      AgentTurnTraceSummary{AnyTraceRunning: true},
-				Groups:   BuildAgentTimelineGroups(items), liveThought: live,
-			})
-		})
-		if phase == 1 {
-			rect, ok := pv.MdLayout.itemBounds[thought.ID]
-			if !ok || rect.H <= 0 {
-				t.Errorf("running thought did not register citation bounds: %+v", pv.MdLayout.itemBounds)
-				return
-			}
-			ctrl.agentScrollToCitation(c, pv, rect, cit, nil)
-			phase = 2
-		}
-	}, 640, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	for range 3 {
-		tt.Frame()
-	}
-	phase = 1
-	for range 3 {
-		tt.Frame()
-	}
-	gs := sv.TimelineGroupState("turn-live:think:" + live.key)
-	if gs.Scroll == nil || gs.Scroll.MaxY <= 0 || gs.Scroll.Y >= gs.Scroll.MaxY-1 {
-		t.Fatalf("citation did not scroll inside the running live thought: %+v", gs.Scroll)
-	}
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, targetLine) {
-			found = true
-			break
+	for _, info := range a.AccessAll() {
+		if strings.Contains(info.Name, line) && info.Bounds.H > 0 {
+			return
 		}
 	}
-	if !found {
-		t.Fatalf("quoted live reasoning line is not exposed after reveal: %v", tt.Texts())
-	}
+	a.t.Fatalf("%q can't be read; texts=%v", line, a.Texts())
+}
+
+func TestCitationScrollsInsideRunningLiveThought(t *testing.T) {
+	a := newChatWindow(t, 640, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	a.works("turn-live")
+	thought, lines := longThought("turn-live")
+	a.says(askedIn("turn-live", "Go on"), thought)
+	a.frames(4)
+	a.leadsTo("th1", lines[4])
+	a.showsIn("turn-live:think:"+latestLiveThoughtSpan(a.sv.Items[1:]).key, lines[4])
 }
 
 func TestManuallyCollapsedRunningLiveThoughtExpandsForCitation(t *testing.T) {
-	fake := newFakeChatHost()
-	host := newRunningTraceTestHost(fake)
-	ctrl := newRunningTraceTestController(host)
-	const sessionID = "sess-live-collapsed-citation"
-	fake.layout.Blocks["block-live-collapsed"] = &kit.UIBlock{ID: "block-live-collapsed", SessionID: sessionID}
-
-	sv := ctrl.State.EnsureSessionView(sessionID)
-	sv.Status, sv.ActiveTurnID = "running", "turn-collapsed"
-	lines := make([]string, 0, 70)
-	for i := 1; i <= 70; i++ {
-		lines = append(lines, fmt.Sprintf("Collapsed reasoning line %02d stays below the expanded viewport.", i))
+	a := newChatWindow(t, 640, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	a.works("turn-collapsed")
+	thought, lines := longThought("turn-collapsed")
+	command := &AgentRenderItem{ID: "cmd1", TurnID: "turn-collapsed", Kind: "command", Completed: true, Status: "completed", Command: "go test ."}
+	box := "turn-collapsed:think:" + latestLiveThoughtSpan([]*AgentRenderItem{command, thought}).key
+	a.sv.TimelineGroupState(box).Override = -1
+	a.says(askedIn("turn-collapsed", "Go on"), command, thought)
+	a.frames(4)
+	if a.HasText(lines[0]) {
+		t.Fatal("a thought that was folded shows before the jump")
 	}
-	targetLine := lines[4]
-	thought := &AgentRenderItem{
-		ID: "th1", TurnID: "turn-collapsed", Kind: "thought", Status: "running",
-		ThoughtText: strings.Join(lines, "\n\n"),
+	a.leadsTo("th1", lines[4])
+	if a.sv.TimelineGroupState(box).Override <= 0 {
+		t.Fatal("the jump did not open the thought that was folded")
 	}
-	command := &AgentRenderItem{
-		ID: "cmd1", TurnID: "turn-collapsed", Kind: "command", Completed: true,
-		Status: "completed", Command: "go test .",
+	if a.sv.TimelineGroupState("turn-collapsed:ephemeral").Override > 0 {
+		t.Fatal("the jump opened everything the agent did instead of its thought")
 	}
-	items := []*AgentRenderItem{command, thought}
-	live := latestLiveThoughtSpan(items)
-	if !live.running {
-		t.Fatalf("expected running live thought, got %+v", live)
-	}
-	stateKey := "turn-collapsed:think:" + live.key
-	sv.TimelineGroupState(stateKey).Override = -1
-	start := len([]rune(thought.ThoughtText[:strings.Index(thought.ThoughtText, targetLine)]))
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      sessionID,
-		MessageID:     thought.ID,
-		Text:          targetLine,
-		Start:         start,
-		End:           start + citation.RuneLen(targetLine),
-	}
-	pv := ctrl.State.EnsurePaneView("block-live-collapsed")
-	pv.ScrollAnchor.LastSessionID = sessionID
-	phase := 0
-	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				Pv: pv, BlockID: "block-live-collapsed", Sv: sv, ProjectRoot: "/tmp",
-				TraceKey: "turn-collapsed",
-				Seg:      AgentTurnSegment{TurnID: "turn-collapsed", TraceItems: items},
-				Sum:      AgentTurnTraceSummary{AnyTraceRunning: true},
-				Groups:   BuildAgentTimelineGroups(items), liveThought: live,
-			})
-		})
-		if phase == 1 {
-			rect, ok := pv.MdLayout.itemBounds[thought.ID]
-			if !ok || rect.H <= 0 {
-				t.Errorf("expanded thought did not register citation bounds: %+v", pv.MdLayout.itemBounds)
-				return
-			}
-			ctrl.agentScrollToCitation(c, pv, rect, cit, nil)
-			phase = 2
-		}
-	}, 640, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Frame()
-	for _, text := range tt.Texts() {
-		if text == lines[0] {
-			t.Fatalf("manually collapsed live thought rendered its body before the citation jump")
-		}
-	}
-
-	pv.Citations.citationPendingReveal = &cit
-	for range 3 {
-		tt.Frame()
-	}
-
-	gs := sv.TimelineGroupState(stateKey)
-	if gs.Override <= 0 {
-		t.Fatalf("citation jump did not reopen the manually collapsed live thought: %+v", gs)
-	}
-	if eph := sv.TimelineGroupState("turn-collapsed:ephemeral"); eph.Override > 0 {
-		t.Fatalf("citation fell back to expanding the history drawer instead of the live thought: %+v", eph)
-	}
-	phase = 1
-	for range 3 {
-		tt.Frame()
-	}
-	if gs.Scroll == nil || gs.Scroll.MaxY <= 0 || gs.Scroll.Y >= gs.Scroll.MaxY-1 {
-		t.Fatalf("citation did not scroll inside the reopened live thought: %+v", gs.Scroll)
-	}
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, targetLine) {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("quoted live reasoning line is not exposed after reopening: %v", tt.Texts())
-	}
-	saveBackgroundRunningSnapshot(t, tt, "citation-manually-collapsed-live-thought.png")
+	a.showsIn(box, lines[4])
+	saveBackgroundRunningSnapshot(t, a.Tester, "citation-manually-collapsed-live-thought.png")
 }

@@ -41,7 +41,7 @@ func TestTasksAfterAnAt(t *testing.T) {
 	if want := []string{"a.go", "b.go", "c.go", "d.go", "e.go", "Sign in fails", "f.go"}; !slices.Equal(got, want) {
 		t.Fatalf("a word offers %q, want %q", got, want)
 	}
-	ui.NewTester(func(c *ui.Context) { ctrl.acceptAgentComposerPopupItem(c, args) }, 400, 400).Frame()
+	ui.NewTester(func() { ctrl.acceptAgentComposerPopupItem(args) }, 400, 400).Frame()
 	if r := pv.TriggerUI.PendingTextReplace; r == nil || r.Text != "T-128 · dev-remote " || len(pv.Mentions) != 0 {
 		t.Fatalf("replace = %+v, mentions = %+v", r, pv.Mentions)
 	}
@@ -72,7 +72,7 @@ func TestTasksAfterAHash(t *testing.T) {
 		t.Fatalf("a # offers %+v", items)
 	}
 	args.Item = items[0]
-	ui.NewTester(func(c *ui.Context) { ctrl.acceptAgentComposerPopupItem(c, args) }, 400, 400).Frame()
+	ui.NewTester(func() { ctrl.acceptAgentComposerPopupItem(args) }, 400, 400).Frame()
 	if r := pv.TriggerUI.PendingTextReplace; r == nil || r.Start != 11 || r.End != 12 || r.Text != "T-128 · dev-remote " {
 		t.Fatalf("replace = %+v", r)
 	}

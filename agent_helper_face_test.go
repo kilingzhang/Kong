@@ -62,7 +62,7 @@ func TestAHelperKeepsItsCharacter(t *testing.T) {
 	}
 
 	a.prefs.Interface.ThreadDetailsOpen = true
-	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.SetScale(2)
@@ -81,7 +81,7 @@ func TestAHelperKeepsItsCharacter(t *testing.T) {
 		t.Helper()
 		for _, n := range tt.AccessAll() {
 			if strings.Contains(n.Name, part) && n.Role == ui.RoleButton && n.Bounds.W > 0 {
-				tt.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 				frames()
 				return
 			}
@@ -89,8 +89,8 @@ func TestAHelperKeepsItsCharacter(t *testing.T) {
 		t.Fatalf("nothing to press named %q: %v", part, tt.Texts())
 	}
 	press("5 subagents")
-	press(a.msg().HelpersFinished())
-	tt.Move(4, 4)
+	press(a.tx().HelpersFinished())
+	tt.MoveTo(ui.Point{X: 4, Y: 4})
 	frames()
 	for _, title := range []string{"Font Sizes", "Dark Colors", "Old Themes"} {
 		if !tt.HasText(title) {
@@ -103,7 +103,7 @@ func TestAHelperKeepsItsCharacter(t *testing.T) {
 	shot("helpers-dark.png")
 	tt.SetDark(false)
 
-	if !tt.HasText(a.msg().HelperNeedsYou()) {
+	if !tt.HasText(a.tx().HelperNeedsYou()) {
 		t.Errorf("the list does not say who waits for the user: %v", tt.Texts())
 	}
 
@@ -111,7 +111,7 @@ func TestAHelperKeepsItsCharacter(t *testing.T) {
 	page.Hydration.Hydrated, page.Status = true, "running"
 	_ = a.companion().OpenSubagentPane(subBeta.ID, a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	frames()
-	if !tt.HasText(a.msg().AgentSubagentRunsOnItsOwn()) {
+	if !tt.HasText(a.tx().AgentSubagentRunsOnItsOwn()) {
 		t.Errorf("the page of the helper does not show: %v", tt.Texts())
 	}
 	shot("helper-page.png")

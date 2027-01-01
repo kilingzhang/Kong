@@ -9,7 +9,6 @@ import (
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -32,7 +31,7 @@ func TestOpeningASleepingComputerWakesIt(t *testing.T) {
 	st := r.remoteDesktopState()
 	st.open, st.gen, st.recordID, st.label, st.phase = true, 1, "pc", rec.Label, remoteDesktopConnecting
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) { r.remoteDesktopDialog(c, kit.Colors(true)) }, 393, 852)
+	tt := ui.NewTester(func() { overlay(r) }, 393, 852)
 	for _, s := range []struct {
 		conn  HostConnInfo
 		want  string

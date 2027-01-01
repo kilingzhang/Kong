@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func thumbReaches(r ui.Rect) bool {
 	return dx*dx+dy*dy <= 392*392
 }
 
-func wantInReach(t *testing.T, tt *ui.Tester, role ui.Role, names ...string) {
+func wantInReach(t *testing.T, tt *ui.Tester, role ui.AccessRole, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		node, ok := tt.AccessByRole(role, name)
@@ -40,7 +41,7 @@ func wantInReach(t *testing.T, tt *ui.Tester, role ui.Role, names ...string) {
 // box and marks the chat unread, which goes back to the list.
 func TestPhoneChatMenuStandsInMessageBox(t *testing.T) {
 	a, f, _ := newChatFinger(t)
-	tx, ws, dir := a.msg(), a.wsCtrl(), os.Getenv("KONG_RENDER_DIR")
+	tx, ws, dir := a.tx(), a.wsCtrl(), os.Getenv("KONG_RENDER_DIR")
 	more, ok := f.tt.AccessByRole(ui.RoleButton, tx.LayoutPaneActions())
 	if !ok || more.Bounds.Y < 700 || more.Bounds.W < kit.MinTouchTarget || !thumbReaches(more.Bounds) {
 		t.Fatalf("the menu is not by the thumb: %+v", more.Bounds)
@@ -84,7 +85,7 @@ func TestPhoneChatMenuStandsInMessageBox(t *testing.T) {
 // is made for a chat that has none and goes again when the finger turns back.
 func TestPhoneSwipeOpensWorkspace(t *testing.T) {
 	a, f, _ := newChatFinger(t)
-	ws, tx, dir := a.wsCtrl(), a.msg(), os.Getenv("KONG_RENDER_DIR")
+	ws, tx, dir := a.wsCtrl(), a.tx(), os.Getenv("KONG_RENDER_DIR")
 	win := ws.EnsureLayout().ActiveWindow()
 	chat := win.FocusedBlockID
 	f.drag(300, 200, -150, 3)
@@ -126,7 +127,7 @@ func TestPhoneSwipeOpensWorkspace(t *testing.T) {
 // and back.
 func TestPhoneSwipeOpensBotProfile(t *testing.T) {
 	s, f := newBotFinger(t, nil)
-	tx := s.a.msg()
+	tx := s.a.tx()
 	open := func() bool { return f.tt.HasText(tx.BotsNotifications()) }
 	if open() {
 		t.Fatal("the profile is open at first")
@@ -236,16 +237,16 @@ func TestPhoneSettleSlidesMenuAwayFirst(t *testing.T) {
 	if !ok {
 		t.Fatalf("no row; texts=%v", f.tt.Texts())
 	}
-	f.tt.FingerDown(row.X+row.W/2, row.Y+row.H/2)
+	f.tt.FingerDown(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.frames(50)
-	f.tt.FingerUp(row.X+row.W/2, row.Y+row.H/2)
+	f.tt.FingerUp(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.frames(30)
 	snapshotBothSchemes(t, a, f.tt, "row-menu")
 	wantInReach(t, f.tt, ui.RoleButton, tx.AgentSettleSession(), tx.AgentArchiveSession(), tx.AgentPinSession(), tx.AgentMarkSessionRead())
 	done, _ := f.tt.AccessByRole(ui.RoleButton, tx.AgentSettleSession())
-	f.tt.FingerDown(done.Bounds.X+done.Bounds.W/2, done.Bounds.Y+done.Bounds.H/2)
+	f.tt.FingerDown(ui.Point{X: done.Bounds.X + done.Bounds.W/2, Y: done.Bounds.Y + done.Bounds.H/2})
 	f.frames(2)
-	f.tt.FingerUp(done.Bounds.X+done.Bounds.W/2, done.Bounds.Y+done.Bounds.H/2)
+	f.tt.FingerUp(ui.Point{X: done.Bounds.X + done.Bounds.W/2, Y: done.Bounds.Y + done.Bounds.H/2})
 	f.frames(3)
 	if settled() {
 		t.Error("the row leaves under its own menu")
@@ -273,7 +274,15 @@ func TestPhonePagesAndSearch(t *testing.T) {
 	settle := func() { settleTasks(f.tt); f.frames(30) }
 	clickNamed(t, f.tt, ui.RoleTab, tx.MobileTabUsage())
 	settle()
-	usage := func() int { return a.usage.MetricSeg }
+	usage := func() int {
+		var tabs []ui.AccessInfo
+		for _, n := range f.tt.AccessAll() {
+			if n.Role == ui.RoleRadio && n.Bounds.Y < 400 {
+				tabs = append(tabs, n)
+			}
+		}
+		return slices.IndexFunc(tabs, func(n ui.AccessInfo) bool { return n.Checked })
+	}
 	if usage() != 2 {
 		t.Fatalf("Usage opens on page %d", usage())
 	}
@@ -316,15 +325,15 @@ func TestPhonePagesAndSearch(t *testing.T) {
 	wantInReach(t, f.tt, ui.RoleButton, tx.IssueCreateShort())
 	// In English, whose names are longer, and on the smallest phone.
 	a.prefs.Interface.Language = "en"
-	f.tt.SetSize(375, 667)
+	f.tt.Resize(375, 667)
 	f.tt.SetInsets(20, 0, 260, 0)
 	f.frames(20)
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "task-create-narrow", f.tt)
-	if node, ok := f.tt.AccessByRole(ui.RoleButton, a.msg().IssueCreateShort()); !ok || node.Bounds.H < 40 || node.Bounds.X+node.Bounds.W > 375 || node.Bounds.Y+node.Bounds.H > 407 {
+	if node, ok := f.tt.AccessByRole(ui.RoleButton, a.tx().IssueCreateShort()); !ok || node.Bounds.H < 40 || node.Bounds.X+node.Bounds.W > 375 || node.Bounds.Y+node.Bounds.H > 407 {
 		t.Errorf("Create stands off a small phone: %v", node.Bounds)
 	}
 	a.prefs.Interface.Language = "zh-Hans"
-	f.tt.SetSize(390, 844)
+	f.tt.Resize(390, 844)
 	f.tt.SetInsets(59, 0, 34, 0)
 	f.frames(30)
 	f.tap(t, tx.IssueCancel())
@@ -346,7 +355,7 @@ func TestPhonePagesAndSearch(t *testing.T) {
 	if row.W == 0 {
 		t.Fatalf("the search does not find the task; texts=%v", f.tt.Texts())
 	}
-	f.tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tt.ClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.tt.SetInsets(59, 0, 34, 0)
 	settle()
 	if a.wsCtrl().NavA.PhoneOnSessionList || !f.tt.HasText("It happens now and then.") {

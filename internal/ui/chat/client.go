@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
@@ -13,15 +12,13 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const agentMaxClientOutputBytes = 64 * 1024
 
 const (
-	// remoteAgentDetachGrace keeps recently-viewed remote sessions subscribed
-	// briefly after switching away so flipping back and forth is instant with
-	// zero detach/re-attach round trips or missed live events.
-	remoteAgentDetachGrace = 5 * time.Second
 	// remoteAgentSwitchDebounce delays uncached remote hydrations briefly only
 	// when another attach on the same host is already in flight, avoiding piles
 	// of whole-session replies while rapidly clicking or arrow-keying through
@@ -37,9 +34,10 @@ type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type SessionView struct {
 	agentchat.SessionCore
-	SendFailure      *SendFailure
-	filesOffSetUp    fileAccessSetUp // Set Up in renderFilesOffNotice
-	ToolScrolls      map[string]*ui.ScrollState
+	SendFailure   *SendFailure
+	filesOffSetUp fileAccessSetUp // Set Up of filesOff
+	// ToolCards are the cards of the steps, each under its key in its pane.
+	ToolCards        map[string]*toolcards.CardState
 	TimelineGroups   map[string]*AgentTimelineGroupState
 	streamedReply    streamedReply
 	historyRetention sessionHistoryRetention
@@ -51,37 +49,6 @@ func (sv *SessionView) core() *agentchat.SessionCore {
 		return nil
 	}
 	return &sv.SessionCore
-}
-
-type AgentMdOptsKey struct {
-	inited          bool
-	Dark            bool
-	uiFont          string
-	monoFont        string
-	fontSize        float32
-	lineHeight      float32
-	BlockID         string
-	ServerID        string
-	chatServerID    string
-	ProjectRoot     string
-	remoteFS        bool
-	compactViewport bool
-	userBubble      bool
-	textColor       ui.Color
-	mutedColor      ui.Color
-	accentColor     ui.Color
-	cardBg          ui.Color
-	cardBorder      ui.Color
-	cardSubHeader   ui.Color
-	cardHeaderBg    ui.Color
-	cardFooterBg    ui.Color
-	cardSep         ui.Color
-	cardBadgeBg     ui.Color
-}
-
-type AgentCodeLinkCacheEntry struct {
-	Url string
-	Ok  bool
 }
 
 type AgentRemoteStatEntry = agentchat.RemoteStatEntry
@@ -97,14 +64,22 @@ type PaneView struct {
 	// FullChatOf is the group whose chat this pane shows as its own
 	// transcript, because the person stepped out of the group to read it.
 	FullChatOf string
+	// Shown is the chat the pane shows.
+	Shown string
 	paneAbout
-	Draft                    string
-	botBusyAt                time.Time // when a bot was last at work in this chat
-	DevicePlacement          kit.DevicePlacementState
-	Scroll                   ui.ScrollState
-	ComposerH                float32
-	ComposerCardBounds       ui.Rect
-	ScrollAnchor             paneScrollAnchorState
+	Draft string
+	// botBusy says that the bot of this chat is at work, and botBusyAt when it
+	// last was.
+	botBusy         bool
+	botBusyAt       time.Time
+	botWhys         map[string]*botWhy
+	DevicePlacement kit.DevicePlacementState
+	Scroll          ui.ScrollState
+	// Column is how wide the messages stand, zero before they are laid out.
+	Column    ui.Signal[float32]
+	ComposerH float32
+	// Reading is where the reader is in the messages.
+	Reading                  paneReading
 	Creating                 paneCreatingSessionState
 	PickerUI                 PaneModelPickerState
 	AlwaysThinkingOverride   *bool
@@ -117,17 +92,15 @@ type PaneView struct {
 	composerSelCarried bool
 	ComposerSelApplied prefs.ComposerProjectSelection
 	TargetProjectID    string
-	ProjectPickerVal   string
 	Cosmos             cosmos.DirectorState
 	EmptyFluid         kit.PixelFluidState
 	CompFocus          paneComposerFocusState
 	TransUI            translationui.PaneState
 	Flow               FlowDraft
+	flowMenu           flowMenuState
 	flowAsked          string // the run whose question the next message answers
 	LastSendAt         time.Time
-	turnMinimapY       []float32
-	turnMinimapLabels  []string
-	effortShown        paneEffortShown
+	queue              queueFold
 	EffortSlider       AgentEffortSliderState
 	Attachments        []string
 	Media              []agentproto.MediaInput
@@ -137,19 +110,30 @@ type PaneView struct {
 	SkillCard          AgentSkillCardState
 	ReqDeck            PaneReqDeckInputState
 	WtPicker           paneWorktreePickerState
-	MdLayout           paneMarkdownLayoutCache
 	Citations          paneCitationState
-	ItemReveal         paneItemRevealState
-	ComposerChips      paneComposerChipState
-	Format             paneComposerFormat
+	// Reveal is the place in the chat that the pane is being led to.
+	Reveal paneReveal
+	paneParts
 }
 
-// paneEffortShown is the effort the message box showed last, so that another one
-// comes in with a motion, and only when it is the user's change.
-type paneEffortShown struct {
-	label, before string
-	sess, locale  string
-	at            time.Time
+// paneParts are the elements of the messages on screen that are looked for.
+type paneParts struct {
+	// Places are the elements that show a message or a step, by its key and its ID.
+	Places map[string][]ui.Element
+	// Messages is the list of them while it is on screen.
+	Messages ui.Element
+	// quotable are the texts that can be quoted, each with the ID of its message.
+	quotable map[ui.Element]string
+	// stepRows are the lines of steps, each with those it stands for.
+	stepRows map[ui.Element]func() []*AgentRenderItem
+	// loadsUnder are the lines under which earlier steps come in, and stepLists
+	// the lists of steps.
+	loadsUnder map[ui.Element]bool
+	stepLists  map[ui.Element]stepList
+	// boxes are the parts of the messages that scroll on their own.
+	boxes []*textBox
+	// Hold is how the list of messages keeps its place.
+	Hold paneHold
 }
 
 // boxScrollKey is where a session keeps the scroll of a box in this pane's
@@ -161,7 +145,7 @@ func (pv *PaneView) boxScrollKey(key string) string {
 	if pv == nil {
 		return key
 	}
-	return pv.ScrollAnchor.boxPrefix + key
+	return pv.Reading.boxPrefix + key
 }
 
 type AgentGitBranchEntry struct {
@@ -223,11 +207,9 @@ type FrontendState struct {
 	MediaModals          agentMediaOverlayState
 	Attached             map[string]bool
 	ReplayingEvents      int
-	opSeq                uint64
 	WtPrefsA             agentWorktreeDraftState
 	WtPrefsB             agentWorktreeCleanupState
 	ReqInFlight          map[string]bool
-	queueDecks           map[string]*agentQueueDeckUIState
 	approvalDecks        map[string]*agentDeckUIState
 	PendingOps           map[string]agentPendingOp
 	ActionNotices        map[string]AgentActionNotice

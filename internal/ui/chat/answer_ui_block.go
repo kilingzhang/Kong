@@ -8,9 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	s "github.com/egoist/mygo/style"
 	"kong/internal/genui/answerui"
 	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,7 +20,7 @@ const (
 	// answerUIKeep is how many kong-ui blocks keep running, those drawn
 	// last: a block scrolled away and back finds its state.
 	answerUIKeep = 48
-	// answerUIIdle is how long a block left undrawn may be let go of once
+	// answerUIIdle is how long after a block left the screen it may go, once
 	// more than answerUIKeep run.
 	answerUIIdle = 2 * time.Second
 	// answerUIFirstWait is how long a frame waits, in all, for the finished
@@ -29,12 +31,18 @@ const (
 	answerUILogLines = 20
 )
 
-// answerUIStore keeps the kong-ui blocks of the answers on screen and of
-// those recently seen, by the identity of their place in the timeline, so
-// a block scrolled out of view and back keeps its state.
+// answerUIPlace is where a kong-ui block stands: the line of a message that a
+// block of the layout shows.
+type answerUIPlace struct {
+	block, item string
+	line        int
+}
+
+// answerUIStore keeps the kong-ui blocks of the answers on screen and of those
+// recently seen, so a block scrolled out of view and back keeps its state.
 type answerUIStore struct {
 	mu     sync.Mutex
-	blocks map[uint64]*answerUIBlock
+	blocks map[answerUIPlace]*answerUIBlock
 	// frame is the frame that waited last for finished blocks to come up,
 	// and waited how long it did.
 	frame  time.Time
@@ -61,60 +69,69 @@ type answerUIBlock struct {
 	open      bool
 	queued    bool // a compile of src waits in jobs
 	submitted bool
-	drawn     time.Time
-	services  *ui.Services
-	onLink    func(string)
+	shown     int // how many views show it
+	left      time.Time
+	window    *ui.Context
+	onLink    func(string) bool
 	timers    map[int]*time.Timer
 	logs      []string
 	closed    bool
 }
 
-// block returns the block whose place in the timeline is id, starting it
-// the first time.
-func (s *answerUIStore) block(a *Controller, id uint64, blockID string) *answerUIBlock {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.blocks == nil {
-		s.blocks = make(map[uint64]*answerUIBlock)
+// show returns the block at a place for a view that shows it, starting it the
+// first time.
+func (st *answerUIStore) show(a *Controller, at answerUIPlace) *answerUIBlock {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.blocks == nil {
+		st.blocks = make(map[answerUIPlace]*answerUIBlock)
 	}
-	now := time.Now()
-	if b := s.blocks[id]; b != nil {
-		b.mu.Lock()
-		b.drawn = now
-		b.mu.Unlock()
-		return b
+	b := st.blocks[at]
+	if b == nil {
+		if len(st.blocks) >= answerUIKeep {
+			st.evictLocked(time.Now())
+		}
+		b = &answerUIBlock{a: a, blockID: at.block, jobs: make(chan func(), 64), ready: make(chan struct{}), timers: map[int]*time.Timer{}}
+		b.sess = answerui.NewSession(b, answerui.DefaultBudgets)
+		go b.run()
+		st.blocks[at] = b
 	}
-	if len(s.blocks) >= answerUIKeep {
-		s.evictLocked(now)
-	}
-	b := &answerUIBlock{a: a, blockID: blockID, jobs: make(chan func(), 64), ready: make(chan struct{}), timers: map[int]*time.Timer{}, drawn: now}
-	b.sess = answerui.NewSession(b, answerui.DefaultBudgets)
-	go b.run()
-	s.blocks[id] = b
+	b.mu.Lock()
+	b.shown++
+	b.mu.Unlock()
 	return b
 }
 
-// evictLocked lets go of the blocks drawn least recently, past those that
+// leave is called as a view that showed the block goes.
+func (b *answerUIBlock) leave() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.shown--
+	b.left = time.Now()
+}
+
+// evictLocked lets go of the blocks that left the screen first, past those that
 // stay running.
-func (s *answerUIStore) evictLocked(now time.Time) {
-	for len(s.blocks) >= answerUIKeep {
-		var oldID uint64
+func (st *answerUIStore) evictLocked(now time.Time) {
+	for len(st.blocks) >= answerUIKeep {
+		var oldAt answerUIPlace
 		var old *answerUIBlock
-		for id, b := range s.blocks {
+		var oldLeft time.Time
+		for at, b := range st.blocks {
 			b.mu.Lock()
-			drawn := b.drawn
+			shown, left := b.shown > 0, b.left
 			b.mu.Unlock()
-			if now.Sub(drawn) < answerUIIdle {
+			if shown || now.Sub(left) < answerUIIdle {
 				continue
 			}
-			if old == nil || drawn.Before(old.drawn) {
-				oldID, old = id, b
+			if old == nil || left.Before(oldLeft) {
+				oldAt, old, oldLeft = at, b, left
 			}
 		}
 		if old == nil {
 			return
 		}
-		delete(s.blocks, oldID)
+		delete(st.blocks, oldAt)
 		old.close()
 	}
 }
@@ -228,25 +245,27 @@ func (b *answerUIBlock) close() {
 // change: a follow-up in the composer, a copy, a link.
 func (b *answerUIBlock) Act(act answerui.Action) {
 	b.mu.Lock()
-	services, onLink := b.services, b.onLink
+	window, onLink := b.window, b.onLink
 	b.mu.Unlock()
 	b.a.Host.AgentRunOnMain(func() {
-		switch act.Kind {
-		case answerui.ActionFollowUp:
+		if act.Kind == answerui.ActionFollowUp {
 			b.a.fillAgentVisualFollowup(b.blockID, act.Text)
 			b.a.closeCardFullscreen()
-		case answerui.ActionCopy:
-			if services != nil {
-				services.WriteClipboard(act.Text)
-			}
-		case answerui.ActionOpen:
-			switch {
-			case onLink != nil:
-				onLink(act.Text)
-			case services != nil:
-				services.OpenURL(act.Text)
-			}
+			return
 		}
+		if window == nil {
+			return
+		}
+		window.Do(func() {
+			switch act.Kind {
+			case answerui.ActionCopy:
+				window.WriteClipboard(act.Text)
+			case answerui.ActionOpen:
+				if onLink == nil || !onLink(act.Text) {
+					window.OpenURL(act.Text)
+				}
+			}
+		})
 	})
 }
 
@@ -310,64 +329,71 @@ func (b *answerUIBlock) viewState() *answerview.State      { return &b.view }
 func (b *answerUIBlock) dispatcher() func(id int, arg any) { return b.dispatch }
 func (b *answerUIBlock) retry()                            {}
 
-// answerUIArgs is what an answer's kong-ui blocks draw with.
-type answerUIArgs struct {
-	BlockID     string
-	ProjectRoot string
-	Pv          *PaneView
-	Tx          locales.Messages
-	MdOpts      *markdown.Options
+// answerUINow is what a kong-ui block shows: what its program rendered, and
+// what is wrong with a finished one that fails.
+type answerUINow struct {
+	Drawn bool
+	Wrong string
 }
 
-// renderAnswerUIBlock draws a kong-ui block of an answer as it streams in:
-// what its program rendered, the error of a finished block that fails, or
-// its source while there is nothing to show of a finished one.
-func (a *Controller) renderAnswerUIBlock(c *ui.Context, args answerUIArgs, cb *markdown.CodeBlockView) {
-	t := c.Theme()
-	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
-	tones := a.Host.AgentChatTones(t, p)
-	box := ui.Column(c.Key("kong-ui")).FillWidth().MinWidth(0).Gap(8)
-	b := a.answerUI.block(a, box.ID(), args.BlockID)
-	b.mu.Lock()
-	svc := c.Services()
-	b.services = &svc
-	b.onLink = args.MdOpts.OnLink
-	b.mu.Unlock()
-	b.submit(cb.Code(), cb.Open)
-	if !cb.Open {
-		a.answerUI.awaitFirst(b, c.Now())
-	}
+func (b *answerUIBlock) now(tx locales.Messages) answerUINow {
 	snap := b.sess.Snapshot()
-	box.Children(func() {
-		if snap.Render != nil {
-			answerview.Draw(c, answerview.View{
-				Host:  answerViewHost{a: a, blockID: args.BlockID, t: t, p: p, tones: tones, tx: args.Tx},
-				State: &b.view, T: t, P: p, Tones: tones, Tx: args.Tx, MdOpts: args.MdOpts,
-				Width: a.nativeInlineContentWidth(box.Bounds().W), Touch: a.Host.UseTouchUI(c), Streaming: snap.Open,
-				Surface: p.Pane, Scale: a.agentCardTextScale(), KeyPfx: "kui",
-				OnFullscreen: func(path string) {
-					title := ""
-					if r := b.sess.Snapshot().Render; r != nil {
-						if n := answerview.CardAt(r.Nodes, path); n != nil {
-							title = n.String("title")
-						}
+	now := answerUINow{Drawn: snap.Render != nil}
+	if snap.Err != nil && !snap.Open {
+		now.Wrong = answerUIErrorText(tx, snap)
+	}
+	return now
+}
+
+// answerProgram draws a kong-ui block of an answer as it streams in: what its
+// program rendered, the error of a finished block that fails, or its source
+// while there is nothing to show of a finished one.
+func (l look) answerProgram(at textPlace, opts *markdown.Options, code *markdown.CodeBlockView) {
+	b := l.answerUI.show(l.Controller, answerUIPlace{at.Block, at.Item, code.SourceLine()})
+	ui.OnCleanup(b.leave)
+	b.mu.Lock()
+	b.window, b.onLink = ui.Current(), opts.OnLink
+	b.mu.Unlock()
+	type source struct {
+		text string
+		open bool
+	}
+	ui.Watch(func() source { return source{code.Code(), code.Open()} }, func(now, _ source) { b.submit(now.text, now.open) })
+	// A compile that could not queue tries again once there is room.
+	live.Sync(func() { b.submit(code.Code(), code.Open()) })
+	if !ui.Untrack(code.Open) {
+		l.answerUI.awaitFirst(b, ui.Current().Now())
+	}
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		room := kit.Space()
+		live.Show(func() bool { return b.now(l.Tx).Drawn }, func() {
+			view := l.answerView(at.Block, &b.view)
+			view.MdOpts, view.KeyPfx, view.Dispatch = opts, "kui", b.dispatch
+			view.Width = func() float32 { return room().Width }
+			view.Streaming = live.Of(func() bool { return b.sess.Snapshot().Open })
+			view.OnFullscreen = func(path string) {
+				title := ""
+				if r := b.sess.Snapshot().Render; r != nil {
+					if n := answerview.CardAt(r.Nodes, path); n != nil {
+						title = n.String("title")
 					}
-					a.openCardFullscreen(&agentCardFullscreen{
-						blockID: args.BlockID, projectRoot: args.ProjectRoot, title: title,
-						native: b, nativePath: path,
-					})
-				},
-				Dispatch: b.dispatch,
-			}, snap.Render.Nodes)
-		}
-		if snap.Err == nil || snap.Open {
-			return
-		}
-		if snap.Render == nil {
-			// Nothing to show: the block reads as the code it is.
-			markdown.DefaultCodeBlock(c, cb)
-		}
-		ui.Text(c, answerUIErrorText(args.Tx, snap)).FontSize(kit.FontLabel).TextColor(tones.Secondary).MaxLines(3)
+				}
+				l.openCardFullscreen(&agentCardFullscreen{blockID: at.Block, projectRoot: at.Root, title: title, native: b, nativePath: path})
+			}
+			answerview.Draw(view, func() []answerui.Node {
+				nodes, _, _ := b.nativeSnapshot()
+				return nodes
+			})
+		})
+		live.From(func() answerUINow { return b.now(l.Tx) }, func(now answerUINow) {
+			if now.Wrong == "" {
+				return
+			}
+			if !now.Drawn { // nothing to show: the block reads as the code it is
+				markdown.DefaultCodeBlock(code)
+			}
+			ui.Text(now.Wrong).Style(s.FontSize(kit.FontLabel), s.TextColor(l.Tones.Secondary), s.MaxLines(3))
+		})
 	})
 }
 

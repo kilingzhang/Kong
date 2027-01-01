@@ -2,6 +2,7 @@ package kit
 
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,7 +24,6 @@ var deviceAppIcons = map[string]IconRef{
 }
 
 // RenderDeviceAppTile draws one of the device's own apps on the tile of an app.
-func RenderDeviceAppTile(c *ui.Context, app string, size float32) {
-	t := c.Theme()
-	appTile(c, size, func() { deviceAppIcons[app].DrawView(c, size*.54, t.Text.Alpha(.8), 0, true) })
+func RenderDeviceAppTile(app string, size float32) {
+	appTile(size, func() { deviceAppIcons[app].DrawView(size*.54, s.Palette.Text.Alpha(.8), 0, true) })
 }

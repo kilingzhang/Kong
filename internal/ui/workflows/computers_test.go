@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
@@ -61,13 +62,11 @@ func showCarry(t *testing.T, a *fakeApp, at agentchat.FlowPlace, pick agentchat.
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: 520, h: 300}
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Column(c.Key("root")).Fill().Padding(16).Background(p.Canvas).Children(func() { ctl.RenderFlowCarry(c, th, p, tx, at, pick) })
-	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
-	a.screen = s
-	s.settle()
+	s.draw(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, func(th *ui.Theme, p kit.Palette) {
+		ui.Column().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16), style.Background(p.Canvas)).Children(func() {
+			ctl.RenderFlowCarry(th, p, tx, func() (agentchat.FlowPlace, agentchat.FlowPick) { return at, pick })
+		})
+	})
 	return s
 }
 

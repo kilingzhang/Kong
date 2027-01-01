@@ -4,41 +4,40 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
 )
 
-func ApplyCrystalRim(el ui.Element, dark, highContrast bool, p Palette, focusStrength float32) {
-	if el == (ui.Element{}) {
-		return
-	}
+// CrystalRim is the edge of a panel: a border that is lighter where light falls
+// on it, tinted by focusStrength, from 0 to 1. The light is a shadow inside the
+// edge, and an element has one list of them: under are those the panel casts.
+func CrystalRim(dark, highContrast bool, p Palette, focusStrength float32, under ...s.BoxShadow) s.Attr {
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	focusStrength = clamp01(focusStrength)
 
 	if highContrast {
 		if focusStrength > 0.05 {
-			el.Border(1.25, primary.Mix(tertiary, 0.35))
-		} else {
-			el.Border(1, p.BorderStrong)
+			return s.Of(s.BorderWidth(1.25), s.BorderColor(primary.Mix(tertiary, 0.35)), shadows(under))
 		}
-		return
+		return s.Of(s.BorderWidth(1), s.BorderColor(p.BorderStrong), shadows(under))
 	}
 
 	if dark {
-		topBorder := ui.RGBA(255, 255, 255, 0.17)
-		midBorder := ui.RGBA(255, 255, 255, 0.07)
-		botBorder := ui.RGBA(255, 255, 255, 0.11)
-		topCrest := ui.RGBA(255, 255, 255, 0.16)
-		botCrest := ui.RGBA(255, 255, 255, 0.07)
+		topBorder := s.RGBA(255, 255, 255, 0.17)
+		midBorder := s.RGBA(255, 255, 255, 0.07)
+		botBorder := s.RGBA(255, 255, 255, 0.11)
+		topCrest := s.RGBA(255, 255, 255, 0.16)
+		botCrest := s.RGBA(255, 255, 255, 0.07)
 		bw := float32(0.75)
 		if focusStrength > 0.01 {
 			bw = 1
 			topBorder = topBorder.Mix(tertiary.Mix(primary, 0.35), 0.72*focusStrength)
 			midBorder = midBorder.Mix(primary, 0.45*focusStrength)
 			botBorder = botBorder.Mix(secondary, 0.52*focusStrength)
-			topCrest = topCrest.Mix(tertiary.Mix(ui.Hex("#ffffff"), 0.40), 0.35*focusStrength)
+			topCrest = topCrest.Mix(tertiary.Mix(s.Hex("#ffffff"), 0.40), 0.35*focusStrength)
 		}
-		el.Border(bw, ui.Color{}).BorderLinearGradient(ui.LinearGradient{
+		return s.Of(s.BorderWidth(bw), s.BorderColor(s.Transparent), ui.BorderGradient(ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{
 				{Color: topBorder, At: 0},
@@ -46,16 +45,13 @@ func ApplyCrystalRim(el ui.Element, dark, highContrast bool, p Palette, focusStr
 				{Color: midBorder, At: 0.68},
 				{Color: botBorder, At: 1},
 			},
-		})
-		el.InsetShadow(0, 1, 0, 0, topCrest).
-			InsetShadow(0, -0.75, 0, 0, botCrest)
-		return
+		}), shadows(under, s.BoxShadow{Y: 1, Color: topCrest, Inset: true}, s.BoxShadow{Y: -0.75, Color: botCrest, Inset: true}))
 	}
 
-	topBorder := ui.RGBA(0, 0, 0, 0.085)
-	midBorder := ui.RGBA(0, 0, 0, 0.115)
-	botBorder := ui.RGBA(0, 0, 0, 0.095)
-	topCrest := ui.RGBA(255, 255, 255, 0.78)
+	topBorder := s.RGBA(0, 0, 0, 0.085)
+	midBorder := s.RGBA(0, 0, 0, 0.115)
+	botBorder := s.RGBA(0, 0, 0, 0.095)
+	topCrest := s.RGBA(255, 255, 255, 0.78)
 	bw := float32(0.75)
 	if focusStrength > 0.01 {
 		bw = 1
@@ -64,24 +60,32 @@ func ApplyCrystalRim(el ui.Element, dark, highContrast bool, p Palette, focusStr
 		botBorder = botBorder.Mix(secondary, 0.45*focusStrength)
 		topCrest = topCrest.Mix(tertiary, 0.12*focusStrength)
 	}
-	el.Border(bw, ui.Color{}).BorderLinearGradient(ui.LinearGradient{
+	return s.Of(s.BorderWidth(bw), s.BorderColor(s.Transparent), ui.BorderGradient(ui.LinearGradient{
 		Angle: 180,
 		Stops: []ui.GradientStop{
 			{Color: topBorder, At: 0},
 			{Color: midBorder, At: 0.5},
 			{Color: botBorder, At: 1},
 		},
-	})
-	el.InsetShadow(0, 1, 0, 0, topCrest)
+	}), shadows(under, s.BoxShadow{Y: 1, Color: topCrest, Inset: true}))
 }
 
-func DrawPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark bool, textColor ui.Color) {
+// shadows are those inside a panel and, under them, those that it casts.
+func shadows(under []s.BoxShadow, inside ...s.BoxShadow) s.Attr {
+	all := append(inside, under...)
+	if len(all) == 0 {
+		return s.Attr{}
+	}
+	return s.Shadow(all[0], all[1:]...)
+}
+
+func DrawPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark bool, textColor s.Color) {
 	if pt == nil || pitch < 6 || r.W < pitch || r.H < pitch || alpha <= 0 {
 		return
 	}
 	col := textColor.Alpha(alpha)
 	if dark {
-		col = ui.RGBA(255, 255, 255, alpha)
+		col = s.RGBA(255, 255, 255, alpha)
 	}
 	startX := float32(math.Round(float64(r.X + pitch*0.5)))
 	startY := float32(math.Round(float64(r.Y + pitch*0.5)))
@@ -92,7 +96,7 @@ func DrawPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark bool
 	}
 }
 
-func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, secondary, tertiary ui.Color) {
+func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, secondary, tertiary s.Color) {
 	if pt == nil || r.W < 6 || r.H < 3 {
 		return
 	}
@@ -102,16 +106,16 @@ func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, 
 	rh := float32(math.Round(float64(r.H)))
 	barRect := ui.Rect{X: rx, Y: ry, W: rw, H: rh}
 
-	trackBg := ui.RGBA(0, 0, 0, 0.075)
-	trackBorder := ui.RGBA(0, 0, 0, 0.13)
-	tickCol := ui.RGBA(0, 0, 0, 0.11)
+	trackBg := s.RGBA(0, 0, 0, 0.075)
+	trackBorder := s.RGBA(0, 0, 0, 0.13)
+	tickCol := s.RGBA(0, 0, 0, 0.11)
 	if dark {
-		trackBg = ui.RGBA(255, 255, 255, 0.08)
-		trackBorder = ui.RGBA(255, 255, 255, 0.12)
-		tickCol = ui.RGBA(255, 255, 255, 0.14)
+		trackBg = s.RGBA(255, 255, 255, 0.08)
+		trackBorder = s.RGBA(255, 255, 255, 0.12)
+		tickCol = s.RGBA(255, 255, 255, 0.14)
 	}
 	pt.Fill(barRect, trackBg, 2)
-	pt.Stroke(barRect, trackBorder, 2, 0.5)
+	pt.Border(barRect, trackBorder, 0.5, 2)
 
 	for tx := rx + 10; tx < rx+rw-6; tx += 12 {
 		pt.Fill(ui.Rect{X: tx, Y: ry + rh - 2, W: 1, H: 1.5}, tickCol, 0)
@@ -165,7 +169,7 @@ func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, 
 		}
 
 		leadX := max(rx, min(rx+rw-2, rx+fillW-2))
-		coreCol := tertiary.Mix(ui.Hex("#ffffff"), 0.52)
+		coreCol := tertiary.Mix(s.Hex("#ffffff"), 0.52)
 		pt.Fill(ui.Rect{X: leadX, Y: ry, W: 2, H: rh}, coreCol, 0)
 	})
 
@@ -183,48 +187,60 @@ func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, 
 type DitherProgressBarSpec struct {
 	Key             string
 	Height          float32
-	Frac            float32
+	Frac            func() float32 // follows what it reads
 	Dark            bool
 	Palette         Palette
-	OverridePrimary ui.Color
+	OverridePrimary s.Color
 	DisableMotion   bool
 }
 
 type StaggeredTextSpec struct {
-	Key           string
-	PrevText      string
-	Text          string
-	ChangedAt     time.Time
+	Key string
+	// Text is followed: as it changes, its letters come in one after another.
+	Text          func() string
 	FontSize      float32
 	Weight        int
-	Color         ui.Color
+	Color         s.Color
 	MaxW          float32
 	DisableMotion bool
 }
 
 // Tinted is p for a bar of another color.
-func (p Palette) Tinted(col ui.Color) Palette {
-	p.Primary, p.Secondary, p.Tertiary = col, col.Mix(p.Tertiary, 0.35), col.Mix(ui.Hex("#ffffff"), 0.35)
+func (p Palette) Tinted(col s.Color) Palette {
+	p.Primary, p.Secondary, p.Tertiary = col, col.Mix(p.Tertiary, 0.35), col.Mix(s.Hex("#ffffff"), 0.35)
 	return p
 }
 
-func RenderDitherProgressBar(c *ui.Context, spec DitherProgressBarSpec) ui.Element {
+// glide is a value going to target as it changes, or being there at once where
+// nothing moves, which el draws with.
+func glide(el ui.Element, target func() float32, over time.Duration, still bool) *ui.Animated {
+	anim := ui.Animation{Duration: over, Ease: easeOut}
+	v := ui.NewAnimated(ui.Untrack(target), anim)
+	ui.Watch(target, func(to, _ float32) {
+		if still {
+			v.Jump(to)
+			return
+		}
+		v.Animate(to, anim)
+	})
+	ui.Effect(func() {
+		v.Get()
+		el.Repaint()
+	})
+	return v
+}
+
+func RenderDitherProgressBar(spec DitherProgressBarSpec) ui.Element {
 	key, height, frac, dark, p := spec.Key, spec.Height, spec.Frac, spec.Dark, spec.Palette
 	overridePrimary, disableMotion := spec.OverridePrimary, spec.DisableMotion
 	if overridePrimary.A > 0 {
 		p = p.Tinted(overridePrimary)
 	}
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	target := clamp01(frac)
-	bar := ui.Box(c.Key(key)).FillWidth().Height(height)
-	var shown float32
-	if disableMotion {
-		shown = bar.Jump("progress", target)
-	} else {
-		shown = bar.AnimateTo("progress", target, ui.Animation{Duration: 180 * time.Millisecond, Ease: easeOut})
-	}
+	bar := ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(height))
+	shown := glide(bar, func() float32 { return clamp01(frac()) }, 180*time.Millisecond, disableMotion)
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
-		DrawDitherBar(pt, r, shown, dark, primary, secondary, tertiary)
+		DrawDitherBar(pt, r, shown.Peek(), dark, primary, secondary, tertiary)
 	})
 	return bar
 }
@@ -266,7 +282,7 @@ func DrawShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p
 		if dark {
 			flashAlpha = flashFrac * 0.44
 		}
-		cosmos.DrawGlow(pt, ox, oy, 32*scale*goldenInv*(0.45+0.55*raw), tertiary.Mix(ui.Hex("#ffffff"), 0.35), flashAlpha)
+		cosmos.DrawGlow(pt, ox, oy, 32*scale*goldenInv*(0.45+0.55*raw), tertiary.Mix(s.Hex("#ffffff"), 0.35), flashAlpha)
 	}
 
 	if raw < 0.85 {
@@ -293,7 +309,7 @@ func DrawShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p
 	fade := 1 - raw
 	sparks := [10]struct {
 		dx, dy, sz float32
-		col        ui.Color
+		col        s.Color
 	}{
 		{-22, -16, 3.0, primary},
 		{-10, -26, 2.5, tertiary},
@@ -303,7 +319,7 @@ func DrawShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p
 		{24, 2, 2.5, tertiary},
 		{-15, 16, 2.0, tertiary},
 		{13, 17, 2.5, primary},
-		{0, -30, 2.5, tertiary.Mix(ui.Hex("#ffffff"), 0.30)},
+		{0, -30, 2.5, tertiary.Mix(s.Hex("#ffffff"), 0.30)},
 		{-4, 21, 2.0, secondary},
 	}
 	for _, sp := range sparks {
@@ -313,47 +329,54 @@ func DrawShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p
 	}
 }
 
-func RenderStaggeredText(c *ui.Context, spec StaggeredTextSpec) {
-	key, prevText, text, changedAt := spec.Key, spec.PrevText, spec.Text, spec.ChangedAt
-	fontSize, weight, col, maxW, disableMotion := spec.FontSize, spec.Weight, spec.Color, spec.MaxW, spec.DisableMotion
+func RenderStaggeredText(spec StaggeredTextSpec) ui.Element {
+	c := ui.Current()
 	const (
 		stagger = 14 * time.Millisecond
 		runeDur = 165 * time.Millisecond
+		most    = 28 // letters: a longer text changes at once
 	)
-	runes := []rune(text)
-	total := runeDur
-	if len(runes) > 1 {
-		total += stagger * time.Duration(len(runes)-1)
-	}
-	since := c.Now().Sub(changedAt)
-	animating := !disableMotion && !changedAt.IsZero() && prevText != "" && prevText != text &&
-		since >= 0 && since < total && len(runes) > 0 && len(runes) <= 28
-	if !animating {
-		txt := ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).SingleLine()
-		if maxW > 0 {
-			txt.MaxWidth(maxW).Ellipsis("…")
+	look := s.Of(s.FontSize(spec.FontSize), s.FontWeight(s.Weight(spec.Weight)))
+	coming := ui.NewSignal(false)
+	var since time.Time
+	el := ui.Text(spec.Text).Key(spec.Key).Style(look, s.SingleLine(true), s.TextColor(func() s.Color {
+		if coming.Get() {
+			return s.Transparent // its letters are drawn over it
 		}
-		return
+		return spec.Color
+	}))
+	if spec.MaxW > 0 {
+		el.Style(s.MaxWidth(spec.MaxW), s.Ellipsis("…"))
 	}
-
-	c.AnimationFrame()
-	row := ui.Row(c.Key(key)).AlignItems(ui.Center).Shrink(0)
-	if maxW > 0 {
-		row.MaxWidth(maxW)
+	if spec.DisableMotion {
+		return el
 	}
-	row.Children(func() {
-		for i, r := range runes {
-			elapsed := since - stagger*time.Duration(i)
-			raw := float64(elapsed) / float64(runeDur)
-			if raw < 0 {
-				raw = 0
-			} else if raw > 1 {
-				raw = 1
+	var runes []rune
+	ui.Watch(spec.Text, func(now, before string) {
+		runes = []rune(now)
+		if before == "" || len(runes) == 0 || len(runes) > most {
+			coming.Set(false)
+			return
+		}
+		at := c.Now()
+		since = at
+		coming.Set(true)
+		c.After(runeDur+stagger*time.Duration(len(runes)-1), func() {
+			if since.Equal(at) {
+				coming.Set(false)
 			}
-			k := float32(1 - (1-raw)*(1-raw)*(1-raw))
-			op := max(float32(0.08), k)
-			ui.Text(c, string(r)).FontSize(fontSize).FontWeight(weight).TextColor(col).
-				SingleLine().Opacity(op).Translate(0, 2.6*(1-k))
+		})
+	})
+	return el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !coming.Peek() {
+			return
+		}
+		p.AnimationFrame()
+		for i := range runes {
+			raw := clamp01(float32(p.Now().Sub(since)-stagger*time.Duration(i)) / float32(runeDur))
+			k := 1 - (1-raw)*(1-raw)*(1-raw)
+			x := p.ShapeText(string(runes[:i])+"|", look, 0).Width - p.ShapeText("|", look, 0).Width
+			p.Text(p.ShapeText(string(runes[i]), look, 0), r.X+x, r.Y+2.6*(1-k), spec.Color.Alpha(max(0.08, k)))
 		}
 	})
 }

@@ -5,21 +5,21 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TestBusyButtonKeepsItsWidth checks that a button that starts its work does
 // not push aside what stands next to it.
 func TestBusyButtonKeepsItsWidth(t *testing.T) {
-	busy := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	busy := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		p := Colors(c.Theme().Dark)
-		ui.Row(c).Fill().Center().Children(func() {
-			ui.ButtonBase(c.Key("save")).Height(26).Padding(0, 10).Gap(5).Center().Label("Save").Children(func() {
-				label := ui.Text(c, "Save").FontSize(12).SingleLine()
-				if busy {
-					SpinnerOverLabel(c, label, 12, p, true)
-				}
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.ButtonBase().Key("save").Style(s.Height(26), s.Padding(0, 10), s.Gap(5), s.Align(s.Center), s.Justify(s.Center)).Label("Save").Children(func() {
+				label := ui.Text("Save").Style(s.FontSize(12), s.SingleLine(true))
+				SpinnerOverLabel(label, 12, p, busy.Get)
 			})
 		})
 	}, 200, 60)
@@ -29,7 +29,7 @@ func TestBusyButtonKeepsItsWidth(t *testing.T) {
 		t.Fatal("no button")
 	}
 	before := tt.Image()
-	busy = true
+	busy.Set(true)
 	tt.Frame()
 	working, ok := tt.AccessByRole(ui.RoleButton, "Save")
 	if !ok || working.Bounds != idle.Bounds {
@@ -49,13 +49,13 @@ func TestBusyButtonKeepsItsWidth(t *testing.T) {
 func TestLongProblemStaysInsideNarrowContent(t *testing.T) {
 	const width, height = 340, 240
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			ui.Box(c.Key("page")).Fill().Background(Colors(dark).Canvas).Children(func() {
+		tt := ui.NewTesterWith(func() {
+			ui.Box().Key("page").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(Colors(dark).Canvas)).Children(func() {
 				ProblemOver{
 					Key:     "problem",
 					Message: "Studio could not reach dashboard.internal.example.com: the site did not answer in time, so the page may be out of date.",
 					Action:  "Retry", OnAction: func() {}, Dismiss: "Dismiss", OnDismiss: func() {},
-				}.Render(c)
+				}.Render()
 			})
 		}, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
 		tt.Frame()

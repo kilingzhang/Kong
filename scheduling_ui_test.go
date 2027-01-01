@@ -62,14 +62,14 @@ func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.Frame()
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if a.chatCtrl().EffectiveSessionGoal(sv, sess) != nil {
 		t.Fatalf("expected nil Goal in default session")
 	}
-	tx := a.msg()
+	tx := a.tx()
 	if _, found := tt.Find(tx.AgentGoalPauseAction()); found {
 		t.Fatalf("expected no Goal banner in default chat")
 	}
@@ -81,7 +81,7 @@ func TestSchedulerEventCardsInTheTimeline(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tt.SetSize(1200, 780)
+	tt.Resize(1200, 780)
 	a.motion = int(kit.MotionOff)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
@@ -89,7 +89,7 @@ func TestSchedulerEventCardsInTheTimeline(t *testing.T) {
 	sv.Status = "idle"
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
-	tx := a.msg()
+	tx := a.tx()
 	seenSlash := map[chat.AgentSlashCmdID]bool{}
 	for _, it := range a.chatCtrl().BuildAgentComposerPopupItems(chat.AgentComposerTriggerArgs{Blk: a.wsCtrl().EnsureLayout().Blocks[blkID], Pv: pv, EffModel: "gpt-5.4", ShownEffort: "medium", Tx: tx, Trig: chat.AgentComposerTrigger{Kind: "/", Query: ""}}) {
 		seenSlash[it.SlashID] = true
@@ -131,7 +131,7 @@ func TestSchedulerEventCardsInTheTimeline(t *testing.T) {
 	if math.Abs(float64(se1R.H-26)) > 2.5 {
 		t.Fatalf("expected ~26pt scheduler_event card header height, got %.1f", se1R.H)
 	}
-	tt.ClickAt(se1R.X+se1R.W/2, se1R.Y+se1R.H/2)
+	tt.ClickAt(ui.Point{X: se1R.X + se1R.W/2, Y: se1R.Y + se1R.H/2})
 	tt.Frame()
 	if _, ok := tt.Find(stalled.Detail); !ok {
 		t.Fatalf("expected scheduler_event card details after click expand")
@@ -147,7 +147,7 @@ func TestAnEventShowsDirectlyBelowTheSteerMessageBeforeIt(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
-	tt.SetSize(1080, 720)
+	tt.Resize(1080, 720)
 	a.motion = int(kit.MotionOff)
 	a.setLanguage("zh-Hans")
 
@@ -175,7 +175,7 @@ func TestAnEventShowsDirectlyBelowTheSteerMessageBeforeIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected steer user bubble rendered")
 	}
-	eventR, ok := tt.Find(a.msg().SchedGoalEventPausedTitle())
+	eventR, ok := tt.Find(a.tx().SchedGoalEventPausedTitle())
 	if !ok {
 		t.Fatalf("expected the event card rendered in default focused timeline mode")
 	}
@@ -193,7 +193,7 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	a.motion = int(kit.MotionOff)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
@@ -225,7 +225,7 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("expected zero active animation timers and zero idle redraws (FramePending==false) when Animation Style is Off")
 	}
 }

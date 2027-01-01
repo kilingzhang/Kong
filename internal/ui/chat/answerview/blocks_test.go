@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/genui"
 )
@@ -194,11 +194,11 @@ func TestChartXLabelsKeepARegularRhythm(t *testing.T) {
 }
 
 func TestAlignReadsCSSNames(t *testing.T) {
-	for in, want := range map[string]ui.Align{
-		"between": ui.SpaceBetween, "space-between": ui.SpaceBetween, "flex-start": ui.Start,
-		"flex-end": ui.End, "Center": ui.Center, "space-around": ui.SpaceAround, "": ui.Stretch,
+	for in, want := range map[string]style.Alignment{
+		"between": style.SpaceBetween, "space-between": style.SpaceBetween, "flex-start": style.Start,
+		"flex-end": style.End, "Center": style.Center, "space-around": style.SpaceAround, "": style.Stretch,
 	} {
-		if got := alignOf(in, ui.Stretch); got != want {
+		if got := alignOf(in, style.Stretch); got != want {
 			t.Errorf("alignOf(%q) = %v, want %v", in, got, want)
 		}
 	}

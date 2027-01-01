@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -65,10 +66,10 @@ func TestProfileWorkSessions(t *testing.T) {
 	// Opening a session shows its live detail in the sidebar; it stays put.
 	var gotID string
 	var gotW, gotH float32
-	app.workTranscript = func(c *ui.Context, id string, w, h float32) bool {
-		gotID, gotW, gotH = id, w, h
-		ui.Text(c, "live transcript for "+id)
-		return true
+	app.workTranscript = func(id string, w, h func() float32) {
+		gotID = id
+		ui.Text("live transcript for " + id)
+		ui.Watch(func() [2]float32 { return [2]float32{w(), h()} }, func(size, _ [2]float32) { gotW, gotH = size[0], size[1] })
 	}
 	click(t, tt, ui.RoleButton, "Sync Apple Health")
 	if len(app.workOpens) != 0 {
@@ -208,7 +209,7 @@ func TestProfileWorkSessions(t *testing.T) {
 // named reports whether something on screen has this name, such as a button
 // with an icon alone.
 func named(tt *ui.Tester, name string) bool {
-	_, ok := tt.Access(name)
+	_, ok := tt.AccessNamed(name)
 	return ok
 }
 
@@ -244,7 +245,7 @@ func TestWorkSessionsLineUp(t *testing.T) {
 		click(t, tt, ui.RoleRadio, tx.BotsProfileTabSessions())
 		at := func(name string) ui.Rect {
 			t.Helper()
-			info, ok := tt.Access(name)
+			info, ok := tt.AccessNamed(name)
 			if !ok {
 				t.Fatalf("%q is missing, texts=%v", name, tt.Texts())
 			}
@@ -289,7 +290,7 @@ func TestProfileKeepsItsDistances(t *testing.T) {
 	ctl := New(app)
 	ctl.SetProfileOpen(true)
 	tt := show(t, app, ctl, "chat-b1")
-	tt.SetSize(1280, 960) // room for the profile at its widest
+	tt.Resize(1280, 960) // room for the profile at its widest
 	frames(tt)
 	// at is where a text stands, or the row that has it as its name.
 	at := func(name string) ui.Rect {
@@ -302,7 +303,7 @@ func TestProfileKeepsItsDistances(t *testing.T) {
 	}
 	left := func() float32 {
 		t.Helper()
-		shut, ok := tt.Access(tx.BotsProfileClose())
+		shut, ok := tt.AccessNamed(tx.BotsProfileClose())
 		if !ok {
 			t.Fatal("the profile has no close button")
 		}
@@ -335,9 +336,9 @@ func TestProfileKeepsItsDistances(t *testing.T) {
 	lines("profile", beside, when)
 	lines("profile", row, "Morning brief", tx.BotsFileSoul(), tx.BotsFileUser())
 	apart("profile", when, tx.BotsFiles())
-	tabs, _ := tt.Access(tx.BotsProfileTabs())
+	tabs, _ := tt.AccessNamed(tx.BotsProfileTabs())
 	click(t, tt, ui.RoleRadio, tx.BotsProfileTabSessions())
-	if now, _ := tt.Access(tx.BotsProfileTabs()); now.Bounds != tabs.Bounds {
+	if now, _ := tt.AccessNamed(tx.BotsProfileTabs()); now.Bounds != tabs.Bounds {
 		t.Errorf("the tabs move from %v to %v", tabs.Bounds, now.Bounds)
 	}
 	lines("sessions", text, tx.BotsWorkStatusWaiting(), tx.BotsSessionsOver())
@@ -398,9 +399,8 @@ func TestPhoneProfileSessions(t *testing.T) {
 		{ID: "w-moved", Title: "Audit hooks", ProjectName: "Kong", MayShowInList: true, ShowInSessions: true},
 		{ID: "w-local", Title: "Only in Bots"},
 	}
-	app.workTranscript = func(c *ui.Context, id string, w, h float32) bool {
-		ui.Row(c).FillWidth().Padding(10, 12).Children(func() { ui.Text(c, "live transcript for "+id) })
-		return true
+	app.workTranscript = func(id string, _, _ func() float32) {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12)).Children(func() { ui.Text("live transcript for " + id) })
 	}
 	ctl.SetProfileOpen(true)
 	tt := showPhone(app, ctl)

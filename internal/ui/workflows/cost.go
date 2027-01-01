@@ -1,13 +1,16 @@
 package workflows
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // What a run costs (docs/specs/workflows.md 8.5): its time and tokens by node
@@ -92,83 +95,58 @@ func (b *board) costShow() bool {
 }
 
 // costChip is what the run used, in its strip. A press opens the list.
-func (d *pen) costChip(c *ui.Context, b *board) {
+func (d *pen) costChip(b *board) {
 	words := d.costShort(b.run)
-	chip := ui.ButtonBase(c.Key("cost")).Height(22).Padding(0, 9).Radius(11).AlignItems(ui.Center).Shrink(0).KeepFocus().FocusRing(false).
-		Label(d.tx.FlowCostTitle() + d.tx.FlowListSep() + words).Background(d.p.Text.Alpha(.06))
-	if b.costShow() {
-		chip.Background(d.p.Text.Alpha(.12))
-	} else if kit.TouchHover(c, chip) {
-		chip.Background(d.p.Text.Alpha(.10))
-	}
+	chip := ui.ButtonBase().Key("cost").Style(s.Height(22), s.Padding(0, 9), s.Radius(11), middle, stays, s.Background(d.p.Text.Alpha(.06))).KeepFocus().FocusRing(false).
+		Label(d.tx.FlowCostTitle() + d.tx.FlowListSep() + words)
+	chip.Style(s.When(live.Of(func() bool { return b.costShow() }), s.Background(d.p.Text.Alpha(.12))))
+	chip.Style(s.When(live.Of(func() bool { return !b.costShow() }), kit.Hovered(s.Background(d.p.Text.Alpha(.10)))))
 	chip.OnClick(func() { d.ctl.openCost(b) })
 	chip.Children(func() {
-		d.line(c, words, kit.FontCaption, kit.WeightMedium, d.tones.Secondary).FontFeatures("tnum")
+		d.line(words, kit.FontCaption, kit.WeightMedium, d.tones.Secondary).Style(digits)
 	})
 }
 
-// costPanel is the list at the right over the canvas, where the panel of a
-// node stands.
-func (d *pen) costPanel(c *ui.Context, b *board) {
-	if !b.costShow() || b.rect.W < panelW+120 {
-		return
-	}
-	panel := d.float(ui.Column(c.Key("cost")).Absolute().Right(14).Top(14).Width(panelW).MaxHeight(max(160, b.rect.H-28)).Radius(13).Clip()).Label(d.tx.FlowCostTitle())
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { b.cost = nil })
-	panel.Children(func() { d.costBody(c, b, max(120, b.rect.H-28-190)) })
-}
-
-// costSheet is the same list as a sheet, where the canvas has no room for a
-// panel.
-func (d *pen) costSheet(c *ui.Context, b *board) {
-	narrow := d.phone || b.rect.W < panelW+120
-	open := b.costShow() && narrow
-	shut := func() { b.cost = nil }
-	d.dialog(c, "flow-cost", &open, 440, shut, func(maxH float32) {
-		if b.cost == nil || b.run == nil {
-			return
-		}
-		d.costBody(c, b, max(160, maxH-210))
-	})
-	if !open && b.costShow() && narrow {
-		shut()
-	}
+// costAside is the list of what the run used beside the canvas.
+func (d *pen) costAside(b *board) aside {
+	return aside{key: "flow-cost", title: d.tx.FlowCostTitle(), shows: b.costShow, shut: func() { b.cost = nil }, panel: 190, sheet: 210, body: func(room func() float32) {
+		live.From(func() *costList { return b.cost }, func(st *costList) {
+			if st != nil {
+				d.asideHead(d.tx.FlowCostTitle(), func() { b.cost = nil })
+				d.board(b, func() { d.costBody(b, st, room) })
+			}
+		})
+	}}
 }
 
 // costBody is the list: the run as a whole, every node with its rounds, and
 // the number of tokens at which the run asks.
-func (d *pen) costBody(c *ui.Context, b *board, room float32) {
+func (d *pen) costBody(b *board, st *costList, room func() float32) {
 	f, nodes := b.run, b.costs()
-	ui.Row(c.Key("head")).FillWidth().Padding(14, 10, 6, 16).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		d.line(c, d.tx.FlowCostTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-		d.iconButton(c, "close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).AutoFocus().OnClick(func() { b.cost = nil })
-	})
 	var ms int64
 	for _, n := range nodes {
 		ms += n.workMs
 	}
-	ui.Column(c.Key("all")).FillWidth().Padding(0, 16, 10, 16).Gap(2).Shrink(0).Children(func() {
+	ui.Column().Style(wide, s.Padding(0, 16, 10, 16), s.Gap(2), stays).Children(func() {
 		words := d.costWords(f.Use, ms)
 		if words == "" {
-			d.text(c, d.tx.FlowCostNone(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+			d.text(d.tx.FlowCostNone(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
 			return
 		}
-		d.line(c, words, kit.FontBody, kit.WeightMedium, d.p.Text).FontFeatures("tnum")
+		d.line(words, kit.FontBody, kit.WeightMedium, d.p.Text).Style(digits)
 		if f.Use.Cached > 0 {
-			d.line(c, d.tx.FlowCostCached(kit.FormatCompactTokenCount(f.Use.Cached)), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).FontFeatures("tnum")
+			d.line(d.tx.FlowCostCached(kit.FormatCompactTokenCount(f.Use.Cached)), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(digits)
 		}
 	})
 	if len(nodes) > 0 {
-		ui.Scroll(c.Key("list")).FillWidth().MaxHeight(room).Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(0, 10, 10, 10).Gap(6).Children(func() {
-				for _, n := range nodes {
-					d.costRow(c, b, n)
-				}
-			})
+		d.asideList(room, 10, 6, func() {
+			for _, n := range nodes {
+				d.costRow(b, n)
+			}
 		})
 	}
 	if f.State != agentproto.FlowOver {
-		d.costLimit(c, b)
+		d.costLimit(b, st)
 	}
 }
 
@@ -184,52 +162,49 @@ func (d *pen) goneName(b *board, id string) string {
 
 // costRow is one node: what it used, how much of the run's tokens that is,
 // and each of its rounds where it went more than one.
-func (d *pen) costRow(c *ui.Context, b *board, n *nodeCost) {
+func (d *pen) costRow(b *board, n *nodeCost) {
 	name, words := d.goneName(b, n.id), d.costWords(n.use, n.workMs)
 	if n.node != nil {
 		name = say(d.tx, n.node.Name)
 	}
 	var row ui.Element
 	if n.node == nil {
-		row = ui.Column(c.Key("cost:" + n.id))
+		row = ui.Column().Key("cost:" + n.id)
 	} else {
 		// A press opens the node, with all of its rounds.
-		row = ui.ButtonBase(c.Key("cost:" + n.id)).Column().AlignItems(ui.Stretch).KeepFocus().FocusRing(false)
+		row = ui.ButtonBase().Key("cost:"+n.id).Style(s.Direction(s.Vertical), s.Align(s.Stretch), kit.Hovered(s.Background(d.p.Text.Alpha(.07)))).KeepFocus().FocusRing(false)
 		row.OnClick(func() {
 			b.sel = n.id
 			d.goTo(b, n.node)
 		})
 	}
-	row.FillWidth().Padding(8, 10, 9, 10).Radius(9).Gap(6).Background(d.p.Text.Alpha(.042)).Label(name + d.tx.FlowListSep() + words)
-	if n.node != nil && kit.TouchHover(c, row) {
-		row.Background(d.p.Text.Alpha(.07))
-	}
+	row.Style(wide, s.Padding(8, 10, 9, 10), s.Radius(9), s.Gap(6), s.Background(d.p.Text.Alpha(.042))).Label(name + d.tx.FlowListSep() + words)
 	row.Children(func() {
-		ui.Row(c.Key("top")).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			d.line(c, name, kit.FontLabel, kit.WeightStrong, d.p.Text).Shrink(1).MinWidth(0)
+		ui.Row().Style(wide, s.Gap(7), middle).Children(func() {
+			d.line(name, kit.FontLabel, kit.WeightStrong, d.p.Text).Style(gives)
 			if len(n.rounds) > 1 {
-				d.line(c, d.tx.FlowCostRounds(len(n.rounds)), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
+				d.line(d.tx.FlowCostRounds(len(n.rounds)), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(stays)
 			}
-			ui.Spacer(c)
-			d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).FontFeatures("tnum").Shrink(0)
+			ui.Spacer()
+			d.line(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(digits, stays)
 		})
 		if all := b.run.Use.Tokens; all > 0 && n.use.Tokens > 0 {
 			share := min(float32(n.use.Tokens)/float32(all), 1)
-			ui.Box(c.Key("share")).FillWidth().Height(3).Radius(1.5).Clip().Background(d.p.Text.Alpha(.07)).Children(func() {
-				ui.Box(c.Key("part")).WidthPercent(max(share*100, 1)).Height(3).Radius(1.5).Background(d.p.Text.Alpha(.34))
+			ui.Box().Style(wide, s.Height(3), s.Radius(1.5), s.Overflow(s.Clip), s.Background(d.p.Text.Alpha(.07))).Children(func() {
+				ui.Box().Style(s.Width(s.Percent(max(share*100, 1))), s.Height(3), s.Radius(1.5), s.Background(d.p.Text.Alpha(.34)))
 			})
 		}
 		if len(n.rounds) < 2 {
 			return
 		}
 		for _, v := range n.rounds {
-			ui.Row(c.Key(v.ID)).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key(v.ID).Style(wide, s.Gap(7), middle).Children(func() {
 				round := d.tx.FlowChipRound(max(v.Round, 1))
 				if v.Off {
 					round += " · " + d.tx.FlowStateCalledOff()
 				}
-				d.line(c, round, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)
-				d.line(c, d.costWords(v.Use, v.WorkMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+				d.line(round, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).Style(takesRest)
+				d.line(d.costWords(v.Use, v.WorkMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 			})
 		}
 	})
@@ -237,26 +212,24 @@ func (d *pen) costRow(c *ui.Context, b *board, n *nodeCost) {
 
 // costLimit is the number of tokens at which the run asks the user. Without
 // one it takes as many as the work needs.
-func (d *pen) costLimit(c *ui.Context, b *board) {
-	st, f, can := b.cost, b.run, d.ctl.flows().Reachable(b.entry)
+func (d *pen) costLimit(b *board, st *costList) {
+	f, can := b.run, d.ctl.flows().Reachable(b.entry)
 	shown := ""
 	if f.Limit > 0 {
 		shown = kit.FormatCompactTokenCount(f.Limit)
 	}
-	d.rule(c, "limit-line")
-	ui.Column(c.Key("limit")).FillWidth().Padding(10, 16, 13, 16).Gap(5).Shrink(0).Children(func() {
-		ui.Row(c.Key("row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			d.line(c, d.tx.FlowCostAsk(), kit.FontLabel, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-			d.entry("limit:"+b.key.run, shown, func(text string) { d.setLimit(b, st, text) }, func(text *string) ui.Element {
-				return ui.TextInputBase(c.Key("limit"), text).Width(104).Height(kit.TouchReach(c, 28)).Padding(0, 9).Radius(8).FontSize(kit.FontLabel).TextColor(d.p.Text).TextAlign(ui.End).
-					Background(d.p.Text.Alpha(.05)).Placeholder(d.tx.FlowCostNoLimit()).PlaceholderColor(d.tones.Tertiary).Label(d.tx.FlowCostAsk()).Disabled(!can)
-			}).Shrink(0)
+	d.rule()
+	ui.Column().Style(wide, s.Padding(10, 16, 13, 16), s.Gap(5), stays).Children(func() {
+		ui.Row().Style(wide, s.Gap(10), middle).Children(func() {
+			d.line(d.tx.FlowCostAsk(), kit.FontLabel, kit.WeightMedium, d.p.Text).Style(takesRest)
+			d.entry("limit:"+b.key.run, shown, func(text string) { d.setLimit(b, st, text) }, func(text *ui.Signal[string]) *ui.TextInputElement {
+				in := ui.TextInputBase(text).Placeholder(d.tx.FlowCostNoLimit())
+				in.Key("limit").Style(s.Width(104), s.Height(kit.TouchReach(28)), s.Padding(0, 9), s.Radius(8), s.FontSize(kit.FontLabel), s.TextColor(d.p.Text), s.TextAlign(s.End), s.Background(d.p.Text.Alpha(.05)), s.PlaceholderColor(d.tones.Tertiary)).Label(d.tx.FlowCostAsk()).Disabled(!can)
+				return in
+			}).Style(stays)
 		})
-		words, tone := d.tx.FlowCostAskHint(), d.tones.Secondary
-		if st.trouble != "" {
-			words, tone = st.trouble, d.p.Danger
-		}
-		d.text(c, words, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.4)
+		wrong := live.Of(func() bool { return st.trouble != "" })
+		d.text(live.Of(func() string { return cmp.Or(st.trouble, d.tx.FlowCostAskHint()) }), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.4), s.When(wrong, s.TextColor(d.p.Danger)))
 	})
 }
 
@@ -284,14 +257,14 @@ func (d *pen) setLimit(b *board, st *costList, text string) {
 
 // phoneCost is the line of a phone's run that says what it used, and opens
 // the list.
-func (d *pen) phoneCost(c *ui.Context, b *board) {
+func (d *pen) phoneCost(b *board) {
 	if b.run == nil || b.run.Use.Tokens == 0 && b.run.Limit == 0 {
 		return
 	}
 	words := d.costShort(b.run)
-	d.phoneRow(c, "cost", d.tx.FlowCostTitle()+d.tx.FlowListSep()+words, 44, func() {
-		d.line(c, d.tx.FlowCostTitle(), kit.FontBody, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-		d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).FontFeatures("tnum").Shrink(0)
-		goIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+	d.phoneRow("cost", d.tx.FlowCostTitle()+d.tx.FlowListSep()+words, 44, func() {
+		d.line(d.tx.FlowCostTitle(), kit.FontBody, kit.WeightMedium, d.p.Text).Style(takesRest)
+		d.line(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(digits, stays)
+		goIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
 	}).OnClick(func() { d.ctl.openCost(b) })
 }

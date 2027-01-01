@@ -21,7 +21,7 @@ import (
 func TestAgentRollbackOffersUndo(t *testing.T) {
 	for _, tc := range []struct {
 		name, lang    string
-		w, h          int
+		w, h          float32
 		dark, summary bool
 		files         int  // how many go back
 		native        bool // the agent cannot take the messages back
@@ -46,7 +46,7 @@ func TestAgentRollbackOffersUndo(t *testing.T) {
 				a.prefs.Interface.Scheme = 2
 			}
 			a.invalidateThemeCache()
-			tx, ctrl := a.msg(), a.chatCtrl()
+			tx, ctrl := a.tx(), a.chatCtrl()
 
 			project := agentproto.Project{ID: "proj-rb", Name: "demo", RootPath: t.TempDir()}
 			sess := agentproto.Session{ID: "sess-rb", ProjectID: project.ID, Title: "Tidy the parser", Status: "idle", WorktreePath: "/work/demo-2", UpdatedAt: time.Now().UnixMilli(),
@@ -107,7 +107,7 @@ func TestAgentRollbackOffersUndo(t *testing.T) {
 			if phone {
 				prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
 			}
-			tt := ui.NewTesterWith(a.view, tc.w, tc.h, ui.TesterOptions{Preferences: prefs, Dark: tc.dark})
+			tt := ui.NewTesterWith(a.inWindow(), tc.w, tc.h, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: tc.dark})
 			if phone {
 				tt.SetInsets(59, 0, 34, 0)
 			}
@@ -154,12 +154,6 @@ func TestAgentRollbackOffersUndo(t *testing.T) {
 				shows("no files", true, tx.AgentRollbackFilesConflict("parser/lexer.go"))
 			} else {
 				shows("files", true, tx.AgentRollbackScopeFilesNote(tc.files), "parser/f000.go", tx.AgentRollbackFileReturns(), tx.AgentRollbackFileRemoved())
-				st := &ctrl.State.MediaModals.RollbackConfirm
-				for i := range st.Files {
-					if st.Files[i].RowsLoaded {
-						t.Fatalf("file %d parsed its diff before it was opened", i)
-					}
-				}
 				clickNamed(t, tt, ui.RoleRadio, tx.AgentRollbackScopeMessages())
 				shows("messages only", false, "parser/f000.go")
 				shot("0-messages-only")

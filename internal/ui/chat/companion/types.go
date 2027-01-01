@@ -3,6 +3,7 @@ package companion
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -80,9 +81,9 @@ type HeaderArgs struct {
 	Tx               locales.Messages
 	BlockID          string
 	Session          agentproto.Session
-	LeafW            float32
-	HeaderActionTone ui.Color
-	ShowUnzoom       bool
+	LeafW            func() float32
+	HeaderActionTone s.Color
+	ShowUnzoom       func() bool
 	ShowClose        bool
 	// InList says whether a helper has a row in the user's list, and OnList
 	// takes it in or out. Nil when that is not the user's to choose.
@@ -97,7 +98,8 @@ type CompanionTabStripArgs struct {
 	Tones   kit.AgentTones
 	Tx      locales.Messages
 	BlockID string
-	Session agentproto.Session
+	// SessionID is the chat of the tab that shows.
+	SessionID string
 }
 
 // SubagentRowArgs configures rendering an individual subagent timeline row.
@@ -107,7 +109,7 @@ type SubagentRowArgs struct {
 	Tones       kit.AgentTones
 	Tx          locales.Messages
 	BlockID     string
-	Item        *RenderItem
+	Item        func() *RenderItem
 	TwoColumn   bool
 	GutterMode  uint8 // 0 = standard/inline, 1 = A3 20pt left gutter, 2 = drawer rail-mounted node (+10pt), 3 = align settled row with active siblings
 	HoverStop   bool
@@ -126,10 +128,10 @@ type SubagentGroupArgs struct {
 	Tx                 locales.Messages
 	BlockID            string
 	SessionID          string
-	SessionView        any
+	SessionView        func() any
 	TraceKey           string
 	GroupKey           string
-	Items              []*RenderItem
+	Items              func() []*RenderItem
 	ForceOpen          bool
 	TwoColumn          bool
 	GutterMode         uint8
@@ -145,10 +147,10 @@ type WorkflowOpeningBlockArgs struct {
 	Tones      kit.AgentTones
 	Tx         locales.Messages
 	BlockID    string
-	Session    agentproto.Session
+	Session    func() agentproto.Session
 	ScriptKey  string
-	ScriptText string
-	PaneW      float32
+	ScriptText func() string
+	PaneW      func() float32
 }
 
 // WorkflowLineageRowArgs configures workflow tree rows inside the Thread Details drawer.
@@ -168,7 +170,7 @@ type NotificationRowArgs struct {
 	Tones         kit.AgentTones
 	Tx            locales.Messages
 	BlockID       string
-	Item          *RenderItem
+	Item          func() *RenderItem
 	OnOpenSession func(sessionID string)
 }
 
@@ -176,13 +178,12 @@ type NotificationRowArgs struct {
 // content in companion rows, details, and tooltips.
 type AgentMarkdownOpts struct {
 	BlockID      string
-	Source       string
-	Tone         ui.Color
+	Source       func() string
+	Tone         s.Color
 	ToneOverride bool
-	MaxLines     int
+	MaxLines     func() int
 	Preview      bool
-	// Title draws a name in FontSize and FontWeight.
-	Title      bool
-	FontSize   float32
-	FontWeight int
+	// FontSize, when given, is that of a name, drawn in FontWeight.
+	FontSize   func() float32
+	FontWeight s.Weight
 }

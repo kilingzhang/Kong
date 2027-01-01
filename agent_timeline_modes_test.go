@@ -56,11 +56,11 @@ func TestExpandDetailedStepsSwitchChangesCurrentTimeline(t *testing.T) {
 	settings := testpreview.NewTester(t, a.settingsView, 900, 700)
 	toggle := func() {
 		t.Helper()
-		sw, ok := settings.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalExpandDetailedStepsTitle())
+		sw, ok := settings.AccessByRole(ui.RoleSwitch, a.tx().ExperimentalExpandDetailedStepsTitle())
 		if !ok {
 			t.Fatal("missing expand detailed steps switch in session settings")
 		}
-		settings.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+		settings.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 		settings.Frame()
 		tt.Frame() // No new session event or reload.
 	}
@@ -99,7 +99,7 @@ func TestExpandDetailedStepsSwitchChangesCurrentTimeline(t *testing.T) {
 		t.Fatalf("expanded history in A3 must open below main focus row: buildY=%.1f liveY=%.1f", buildR.Y, liveBtn.Bounds.Y)
 	}
 	click(t, tt, live)
-	updates, ok := findAccessContaining(tt, a.msg().AgentUpdatesCount(1))
+	updates, ok := findAccessContaining(tt, a.tx().AgentUpdatesCount(1))
 	if !ok {
 		t.Fatal("missing disclosure for the earlier progress note")
 	}
@@ -163,7 +163,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -185,7 +185,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if !okTh1Init {
 		t.Fatalf("focused mode must auto-display initial live thinking body; texts=%v", tt.Texts())
 	}
-	statusInitLabel := a.msg().AgentThinkingNow()
+	statusInitLabel := a.tx().AgentThinkingNow()
 	statusInit, okStatusInit := tt.Find(statusInitLabel)
 	if !okStatusInit {
 		t.Fatalf("missing main focus row %q; texts=%v", statusInitLabel, tt.Texts())
@@ -224,7 +224,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	toolRunLabel := chat.AgentToolStepLabel(a.msg(), h.repoDir, cmd1)
+	toolRunLabel := chat.AgentToolStepLabel(a.tx(), h.repoDir, cmd1)
 	toolRunBtn, okToolRun := findAccessContaining(tt, toolRunLabel)
 	th1WhileTool, okTh1WhileTool := tt.Find(thought1Rendered)
 	if !okToolRun || !okTh1WhileTool || toolRunBtn.Bounds.Y >= th1WhileTool.Y {
@@ -247,14 +247,14 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if !okTh1AfterTools {
 		t.Fatalf("latest unsuperseded thought #1 must remain visible during inter-tool wait; texts=%v", tt.Texts())
 	}
-	failBadge := a.msg().AgentToolExitCode("1")
+	failBadge := a.tx().AgentToolExitCode("1")
 	if tt.HasText(failBadge) {
 		t.Fatalf("collapsed main focus row must not pin noisy %q badge; texts=%v", failBadge, tt.Texts())
 	}
-	stepsChip := a.msg().AgentTraceExecutedSteps(2)
+	stepsChip := a.tx().AgentTraceExecutedSteps(2)
 	waitBtn, okWaitBtn := findAccessContaining(tt, stepsChip)
-	if !okWaitBtn || !tt.HasText(a.msg().AgentWorkingLive()) {
-		t.Fatalf("expected main focus row with %q and %q; texts=%v", a.msg().AgentWorkingLive(), stepsChip, tt.Texts())
+	if !okWaitBtn || !tt.HasText(a.tx().AgentWorkingLive()) {
+		t.Fatalf("expected main focus row with %q and %q; texts=%v", a.tx().AgentWorkingLive(), stepsChip, tt.Texts())
 	}
 	if waitBtn.Bounds.Y >= th1AfterTools.Y {
 		t.Fatalf("main focus row must sit ABOVE thought #1 during inter-tool wait: focusY=%.1f thoughtY=%.1f", waitBtn.Bounds.Y, th1AfterTools.Y)
@@ -295,36 +295,36 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 		t.Fatalf("expected compact ~6-line (112pt) preview below main focus row, got bottom delta=%.1f", bottomDelta)
 	}
 	gs2 := sv.TimelineGroupState("t-live:think:th-2")
-	if gs2.Scroll == nil || gs2.Scroll.MaxY <= 0 {
+	if gs2.Scroll == nil || gs2.Scroll.MaxY() <= 0 {
 		t.Fatalf("expected long thought #2 body to be scrollable inside 112pt cap, scroll=%+v", gs2.Scroll)
 	}
-	if !gs2.PinnedBottom || gs2.Scroll.Y < gs2.Scroll.MaxY-1 {
-		t.Fatalf("expected long live thought #2 to auto-follow bottom, pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
+	if gs2.Scroll.Y() < gs2.Scroll.MaxY()-1 {
+		t.Fatalf("expected long live thought #2 to auto-follow bottom, y=%.1f maxY=%.1f", gs2.Scroll.Y(), gs2.Scroll.MaxY())
 	}
 	saveSnapshot(t, tt, "live-think-a3-3-rollover-scroll")
 
 	// Wheel scrolling away from bottom unpins without fighting subsequent streaming deltas; wheel back re-pins.
 	cx := line22Rect.X + 80
 	cy := line22Rect.Y - 12
-	tt.Move(cx, cy)
-	tt.Wheel(cx, cy, 0, -160)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -160, false, 0)
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if gs2.PinnedBottom || gs2.Scroll.Y >= gs2.Scroll.MaxY-2 {
-		t.Fatalf("expected upward wheel inside live thought to unpin from bottom: pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
+	if gs2.Scroll.Y() >= gs2.Scroll.MaxY()-2 {
+		t.Fatalf("expected upward wheel inside live thought to unpin from bottom: y=%.1f maxY=%.1f", gs2.Scroll.Y(), gs2.Scroll.MaxY())
 	}
-	savedScrollY := gs2.Scroll.Y
+	savedScrollY := gs2.Scroll.Y()
 	sv.Items[len(sv.Items)-1].ThoughtText += "\n- 思考第 23 行：补充验证。"
 	sv.ContentSeq++
 	tt.Frame()
-	if gs2.PinnedBottom || gs2.Scroll.Y > savedScrollY+1 {
-		t.Fatalf("new thought delta snapped unpinned scroll back to bottom: saved=%.1f now=%.1f pinned=%v", savedScrollY, gs2.Scroll.Y, gs2.PinnedBottom)
+	if gs2.Scroll.Y() > savedScrollY+1 {
+		t.Fatalf("new thought delta snapped unpinned scroll back to bottom: saved=%.1f now=%.1f", savedScrollY, gs2.Scroll.Y())
 	}
-	tt.Wheel(cx, cy, 0, 500)
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 500, false, 0)
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if !gs2.PinnedBottom || gs2.Scroll.Y < gs2.Scroll.MaxY-1 {
-		t.Fatalf("wheeling back to bottom should re-pin live thought: pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
+	if gs2.Scroll.Y() < gs2.Scroll.MaxY()-1 {
+		t.Fatalf("wheeling back to bottom should re-pin live thought: y=%.1f maxY=%.1f", gs2.Scroll.Y(), gs2.Scroll.MaxY())
 	}
 
 	// Expanding the main focus row opens history (with historical cmd-2 exit code badge) BELOW the main focus row.
@@ -431,10 +431,10 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 		t.Fatalf("detailed mode must keep latest unsuperseded thought open while tools run; texts=%v", tt.Texts())
 	}
 	gsStd1 := sv.TimelineGroupState("t-std:think:sth-1")
-	if gsStd1.Scroll == nil || gsStd1.Scroll.MaxY <= 0 {
+	if gsStd1.Scroll == nil || gsStd1.Scroll.MaxY() <= 0 {
 		t.Fatalf("expected detailed auto-opened thought scroll state, scroll=%+v", gsStd1.Scroll)
 	}
-	compactMaxY := gsStd1.Scroll.MaxY
+	compactMaxY := gsStd1.Scroll.MaxY()
 	click(t, tt, "Thought for 2s")
 	tt.Frame()
 	if tt.HasText("Standard phase one line 01 for compact preview verification.") {
@@ -443,7 +443,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	click(t, tt, "Thought for 2s")
 	tt.Frame()
 	tt.Frame()
-	fullMaxY := gsStd1.Scroll.MaxY
+	fullMaxY := gsStd1.Scroll.MaxY()
 	if compactMaxY-fullMaxY < 120 {
 		t.Fatalf("expected manually expanded detailed thought to expand from 180pt to 320pt: compactMaxY=%.1f fullMaxY=%.1f", compactMaxY, fullMaxY)
 	}
@@ -475,7 +475,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if tt.HasText("Standard phase one line 01 for compact preview verification.") || tt.HasText("Standard phase two reasoning.") {
 		t.Fatalf("settled detailed turn must collapse auto-opened thoughts; texts=%v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected zero pending frames at rest")
 	}
 }
@@ -498,7 +498,7 @@ func TestFocusedExpandLiftsRunningCardAboveHistory(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1120, 420)
+	tt.Resize(1120, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -527,7 +527,7 @@ func TestFocusedExpandLiftsRunningCardAboveHistory(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	viewport := pv.MdLayout.ChatViewportBounds
+	viewport := messagesAt(pv)
 	inset := max(float32(24), min(float32(120), viewport.H*0.3))
 	mainBtn, okMain := findAccessContaining(tt, "41 steps")
 	if !okMain {
@@ -536,8 +536,8 @@ func TestFocusedExpandLiftsRunningCardAboveHistory(t *testing.T) {
 	if mainBtn.Bounds.Y <= viewport.Y+inset {
 		t.Fatalf("precondition: running card should sit below the reveal inset before expanding, y=%.1f insetY=%.1f", mainBtn.Bounds.Y, viewport.Y+inset)
 	}
-	if !keepsUp(pv) || pv.Scroll.Y < pv.Scroll.MaxY-2 {
-		t.Fatalf("expected the pane to stay with the long running turn, y=%.1f maxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() || pv.Scroll.Y() < pv.Scroll.MaxY()-2 {
+		t.Fatalf("expected the pane to stay with the long running turn, y=%.1f maxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	// Expanding opens the history below the running card and lifts the card to the
@@ -605,7 +605,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	_, snap, _, err = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-auth",
 		Title: "Explore", Role: "Explore", Status: agentproto.SubagentStatusRunning,
-		Prompt: "Audit token refresh race across multi-device sync",
+		Prompt:      "Audit token refresh race across multi-device sync",
 		StartedAtMs: now - 38_000,
 	})
 	if err != nil {
@@ -614,7 +614,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -692,7 +692,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	if !(mainFocusBtn.Bounds.Y < thLiveR.Y && thLiveR.Y < activeSubBtn.Bounds.Y) {
 		t.Fatalf("expected strict A3 order mainFocus(%.1f) < liveThought(%.1f) < activeSubagent(%.1f)", mainFocusBtn.Bounds.Y, thLiveR.Y, activeSubBtn.Bounds.Y)
 	}
-	if tt.HasText(a.msg().AgentStopTaskAction()) {
+	if tt.HasText(a.tx().AgentStopTaskAction()) {
 		t.Fatalf("expected desktop Stop button hidden until hovered in A3, texts=%v", tt.Texts())
 	}
 	saveSnapshot(t, tt, "timeline-a3-running-light")
@@ -731,7 +731,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.Frame()
 
 	// Scroll down so main focus row comes into view, then collapse back before settling.
-	tt.Wheel(600, 400, 0, 900)
+	tt.Wheel(ui.Point{X: 600, Y: 400}, 0, 900, false, 0)
 	tt.Frame()
 	click(t, tt, "Thinking · 17 steps")
 	tt.Frame()
@@ -746,7 +746,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	_, snap, _, _ = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-auth",
 		Title: "Explore", Role: "Explore", Status: agentproto.SubagentStatusCompleted,
-		Prompt: "Audit token refresh race across multi-device sync",
+		Prompt:      "Audit token refresh race across multi-device sync",
 		StartedAtMs: now - 38_000, CompletedAtMs: now,
 	})
 	a.chatCtrl().ApplyAgentIndex(snap)
@@ -793,7 +793,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.Frame()
 
 	// Expand Worked for -> reveals inline compactions and all 4 subagents interleaved chronologically inside rail.
-	tt.ClickAt(workedSubBtn.Bounds.X+16, workedSubBtn.Bounds.Y+workedSubBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: workedSubBtn.Bounds.X + 16, Y: workedSubBtn.Bounds.Y + workedSubBtn.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Compacted context") || !tt.HasText("239K → 30.1K · 51s") {
@@ -880,14 +880,14 @@ func TestSettledTurnWithoutReplySurfacesTrailingThoughtAndHint(t *testing.T) {
 	if !tt.HasText(trailingThought) {
 		t.Fatalf("expected settled empty-reply turn to surface trailing thought below Worked for; texts=%v", tt.Texts())
 	}
-	noReplyHint := a.msg().AgentNoFinalReplyHint()
+	noReplyHint := a.tx().AgentNoFinalReplyHint()
 	if !tt.HasText(noReplyHint) {
 		t.Fatalf("expected %q hint below settled empty-reply turn; texts=%v", noReplyHint, tt.Texts())
 	}
 	saveSnapshot(t, tt, "settled-no-reply-collapsed")
 
 	// Expanding Worked for keeps the hint without duplicating the trailing thought.
-	tt.ClickAt(workedBtn.Bounds.X+16, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: workedBtn.Bounds.X + 16, Y: workedBtn.Bounds.Y + workedBtn.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 	saveSnapshot(t, tt, "settled-no-reply-expanded")

@@ -42,7 +42,7 @@ func TestTerminalTellsWhetherItIsSeen(t *testing.T) {
 	defer a.term.Shutdown()
 	a.setTestGateway(newFakeGateway(localServerID))
 	tt := newTester(t, a)
-	tt.SetSize(1100, 780)
+	tt.Resize(1100, 780)
 	tt.Frame()
 	first := a.openNewTerminalInWorkspace("tab", "")
 	shown := a.wsCtrl().EnsureLayout().ActiveWindowID

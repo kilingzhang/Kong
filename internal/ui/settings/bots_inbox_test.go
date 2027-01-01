@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -243,16 +244,17 @@ func TestBotMailServices(t *testing.T) {
 func TestBotMailFitsAPhone(t *testing.T) {
 	host, ih, s, _ := newInboxTest(t, "en")
 	tx := locales.In("en")
-	host.desktop, host.touch = false, true
+	host.desktop = false
 	host.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
 	ih.info.Status = agentproto.NoticesUnsupported
 	s.BotComputerChanged(s.Bots.Inbox.target)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() { s.RenderBody(c, p, card) })
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() { s.showPage(p, card) })
 		})
 	}, 390, 844, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tt.Frame()

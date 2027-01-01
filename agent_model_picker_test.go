@@ -55,14 +55,14 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	if !ok {
 		t.Fatal("missing model drill-down button")
 	}
-	tt.ClickAt(drill.Bounds.X+drill.Bounds.W/2, drill.Bounds.Y+drill.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: drill.Bounds.X + drill.Bounds.W/2, Y: drill.Bounds.Y + drill.Bounds.H/2})
 	tt.Frame()
-	click(t, tt, a.msg().AgentModelShowMore()+" ›")
+	click(t, tt, a.tx().AgentModelShowMore()+" ›")
 
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Model 10"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Model 10"); !ok {
 		t.Fatalf("expected Model 10 in the expanded list, texts=%v", tt.Texts())
 	}
-	visibleOpt, ok := tt.AccessByRole(ui.RoleOption, "Model 02")
+	visibleOpt, ok := tt.AccessByRole(ui.RoleListItem, "Model 02")
 	if !ok {
 		t.Fatalf("expected visible Model 02 in the expanded list, texts=%v", tt.Texts())
 	}
@@ -81,12 +81,12 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	if scrollArea.Role != ui.RoleScroll {
 		t.Fatal("missing model list scroll area")
 	}
-	tt.Scroll(scrollArea.Bounds.X+scrollArea.Bounds.W/2, scrollArea.Bounds.Y+scrollArea.Bounds.H/2, 0, 1000)
+	tt.Scroll(ui.Point{X: scrollArea.Bounds.X + scrollArea.Bounds.W/2, Y: scrollArea.Bounds.Y + scrollArea.Bounds.H/2}, 0, 1000)
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "model-picker-refresh-scrolled")
 
-	lessLbl := "‹ " + a.msg().AgentModelShowLess()
+	lessLbl := "‹ " + a.tx().AgentModelShowLess()
 	lessBtn, ok := tt.AccessByRole(ui.RoleButton, lessLbl)
 	if !ok {
 		t.Fatalf("missing centered show-less label, texts=%v", tt.Texts())
@@ -100,11 +100,11 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 		t.Fatalf("show-less label is not horizontally centered: label center %v, list center %v", textCenter, listCenter)
 	}
 
-	opt, ok := tt.AccessByRole(ui.RoleOption, "Model 10")
+	opt, ok := tt.AccessByRole(ui.RoleListItem, "Model 10")
 	if !ok {
 		t.Fatalf("expected Model 10 after scrolling to the list end, texts=%v", tt.Texts())
 	}
-	star, ok := starButtonAtY(tt.AccessAll(), a.msg().AgentModelFavoriteAdd(), opt.Bounds.Y+opt.Bounds.H/2)
+	star, ok := starButtonAtY(tt.AccessAll(), a.tx().AgentModelFavoriteAdd(), opt.Bounds.Y+opt.Bounds.H/2)
 	if !ok {
 		t.Fatalf("expected a star button aligned with Model 10 at %v", opt.Bounds)
 	}
@@ -113,19 +113,19 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	// Hover first so the overlay scrollbar is shown, as it is when the
 	// pointer reaches the star. The right edge of the star must still take
 	// the click rather than page the list.
-	tt.Move(star.Bounds.X+star.Bounds.W-2, star.Bounds.Y+star.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: star.Bounds.X + star.Bounds.W - 2, Y: star.Bounds.Y + star.Bounds.H/2})
 	tt.Frame()
-	tt.ClickAt(star.Bounds.X+star.Bounds.W-2, star.Bounds.Y+star.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: star.Bounds.X + star.Bounds.W - 2, Y: star.Bounds.Y + star.Bounds.H/2})
 	tt.Frame()
 
 	if !a.isFavoriteModel("model-10") {
 		t.Fatalf("expected clicking the star's right edge to favorite Model 10, favorites=%v", a.prefs.Interface.FavoriteModels)
 	}
-	opt, ok = tt.AccessByRole(ui.RoleOption, "Model 10")
+	opt, ok = tt.AccessByRole(ui.RoleListItem, "Model 10")
 	if !ok {
 		t.Fatalf("expected Model 10 to stay in the list after starring, texts=%v", tt.Texts())
 	}
-	star, ok = starButtonAtY(tt.AccessAll(), a.msg().AgentModelFavoriteRemove(), opt.Bounds.Y+opt.Bounds.H/2)
+	star, ok = starButtonAtY(tt.AccessAll(), a.tx().AgentModelFavoriteRemove(), opt.Bounds.Y+opt.Bounds.H/2)
 	if !ok {
 		t.Fatalf("expected the filled star aligned with Model 10 at %v", opt.Bounds)
 	}
@@ -137,14 +137,14 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 func TestAgentModelPickerNoMatchesCentered(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	pv.PickerUI.ModelPickerOpen = true
-	pv.PickerUI.ModelListOpen = true
-	pv.PickerUI.ModelPickerScope = agentproto.EngineCodex
-	pv.PickerUI.ModelPickerQuery = "definitely-no-such-model"
+	pv.PickerUI.Models.Open = true
+	pv.PickerUI.Models.ListOpen = true
+	pv.PickerUI.Models.Scope = agentproto.EngineCodex
+	pv.PickerUI.Models.Query = "definitely-no-such-model"
 	tt.Frame()
 	tt.Frame()
 
-	msg := a.msg().AgentModelNoMatches()
+	msg := a.tx().AgentModelNoMatches()
 	empty, ok := tt.AccessByRole(ui.RoleText, msg)
 	if !ok {
 		t.Fatalf("missing no-matches message %q, texts=%v", msg, tt.Texts())
@@ -178,30 +178,30 @@ func TestAgentModelPickerNoMatchesCentered(t *testing.T) {
 }
 
 type pickerEmptyAccessTester interface {
-	AccessByRole(role ui.Role, name string) (ui.AccessInfo, bool)
+	AccessByRole(role ui.AccessRole, name string) (ui.AccessInfo, bool)
 	AccessAll() []ui.AccessInfo
 }
 
 type pickerEmptyTarget struct {
-	role  ui.Role
+	role  ui.AccessRole
 	label string
 }
 
 func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	pv.PickerUI.ModelPickerOpen = true
-	pv.PickerUI.ModelListOpen = true
-	pv.PickerUI.ModelPickerQuery = ""
+	pv.PickerUI.Models.Open = true
+	pv.PickerUI.Models.ListOpen = true
+	pv.PickerUI.Models.Query = ""
 
 	t.Run("favorites", func(t *testing.T) {
-		pv.PickerUI.ModelPickerScope = chat.ComposerScopeFavorites
+		pv.PickerUI.Models.Scope = chat.ComposerScopeFavorites
 		tt.Frame()
 		tt.Frame()
 		assertModelPickerEmptyCentered(t, tt,
-			pickerEmptyTarget{ui.RoleText, a.msg().AgentModelFavoritesEmpty()},
-			pickerEmptyTarget{ui.RoleText, a.msg().ComposerPickerFavSubtitle()},
-			pickerEmptyTarget{ui.RoleButton, a.msg().ComposerPickerBrowseCurrentFmt("Codex")},
+			pickerEmptyTarget{ui.RoleText, a.tx().AgentModelFavoritesEmpty()},
+			pickerEmptyTarget{ui.RoleText, a.tx().ComposerPickerFavSubtitle()},
+			pickerEmptyTarget{ui.RoleButton, a.tx().ComposerPickerBrowseCurrentFmt("Codex")},
 		)
 		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-favorites-centered")
 	})
@@ -212,13 +212,13 @@ func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 			Probed:     true,
 			AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
 		})
-		pv.PickerUI.ModelPickerScope = agentproto.EngineClaude
+		pv.PickerUI.Models.Scope = agentproto.EngineClaude
 		tt.Frame()
 		tt.Frame()
 		assertModelPickerEmptyCentered(t, tt,
-			pickerEmptyTarget{ui.RoleText, a.msg().ClaudeStatusAuthRequired()},
-			pickerEmptyTarget{ui.RoleButton, a.msg().ClaudeBannerSignInAction()},
-			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
+			pickerEmptyTarget{ui.RoleText, a.tx().ClaudeStatusAuthRequired()},
+			pickerEmptyTarget{ui.RoleButton, a.tx().ClaudeBannerSignInAction()},
+			pickerEmptyTarget{ui.RoleButton, a.tx().AgyBannerSettingsAction()},
 		)
 		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-claude-login-centered")
 	})
@@ -228,13 +228,13 @@ func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 			Installed: true,
 			Account:   agentproto.AccountStatus{SignedIn: false},
 		})
-		pv.PickerUI.ModelPickerScope = agentproto.EngineAntigravity
+		pv.PickerUI.Models.Scope = agentproto.EngineAntigravity
 		tt.Frame()
 		tt.Frame()
 		assertModelPickerEmptyCentered(t, tt,
-			pickerEmptyTarget{ui.RoleText, a.msg().AgyStatusAuthRequired()},
-			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSignInAction()},
-			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
+			pickerEmptyTarget{ui.RoleText, a.tx().AgyStatusAuthRequired()},
+			pickerEmptyTarget{ui.RoleButton, a.tx().AgyBannerSignInAction()},
+			pickerEmptyTarget{ui.RoleButton, a.tx().AgyBannerSettingsAction()},
 		)
 		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-antigravity-login-centered")
 	})
@@ -312,7 +312,7 @@ func TestAgentModelPickerRefreshActions(t *testing.T) {
 		gw := pickerFakeGateway(t, a)
 		openPickerScope(t, a, tt, blkID, agentproto.EngineCodex)
 
-		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		refreshLbl := a.tx().ExtCliRefreshModelsAction()
 		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
 			t.Fatalf("missing Codex refresh button, texts=%v", tt.Texts())
 		}
@@ -323,8 +323,8 @@ func TestAgentModelPickerRefreshActions(t *testing.T) {
 			return gw.CallCount("provider.status") > before
 		})
 		waitForPicker(t, tt, "refreshed Codex model list", func() bool {
-			_, stale := tt.AccessByRole(ui.RoleOption, "GPT-5.4-Mini")
-			_, current := tt.AccessByRole(ui.RoleOption, "GPT-5.4")
+			_, stale := tt.AccessByRole(ui.RoleListItem, "GPT-5.4-Mini")
+			_, current := tt.AccessByRole(ui.RoleListItem, "GPT-5.4")
 			return !stale && current
 		})
 	})
@@ -346,7 +346,7 @@ func TestAgentModelPickerRefreshActions(t *testing.T) {
 		})
 		openPickerScope(t, a, tt, blkID, agentproto.EngineClaude)
 
-		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		refreshLbl := a.tx().ExtCliRefreshModelsAction()
 		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
 			t.Fatalf("missing Claude refresh button, texts=%v", tt.Texts())
 		}
@@ -375,7 +375,7 @@ func TestAgentModelPickerRefreshActions(t *testing.T) {
 		})
 		openPickerScope(t, a, tt, blkID, agentproto.EngineAntigravity)
 
-		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		refreshLbl := a.tx().ExtCliRefreshModelsAction()
 		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
 			t.Fatalf("missing Antigravity refresh button, texts=%v", tt.Texts())
 		}
@@ -397,7 +397,7 @@ func TestAgentModelPickerRefreshDisabledWhileLoading(t *testing.T) {
 		a.chatCtrl().State.ProviderStat.DaemonLoading = true
 		t.Cleanup(func() { a.chatCtrl().State.ProviderStat.DaemonLoading = false })
 		openPickerScope(t, a, tt, blkID, agentproto.EngineCodex)
-		assertPickerRefreshDisabled(t, tt, a.msg().ExtCliRefreshModelsAction())
+		assertPickerRefreshDisabled(t, tt, a.tx().ExtCliRefreshModelsAction())
 	})
 
 	t.Run("antigravity", func(t *testing.T) {
@@ -414,14 +414,14 @@ func TestAgentModelPickerRefreshDisabledWhileLoading(t *testing.T) {
 		a.chatCtrl().State.ProviderStat.AntigravityLoading = true
 		t.Cleanup(func() { a.chatCtrl().State.ProviderStat.AntigravityLoading = false })
 		openPickerScope(t, a, tt, blkID, agentproto.EngineAntigravity)
-		assertPickerRefreshDisabled(t, tt, a.msg().ExtCliRefreshModelsAction())
+		assertPickerRefreshDisabled(t, tt, a.tx().ExtCliRefreshModelsAction())
 	})
 }
 
 func TestAgentModelPickerRefreshAbsentInFavorites(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
 	openPickerScope(t, a, tt, blkID, chat.ComposerScopeFavorites)
-	if info, ok := tt.AccessByRole(ui.RoleButton, a.msg().ExtCliRefreshModelsAction()); ok {
+	if info, ok := tt.AccessByRole(ui.RoleButton, a.tx().ExtCliRefreshModelsAction()); ok {
 		t.Fatalf("favorites picker unexpectedly shows refresh at %+v", info.Bounds)
 	}
 }
@@ -429,10 +429,10 @@ func TestAgentModelPickerRefreshAbsentInFavorites(t *testing.T) {
 func openPickerScope(t *testing.T, a *app, tt *testpreview.Tester, blkID, scope string) {
 	t.Helper()
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	pv.PickerUI.ModelPickerOpen = true
-	pv.PickerUI.ModelListOpen = true
-	pv.PickerUI.ModelPickerQuery = ""
-	pv.PickerUI.ModelPickerScope = scope
+	pv.PickerUI.Models.Open = true
+	pv.PickerUI.Models.ListOpen = true
+	pv.PickerUI.Models.Query = ""
+	pv.PickerUI.Models.Scope = scope
 	tt.Frame()
 	tt.Frame()
 }
@@ -567,11 +567,9 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	pv.PickerUI.EffortOverride = "high"
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	var lastFocusTakesText bool
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.view(c)
-		lastFocusTakesText = c.FocusTakesText()
-	}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	var c *ui.Context
+	focusTakesText := func() bool { return ui.Untrack(c.FocusTakesText) }
+	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetScale(3)
 	tt.SetInsets(59, 0, 336, 0)
 	tt.Frame()
@@ -581,14 +579,14 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	pv.CompFocus.ComposerFocused = true
 	tt.Frame()
 	tt.Frame()
-	if !lastFocusTakesText {
+	if !focusTakesText() {
 		t.Fatal("expected composer to take text focus before opening model picker")
 	}
 
-	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.Models.Open = true
 	tt.Frame()
 	tt.Frame()
-	if lastFocusTakesText {
+	if focusTakesText() {
 		t.Fatal("opening mobile model picker must blur composer and NOT auto-focus search input")
 	}
 
@@ -596,14 +594,14 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
-	if lastFocusTakesText {
+	if focusTakesText() {
 		t.Fatal("dismissing keyboard while mobile model picker is open must NOT re-focus search input")
 	}
 	saveMobileRenderPNG(t, dir, "mobile-model-picker-01-browse", tt)
 
 	// The refresh action is pinned below the scroll area, so it stays visible
 	// without scrolling the model rows.
-	refreshLbl := a.msg().ExtCliRefreshModelsAction()
+	refreshLbl := a.tx().ExtCliRefreshModelsAction()
 	refreshBtn, ok := tt.AccessByRole(ui.RoleButton, refreshLbl)
 	if !ok {
 		t.Fatalf("missing pinned mobile refresh button, texts=%v", tt.Texts())
@@ -622,27 +620,27 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	if agyPill.Bounds.X+agyPill.Bounds.W > 393 {
 		t.Fatalf("expected active agent pill Antigravity visible on screen without scrolling, bounds=%+v", agyPill.Bounds)
 	}
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Gemini 4 Hydrogen"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Gemini 4 Hydrogen"); !ok {
 		t.Fatalf("expected multiple model rows visible in browse mode, texts=%v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorDone()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentImageEditorDone()); !ok {
 		t.Fatalf("expected Done button in mobile model picker header")
 	}
 
 	// 3. Intentionally tap the search input -> keyboard opens, Effort collapses, search rises near top.
-	searchField, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentModelSearchPlaceholder())
+	searchField, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentModelSearchPlaceholder())
 	if !ok {
 		t.Fatalf("missing mobile model picker search input")
 	}
 	browseSearchY := searchField.Bounds.Y
-	tt.ClickAt(searchField.Bounds.X+searchField.Bounds.W/2, searchField.Bounds.Y+searchField.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: searchField.Bounds.X + searchField.Bounds.W/2, Y: searchField.Bounds.Y + searchField.Bounds.H/2})
 	tt.SetInsets(59, 0, 336, 0)
 	tt.Frame()
 	tt.Frame()
-	if !lastFocusTakesText {
+	if !focusTakesText() {
 		t.Fatal("expected tapping search input to focus it")
 	}
-	searchFieldActive, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentModelSearchPlaceholder())
+	searchFieldActive, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentModelSearchPlaceholder())
 	if !ok {
 		t.Fatal("missing search input in active search mode")
 	}
@@ -652,46 +650,46 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "mobile-model-picker-02-search-ime", tt)
 
 	// Tap Cancel -> clears query, blurs search input, restores Effort section & stays unfocused.
-	pv.PickerUI.ModelPickerQuery = "carbon"
+	pv.PickerUI.Models.Query = "carbon"
 	tt.Frame()
-	cancelBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentRenameCancel())
+	cancelBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentRenameCancel())
 	if !ok {
 		t.Fatalf("expected Cancel button beside search bar while searching")
 	}
-	tt.ClickAt(cancelBtn.Bounds.X+cancelBtn.Bounds.W/2, cancelBtn.Bounds.Y+cancelBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: cancelBtn.Bounds.X + cancelBtn.Bounds.W/2, Y: cancelBtn.Bounds.Y + cancelBtn.Bounds.H/2})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
-	if lastFocusTakesText || pv.PickerUI.ModelPickerQuery != "" {
-		t.Fatalf("expected Cancel to clear query and blur search (focus=%v query=%q)", lastFocusTakesText, pv.PickerUI.ModelPickerQuery)
+	if focusTakesText() || pv.PickerUI.Models.Query != "" {
+		t.Fatalf("expected Cancel to clear query and blur search (focus=%v query=%q)", focusTakesText(), pv.PickerUI.Models.Query)
 	}
-	if !tt.HasText(a.msg().AgentEffortFaster()) {
+	if !tt.HasText(a.tx().AgentEffortFaster()) {
 		t.Fatal("expected Effort section restored after exiting search mode")
 	}
 
 	// 4. Tapping a model row selects it and closes the mobile sheet in one tap.
-	opt, ok := tt.AccessByRole(ui.RoleOption, "Gemini 4 Carbon")
+	opt, ok := tt.AccessByRole(ui.RoleListItem, "Gemini 4 Carbon")
 	if !ok {
 		t.Fatalf("missing Gemini 4 Carbon row")
 	}
-	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: opt.Bounds.X + opt.Bounds.W/2, Y: opt.Bounds.Y + opt.Bounds.H/2})
 	tt.Frame()
 	selectedModel, _, _, _ := a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
-	if selectedModel != "gemini-4-carbon" || pv.PickerUI.ModelPickerOpen {
-		t.Fatalf("expected tapping mobile model row to select model and close sheet, model=%q open=%v", selectedModel, pv.PickerUI.ModelPickerOpen)
+	if selectedModel != "gemini-4-carbon" || pv.PickerUI.Models.Open {
+		t.Fatalf("expected tapping mobile model row to select model and close sheet, model=%q open=%v", selectedModel, pv.PickerUI.Models.Open)
 	}
 
 	// 5. Reopen and verify Done button closes cleanly.
-	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.Models.Open = true
 	tt.Frame()
 	tt.Frame()
-	doneBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorDone())
+	doneBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentImageEditorDone())
 	if !ok {
 		t.Fatal("missing Done button after reopening")
 	}
-	tt.ClickAt(doneBtn.Bounds.X+doneBtn.Bounds.W/2, doneBtn.Bounds.Y+doneBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: doneBtn.Bounds.X + doneBtn.Bounds.W/2, Y: doneBtn.Bounds.Y + doneBtn.Bounds.H/2})
 	tt.Frame()
-	if pv.PickerUI.ModelPickerOpen {
+	if pv.PickerUI.Models.Open {
 		t.Fatal("expected Done button to close mobile model picker sheet")
 	}
 }
@@ -715,7 +713,7 @@ func TestMobileModelPickerRefreshPinnedLandscape(t *testing.T) {
 	pv.PickerUI.EffortOverride = "high"
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 844, 390, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 844, 390, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
 	tt.Frame()
@@ -723,10 +721,10 @@ func TestMobileModelPickerRefreshPinnedLandscape(t *testing.T) {
 		t.Fatalf("expected short landscape viewport, got %+v", a.viewport)
 	}
 
-	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.Models.Open = true
 	tt.Frame()
 	tt.Frame()
-	refresh, ok := tt.AccessByRole(ui.RoleButton, a.msg().ExtCliRefreshModelsAction())
+	refresh, ok := tt.AccessByRole(ui.RoleButton, a.tx().ExtCliRefreshModelsAction())
 	if !ok {
 		t.Fatalf("missing pinned landscape refresh button, texts=%v", tt.Texts())
 	}
@@ -812,14 +810,14 @@ func TestAgentEffortSliderPersistsOnPendingCrossEngineSelection(t *testing.T) {
 	click(t, tt, "Default Model · High")
 	tt.Frame()
 
-	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.tx().AgentEffortGroupLabel())
 	if !ok {
 		t.Fatalf("expected effort slider inside popover, texts=%v", tt.Texts())
 	}
 	// Click stop 2 ("max") out of 4 stops (0..3).
 	maxFrac := float32(2) / float32(3)
 	maxX := sliderInfo.Bounds.X + chat.EffortStopInset + (sliderInfo.Bounds.W-2*chat.EffortStopInset)*maxFrac
-	tt.ClickAt(maxX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: maxX, Y: sliderInfo.Bounds.Y + sliderInfo.Bounds.H/2})
 	tt.Frame()
 
 	// Wait for agent.session.set_selection to persist and reconcile EffortOverride back to "".
@@ -855,13 +853,13 @@ func TestAgentEffortSliderPersistsOnPendingCrossEngineSelection(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing model drill button, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: drillBtn.Bounds.X + drillBtn.Bounds.W/2, Y: drillBtn.Bounds.Y + drillBtn.Bounds.H/2})
 	tt.Frame()
-	opt, ok := tt.AccessByRole(ui.RoleOption, "GLM-5.3-Flash")
+	opt, ok := tt.AccessByRole(ui.RoleListItem, "GLM-5.3-Flash")
 	if !ok {
 		t.Fatalf("missing GLM-5.3-Flash option, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: opt.Bounds.X + opt.Bounds.W/2, Y: opt.Bounds.Y + opt.Bounds.H/2})
 	tt.Frame()
 
 	deadline = time.Now().Add(3 * time.Second)
@@ -909,7 +907,7 @@ func TestAgentModelPickerRailIconsAligned(t *testing.T) {
 	}
 	all := tt.AccessAll()
 	railLabels := []string{
-		a.msg().AgentModelFavorites(),
+		a.tx().AgentModelFavorites(),
 		"Codex",
 		"Claude Code",
 		"Antigravity",
@@ -993,17 +991,17 @@ func TestAgentModelPickerRailIconsAligned(t *testing.T) {
 	all = tt.AccessAll()
 	var defOpt, modelOpt ui.AccessInfo
 	for _, info := range all {
-		if info.Role != ui.RoleOption {
+		if info.Role != ui.RoleListItem {
 			continue
 		}
-		if info.Name == "GPT-5.4" && defOpt.Role != ui.RoleOption {
+		if info.Name == "GPT-5.4" && defOpt.Role != ui.RoleListItem {
 			defOpt = info
 		}
-		if info.Name == "GPT-5.4-Mini" && modelOpt.Role != ui.RoleOption {
+		if info.Name == "GPT-5.4-Mini" && modelOpt.Role != ui.RoleListItem {
 			modelOpt = info
 		}
 	}
-	if defOpt.Role != ui.RoleOption || modelOpt.Role != ui.RoleOption {
+	if defOpt.Role != ui.RoleListItem || modelOpt.Role != ui.RoleListItem {
 		t.Fatalf("missing Codex options in list, texts=%v", tt.Texts())
 	}
 	defIcX, ok1 := measureIconCenterX(defOpt.Bounds)

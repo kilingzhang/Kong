@@ -40,13 +40,13 @@ type mediaHost struct {
 	a *app
 }
 
-func (h *mediaHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *mediaHost) MonoFontFamily() string            { return h.a.monoFontFamily() }
+func (h *mediaHost) Tx() locales.Messages   { return h.a.tx() }
+func (h *mediaHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
-func (h *mediaHost) Viewport(c *ui.Context) kit.ViewportProfile {
+func (h *mediaHost) Viewport() kit.ViewportProfile {
 	vp := h.a.viewport
 	if vp.WindowW == 0 {
-		vp = h.a.wsCtrl().UpdateViewportProfile(c)
+		vp = h.a.wsCtrl().UpdateViewportProfile()
 	}
 	return vp
 }
@@ -56,19 +56,8 @@ func (h *mediaHost) IsMainWindowLive() bool  { return h.a.win != nil && !h.a.win
 func (h *mediaHost) IsSettingsWindowLive() bool {
 	return h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed()
 }
-func (h *mediaHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, base)
-}
-func (h *mediaHost) UseTouchUI(c *ui.Context) bool     { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *mediaHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *mediaHost) MotionMode() kit.MotionMode        { return kit.MotionMode(h.a.motion) }
-func (h *mediaHost) GestureSheetAnim(c *ui.Context) ui.Animation {
-	return h.a.wsCtrl().GestureSheetAnim(c)
-}
-func (h *mediaHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *mediaHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *mediaHost) IsRuntimeReady() bool               { return h.a.winLifecycle.runtimeReady }
-func (h *mediaHost) InvalidateAllWindows()              { h.a.invalidateAllWindows() }
+func (h *mediaHost) IsRuntimeReady() bool  { return h.a.winLifecycle.runtimeReady }
+func (h *mediaHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 
 func (h *mediaHost) ReadEditorSourceBytes(serverID string, m agentproto.MediaInput) ([]byte, string, error) {
 	return h.a.readImageEditorSourceBytes(serverID, m)
@@ -124,12 +113,12 @@ func (h *mediaHost) FileSaveItems(f kit.FileToSave) []kit.ActionSheetItem {
 	return h.a.fileSaveItems(f)
 }
 
-func (h *mediaHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, items)
+func (h *mediaHost) AttachContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, items)
 }
 
-func (h *mediaHost) AttachMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, items)
+func (h *mediaHost) AttachMenuButton(p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, key, title, items)
 }
 
 func (h *mediaHost) StopAudioPlayback()          { h.a.voice().StopAudioPlayback() }
@@ -563,7 +552,7 @@ func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx in
 		pictures, at := []picture{{mediaIdx, m, label}}, 0
 		if mediaIdx >= 0 && mediaIdx < len(attached) {
 			pictures = pictures[:0]
-			tx := a.msg()
+			tx := a.tx()
 			for i, other := range attached {
 				switch {
 				case i == mediaIdx:
@@ -608,9 +597,9 @@ func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
 
 // newMarkdownImageLoader loads the images of a text from the first of serverIDs
 // that has them, and with web set those at web addresses too.
-func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(string) (ui.ImageSource, error) {
+func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(context.Context, string) (ui.ImageSource, error) {
 	cards := a.toolCards()
-	return func(rawURL string) (ui.ImageSource, error) {
+	return func(ctx context.Context, rawURL string) (ui.ImageSource, error) {
 		trimmed := strings.TrimSpace(rawURL)
 		if trimmed == "" {
 			return nil, os.ErrNotExist
@@ -623,7 +612,7 @@ func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteF
 			return decodeMarkdownImageBytes(ext, data)
 		}
 		if web && kit.IsWebAddress(trimmed) {
-			return cards.DecodeWebPicture(context.Background(), trimmed)
+			return cards.DecodeWebPicture(ctx, trimmed)
 		}
 		candidates := resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
 		if len(candidates) == 0 {
@@ -638,7 +627,7 @@ func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteF
 					if i > 0 && kit.PathInFolder(baseDir, pth) {
 						continue // the folder is on the first computer only
 					}
-					img, err := a.toolCards().ReadNodeImage(context.Background(), sid, pth, "")
+					img, err := a.toolCards().ReadNodeImage(ctx, sid, pth, "")
 					if err == nil && !img.TooLarge && len(img.Data) > 0 {
 						return decodeMarkdownImageBytes(kit.RemotePathExt(pth), img.Data)
 					}
@@ -681,23 +670,12 @@ func (h *voiceHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
 func (h *voiceHost) StateDir() string        { return h.a.chatCtrl().AgentStateDir() }
 func (h *voiceHost) Window() *mygo.Window    { return h.a.win }
 func (h *voiceHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *voiceHost) GlassMaterial() bool     { return h.a.material == 0 }
 func (h *voiceHost) BottomInset() float32    { return h.a.viewport.HWBottom }
 func (h *voiceHost) PreferBuiltInMic() bool  { return h.a.prefs.Interface.VoicePreferBuiltInMic }
-func (h *voiceHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.wsCtrl().UseTouchUI(c)
-}
-func (h *voiceHost) MotionDisabled(c *ui.Context) bool {
-	return h.a.agentMotionDisabled(c)
-}
-func (h *voiceHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *voiceHost) Msg() locales.Messages             { return h.a.msg() }
+func (h *voiceHost) Tx() locales.Messages    { return h.a.tx() }
 func (h *voiceHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentTones(h.a.agentChatTones(t, p))
 }
-func (h *voiceHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *voiceHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *voiceHost) TouchHapticMedium(c *ui.Context)    { h.a.wsCtrl().TouchHapticMedium(c) }
 func (h *voiceHost) PauseAllVideoPreviews()             { h.a.explorer().PauseAllVideoPreviews() }
 func (h *voiceHost) UsesGatewayFS(serverID string) bool { return h.a.gwMgr().UsesGatewayFS(serverID) }
 func (h *voiceHost) CanOpenInLocalHostShell(serverID string) bool {

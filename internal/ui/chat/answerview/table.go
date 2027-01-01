@@ -1,15 +1,16 @@
 package answerview
 
 import (
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -38,25 +39,25 @@ type tableLayout struct {
 
 // tableCellNumeric reports whether a cell reads as a figure: 1,234,
 // -3.5%, $12, 120 ms, +4.
-func tableCellNumeric(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" {
+func tableCellNumeric(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
 		return false
 	}
-	s = strings.TrimLeft(s, "+-−~≈<>$¥€£")
-	end := len(s)
+	text = strings.TrimLeft(text, "+-−~≈<>$¥€£")
+	end := len(text)
 	for end > 0 {
-		ch := s[end-1]
+		ch := text[end-1]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '%' || ch == ' ' {
 			end--
 			continue
 		}
 		break
 	}
-	if len(s)-end > 5 {
+	if len(text)-end > 5 {
 		return false
 	}
-	num := strings.ReplaceAll(s[:end], ",", "")
+	num := strings.ReplaceAll(text[:end], ",", "")
 	if num == "" {
 		return false
 	}
@@ -80,10 +81,10 @@ func tableNumericColumn(rows [][]string, col int) bool {
 	return filled > 0 && numeric*4 >= filled*3
 }
 
-// longestWord is the width of the widest word of s.
-func longestWord(s string, size float32) float32 {
+// longestWord is the width of the widest word of text.
+func longestWord(text string, size float32) float32 {
 	w := float32(0)
-	for _, word := range strings.Fields(s) {
+	for _, word := range strings.Fields(text) {
 		w = max(w, textWidth(word, size))
 	}
 	return w
@@ -166,145 +167,182 @@ func planTable(cols []genui.UITableColumn, rows [][]string, width, padX, scale f
 	return lay
 }
 
-func drawTableBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
+// table is a Table as it is drawn.
+type table struct {
+	part
+	blk  genui.UIBlock
+	plan func() tableLayout
+	sort *ui.Signal[tableSort]
+	// shown is how many rows the card shows.
+	shown int
+	// scrolls tells that the table is wider than the card: its first column
+	// stays while the others scroll past it.
+	scrolls bool
+}
+
+func (d part) table(blk genui.UIBlock) {
 	if len(blk.Columns) == 0 {
 		return
 	}
-	sortSt := ctx.State.tableSort(keys.State)
-	rows := sortTableRows(blk, sortSt)
-	shown := visibleRows(ctx, len(rows))
-	padX, padY := float32(10), float32(7)
-	if ctx.compact() {
-		padX = 8
-	}
-	if ctx.Touch {
-		padY = 9
-	}
 	// The plan reads every row, so showing them all later keeps the
 	// columns where they were.
-	lay := planTable(blk.Columns, blk.Rows, max(1, ctx.Width-1), padX, ctx.fs(1), blk.Sortable)
-	tracks := make([]ui.Track, len(lay.widths))
-	for j, w := range lay.widths {
-		if lay.scroll {
-			tracks[j] = ui.Fixed(w)
-		} else {
-			tracks[j] = ui.Fr(w)
+	plan := live.Memo(func() tableLayout {
+		return planTable(blk.Columns, blk.Rows, max(1, d.Width()-1), d.cellPad(), d.fs(1), blk.Sortable)
+	})
+	shown := d.visibleRows(len(blk.Rows))
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		d.blockTitle(blk.Title)
+		ui.DynamicOn(func() bool { return plan().scroll }, func(scrolls bool) {
+			table{part: d, blk: blk, plan: plan, sort: kept(&d.State.sorts, d.name, tableSort{}), shown: shown, scrolls: scrolls}.frame()
+		})
+		if shown < len(blk.Rows) {
+			d.showAll(d.Tx.AgentCardShowAllRowsFmt(len(blk.Rows)))
 		}
+	})
+}
+
+// cellPad is the room on each side of a cell.
+func (v View) cellPad() float32 {
+	if v.compact() {
+		return 8
 	}
-	headerBg := ctx.P.Text.Alpha(0.045)
-	zebra := ctx.P.Text.Alpha(0.022)
-	align := func(j int) ui.Align {
-		if a := strings.TrimSpace(blk.Columns[j].Align); a != "" {
-			return tableAlign(a)
-		}
-		if lay.numeric[j] {
-			return ui.End
-		}
-		return ui.Start
+	return 10
+}
+
+func (t table) frame() {
+	frame := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.BorderWidth(0.5), s.BorderColor(t.Tones.CardBorder), s.Radius(8), s.Overflow(s.Clip))
+	if !t.scrolls {
+		frame.Children(func() { t.grid().Style(s.Width(s.Fill), s.MinWidth(0)) })
+		return
 	}
-	// cell places one cell; the first column stays put while a wide table
-	// scrolls under it, on an opaque copy of its row's color.
-	cell := func(el ui.Element, j int, bg ui.Color, last bool) ui.Element {
-		el = el.MinWidth(0).Padding(padY, padX).Background(bg)
-		if !last {
-			el = el.BorderWidth(0, 0, 0.5, 0).BorderColor(ctx.Tones.CardBorder)
+	pos := &ui.ScrollState{}
+	hidden := func() float32 { return pos.MaxX() - pos.X() }
+	frame.Children(func() {
+		ui.ScrollView().TrackScroll(pos).Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			t.grid().Style(s.NoShrink(true), s.Width(func() float32 {
+				w := float32(0)
+				for _, col := range t.plan().widths {
+					w += col
+				}
+				return w
+			}))
+		})
+	})
+	// Columns hidden past the edge fade it out, which tells the table
+	// scrolls even where a column ends right at the edge.
+	frame.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		const w = 28
+		if hidden := hidden(); hidden > 1 {
+			p.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
+				From: t.Surface.Alpha(0), To: t.Surface.Alpha(0.92 * min(1, hidden/w)), Angle: 90,
+			}, 0)
 		}
-		if lay.scroll && j == 0 {
-			bottom := float32(0.5)
-			if last {
-				bottom = 0
+	})
+	ui.Watch(hidden, func(_, _ float32) { frame.Repaint() })
+}
+
+func (t table) grid() ui.Element {
+	return ui.Box().Style(s.Columns(func() s.TrackList {
+		tracks := make([]s.Track, len(t.blk.Columns))
+		for j, w := range t.plan().widths {
+			if t.scrolls {
+				tracks[j] = s.Fixed(w)
+			} else {
+				tracks[j] = s.Fr(w)
 			}
-			el = el.Sticky().Left(0).Background(bg.Over(ctx.Surface)).
-				BorderWidth(0, 0.5, bottom, 0).BorderColor(ctx.Tones.CardBorder)
 		}
-		return el
-	}
-	grid := func() {
-		ui.Grid(c.Key(keys.el("-grid"))).FillWidth().MinWidth(0).ColumnTracks(tracks...).Children(func() {
-			for j, col := range blk.Columns {
-				label := col.Label
-				if blk.Sortable && sortSt.col == j {
-					switch sortSt.dir {
-					case 1:
-						label += " ↑"
-					case 2:
-						label += " ↓"
-					}
-				}
-				key := fmt.Sprintf("%s-h-%d", keys.Elem, j)
-				var head ui.Element
-				if blk.Sortable {
-					btn := ui.ButtonBase(c.Key(key)).Label(label)
-					head = cell(btn, j, headerBg, shown == 0)
-					if btn.Pressed() {
-						head.Background(ctx.P.Text.Alpha(0.09).Over(ctx.Surface))
-					}
-					j := j
-					btn.OnClick(func() {
-						ctx.State.cycleTableSort(keys.State, j)
-						ctx.Host.HapticSelection(c)
-						ctx.Host.Invalidate()
-					})
-				} else {
-					head = cell(ui.Column(c.Key(key)), j, headerBg, shown == 0)
-				}
-				head.Children(func() {
-					ui.Text(c, label).FontSize(ctx.fs(tableHeaderSize)).FontWeight(kit.WeightStrong).TextColor(ctx.Tones.Secondary).
-						FillWidth().TextAlign(align(j)).MaxLines(2).Ellipsis("…")
-				})
-			}
-			for r, row := range rows[:shown] {
-				bg := ui.Color{}
-				if r%2 == 1 {
-					bg = zebra
-				}
-				for j := range blk.Columns {
+		return s.Tracks(tracks...)
+	})).Children(func() {
+		numeric := ui.Untrack(t.plan).numeric
+		for j := range t.blk.Columns {
+			t.head(j, t.align(j, numeric[j]))
+		}
+		ui.DynamicOn(t.sort.Get, func(by tableSort) {
+			for r, row := range sortTableRows(t.blk, by)[:t.shown] {
+				for j := range t.blk.Columns {
 					val := ""
 					if j < len(row) {
 						val = row[j]
 					}
-					cell(ui.Column(c.Key(fmt.Sprintf("%s-c-%d-%d", keys.Elem, r, j))), j, bg, r == shown-1).Children(func() {
-						txt := ui.Text(c, val).FontSize(ctx.fs(tableCellSize)).FontFeatures("tnum").TextColor(ctx.P.Text).
-							FillWidth().TextAlign(align(j))
-						if lay.numeric[j] {
-							txt.SingleLine().Ellipsis("…")
-							ctx.noteCut(c, txt, "The table value", val, ctx.fs(tableCellSize), kit.WeightRegular)
-						} else {
-							txt.MaxLines(tableCellLines).Ellipsis("…")
-						}
-					})
+					t.cell(r, j, val, numeric[j])
 				}
 			}
 		})
+	})
+}
+
+func (t table) align(j int, numeric bool) s.Alignment {
+	switch strings.TrimSpace(t.blk.Columns[j].Align) {
+	case "":
+		if numeric {
+			return s.End
+		}
+	case "end":
+		return s.End
+	case "center":
+		return s.Center
 	}
-	ui.Column(c.Key(keys.el("-table"))).FillWidth().MinWidth(0).Gap(8).Children(func() {
-		drawBlockTitle(c, ctx, blk.Title)
-		frame := ui.Column(c.Key(keys.el("-tbl"))).FillWidth().MinWidth(0).
-			Border(0.5, ctx.Tones.CardBorder).Radius(8).Clip()
-		frame.Children(func() {
-			if !lay.scroll {
-				grid()
-				return
-			}
-			scr := ui.ScrollHorizontal(c.Key(keys.el("-tbl-scroll"))).FillWidth().MinWidth(0)
-			pos := ui.Local(scr, "pos", func() ui.ScrollState { return ui.ScrollState{} })
-			scr.TrackScroll(pos).Children(grid)
-			// Columns hidden past the edge fade it out, which tells the
-			// table scrolls even where a column ends right at the edge.
-			fade := ctx.Surface
-			frame.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				hidden := pos.MaxX - pos.X
-				if hidden <= 1 {
-					return
-				}
-				const w = 28
-				p.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
-					From: fade.Alpha(0), To: fade.Alpha(0.92 * min(1, hidden/w)), Angle: 90,
-				}, 0)
-			})
+	return s.Start
+}
+
+// place is the look of a cell of column j on fill, last in the last row. The
+// first column stays put while a wide table scrolls under it, on an opaque copy
+// of its row's color.
+func (t table) place(j int, fill s.Color, last bool) s.Attr {
+	padY, line, side := float32(7), float32(0.5), float32(0)
+	if t.Touch {
+		padY = 9
+	}
+	if last {
+		line = 0
+	}
+	stays := s.Of()
+	if t.scrolls && j == 0 {
+		stays, side, fill = s.Of(s.Position(s.Sticky), s.Left(0), s.ZIndex(1)), 0.5, fill.Over(t.Surface)
+	}
+	return s.Of(s.MinWidth(0), s.PaddingY(padY), s.PaddingX(t.cellPad), s.Background(fill), s.BorderWidth(0, side, line, 0), s.BorderColor(t.Tones.CardBorder), stays)
+}
+
+func (t table) head(j int, align s.Alignment) {
+	name := t.blk.Columns[j].Label
+	label := func() string {
+		if by := t.sort.Get(); t.blk.Sortable && by.col == j && by.dir > 0 {
+			return name + [...]string{"", " ↑", " ↓"}[by.dir]
+		}
+		return name
+	}
+	var cell ui.Element
+	if t.blk.Sortable {
+		cell = ui.ButtonBase().Label(label).OnClick(func() {
+			t.sort.Update(func(by tableSort) tableSort { return by.next(j) })
+			kit.PlayTouchHapticSelection()
 		})
-		if shown < len(rows) {
-			drawShowAll(c, ctx, keys.el("-all"), ctx.Tx.AgentCardShowAllRowsFmt(len(rows)))
+	} else {
+		cell = ui.Column()
+	}
+	cell.Style(t.place(j, t.P.Text.Alpha(0.045), t.shown == 0))
+	if t.blk.Sortable {
+		cell.Style(s.Pressed(s.Background(t.P.Text.Alpha(0.09).Over(t.Surface))))
+	}
+	cell.Children(func() {
+		ui.Text(label).Style(s.FontSize(t.fs(tableHeaderSize)), s.FontWeight(kit.WeightStrong), s.TextColor(t.Tones.Secondary),
+			s.Width(s.Fill), s.TextAlign(align), s.MaxLines(2))
+	})
+}
+
+func (t table) cell(r, j int, val string, numeric bool) {
+	fill := s.Transparent
+	if r%2 == 1 {
+		fill = t.P.Text.Alpha(0.022)
+	}
+	size := t.fs(tableCellSize)
+	ui.Column().Style(t.place(j, fill, r == t.shown-1)).Children(func() {
+		el := ui.Text(val).Style(s.FontSize(size), s.FontFeatures("tnum"), s.TextColor(t.P.Text), s.Width(s.Fill), s.TextAlign(t.align(j, numeric)))
+		if numeric {
+			el.Style(s.SingleLine(true))
+			t.noteCut(el, "The table value", val, size, kit.WeightRegular)
+		} else {
+			el.Style(s.MaxLines(tableCellLines))
 		}
 	})
 }
@@ -337,21 +375,10 @@ func sortTableRows(blk genui.UIBlock, sortSt tableSort) [][]string {
 	return rows
 }
 
-func tableAlign(align string) ui.Align {
-	switch align {
-	case "end":
-		return ui.End
-	case "center":
-		return ui.Center
-	default:
-		return ui.Start
-	}
-}
-
 // parseSortableNumber reads the figure of a cell for sorting, without its
 // currency, percent sign, unit, or grouping.
-func parseSortableNumber(s string) (float64, bool) {
-	cleaned := strings.TrimSpace(s)
+func parseSortableNumber(text string) (float64, bool) {
+	cleaned := strings.TrimSpace(text)
 	for _, prefix := range []string{"$", "¥", "€", "£", "+"} {
 		cleaned = strings.TrimPrefix(cleaned, prefix)
 	}

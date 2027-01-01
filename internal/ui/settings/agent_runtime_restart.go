@@ -4,9 +4,11 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -14,7 +16,6 @@ import (
 type agentRuntimeRestartUIState struct {
 	Busy        bool
 	ConfirmOpen bool
-	Cancel      ui.Handle
 	Message     string
 	Kept        bool // a process stayed because it owns a running service
 	Err         string
@@ -85,7 +86,7 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 			} else {
 				st.ConfirmOpen = resp.Result.Deferred && !force
 				st.Kept = resp.Result.Deferred && force
-				st.Message = runtimeRestartFeedback(s.host.Msg(), resp.Result.Restarted, resp.Result.Deferred, force)
+				st.Message = runtimeRestartFeedback(s.host.Tx(), resp.Result.Restarted, resp.Result.Deferred, force)
 			}
 			s.host.InvalidateAllWindows()
 		}
@@ -97,34 +98,41 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 	})
 }
 
-// renderAgentRuntimeRestartRow renders the shared "Restart now" row inside an agent's
-// Advanced options card. A busy agent asks for confirmation before being interrupted.
-func (s *Controller) renderAgentRuntimeRestartRow(c *ui.Context, p kit.Palette, driver string) {
-	tx := s.host.Tx(c)
+// renderAgentRuntimeRestartRow is the "Restart now" row among an agent's
+// advanced options. A busy agent asks for confirmation before being interrupted.
+func (s *page) renderAgentRuntimeRestartRow(p kit.Palette, driver string) {
+	tx := s.host.Tx()
 	st := s.runtimeRestartStateFor(driver)
-	hasControlBackend := s.host.HasControlBackendFor(s.SettingsPreviewServerID())
-
-	kit.SettingsRow(c, p, tx.AgentRuntimeRestartTitle(), tx.AgentRuntimeRestartDesc(), func() {
-		kit.SettingsButton(c, "agent-restart-"+driver, p, tx.AgentRuntimeRestartAction()).
-			Disabled(st.Busy || !hasControlBackend).
+	kit.SettingsRow(p, tx.AgentRuntimeRestartTitle(), tx.AgentRuntimeRestartDesc(), func() {
+		kit.SettingsButton("agent-restart-"+driver, p, tx.AgentRuntimeRestartAction()).
+			Disabled(live.Of(func() bool { return st.Busy || !s.host.HasControlBackendFor(s.target) })).
 			OnClick(func() { s.runProviderRuntimeRestart(driver, false) })
 	})
-	if st.Err != "" {
-		ui.Text(c, st.Err).FontSize(kit.FontLabel).TextColor(p.Danger).FillWidth().Padding(0, 0, 8, 0)
-	} else if st.Message != "" {
-		color := p.Success
-		if st.Kept {
-			color = p.Warning
-		}
-		ui.Text(c, st.Message).FontSize(kit.FontLabel).TextColor(color).FillWidth().Padding(0, 0, 8, 0)
-	}
+	said := func() string { return kit.FirstNonEmptyString(st.Err, st.Message) }
+	live.Show(func() bool { return said() != "" }, func() {
+		ui.Text(live.Of(said)).Style(style.FontSize(kit.FontLabel), style.Width(style.Fill), style.PaddingBottom(8), style.TextColor(live.Of(func() style.Color {
+			switch {
+			case st.Err != "":
+				return p.Danger
+			case st.Kept:
+				return p.Warning
+			}
+			return p.Success
+		})))
+	})
 
-	if st.ConfirmOpen {
-		s.renderRuntimeUninstallDialog(c, p, &st.Cancel, runtimeUninstallDialogArgs{
-			keyPrefix: "agent-restart-confirm-" + driver, open: &st.ConfirmOpen,
-			title: tx.AgentRuntimeRestartConfirmTitle(), detail: tx.AgentRuntimeRestartConfirmDetail(),
-			confirmLabel: tx.AgentRuntimeRestartAction(),
-			onConfirm:    func() { s.runProviderRuntimeRestart(driver, true) },
-		})
-	}
+	shut := func() { st.ConfirmOpen = false }
+	question{
+		key: "agent-restart-confirm-" + driver, open: live.Field(func() *bool { return &st.ConfirmOpen }), shut: shut,
+		words: func() (string, string) {
+			return tx.AgentRuntimeRestartConfirmTitle(), tx.AgentRuntimeRestartConfirmDetail()
+		},
+		answers: func(size style.Attr) {
+			kit.SettingsButton("agent-restart-confirm-"+driver+"-cancel", p, tx.CodexBinCancelAction()).Style(size).OnClick(shut)
+			kit.SettingsDangerButton("agent-restart-confirm-"+driver+"-confirm", p, tx.AgentRuntimeRestartAction()).Style(size).OnClick(func() {
+				shut()
+				s.runProviderRuntimeRestart(driver, true)
+			})
+		},
+	}.show(p)
 }

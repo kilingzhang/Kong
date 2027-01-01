@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func TestInWindowSettingsResizePreservesPageAndDraft(t *testing.T) {
@@ -24,8 +25,9 @@ func TestInWindowSettingsResizePreservesPageAndDraft(t *testing.T) {
 	settings.NavigateSubpage("appearance_advanced")
 	settings.Nav.ShowCategories = false
 	settings.ThemeEditor.Draft.Name = "unsaved theme"
-	view := func(c *ui.Context) {
-		settings.RenderInWindow(c, kit.Colors(c.Theme().Dark))
+	view := func() {
+		c := ui.Current()
+		settings.RenderInWindow(kit.Colors(c.Theme().Dark))
 	}
 	tester := ui.NewTester(view, 390, 844)
 	for _, width := range []int{390, 1000, 390} {
@@ -33,7 +35,7 @@ func TestInWindowSettingsResizePreservesPageAndDraft(t *testing.T) {
 			WindowW: float32(width), WindowH: 844, UsableW: float32(width), UsableH: 844,
 			SinglePane: width < kit.PhoneWorkspaceWidth, PhoneLayout: width < kit.PhoneWorkspaceWidth,
 		}
-		tester.SetSize(width, 844)
+		tester.Resize(float32(width), 844)
 		tester.Frame()
 		settings.OpenInWindow()
 		if !settings.Window.InWindowOpen || settings.Nav.ShowCategories || settings.Nav.Subpage != "appearance_advanced" || settings.Nav.Selected != CategoryIndex("appearance") {
@@ -42,7 +44,7 @@ func TestInWindowSettingsResizePreservesPageAndDraft(t *testing.T) {
 		if settings.ThemeEditor.Draft.Name != "unsaved theme" {
 			t.Fatal("resize lost unsaved draft")
 		}
-		if !tester.HasText(settings.pageTitle(host.Tx(nil))) {
+		if !tester.HasText(settings.pageTitle(host.Tx(), settings.currentPage())) {
 			t.Fatalf("resize to %d hid current page", width)
 		}
 	}
@@ -57,12 +59,13 @@ func TestInWindowSettingsTitlebarClearance(t *testing.T) {
 			host.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 824, SafeTop: 20, SinglePane: true, PhoneLayout: true}
 			settings := New(host)
 			settings.OpenInWindow()
-			tester := ui.NewTester(func(c *ui.Context) {
-				settings.RenderInWindow(c, kit.Colors(c.Theme().Dark))
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				settings.RenderInWindow(kit.Colors(c.Theme().Dark))
 			}, 390, 844)
 			tester.SetTitleBar(ui.TitleBar{Height: 44, Left: 80, Right: 120})
 			tester.Frame()
-			done, ok := tester.Find(host.Tx(nil).SettingsDone())
+			done, ok := tester.Find(host.Tx().SettingsDone())
 			minimumY := float32(20)
 			if desktop {
 				minimumY = 44
@@ -99,8 +102,9 @@ func TestLinkedScheduledTaskOpensWhenItsListArrives(t *testing.T) {
 		s.PickScheduledTasksComputer("studio")
 		s.EnterScheduledTasksPage()
 		s.EditScheduledTask("studio", "nightly")
-		tt := ui.NewTester(func(c *ui.Context) {
-			s.RenderScheduledTasksPage(c, kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: 44})
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			s.RenderScheduledTasksPage(kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: live.Just(float32(44))})
 		}, 1000, 800)
 		tt.Frame()
 		if s.SchedTasks.EditorUI.EditorOpen {

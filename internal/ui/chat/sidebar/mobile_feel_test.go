@@ -1,57 +1,35 @@
 package sidebar
 
 import (
-	"image/png"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 type mobileFeelHost struct {
 	testHost
 	phoneRoot bool
-	touchUI   bool
 	vp        kit.ViewportProfile
 	archived  []string
 	settled   []string
 }
 
-func (h *mobileFeelHost) IsDesktopPlatform() bool     { return !h.phoneRoot }
-func (h *mobileFeelHost) UseTouchUI(*ui.Context) bool { return h.touchUI }
-func (h *mobileFeelHost) UsesPhoneSessionRoot() bool  { return h.phoneRoot }
-func (h *mobileFeelHost) PhoneWorkspace() bool        { return h.phoneRoot }
-func (h *mobileFeelHost) PhoneBottomDockActive() bool { return h.phoneRoot }
-func (h *mobileFeelHost) RuntimeReady() bool          { return false }
-func (h *mobileFeelHost) TouchHapticLight(*ui.Context) {
-}
+func (h *mobileFeelHost) IsDesktopPlatform() bool       { return !h.phoneRoot }
+func (h *mobileFeelHost) UsesPhoneSessionRoot() bool    { return h.phoneRoot }
+func (h *mobileFeelHost) PhoneWorkspace() bool          { return h.phoneRoot }
+func (h *mobileFeelHost) PhoneBottomDockActive() bool   { return h.phoneRoot }
+func (h *mobileFeelHost) RuntimeReady() bool            { return false }
 func (h *mobileFeelHost) Viewport() kit.ViewportProfile { return h.vp }
 func (h *mobileFeelHost) RequestArchiveWithCheck(id string) {
 	h.archived = append(h.archived, id)
 }
 func (h *mobileFeelHost) ToggleSessionSettled(id string) {
 	h.settled = append(h.settled, id)
-}
-
-func saveSidebarSnapshot(t *testing.T, name string, tt *ui.Tester) {
-	t.Helper()
-	dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
-	if dir == "" {
-		return
-	}
-	f, err := os.Create(filepath.Join(dir, name))
-	if err != nil {
-		t.Fatalf("create snapshot %s: %v", name, err)
-	}
-	defer f.Close()
-	if err := png.Encode(f, tt.Image()); err != nil {
-		t.Fatalf("encode snapshot %s: %v", name, err)
-	}
 }
 
 func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
@@ -73,10 +51,8 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 				{ID: "s-rec-5", ProjectID: proj.ID, Title: "iOS 26 Native Scroll Physics", Branch: "main", Status: "idle", UpdatedAt: nowMs - 60_000},
 				{ID: "s-rec-6", ProjectID: proj.ID, Title: "Mesh Relay P2P Diagnostics", Branch: "main", Status: "idle", UpdatedAt: nowMs - 70_000},
 			},
-			motion:   int(kit.MotionSnappy),
 			material: 0,
 		},
-		touchUI: true,
 		vp: kit.ViewportProfile{
 			WindowW:    393,
 			WindowH:    852,
@@ -91,19 +67,18 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 	renderMode := func(dark bool) (*Controller, *ui.Tester) {
 		ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
 		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			tTheme := &ui.Theme{Dark: dark}
-			p := kit.Colors(dark)
-			m := kit.Metrics(false)
-			kit.SetWorkspacePresentation(c, false, false, true)
-			kit.SetMotionContext(c, kit.MotionSnappy)
-			ui.Box(c).Fill().Background(kit.PhonePageCanvas(dark, p)).Children(func() {
-				kit.RenderPhoneLiquidBackdrop(c, "test-liquid-backdrop", dark, p, true)
-				ui.Column(c).Fill().ZIndex(1).Children(func() {
-					ctrl.RenderBody(c, tTheme, p, m, 0)
+		tt := ui.NewTesterWith(func() {
+			kit.InLook(func() { kit.SetWorkspacePresentation(false, false, true) }, func() {
+				dark := kit.IsDark()
+				p := kit.Colors(dark)
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(kit.PhonePageCanvas(dark, p))).Children(func() {
+					kit.RenderPhoneLiquidBackdrop(dark, p)
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1)).Children(func() {
+						ctrl.RenderBody(p, live.Just(float32(0)))
+					})
 				})
 			})
-		}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: dark})
+		}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: dark, Now: now})
 		tt.SetInsets(59, 0, 34, 0)
 		tt.Frame()
 		tt.Frame()
@@ -120,20 +95,20 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 	cy := rowRect.Y + rowRect.H/2
 
 	// Drag the row left to reveal the Archive + Settle action tiles.
-	tt.FingerDown(310, cy)
+	tt.FingerDown(ui.Point{X: 310, Y: cy})
 	tt.Frame()
 	for i := 1; i <= 10; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.FingerMove(310-float32(i)*17, cy)
+		tt.FingerMove(ui.Point{X: 310 - float32(i)*17, Y: cy})
 		tt.Frame()
 	}
-	tt.FingerUp(140, cy)
+	tt.FingerUp(ui.Point{X: 140, Y: cy})
 	for range 12 {
 		tt.Advance(30 * time.Millisecond)
 		tt.Frame()
 	}
 
-	tx := host.Tx(nil)
+	tx := host.Tx()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentArchiveSession()); !ok {
 		t.Fatalf("expected Archive swipe tile after left drag; texts=%v", tt.Texts())
 	}
@@ -144,11 +119,11 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 
 	// Press and drag partway closed: verify the sliding card stays crisp white
 	// and never turns translucent gray or leaks red archive pixels through.
-	tt.FingerDown(120, cy)
+	tt.FingerDown(ui.Point{X: 120, Y: cy})
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	tt.FingerMove(190, cy)
+	tt.FingerMove(ui.Point{X: 190, Y: cy})
 	tt.Frame()
 	saveSidebarSnapshot(t, "tablet-sessions-light-swiped-pressed.png", tt)
 
@@ -162,7 +137,7 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 	if r8 < 235 || g8 < 235 || b8 < 235 || int(r8)-int(g8) > 15 {
 		t.Fatalf("expected opaque bright card surface while dragging/pressing swiped row, got RGB(%d,%d,%d) at (%d,%d)", r8, g8, b8, sampleX, sampleY)
 	}
-	tt.FingerUp(190, cy)
+	tt.FingerUp(ui.Point{X: 190, Y: cy})
 	for range 12 {
 		tt.Advance(30 * time.Millisecond)
 		tt.Frame()
@@ -172,14 +147,14 @@ func TestTabletSessionsSwipeOpaqueBacking(t *testing.T) {
 	_, ttDark := renderMode(true)
 	if darkRow, ok := ttDark.Find("Publish New Version"); ok {
 		dcy := darkRow.Y + darkRow.H/2
-		ttDark.FingerDown(310, dcy)
+		ttDark.FingerDown(ui.Point{X: 310, Y: dcy})
 		ttDark.Frame()
 		for i := 1; i <= 10; i++ {
 			ttDark.Advance(16 * time.Millisecond)
-			ttDark.FingerMove(310-float32(i)*17, dcy)
+			ttDark.FingerMove(ui.Point{X: 310 - float32(i)*17, Y: dcy})
 			ttDark.Frame()
 		}
-		ttDark.FingerUp(140, dcy)
+		ttDark.FingerUp(ui.Point{X: 140, Y: dcy})
 		for range 12 {
 			ttDark.Advance(30 * time.Millisecond)
 			ttDark.Frame()

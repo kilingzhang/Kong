@@ -1,13 +1,14 @@
 package shell
 
 import (
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 type ToastQueue struct {
@@ -15,10 +16,9 @@ type ToastQueue struct {
 	Closes  []string
 }
 
-// QueueToast posts a toast from a callback that has no ui.Context, such as an
-// RPC completion or a tray action. The next frame of whichever window renders
-// the toast viewport hands it to that window, so the result appears where the
-// user is looking instead of in a hidden or occluded window.
+// QueueToast posts a toast from outside a window, such as an RPC completion or a
+// tray action. The window that the user looks at takes it, so that the result
+// does not appear in a hidden or occluded one.
 func (ctl *Controller) QueueToast(kind, title, body string) {
 	if strings.TrimSpace(title) == "" && strings.TrimSpace(body) == "" {
 		return
@@ -47,7 +47,7 @@ func (ctl *Controller) QueueErrorToast(err error) {
 		if ctl.DiagEnabled() {
 			ctl.RecordDiag("ui", "error_toast", DiagnosticErrorFields(err))
 		}
-		ctl.QueueToast("error", ctl.host.Messages(nil).NotifStatusError(), msg)
+		ctl.QueueToast("error", ctl.host.Tx().NotifStatusError(), msg)
 	}
 }
 
@@ -99,130 +99,129 @@ func (ctl *Controller) dropPendingToast(id string) {
 	ctl.Toasts.Pending = kept
 }
 
-func (ctl *Controller) flushQueuedToasts(c *ui.Context) {
+// takeToasts hands the toasts that wait to the window it is called in. A window
+// in the background leaves them to the one that the user looks at.
+func (ctl *Controller) takeToasts(c *ui.Context) {
 	if len(ctl.Toasts.Pending) == 0 && len(ctl.Toasts.Closes) == 0 {
 		return
 	}
-	// A background window must not consume a toast the focused window should
-	// show, or the result lands behind the window the user is looking at.
-	if w := mygo.FocusedWindow(); w != nil && !w.IsDestroyed() && !c.WindowActive() {
+	if w := mygo.FocusedWindow(); w != nil && !w.IsDestroyed() && !c.WindowActive().Peek() {
 		return
 	}
-	closes := ctl.Toasts.Closes
-	ctl.Toasts.Closes = nil
+	closes, pending := ctl.Toasts.Closes, ctl.Toasts.Pending
+	ctl.Toasts = ToastQueue{}
 	for _, id := range closes {
 		c.CloseToast(id)
 	}
-	pending := ctl.Toasts.Pending
-	ctl.Toasts.Pending = nil
 	for _, t := range pending {
 		c.AddToast(t)
 	}
 }
 
-// noticePlace is where messages of the app stand, and their room at the top.
-// The user picks one of six places, from the top left to the bottom right. A
-// phone has the dock, the composer, and the home indicator at the bottom, so
-// there they stand below the top bar, and below the bar of a picture or a video
-// that fills the screen.
-func (ctl *Controller) noticePlace(vp kit.ViewportProfile) (pos int, topPad float32) {
-	topPad = max(float32(16), vp.SafeTop+8)
+// noticeRoom is where the messages of the app stand, and their room to the edges
+// of the window: 0 to 2 are at its top, from left to right, and 3 to 5 at its
+// bottom.
+type noticeRoom struct {
+	pos                      int
+	top, right, bottom, left float32
+}
+
+func (r noticeRoom) atTop() bool { return r.pos < 3 }
+
+// noticeRoom is where the user has messages stand. A phone has the dock, the
+// composer, and the home indicator at the bottom, so there they stand below the
+// top bar, and below the bar of a picture or a video that fills the screen.
+func (ctl *Controller) noticeRoom() noticeRoom {
+	vp := ctl.host.Viewport()
+	r := noticeRoom{
+		pos: ctl.host.Prefs().Notifications.Position,
+		top: max(16, vp.SafeTop+8), right: max(16, vp.SafeRight+8), bottom: max(16, vp.SafeBottom+8), left: max(16, vp.SafeLeft+8),
+	}
 	if vp.IsCompact() {
 		below := kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform()) + kit.PhoneTopBarRowHeight + 4
 		if ctl.host.HasOpenMediaModal() {
 			below += kit.PhoneTopBarRowHeight
 		}
-		return 1, max(topPad, below)
+		r.pos, r.top = 1, max(r.top, below)
 	}
-	return ctl.host.Prefs().Notifications.Position, topPad
+	return r
 }
 
-// RenderWindowPillToasts replaces MyGo's default rectangular window toast viewport
-// with the Lenso Pill Toast component for all c.Toast / c.ToastAction calls.
-func (ctl *Controller) RenderWindowPillToasts(c *ui.Context, p kit.Palette) {
-	ctl.flushQueuedToasts(c)
-	tx := ctl.host.Messages(c)
-	disableMotion := ctl.host.MotionDisabled(c)
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		vp := ctl.host.Viewport()
-		if vp.WindowW == 0 {
-			vp = ctl.host.UpdateViewportProfile(c)
+// width is the room that a message has in a window as wide as this one.
+func (ctl *Controller) noticeWidth(r noticeRoom) float32 {
+	return max(180, ctl.host.Viewport().WindowW-r.left-r.right)
+}
+
+// place has the messages in el, which fills the window, stand where room says,
+// and the pointer reach what is beside them.
+func (r noticeRoom) place() s.Attr {
+	down, across := s.Start, s.Start
+	if !r.atTop() {
+		down = s.End
+	}
+	switch r.pos % 3 {
+	case 1:
+		across = s.Center
+	case 2:
+		across = s.End
+	}
+	return s.Of(s.Padding(r.top, r.right, r.bottom, r.left), s.Justify(down), s.Align(across))
+}
+
+// RenderToasts shows the toasts of the window, those that the engine keeps
+// (Context.Toast) and those that wait for a window, as pills.
+func (ctl *Controller) RenderToasts(p kit.Palette) {
+	c, tx := ui.Current(), ctl.host.Tx()
+	live.Sync(func() { ctl.takeToasts(c) })
+	ui.Watch(c.WindowActive().Get, func(active, _ bool) {
+		if active {
+			ctl.takeToasts(c)
 		}
-		pos, topPad := ctl.noticePlace(vp)
-		rightPad := max(float32(16), vp.SafeRight+8)
-		bottomPad := max(float32(16), vp.SafeBottom+8)
-		leftPad := max(float32(16), vp.SafeLeft+8)
-		if vp.IsCompact() && slices.ContainsFunc(toasts, func(ts ui.Toast) bool { return ts.Action != "" }) {
+	})
+
+	acting := ui.NewSignal(0) // how many of them have a button
+	room := live.Of(func() noticeRoom {
+		r := ctl.noticeRoom()
+		if vp := ctl.host.Viewport(); vp.IsCompact() && acting.Get() > 0 {
 			// A notice with a button stands above the bottom bar, in reach of the thumb.
-			hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
-			pos, bottomPad = 4, kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)-4
+			home, keyboard := kit.PhoneBottomInsets(vp)
+			r.pos, r.bottom = 4, kit.PhoneDockScrollPadBottom(vp, home, keyboard)-4
 		}
-		viewport.Padding(topPad, rightPad, bottomPad, leftPad).Gap(8)
-		if pos < 3 {
-			viewport.Justify(ui.Start)
-		} else {
-			viewport.Justify(ui.End)
-		}
-		switch pos % 3 {
-		case 0:
-			viewport.AlignItems(ui.Start)
-		case 1:
-			viewport.AlignItems(ui.Center)
-		default:
-			viewport.AlignItems(ui.End)
-		}
-		if len(toasts) == 0 {
-			return
-		}
-		availW := max(float32(180), vp.WindowW-leftPad-rightPad)
-		if availW <= 0 {
-			availW = 420
-		}
-		exitY := float32(10)
-		if pos < 3 {
-			exitY = -10
-		}
-		for _, ts := range toasts {
-			parts := ui.ToastBase(c, ts)
-			if !disableMotion {
-				parts.Root.Transition(ui.ElementTransition{
-					Position:     true,
-					Duration:     180 * time.Millisecond,
-					ExitDuration: 135 * time.Millisecond,
-					Ease:         kit.MotionEaseOut,
-					Exit:         &ui.Motion{Y: exitY, Scale: 0.95, Opacity: 0},
-				})
+		return r
+	})
+	ui.ToastViewportBase(func(all ui.Element) {
+		all.PassThrough(true).Style(s.Position(s.Absolute), s.Insets(0), s.Gap(8), live.Style(func() s.Attr { return room().place() }))
+	}, func(t ui.ToastParts) {
+		acts := false
+		count := func(on bool) {
+			if on == acts {
+				return
 			}
-			seq := ui.Local(parts.Root, "win-toast-seq", func() uint64 { return uint64(c.Now().UnixNano()) | 1 })
-			shown := ui.Local(parts.Root, "win-toast-at", func() time.Time { return c.Now() })
-			exp := ui.Local(parts.Root, "win-toast-exp", func() bool { return false })
-			parts.Root.Children(func() {
-				kit.RenderPillToastCard(c, kit.PillToastCardArgs{
-					Palette:     p,
-					CardKey:     "win-toast-" + ts.ID,
-					InstanceSeq: *seq,
-					Model: kit.PillToastModel{
-						ID:          ts.ID,
-						Title:       ts.Title,
-						Body:        ts.Description,
-						Status:      ts.Type,
-						ActionLabel: ts.Action,
-						OnAction:    ts.OnAction,
-						OnClose:     func() { c.CloseToast(ts.ID) },
-					},
-					Expanded:       *exp,
-					OnToggleExpand: func() { *exp = !*exp },
-					CloseLabel:     tx.NotifDismiss(),
-					ExpandHint:     tx.PillExpandDetails(),
-					CollapseHint:   tx.PillCollapseDetails(),
-					Pos:            pos,
-					ShownAt:        *shown,
-					DisableMotion:  disableMotion,
-					GlassMaterial:  *ctl.host.MaterialPtr() == 0,
-					SheetAnim:      ctl.host.GestureSheetAnim(c),
-					AvailW:         availW,
-				})
+			acts = on
+			acting.Update(func(n int) int {
+				if on {
+					return n + 1
+				}
+				return n - 1
 			})
 		}
+		ui.Watch(func() bool { return t.Now().Action != "" }, func(on, _ bool) { count(on) })
+		ui.OnCleanup(func() { count(false) })
+
+		open := ui.NewSignal(false)
+		kit.PillNoticeMotion(t.Root, ui.Untrack(func() bool { return room().atTop() })).Children(func() {
+			kit.RenderPillToastCard(kit.PillToastCardArgs{
+				Palette: p, CloseLabel: tx.NotifDismiss(), ExpandHint: tx.PillExpandDetails(), CollapseHint: tx.PillCollapseDetails(),
+				Model: func() kit.PillToastModel {
+					now := t.Now()
+					return kit.PillToastModel{
+						ID: now.ID, Title: now.Title, Body: now.Description, Status: now.Type,
+						ActionLabel: now.Action, OnAction: now.OnAction, OnClose: t.Dismiss,
+					}
+				},
+				AvailW:   func() float32 { return ctl.noticeWidth(room()) },
+				Expanded: open.Get, OnToggleExpand: func() { open.Set(!open.Peek()) },
+			})
+		})
 	})
 }

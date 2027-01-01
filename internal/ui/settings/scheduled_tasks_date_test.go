@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -93,9 +94,9 @@ func TestScheduledTasksPageShowsEveryComputer(t *testing.T) {
 		"broken": {Err: "it did not answer"},
 	}
 	s, tx := New(host), locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.RenderScheduledTasksPage(c, kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: 44})
-	}, 1000, 800)
+	tt := ui.NewTesterWith(func() {
+		s.RenderScheduledTasksPage(kit.Colors(kit.IsDark()), ScheduledTasksPageArgs{HeaderH: live.Just(float32(44))})
+	}, 1000, 800, ui.TesterOptions{Now: time.Now()})
 	for range 5 {
 		tt.Frame()
 	}
@@ -110,7 +111,7 @@ func TestScheduledTasksPageShowsEveryComputer(t *testing.T) {
 	if sw, ok := tt.AccessByRole(ui.RoleSwitch, tx.SchedTaskEnableLabelFmt("Send the invoice")); !ok || sw.Checked {
 		t.Errorf("the switch of a task that is over: found %v, on %v", ok, sw.Checked)
 	} else {
-		tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	}
 	tt.Frame()
 	ed := &s.SchedTasks.EditorUI

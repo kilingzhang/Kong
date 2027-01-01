@@ -1,14 +1,13 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
 	"iter"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -19,18 +18,14 @@ func NewAgentSessionView() *SessionView {
 			ItemByTurnAndID: make(map[string]*AgentRenderItem),
 			TurnStatus:      make(map[string]string),
 			Disclosures: agentchat.SessionDisclosureCore{
-				ExpandedThoughts:   make(map[string]bool),
-				ExpandedTools:      make(map[string]bool),
-				ExpandedToolFull:   make(map[string]bool),
-				ToolCompactHeights: make(map[string]float32),
-				ToolNavOpen:        make(map[string]*bool),
-				ToolSectionOffsets: make(map[string][]float32),
-				TurnStartedAtMs:    make(map[string]int64),
-				TurnDurationMs:     make(map[string]int64),
-				TurnCompletedAtMs:  make(map[string]int64),
+				ExpandedThoughts:  make(map[string]bool),
+				ExpandedTools:     make(map[string]bool),
+				ExpandedToolFull:  make(map[string]bool),
+				TurnStartedAtMs:   make(map[string]int64),
+				TurnDurationMs:    make(map[string]int64),
+				TurnCompletedAtMs: make(map[string]int64),
 			},
 		},
-		ToolScrolls: make(map[string]*ui.ScrollState),
 	}
 }
 
@@ -41,6 +36,16 @@ func (s *FrontendState) EnsureSessionView(sessionID string) *SessionView {
 		s.Sessions[sessionID] = sv
 	}
 	return sv
+}
+
+// adoptSessionView has a session that the computer just made go on with the view
+// that the chat began with, emptied, so that the pane stays as it is.
+func (s *FrontendState) adoptSessionView(sessionID string, began *SessionView) *SessionView {
+	if s.Sessions[sessionID] == nil && began != nil {
+		*began = *NewAgentSessionView()
+		s.Sessions[sessionID] = began
+	}
+	return s.EnsureSessionView(sessionID)
 }
 
 func (sv *SessionView) isToolExpanded(it *AgentRenderItem) bool {
@@ -93,82 +98,23 @@ func (sv *SessionView) setToolFullExpanded(it *AgentRenderItem, full bool) {
 	}
 }
 
-func (sv *SessionView) ToolScrollState(itemID string) *ui.ScrollState {
-	if sv.ToolScrolls == nil {
-		sv.ToolScrolls = make(map[string]*ui.ScrollState)
+// toolCard is what the tool card with this key keeps for its user.
+func (sv *SessionView) toolCard(key string) *toolcards.CardState {
+	if sv.ToolCards == nil {
+		sv.ToolCards = make(map[string]*toolcards.CardState)
 	}
-	st := sv.ToolScrolls[itemID]
+	st := sv.ToolCards[key]
 	if st == nil {
-		st = &ui.ScrollState{}
-		sv.ToolScrolls[itemID] = st
+		st = &toolcards.CardState{}
+		sv.ToolCards[key] = st
 	}
 	return st
-}
-
-func (sv *SessionView) ToolNavOpenPtr(navKey string) *bool {
-	if sv.Disclosures.ToolNavOpen == nil {
-		sv.Disclosures.ToolNavOpen = make(map[string]*bool)
-	}
-	ptr := sv.Disclosures.ToolNavOpen[navKey]
-	if ptr == nil {
-		b := false
-		ptr = &b
-		sv.Disclosures.ToolNavOpen[navKey] = ptr
-	}
-	return ptr
-}
-
-func (sv *SessionView) ToggleToolNav(navKey string) {
-	ptr := sv.ToolNavOpenPtr(navKey)
-	next := !*ptr
-	if next {
-		for _, other := range sv.Disclosures.ToolNavOpen {
-			if other != nil {
-				*other = false
-			}
-		}
-	}
-	*ptr = next
-}
-
-func (sv *SessionView) CloseToolNavsForItem(itemID string) {
-	prefix := itemID + ":"
-	for k, ptr := range sv.Disclosures.ToolNavOpen {
-		if strings.HasPrefix(k, prefix) && ptr != nil {
-			*ptr = false
-		}
-	}
-	delete(sv.Disclosures.ToolSectionOffsets, itemID)
-}
-
-func (sv *SessionView) SetToolSectionOffsets(itemID string, offsets []float32) {
-	if sv.Disclosures.ToolSectionOffsets == nil {
-		sv.Disclosures.ToolSectionOffsets = make(map[string][]float32)
-	}
-	cp := make([]float32, len(offsets))
-	copy(cp, offsets)
-	sv.Disclosures.ToolSectionOffsets[itemID] = cp
-}
-
-func (sv *SessionView) GetToolSectionOffset(itemID string, idx int) float32 {
-	if sv.Disclosures.ToolSectionOffsets == nil {
-		return 0
-	}
-	offs := sv.Disclosures.ToolSectionOffsets[itemID]
-	if idx < 0 || idx >= len(offs) || offs[idx] < 0 {
-		return 0
-	}
-	return offs[idx]
 }
 
 func (s *FrontendState) EnsurePaneView(blockID string) *PaneView {
 	pv := s.Panes[blockID]
 	if pv == nil {
-		pv = &PaneView{
-			Creating: paneCreatingSessionState{
-				PinnedBottom: true,
-			},
-		}
+		pv = &PaneView{}
 		s.Panes[blockID] = pv
 	}
 	return pv

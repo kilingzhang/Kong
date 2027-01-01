@@ -3,8 +3,11 @@ package workspace
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The sides of the app stand in a slim column on the window's left edge, as high
@@ -18,7 +21,7 @@ type SidesHost interface {
 	// kit.WindowKindWorkflows, kit.WindowKindSchedules, or "" for the sessions.
 	ShowSide(side string)
 	// RenderSideUtilities draws the buttons at the bottom of the column.
-	RenderSideUtilities(c *ui.Context, t *ui.Theme, p kit.Palette)
+	RenderSideUtilities(p kit.Palette)
 	// SetSideColumnHidden folds the column away or brings it back, and keeps
 	// that for the next start.
 	SetSideColumnHidden(hidden bool)
@@ -34,8 +37,8 @@ const sideTileRadius = float32(8)
 // windowButtonsWidth is what the window's own buttons take at the left of its
 // title bar: nothing in full screen and on other systems. They keep their size
 // when the interface is drawn smaller.
-func (w *Controller) windowButtonsWidth(c *ui.Context) float32 {
-	if left := float32(c.TitleBar().Left); w.IsDesktopPlatform() && left > 0 {
+func (w *Controller) windowButtonsWidth() float32 {
+	if left := w.TitleBar().Left; left > 0 {
 		return max(72, left-2)
 	}
 	return 0
@@ -44,8 +47,8 @@ func (w *Controller) windowButtonsWidth(c *ui.Context) float32 {
 // cornerFree reports whether the window's top left corner has none of its
 // buttons: in full screen, and on systems that have them at the right. The
 // column is as high as the window then, and the title bar starts beside it.
-func (w *Controller) cornerFree(c *ui.Context) bool {
-	return w.IsDesktopPlatform() && w.windowButtonsWidth(c) == 0
+func (w *Controller) cornerFree() bool {
+	return w.IsDesktopPlatform() && w.windowButtonsWidth() == 0
 }
 
 // SideWidth is what the column and the session list take of a window.
@@ -82,14 +85,14 @@ func (w *Controller) ToggleSideColumn() {
 	w.host.RefreshMain()
 }
 
-// sideColumnTogglePlace is where Kong's mark starts in the title bar while the
+// markPlace is where Kong's mark starts in the title bar while the
 // column does not have it, and how much of it there is.
-func (w *Controller) sideColumnTogglePlace(c *ui.Context, barH, progress float32) (left, shown float32) {
-	left = max(SideColumnWidth*progress, w.windowButtonsWidth(c)) + 8
+func (w *Controller) markPlace(barH, progress float32) (left, shown float32) {
+	left = max(SideColumnWidth*progress, w.windowButtonsWidth()) + 8
 	switch {
-	case !w.columnHasMark(c, barH):
+	case !w.columnHasMark(barH):
 		return left, 1
-	case w.cornerFree(c):
+	case w.cornerFree():
 		// The column goes over this place with its own mark, so this one comes
 		// when that has left.
 		return 8, max(0, 1-SideColumnWidth*progress/8)
@@ -97,49 +100,55 @@ func (w *Controller) sideColumnTogglePlace(c *ui.Context, barH, progress float32
 	return left, 1 - progress
 }
 
-// renderSidePeek slides the folded column over the list while the pointer is at
-// the window's left edge or on the column, until a side is picked.
-func (w *Controller) renderSidePeek(c *ui.Context, shell ui.Element, t *ui.Theme, p kit.Palette, h, columnShown float32) {
-	if !w.SideColumnHidden() || columnShown > 0 {
-		w.sidePeek, w.peekDone = false, false
-		return
-	}
-	zone := ui.Box(c.Key("side-peek")).Absolute().Left(0).Top(h).Bottom(0)
-	over := zone.Hovered()
-	side := w.EnsureLayout().Side()
-	switch {
-	case !over:
-		w.sidePeek, w.peekDone = false, false
-	case !w.sidePeek && !w.peekDone:
-		w.sidePeek, w.peekSide = true, side
-	case w.sidePeek && side != w.peekSide:
-		w.sidePeek, w.peekDone = false, true
-	}
-	if w.sidePeek {
-		zone.Width(SideColumnWidth)
-	} else {
-		zone.Width(6)
-	}
-	progress := kit.BoolToFloat(w.sidePeek)
-	if kit.MotionDisabled(w.host.Motion(), c) {
-		progress = shell.Jump("side-peek", progress)
-	} else {
-		progress = shell.AnimateTo("side-peek", progress, kit.SidebarAnimation(kit.MotionMode(w.host.Motion())))
-	}
-	if progress <= 0.001 {
-		return
-	}
-	_, surface, _, _ := w.host.MainSurfaces(t, p)
+// renderPeek slides the folded column over the list while the pointer is at the
+// window's left edge or on the column, until a side is picked.
+func (f *shell) renderPeek() {
+	live.Show(func() bool { return !f.compact() && f.SideColumnHidden() && f.column.Get() <= 0 }, func() {
+		zone := ui.Box().Key("side-peek").Style(s.Position(s.Absolute), s.Left(0), s.Top(f.barH), s.Bottom(0), s.Width(func() float32 {
+			if f.peeks.Get() {
+				return SideColumnWidth
+			}
+			return 6
+		}))
+		type look struct {
+			over bool
+			side string
+		}
+		over, picked, from := kit.Over(zone), false, ""
+		ui.Watch(live.Of(func() look { return look{over(), f.EnsureLayout().Side()} }), func(now, _ look) {
+			switch {
+			case !now.over:
+				f.peeks.Set(false)
+				picked = false
+			case f.peeks.Peek() && now.side != from:
+				f.peeks.Set(false)
+				picked = true
+			case !f.peeks.Peek() && !picked:
+				f.peeks.Set(true)
+				from = now.side
+			}
+		})
+		out := kit.SidebarProgress(f.peeks.Get, kit.MotionContextMode())
+		_, surface, _, _ := f.host.MainSurfaces(f.t, f.p)
+		zone.Children(func() {
+			ui.Show(func() bool { return out.Get() > 0.001 }, func() {
+				ui.Column().Key("side-peek-panel").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(SideColumnWidth), s.Background(solid(f.p, surface)),
+					s.X(func() float32 { return (out.Get() - 1) * (SideColumnWidth + 24) }),
+					s.Dynamic(func() s.Attr {
+						return s.Shadow(s.BoxShadow{X: 6, Blur: 22, Color: s.RGBA(0, 0, 0, .16*max(0, min(1, out.Get())))})
+					})).Children(func() { f.renderSideColumn(sideColumn{width: live.Just(SideColumnWidth), peek: true}) })
+			})
+		})
+	})
+}
+
+// solid is what a surface looks like over the canvas.
+func solid(p kit.Palette, surface s.Color) s.Color {
 	if surface.A < 255 {
 		surface = p.Canvas.Mix(surface, float32(surface.A)/255)
 	}
 	surface.A = 255
-	zone.Children(func() {
-		ui.Column(c.Key("side-peek-panel")).Absolute().Left(0).Top(0).Bottom(0).Width(SideColumnWidth).Background(surface).
-			Translate((progress-1)*(SideColumnWidth+24), 0).Shadow(6, 0, 22, 0, ui.RGBA(0, 0, 0, .16*progress)).Children(func() {
-			w.renderSideColumn(c, t, p, sideColumnArgs{width: SideColumnWidth, peek: true})
-		})
-	})
+	return surface
 }
 
 // Kong's mark is drawn on seven by seven squares, so it is sharp at multiples
@@ -161,11 +170,11 @@ func (w *Controller) sideColumnTop(barH float32) float32 {
 // columnHasMark reports whether the column is high enough for Kong's mark over
 // its five sides and its buttons, seven at most, all at the standard size. In a
 // lower window the mark is in the title bar.
-func (w *Controller) columnHasMark(c *ui.Context, barH float32) bool {
-	if w.cornerFree(c) {
+func (w *Controller) columnHasMark(barH float32) bool {
+	if w.cornerFree() {
 		barH = 0
 	}
-	tile := kit.WorkspaceControlSize(c, kit.SideColumnTileSize)
+	tile := kit.WorkspaceControlSize(kit.SideColumnTileSize)
 	return w.host.Viewport().UsableH >= w.sideColumnTop(barH)+6*(tile+4)+7*(tile+2)+8
 }
 
@@ -179,179 +188,161 @@ func (w *Controller) sideColumnTip(label string) string {
 
 // kongMark draws Kong's mark on the button b. Under the pointer it turns into
 // the sidebar icon when the button folds the column.
-func (w *Controller) kongMark(c *ui.Context, t *ui.Theme, p kit.Palette, b ui.Element, size float32, folds bool) {
-	motionOff := kit.MotionDisabled(w.host.Motion(), c)
-	turn := kit.BoolToFloat(folds && kit.TouchHover(c, b))
-	if motionOff {
-		turn = b.Jump("turn", turn)
-	} else {
-		turn = b.AnimateTo("turn", turn, ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.PixelEaseOut})
-	}
-	ui.Box(c.Key("logo")).Absolute().Fill().Center().Opacity(1 - turn).Children(func() {
-		kit.RenderPixelKongMark(c, size, t.Dark, p, w.host.AnySessionRunning(), motionOff)
+func (d *pen) kongMark(b ui.Element, size float32, folds bool) {
+	over := kit.Over(b)
+	turn := kit.Moving(func() float32 { return kit.BoolToFloat(folds && over()) }, ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.PixelEaseOut}, d.still)
+	center := s.Of(everywhere, s.Align(s.Center), s.Justify(s.Center))
+	ui.Box().Key("logo").Style(center, s.Opacity(func() float32 { return 1 - turn.Get() })).Children(func() {
+		kit.RenderPixelKongMark(size, d.t.Dark, d.p, live.Of(d.host.AnySessionRunning), d.still)
 	})
-	if turn > 0 {
-		ui.Box(c.Key("icon")).Absolute().Fill().Center().Opacity(turn).Children(func() { kit.SidebarIcon.StandardView(c, p.Text) })
-	}
+	ui.Show(func() bool { return turn.Get() > 0 }, func() {
+		ui.Box().Key("icon").Style(center, s.Opacity(turn.Get)).Children(func() { kit.SidebarIcon.StandardView(d.p.Text) })
+	})
 }
 
 // renderColumnMark draws Kong's mark at the top of the column. It folds the
 // column away, and in the drawer of a narrow window it takes the list to its top.
-func (w *Controller) renderColumnMark(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	tx := w.host.Tx(c)
-	drawer := w.NavA.CompactWorkspace
-	size := kit.SideColumnTile(c, w.host.Viewport())
-	btn := ui.ButtonBase(c.Key("kong")).Size(size, size).Shrink(0).Margin(0, 0, 4, 0).Radius(sideTileRadius).Center()
-	if drawer {
-		btn.Label("Kong").TabStop(false).FocusRing(false)
-	} else {
-		btn.Label(tx.HideSideColumn())
-		kit.TooltipBeside(c, btn, w.sideColumnTip(tx.HideSideColumn()))
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if kit.TouchHover(c, btn) {
-			btn.Background(p.Hover)
+func (d *pen) renderColumnMark() {
+	live.From(func() bool { return d.NavA.CompactWorkspace }, func(drawer bool) {
+		size := live.Of(func() float32 { return kit.SideColumnTile(d.host.Viewport()) })
+		btn := ui.ButtonBase().Key("kong").Style(s.Width(size), s.Height(size), s.NoShrink(true), s.MarginBottom(4), s.Radius(sideTileRadius))
+		if drawer {
+			btn.Label("Kong").TabStop(false).FocusRing(false)
+		} else {
+			btn.Label(d.tx.HideSideColumn()).Style(kit.Hovered(s.Background(d.p.Hover)), s.Pressed(s.Background(d.p.Pressed)))
+			kit.TooltipBeside(btn, d.sideColumnTip(d.tx.HideSideColumn()))
 		}
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.94, kit.MotionDisabled(w.host.Motion(), c))
-	btn.Children(func() { w.kongMark(c, t, p, btn, columnMark, !drawer) })
-	btn.OnClick(func() {
-		if !drawer {
-			w.TouchHapticSelection(c)
-			w.ToggleSideColumn()
-		} else if w.host.SidebarListScrollY() > 1 {
-			w.TouchHapticLight(c)
-			w.host.ScrollSidebarListToTop(kit.MotionDisabled(w.host.Motion(), c))
-			c.Invalidate()
-		}
-	})
-}
-
-// sideColumnToggle draws Kong's mark in the title bar while the column, which
-// has it otherwise, is folded away or too low for it, and as much of its name as
-// name says. It folds the column and brings it back. shown is how much of the
-// mark there is.
-func (w *Controller) sideColumnToggle(c *ui.Context, t *ui.Theme, p kit.Palette, h, left, name, shown float32) {
-	if shown <= 0.001 {
-		return
-	}
-	tx := w.host.Tx(c)
-	safeTop, _, _, safeLeft := c.SafeArea()
-	hidden := w.SideColumnHidden()
-	label := tx.HideSideColumn()
-	if hidden {
-		label = tx.ShowSideColumn()
-	}
-	leaving := !hidden && shown < 1
-	const mark = float32(16)
-	height := w.TouchControlSize(c, 28)
-	pad := (height - mark) / 2
-	motionOff := kit.MotionDisabled(w.host.Motion(), c)
-	b := ui.ButtonBase(c.Key("side-column-toggle")).Row().Absolute().Left(safeLeft+left).Top(safeTop+(h-height)/2).Height(height).Radius(8).
-		Padding(0, pad).Gap(6).AlignItems(ui.Center).Label(label).Tooltip(w.sideColumnTip(label)).
-		Opacity(shown).IgnoreInput(leaving).AccessHidden(leaving)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, b, 0.96, motionOff)
-	b.Children(func() {
-		ui.Box(c.Key("mark")).Size(mark, mark).Shrink(0).Children(func() {
-			w.kongMark(c, t, p, b, titleBarMark, true)
-			if hidden && !w.sidePeek && w.EnsureLayout().Side() != kit.WindowKindBots && w.host.BotsWaiting() {
-				kit.RenderStatusDot(c.Key("news"), 7, p.Info).Absolute().Top(-3).Right(-4).IgnoreInput(true).Label(tx.BotsSideNew())
+		kit.ApplyTouchPressScale(btn, 0.94, d.still)
+		btn.Children(func() { d.kongMark(btn, columnMark, !drawer) }).OnClick(func() {
+			if !drawer {
+				kit.PlayTouchHapticSelection()
+				d.ToggleSideColumn()
+			} else if d.host.SidebarListScrollY() > 1 {
+				kit.PlayTouchHapticLight()
+				d.host.ScrollSidebarListToTop()
 			}
 		})
-		if name > 0 {
-			ui.Text(c, "Kong").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Opacity(name)
-		}
-	})
-	b.OnClick(func() {
-		w.TouchHapticSelection(c)
-		w.ToggleSideColumn()
 	})
 }
 
-type sideColumnArgs struct {
-	// barH is the height of the title bar over the column.
-	barH, width float32
+// renderMark draws Kong's mark in the title bar while the column, which has it
+// otherwise, is folded away or too low for it, and as much of its name as there
+// is room for. It folds the column and brings it back.
+func (f *shell) renderMark() {
+	const mark = float32(16)
+	tx, p := f.tx, f.p
+	height := kit.WorkspaceControlSize(28)
+	label := live.Of(func() string {
+		if f.SideColumnHidden() {
+			return tx.ShowSideColumn()
+		}
+		return tx.HideSideColumn()
+	})
+	leaving := live.Of(func() bool { return !f.SideColumnHidden() && f.at().markShown < 1 })
+	b := ui.ButtonBase().Key("side-column-toggle").Style(s.Position(s.Absolute), s.Height(height), s.Radius(8), s.Padding(0, (height-mark)/2), s.Gap(6),
+		s.Left(func() float32 { return f.at().mark }), s.Top(func() float32 { return (f.barH() - height) / 2 }), s.Opacity(func() float32 { return f.at().markShown }),
+		kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))).
+		Label(label).Tooltip(live.Of(func() string { return f.sideColumnTip(label()) })).IgnoreInput(leaving).AccessHidden(leaving)
+	kit.ApplyTouchPressScale(b, 0.96, f.still)
+	b.Children(func() {
+		ui.Box().Key("mark").Style(s.Width(mark), s.Height(mark), s.NoShrink(true)).Children(func() {
+			f.kongMark(b, titleBarMark, true)
+			live.Show(func() bool {
+				return f.SideColumnHidden() && !f.peeks.Get() && f.EnsureLayout().Side() != kit.WindowKindBots && f.host.BotsWaiting()
+			}, func() {
+				kit.RenderStatusDot(7, p.Info).Key("news").Style(s.Position(s.Absolute), s.Top(-3), s.Right(-4)).IgnoreInput(true).Label(tx.BotsSideNew())
+			})
+		})
+		ui.Show(func() bool { return f.at().name > 0 }, func() {
+			ui.Text("Kong").Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Opacity(func() float32 { return f.at().name }))
+		})
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		f.ToggleSideColumn()
+	})
+}
+
+// sideColumn is the column as one of its places shows it.
+type sideColumn struct {
+	// barH is the height of the title bar over the column, nil for none.
+	barH, width func() float32
 	// over and under are the parts of the screen's edge the column only colors.
-	over, under float32
+	over, under func() float32
 	// beside is the color of the content's title bar when the content is next to
 	// the column, so that the bar is one piece. It is clear beside a list.
-	beside ui.Color
+	beside func() s.Color
 	// peek is the folded column over the list, while the title bar has the mark.
 	peek bool
 }
 
 // renderSideColumn draws the column.
-func (w *Controller) renderSideColumn(c *ui.Context, t *ui.Theme, p kit.Palette, a sideColumnArgs) {
-	barH, over, under := a.barH, a.over, a.under
-	if w.cornerFree(c) {
-		barH = 0
-	}
-	tx := w.host.Tx(c)
-	surface, _, _, _ := w.host.MainSurfaces(t, p)
-	col := ui.Column(c.Key("side-column")).Width(a.width).FillHeight().Shrink(0).AlignItems(ui.Center).Padding(over, 0, under+8, 0)
-	if surface.A > 0 {
-		col.Background(surface)
-	}
-	top := w.sideColumnTop(barH)
-	desktop := w.IsDesktopPlatform()
-
-	here := w.EnsureLayout().Side()
-	col.Children(func() {
-		edge, edgeW := w.host.SidebarEdgeColor(t.Dark, p)
-		edgeTop := float32(0)
-		if desktop {
-			edgeTop = over + barH
+func (d *pen) renderSideColumn(a sideColumn) {
+	live.Else(&a.barH, 0)
+	live.Else(&a.over, 0)
+	live.Else(&a.under, 0)
+	live.Else(&a.beside, s.Color{})
+	t, p, tx := d.t, d.p, d.tx
+	barH := live.Of(func() float32 {
+		if d.cornerFree() {
+			return 0
 		}
-		bar := ui.Box(c.Key("side-titlebar")).FillWidth().Height(top).Shrink(0)
+		return a.barH()
+	})
+	surface, _, _, _ := d.host.MainSurfaces(t, p)
+	desktop := d.IsDesktopPlatform()
+	here := live.Of(func() string { return d.EnsureLayout().Side() })
+	ui.Column().Key("side-column").Style(s.Width(a.width), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Background(surface),
+		s.PaddingTop(a.over), s.PaddingBottom(live.Of(func() float32 { return a.under() + 8 }))).Children(func() {
+		bar := ui.Box().Key("side-titlebar").Style(s.Width(s.Fill), s.NoShrink(true), s.Height(live.Of(func() float32 { return d.sideColumnTop(barH()) })))
 		if desktop {
 			bar.DragWindow()
 		}
-		if a.beside.A == 255 && barH > 0 {
-			bar.Children(func() {
-				ui.Box(c.Key("beside")).Absolute().Left(0).Right(0).Top(0).Height(barH).Background(a.beside).IgnoreInput(true)
+		live.Show(func() bool { return barH() > 0 && a.beside().A == 255 }, func() {
+			ui.Box().Key("beside").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(a.over), s.Height(barH), s.Background(live.Of(a.beside))).IgnoreInput(true)
+		})
+		if desktop {
+			live.Show(func() bool { return barH() > 0 }, func() {
+				d.titleBarLine(func() float32 {
+					// A page has its line under the bar, a chat inside it.
+					if d.EnsureLayout().InPage() {
+						return a.over() + barH()
+					}
+					return a.over() + barH() - .5
+				})
 			})
 		}
-		if desktop && barH > 0 {
-			// A page has its line under the bar, a chat inside it.
-			lineTop := over + barH - .5
-			if w.EnsureLayout().InPage() {
-				lineTop = over + barH
-			}
-			w.titleBarLine(c, t, p).Top(lineTop)
+		if !a.peek {
+			live.Show(func() bool { return d.columnHasMark(barH()) }, d.renderColumnMark)
 		}
-		if !a.peek && w.columnHasMark(c, barH) {
-			w.renderColumnMark(c, t, p)
-		}
-		ui.Column(c.Key("sides")).Shrink(0).AlignItems(ui.Center).Gap(4).Role(ui.RoleTabList).Label(tx.SidesLabel()).Children(func() {
+		ui.Column().Key("sides").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Role(ui.RoleTabList).Label(tx.SidesLabel()).Children(func() {
 			for _, it := range []sideItem{
 				{label: tx.MobileTabSessions(), icon: kit.MobileSessionsIcon, size: 19},
-				{side: kit.WindowKindBots, label: tx.BotsTitle(), icon: kit.MobileBotsIcon, size: 20, news: here != kit.WindowKindBots && w.host.BotsWaiting()},
+				{side: kit.WindowKindBots, label: tx.BotsTitle(), icon: kit.MobileBotsIcon, size: 20, news: func() bool { return here() != kit.WindowKindBots && d.host.BotsWaiting() }},
 				{side: kit.WindowKindTasks, label: tx.IssuesTitle(), icon: kit.TaskIcon, size: 18},
 				{side: kit.WindowKindWorkflows, label: tx.FlowTitle(), icon: kit.WorkflowIcon, size: 18},
 				{side: kit.WindowKindSchedules, label: tx.SidesSchedules(), icon: kit.TdAutomateIcon, size: 18},
 			} {
-				it.here, it.behind = here == it.side, surface
-				w.renderSide(c, p, it)
+				it.here, it.behind = func() bool { return here() == it.side }, surface
+				d.renderSide(it)
 			}
 		})
-		ui.Spacer(c)
-		w.host.RenderSideUtilities(c, t, p)
-		if edge.A > 0 {
-			ui.Box(c.Key("side-edge")).Absolute().Top(edgeTop).Bottom(0).Right(0).Width(edgeW).Background(edge).IgnoreInput(true)
+		ui.Spacer()
+		d.host.RenderSideUtilities(p)
+		if edge, width := d.host.SidebarEdgeColor(t.Dark, p); edge.A > 0 {
+			ui.Box().Key("side-edge").Style(s.Position(s.Absolute), s.Bottom(0), s.Right(0), s.Width(width), s.Background(edge), s.Top(live.Of(func() float32 {
+				if desktop {
+					return a.over() + barH()
+				}
+				return 0
+			}))).IgnoreInput(true)
 		}
 	})
 }
 
 // titleBarLine goes on with the line under the content's title bar over the
 // column and the list, so that it crosses the whole window.
-func (w *Controller) titleBarLine(c *ui.Context, t *ui.Theme, p kit.Palette) ui.Element {
-	return ui.Box(c.Key("titlebar-line")).Absolute().Left(0).Right(0).Height(.5).
-		Background(w.host.AgentSurfaces(t, p).HeaderHairline).IgnoreInput(true)
+func (d *pen) titleBarLine(top func() float32) {
+	ui.Box().Key("titlebar-line").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Height(.5), s.Top(live.Of(top)), s.Background(d.host.AgentSurfaces(d.t, d.p).HeaderHairline)).IgnoreInput(true)
 }
 
 type sideItem struct {
@@ -359,46 +350,37 @@ type sideItem struct {
 	icon        kit.IconRef
 	// size is what the icon is drawn at, so that they look equally large.
 	size float32
-	here bool
-	// news marks a side that has something for the user, and behind is the
-	// color under the mark.
-	news   bool
-	behind ui.Color
+	here func() bool
+	// news tells whether a side has something for the user, nil for never, and
+	// behind is the color under the mark that says so.
+	news   func() bool
+	behind s.Color
 }
 
-func (w *Controller) renderSide(c *ui.Context, p kit.Palette, it sideItem) {
-	ui.Box(c.Key("side-" + it.side)).Shrink(0).Children(func() {
-		w.renderSideButton(c, p, it)
-		if it.news {
-			// Over the icon's top right corner.
-			kit.RenderBadgeDot(c.Key("news"), 6, 2, p.Info, it.behind).Absolute().Top(3).Right(3).Label(w.host.Tx(c).BotsSideNew())
+func (d *pen) renderSide(it sideItem) {
+	p := d.p
+	ui.Box().Key("side-" + it.side).Style(s.NoShrink(true)).Children(func() {
+		size := live.Of(func() float32 { return kit.SideColumnTile(d.host.Viewport()) })
+		here := live.Of(it.here)
+		btn := ui.ButtonBase().Key("button").Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(sideTileRadius), s.TextColor(kit.SidebarChromeIconTone(d.host.Material(), d.t, p, false)),
+			kit.Hovered(s.Background(p.Hover), s.TextColor(p.Text)), s.Pressed(s.Background(p.Pressed), s.TextColor(p.Text)),
+			kit.Holds(here, s.Background(p.Text.Alpha(.07)), s.TextColor(p.Text))).
+			Role(ui.RoleTab).AccessSelected(here).Label(it.label)
+		kit.TooltipBeside(btn, it.label)
+		kit.ApplyHoverColorTransition(btn)
+		kit.ApplyTouchPressScale(btn, 0.94, d.still)
+		btn.Children(func() { it.icon.DrawView(it.size, s.Color{}, it.icon.Weight, true) })
+		kit.BindTouchClick(btn, func() {
+			if !it.here() {
+				kit.PlayTouchHapticSelection()
+				d.host.ShowSide(it.side)
+			}
+		})
+		if it.news != nil {
+			live.Show(it.news, func() {
+				// Over the icon's top right corner.
+				kit.RenderBadgeDot(6, 2, p.Info, it.behind).Key("news").Style(s.Position(s.Absolute), s.Top(3), s.Right(3)).Label(d.tx.BotsSideNew())
+			})
 		}
-	})
-}
-
-func (w *Controller) renderSideButton(c *ui.Context, p kit.Palette, it sideItem) {
-	size := kit.SideColumnTile(c, w.host.Viewport())
-	btn := ui.ButtonBase(c.Key("button")).Size(size, size).Shrink(0).Radius(sideTileRadius).Center().
-		Role(ui.RoleTab).AccessSelected(it.here).Label(it.label)
-	kit.TooltipBeside(c, btn, it.label)
-	over := kit.TouchHover(c, btn)
-	switch {
-	case it.here:
-		btn.Background(p.Text.Alpha(.07))
-	case btn.Pressed():
-		btn.Background(p.Pressed)
-	case over:
-		btn.Background(p.Hover)
-	}
-	tone := kit.SidebarChromeIconTone(w.host.Material(), c.Theme(), p, it.here || over || btn.Pressed())
-	kit.ApplyHoverColorTransition(c, btn)
-	kit.ApplyTouchPressScale(c, btn, 0.94, kit.MotionDisabled(w.host.Motion(), c))
-	btn.Children(func() { it.icon.DrawView(c, it.size, tone, it.icon.Weight, true) })
-	kit.BindTouchClick(c, btn, func() {
-		if it.here {
-			return
-		}
-		w.TouchHapticSelection(c)
-		w.host.ShowSide(it.side)
 	})
 }

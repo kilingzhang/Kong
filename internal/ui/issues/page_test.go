@@ -60,7 +60,7 @@ func TestLook(t *testing.T) {
 	page("task-chat", func(s *screen) { s.press("添加会话") })
 	page("task-link", func(s *screen) { s.press("添加链接") })
 	page("task-move", func(s *screen) { s.press("设备") })
-	page("task-end", func(s *screen) { s.Scroll(500, 400, 0, 3000); s.settle() })
+	page("task-end", func(s *screen) { s.Scroll(ui.Point{X: 500, Y: 400}, 0, 3000); s.settle() })
 	t.Run("task-away", func(t *testing.T) {
 		a := sampleTasks()
 		s := showPage(t, a, w, h)
@@ -190,7 +190,7 @@ func TestTitleAndDescription(t *testing.T) {
 	}
 
 	at, _ := s.Find(s.app.view("remote-128").Description)
-	s.ClickAt(at.X+20, at.Y+10)
+	s.ClickAt(ui.Point{X: at.X + 20, Y: at.Y + 10})
 	s.settle()
 	s.typed(ui.Cmd, ui.KeyA)
 	s.Type("新的说明")
@@ -391,12 +391,12 @@ func TestDragOnTheBoard(t *testing.T) {
 	s.press("看板")
 	from, _ := s.Find("更新后第一次启动变慢")
 	to, _ := s.Find("部署")
-	s.Press(from.X+10, from.Y+5)
+	s.Press(ui.Point{X: from.X + 10, Y: from.Y + 5}, 0)
 	for i := range 6 {
-		s.Move(from.X+(to.X-from.X)*float32(i+1)/6, from.Y+40)
+		s.MoveTo(ui.Point{X: from.X + (to.X-from.X)*float32(i+1)/6, Y: from.Y + 40})
 		s.Frame()
 	}
-	s.Release(to.X, from.Y+40)
+	s.Release(ui.Point{X: to.X, Y: from.Y + 40})
 	s.settle()
 	s.sent(`"id":"dev-9"`, `"stage":"deploy"`)
 }

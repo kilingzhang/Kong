@@ -31,7 +31,7 @@ type NotebookOutput struct {
 	Image ui.ImageSource
 	Error bool
 }
-type NotebookUIState struct{ Scroll ui.ScrollState }
+type NotebookUIState struct{ Scroll *ui.ScrollState }
 
 // ParseNotebook accepts v4 notebooks and caps retained text across the document.
 // Decode it off the UI thread together with the file's other preview data.

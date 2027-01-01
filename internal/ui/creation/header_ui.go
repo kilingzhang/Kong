@@ -5,11 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
+
+	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var creationMoreChevDn = kit.IconRef{
@@ -89,142 +92,105 @@ func (u *Controller) activeError(st kongproto.StatusSnapshot) string {
 	return ""
 }
 
-type creationPopoverLocal struct {
-	openedAt time.Time
-}
-
-func creationHeaderCapsuleSurface(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, selected, disabled, disableMotion bool) {
-	t := c.Theme()
-	baseBg := t.Text.Alpha(0.055)
-	if t.Dark {
-		baseBg = t.Text.Alpha(0.08)
+// capsule is the look of a small button of the header at rest, and the color of
+// its ground there.
+func capsule(p kit.Palette) (look s.Attr, ground s.Color) {
+	ground, crest := kit.Theme().Text.Alpha(0.055), float32(0.55)
+	if kit.IsDark() {
+		ground, crest = kit.Theme().Text.Alpha(0.08), 0.14
 	}
-	borderCol := p.Border.Alpha(0.75)
-	switch {
-	case disabled:
-		btn.Background(baseBg).Opacity(0.45)
-		btn.Jump("pill-press", 1)
-	case selected:
-		btn.Background(surf.RowSelected)
-		borderCol = p.Accent.Alpha(0.35)
-	case btn.Pressed():
-		btn.Background(p.Pressed)
-	case btn.Hovered():
-		btn.Background(surf.RowHover)
-	default:
-		btn.Background(baseBg)
-	}
-	btn.Border(0.5, borderCol)
-	if !disabled {
-		crestAlpha := float32(0.55)
-		if t.Dark {
-			crestAlpha = 0.14
-		}
-		btn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, crestAlpha))
-		pressTarget := float32(1)
-		if btn.Pressed() {
-			pressTarget = 0.95
-		}
-		var scale float32
-		if disableMotion {
-			scale = btn.Jump("pill-press", pressTarget)
-		} else {
-			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
-		}
-		if scale != 1 && !kit.UsesTouchControls(c) {
-			btn.Scale(scale, scale)
-		}
-	}
+	return s.Of(s.Background(ground), s.BorderWidth(0.5), s.BorderColor(p.Border.Alpha(0.75)),
+		s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, crest), Inset: true})), ground
 }
 
 type creationHeaderBtnOpts struct {
-	t             *ui.Theme
-	p             kit.Palette
-	surf          kit.AgentSurfaceSpec
-	key           string
-	label         string
-	accentTint    bool
-	disabled      bool
-	disableMotion bool
-	onClick       func()
+	p     kit.Palette
+	surf  kit.AgentSurfaceSpec
+	key   string
+	label func() string
+	// accentTint gives it the accent color while it holds (nil: never).
+	accentTint func() bool
+	disabled   func() bool // nil: never
+	onClick    func()
 }
 
-func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
-	p, surf, key, label, accentTint, disabled, disableMotion, onClick :=
-		o.p, o.surf, o.key, o.label, o.accentTint, o.disabled, o.disableMotion, o.onClick
-	btn := ui.ButtonBase(c.Key(key)).
-		Height(22).Padding(0, 9).Radius(11).
-		AlignItems(ui.Center).Justify(ui.Center).
-		Label(label).Disabled(disabled).Shrink(0)
-	textCol := p.Text
-	if accentTint {
-		kit.StylePillControl(c, btn, p.Accent, disabled, disableMotion, false)
-		btn.Border(0.5, p.Accent.Alpha(0.28))
-		textCol = p.AccentOnContainer
-	} else {
-		creationHeaderCapsuleSurface(c, p, surf, btn, false, disabled, disableMotion)
+func creationHeaderActionButton(o creationHeaderBtnOpts) {
+	never := live.Just(false)
+	tinted, disabled := o.accentTint, o.disabled
+	if tinted == nil {
+		tinted = never
 	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine()
-	})
-	btn.OnClick(onClick)
-}
-
-func creationHeaderApplyButton(c *ui.Context, key string, p kit.Palette, label string, disabled, disableMotion bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).
-		Height(22).Padding(0, 10).Radius(11).
-		AlignItems(ui.Center).Justify(ui.Center).
-		Label(label).Disabled(disabled).Shrink(0)
-	fill := p.Accent
-	switch {
-	case disabled:
-		fill = fill.Alpha(0.45)
-		btn.Jump("pill-press", 1)
-	case btn.Pressed():
-		fill = fill.Mix(ui.Hex("#000000"), 0.14)
-	case btn.Hovered():
-		fill = fill.Mix(ui.Hex("#ffffff"), 0.10)
+	if disabled == nil {
+		disabled = never
 	}
-	btn.Background(fill).Border(0.5, p.Accent.Mix(ui.Hex("#ffffff"), 0.18))
-	if !disabled {
-		btn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
-		pressTarget := float32(1)
-		if btn.Pressed() {
-			pressTarget = 0.95
-		}
-		var scale float32
-		if disableMotion {
-			scale = btn.Jump("pill-press", pressTarget)
+	p, label := o.p, live.Of(o.label)
+	live.From(tinted, func(tinted bool) {
+		btn := ui.ButtonBase().Key(o.key).
+			Style(s.Height(22), s.Padding(0, 9), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+			Label(label).Disabled(live.Of(disabled)).OnClick(o.onClick)
+		textCol := p.Text
+		if tinted {
+			textCol = p.AccentOnContainer
+			kit.StylePillControl(btn, p.Accent)
+			btn.Style(s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.28)))
 		} else {
-			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
+			look, ground := capsule(p)
+			btn.Style(look, kit.Hovered(s.Background(o.surf.RowHover)), s.Pressed(s.Background(p.Pressed)),
+				s.Disabled(s.Background(ground), s.Opacity(0.225), s.Shadow(s.BoxShadow{})))
+			kit.PillPress(btn, 0.95)
 		}
-		if scale != 1 && !kit.UsesTouchControls(c) {
-			btn.Scale(scale, scale)
-		}
-	}
-	textCol := p.AccentOnSolid
-	if textCol == (ui.Color{}) {
-		textCol = ui.Hex("#ffffff")
-	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine()
+		btn.Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(textCol), s.SingleLine(true))
+		})
 	})
-	btn.OnClick(onClick)
 }
 
-// HeaderLayout controls responsive visibility of Creation pane header pills and actions.
-type HeaderLayout struct {
-	ShowStatusPill      bool
-	ShowStatusText      bool
-	ShowInlineActions   bool
-	ShowInlineSecondary bool
-	ShowInlineTimeline  bool
+func creationHeaderApplyButton(key string, p kit.Palette, label func() string, disabled func() bool, onClick func()) {
+	label = live.Of(label)
+	btn := ui.ButtonBase().Key(key).
+		Style(s.Height(22), s.Padding(0, 10), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(p.Accent), kit.Hovered(s.Background(p.Accent.Mix(s.Hex("#ffffff"), 0.10))), s.Pressed(s.Background(p.Accent.Mix(s.Hex("#000000"), 0.14))),
+			s.Disabled(s.Background(p.Accent.Alpha(0.45)), s.Shadow(s.BoxShadow{})),
+			s.BorderWidth(0.5), s.BorderColor(p.Accent.Mix(s.Hex("#ffffff"), 0.18)),
+			s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.28), Inset: true})).
+		Label(label).Disabled(live.Of(disabled)).OnClick(onClick)
+	kit.PillPress(btn, 0.95)
+	textCol := p.AccentOnSolid
+	if textCol == (s.Color{}) {
+		textCol = s.Hex("#ffffff")
+	}
+	btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(textCol), s.SingleLine(true))
+	})
+}
+
+// burstLasts is how long the wave of a build that was just started goes on.
+const burstLasts = 360 * time.Millisecond
+
+// showBurst has the wave of a build that was just started go out from row, at x
+// of its width.
+func (u *Controller) showBurst(row ui.Element, x float32, p kit.Palette) {
+	ui.Watch(live.Of(func() time.Time { return u.RitualBurstAt }), func(_, _ time.Time) { row.Repaint() })
+	dark, scale := kit.IsDark(), max(1, u.host.HD2DEnergyScale()*0.95)
+	row.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if since := pt.Now().Sub(u.RitualBurstAt); since >= 0 && since < burstLasts {
+			kit.DrawHD2DShockwaveBurst(pt, r.X+r.W*x, r.Y+r.H*0.5, float32(since)/float32(burstLasts), scale, dark, p)
+			pt.RepaintNext()
+		}
+	})
+}
+
+// startsBurst has the wave go out, as a build is started.
+func (u *Controller) startsBurst() {
+	if !u.host.PillMotionDisabled() {
+		u.RitualBurstAt = ui.Current().Now()
+	}
 }
 
 // ComputeHeaderLayout computes which Creation controls fit in leafW.
-func ComputeHeaderLayout(leafW float32, showHeaderActions, isSingleInLayer, pendingReady bool) HeaderLayout {
+func ComputeHeaderLayout(leafW float32, showHeaderActions, isSingleInLayer, pendingReady bool) kit.CreationHeader {
 	if leafW <= 0 {
-		return HeaderLayout{
+		return kit.CreationHeader{
 			ShowStatusPill:      true,
 			ShowStatusText:      true,
 			ShowInlineActions:   true,
@@ -242,7 +208,7 @@ func ComputeHeaderLayout(leafW float32, showHeaderActions, isSingleInLayer, pend
 	}
 	showInlineActions := budget >= 330
 	showInlineSecondary := showInlineActions && (!pendingReady || budget >= 430)
-	return HeaderLayout{
+	return kit.CreationHeader{
 		ShowStatusPill:      leafW >= 120,
 		ShowStatusText:      budget >= 240,
 		ShowInlineActions:   showInlineActions,
@@ -251,83 +217,68 @@ func ComputeHeaderLayout(leafW float32, showHeaderActions, isSingleInLayer, pend
 	}
 }
 
-func (u *Controller) RenderHeaderActions(c *ui.Context, t *ui.Theme, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blockID string, layout HeaderLayout) {
+func (u *Controller) RenderHeaderActions(t *ui.Theme, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blockID string, layout kit.CreationHeader) {
 	if !layout.ShowInlineActions && !layout.ShowInlineTimeline {
 		return
 	}
-	st := u.EffectiveStatus()
+	st := live.Of(func() kongproto.StatusSnapshot { return u.EffectiveStatus() })
 	surf := u.host.AgentSurfaces(t, p)
-	disableMotion := u.host.PillMotionDisabled(c)
-	setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
-	hasSetupCTA := layout.ShowInlineSecondary && setupPrompt != "" && !st.SourceInstalling && !st.ToolchainInstalling
-	hasBuildCTA := layout.ShowInlineSecondary && st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded
-	hasApplyCTA := layout.ShowInlineActions && st.PendingReady
-	if !layout.ShowInlineTimeline && !hasSetupCTA && !hasBuildCTA && !hasApplyCTA {
-		return
-	}
-
-	if disableMotion && !u.RitualBurstAt.IsZero() {
-		u.RitualBurstAt = time.Time{}
-	}
-	actionsRow := ui.Row(c.Key("creation-hdr-actions-" + blockID)).Shrink(0).Gap(5).AlignItems(ui.Center)
-	if !disableMotion && !u.RitualBurstAt.IsZero() {
-		raw := c.Now().Sub(u.RitualBurstAt).Seconds() / 0.36
-		if raw >= 0 && raw < 1 {
-			scale := max(float32(1.0), u.host.HD2DEnergyScale(c)*0.95)
-			c.AnimationFrame()
-			actionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				kit.DrawHD2DShockwaveBurst(pt, r.X+r.W*0.72, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
-			})
-		} else {
-			u.RitualBurstAt = time.Time{}
-		}
-	}
-	actionsRow.Children(func() {
-		if layout.ShowInlineTimeline {
-			creationHeaderActionButton(c, creationHeaderBtnOpts{
-				t: t, p: p, surf: surf, key: "creation-hdr-workshop-" + blockID,
-				label: tx.CreationOpenWorkshop(), disableMotion: disableMotion,
-				onClick: func() { u.OpenWorkshop() },
-			})
-		}
-		if hasSetupCTA {
-			creationHeaderActionButton(c, creationHeaderBtnOpts{
-				t: t, p: p, surf: surf, key: "creation-hdr-setup-" + blockID,
-				label: setupBtn, accentTint: true, disableMotion: disableMotion,
-				onClick: func() {
-					if sourceOnly {
-						u.SetupSource()
-					} else {
-						u.SetupToolchain()
-					}
-				},
-			})
-		}
-		if hasBuildCTA {
-			creationHeaderActionButton(c, creationHeaderBtnOpts{
-				t: t, p: p, surf: surf, key: "creation-hdr-build-" + blockID,
-				label: tx.CreationBuildAction(), accentTint: !st.PendingReady,
-				disabled: st.BuildRunning || u.Applying, disableMotion: disableMotion,
-				onClick: func() {
-					if !disableMotion {
-						u.RitualBurstAt = c.Now()
-					}
-					u.TriggerBuild("", "")
-				},
-			})
-		}
-		if hasApplyCTA {
-			applyLabel := tx.CreationApplyHotSwap()
-			if st.PendingServerChanged {
-				applyLabel = tx.CreationApplyWithServerRestart()
+	setupPrompt, setupBtn, sourceOnly := live.Three(func() (string, string, bool) { return creationSetupPromptAndAction(tx, st()) })
+	hasSetupCTA := live.Of(func() bool {
+		return layout.ShowInlineSecondary && setupPrompt() != "" && !st().SourceInstalling && !st().ToolchainInstalling
+	})
+	hasBuildCTA := live.Of(func() bool {
+		return layout.ShowInlineSecondary && st().ToolchainReady && st().RepoReady && !st().SourceUpdateNeeded
+	})
+	hasApplyCTA := live.Of(func() bool { return layout.ShowInlineActions && st().PendingReady })
+	live.Show(func() bool { return layout.ShowInlineTimeline || hasSetupCTA() || hasBuildCTA() || hasApplyCTA() }, func() {
+		actionsRow := ui.Row().Key("creation-hdr-actions-"+blockID).Style(s.NoShrink(true), s.Gap(5), s.Align(s.Center))
+		u.showBurst(actionsRow, 0.72, p)
+		actionsRow.Children(func() {
+			if layout.ShowInlineTimeline {
+				creationHeaderActionButton(creationHeaderBtnOpts{
+					p: p, surf: surf, key: "creation-hdr-workshop-" + blockID,
+					label:   live.Just(tx.CreationOpenWorkshop()),
+					onClick: func() { u.OpenWorkshop() },
+				})
 			}
-			creationHeaderApplyButton(c, "creation-hdr-apply-"+blockID, p, applyLabel, st.BuildRunning || u.Applying, disableMotion, func() {
-				if !disableMotion {
-					u.RitualBurstAt = c.Now()
-				}
-				u.applyPendingBuild()
+			live.Show(hasSetupCTA, func() {
+				creationHeaderActionButton(creationHeaderBtnOpts{
+					p: p, surf: surf, key: "creation-hdr-setup-" + blockID,
+					label: setupBtn, accentTint: live.Just(true),
+					onClick: func() {
+						if sourceOnly() {
+							u.SetupSource()
+						} else {
+							u.SetupToolchain()
+						}
+					},
+				})
 			})
-		}
+			live.Show(hasBuildCTA, func() {
+				creationHeaderActionButton(creationHeaderBtnOpts{
+					p: p, surf: surf, key: "creation-hdr-build-" + blockID,
+					label: live.Just(tx.CreationBuildAction()), accentTint: live.Of(func() bool { return !st().PendingReady }),
+					disabled: live.Of(func() bool { return st().BuildRunning || u.Applying }),
+					onClick: func() {
+						u.startsBurst()
+						u.TriggerBuild("", "")
+					},
+				})
+			})
+			live.Show(hasApplyCTA, func() {
+				applyLabel := live.Of(func() string {
+					if st().PendingServerChanged {
+						return tx.CreationApplyWithServerRestart()
+					}
+					return tx.CreationApplyHotSwap()
+				})
+				creationHeaderApplyButton("creation-hdr-apply-"+blockID, p, applyLabel, func() bool { return st().BuildRunning || u.Applying }, func() {
+					u.startsBurst()
+					u.applyPendingBuild()
+				})
+			})
+		})
 	})
 }
 
@@ -348,213 +299,231 @@ func creationBuildStageLabel(tx locales.Messages, stage string) string {
 	}
 }
 
+// pillState is what the pill in the header tells of.
+type pillState uint8
+
+const (
+	pillRests pillState = iota
+	pillFailed
+	pillAdapts
+	pillWorks
+)
+
+// statusPill is the state and its words, none for the usual ones.
+type statusPill struct {
+	state pillState
+	text  string
+}
+
+func (u *Controller) statusPill(tx locales.Messages, st kongproto.StatusSnapshot, failed bool) statusPill {
+	switch {
+	case failed && strings.TrimSpace(u.ApplyErr) != "":
+		return statusPill{pillFailed, tx.CreationHeaderApplyFailed()}
+	case failed:
+		return statusPill{pillFailed, tx.CreationHeaderFailed()}
+	case st.NeedsAdaptationCount > 0:
+		return statusPill{pillAdapts, tx.CreationHeaderNeedsAdapt(st.NeedsAdaptationCount)}
+	case u.Applying:
+		return statusPill{pillWorks, tx.CreationHeaderApplying()}
+	case st.SourceInstalling:
+		return statusPill{pillWorks, tx.CreationHeaderSourcePct(percent(st.SourceProgress))}
+	case st.ToolchainInstalling:
+		return statusPill{pillWorks, tx.CreationHeaderToolchainPct(percent(st.ToolchainProgress))}
+	case st.BuildRunning && percent(st.BuildProgress) > 0:
+		return statusPill{pillWorks, tx.CreationHeaderBuildingPct(percent(st.BuildProgress))}
+	case st.BuildRunning:
+		return statusPill{pillWorks, tx.CreationHeaderBuilding()}
+	}
+	return statusPill{}
+}
+
+func percent[F ~float32 | ~float64](part F) int {
+	return int(math.Round(float64(clamp01(float32(part)) * 100)))
+}
+
+// pillTones are the colors of the pill. One that rests has no ground of its own.
+type pillTones struct{ dot, text, arrow, ground, edge s.Color }
+
+func (now pillState) tones(p kit.Palette, st kongproto.StatusSnapshot) pillTones {
+	switch now {
+	case pillFailed:
+		return pillTones{p.Danger, p.DangerOnContainer, p.DangerOnContainer, p.Danger, p.Danger.Alpha(0.32)}
+	case pillAdapts:
+		return pillTones{p.Warning, p.WarningOnContainer, p.WarningOnContainer, p.Warning, p.Warning.Alpha(0.30)}
+	case pillWorks:
+		return pillTones{p.Accent, p.AccentOnContainer, p.AccentOnContainer, p.Accent, p.Accent.Alpha(0.28)}
+	}
+	rests := pillTones{dot: p.Muted.Alpha(0.55), text: p.Text, arrow: p.Muted}
+	if st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded {
+		rests.dot = p.Success
+	}
+	return rests
+}
+
 type HeaderStatusPillArgs struct {
 	Theme       *ui.Theme
 	Palette     kit.Palette
 	Tx          locales.Messages
 	BlockID     string
 	PopoverOpen *bool
-	Layout      HeaderLayout
+	Layout      func() kit.CreationHeader
 }
 
-func (u *Controller) RenderHeaderStatusPill(c *ui.Context, args HeaderStatusPillArgs) {
-	t, p, tx, blockID, popOpen, hdrLayout := args.Theme, args.Palette, args.Tx, args.BlockID, args.PopoverOpen, args.Layout
-	if popOpen == nil || !hdrLayout.ShowStatusPill {
-		return
-	}
-	u.ensureMaps()
-	st := u.EffectiveStatus()
-	now := c.Now()
-	surf := u.host.AgentSurfaces(t, p)
-	secTone, terTone, _ := u.host.ChatTones(t, p)
-	disableMotion := u.host.PillMotionDisabled(c)
-	errText := u.activeError(st)
-	srcPct := int(math.Round(float64(clamp01(float32(st.SourceProgress)) * 100)))
-	tcPct := int(math.Round(float64(clamp01(float32(st.ToolchainProgress)) * 100)))
-	buildPct := int(math.Round(float64(clamp01(float32(st.BuildProgress)) * 100)))
+func (u *Controller) RenderHeaderStatusPill(args HeaderStatusPillArgs) {
+	c := ui.Current()
+	t := args.Theme
+	p := args.Palette
+	tx := args.Tx
+	blockID := args.BlockID
+	popOpen := args.PopoverOpen
+	hdrLayout := live.Of(args.Layout)
+	live.Show(func() bool { return popOpen != nil && hdrLayout().ShowStatusPill }, func() {
+		live.Sync(func() {
+			u.ensureMaps()
+		})
+		st := live.Of(func() kongproto.StatusSnapshot { return u.EffectiveStatus() })
+		now := live.Of(func() time.Time { return c.Now() })
+		surf := u.host.AgentSurfaces(t, p)
+		secTone, terTone, _ := u.host.ChatTones(t, p)
+		disableMotion := u.host.PillMotionDisabled()
+		errText := live.Of(func() string { return u.activeError(st()) })
+		srcPct := live.Of(func() int { return percent(st().SourceProgress) })
+		tcPct := live.Of(func() int { return percent(st().ToolchainProgress) })
+		buildPct := live.Of(func() int { return percent(st().BuildProgress) })
 
-	pillText := creationSlotLabel(tx, st)
-	dotColor := p.Muted.Alpha(0.55)
-	if st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded {
-		dotColor = p.Success
-	}
-	textColor := p.Text
-	chevColor := p.Muted
-	var semanticTone, semanticBorder ui.Color
+		pill := live.Of(func() statusPill {
+			out := u.statusPill(tx, st(), errText() != "")
+			if out.text == "" {
+				out.text = creationSlotLabel(tx, st())
+			}
+			return out
+		})
+		pillText := live.Of(func() string { return pill().text })
+		look := live.Of(func() pillTones { return pill().state.tones(p, st()) })
 
-	switch {
-	case errText != "":
-		if strings.TrimSpace(u.ApplyErr) != "" {
-			pillText = tx.CreationHeaderApplyFailed()
-		} else {
-			pillText = tx.CreationHeaderFailed()
-		}
-		dotColor = p.Danger
-		textColor = p.DangerOnContainer
-		chevColor = p.DangerOnContainer
-		semanticTone = p.Danger
-		semanticBorder = p.Danger.Alpha(0.32)
-	case st.NeedsAdaptationCount > 0:
-		pillText = tx.CreationHeaderNeedsAdapt(st.NeedsAdaptationCount)
-		dotColor = p.Warning
-		textColor = p.WarningOnContainer
-		chevColor = p.WarningOnContainer
-		semanticTone = p.Warning
-		semanticBorder = p.Warning.Alpha(0.30)
-	case u.Applying:
-		pillText = tx.CreationHeaderApplying()
-		dotColor = p.Accent
-		textColor = p.AccentOnContainer
-		chevColor = p.AccentOnContainer
-		semanticTone = p.Accent
-		semanticBorder = p.Accent.Alpha(0.28)
-	case st.SourceInstalling:
-		pillText = tx.CreationHeaderSourcePct(srcPct)
-		dotColor = p.Accent
-		textColor = p.AccentOnContainer
-		chevColor = p.AccentOnContainer
-		semanticTone = p.Accent
-		semanticBorder = p.Accent.Alpha(0.28)
-	case st.ToolchainInstalling:
-		pillText = tx.CreationHeaderToolchainPct(tcPct)
-		dotColor = p.Accent
-		textColor = p.AccentOnContainer
-		chevColor = p.AccentOnContainer
-		semanticTone = p.Accent
-		semanticBorder = p.Accent.Alpha(0.28)
-	case st.BuildRunning:
-		if buildPct > 0 {
-			pillText = tx.CreationHeaderBuildingPct(buildPct)
-		} else {
-			pillText = tx.CreationHeaderBuilding()
-		}
-		dotColor = p.Accent
-		textColor = p.AccentOnContainer
-		chevColor = p.AccentOnContainer
-		semanticTone = p.Accent
-		semanticBorder = p.Accent.Alpha(0.28)
-	}
+		btn := ui.ButtonBase().Key("creation-hdr-status-"+blockID).
+			Style(s.Height(22), s.Padding(0, 8), s.Radius(11), s.Gap(5), s.Margin(0, 0, 0, 3), s.Align(s.Center), s.NoShrink(true)).
+			Label(pillText).Tooltip(tx.CreationBannerTitle()).
+			AccessSelected(live.Of(func() bool { return *popOpen }))
 
-	btn := ui.ButtonBase(c.Key("creation-hdr-status-"+blockID)).
-		Height(22).Padding(0, 8).Radius(11).Gap(5).Margin(0, 0, 0, 3).
-		AlignItems(ui.Center).Shrink(0).
-		Label(pillText).Tooltip(tx.CreationBannerTitle()).
-		AccessSelected(*popOpen)
+		over, down := kit.Over(btn), kit.Down(btn)
+		plain, _ := capsule(p)
+		btn.Style(live.Style(func() s.Attr {
+			switch tone := look().ground; {
+			case tone.A > 0:
+				ground := tone.Alpha(0.12)
+				if down() {
+					ground = tone.Alpha(0.24)
+				} else if over() {
+					ground = tone.Alpha(0.18)
+				}
+				if *popOpen {
+					return s.Of(s.Background(ground), s.BorderWidth(1), s.BorderColor(tone.Alpha(0.48)))
+				}
+				return s.Of(s.Background(ground), s.BorderWidth(0.5), s.BorderColor(look().edge))
+			case *popOpen:
+				return s.Of(plain, s.Background(surf.RowSelected), s.BorderColor(p.Accent.Alpha(0.35)))
+			case down():
+				return s.Of(plain, s.Background(p.Pressed))
+			case over():
+				return s.Of(plain, s.Background(surf.RowHover))
+			}
+			return plain
+		}))
+		kit.PillPress(btn, 0.95)
 
-	loc := ui.Local(btn, "creation-popover-anim", func() creationPopoverLocal { return creationPopoverLocal{} })
-	if !*popOpen {
-		loc.openedAt = time.Time{}
-	}
-
-	if semanticTone.A > 0 {
-		kit.StylePillControl(c, btn, semanticTone, false, disableMotion, false)
-		if *popOpen {
-			btn.Border(1, semanticTone.Alpha(0.48))
-		} else {
-			btn.Border(0.5, semanticBorder)
-		}
-	} else {
-		creationHeaderCapsuleSurface(c, p, surf, btn, *popOpen, false, disableMotion)
-	}
-
-	btn.Children(func() {
-		busy := u.Applying || st.SourceInstalling || st.ToolchainInstalling || st.BuildRunning
-		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.30), busy, disableMotion)
-		if hdrLayout.ShowStatusText {
-			ui.Text(c, pillText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-				TextColor(textColor).MaxWidth(148).SingleLine().Ellipsis("…")
-		}
-		creationMoreChevDn.StandardView(c, chevColor).Shrink(0)
-	})
-
-	btn.OnClick(func() {
-		*popOpen = !*popOpen
-		if *popOpen && !disableMotion && !c.Instant() {
-			loc.openedAt = c.Now()
-		} else {
-			loc.openedAt = time.Time{}
-		}
-	})
-
-	popoverBg := surf.PopoverBg
-	popoverBg.A = 255
-	setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
-
-	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "creation-popover-sheet-" + blockID, Open: popOpen, Title: tx.CreationBannerTitle(), SheetBg: popoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			*popOpen = false
+		btn.Children(func() {
+			busy := live.Of(func() bool {
+				return u.Applying || st().SourceInstalling || st().ToolchainInstalling || st().BuildRunning
+			})
+			live.View(func() {
+				tone, busy := live.Read(func() s.Color { return look().dot }), live.Read(busy)
+				kit.RenderPixelStateDot(8, tone, tone.Mix(s.Hex("#ffffff"), 0.30), busy, disableMotion)
+			})
+			live.Show(func() bool { return hdrLayout().ShowStatusText }, func() {
+				ui.Text(pillText).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(func() s.Color { return look().text }), s.MaxWidth(148), s.SingleLine(true), s.Ellipsis("…"))
+			})
+			creationMoreChevDn.StandardView(live.Of(func() s.Color { return look().arrow })).Style(s.NoShrink(true))
 		})
 
-		if !sheet {
-			panel.Column().
-				Width(404).MaxWidthPercent(94).
-				Margin(6, 0, 0, 0).Padding(12, 14).Gap(9).Radius(13).
-				Background(popoverBg).Border(1, surf.PopoverBorder).
-				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.26)).AttachEdgeMargin(10).
-				AttachTo(btn, ui.AnchorBottomStart, ui.AnchorTopStart).
-				Label(tx.CreationBannerTitle())
-		}
+		btn.OnClick(func() { *popOpen = !*popOpen })
 
-		renderBody := func() {
-			u.renderPopoverBody(c, &creationPopoverRenderCtx{
-				t: t, p: p, secondaryTone: secTone, tertiaryTone: terTone, surf: surf, tx: tx,
-				blockID: blockID, popoverOpen: popOpen, hdrLayout: hdrLayout,
-				st: st, now: now, errText: errText,
-				setupPrompt: setupPrompt, setupBtn: setupBtn,
-				srcPct: srcPct, tcPct: tcPct, buildPct: buildPct,
-				sourceOnly: sourceOnly, disableMotion: disableMotion,
-			})
-		}
-		if sheet {
-			ui.Scroll(c.Key("creation-popover-sheet-scroll-"+blockID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(9).Children(renderBody)
-			})
-		} else {
-			renderBody()
-		}
+		popoverBg := surf.PopoverBg
+		popoverBg.A = 255
+		setupPrompt, setupBtn, sourceOnly := live.Three(func() (string, string, bool) { return creationSetupPromptAndAction(tx, st()) })
+
+		kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+			Key: "creation-popover-sheet-" + blockID, Open: live.Field(func() *bool { return popOpen }), Title: tx.CreationBannerTitle(),
+			SheetBg: popoverBg, BorderCol: surf.PopoverBorder, Place: ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 6, EdgeMargin: 10},
+		}, func(panel ui.Element, sheet bool) {
+			body := func() {
+				u.renderPopoverBody(&creationPopoverRenderCtx{
+					t: t, p: p, secondaryTone: secTone, tertiaryTone: terTone, surf: surf, tx: tx,
+					blockID: blockID, popoverOpen: popOpen, hdrLayout: hdrLayout,
+					st: st, now: now, errText: errText,
+					setupPrompt: setupPrompt, setupBtn: setupBtn,
+					srcPct: srcPct, tcPct: tcPct, buildPct: buildPct,
+					sourceOnly: sourceOnly, disableMotion: disableMotion,
+				})
+			}
+			if sheet {
+				ui.ScrollView().Key("creation-popover-sheet-scroll-"+blockID).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).ScrollbarAxes(false, true).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 8, 0), s.Gap(9)).Children(body)
+				})
+				return
+			}
+			panel.Style(s.Direction(s.Vertical), s.Width(404), s.Padding(12, 14), s.Gap(9), s.Radius(13), s.Background(popoverBg),
+				s.BorderWidth(1), s.BorderColor(surf.PopoverBorder), s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, 0.26)}))
+			body()
+		})
 	})
 }
 
 type creationVersionNameRowOpts struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tertiaryTone  ui.Color
-	surf          kit.AgentSurfaceSpec
-	host          Host
-	key           string
-	draft         *string
-	handle        *ui.Handle
-	focusPending  *bool
-	placeholder   string
-	saveLabel     string
-	cancelLabel   string
-	disableMotion bool
-	onSave        func()
-	onCancel      func()
+	t            *ui.Theme
+	p            kit.Palette
+	tertiaryTone s.Color
+	surf         kit.AgentSurfaceSpec
+	host         Host
+	key          string
+	draft        *string
+	handle       *ui.Element
+	focusPending *bool
+	placeholder  string
+	saveLabel    string
+	cancelLabel  string
+	onSave       func()
+	onCancel     func()
 }
 
-func renderCreationVersionNameInputRow(c *ui.Context, opts creationVersionNameRowOpts) {
+func renderCreationVersionNameInputRow(opts creationVersionNameRowOpts) {
 	t, p, tertiaryTone, surf, host := opts.t, opts.p, opts.tertiaryTone, opts.surf, opts.host
 	key, draft, handle, focusPending := opts.key, opts.draft, opts.handle, opts.focusPending
 	placeholder, saveLabel, cancelLabel := opts.placeholder, opts.saveLabel, opts.cancelLabel
-	disableMotion, onSave, onCancel := opts.disableMotion, opts.onSave, opts.onCancel
-	ui.Row(c.Key(key)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		inBox := ui.Row(c.Key(key+"-box")).Grow(1).MinWidth(0).Height(28).Padding(0, 9).Radius(8).
-			AlignItems(ui.Center)
-		host.StyleTrayFieldSurface(c, inBox, t.Dark, p)
+	onSave, onCancel := opts.onSave, opts.onCancel
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+		inBox := ui.Row().Key(key+"-box").Style(s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 9), s.Radius(8), s.Align(s.Center))
+		host.StyleTrayFieldSurface(inBox, t.Dark, p)
 		inBox.Children(func() {
-			in := ui.TextInputBase(c.Key(key+"-in"), draft).
-				Bind(handle).
-				FillWidth().MinWidth(0).
-				FontSize(kit.FontLabel).TextColor(p.Text).
-				Placeholder(placeholder).PlaceholderColor(tertiaryTone).
+			in := ui.TextInputBase(live.Field(func() *string { return draft }))
+			in.
+				Placeholder(placeholder).Key(key+"-in").
+				Ref(handle).
+				Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(kit.FontLabel), s.TextColor(p.Text), s.PlaceholderColor(tertiaryTone)).
 				Label(placeholder)
-			if in.Focused() {
-				inBox.Border(1, surf.ComposerFocusEdge)
-			}
-			if focusPending != nil && *focusPending {
-				*focusPending = false
-				handle.Focus(c)
+			inBox.Style(live.Style(func() s.Attr {
+				if in.Focused() {
+					return s.Of(s.BorderWidth(1), s.BorderColor(surf.ComposerFocusEdge))
+				}
+				return s.Of()
+			}))
+			if focusPending != nil {
+				live.Sync(func() {
+					if *focusPending {
+						*focusPending = false
+						in.Focus()
+					}
+				})
 			}
 			in.OnSubmit(onSave)
 			in.OnTextKey(func(k ui.TextKey) bool {
@@ -565,42 +534,44 @@ func renderCreationVersionNameInputRow(c *ui.Context, opts creationVersionNameRo
 				return false
 			})
 		})
-		creationHeaderActionButton(c, creationHeaderBtnOpts{
-			t: t, p: p, surf: surf, key: key + "-save",
-			label: saveLabel, accentTint: true, disabled: strings.TrimSpace(*draft) == "", disableMotion: disableMotion,
+		creationHeaderActionButton(creationHeaderBtnOpts{
+			p: p, surf: surf, key: key + "-save",
+			label: live.Just(saveLabel), accentTint: live.Just(true), disabled: func() bool { return strings.TrimSpace(*draft) == "" },
 			onClick: onSave,
 		})
-		creationHeaderActionButton(c, creationHeaderBtnOpts{
-			t: t, p: p, surf: surf, key: key + "-cancel",
-			label: cancelLabel, disableMotion: disableMotion,
+		creationHeaderActionButton(creationHeaderBtnOpts{
+			p: p, surf: surf, key: key + "-cancel",
+			label:   live.Just(cancelLabel),
 			onClick: onCancel,
 		})
 	})
 }
 
-func (u *Controller) renderPendingSaveRow(c *ui.Context, pc *creationPopoverRenderCtx) {
-	t, p, tertiaryTone, surf, tx, disableMotion := pc.t, pc.p, pc.tertiaryTone, pc.surf, pc.tx, pc.disableMotion
-	ui.Row(c.Key("creation-pending-name-row")).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		inBox := ui.Row(c.Key("creation-pending-name-box")).Grow(1).MinWidth(0).Height(28).Padding(0, 9).Radius(8).
-			AlignItems(ui.Center)
-		u.host.StyleTrayFieldSurface(c, inBox, t.Dark, p)
+func (u *Controller) renderPendingSaveRow(pc *creationPopoverRenderCtx) {
+	t, p, tertiaryTone, surf, tx := pc.t, pc.p, pc.tertiaryTone, pc.surf, pc.tx
+	ui.Row().Key("creation-pending-name-row").Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+		inBox := ui.Row().Key("creation-pending-name-box").Style(s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 9), s.Radius(8), s.Align(s.Center))
+		u.host.StyleTrayFieldSurface(inBox, t.Dark, p)
 		inBox.Children(func() {
-			in := ui.TextInputBase(c.Key("creation-pending-name-in"), &u.Modals.PendingVersionName).
-				Bind(&u.Modals.PendingNameHandle).
-				FillWidth().MinWidth(0).
-				FontSize(kit.FontLabel).TextColor(p.Text).
-				Placeholder(tx.CreationVersionNamePlaceholder()).PlaceholderColor(tertiaryTone).
+			in := ui.TextInputBase(live.Field(func() *string { return &u.Modals.PendingVersionName }))
+			in.
+				Placeholder(tx.CreationVersionNamePlaceholder()).Key("creation-pending-name-in").
+				Ref(&u.Modals.PendingNameHandle).
+				Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(kit.FontLabel), s.TextColor(p.Text), s.PlaceholderColor(tertiaryTone)).
 				Label(tx.CreationVersionNamePlaceholder())
-			if in.Focused() {
-				inBox.Border(1, surf.ComposerFocusEdge)
-			}
+			inBox.Style(live.Style(func() s.Attr {
+				if in.Focused() {
+					return s.Of(s.BorderWidth(1), s.BorderColor(surf.ComposerFocusEdge))
+				}
+				return s.Of()
+			}))
 			in.OnSubmit(func() {
 				u.applyPendingBuild()
 			})
 		})
-		creationHeaderActionButton(c, creationHeaderBtnOpts{
-			t: t, p: p, surf: surf, key: "creation-save-only-btn",
-			label: tx.CreationSaveOnlyBtn(), disableMotion: disableMotion,
+		creationHeaderActionButton(creationHeaderBtnOpts{
+			p: p, surf: surf, key: "creation-save-only-btn",
+			label: live.Just(tx.CreationSaveOnlyBtn()),
 			onClick: func() {
 				u.saveVersion(kongproto.SlotPending, u.Modals.PendingVersionName, false)
 			},

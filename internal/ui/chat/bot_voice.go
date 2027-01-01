@@ -6,10 +6,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // What a bot says aloud stands in the chat as a voice message: under the reply
@@ -77,64 +78,81 @@ func spokenFrom(m map[string]any) *agentproto.BotSpoken {
 	return s
 }
 
-func (b *botTurn) voice(key string, s agentproto.BotSpoken) {
-	b.lines = append(b.lines, botLine{kind: botLineBot, draw: func(c *ui.Context, after, before bool) {
-		a, rc := b.a, b.rc
-		_, tone := kit.BubbleColors(c.Theme().Dark, false)
-		bubble := kit.RenderChatBubble(c, "bot-voice-"+key, kit.ChatBubble{After: after, Before: before, Glass: a.botChatGlass(c)}).Gap(6)
-		kit.PopIn(c, bubble, c.Now().Sub(rc.Pv.botBusyAt) < botPopsWithin, a.Host.AgentMotionDisabled(c))
-		bubble.Children(func() {
-			a.renderVoiceNote(c, kit.VoiceNote{
-				Key: key, Levels: s.Levels, Length: time.Duration(s.DurationMs) * time.Millisecond, Tone: tone,
-				Play: rc.Tx.AgentAudioPlay(), Stop: rc.Tx.AgentAudioStop(), Problem: rc.Tx.BotsVoiceGone(),
-			}, kit.AgentSessionServerID(rc.Sess), s.Path)
-			if s.Words != "" {
-				ui.Text(c, s.Words).FontSize(a.Host.ContentFontSize()).LineHeight(a.Host.ProseLineHeight()).TextColor(tone).Selectable()
-			}
+// botVoice draws what the bot said aloud, with its words where it said them of
+// its own accord.
+func (cp chatPane) botVoice(key string, spoken agentproto.BotSpoken, line func() botLine) {
+	_, tone := kit.BubbleColors(cp.T.Dark, false)
+	bubble := cp.botBubble(false, line).Style(s.Gap(6))
+	kit.PopIn(bubble, cp.justCame(), false)
+	bubble.Children(func() {
+		cp.voiceNote(voiceNote{
+			Key: key, Server: kit.AgentSessionServerID(cp.Sess()), Path: spoken.Path, Levels: spoken.Levels, Tone: tone,
+			Length: live.Just(time.Duration(spoken.DurationMs) * time.Millisecond),
 		})
-	}})
+		if spoken.Words != "" {
+			cp.botWords(spoken.Words, tone)
+		}
+	})
 }
 
-// renderVoiceNote draws a voice message at path on a computer. n.Problem is
-// what it says when that cannot be played.
-func (a *Controller) renderVoiceNote(c *ui.Context, n kit.VoiceNote, server, path string) {
-	v := a.Host.Voice()
-	source := v.ResolvedAudioSource(server, path)
-	var length time.Duration
-	var problem string
-	n.Active, n.Playing, n.At, length, problem = v.AudioPlaybackState(source)
-	if n.Length <= 0 {
-		n.Length = length
-	}
-	if problem == "" {
-		n.Problem = ""
-	}
-	n.Loading = v.RemoteAudioLoading(server, path)
-	n.OnToggle = func() {
-		a.Host.TouchHapticSelection(c)
-		v.ToggleAudioPlaybackForServer(server, path)
-	}
-	kit.RenderVoiceNote(c, n)
+// voiceNote is a recording that stands in the chat as a voice message.
+type voiceNote struct {
+	Key          string
+	Server, Path string // where it is
+	Levels       []int
+	// Length is how long it is, 0 while nobody has measured it.
+	Length func() time.Duration
+	Tone   s.Color
 }
 
-// renderUserVoiceNotes draws the voice messages in something the user said to a
-// bot and returns the other audio files.
-func (a *Controller) renderUserVoiceNotes(c *ui.Context, mc userMessageBodyRenderCtx, audio []agentproto.MediaInput) []agentproto.MediaInput {
-	if !mc.toBot {
-		return audio
+func (l look) voiceNote(n voiceNote) {
+	voice := l.Host.Voice()
+	source := func() string { return voice.ResolvedAudioSource(n.Server, n.Path) }
+	now := live.Memo(func() kit.VoiceNotePlay {
+		play := kit.VoiceNotePlay{Length: n.Length(), Loading: voice.RemoteAudioLoading(n.Server, n.Path)}
+		active, playing, _, length, problem := voice.AudioPlaybackState(source())
+		play.Active, play.Playing = active, playing
+		if play.Length <= 0 {
+			play.Length = length
+		}
+		if problem != "" {
+			play.Problem = l.Tx.BotsVoiceGone()
+		}
+		return play
+	})
+	tick := live.Every(75*time.Millisecond, func() bool { return now().Playing })
+	kit.RenderVoiceNote(kit.VoiceNote{
+		Key: n.Key, Levels: n.Levels, Tone: n.Tone, Play: l.Tx.AgentAudioPlay(), Stop: l.Tx.AgentAudioStop(),
+		Now: func() kit.VoiceNotePlay {
+			tick()
+			play := now()
+			_, _, play.At, _, _ = voice.AudioPlaybackState(source())
+			return play
+		},
+		OnToggle: func() {
+			kit.PlayTouchHapticSelection()
+			voice.ToggleAudioPlaybackForServer(n.Server, n.Path)
+		},
+	})
+}
+
+// voiceNotes draws the voice messages in something the user said to a Bot and
+// returns the other recordings.
+func (m userMessage) voiceNotes(sounds []agentproto.MediaInput) []agentproto.MediaInput {
+	if !m.ToBot {
+		return sounds
 	}
 	var rest []agentproto.MediaInput
-	for _, m := range audio {
-		if !agentproto.IsVoiceNote(m) {
-			rest = append(rest, m)
+	for _, one := range sounds {
+		if !agentproto.IsVoiceNote(one) {
+			rest = append(rest, one)
 			continue
 		}
-		src := AgentMediaItemSource(m)
-		length := a.agentMediaDuration(m)
-		a.renderVoiceNote(c, kit.VoiceNote{
-			Key: mc.itemKey + "-" + src, Length: length, Tone: mc.P.Text,
-			Play: mc.Tx.AgentAudioPlay(), Stop: mc.Tx.AgentAudioStop(), Problem: mc.Tx.BotsVoiceGone(),
-		}, mc.location.ServerID, src)
+		source := AgentMediaItemSource(one)
+		m.voiceNote(voiceNote{
+			Key: m.key() + "-" + source, Server: m.At.ServerID, Path: source, Tone: m.P.Text,
+			Length: func() time.Duration { return m.agentMediaDuration(one) },
+		})
 	}
 	return rest
 }

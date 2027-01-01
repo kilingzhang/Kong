@@ -50,9 +50,9 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	}
 
 	// 2. Render chat timeline and verify optimistic waiting bubble + attachment chip + Edit / Remove buttons appear.
-	tx := a.msg()
+	tx := a.tx()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -146,9 +146,9 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 		t.Fatalf("expected 1 outbox entry on empty session, got %d", got)
 	}
 
-	tx := a.msg()
+	tx := a.tx()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -177,7 +177,7 @@ func newBusyOutboxTestApp(t *testing.T, prompt, cmid string) (*app, *FakeGateway
 
 	first, err := svc.StartTurnWithClientMessageID(context.Background(), sess.ID, prompt, agentproto.TurnOptions{
 		ClientMessageID: cmid,
-		Translation: agentproto.TranslationSkip,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil || first.TurnID == "" {
 		t.Fatalf("first send: res=%+v err=%v", first, err)

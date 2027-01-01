@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"cmp"
 	"context"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -145,26 +146,26 @@ func remoteDesktopPointToView(nx, ny float64, vp rdViewportTransform) (float32, 
 	return ux, uy, true
 }
 
-func remoteDesktopUICursor(shape string) ui.Cursor {
+func remoteDesktopUICursor(shape string) s.CursorShape {
 	switch shape {
 	case "pointer":
-		return ui.CursorPointer
+		return s.CursorPointer
 	case "text":
-		return ui.CursorText
+		return s.CursorText
 	case "crosshair":
-		return ui.CursorCrosshair
+		return s.CursorCrosshair
 	case "grab":
-		return ui.CursorGrab
+		return s.CursorGrab
 	case "grabbing":
-		return ui.CursorGrabbing
+		return s.CursorGrabbing
 	case "resize_ew":
-		return ui.CursorResizeEW
+		return s.CursorResizeEW
 	case "resize_ns":
-		return ui.CursorResizeNS
+		return s.CursorResizeNS
 	case "not_allowed":
-		return ui.CursorNotAllowed
+		return s.CursorNotAllowed
 	default:
-		return ui.CursorDefault
+		return s.CursorDefault
 	}
 }
 
@@ -459,14 +460,14 @@ func (r *Controller) remoteDesktopSyncClipboardToHost() {
 	if st.isAppleShare() {
 		if text != "" {
 			st.cursorClip.lastClipboard = text
-			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardSent())
+			r.remoteDesktopShowToast(r.host.Tx().RemoteDesktopToastClipboardSent())
 			r.sendAppleShareClipboard(st, text)
 		}
 		return
 	}
 	if text != "" {
 		st.cursorClip.lastClipboard = text
-		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardSent())
+		r.remoteDesktopShowToast(r.host.Tx().RemoteDesktopToastClipboardSent())
 		stream.SendClipboardAsync(leaseID, &text, nil)
 		return
 	}
@@ -481,7 +482,7 @@ func (r *Controller) remoteDesktopSyncClipboardToHost() {
 		png = st.cursorClip.readClipboardImage()
 	}
 	if len(png) > 0 {
-		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardImageSent())
+		r.remoteDesktopShowToast(r.host.Tx().RemoteDesktopToastClipboardImageSent())
 		stream.SendClipboardAsync(leaseID, nil, png)
 	}
 }

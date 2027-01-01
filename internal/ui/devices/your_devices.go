@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -110,7 +112,7 @@ func deviceKindText(tx locales.Messages, kind string) string {
 // ConfirmRemoveDevice asks before removing a device from the user's
 // devices. Every one of them stops reaching it, and it stops reaching them.
 func (d *Controller) ConfirmRemoveDevice(name, key string) {
-	tx := d.host.Msg()
+	tx := d.host.Tx()
 	name = kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), name)
 	d.ConfirmModal.ConfirmTitle = tx.DevicesRemoveConfirmTitle(name)
 	d.ConfirmModal.ConfirmDetail = tx.DevicesRemoveConfirmDetail(name)
@@ -156,7 +158,7 @@ func (d *Controller) confirmRemoveRecord(rec kongproto.HostRecord, name string) 
 		d.ConfirmRemoveDevice(name, key)
 		return
 	}
-	tx := d.host.Msg()
+	tx := d.host.Tx()
 	d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(name)
 	d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
 	d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
@@ -170,23 +172,22 @@ func (d *Controller) confirmRemoveRecord(rec kongproto.HostRecord, name string) 
 
 // renderRemovedBanner tells the person at a removed device what happened
 // and how to come back (docs/specs/devices.md 2.4).
-func (d *Controller) renderRemovedBanner(c *ui.Context, p kit.Palette, card ui.Color) {
-	if !d.selfRemoved() {
-		return
-	}
-	tx := d.host.Tx(c)
-	kit.SettingsCard(c, card, func() {
-		ui.Row(c.Key("devices-removed-banner")).FillWidth().Padding(12, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.StatusErrorIcon.StandardView(c, p.Warning)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.DevicesRemovedTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.DevicesRemovedDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
+func (d *Controller) renderRemovedBanner(p kit.Palette, card s.Color) {
+	live.Show(func() bool { return d.selfRemoved() }, func() {
+		tx := d.host.Tx()
+		kit.SettingsCard(card, func() {
+			ui.Row().Key("devices-removed-banner").Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(10), s.Align(s.Center)).Children(func() {
+				kit.StatusErrorIcon.StandardView(p.Warning)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(tx.DevicesRemovedTitle()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+					ui.Text(tx.DevicesRemovedDetail()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+				})
+				kit.SettingsPrimaryButton("devices-removed-connect", p, tx.DevicesConnect()).
+					OnClick(func() { d.OpenAddDevice("") })
 			})
-			kit.SettingsPrimaryButton(c, "devices-removed-connect", p, tx.DevicesConnect()).
-				OnClick(func() { d.OpenAddDevice("") })
 		})
+		kit.SettingsCardGap()
 	})
-	kit.SettingsCardGap(c)
 }
 
 // leaveRemovedDevicePage goes back to Your devices when the page shown is

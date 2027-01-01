@@ -45,7 +45,7 @@ func TestAChatStartsItsRunWhereItsProjectIs(t *testing.T) {
 			d.settle()
 		}
 		d.pane().Flow.On = true
-		waitTasks(t, d.tt.Tester, "the Workflow in "+want.chat, func() bool { return d.tt.HasText(d.a.msg().FlowWordDevelopment()) })
+		waitTasks(t, d.tt.Tester, "the Workflow in "+want.chat, func() bool { return d.tt.HasText(d.a.tx().FlowWordDevelopment()) })
 		d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "Do it")
 		_, raw := splitServerEntityID(want.chat)
 		select {

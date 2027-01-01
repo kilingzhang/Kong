@@ -162,12 +162,13 @@ func TestPhoneScheduledTaskStartsAWorkflow(t *testing.T) {
 	h := serveDependencies(gw)
 	h.task.Flow = &agentproto.ScheduledFlow{Template: flow.BuiltInSmallFix, Name: "Small fix", Allowed: []string{"merge"}}
 	id := h.ran(t, flows)
+	a.flows().ForgetServers() // the window read the runs before there was one
 	a.openScheduledTasks(localServerID, "")
 	waitTasks(t, tt, "the run in the list", func() bool { return tt.HasText("Dependencies") && tt.HasText(tx.FlowRunRunning()) })
 	shotTasks(tt, "phone-schedule-list")
 	a.openScheduledTasks(localServerID, "deps")
 	waitTasks(t, tt, "the sheet", func() bool { return a.settings.SchedTasks.EditorUI.EditorOpen && tt.HasText(tx.SchedTaskFlowHint()) })
-	a.settings.SchedTasks.EditorUI.EditorScroll.Y = 420
+	a.settings.SchedTasks.EditorUI.EditorScroll.ScrollTo(0, 420)
 	settleTasks(tt)
 	if n, ok := tt.AccessByRole(ui.RoleSwitch, tx.FlowWordMerge()); !ok || !n.Checked {
 		t.Fatalf("the yes to the merge does not show: %v", tt.Texts())

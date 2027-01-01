@@ -5,22 +5,10 @@ package worktree
 import (
 	"context"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
-
-// AdaptivePanelOpts configures adaptive dialog/sheet panel styling without importing root helpers.
-type AdaptivePanelOpts struct {
-	Sheet         bool
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-}
 
 // BranchList is what a pane knows of its project's local branches, the most
 // recently committed first.
@@ -44,7 +32,7 @@ type Host interface {
 	SidebarSessionGroups() map[string]string
 	FindProject(projectID string) (agentproto.Project, bool)
 	PaneBranches(blockID, rootPath string) BranchList
-	OpenBranchesPopover(c *ui.Context, blockID string)
+	OpenBranchesPopover(blockID string)
 	LoadBranches(blockID, rootPath string)
 	OnCheckoutPRResult(blockID, projectID, branch, wtPath string, err error)
 	OnRebindPane(blockID, wtPath, branch string)
@@ -59,14 +47,9 @@ type Host interface {
 	SyncHydratedWorktreeDraft(serverID string, settings agentproto.WorktreeSettings)
 	RunOnMain(fn func())
 	MonoFontFamily() string
-	MotionDisabled(c *ui.Context) bool
-	TouchHapticSelection(c *ui.Context)
-	Msg() locales.Messages
+	Tx() locales.Messages
 	QueueToast(kind, title, body string)
 	QueueErrorToast(err error)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, desktopMaxW float32) (sheet bool)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptivePanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) (dismissed bool)
 	InvalidateAllWindows()
 }
 

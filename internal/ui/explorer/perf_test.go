@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/testpreview"
+
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func buildLargePerfDiff(hunks int) string {
@@ -28,250 +29,170 @@ func buildLargePerfDiff(hunks int) string {
 	return diffLines.String()
 }
 
-func BenchmarkDesktopFilePreviewDiffScrollGlass(b *testing.B) {
-	ex, _ := newTestController()
-	dir := b.TempDir()
-	samplePath := filepath.Join(dir, "desktop_diff.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		b.Fatal(err)
-	}
-	tt := testpreview.NewTester(b, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "fp-1",
-			PaneW:   900,
-		})
-	}, 900, 700)
-	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{
-		Path:       samplePath,
-		Diff:       buildLargePerfDiff(20),
-		PreferDiff: true,
-	})
-	fp := ex.previews["fp-1"]
-	fp.softWrap = false
-	tt.Frame()
-	maxY := fp.diffView.diffScroll.MaxY
-	if maxY < 200 {
-		b.Fatalf("expected scrollable desktop file preview diff, got maxY=%.1f", maxY)
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		fp.diffView.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-	}
-}
-
-func BenchmarkDesktopExplorerScrollGlass(b *testing.B) {
-	ex, h := newTestController()
-	h.hasBackend = true
-	dir := b.TempDir()
-	for i := 0; i < 200; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("desktop_comp_%03d.go", i))
-		if err := os.WriteFile(p, []byte("package demo\n"), 0o644); err != nil {
-			b.Fatal(err)
-		}
-	}
-	tt := testpreview.NewTester(b, func(c *ui.Context) {
-		ex.RenderExplorerBlock(c, RenderExplorerOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "exp-1",
-		})
-	}, 360, 700)
-	ex.OpenExplorerInWorkspace("chat-1", dir)
-	ep := ex.ensureExplorerPane("exp-1")
-	tt.Frame()
-	if len(ep.cachedRows) < 200 {
-		b.Fatalf("expected >= 200 explorer rows, got %d", len(ep.cachedRows))
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		ep.list.ScrollTo((i*7)%180, ui.Start)
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-	}
-}
-
-func TestDesktopExplorerCachedRowsReused(t *testing.T) {
-	ex, h := newTestController()
-	h.hasBackend = true
+func writeFiles(t testing.TB, n int, name string) string {
+	t.Helper()
 	dir := t.TempDir()
-	for i := 0; i < 60; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("file_%02d.go", i))
-		if err := os.WriteFile(p, []byte("package demo\n"), 0o644); err != nil {
+	for i := range n {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf(name, i)), []byte("package demo\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.RenderExplorerBlock(c, RenderExplorerOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "exp-1",
-		})
-	}, 360, 700)
-	ex.OpenExplorerInWorkspace("chat-1", dir)
-	ep := ex.ensureExplorerPane("exp-1")
-	tt.Frame()
-	if len(ep.cachedRows) != 60 {
-		t.Fatalf("expected 60 cached explorer rows, got %d", len(ep.cachedRows))
-	}
-	firstPtr := &ep.cachedRows[0]
-	ep.list.ScrollTo(30, ui.Start)
-	tt.Advance(16 * time.Millisecond)
-	tt.Frame()
-	if &ep.cachedRows[0] != firstPtr {
-		t.Fatalf("expected explorer cachedRows to be reused across scroll frames")
-	}
+	return dir
 }
 
-func BenchmarkMobileFilePreviewDiffScroll(b *testing.B) {
-	ex, _ := newTestController()
-	dir := b.TempDir()
-	samplePath := filepath.Join(dir, "diff_perf.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		b.Fatal(err)
-	}
-	tt := testpreview.NewTester(b, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "fp-1",
-			PaneW:   390,
-		})
-	}, 390, 844)
-	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{
-		Path:       samplePath,
-		Diff:       buildLargePerfDiff(20),
-		PreferDiff: true,
-	})
+// openChange opens the tab of a file with a long change.
+func openChange(t testing.TB, w, h float32) (*window, *filePreviewPane) {
+	t.Helper()
+	ex, host := newTestController()
+	dir := writeFiles(t, 1, "change%d.go")
+	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: filepath.Join(dir, "change0.go"), Diff: buildLargePerfDiff(20), PreferDiff: true})
 	fp := ex.previews["fp-1"]
 	fp.softWrap = false
-	tt.Frame()
-	maxY := fp.diffView.diffScroll.MaxY
-	if maxY < 200 {
-		b.Fatalf("expected scrollable file preview diff, got maxY=%.1f", maxY)
+	tt := host.tab(t, "fp-1", w, h)
+	if high := fp.diffView.diffScroll.MaxY(); high < 200 {
+		t.Fatalf("the change scrolls by %.0f only", high)
 	}
+	return tt, fp
+}
+
+func scrollChange(b *testing.B, w, h float32) {
+	tt, fp := openChange(b, w, h)
+	scroll := fp.diffView.diffScroll
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		fp.diffView.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
+	for i := range b.N {
+		tt.c.Do(func() { scroll.ScrollTo(0, float32((i*53)%int(scroll.MaxY()-40))+20) })
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
 }
 
-func TestMobileFilePreviewDiffTokenCacheReuse(t *testing.T) {
-	ex, _ := newTestController()
-	dir := t.TempDir()
-	samplePath := filepath.Join(dir, "cache_check.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
+func BenchmarkChangeScrolls(b *testing.B)        { scrollChange(b, 900, 700) }
+func BenchmarkChangeScrollsOnPhone(b *testing.B) { scrollChange(b, 390, 844) }
+
+func openLongTree(t testing.TB, files int) (*window, *explorerPane) {
+	t.Helper()
+	ex, h := newTestController()
+	h.hasBackend = true
+	ex.OpenExplorerInWorkspace("chat-1", writeFiles(t, files, "file_%03d.go"))
+	tt := h.tab(t, "exp-1", 360, 700)
+	ep := ex.explorers["exp-1"]
+	if len(ep.cachedRows) != files {
+		t.Fatalf("the tree has %d rows of %d", len(ep.cachedRows), files)
 	}
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "fp-1",
-			PaneW:   390,
-		})
-	}, 390, 844)
-	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{
-		Path:       samplePath,
-		Diff:       buildLargePerfDiff(20),
-		PreferDiff: true,
-	})
-	fp := ex.previews["fp-1"]
-	fp.softWrap = false
+	return tt, ep
+}
+
+func BenchmarkTreeScrolls(b *testing.B) {
+	tt, ep := openLongTree(b, 200)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		tt.c.Do(func() { ep.scroll.ScrollTo(0, float32((i*7)%180)*explorerRowHeight) })
+		tt.Advance(8 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
+func TestTreeKeepsItsRowsWhileItScrolls(t *testing.T) {
+	tt, ep := openLongTree(t, 60)
+	first := &ep.cachedRows[0]
+	tt.c.Do(func() { ep.scroll.ScrollTo(0, 30*explorerRowHeight) })
 	tt.Frame()
-	cache := fp.diffView.highlights.entries
-	if len(cache) == 0 || len(cache[1].spans) == 0 {
-		t.Fatal("the first code row should be highlighted")
+	tt.wants("file_040.go")
+	tt.lacks("file_000.go")
+	if &ep.cachedRows[0] != first {
+		t.Fatal("the rows were made anew")
 	}
-	if cache[100].spans != nil {
-		t.Fatal("an offscreen row was highlighted")
+}
+
+func TestChangeIsColoredWhereItShows(t *testing.T) {
+	tt, fp := openChange(t, 390, 844)
+	entries := fp.diffView.highlights.entries
+	if len(entries) == 0 || len(entries[1].spans) == 0 {
+		t.Fatal("the first line of code has no colors")
 	}
-	firstSpan := &cache[1].spans[0]
-	fp.diffView.diffScroll.Y = 100
+	if entries[100].spans != nil {
+		t.Fatal("a line out of view has colors")
+	}
+	first := &entries[1].spans[0]
+	scroll := fp.diffView.diffScroll
+	tt.c.Do(func() { scroll.ScrollTo(0, 100) })
 	tt.Frame()
-	if got := fp.diffView.highlights.entries[1].spans; len(got) == 0 || &got[0] != firstSpan {
-		t.Fatal("the same row was highlighted again during a small scroll")
+	if got := fp.diffView.highlights.entries[1].spans; len(got) == 0 || &got[0] != first {
+		t.Fatal("a line was colored again as it scrolled a little")
 	}
-	fp.diffView.diffScroll.Y = fp.diffView.diffScroll.MaxY * 0.5
+	tt.c.Do(func() { scroll.ScrollTo(0, scroll.MaxY()/2) })
 	tt.Frame()
-	for _, entry := range cache {
+	tt.Frame()
+	for _, entry := range fp.diffView.highlights.entries {
 		if entry.row > 200 && len(entry.spans) > 0 {
 			return
 		}
 	}
-	t.Fatal("jumping to another part of the diff did not highlight new rows")
+	t.Fatal("the lines further down got no colors")
 }
 
-func TestFilePreviewDiffTrackScrollInternals(t *testing.T) {
+func TestChangeScrolls(t *testing.T) {
 	ex, h := newTestController()
 	dir := t.TempDir()
-	var bodyLines []string
+	var lines []string
 	for i := 1; i <= 80; i++ {
-		bodyLines = append(bodyLines, fmt.Sprintf("+func generatedHelper%02d(input string) string { return input + \"-extra-wide-line-to-verify-horizontal-unwrapped-overflow-%02d\" }", i, i))
+		lines = append(lines, fmt.Sprintf("+func generatedHelper%02d(input string) string { return input + \"-extra-wide-line-to-verify-horizontal-unwrapped-overflow-%02d\" }", i, i))
 	}
-	diffText := "@@ -0,0 +1,80 @@\n" + strings.Join(bodyLines, "\n")
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(true),
-			BlockID: "fp-1",
-			PaneW:   700,
-		})
-	}, 700, 600)
+	diff := "@@ -0,0 +1,80 @@\n" + strings.Join(lines, "\n")
 	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{
-		Path:          filepath.Join(dir, "big_generated.go"),
-		Diff:          diffText,
-		DiffKind:      "add",
-		DiffAdditions: 80,
-		PreferDiff:    true,
+		Path: filepath.Join(dir, "big_generated.go"), Diff: diff, DiffKind: "add", DiffAdditions: 80, PreferDiff: true,
 	})
-	tt.Frame()
-	fp := ex.previews["fp-1"]
-	if fp == nil || !fp.isShowingDiff() || fp.diffView.diffScroll.MaxY <= 100 {
-		t.Fatalf("expected scrollable diff pane with MaxY>100, fp=%v MaxY=%.1f", fp != nil, fp.diffView.diffScroll.MaxY)
+	tt := h.tab(t, "fp-1", 700, 600)
+	fp, tx := ex.previews["fp-1"], locales.In("en")
+	scroll := fp.diffView.diffScroll
+	if !fp.isShowingDiff() || scroll.MaxY() <= 100 {
+		t.Fatalf("the change does not scroll: %.1f", scroll.MaxY())
 	}
-	if !fp.softWrap || fp.diffView.diffScroll.MaxX > 1 {
-		t.Fatalf("expected Diff view to default to Word Wrap, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
+	if !fp.softWrap || scroll.MaxX() > 1 {
+		t.Fatalf("lines do not wrap at first: %v, %.1f", fp.softWrap, scroll.MaxX())
 	}
-	testClick(t, tt, h.Msg().FilePreviewToggleWrap())
-	tt.Frame()
-	if fp.softWrap || fp.diffView.diffScroll.MaxX <= 10 {
-		t.Fatalf("expected unwrapped long lines to produce MaxX>10, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
+	tt.click(tx.FilePreviewToggleWrap())
+	if fp.softWrap || scroll.MaxX() <= 10 {
+		t.Fatalf("long lines do not go on beside the pane: %v, %.1f", fp.softWrap, scroll.MaxX())
 	}
-	midX, midY := float32(350), float32(300)
-	tt.Wheel(midX, midY, 0, 220)
-	tt.Advance(250 * time.Millisecond)
-	tt.Frame()
-	if fp.diffView.diffScroll.Y <= 20 {
-		t.Fatalf("expected wheel down to scroll diff view, Y=%.1f MaxY=%.1f", fp.diffView.diffScroll.Y, fp.diffView.diffScroll.MaxY)
+	wheel := func(dx, dy float32) {
+		tt.Wheel(ui.Point{X: 350, Y: 300}, dx, dy, false, 0)
+		tt.settle()
 	}
-	tt.Wheel(midX, midY, 0, -400)
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	if fp.diffView.diffScroll.Y > 1 {
-		t.Fatalf("expected wheel up to return to top, Y=%.1f", fp.diffView.diffScroll.Y)
+	if wheel(0, 220); scroll.Y() <= 20 {
+		t.Fatalf("the wheel scrolled to %.1f", scroll.Y())
 	}
-	tt.Wheel(midX, midY, 140, 0)
-	tt.Advance(150 * time.Millisecond)
-	tt.Frame()
-	if fp.diffView.diffScroll.X <= 5 {
-		t.Fatalf("expected horizontal wheel on unwrapped diff to increase ScrollX, X=%.1f MaxX=%.1f", fp.diffView.diffScroll.X, fp.diffView.diffScroll.MaxX)
+	if wheel(0, -400); scroll.Y() > 1 {
+		t.Fatalf("the wheel did not go back to the top, but to %.1f", scroll.Y())
 	}
-	testClick(t, tt, h.Msg().AgentCopyDiff())
-	if copied := tt.Clipboard(); copied != diffText {
-		t.Fatalf("Copy Diff copied %d of %d bytes", len(copied), len(diffText))
+	if wheel(140, 0); scroll.X() <= 5 {
+		t.Fatalf("the wheel did not go sideways, but to %.1f of %.1f", scroll.X(), scroll.MaxX())
 	}
-	testClick(t, tt, h.Msg().FilePreviewToggleWrap())
-	tt.Frame()
-	if !fp.softWrap || fp.diffView.diffScroll.MaxX > 1 {
-		t.Fatalf("expected Word Wrap to eliminate horizontal overflow, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
+	tt.click(tx.AgentCopyDiff())
+	if copied := tt.Clipboard(); copied != diff {
+		t.Fatalf("%d of %d bytes were copied", len(copied), len(diff))
+	}
+	tt.click(tx.FilePreviewToggleWrap())
+	if !fp.softWrap || scroll.MaxX() > 1 {
+		t.Fatalf("wrapped lines still go on beside the pane: %v, %.1f", fp.softWrap, scroll.MaxX())
+	}
+}
+
+// A long change draws the rows in view, with and without wrapped lines.
+func TestALongChangeDrawsOnlyWhatIsInView(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		ex, h := newTestController()
+		dir := writeFiles(t, 1, "long%d.go")
+		ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: filepath.Join(dir, "long0.go"), Diff: buildLargePerfDiff(100), PreferDiff: true})
+		ex.previews["fp-1"].softWrap = wrap
+		tt := h.tab(t, "fp-1", 900, 700)
+		for frame := range 3 {
+			if n := len(tt.Texts()); n < 20 || n > 800 {
+				t.Errorf("wrap %v, frame %d: %d texts drawn for 3,000 rows", wrap, frame, n)
+			}
+			tt.Frame()
+		}
 	}
 }

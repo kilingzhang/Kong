@@ -164,7 +164,7 @@ func (d *devicePair) snapshot(name string) {
 // the chip under the message box, Run on Another Device…, the device.
 func (d *devicePair) runOn(current, device string) {
 	d.Helper()
-	tx := d.a.msg()
+	tx := d.a.tx()
 	chip := "Kong"
 	if current != tx.DevicePlacementThisDevice() {
 		chip += " · " + tx.ChatChipOn(current)
@@ -173,7 +173,7 @@ func (d *devicePair) runOn(current, device string) {
 	if !ok {
 		d.Fatalf("no chip %q under the message box, texts=%v", chip, d.tt.Texts())
 	}
-	d.tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	d.tt.ClickAt(ui.Point{X: trigger.Bounds.X + trigger.Bounds.W/2, Y: trigger.Bounds.Y + trigger.Bounds.H/2})
 	d.tt.Frame()
 	click(d.T, d.tt, tx.RunElsewhereMenu())
 	click(d.T, d.tt, device)
@@ -182,14 +182,14 @@ func (d *devicePair) runOn(current, device string) {
 
 func (d *devicePair) pick(engine, model string) {
 	d.Helper()
-	d.a.chatCtrl().SelectComposerEngineAndModel(d.a.msg(), d.blk, d.pane(), deviceTestNodeID, engine, model, true)
+	d.a.chatCtrl().SelectComposerEngineAndModel(d.a.tx(), d.blk, d.pane(), deviceTestNodeID, engine, model, true)
 	d.tt.Frame()
 }
 
 func TestNewSessionOffersTheAgentsOfThePickedDevice(t *testing.T) {
 	d := newDevicePair(t)
 	d.a.gwMgr().SetComposerSelectionForProjectFull(deviceTestProj, prefs.ComposerProjectSelection{Model: "deepseek-v4.1-flash", Effort: "high"})
-	home := d.a.msg().DevicePlacementThisDevice()
+	home := d.a.tx().DevicePlacementThisDevice()
 	d.showsModel("DeepSeek V4.1 Flash · High")
 	d.snapshot("device-selection-01-this-mac")
 
@@ -200,22 +200,22 @@ func TestNewSessionOffersTheAgentsOfThePickedDevice(t *testing.T) {
 	}
 	d.snapshot("device-selection-02-other-device")
 
-	agents := d.a.chatCtrl().AvailableComposerAgents(d.a.msg(), deviceTestNodeID)
+	agents := d.a.chatCtrl().AvailableComposerAgents(d.a.tx(), deviceTestNodeID)
 	if !slices.ContainsFunc(agents, func(ag chat.ComposerAgentSpec) bool { return ag.ID == agentproto.EngineClaude }) {
 		t.Fatalf("build-box's Claude Code is missing: %+v", agents)
 	}
 	click(t, d.tt, "Default Model · Medium")
-	models, ok := d.tt.AccessByRole(ui.RoleButton, d.a.msg().AgentModelDefault())
+	models, ok := d.tt.AccessByRole(ui.RoleButton, d.a.tx().AgentModelDefault())
 	if !ok {
 		t.Fatalf("the picker has no model list, texts=%v", d.tt.Texts())
 	}
-	d.tt.ClickAt(models.Bounds.X+models.Bounds.W/2, models.Bounds.Y+models.Bounds.H/2)
+	d.tt.ClickAt(ui.Point{X: models.Bounds.X + models.Bounds.W/2, Y: models.Bounds.Y + models.Bounds.H/2})
 	d.tt.Frame()
-	if !d.tt.HasText("GPT Remote") || d.tt.HasText("DeepSeek V4.1 Flash") || !hasAccessContaining(d.tt, d.a.msg().ComposerEngineClaude()) {
+	if !d.tt.HasText("GPT Remote") || d.tt.HasText("DeepSeek V4.1 Flash") || !hasAccessContaining(d.tt, d.a.tx().ComposerEngineClaude()) {
 		t.Fatalf("the picker does not list build-box's agents and models, texts=%v", d.tt.Texts())
 	}
 	d.snapshot("device-selection-03-picker")
-	d.pane().PickerUI.ModelPickerOpen = false
+	d.pane().PickerUI.Models.Open = false
 
 	// Each computer keeps its own choice.
 	d.pick(agentproto.EngineClaude, "opus-remote")
@@ -243,14 +243,14 @@ func TestNewDeviceStartsWithTheProjectsModelWhenItHasIt(t *testing.T) {
 	d := newDevicePair(t)
 	d.a.gwMgr().SetComposerSelectionForProjectFull(deviceTestProj, prefs.ComposerProjectSelection{Model: "gpt-shared", Effort: "low"})
 	d.showsModel("GPT Shared · Low")
-	d.runOn(d.a.msg().DevicePlacementThisDevice(), "build-box")
+	d.runOn(d.a.tx().DevicePlacementThisDevice(), "build-box")
 	d.showsModel("GPT Shared · Low")
 }
 
 func TestAutomaticPlacementForgetsThePickedDevice(t *testing.T) {
 	d := newDevicePair(t)
 	d.showsModel("Default Model · High")
-	d.runOn(d.a.msg().DevicePlacementThisDevice(), "build-box")
+	d.runOn(d.a.tx().DevicePlacementThisDevice(), "build-box")
 	d.showsModel("Default Model · Medium")
 	d.pane().DevicePlacement.Requirements = &kongproto.DeviceRequirements{}
 	d.showsModel("Default Model · High")
@@ -330,11 +330,11 @@ func TestSkillMenuOffersWhatThePickedDeviceHas(t *testing.T) {
 	openMenu := func() {
 		t.Helper()
 		d.tt.Frame()
-		field, ok := d.tt.AccessByRole(ui.RoleTextField, d.a.msg().AgentComposerPlaceholder())
+		field, ok := d.tt.AccessByRole(ui.RoleTextField, d.a.tx().AgentComposerPlaceholder())
 		if !ok {
 			t.Fatalf("no composer, texts=%v", d.tt.Texts())
 		}
-		d.tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+		d.tt.ClickAt(ui.Point{X: field.Bounds.X + 20, Y: field.Bounds.Y + field.Bounds.H/2})
 		d.tt.Type("$")
 	}
 	openMenu()
@@ -381,7 +381,7 @@ func TestScheduledTaskEditorOffersTheModelsOfThePickedDevice(t *testing.T) {
 
 func TestRelaunchKeepsThePickedDeviceWithItsModel(t *testing.T) {
 	d := newDevicePair(t)
-	d.runOn(d.a.msg().DevicePlacementThisDevice(), "build-box")
+	d.runOn(d.a.tx().DevicePlacementThisDevice(), "build-box")
 	d.pick(agentproto.EngineCodex, "gpt-remote")
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	if err := d.a.saveCreationUISnapshot(path); err != nil {

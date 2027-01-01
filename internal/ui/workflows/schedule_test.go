@@ -7,38 +7,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // showSchedule draws what a schedule shows of its Workflow: the field of its
 // editor, and beside that the tag and the run of its line in a list.
-func showSchedule(t *testing.T, a *fakeApp, f *ScheduleArgs, run string) *screen {
+func showSchedule(t *testing.T, a *fakeApp, f *Scheduled, run string) *screen {
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: 292, h: 460}
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		f.Args = Args{Theme: th, Palette: p, Tx: tx, W: 260}
-		f.Set = func(next *agentproto.ScheduledFlow) { f.Flow = next }
-		ui.Column(c.Key("root")).Fill().Padding(16).Gap(4).Background(p.Canvas).Children(func() {
-			ctl.RenderScheduleField(c, *f)
-			if f.Flow != nil {
-				ctl.RenderScheduleTag(c, f.Args, f.ServerID, f.Flow.Template, f.Flow.Name, func() { a.opened = append(a.opened, "left") })
-			}
-			if r, ok := ctl.ScheduleRun(c, f.Args, run); ok {
-				ui.Row(c.Key("run")).Gap(6).AlignItems(ui.Center).Children(func() {
-					r.Mark()
-					ui.Text(c, r.State+" / "+r.At).TextColor(r.Tone)
-				})
-			}
+	s.draw(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, func(th *ui.Theme, p kit.Palette) {
+		args := s.args(th, p)
+		ui.Column().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16), style.Gap(4), style.Background(p.Canvas)).Children(func() {
+			ctl.RenderScheduleField(ScheduleArgs{Args: args, Now: func() Scheduled { return *f }, Set: func(next *agentproto.ScheduledFlow) { f.Flow = next }})
+			live.From(func() Scheduled { return *f }, func(now Scheduled) {
+				if now.Flow != nil {
+					ctl.RenderScheduleTag(args, now.ServerID, now.Flow.Template, now.Flow.Name, func() { a.opened = append(a.opened, "left") })
+				}
+			})
+			live.View(func() {
+				if r, ok := ctl.ScheduleRun(args, run); ok {
+					ui.Row().Key("run").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						r.Mark()
+						ui.Text(r.State + " / " + r.At).Style(style.TextColor(r.Tone))
+					})
+				}
+			})
 		})
-	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
-	a.screen = s
-	s.settle()
+	})
 	return s
 }
 
@@ -55,7 +56,7 @@ func (s *screen) switched(name string) (on, ok bool) {
 
 func TestAScheduleIsSetToAWorkflow(t *testing.T) {
 	a := newFakeApp()
-	f := &ScheduleArgs{KeptOn: devMac, ServerID: devRemote, ProjectID: "p-kong"}
+	f := &Scheduled{KeptOn: devMac, ServerID: devRemote, ProjectID: "p-kong"}
 	s := showSchedule(t, a, f, "")
 	// Without one its runs are chats, and there is nothing more to set.
 	s.has(tx.SchedTaskFlowNone())
@@ -124,7 +125,7 @@ func TestTheWorkflowOfAScheduleIsTheProjectsOwn(t *testing.T) {
 		}
 	}
 	a.homes[devRemote].own = []agentproto.FlowTemplate{own}
-	f := &ScheduleArgs{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
+	f := &Scheduled{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
 	s := showSchedule(t, a, f, "")
 	s.has(tx.FlowBeginProjectVersion("Kong"))
 	if _, ok := s.switched("Put it on main"); !ok {
@@ -145,7 +146,7 @@ func TestTheWorkflowOfAScheduleIsTheProjectsOwn(t *testing.T) {
 func TestAScheduleSaysWhyItHasNoWorkflow(t *testing.T) {
 	// The one it was set to is gone.
 	a := newFakeApp()
-	f := &ScheduleArgs{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: "own-9", Name: "Weekly look"}}
+	f := &Scheduled{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: "own-9", Name: "Weekly look"}}
 	s := showSchedule(t, a, f, "")
 	s.has("Weekly look", tx.SchedTaskFlowGone("Weekly look", devRemote))
 	if menu := a.menu(t, "schedule-workflow"); !slices.Contains(menu, "Weekly look") {
@@ -160,7 +161,7 @@ func TestAScheduleSaysWhyItHasNoWorkflow(t *testing.T) {
 	for _, at := range []string{devMac, devRemote} {
 		a = newFakeApp()
 		a.homes[at].bare = true
-		f = &ScheduleArgs{KeptOn: devMac, ServerID: devRemote, ProjectID: "p-kong"}
+		f = &Scheduled{KeptOn: devMac, ServerID: devRemote, ProjectID: "p-kong"}
 		s = showSchedule(t, a, f, "")
 		s.has(tx.SchedTaskFlowNoneThere(at))
 		if menu := a.menu(t, "schedule-workflow"); slices.Contains(menu, tx.FlowWordSmallFix()) {
@@ -181,7 +182,7 @@ func TestAScheduleShowsWhereItsRunStands(t *testing.T) {
 		a.moved(id)
 	}
 	begin("r1", play("build"))
-	f := &ScheduleArgs{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
+	f := &Scheduled{KeptOn: devRemote, ServerID: devRemote, ProjectID: "p-kong", Flow: &agentproto.ScheduledFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
 	showSchedule(t, a, f, "r1").has(tx.FlowRunRunning() + " / " + tx.FlowWordBuild())
 	// The check sent it back once.
 	again := play()

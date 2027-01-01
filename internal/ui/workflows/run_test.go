@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 )
 
@@ -34,7 +35,7 @@ func (s *screen) pressAnswer(id, exit string) {
 	box := b.answerBoxes(n, len(answers))[i]
 	r := s.canvas()
 	x, y := b.view.Screen(box.X+box.W/2, box.Y+box.H/2)
-	s.ClickAt(r.X+x, r.Y+y)
+	s.ClickAt(ui.Point{X: r.X + x, Y: r.Y + y})
 	s.settle()
 }
 

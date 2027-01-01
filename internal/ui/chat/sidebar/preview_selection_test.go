@@ -31,7 +31,6 @@ func TestHoverCardSelectionDisplayUpdates(t *testing.T) {
 	const title = "Device Connection Status and Metrics"
 
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
 			{
@@ -61,24 +60,14 @@ func TestHoverCardSelectionDisplayUpdates(t *testing.T) {
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
-			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-				ctrl.RenderBody(c, tTheme, p, m, 10)
-			})
-			ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
-		})
-	}, 720, 760)
+	tt := window(besideChat(ctrl), 720, 760)
 	tt.Frame()
 
 	row, ok := tt.AccessByRole(ui.RoleButton, title)
 	if !ok {
 		t.Fatalf("missing session row %q; texts=%v", title, tt.Texts())
 	}
-	tt.Move(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()

@@ -3,7 +3,7 @@ package remotedesktop
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -23,41 +23,34 @@ const (
 // from Kong's active theme palette (DESIGN.md §2.3 & §4) so both light and dark
 // themes stay completely unified with the rest of Kong.
 type rdAppModePalette struct {
-	bg            ui.Color
-	sidebarBg     ui.Color
-	cardBg        ui.Color
-	fieldBg       ui.Color
-	segActive     ui.Color
-	tint          ui.Color
-	tintBg        ui.Color
-	tintOnBg      ui.Color
-	tintOnSolid   ui.Color
-	tintBorder    ui.Color
-	danger        ui.Color
-	dangerBg      ui.Color
-	dangerOnBg    ui.Color
-	green         ui.Color
-	label         ui.Color
-	secondary     ui.Color
-	tertiary      ui.Color
-	sep           ui.Color
-	borderStrong  ui.Color
-	pillBg        ui.Color
-	pillHover     ui.Color
-	homeBarBg     ui.Color
-	homeGrabber   ui.Color
-	shadow        ui.Color
-	monogramTheme []ui.Color
+	bg            s.Color
+	sidebarBg     s.Color
+	cardBg        s.Color
+	fieldBg       s.Color
+	segActive     s.Color
+	tint          s.Color
+	tintBg        s.Color
+	tintOnBg      s.Color
+	tintOnSolid   s.Color
+	tintBorder    s.Color
+	danger        s.Color
+	dangerBg      s.Color
+	dangerOnBg    s.Color
+	green         s.Color
+	label         s.Color
+	secondary     s.Color
+	tertiary      s.Color
+	sep           s.Color
+	borderStrong  s.Color
+	pillBg        s.Color
+	shadow        s.Color
+	monogramTheme []s.Color
 }
 
 func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
-	shadow := ui.RGBA(0, 0, 0, 0.10)
-	homeBarBg := p.SurfaceSubtle.Alpha(0.96)
-	homeGrabber := p.Tertiary.Alpha(0.55)
+	shadow := s.RGBA(0, 0, 0, 0.10)
 	if dark {
-		shadow = ui.RGBA(0, 0, 0, 0.34)
-		homeBarBg = p.Canvas.Alpha(0.95)
-		homeGrabber = p.Text.Alpha(0.36)
+		shadow = s.RGBA(0, 0, 0, 0.34)
 	}
 	return rdAppModePalette{
 		bg:           p.Canvas,
@@ -80,11 +73,8 @@ func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
 		sep:          p.Border,
 		borderStrong: p.BorderStrong,
 		pillBg:       p.Hover,
-		pillHover:    p.Pressed,
-		homeBarBg:    homeBarBg,
-		homeGrabber:  homeGrabber,
 		shadow:       shadow,
-		monogramTheme: []ui.Color{
+		monogramTheme: []s.Color{
 			p.Accent,
 			p.PixelSecondary,
 			p.Success,
@@ -95,25 +85,18 @@ func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
 	}
 }
 
-// remoteDesktopDefaultViewMode returns the platform/device-class default view mode:
+// remoteDesktopDefaultViewModeFor returns the platform/device-class default view mode:
 // - PC (macOS/Windows/Linux desktop) -> Desktop mode only (no Snug App Mode switcher)
 // - iPad / tablet (non-phone mobile viewport) -> Desktop mode by default (manual switch supported)
 // - Phone (compact mobile viewport) -> Snug-style App mode by default (manual switch supported)
-func (r *Controller) remoteDesktopDefaultViewMode(c *ui.Context) string {
-	return r.remoteDesktopDefaultViewModeFor(c, r.remoteDesktopState())
-}
-
-func (r *Controller) remoteDesktopDefaultViewModeFor(c *ui.Context, st *remoteDesktopState) string {
+func (r *Controller) remoteDesktopDefaultViewModeFor(st *remoteDesktopState, phone bool) string {
 	if r.host.IsDesktopPlatform() {
 		return rdViewModeDesktop
 	}
 	if st != nil && st.connMeta.embeddedRPBlockID != "" {
 		return rdViewModeDesktop
 	}
-	if c != nil && kit.IsPhoneWorkspace(c) {
-		return rdViewModeApp
-	}
-	if c == nil && r.host.PhoneWorkspace() {
+	if phone {
 		return rdViewModeApp
 	}
 	return rdViewModeDesktop
@@ -136,7 +119,7 @@ func (r *Controller) remoteDesktopIsAppMode(st *remoteDesktopState) bool {
 
 // ensureRemoteDesktopDefaultViewMode resolves the initial view mode once per
 // remote session without ever overriding an explicit manual user switch.
-func (r *Controller) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
+func (r *Controller) ensureRemoteDesktopDefaultViewMode(phone bool) {
 	st := r.remoteDesktopState()
 	if r.host.IsDesktopPlatform() {
 		st.appLib.viewMode = rdViewModeDesktop
@@ -146,7 +129,7 @@ func (r *Controller) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
 	if st.appLib.viewMode != "" {
 		return
 	}
-	mode := r.remoteDesktopDefaultViewMode(c)
+	mode := r.remoteDesktopDefaultViewModeFor(st, phone)
 	st.appLib.viewMode = mode
 	if mode == rdViewModeApp {
 		if st.appLib.appTab == "" {
@@ -166,13 +149,12 @@ func (r *Controller) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
 		return
 	}
 	st.appLib.appModeHome = true
-	r.closeMobileSoftKeyboard(nil, st)
+	r.closeMobileSoftKeyboard(st)
 	st.appLib.appOrderLocked = false
 	st.appLib.appConfirmKind = ""
 	st.appLib.appConfirmKey = ""
 	st.appLib.appSelectedKey = ""
-	st.appStage.appRunningScroll.Y = 0
-	st.appStage.appAllScroll.Y = 0
+	st.appStage.toTop()
 	st.appStage.appReplacePID = 0
 	st.appStage.appReplaceKnown = nil
 	st.appStage.appReplaceUntil = time.Time{}
@@ -270,8 +252,7 @@ func remoteDesktopSetAppNotice(st *remoteDesktopState, kind, title, detail strin
 	st.appStage.appNoticePID = pid
 	st.appStage.appNoticeApp = appName
 	// Snug TouchHomeView: scroll back to top whenever a NoticeBanner appears.
-	st.appStage.appRunningScroll.Y = 0
-	st.appStage.appAllScroll.Y = 0
+	st.appStage.toTop()
 }
 
 func remoteDesktopClearAppBusy(st *remoteDesktopState) {
@@ -300,7 +281,7 @@ func (r *Controller) remoteDesktopAppModeDesiredVirtualSize(st *remoteDesktopSta
 		w, h = float64(st.appStage.appStageW), float64(st.appStage.appStageH)
 	} else if st != nil && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
 		w, h = float64(st.viewportHUD.lastCanvasW), float64(st.viewportHUD.lastCanvasH)
-	} else if w0, h0 := r.host.ViewportSize(nil); w0 > 0 && h0 > 0 {
+	} else if w0, h0 := r.host.ViewportSize(); w0 > 0 && h0 > 0 {
 		w, h = float64(w0), float64(max(240, h0-100))
 	}
 	return rdAppModeVirtualSize(w, h, r.host.PhoneWorkspace())
@@ -408,7 +389,7 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 			st.appStage.appReplaceKnown = nil
 			st.appStage.appReplaceUntil = time.Time{}
 			remoteDesktopDismissAppScreenshot(st)
-			r.closeMobileSoftKeyboard(nil, st)
+			r.closeMobileSoftKeyboard(st)
 			st.appLib.appModeHome = false
 			if st.client != nil && (st.avDisplay.virtualDisplayOn || st.avDisplay.virtualDisplayID != 0 || hasKongVirtualDisplay(st.displays)) {
 				r.remoteDesktopDisableVirtualDisplay(true, false)
@@ -420,7 +401,7 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 	}
 	st.appLib.viewMode = mode
 	st.closeMenus()
-	r.closeMobileSoftKeyboard(nil, st)
+	r.closeMobileSoftKeyboard(st)
 	r.remoteDesktopSetViewport(1, 0, 0)
 	if mode == rdViewModeApp {
 		if st.appLib.appTab == "" {
@@ -657,7 +638,7 @@ func (r *Controller) remoteDesktopRefreshAppLibrarySession(st *remoteDesktopStat
 					cur.appStage.activeAppZoomable = false
 					cur.appStage.activeAppWidth = 0
 					if !wasClosing && !wasQuitting && closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
-						tx := r.host.Msg()
+						tx := r.host.Tx()
 						remoteDesktopSetAppNotice(
 							cur,
 							"zoom_left_behind",

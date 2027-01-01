@@ -4,10 +4,12 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // moveState is the task being given another home.
@@ -47,13 +49,13 @@ func (ctl *Controller) askMove(id string) {
 	}
 }
 
-func (d *pen) moveIt(e *agentchat.IssueEntry) {
+func (d *pen) moveIt() {
 	ctl, st, tx := d.ctl, &d.ctl.move, d.tx
 	if st.to == "" || st.busy {
 		return
 	}
 	st.busy, st.err = true, ""
-	ctl.issues().Move(e.ID, st.to, func(moved *agentchat.IssueEntry, err error) {
+	ctl.issues().Move(st.id, st.to, func(moved *agentchat.IssueEntry, err error) {
 		st.busy = false
 		if err != nil {
 			st.err = ctl.host.FormatError(err)
@@ -65,83 +67,74 @@ func (d *pen) moveIt(e *agentchat.IssueEntry) {
 }
 
 // moveDialog is where a task is sent to another device.
-func (d *pen) moveDialog(c *ui.Context) {
-	p, ctl, tx, st := d.p, d.ctl, d.tx, &d.ctl.move
-	e, ok := ctl.issues().Get(st.id)
-	if !ok {
-		st.open = false
-	}
-	shut := func() { st.open = false }
-	d.dialog(c, "issues-move", &st.open, 480, shut, func(sheet bool, maxH float32) {
-		c.OnShortcut(0, ui.KeyEnter, func() { d.moveIt(e) })
-		bottom := float32(16)
-		ui.Column(c.Key("body")).FillWidth().Padding(18, 18, bottom, 18).Gap(6).Shrink(1).MinHeight(0).Children(func() {
-			d.text(c, tx.IssueMoveTitle(ctl.name(e)), kit.FontHeading, kit.WeightStrong, p.Text)
-			d.text(c, tx.IssueMoveText(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.55)
-			ui.Scroll(c.Key("list")).FillWidth().MaxHeight(max(120, maxH-170)).Margin(8, 0, 0, 0).Children(func() {
-				ui.Column(c.Key("col")).FillWidth().Gap(6).Children(func() {
-					others := slices.DeleteFunc(slices.Clone(ctl.host.Devices()), func(o Device) bool { return o.Host == e.Home })
-					for _, dev := range others {
-						d.moveRow(c, dev)
-					}
-					if len(others) == 0 {
-						d.text(c, tx.IssueMoveNowhere(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).Padding(10, 0)
-					}
+func (d *pen) moveDialog() {
+	ctl, tx, st := d.ctl, d.tx, &d.ctl.move
+	live.Sync(func() {
+		if _, ok := ctl.issues().Get(st.id); !ok {
+			st.open = false
+		}
+	})
+	d.dialog("issues-move", 480, &st.open, func(o opened) {
+		e, ok := ctl.issues().Get(st.id)
+		if !ok {
+			return
+		}
+		home := e.Home
+		others := func() []Device {
+			return slices.DeleteFunc(slices.Clone(ctl.host.Devices()), func(o Device) bool { return o.Host == home })
+		}
+		o.panel.OverlayShortcut(0, ui.KeyEnter, d.moveIt)
+		ui.Column().Style(wide, s.Padding(18, 18, 16, 18), s.Gap(6), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			d.asks(o, tx.IssueMoveTitle(ctl.name(e)), tx.IssueMoveText())
+			ui.ScrollView().Style(wide, s.MaxHeight(func() float32 { return max(120, o.room()-170) }), s.MarginTop(8)).Children(func() {
+				ui.Column().Style(wide, s.Gap(6)).Children(func() {
+					live.Each(others, func(dev Device) string { return dev.Host }, func(_ string, now func() Device) { d.moveRow(live.Read(now)) })
+					live.Show(func() bool { return len(others()) == 0 }, func() {
+						d.text(tx.IssueMoveNowhere(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).Style(s.Padding(10, 0))
+					})
 				})
 			})
-			if st.err != "" {
-				d.text(c, st.err, kit.FontLabel, kit.WeightRegular, p.Danger).LineHeight(1.5).Margin(6, 0, 0, 0).Selectable()
-			}
+			d.fault(func() string { return st.err }, s.MarginTop(6))
 		})
-		ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0)
-		foot := ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 14).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
-		if sheet {
-			foot.Padding(12, 14, 20, 14)
-		}
-		foot.Children(func() {
-			d.quiet(c, "cancel", tx.IssueCancel()).OnClick(shut)
-			label := tx.IssueMove()
-			if st.to != "" {
-				label = tx.IssueMoveGo(ctl.host.DeviceLabel(st.to))
-			}
-			d.accent(c, "move", label, "", st.busy, st.to != "").OnClick(func() { d.moveIt(e) })
+		d.foot(o, 14, func() {
+			d.quiet("cancel", tx.IssueCancel()).OnClick(func() { st.open = false })
+			live.From(func() string {
+				if st.to == "" {
+					return tx.IssueMove()
+				}
+				return tx.IssueMoveGo(ctl.host.DeviceLabel(st.to))
+			}, func(label string) {
+				d.accent("move", label, "", func() bool { return st.busy }, func() bool { return st.to != "" }).OnClick(d.moveIt)
+			})
 		})
 	})
 }
 
-func (d *pen) moveRow(c *ui.Context, dev Device) {
+func (d *pen) moveRow(dev Device) {
 	p, st := d.p, &d.ctl.move
-	on := st.to == dev.Host
-	row := ui.ButtonBase(c.Key(dev.Host)).FillWidth().Height(44).Padding(0, 12).Radius(10).Gap(10).AlignItems(ui.Center).Shrink(0).
-		KeepFocus().Label(dev.Label).AccessSelected(on).Disabled(!dev.Online || st.busy)
-	edge := p.Text.Alpha(.3)
-	switch {
-	case on:
-		row.Background(p.Accent.Alpha(.08)).Border(1, p.Accent.Alpha(.5))
-		edge = p.Accent
-	case kit.TouchHover(c, row):
-		row.Background(p.Text.Alpha(.03)).Border(1, p.Text.Alpha(.16))
-	default:
-		row.Border(1, p.Text.Alpha(.10))
-	}
-	note := d.tx.IssueDeviceAway()
-	if dev.Online {
-		if note = ""; st.numbers[dev.Host] > 0 {
-			note = d.tx.IssueMoveBecomes(agentproto.TaskName(st.numbers[dev.Host], dev.Label))
-		}
-	} else {
-		row.Opacity(.5)
+	on := live.Of(func() bool { return st.to == dev.Host })
+	row := ui.ButtonBase().Key(dev.Host).Style(wide, s.Height(44), s.Padding(0, 12), s.Radius(10), s.Gap(10), middle, stays, s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.10)),
+		kit.Hovered(s.Background(p.Text.Alpha(.03)), s.BorderColor(p.Text.Alpha(.16))), kit.Holds(on, s.Background(p.Accent.Alpha(.08)), s.BorderColor(p.Accent.Alpha(.5)))).
+		KeepFocus().Label(dev.Label).AccessSelected(on).Disabled(live.Of(func() bool { return !dev.Online || st.busy }))
+	if !dev.Online {
+		row.Style(s.Disabled(s.Opacity(.25)))
 	}
 	row.Children(func() {
-		ui.Box(c.Key("radio")).Size(16, 16).Radius(8).Center().Shrink(0).Border(1.5, edge).Children(func() {
-			if on {
-				kit.RenderStatusDot(c.Key("in"), 8, p.Accent)
-			}
+		ui.Box().Style(square(16), s.Radius(8), s.BorderWidth(1.5), s.BorderColor(p.Text.Alpha(.3)), s.When(on, s.BorderColor(p.Accent))).Children(func() {
+			ui.Show(on, func() { kit.RenderStatusDot(8, p.Accent) })
 		})
-		computerIcon.DrawView(c, 14, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, dev.Label, kit.FontBody, kit.WeightMedium, p.Text).Shrink(1).MinWidth(0)
-		ui.Spacer(c)
-		d.line(c, note, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+		computerIcon.DrawView(14, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		d.line(dev.Label, kit.FontBody, kit.WeightMedium, p.Text).Style(gives)
+		ui.Spacer()
+		d.line(live.Of(func() string {
+			switch {
+			case !dev.Online:
+				return d.tx.IssueDeviceAway()
+			case st.numbers[dev.Host] > 0:
+				return d.tx.IssueMoveBecomes(agentproto.TaskName(st.numbers[dev.Host], dev.Label))
+			}
+			return ""
+		}), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 	})
 	row.OnClick(func() { st.to = dev.Host })
 }

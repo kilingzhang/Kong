@@ -4,9 +4,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -60,13 +63,13 @@ type SystemPermissionsSnapshot struct {
 	Items          []SystemPermissionItem
 }
 
-func (s *Controller) generalPermissionsSummaryCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	snap := s.host.SystemPermissionsForTarget(kit.LocalServerID)
-	summary := permissionsSummary(tx, snap)
-	kit.SettingsCardGap(c)
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "general-permissions-row", p, tx.PermTitle(), tx.PermRowDesc(), summary, func() {
+func (s *page) generalPermissionsSummaryCard(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	kit.SettingsCardGap()
+	kit.SettingsCard(card, func() {
+		kit.SettingsDrillRow("general-permissions-row", p, tx.PermTitle(), tx.PermRowDesc(), func() string {
+			return permissionsSummary(tx, s.host.SystemPermissionsForTarget(kit.LocalServerID))
+		}, func() {
 			s.NavigateSubpage("permissions")
 			s.host.RefreshSystemPermissionsAsync(s.permissionsTarget())
 		})
@@ -81,34 +84,26 @@ func (s *Controller) permissionsTarget() string {
 	return kit.NormalizeServerID(s.EffectiveSettingsTarget())
 }
 
-func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	target := s.permissionsTarget()
-	snap := s.host.SystemPermissionsForTarget(target)
+func (s *page) generalPermissionsSubpage(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	target := kit.LocalServerID
+	if s.isNodeScopedPage("general", "permissions") {
+		target = kit.NormalizeServerID(s.target)
+	}
+	snap := live.Memo(func() SystemPermissionsSnapshot { return s.host.SystemPermissionsForTarget(target) })
 
-	// Summary + refresh bar cleanly aligned to SettingsHeadingRow conventions.
-	summary := permissionsSummary(tx, snap)
-	ui.Row(c.Key("perm-subpage-header")).FillWidth().Margin(0, 0, 12, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, summary).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).Grow(1).MinWidth(0)
-		kit.SettingsButton(c, "perm-refresh-all", p, tx.PermRefreshBtn()).
-			Disabled(snap.Loading).
+	ui.Row().Key("perm-subpage-header").Style(style.Width(style.Fill), style.Margin(0, 0, 12, 0), style.Gap(10)).Children(func() {
+		ui.Text(func() string { return permissionsSummary(tx, snap()) }).
+			Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted), style.Grow(1), style.MinWidth(0))
+		kit.SettingsButton("perm-refresh-all", p, tx.PermRefreshBtn()).Disabled(func() bool { return snap().Loading }).
 			OnClick(func() { s.host.RefreshSystemPermissionsAsync(target) })
 	})
 
-	s.renderPermissionGroupCard(c, permissionGroupCardOpts{
-		p: p, card: card, tx: tx, target: target, snap: snap,
-		group: SystemPermGroupRemote, heading: tx.PermGroupRemote(), first: true,
+	s.permissionGroup(p, card, snap, target, SystemPermGroupRemote, func() string { return tx.PermGroupRemote() }, true)
+	ui.Show(func() bool { return !snap().IsRemote }, func() {
+		s.permissionGroup(p, card, snap, target, SystemPermGroupMedia, func() string { return permissionMediaHeading(tx, snap()) }, false)
+		s.permissionGroup(p, card, snap, target, SystemPermGroupNotices, func() string { return tx.PermGroupNotices() }, false)
 	})
-	if !snap.IsRemote {
-		s.renderPermissionGroupCard(c, permissionGroupCardOpts{
-			p: p, card: card, tx: tx, target: target, snap: snap,
-			group: SystemPermGroupMedia, heading: permissionMediaHeading(tx, snap), first: false,
-		})
-		s.renderPermissionGroupCard(c, permissionGroupCardOpts{
-			p: p, card: card, tx: tx, target: target, snap: snap,
-			group: SystemPermGroupNotices, heading: tx.PermGroupNotices(), first: false,
-		})
-	}
 }
 
 // permissionsSummary is the one-line state of every permission, or that it is
@@ -135,108 +130,85 @@ func permissionMediaHeading(tx locales.Messages, snap SystemPermissionsSnapshot)
 	return tx.PermMicTitle()
 }
 
-type permissionGroupCardOpts struct {
-	p       kit.Palette
-	card    ui.Color
-	tx      locales.Messages
-	target  string
-	snap    SystemPermissionsSnapshot
-	group   string
-	heading string
-	first   bool
-}
-
-func (s *Controller) renderPermissionGroupCard(c *ui.Context, opts permissionGroupCardOpts) {
-	var items []SystemPermissionItem
-	for _, item := range opts.snap.Items {
-		if item.Group == opts.group && item.State != SystemPermStateUnsupported {
-			items = append(items, item)
-		}
-	}
-	if len(items) == 0 {
-		return
-	}
-	kit.SettingsHeading(c, opts.p, opts.heading, opts.first)
-	kit.SettingsCard(c, opts.card, func() {
-		for idx, item := range items {
-			if idx > 0 {
-				kit.SettingsRule(c, opts.p)
+// permissionGroup is a card with the permissions that belong together, while
+// there are any.
+func (s *page) permissionGroup(p kit.Palette, card style.Color, snap func() SystemPermissionsSnapshot, target, group string, heading func() string, first bool) {
+	items := live.Memo(func() (items []SystemPermissionItem) {
+		for _, item := range snap().Items {
+			if item.Group == group && item.State != SystemPermStateUnsupported {
+				items = append(items, item)
 			}
-			s.renderSystemPermissionRow(c, opts.p, opts.tx, opts.target, opts.snap, item)
 		}
+		return items
 	})
-}
-
-func (s *Controller) renderSystemPermissionRow(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	target string,
-	snap SystemPermissionsSnapshot,
-	item SystemPermissionItem,
-) {
-	title, desc := permissionCopy(tx, item)
-	badgeText, badgeBg, badgeFg := permissionStatusBadge(p, tx, item)
-
-	ui.Row(c.Key("perm-row-"+item.ID)).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(10, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				ui.Row(c).Padding(2, 7).Radius(999).Background(badgeBg).Children(func() {
-					ui.Text(c, badgeText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(badgeFg)
+	ui.Show(func() bool { return len(items()) > 0 }, func() {
+		live.From(heading, func(heading string) { kit.SettingsHeading(p, heading, first) })
+		kit.SettingsCard(card, func() {
+			ruled(p, items, func(item SystemPermissionItem) string { return item.ID }, func(id string, item func() SystemPermissionItem) {
+				live.From(func() permissionRow {
+					now := snap()
+					return permissionRow{item(), target, now.TargetLabel, now.IsRemote}
+				}, func(r permissionRow) {
+					s.permissionRow(p, r)
 				})
 			})
-			if desc != "" {
-				ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted)
-			}
-			if item.Err != "" {
-				ui.Text(c, item.Err).FontSize(kit.FontCaption).TextColor(p.Danger)
-			}
 		})
-		s.renderPermissionActionButton(c, p, tx, target, snap, item)
 	})
 }
 
-func (s *Controller) renderPermissionActionButton(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	target string,
-	snap SystemPermissionsSnapshot,
-	item SystemPermissionItem,
-) {
-	if item.Action == "" || item.Action == SystemPermActionNone {
-		return
-	}
+// permissionRow is a permission on target, which is another device or this one.
+type permissionRow struct {
+	SystemPermissionItem
+	target, device string
+	remote         bool
+}
+
+func (s *page) permissionRow(p kit.Palette, r permissionRow) {
+	tx := s.host.Tx()
+	title, about := permissionCopy(tx, r.SystemPermissionItem)
+	state, ground, color := permissionStatusBadge(p, tx, r.SystemPermissionItem)
+	ui.Row().Key("perm-row-"+r.ID).Style(style.MinHeight(kit.Metrics(false).SettingsRowHeight), style.Padding(10, 0), style.Gap(16)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+				ui.Text(title).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+				ui.Row().Style(style.Padding(2, 7), style.Radius(999), style.Background(ground)).Children(func() {
+					ui.Text(state).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.TextColor(color))
+				})
+			})
+			kit.SomeText(about, style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+			kit.SomeText(r.Err, style.FontSize(kit.FontCaption), style.TextColor(p.Danger))
+		})
+		s.permissionAction(p, r)
+	})
+}
+
+func (s *page) permissionAction(p kit.Palette, r permissionRow) {
+	tx := s.host.Tx()
 	// A missing component cannot be enabled or requested; the one thing that
 	// helps is installing it, and only where Kong ships the installer.
-	if item.State == SystemPermStateMissing && item.Action != SystemPermActionInstall {
+	if r.Action == "" || r.Action == SystemPermActionNone || r.State == SystemPermStateMissing && r.Action != SystemPermActionInstall {
 		return
 	}
-	if item.Action == SystemPermActionOnDevice {
-		if dev := strings.TrimSpace(snap.TargetLabel); dev != "" {
-			ui.Text(c, tx.SettingsTargetLocalMacOnly(dev)).FontSize(kit.FontLabel).TextColor(p.Muted)
+	device := strings.TrimSpace(r.device)
+	if r.Action == SystemPermActionOnDevice {
+		if device != "" {
+			ui.Text(tx.SettingsTargetLocalMacOnly(device)).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 		}
 		return
 	}
-	label := permissionActionLabel(tx, snap, item)
+	label := permissionActionLabel(tx, r)
 	if label == "" {
 		return
 	}
-	key := "perm-act-" + target + "-" + item.ID
-	switch item.Action {
-	case SystemPermActionRequest, SystemPermActionGuide, SystemPermActionInstall:
-		kit.SettingsPrimaryButton(c, key, p, label).
-			Disabled(item.Busy).
-			OnClick(func() { s.host.TriggerSystemPermission(target, item.ID, item.Action) })
-		return
+	button := kit.SettingsPrimaryButton[string]
+	if r.Action == SystemPermActionOpenSettings {
+		button = kit.SettingsButton[string]
 	}
-	kit.SettingsButton(c, key, p, label).
-		Disabled(item.Busy).
-		OnClick(func() { s.host.TriggerSystemPermission(target, item.ID, item.Action) })
+	button("perm-act-"+r.target+"-"+r.ID, p, label).Disabled(r.Busy).
+		OnClick(func() { s.host.TriggerSystemPermission(r.target, r.ID, r.Action) })
 }
 
-func permissionStatusBadge(p kit.Palette, tx locales.Messages, item SystemPermissionItem) (string, ui.Color, ui.Color) {
+func permissionStatusBadge(p kit.Palette, tx locales.Messages, item SystemPermissionItem) (string, style.Color, style.Color) {
 	switch item.State {
 	case SystemPermStateGranted:
 		return tx.PermStatusGranted(), p.SuccessContainer, p.Success
@@ -251,9 +223,9 @@ func permissionStatusBadge(p kit.Palette, tx locales.Messages, item SystemPermis
 	}
 }
 
-func permissionActionLabel(tx locales.Messages, snap SystemPermissionsSnapshot, item SystemPermissionItem) string {
-	if snap.IsRemote && item.ID == "fskit" {
-		dev := strings.TrimSpace(snap.TargetLabel)
+func permissionActionLabel(tx locales.Messages, item permissionRow) string {
+	if item.remote && item.ID == "fskit" {
+		dev := strings.TrimSpace(item.device)
 		switch {
 		case item.Action == SystemPermActionInstall && dev != "":
 			return tx.DevicePlacementInstallRemoteWinFspFmt(dev)

@@ -2,10 +2,11 @@ package workflows
 
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // What came of a run that is over (docs/specs/workflows.md 7.3): one sentence
@@ -26,89 +27,84 @@ func (b *board) madeAt() *node {
 	return nil
 }
 
-func (d *pen) madeBox(c *ui.Context) ui.Element {
+func (d *pen) madeBox() ui.Element {
 	tone := d.p.Success
-	return ui.Column(c.Key("made")).FillWidth().Padding(10, 12, 12, 12).Radius(11).Gap(8).Background(tone.Alpha(.06)).Border(.5, tone.Alpha(.22))
+	return ui.Column().Style(wide, s.Padding(10, 12, 12, 12), s.Radius(11), s.Gap(8), s.Background(tone.Alpha(.06)), s.BorderWidth(.5), s.BorderColor(tone.Alpha(.22)))
 }
 
 // madeTop says that the run on b is over, and how long it took.
-func (d *pen) madeTop(c *ui.Context, b *board) {
-	ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+func (d *pen) madeTop(b *board) {
+	ui.Row().Style(wide, s.Gap(6), middle).Children(func() {
 		words, _ := d.runWords(b.entry)
 		if b.run.EndName != "" {
 			words = say(d.tx, b.run.EndName)
 		}
-		d.line(c, words, kit.FontCaption, kit.WeightMedium, d.p.Success.Mix(d.p.Text, .35)).Grow(1).Basis(0).MinWidth(0)
+		d.line(words, kit.FontCaption, kit.WeightMedium, d.p.Success.Mix(d.p.Text, .35)).Style(takesRest)
 		if b.run.EndedAtMs > b.run.StartedAtMs && b.run.StartedAtMs > 0 {
-			d.line(c, d.took(b.run.EndedAtMs-b.run.StartedAtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+			d.line(d.took(b.run.EndedAtMs-b.run.StartedAtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 		}
 	})
 }
 
 // made draws what came of the run on b.
-func (d *pen) made(c *ui.Context, b *board, room float32) {
+func (d *pen) made(b *board, room float32) {
 	tx, out := d.tx, b.made
 	if out.Short != "" {
-		d.text(c.Key("short"), out.Short, kit.FontBody, kit.WeightRegular, d.p.Text).LineHeight(1.5).Selectable()
+		d.text(out.Short, kit.FontBody, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.5)).Selectable()
 	}
-	d.pictures(c, b.picturesOf(d, out.Pictures), room)
-	d.leftFor(c, "left", b, out.Left, tx.FlowLeftOpen)
-	d.factRow(c, d.facts(out.Checks, out.Settled, out.ItemsDone, len(out.Left)), askPlace{w: room}.narrow())
+	d.pictures(b.picturesOf(d, out.Pictures), room)
+	d.leftFor("left", b, out.Left, tx.FlowLeftOpen)
+	d.factRow(d.facts(out.Checks, out.Settled, out.ItemsDone, len(out.Left)), askPlace{w: room}.narrow())
 	where := func(key string, mark func(), name, text string) {
-		ui.Row(c.Key(key)).FillWidth().Gap(5).AlignItems(ui.Start).Children(func() {
-			ui.Box(c.Key("mark")).Size(13, 18).Center().Shrink(0).Children(mark)
-			d.line(c, name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Shrink(0).Margin(1, 0, 0, 0)
-			d.text(c.Key("text"), text, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).MaxLines(3).Selectable()
+		ui.Row().Key(key).Style(wide, s.Gap(5), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(square(13, 18)).Children(mark)
+			d.line(name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Style(stays, s.Margin(1, 0, 0, 0))
+			d.text(text, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.45), takesRest, s.MaxLines(3)).Selectable()
 		})
 	}
 	for _, a := range out.After {
-		where("after:"+a.Node, func() { ui.Image(c, doneMark).Size(13, 13).TextColor(d.p.Success) }, say(tx, a.Name), a.Text)
+		where("after:"+a.Node, func() { ui.Image(doneMark).Style(s.Width(13), s.Height(13), s.TextColor(d.p.Success)) }, say(tx, a.Name), a.Text)
 	}
 	if len(out.After) == 0 && b.run.Worktree && b.run.Branch != "" {
-		where("branch", func() { kit.AgentBranchIcon.DrawView(c, 11, d.tones.Tertiary, sfsymbols.Medium, true) }, tx.FlowMadeBranch(), b.run.Branch)
+		where("branch", func() { kit.AgentBranchIcon.DrawView(11, d.tones.Tertiary, sfsymbols.Medium, true) }, tx.FlowMadeBranch(), b.run.Branch)
 	}
-	d.remarks(c, b)
-	if b.reads {
-		d.whole(c, out.Whole)
-	}
-	d.madeFoot(c, b)
+	d.remarks(b)
+	live.Show(func() bool { return b.reads }, func() { d.whole(out.Whole) })
+	d.madeFoot(b)
 }
 
 // madeFoot opens the rest: all of what was left, and the session that made it.
-func (d *pen) madeFoot(c *ui.Context, b *board) {
+func (d *pen) madeFoot(b *board) {
 	out := b.made
 	long := len([]rune(out.Whole)) >= len([]rune(out.Short))+40
 	if !long && out.Session == nil {
 		return
 	}
 	button := func(key, word string, run func()) {
-		kit.PageGhostButton(c, key, d.p, word, func() { d.line(c, word, kit.FontLabel, kit.WeightMedium, d.p.Text) }).
-			Padding(0, 10).Height(kit.TouchReach(c, 28)).Border(.5, d.p.Text.Alpha(.16)).OnClick(run)
+		kit.PageGhostButton(key, d.p, word, func() { d.line(word, kit.FontLabel, kit.WeightMedium, d.p.Text) }).
+			Style(s.Padding(0, 10), s.Height(kit.TouchReach(28)), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16))).OnClick(run)
 	}
-	ui.Row(c.Key("foot")).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(wide, s.Gap(8), s.Wrap(true), middle).Children(func() {
 		if long {
-			word := d.tx.FlowWholeText()
-			if b.reads {
-				word = d.tx.FlowWholeLess()
-			}
-			button("whole", word, func() { b.reads = !b.reads })
+			live.From(func() bool { return b.reads }, func(open bool) {
+				word := d.tx.FlowWholeText()
+				if open {
+					word = d.tx.FlowWholeLess()
+				}
+				button("whole", word, func() { b.reads = !b.reads })
+			})
 		}
 		if ref := out.Session; ref != nil {
-			button("session", d.openWord(nil), func() {
-				d.ctl.host.OpenChat(b.entry.ServerID, *ref)
-			})
+			button("session", d.openWord(nil), func() { d.ctl.host.OpenChat(b.entry.ServerID, *ref) })
 		}
 	})
 }
 
 // ownerMade is what the last run of an owner made.
-func (d *pen) ownerMade(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
-	if e.EndedHow == agentproto.FlowStopped {
-		return
-	}
-	b := d.ctl.part(d.tx, e)
-	if b == nil || b.made == nil {
-		return
-	}
-	d.madeBox(c).Margin(4, 0, 8, 0).Children(func() { d.made(c, b, a.W-24) })
+func (d *pen) ownerMade(a OwnerArgs, id string) {
+	d.partOf(id, func(b *board) {
+		if b != nil && b.made != nil && b.run.EndedHow != agentproto.FlowStopped {
+			d.madeBox().Style(s.Margin(4, 0, 8, 0)).Children(func() { d.made(b, live.Read(a.W)-24) })
+		}
+	})
 }

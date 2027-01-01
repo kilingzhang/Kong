@@ -6,18 +6,19 @@ import (
 	"context"
 	settingsui "kong/internal/ui/settings"
 
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/internal/ui/remotedesktop"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
-	"kong/internal/ui/remotedesktop"
 )
 
 type mobileQRScannerState struct{}
 
-func (*app) openMobileQRScanner()                             {}
-func (*app) closeMobileQRScanner()                            {}
-func (*app) renderPlatformQRScanner(*ui.Context, kit.Palette) {}
-func ensureMobilePhotosPermission(context.Context) bool       { return false }
+func (*app) openMobileQRScanner()                       {}
+func (*app) renderPlatformQRScanner(kit.Palette)        {}
+func ensureMobilePhotosPermission(context.Context) bool { return false }
 
 func (a *app) openSettings() {
 	a.gwMgr().RefreshServerStatus()
@@ -81,23 +82,21 @@ func (a *app) openSettings() {
 	w.Focus()
 }
 
-func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
-	if a.settings.Window.InWindowOpen {
-		a.renderInWindowSettings(c, p)
-	}
+func (a *app) renderPlatformSettings(p kit.Palette) {
+	a.settingsCtrl().RenderInWindow(p)
 }
 
-func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
+func (a *app) bindPlatformAttachmentPicker(p kit.Palette, btn ui.Element, blockID string) {
 	if a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().IsDesktopPlatform() {
-		a.chatCtrl().BindMobileAttachmentPickerSheet(c, p, btn, blockID)
+		a.chatCtrl().BindMobileAttachmentPickerSheet(p, btn, blockID)
 		return
 	}
 	btn.OnClick(func() { a.chatCtrl().AgentOpenAttachmentPicker(blockID) })
 }
 
-func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
+func (a *app) bindFeedbackAttachmentPicker(p kit.Palette, btn ui.Element) {
 	if a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().IsDesktopPlatform() {
-		a.bindFeedbackAttachmentSheet(c, p, btn)
+		a.bindFeedbackAttachmentSheet(p, btn)
 		return
 	}
 	btn.OnClick(func() { a.shell().OpenFeedbackFilePicker() })
@@ -108,13 +107,13 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		return false
 	}
 	if title == "" {
-		title = a.msg().RemoteDesktopTitle()
+		title = a.tx().RemoteDesktopTitle()
 	}
-	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
-		a.winLifecycle.desktopWin.SetTitle(title)
-		a.winLifecycle.desktopWin.Show()
-		a.winLifecycle.desktopWin.Focus()
-		a.winLifecycle.desktopWin.Invalidate()
+	if w := a.winLifecycle.desktopWin; w != nil && !w.IsDestroyed() {
+		w.SetTitle(title)
+		w.Show()
+		w.Focus()
+		a.invalidateAllWindows()
 		return true
 	}
 	var w *mygo.Window
@@ -128,16 +127,15 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		TitleBarHeight:       40,
 		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
 		StateKey:             "remote-desktop",
-		Content: ui.View(func(c *ui.Context) {
+		Content: ui.View(func() {
 			// A window on its way out draws nothing: the screen has moved on.
-			if a.winLifecycle.desktopWin != w {
-				return
-			}
-			if a.subsystems.screenApps.child {
-				a.drawScreenAppWindow(c)
-				return
-			}
-			a.remoteDesktop().WindowView(c)
+			live.Show(func() bool { return a.winLifecycle.desktopWin == w }, func() {
+				if a.subsystems.screenApps.child {
+					a.drawScreenAppWindow()
+					return
+				}
+				a.inWindowLook(nil, func(windowLook) { a.remoteDesktop().WindowView() })
+			})
 		}),
 		Page: mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})
@@ -173,6 +171,7 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		}
 	})
 	w.Focus()
+	a.invalidateAllWindows()
 	return true
 }
 
@@ -194,7 +193,7 @@ func (a *app) closeRemoteDesktopWindow() {
 func (a *app) toggleRemoteDesktopFullScreen() {
 	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
 		a.winLifecycle.desktopWin.ToggleFullScreen()
-		a.winLifecycle.desktopWin.Invalidate()
+		a.invalidateAllWindows()
 	}
 }
 

@@ -3,6 +3,7 @@ package cosmos
 import (
 	cryptoRand "crypto/rand"
 	"encoding/binary"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"sync/atomic"
@@ -12,14 +13,14 @@ import (
 // Palette carries the resolved theme colors needed to render the cosmos scene
 // without coupling internal/cosmos to root package uiPalette or app state.
 type Palette struct {
-	Primary   ui.Color
-	Secondary ui.Color
-	Tertiary  ui.Color
-	Warning   ui.Color
-	Info      ui.Color
-	Canvas    ui.Color
-	Text      ui.Color
-	Border    ui.Color
+	Primary   s.Color
+	Secondary s.Color
+	Tertiary  s.Color
+	Warning   s.Color
+	Info      s.Color
+	Canvas    s.Color
+	Text      s.Color
+	Border    s.Color
 	Dark      bool
 }
 
@@ -204,22 +205,24 @@ type DirectorState struct {
 	stirredAt time.Time
 	pace      float64
 	resting   bool
+	// woken changes as what the user does wakes a sky at rest.
+	woken ui.Signal[uint64]
 }
 
 type cosmosColorRamp struct {
 	dark         bool
-	sapphireDeep ui.Color
-	sapphireMid  ui.Color
-	sapphireCore ui.Color
-	amberDeep    ui.Color
-	amberMid     ui.Color
-	amberCore    ui.Color
-	clayDeep     ui.Color
-	clayMid      ui.Color
-	clayCore     ui.Color
-	violetDeep   ui.Color
-	violetMid    ui.Color
-	violetCore   ui.Color
+	sapphireDeep s.Color
+	sapphireMid  s.Color
+	sapphireCore s.Color
+	amberDeep    s.Color
+	amberMid     s.Color
+	amberCore    s.Color
+	clayDeep     s.Color
+	clayMid      s.Color
+	clayCore     s.Color
+	violetDeep   s.Color
+	violetMid    s.Color
+	violetCore   s.Color
 }
 
 func makeCosmosColorRamp(p Palette) cosmosColorRamp {

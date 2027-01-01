@@ -15,7 +15,7 @@ func (d *devicePair) openPanel(session string) *workspace.RightPanelPane {
 	d.Helper()
 	d.a.chatCtrl().SwitchBlockSession(d.blk, session)
 	rpID := d.a.wsCtrl().EnsureWorkspaceRightPanelOpen(d.blk.ID)
-	d.tt.SetSize(1400, 800)
+	d.tt.Resize(1400, 800)
 	d.settle()
 	return d.a.wsCtrl().EnsureRightPanelPane(rpID)
 }
@@ -29,7 +29,7 @@ func (d *devicePair) named(prefix string) bool {
 // build-box instead.
 func TestPanelLauncherNamesAndPicksTheComputer(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx, ws := d.a.msg(), d.a.wsCtrl()
+	tx, ws := d.a.tx(), d.a.wsCtrl()
 	rp := d.openPanel("@" + deviceTestNodeID + "/sess-both")
 	d.snapshot("panel-target-launcher")
 	terminal := func() *kit.UIBlock {
@@ -88,7 +88,7 @@ func TestPanelLauncherNamesAndPicksTheComputer(t *testing.T) {
 		t.Fatalf("%d tabs, menu open %v, last on %q", len(rp.Surfaces), rp.AddMenuOpen, terminal().ServerID)
 	}
 	d.press(ui.RoleButton, tx.RpAddSurfaceTooltip())
-	d.press(ui.RoleButton, tx.RpSurfaceTerminal())
+	d.press(ui.RoleListItem, tx.RpSurfaceTerminal())
 	if len(rp.Surfaces) != 3 || kit.ServerIDForBlock(terminal()) != devicesLaptopNodeID {
 		t.Fatalf("%d tabs, last on %q", len(rp.Surfaces), terminal().ServerID)
 	}
@@ -100,7 +100,7 @@ func TestPanelLauncherNamesAndPicksTheComputer(t *testing.T) {
 // Remote Desktop opens the screen of the computer that is picked.
 func TestPanelLauncherOpensThePickedScreen(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.openPanel("@" + deviceTestNodeID + "/sess-both")
 	d.press(ui.RolePopUpButton, tx.RpSurfaceRemoteDesktop()+", laptop")
 	d.press(ui.RoleButton, "build-box, "+tx.ChatWhereAgent())
@@ -113,7 +113,7 @@ func TestPanelLauncherOpensThePickedScreen(t *testing.T) {
 // With one computer there is nothing to tell apart.
 func TestPanelLauncherOfOneComputerNamesNone(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	for _, session := range []string{"sess-here", "@" + devicesLaptopNodeID + "/sess-laptop"} {
 		d.openPanel(session)
 		if d.named(tx.RpSurfaceTerminal() + ", ") {
@@ -139,12 +139,12 @@ func TestPanelTerminalOnThisMac(t *testing.T) {
 // On a phone the names sit in the same rows, and the menu is a sheet.
 func TestPanelLauncherNamesTheComputerOnAPhone(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx, ws := d.a.msg(), d.a.wsCtrl()
+	tx, ws := d.a.tx(), d.a.wsCtrl()
 	phone := false
 	ws.NavB.PlatformDesktopOverride = &phone
 	d.a.chatCtrl().SwitchBlockSession(d.blk, "@"+deviceTestNodeID+"/sess-both")
 	d.tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
-	d.tt.SetSize(390, 844)
+	d.tt.Resize(390, 844)
 	d.settle()
 	rpID := ws.EnsureWorkspaceRightPanelOpen(d.blk.ID)
 	ws.EnsureLayout().ActiveWindow().FocusedBlockID = rpID

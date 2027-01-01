@@ -3,40 +3,35 @@ package settings
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 )
 
-// AgentMarkdownOpts selects shared agent-content Markdown rendering for
-// settings surfaces that preview agent-authored text.
+// AgentMarkdownOpts is a title that an agent or the user wrote with Markdown.
 type AgentMarkdownOpts struct {
-	BlockID      string
-	Source       string
-	Tone         ui.Color
-	ToneOverride bool
-	MaxLines     int
-	Preview      bool
-	Title        bool
-	FontSize     float32
-	FontWeight   int
+	Source     string
+	Tone       style.Color
+	MaxLines   int
+	FontSize   float32
+	FontWeight int
 }
 
-// agentMarkdownRenderer is optional so test and alternate hosts keep
-// compiling without implementing the full chat renderer surface.
+// agentMarkdownRenderer is a host that draws them as the chats do.
 type agentMarkdownRenderer interface {
-	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+	RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element
 }
 
-func (s *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
-	if s == nil || s.host == nil || strings.TrimSpace(opts.Source) == "" {
-		return ui.Element{}, false
+// agentTitle draws a title as it was written, or name where there is none or the
+// host cannot. It takes the room it has.
+func (s *Controller) agentTitle(o AgentMarkdownOpts, name string) ui.Element {
+	o.Source = citation.PromptDisplayText(o.Source)
+	if renderer, ok := s.host.(agentMarkdownRenderer); ok && strings.TrimSpace(o.Source) != "" {
+		return renderer.RenderAgentMarkdown(o).Style(style.Shrink(1), style.MinWidth(0))
 	}
-	renderer, ok := s.host.(agentMarkdownRenderer)
-	if !ok {
-		return ui.Element{}, false
-	}
-	return renderer.RenderAgentMarkdown(c, opts), true
+	return ui.Text(name).Style(style.FontSize(o.FontSize), style.FontWeight(style.Weight(o.FontWeight)), style.TextColor(o.Tone), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 }
 
 // cleanAgentLabel flattens agent-authored text for labels, tooltips, and

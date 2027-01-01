@@ -9,7 +9,6 @@ import (
 )
 
 func TestAntigravityAutoCompactDraftConversion(t *testing.T) {
-	t.Parallel()
 	saved := agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal}
 
 	next, bad := antigravityAutoCompactConfigFromDraft(saved, " 200000 ")
@@ -50,21 +49,21 @@ func newAntigravityAdvancedTester(t *testing.T, status agentproto.AntigravitySta
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
 	s.NavigateSubpage("agent_antigravity")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
+		s.showPage(p, card)
 	}, 920, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	return tt, s, host
 }
 
 func TestAntigravityAdvancedSectionShowsAppliedWindow(t *testing.T) {
-	t.Parallel()
 	status := agentproto.AntigravityStatus{}
 	status.AuthConfig.AutoCompactWindow = 200000
 	tt, _, host := newAntigravityAdvancedTester(t, status)
-	tx := host.Msg()
+	tx := host.Tx()
 
 	if !tt.HasText(tx.AgyAccountAutoCompactTitle()) || !tt.HasText(tx.AgyAccountAutoCompactDesc()) {
 		t.Fatalf("missing auto-compact row: %v", tt.Texts())
@@ -78,12 +77,11 @@ func TestAntigravityAdvancedSectionShowsAppliedWindow(t *testing.T) {
 }
 
 func TestAntigravityAdvancedSectionShowsPendingWindow(t *testing.T) {
-	t.Parallel()
 	status := agentproto.AntigravityStatus{}
 	status.AuthConfig.AutoCompactWindow = 200000
 	status.AutoCompactPending = true
 	tt, _, host := newAntigravityAdvancedTester(t, status)
-	tx := host.Msg()
+	tx := host.Tx()
 
 	if !tt.HasText(tx.AgyAccountAutoCompactPending()) {
 		t.Fatalf("missing pending status: %v", tt.Texts())
@@ -94,15 +92,14 @@ func TestAntigravityAdvancedSectionShowsPendingWindow(t *testing.T) {
 }
 
 func TestAntigravityAdvancedSectionRejectsInvalidWindow(t *testing.T) {
-	t.Parallel()
 	tt, s, host := newAntigravityAdvancedTester(t, agentproto.AntigravityStatus{})
-	tx := host.Msg()
+	tx := host.Tx()
 
 	field, ok := tt.AccessByRole(ui.RoleTextField, tx.AgyAccountAutoCompactTitle())
 	if !ok || field.Bounds.W <= 0 {
 		t.Fatalf("missing auto-compact field: %v", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatalf("auto-compact field did not take focus")
@@ -113,7 +110,7 @@ func TestAntigravityAdvancedSectionRejectsInvalidWindow(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing save button: %v", tt.Texts())
 	}
-	tt.ClickAt(saveBtn.Bounds.X+saveBtn.Bounds.W/2, saveBtn.Bounds.Y+saveBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: saveBtn.Bounds.X + saveBtn.Bounds.W/2, Y: saveBtn.Bounds.Y + saveBtn.Bounds.H/2})
 	tt.Frame()
 
 	form := s.agyFormForServer(s.SettingsPreviewServerID())

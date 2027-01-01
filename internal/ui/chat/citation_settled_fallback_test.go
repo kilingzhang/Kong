@@ -3,12 +3,13 @@ package chat
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	markdownui "kong/internal/ui/chat/markdown"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 func TestSettledEmptyReplyFallbackRegistersCitation(t *testing.T) {
@@ -28,40 +29,33 @@ func TestSettledEmptyReplyFallbackRegistersCitation(t *testing.T) {
 	}
 	fake.layout.Blocks[blockID] = &kit.UIBlock{ID: blockID, SessionID: session}
 
-	sv := ctrl.State.EnsureSessionView(session)
-	pv := ctrl.State.EnsurePaneView(blockID)
-	tx := locales.In("en")
 	item := &AgentRenderItem{
 		ID: "commentary-1", TurnID: "turn-settled", Kind: "commentary",
 		Phase: "commentary", Completed: true, Status: "completed", Text: text,
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			chatCol := ui.Column(c.Key("chat-col")).FillWidth().Selectable()
-			chatCol.Bind(&pv.MdLayout.ChatColHandle)
-			pv.MdLayout.ChatColID = chatCol.ID()
-			chatCol.Children(func() {
-				ctrl.renderSettledEmptyReplyFallbackNote(c, AgentTimelineTraceCtx{
-					T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-					Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: "/tmp", TraceKey: "turn-settled",
-				}, AgentTurnSegment{TurnID: "turn-settled", TraceItems: []*AgentRenderItem{item}}, nil)
-			})
+	tt := ui.NewTesterWith(func() {
+		cp := testPane(ctrl, fake.layout.Blocks[blockID], 520)
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			trace{
+				chatPane: cp, Key: "turn-settled",
+				Seg:     live.Just(AgentTurnSegment{TurnID: "turn-settled", TraceItems: []*AgentRenderItem{item}}),
+				Sum:     live.Just(AgentTurnTraceSummary{}),
+				NoReply: live.Just(true),
+			}.render()
 		})
 	}, 520, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	roots := pv.Citations.CitationMessageElementIDs[item.ID]
-	if len(roots) == 0 {
-		t.Fatal("settled fallback text did not register a citation root")
+	if !tt.HasText(text) {
+		t.Fatalf("the last thing it said does not stand for the answer; texts=%v", tt.Texts())
 	}
-	for _, root := range roots {
-		if pv.Citations.CitationMessageIDs[root] != item.ID {
-			t.Fatalf("citation root %d maps to %q, want %q", root, pv.Citations.CitationMessageIDs[root], item.ID)
-		}
+	places := ctrl.State.EnsurePaneView(blockID).Places[item.ID]
+	if len(places) == 0 {
+		t.Fatal("what stands for the answer can't be quoted")
 	}
-	if bounds := pv.MdLayout.itemBounds[item.ID]; bounds.H <= 0 {
-		t.Fatalf("settled fallback citation bounds = %#v, want a visible height", bounds)
+	if bounds := places[0].LayoutBounds(); bounds.H <= 0 {
+		t.Fatalf("it stands at %#v, want a visible height", bounds)
 	}
 }

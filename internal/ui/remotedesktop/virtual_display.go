@@ -341,7 +341,7 @@ func (r *Controller) remoteDesktopDisableVirtualDisplay(force, showToast bool) {
 	}
 	oldID := st.avDisplay.virtualDisplayID
 	if showToast {
-		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOff())
+		r.remoteDesktopShowToast(r.host.Tx().RemoteDesktopToastVirtualDisplayOff())
 	}
 	r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, st.phone.screen)
 }
@@ -393,7 +393,7 @@ func (r *Controller) remoteDesktopToggleVirtualDisplay() {
 			if !replaced {
 				cur.displays = append(cur.displays, out.Display)
 			}
-			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOn())
+			r.remoteDesktopShowToast(r.host.Tx().RemoteDesktopToastVirtualDisplayOn())
 			r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 		})
 	}()

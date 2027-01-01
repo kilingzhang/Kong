@@ -7,10 +7,12 @@ package bots
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -35,28 +37,22 @@ type WorkSession struct {
 // Bot.
 type FlowField struct {
 	ServerID string
-	Flow     *agentproto.BotRoutineFlow
-	Disabled bool
+	Flow     func() *agentproto.BotRoutineFlow
+	Disabled func() bool
 	Set      func(*agentproto.BotRoutineFlow)
 }
 
 // Host gives the bots UI what it needs from the app.
 type Host interface {
-	Tx(c *ui.Context) locales.Messages
+	Tx() locales.Messages
 	Bots() *agentchat.BotsController
-	Motion() int
 	Material() int
 	Viewport() kit.ViewportProfile
 	ShortcutDisplayFor(id string) string
-	TouchControlSize(c *ui.Context, desktop float32) float32
-	TouchHapticSelection(c *ui.Context)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 	// AttachAdaptiveMenuButtonLazy gives btn a popup menu on desktop and an action sheet on the phone.
-	AttachAdaptiveMenuButtonLazy(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
+	AttachAdaptiveMenuButtonLazy(p kit.Palette, btn ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
 	// AttachAdaptiveContextMenuLazy opens the same menus on a right click or a long press.
-	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
+	AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
 	// ConnectedServerIDs lists hosts a bot can live on, the local host first.
 	ConnectedServerIDs() []string
 	ServerLabel(serverID string) string
@@ -65,14 +61,14 @@ type Host interface {
 	// LoadAgents gets the agents and models serverID has, for RenderAgentFields,
 	// which draws the field that picks one of them.
 	LoadAgents(serverID string)
-	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
+	RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts)
 	// RenderFlowField draws the field that picks the Workflow of a routine, and
 	// RenderFlowTag the one a routine has, which leads to it.
-	RenderFlowField(c *ui.Context, p kit.Palette, f FlowField)
-	RenderFlowTag(c *ui.Context, p kit.Palette, serverID string, f agentproto.BotRoutineFlow)
+	RenderFlowField(p kit.Palette, f FlowField)
+	RenderFlowTag(p kit.Palette, serverID string, f agentproto.BotRoutineFlow)
 	// FlowRunAt says where the Workflow run of a routine's run stands, "" for
 	// one the app does not know, and OpenFlowRun shows it.
-	FlowRunAt(c *ui.Context, p kit.Palette, flowID string) string
+	FlowRunAt(p kit.Palette, flowID string) string
 	OpenFlowRun(flowID string)
 	MonoFontFamily() string
 	// UILanguage is the app's current language tag, such as "en" or "zh-Hans".
@@ -93,9 +89,10 @@ type Host interface {
 	StopWorkSession(qualifiedSessionID string)
 	// SetWorkSessionShowInSessions moves a Bot's work session into or back out of Sessions.
 	SetWorkSessionShowInSessions(qualifiedSessionID string, show bool)
-	// RenderWorkSessionTranscript draws the live transcript of a work session at
-	// the given size. It reports false when the session is no longer available.
-	RenderWorkSessionTranscript(c *ui.Context, p kit.Palette, qualifiedSessionID string, width, height float32) bool
+	// HasWorkSession reports whether a work session is still there, and
+	// RenderWorkSessionTranscript draws its live transcript at the given size.
+	HasWorkSession(qualifiedSessionID string) bool
+	RenderWorkSessionTranscript(p kit.Palette, qualifiedSessionID string, width, height func() float32)
 	// SetWorkSessionPreview keeps a work session live while its detail shows, or
 	// releases it when empty.
 	SetWorkSessionPreview(qualifiedSessionID string)
@@ -110,7 +107,7 @@ type Host interface {
 	// BotNow says what goes on in a Bot's chat.
 	BotNow(chatSessionID string) kit.BotNow
 	// RenderMarkdown draws text the way the chats show it.
-	RenderMarkdown(c *ui.Context, source string)
+	RenderMarkdown(source func() string)
 	// OpenFile shows a Bot's file beside its chat, where the user can edit it.
 	// folder is the Bot's, on serverID.
 	OpenFile(serverID, folder, name string)
@@ -148,13 +145,10 @@ type Controller struct {
 	pull        phonePull
 	pages       map[string]*pageState
 	workPreview string
-	// profileSwipe is how far a finger has taken the profile's page on the
-	// phone, and screenSwipe the full view of a screen.
-	profileSwipe, screenSwipe ui.Point
 	// screen is the full view of a Bot's screen, previewBox the small one it
 	// grows out of, and bitmaps the pictures in both.
 	screen     screenView
-	previewBox ui.Handle
+	previewBox ui.Element
 	bitmaps    map[string]*screenBitmap
 
 	choose  chooseState
@@ -176,45 +170,29 @@ type Controller struct {
 // New creates the bots UI controller.
 func New(h Host) *Controller { return &Controller{host: h, pages: map[string]*pageState{}} }
 
-// RenderOverlays draws what lies over the window: the full view of a screen,
+// RenderOverlays makes what lies over the window: the full view of a screen,
 // and whichever dialog is open.
-func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
-	if kit.IsPhoneWorkspace(c) {
-		ctl.renderPhoneProfile(c, p)
+func (ctl *Controller) RenderOverlays(p kit.Palette) {
+	tx := ctl.host.Tx()
+	live.Sync(func() { ctl.meeting() }) // which forgets a Bot to be the user has left
+	if kit.IsPhoneWorkspace() {
+		ctl.renderPhoneProfile(p, tx)
 	}
-	if ctl.screen.open {
-		ctl.renderScreen(c, p)
-	}
-	if ctl.choose.open {
-		ctl.renderChoose(c, p)
-	}
-	if ctl.agent.open {
-		ctl.renderAgent(c, p)
-	}
-	if ctl.voice.open {
-		ctl.renderVoice(c, p)
-	}
-	if ctl.checkIn.open {
-		ctl.renderCheckIn(c, p)
-	}
-	if ctl.apps.open {
-		ctl.renderApps(c, p)
-	}
-	if ctl.prompt.open {
-		ctl.renderPrompt(c, p)
-	}
-	if ctl.care.open {
-		ctl.renderCareEdit(c, p)
-	}
-	if ctl.confirm.open {
-		ctl.renderConfirm(c, p)
-	}
+	ctl.renderScreen(p, tx)
+	ctl.renderChoose(p, tx)
+	ctl.renderAgent(p, tx)
+	ctl.renderVoice(p, tx)
+	ctl.renderCheckIn(p, tx)
+	ctl.renderApps(p, tx)
+	ctl.renderPrompt(p, tx)
+	ctl.renderCareEdit(p, tx)
+	ctl.renderConfirm(p, tx)
 }
 
 // glass reports that the window's material shows behind the chats. The phone's
 // pages are solid.
-func (ctl *Controller) glass(c *ui.Context) bool {
-	return ctl.host.Material() == 0 && !kit.IsPhoneWorkspace(c)
+func (ctl *Controller) glass() bool {
+	return ctl.host.Material() == 0 && !kit.IsPhoneWorkspace()
 }
 
 // botError puts a failed save in the user's words.
@@ -228,4 +206,25 @@ func (ctl *Controller) botError(tx locales.Messages, err error) string {
 // toastError says that something about a bot failed.
 func (ctl *Controller) toastError(title string, err error) {
 	ctl.host.QueueToast("error", title, ctl.host.FormatError(err))
+}
+
+// press runs do as el is clicked or tapped, which a phone answers with a short
+// tick.
+func press(el ui.Element, do func()) ui.Element {
+	kit.BindTouchClick(el, func() {
+		kit.PlayTouchHapticSelection()
+		do()
+	})
+	return el
+}
+
+// lights gives el words and icons of the tone rest, and of lit while it is
+// pointed at or pressed.
+func lights(el ui.Element, rest, lit s.Color) ui.Element {
+	return el.Style(s.TextColor(rest), kit.Hovered(s.TextColor(lit)), s.Pressed(s.TextColor(lit)))
+}
+
+// fills gives el a ground only while it is pointed at or pressed.
+func fills(el ui.Element, hovered, pressed s.Color) ui.Element {
+	return el.Style(kit.Hovered(s.Background(hovered)), s.Pressed(s.Background(pressed)))
 }

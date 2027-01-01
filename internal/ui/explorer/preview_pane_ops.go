@@ -1,11 +1,14 @@
 package explorer
 
 import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"strings"
 )
 
 func (ex *Controller) ensureFilePreviewPane(blockID string) *filePreviewPane {
@@ -159,7 +162,9 @@ func (fp *filePreviewPane) isShowingDiff() bool {
 }
 
 func (fp *filePreviewPane) clearDiff() {
-	fp.diffView = fpDiffViewState{revision: fp.diffView.revision + 1}
+	fp.diffView = fpDiffViewState{
+		revision: fp.diffView.revision + 1, diffScroll: new(ui.ScrollState), patchUI: patchUIState{Scroll: new(ui.ScrollState)},
+	}
 }
 
 func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetScroll bool) {
@@ -171,10 +176,10 @@ func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetSc
 	v := &fp.diffView
 	if resetScroll || !v.diffHasPayload || target.Path != fp.path ||
 		v.diffRaw != target.Diff || v.diffKind != kind || v.diffMovePath != move {
-		scroll, rowHeight, patchUI := v.diffScroll, v.diffRowH, v.patchUI
+		scroll, patchUI := v.diffScroll, v.patchUI
 		fp.clearDiff()
 		if !resetScroll {
-			v.diffScroll, v.diffRowH, v.patchUI = scroll, rowHeight, patchUI
+			v.diffScroll, v.patchUI = scroll, patchUI
 		}
 		if patch := kit.ParsePatchPreview(target.Diff); len(patch.Files) > 1 {
 			v.patch = patch
@@ -182,9 +187,6 @@ func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetSc
 
 		meta := agentproto.FileChangeMeta{Path: target.Path, Kind: kind, MovePath: move, Diff: target.Diff}
 		v.diffRows, v.diffHasHunks, v.parsedAdditions, v.parsedDeletions = kit.ParseFileChangeDiffRows(meta)
-		if v.diffHasHunks {
-			v.gutter = make([]diffGutterLabels, len(v.diffRows))
-		}
 		copyLines := make([]string, 0, len(v.diffRows))
 		for _, r := range v.diffRows {
 			v.diffMaxLine = max(v.diffMaxLine, r.OldLine, r.NewLine)
@@ -338,22 +340,16 @@ func (fp *filePreviewPane) setTargetRange(line, endLine, col int) {
 	fp.targetCol = col
 }
 
+// triggerJump goes to the line that the file was opened at, or to its start. A
+// view that is still to come starts there.
 func (fp *filePreviewPane) triggerJump() {
-	fp.pendingJumpSeq++
-	if fp.edState.Buffer == nil {
-		return
-	}
-	if fp.targetLine > 0 {
-		pos := fp.clampedTargetPos()
-		fp.edState.GoTo(pos)
-		if fp.edState.ViewportHeight() > 0 {
-			fp.edState.Run(editor.ScrollCursorCenter)
-			fp.appliedJumpSeq = fp.pendingJumpSeq
-		}
-	} else {
+	switch {
+	case fp.edState.Buffer == nil:
+	case fp.targetLine > 0:
+		fp.edState.GoTo(fp.clampedTargetPos())
+	default:
 		fp.edState.Select(0, 0)
 		fp.edState.SetScrollY(0)
-		fp.appliedJumpSeq = fp.pendingJumpSeq
 	}
 }
 
@@ -368,4 +364,55 @@ func (fp *filePreviewPane) clampedTargetPos() editor.Pos {
 		col0 = len(lineText)
 	}
 	return editor.Pos{Line: line0, Col: col0}
+}
+
+// hasFooter reports whether there is something to say of a file of this kind
+// under it.
+func (k fileContentKind) hasFooter() bool {
+	switch k {
+	case fileKindEmpty, fileKindNotFound, fileKindDirectory, fileKindError:
+		return false
+	}
+	return true
+}
+
+// partShown says that only a part of a large file shows, and "" for all of it.
+func (fp *filePreviewPane) partShown(tx locales.Messages) string {
+	if fp.isShowingDiff() {
+		return ""
+	}
+	if data := fp.richView.csvData; fp.kind == fileKindCSV && fp.richView.csvPreviewMode && data != nil {
+		switch {
+		case data.TruncatedRows:
+			return tx.FilePreviewCSVRowsLimit(filePreviewCSVMaxRows)
+		case data.TruncatedColumns:
+			return tx.FilePreviewCSVColumnsLimit(filePreviewCSVMaxCols)
+		}
+	}
+	if !fp.truncated {
+		return ""
+	}
+	part := false
+	switch fp.kind {
+	case fileKindCode, fileKindMarkdown, fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig, fileKindEnv:
+		part = true
+	case fileKindCSV:
+		part = fp.richView.csvPreviewMode
+	case fileKindHTML, fileKindAsset:
+		part = !fp.previewModeActive()
+	}
+	if !part {
+		return ""
+	}
+	return tx.FilePreviewLargeFileNotice("2 MB")
+}
+
+// loadingText tells how much of a large file has come.
+func (fp *filePreviewPane) loadingText(tx locales.Messages) string {
+	if on := fp.load.arrived; on != nil {
+		if size := on.size.Load(); size >= loadingCounted {
+			return tx.FilePreviewLoadingProgress(kit.FormatByteSize(min(on.arrived.Load(), size)), kit.FormatByteSize(size))
+		}
+	}
+	return tx.FilePreviewLoading()
 }

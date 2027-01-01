@@ -13,7 +13,7 @@ func TestSessionOverviewTransitionKeepsLiveThoughtScrollHandlesSeparate(t *testi
 	a, runningID, _ := overviewTestApp(t)
 	a.motion = int(kit.MotionSnappy)
 
-	tt := testpreview.NewTester(t, a.view, 1440, 900)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 
@@ -34,7 +34,7 @@ func TestSessionOverviewTransitionKeepsLiveThoughtScrollHandlesSeparate(t *testi
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleRegion, a.msg().OverviewTitle()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleRegion, a.tx().OverviewTitle()); !ok {
 		t.Fatalf("overview did not stay visible after the transition: %v", tt.Texts())
 	}
 	if !tt.HasText("Running go test ./internal/ui/overview") {

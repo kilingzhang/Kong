@@ -70,7 +70,7 @@ type WindowLayer struct {
 	Minimized bool
 	Layout    *SplitNode
 
-	FloatHandle ui.Handle
+	FloatHandle ui.Element
 	LastBounds  ui.Rect
 }
 
@@ -80,10 +80,13 @@ type WorkspaceWindow struct {
 	Index          int
 	Kind           string // primary demo block kind for tab title/icon
 	FocusedBlockID string
+	// EnteredBlockID is the pane the user last went into, by a press or the
+	// keyboard. Something that opens beside it may be the one in use since.
+	EnteredBlockID string `json:"-"`
 	ZoomedBlockID  string
 	Layers         []*WindowLayer
 
-	CanvasHandle ui.Handle
+	CanvasHandle ui.Element
 }
 
 // UIBlock is a leaf panel hosted inside a SplitNode leaf.
@@ -115,9 +118,8 @@ type UIBlock struct {
 	GitChangesFileListHeight float32         `json:"git_changes_file_list_height,omitempty"`
 	TerminalCommand          []string        `json:"-"`
 
-	LeafHandle      ui.Handle
-	LastBounds      ui.Rect
-	LastFocusWithin bool
+	LeafHandle ui.Element
+	LastBounds ui.Rect
 }
 
 // SessionPaneLayout parks the split panes a window showed for one session slot

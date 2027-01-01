@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -28,18 +29,7 @@ func (h *magpieTestHost) RunAsync(fn func()) {
 	}
 }
 
-func (h *magpieTestHost) Tx(*ui.Context) locales.Messages { return locales.In(h.locale) }
-func (h *magpieTestHost) Msg() locales.Messages           { return locales.In(h.locale) }
-func (h *magpieTestHost) UsesTouchUI(*ui.Context) bool    { return h.viewport.PhoneLayout }
-
-func (h *magpieTestHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	if !h.viewport.PhoneLayout {
-		return h.fakeHost.ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-	}
-	backdrop.Justify(ui.End)
-	panel.FillWidth()
-	return true, 520
-}
+func (h *magpieTestHost) Tx() locales.Messages { return locales.In(h.locale) }
 
 func magpieTotals(requests, failed int64, cost float64) kongproto.MagpieTotals {
 	return kongproto.MagpieTotals{
@@ -123,20 +113,33 @@ func openMagpieTab(t *testing.T, locale string, dark, phone bool) (*Controller, 
 		h.viewport = kit.ViewportProfile{WindowW: 390, UsableW: 390, WindowH: 1900, UsableH: 1900, SinglePane: true, PhoneLayout: true}
 	}
 	u := New(h)
-	p := kit.Colors(dark)
-	th := &ui.Theme{Dark: dark, Accent: p.Accent, Background: p.Canvas}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		c.Root().Background(p.Canvas)
-		if phone {
-			u.RenderPhoneTab(c, th, p, kit.UIMetrics{}, 44)
-			return
-		}
-		u.RenderOverlay(c, th, p, kit.UIMetrics{})
-	}, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
+	tt := newPageTester(u, dark, phone, width, height)
 	u.OpenModal()
 	tt.Frame()
 	tt.Frame()
 	return u, h, tt
+}
+
+// newPageTester shows the page of u, on a phone the tab of its home.
+func newPageTester(u *Controller, dark, phone bool, width, height int) *ui.Tester {
+	p := kit.Colors(dark)
+	th := &ui.Theme{Dark: dark, Accent: p.Accent, Background: p.Canvas}
+	var look func()
+	prefs := ui.Preferences{ReduceMotion: true}
+	if phone {
+		look = func() { kit.SetWorkspacePresentation(true, false, false) }
+		prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
+	}
+	return ui.NewTesterWith(func() {
+		kit.InLook(look, func() {
+			ui.Current().Root().Style(s.Background(p.Canvas))
+			if phone {
+				u.RenderPhoneTab(th, p, 44)
+				return
+			}
+			u.RenderOverlay(th, p)
+		})
+	}, float32(width), float32(height), ui.TesterOptions{Preferences: prefs, Dark: dark})
 }
 
 func clickMagpie(t *testing.T, tt *ui.Tester, label string) {
@@ -144,7 +147,7 @@ func clickMagpie(t *testing.T, tt *ui.Tester, label string) {
 	if err := tt.Click(label); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	tt.Frame()
 }
@@ -193,12 +196,12 @@ func TestMagpieBarOpensItsDay(t *testing.T) {
 			t.Fatal("no bars")
 		}
 		at := plot.Bounds
-		tt.Move(at.X+at.W-8, at.Y+at.H/2)
+		tt.MoveTo(ui.Point{X: at.X + at.W - 8, Y: at.Y + at.H/2})
 		tt.Frame()
 		requireSpendTexts(t, tt, []string{tx.UsageMagpieClickToOpen()}, nil)
 		h.asked = nil
-		tt.ClickAt(at.X+at.W-8, at.Y+at.H/2)
-		tt.Move(2, 2)
+		tt.ClickAt(ui.Point{X: at.X + at.W - 8, Y: at.Y + at.H/2})
+		tt.MoveTo(ui.Point{X: 2, Y: 2})
 		tt.Frame()
 		tt.Frame()
 		if len(u.Magpie.opened) != 1 || u.Magpie.opened[0] != (magpieSpan{today, today}) {
@@ -431,9 +434,9 @@ func TestMagpieBarUnderAFinger(t *testing.T) {
 	}
 	r := plot.Bounds
 	tap := func(x float32) {
-		tt.FingerDown(x, r.Y+r.H/2)
+		tt.FingerDown(ui.Point{X: x, Y: r.Y + r.H/2})
 		tt.Frame()
-		tt.FingerUp(x, r.Y+r.H/2)
+		tt.FingerUp(ui.Point{X: x, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Frame()
 	}
@@ -458,20 +461,13 @@ func TestNoMagpieNoTab(t *testing.T) {
 		h.hostIDs = []string{"plain"}
 		h.prefs.MagpieHosts, h.rpcCalls = nil, nil
 		u.ResetForGatewaySwitch()
-		p := kit.Colors(true)
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			if phone {
-				u.RenderPhoneTab(c, &ui.Theme{Dark: true, Accent: p.Accent}, p, kit.UIMetrics{}, 44)
-				return
-			}
-			u.RenderOverlay(c, &ui.Theme{Dark: true, Accent: p.Accent}, p, kit.UIMetrics{})
-		}, 1180, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: true})
+		tt := newPageTester(u, true, phone, 1180, 820)
 		tt.Frame()
 		tt.Frame()
 		tx := locales.In("en")
 		requireSpendTexts(t, tt, []string{tx.UsageMetricCost(), tx.UsageMetricLimits(), tx.UsageLimitsEmptyTitle()}, []string{"Magpie"})
-		if u.MetricSeg != 2 || !slices.Contains(h.rpcCalls, "plain:usage.limits") {
-			t.Fatalf("shows tab %d after asking for %v, want the limits", u.MetricSeg, h.rpcCalls)
+		if u.metric() != "limits" || !slices.Contains(h.rpcCalls, "plain:usage.limits") {
+			t.Fatalf("shows %s after asking for %v, want the limits", u.metric(), h.rpcCalls)
 		}
 		for _, metric := range []string{"cost", "magpie"} { // there is no way to it
 			u.selectUsageMetric(metric)
@@ -584,7 +580,7 @@ func typeMagpie(t *testing.T, tt *ui.Tester, field, text string) {
 	if !ok {
 		t.Fatalf("no field %q", field)
 	}
-	tt.ClickAt(in.Bounds.X+20, in.Bounds.Y+in.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: in.Bounds.X + 20, Y: in.Bounds.Y + in.Bounds.H/2})
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(text)
 	tt.Frame()

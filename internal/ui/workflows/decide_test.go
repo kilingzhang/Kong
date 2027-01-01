@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
+	"kong/internal/ui/live"
 )
 
 // inChat starts a run of one of Kong's Workflows from the sample chat.
@@ -26,7 +27,7 @@ func (a *fakeApp) runFor(owner agentproto.FlowOwner, id, template string, sc *sc
 func overBox(t *testing.T, a *fakeApp, w int) *screen {
 	t.Helper()
 	return showOwner(t, a, w, 700, func(o *OwnerArgs) {
-		o.Place, o.Owner, o.Fixed, o.Compact, o.Fold = chatPlace("b1"), chatOwner, true, true, true
+		o.Place, o.Owner, o.Fixed, o.Compact, o.Fold = chatPlace("b1"), chatOwner, live.Just(true), live.Just(true), true
 	})
 }
 
@@ -379,7 +380,7 @@ func (s *screen) tickOff(words string) {
 			if !n.Checked {
 				s.t.Fatalf("%q has no tick", words)
 			}
-			s.ClickAt(n.Bounds.X+20, n.Bounds.Y+n.Bounds.H/2)
+			s.ClickAt(ui.Point{X: n.Bounds.X + 20, Y: n.Bounds.Y + n.Bounds.H/2})
 			s.settle()
 			return
 		}

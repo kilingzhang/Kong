@@ -1,439 +1,216 @@
 package approvals
 
 import (
-	"strconv"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-type mcpTextFieldOpts struct {
-	Field      agentproto.ElicitationField
-	FieldLabel string
-	Vals       []string
-	Valid      bool
-	ErrMsg     string
-}
+// values are what the user has for field f.
+func (cd card) values(f agentproto.ElicitationField) []string { return cd.draft().answersFor(f.Name) }
 
-func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
-	p, tones, tx, req, disableMotion :=
-		rc.Palette, rc.Tones, rc.Tx, rc.Req, rc.DisableMotion
-	rawURL := strings.TrimSpace(req.ElicitationURL)
-	if rawURL == "" {
-		return
-	}
-	urlRow := ui.Row(c.Key("req-mcp-url-row")).FillWidth().Padding(6, 8, 6, 10).Gap(8).Radius(8).
-		Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).AlignItems(ui.Center).MinWidth(0)
-	urlRow.Children(func() {
-		kit.GlobeIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, rawURL).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(p.Text).
-			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		openBtn := ui.ButtonBase(c.Key("mcp-open-url")).Height(24).Padding(0, 8).Radius(6).
-			Gap(4).Center().Shrink(0).Label(tx.AgentReqOpenURL())
-		bg := p.Canvas.Mix(p.Text, 0.04)
-		if openBtn.Pressed() {
-			bg = p.Pressed
-		} else if kit.TouchHover(c, openBtn) {
-			bg = p.Hover
-		}
-		openBtn.Background(bg).Border(0.5, tones.CardBorder)
-		if openBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-			openBtn.Scale(0.96, 0.96)
-		}
-		openBtn.Children(func() {
-			ui.Text(c, tx.AgentReqOpenURL()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
-		})
-		openBtn.OnClick(func() {
-			ctrl.host.OpenInternalBrowserURL(rc.BlockID, rc.SessionID, rawURL)
-		})
-	})
-}
-
-type mcpFieldDisplayMeta struct {
-	Idx          int
-	Field        agentproto.ElicitationField
-	LabelPrimary string
-	LabelRail    string
-	DescPrimary  string
-	DescRail     string
-}
-
-func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, fieldIdx int, field agentproto.ElicitationField) {
-	p, tones, tx, draft, req := rc.Palette, rc.Tones, rc.Tx, rc.Draft, rc.Req
-	titlePrimary, titleRail, descPrimary, descRail := ctrl.translatedFieldDisplay(rc.TransView, fieldIdx, field)
-	fieldLabelSource := kit.FirstNonEmptyString(titlePrimary, strings.TrimSpace(field.Title), field.Name)
-	fieldLabel := cleanAgentLabel(fieldLabelSource)
-	vals := draft.answersFor(field.Name)
-	valid, errMsg := validateMcpField(tx, field, vals)
-	meta := mcpFieldDisplayMeta{
-		Idx:          fieldIdx,
-		Field:        field,
-		LabelPrimary: fieldLabelSource,
-		LabelRail:    titleRail,
-		DescPrimary:  descPrimary,
-		DescRail:     descRail,
-	}
-
-	ui.Column(c.Key("mcp-field-" + req.ID + "-" + field.Name)).FillWidth().Gap(5).MinWidth(0).Children(func() {
-		if field.Type == "boolean" {
-			ctrl.renderMcpBooleanField(c, rc, meta, fieldLabel, vals)
+// formField is field f of a form, the at-th.
+func (cd card) formField(at int, f agentproto.ElicitationField) {
+	title := live.Of(func() said { words, _ := cd.view().field(at, f); return words })
+	about := live.Of(func() said { _, words := cd.view().field(at, f); return words })
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.MinWidth(0)).Children(func() {
+		if f.Type == "boolean" {
+			cd.yesOrNo(f, title, about)
 			return
 		}
-		ui.Column(c.Key("mcp-field-hdr-wrap-" + req.ID + "-" + field.Name)).FillWidth().MinWidth(0).Children(func() {
-			ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: rc.BlockID, Source: fieldLabelSource, Style: AgentMarkdownPreviewStyle,
-					Tone: p.Text, ToneOverride: true, MaxLines: 1,
-				}); ok {
-					md.Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, fieldLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true), s.MinWidth(0)).Children(func() {
+				cd.fieldTitle(f, title)
+				hint := formatMcpRangeFloatHint(cd.tx, f.MinValue, f.MaxValue)
+				if hint == "" {
+					hint = formatMcpRangeIntHint(cd.tx, f.MinItems, f.MaxItems)
 				}
-				if field.Required {
-					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
-				}
-				if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
-					ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				} else if hint := formatMcpRangeIntHint(tx, field.MinItems, field.MaxItems); hint != "" {
-					ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				if hint != "" {
+					ui.Text(hint).Style(s.FontSize(kit.FontCaption), s.TextColor(cd.tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
-			ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
-				Theme: rc.Theme, Palette: p, Tones: tones,
-				BlockID: rc.BlockID, RailZh: titleRail, RailGap: 2, RailStyle: AgentMarkdownCardStyle, MaxLines: 2,
-			}, "mcp-field-title-tr-"+req.ID+"-"+field.Name)
+			cd.rail(textLook{Rail: AgentMarkdownCardStyle, Over: 2, Lines: 2}, title)
 		})
-
-		if strings.TrimSpace(descPrimary) != "" {
-			ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-				Theme:       rc.Theme,
-				Palette:     p,
-				Tones:       tones,
-				BlockID:     rc.BlockID,
-				Key:         "mcp-field-desc-" + req.ID + "-" + field.Name,
-				Primary:     descPrimary,
-				RailZh:      descRail,
-				Style:       AgentMarkdownCardStyle,
-				RailStyle:   AgentMarkdownCardStyle,
-				PrimaryTone: tones.Secondary,
-				PrimarySize: 11.5,
-			})
-		}
-
+		cd.fieldAbout(f, about)
 		switch {
-		case field.Type == "string" && len(field.Options) > 0:
-			ctrl.renderMcpOptionField(c, rc, fieldIdx, field, vals)
-		case field.Type == "array" && len(field.Options) > 0:
-			ctrl.renderMcpArrayField(c, rc, fieldIdx, field, vals)
+		case len(f.Options) > 0 && f.Type == "string":
+			cd.pickOne(at, f)
+		case len(f.Options) > 0 && f.Type == "array":
+			cd.pickSeveral(at, f)
 		default:
-			ctrl.renderMcpTextField(c, rc, mcpTextFieldOpts{
-				Field:      field,
-				FieldLabel: fieldLabel,
-				Vals:       vals,
-				Valid:      valid,
-				ErrMsg:     errMsg,
-			})
+			cd.write(f, title)
 		}
 	})
 }
 
-func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, meta mcpFieldDisplayMeta, fieldLabel string, vals []string) {
-	field := meta.Field
-	fieldLabelSource := meta.LabelPrimary
-	dark, p, tones, surf, tx, draft, req, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
-	checked := len(vals) > 0 && (strings.EqualFold(strings.TrimSpace(vals[0]), "true") || vals[0] == "1")
-	stateText := tx.AgentReqBoolFalse()
-	stateColor := tones.Secondary
-	trackBg := p.Text.Alpha(0.16)
-	if dark {
-		trackBg = ui.RGB(255, 255, 255).Alpha(0.20)
+func (cd card) fieldTitle(f agentproto.ElicitationField, title func() said) {
+	cd.oneLine(kit.WeightMedium, title)
+	if f.Required {
+		p := cd.p
+		kit.AgentReqPillBadge(p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, cd.tx.AgentReqRequiredBadge(), false)
 	}
-	knobJustify := ui.Start
-	if checked {
-		stateText = tx.AgentReqBoolTrue()
-		stateColor = p.Accent
-		trackBg = p.Accent
-		knobJustify = ui.End
+}
+
+// oneLine is a name in a form, cut where it does not fit.
+func (cd card) oneLine(weight int, what func() said) {
+	live.From(func() string { return what().Words }, func(words string) {
+		if md, ok := cd.renderAgentMarkdown(AgentMarkdownOpts{
+			BlockID: cd.blockID, Source: words, Style: AgentMarkdownPreviewStyle, Tone: cd.p.Text, MaxLines: 1,
+		}); ok {
+			// As wide as its words: what belongs to the name stands beside it.
+			md.Style(s.Width(s.Auto), s.Shrink(1), s.MinWidth(0))
+			return
+		}
+		ui.Text(cleanAgentLabel(words)).Style(s.FontSize(kit.FontBody), s.FontWeight(s.Weight(weight)), s.TextColor(cd.p.Text),
+			s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+	})
+}
+
+func (cd card) fieldAbout(f agentproto.ElicitationField, about func() said) {
+	if strings.TrimSpace(f.Description) != "" {
+		cd.text(textLook{Style: AgentMarkdownCardStyle, Rail: AgentMarkdownCardStyle, Tone: cd.tones.Secondary, Size: 11.5}, about)
 	}
-	toggleBtn := ui.ButtonBase(c.Key("mcp-bool-"+req.ID+"-"+field.Name)).FillWidth().MinHeight(40).
-		Padding(8, 12).Radius(8).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).
-		Disabled(submitting).Label(fieldLabel + ": " + stateText).AccessSelected(checked)
-	if checked {
-		toggleBtn.Background(p.Accent.Alpha(0.06)).Border(0.75, p.Accent.Alpha(0.32))
-	} else if toggleBtn.Pressed() {
-		toggleBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-	} else if kit.TouchHover(c, toggleBtn) {
-		toggleBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
-	} else {
-		toggleBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
+}
+
+// yesOrNo is a field that is on or off.
+func (cd card) yesOrNo(f agentproto.ElicitationField, title, about func() said) {
+	p, tones := cd.p, cd.tones
+	on := live.Of(func() bool {
+		v := cd.values(f)
+		return len(v) > 0 && (strings.EqualFold(strings.TrimSpace(v[0]), "true") || v[0] == "1")
+	})
+	off := func() bool { return !on() }
+	state := func() string {
+		if on() {
+			return cd.tx.AgentReqBoolTrue()
+		}
+		return cd.tx.AgentReqBoolFalse()
 	}
-	if !submitting && toggleBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-		toggleBtn.Scale(0.99, 0.99)
+	track := p.Text.Alpha(0.16)
+	if cd.dark {
+		track = s.RGB(255, 255, 255).Alpha(0.20)
 	}
-	toggleBtn.Children(func() {
-		ui.Column(c.Key("mcp-bool-info-" + req.ID + "-" + field.Name)).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c.Key("mcp-bool-title-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: rc.BlockID, Source: fieldLabelSource, Style: AgentMarkdownPreviewStyle,
-					Tone: p.Text, ToneOverride: true, MaxLines: 1,
-				}); ok {
-					md.Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, fieldLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-				if field.Required {
-					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
-				}
+	btn := ui.ButtonBase().Label(func() string { return cleanAgentLabel(title().Words) + ": " + state() }).AccessSelected(on).Disabled(live.Of(cd.busy)).
+		OnClick(func() {
+			value := "true"
+			if on() {
+				value = "false"
+			}
+			cd.draft().setAnswers(f.Name, []string{value})
+		}).
+		Style(s.Width(s.Fill), s.MinHeight(40), s.Padding(8, 12), s.Radius(8), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.MinWidth(0),
+			s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder),
+			s.When(on, s.Background(p.Accent.Alpha(0.06)), s.BorderWidth(0.75), s.BorderColor(p.Accent.Alpha(0.32))),
+			s.When(off, kit.Hovered(s.Background(cd.surf.RowHover)), s.Pressed(s.Background(p.Pressed))))
+	kit.ApplyInteractivePressScale(btn, 0.99, 1, false)
+	btn.Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true), s.MinWidth(0)).Children(func() { cd.fieldTitle(f, title) })
+				cd.fieldAbout(f, about)
 			})
-			if desc := strings.TrimSpace(meta.DescPrimary); desc != "" {
-				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-					Theme:       rc.Theme,
-					Palette:     p,
-					Tones:       tones,
-					BlockID:     rc.BlockID,
-					Key:         "mcp-bool-desc-" + req.ID + "-" + field.Name,
-					Primary:     desc,
-					RailZh:      meta.DescRail,
-					Style:       AgentMarkdownCardStyle,
-					RailStyle:   AgentMarkdownCardStyle,
-					PrimaryTone: tones.Secondary,
-					PrimarySize: 11.5,
-				})
-			}
-			if meta.LabelRail != "" {
-				ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
-					Theme: rc.Theme, Palette: p, Tones: tones,
-					BlockID: rc.BlockID, RailZh: meta.LabelRail, RailStyle: AgentMarkdownCardStyle, MaxLines: 2,
-				}, "mcp-bool-title-tr-"+req.ID+"-"+field.Name)
-			}
+			cd.rail(textLook{Rail: AgentMarkdownCardStyle, Over: 4.5, Lines: 2}, title)
 		})
-		ui.Row(c.Key("mcp-bool-right-" + req.ID + "-" + field.Name)).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Text(c, stateText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(stateColor).SingleLine()
-			ui.Row(c.Key("mcp-bool-track-"+req.ID+"-"+field.Name)).Size(36, 18).Radius(9).Padding(2).
-				Background(trackBg).AlignItems(ui.Center).Justify(knobJustify).Shrink(0).Children(func() {
-				ui.Box(c).Size(14, 14).Radius(7).Background(ui.Hex("#ffffff"))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Text(state).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.SingleLine(true), s.TextColor(tones.Secondary), s.When(on, s.TextColor(p.Accent)))
+			ui.Row().Style(s.Width(36), s.Height(18), s.Radius(9), s.Padding(2), s.Align(s.Center), s.NoShrink(true),
+				s.Background(track), s.Justify(s.Start), s.When(on, s.Background(p.Accent), s.Justify(s.End))).Children(func() {
+				ui.Box().Style(s.Width(14), s.Height(14), s.Radius(7), s.Background(s.Hex("#ffffff")))
 			})
 		})
 	})
-	toggleBtn.OnClick(func() {
-		if checked {
-			draft.setAnswers(field.Name, []string{"false"})
+}
+
+// pickOne is a field with one of its choices for a value.
+func (cd card) pickOne(at int, f agentproto.ElicitationField) {
+	cd.valueButtons(at, f, func(value string) bool {
+		v := cd.values(f)
+		return len(v) > 0 && v[0] == value
+	}, func(value string, picked bool) {
+		if picked && !f.Required {
+			cd.draft().deleteAnswers(f.Name)
 		} else {
-			draft.setAnswers(field.Name, []string{"true"})
+			cd.draft().setAnswers(f.Name, []string{value})
 		}
+	}, func(picked func() bool) {
+		live.Show(picked, func() { kit.CheckIcon.StandardView(cd.p.Accent).Style(s.NoShrink(true)) })
 	})
 }
 
-func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fieldIdx int, field agentproto.ElicitationField, vals []string) {
-	p, tones, surf, draft, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
-	cur := ""
-	if len(vals) > 0 {
-		cur = vals[0]
-	}
-	ui.Row(c.Key("mcp-opts-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
-		for idx, opt := range field.Options {
-			choice := opt
-			optPrimary, optRail := ctrl.translatedFieldOptionDisplay(rc.TransView, fieldIdx, field.Name, idx, choice.Label)
-			choiceLabel := cleanAgentLabel(optPrimary)
-			selected := cur == choice.Value
-			optBtn := ui.ButtonBase(c.Key("mcp-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
-				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
-				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
-			weight := kit.WeightMedium
-			if selected {
-				weight = kit.WeightStrong
-				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
-			} else if optBtn.Pressed() {
-				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-			} else if kit.TouchHover(c, optBtn) {
-				optBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
-			} else {
-				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
+// pickSeveral is a field with any number of its choices for a value, kept in the
+// order the form has them.
+func (cd card) pickSeveral(at int, f agentproto.ElicitationField) {
+	cd.valueButtons(at, f, func(value string) bool { return slices.Contains(cd.values(f), value) }, func(value string, picked bool) {
+		had := cd.values(f)
+		now := make([]string, 0, len(had)+1)
+		for _, o := range f.Options {
+			if o.Value == value && !picked || o.Value != value && slices.Contains(had, o.Value) {
+				now = append(now, o.Value)
 			}
-			if !submitting && optBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-				optBtn.Scale(0.96, 0.96)
-			}
-			optBtn.Children(func() {
-				if selected {
-					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-				}
-				ui.Column(c).MinWidth(0).Shrink(1).Gap(1).Children(func() {
-					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: rc.BlockID, Source: optPrimary, Style: AgentMarkdownPreviewStyle,
-						Tone: p.Text, ToneOverride: true, MaxLines: 1,
-					}); ok {
-						md.Shrink(1).MinWidth(0)
-					} else {
-						ui.Text(c, choiceLabel).FontSize(kit.FontBody).FontWeight(weight).TextColor(p.Text).SingleLine()
-					}
-					if optRail != "" {
-						ui.Text(c, cleanAgentLabel(optRail)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
-					}
-				})
-			})
-			optBtn.OnClick(func() {
-				if selected && !field.Required {
-					draft.deleteAnswers(field.Name)
-				} else {
-					draft.setAnswers(field.Name, []string{choice.Value})
-				}
-			})
 		}
+		cd.draft().setAnswers(f.Name, now)
+	}, func(picked func() bool) {
+		ui.Box().Style(s.Width(14), s.Height(14), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.When(picked, s.Background(cd.p.Accent)),
+			s.When(func() bool { return !picked() }, s.BorderWidth(1), s.BorderColor(cd.tones.Tertiary.Alpha(0.55)))).Children(func() {
+			live.Show(picked, func() { kit.CheckIcon.StandardView(cd.p.AccentOnSolid) })
+		})
 	})
 }
 
-func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fieldIdx int, field agentproto.ElicitationField, vals []string) {
-	p, tones, surf, draft, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
-	ui.Row(c.Key("mcp-arr-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
-		for idx, opt := range field.Options {
-			choice := opt
-			optPrimary, optRail := ctrl.translatedFieldOptionDisplay(rc.TransView, fieldIdx, field.Name, idx, choice.Label)
-			choiceLabel := cleanAgentLabel(optPrimary)
-			selected := false
-			for _, curVal := range vals {
-				if curVal == choice.Value {
-					selected = true
-					break
-				}
-			}
-			optBtn := ui.ButtonBase(c.Key("mcp-arr-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
-				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
-				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
-			weight := kit.WeightMedium
-			if selected {
-				weight = kit.WeightStrong
-				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
-			} else if optBtn.Pressed() {
-				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-			} else if kit.TouchHover(c, optBtn) {
-				optBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
-			} else {
-				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
-			}
-			if !submitting && optBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-				optBtn.Scale(0.96, 0.96)
-			}
-			optBtn.Children(func() {
-				box := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
-				if selected {
-					box.Background(p.Accent)
-					box.Children(func() {
-						kit.CheckIcon.StandardView(c, p.AccentOnSolid)
+// valueButtons are the values field f can have, each a button that begins with mark.
+func (cd card) valueButtons(at int, f agentproto.ElicitationField, has func(value string) bool, pick func(value string, picked bool), mark func(picked func() bool)) {
+	p, tones := cd.p, cd.tones
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.MinWidth(0)).Children(func() {
+		for i, opt := range f.Options {
+			label := live.Of(func() said { return cd.view().fieldOption(at, f, i) })
+			picked := live.Of(func() bool { return has(opt.Value) })
+			btn := ui.ButtonBase().Label(func() string { return cleanAgentLabel(label().Words) }).AccessSelected(picked).Disabled(live.Of(cd.busy)).
+				OnClick(func() { pick(opt.Value, picked()) }).
+				Style(s.MinHeight(30), s.Padding(5, 12), s.Radius(8), s.Gap(6), s.Align(s.Center),
+					s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder),
+					s.When(picked, s.Background(p.Accent.Alpha(0.11)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.56))),
+					s.When(func() bool { return !picked() }, kit.Hovered(s.Background(cd.surf.RowHover)), s.Pressed(s.Background(p.Pressed))))
+			kit.ApplyInteractivePressScale(btn, 0.96, 1, false)
+			btn.Children(func() {
+				mark(picked)
+				ui.Column().Style(s.MinWidth(0), s.Shrink(1), s.Gap(1)).Children(func() {
+					live.From(picked, func(picked bool) {
+						weight := kit.WeightMedium
+						if picked {
+							weight = kit.WeightStrong
+						}
+						cd.oneLine(weight, label)
 					})
-				} else {
-					box.Border(1, tones.Tertiary.Alpha(0.55))
-				}
-				ui.Column(c).MinWidth(0).Shrink(1).Gap(1).Children(func() {
-					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: rc.BlockID, Source: optPrimary, Style: AgentMarkdownPreviewStyle,
-						Tone: p.Text, ToneOverride: true, MaxLines: 1,
-					}); ok {
-						md.Shrink(1).MinWidth(0)
-					} else {
-						ui.Text(c, choiceLabel).FontSize(kit.FontBody).FontWeight(weight).TextColor(p.Text).SingleLine()
-					}
-					if optRail != "" {
-						ui.Text(c, cleanAgentLabel(optRail)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
-					}
+					live.Show(func() bool { return label().Rail != "" }, func() {
+						ui.Text(func() string { return cleanAgentLabel(label().Rail) }).
+							Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Secondary), s.SingleLine(true))
+					})
 				})
-			})
-			optBtn.OnClick(func() {
-				selSet := make(map[string]bool, len(vals))
-				for _, v := range vals {
-					selSet[v] = true
-				}
-				if selected {
-					delete(selSet, choice.Value)
-				} else {
-					selSet[choice.Value] = true
-				}
-				next := make([]string, 0, len(selSet))
-				for _, o := range field.Options {
-					if selSet[o.Value] {
-						next = append(next, o.Value)
-					}
-				}
-				draft.setAnswers(field.Name, next)
 			})
 		}
 	})
 }
 
-func (ctrl *Controller) renderMcpTextField(c *ui.Context, rc reqRenderCtx, opts mcpTextFieldOpts) {
-	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	field, fieldLabel, vals, valid, errMsg := opts.Field, opts.FieldLabel, opts.Vals, opts.Valid, opts.ErrMsg
-	ph := tx.AgentReqFieldPlaceholder()
-	if field.IsSecret {
-		ph = tx.AgentReqSecretPlaceholder()
-	} else if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
-		ph = hint
-	} else if strings.TrimSpace(field.Format) != "" {
-		ph = strings.TrimSpace(field.Format)
+// write is a field the user writes in, with what is wrong under it.
+func (cd card) write(f agentproto.ElicitationField, title func() said) {
+	hint := cd.tx.AgentReqFieldPlaceholder()
+	if span := formatMcpRangeFloatHint(cd.tx, f.MinValue, f.MaxValue); f.IsSecret {
+		hint = cd.tx.AgentReqSecretPlaceholder()
+	} else if span != "" {
+		hint = span
+	} else if format := strings.TrimSpace(f.Format); format != "" {
+		hint = format
 	}
-	val := ""
-	if len(vals) > 0 {
-		val = vals[0]
-	}
-	inBg := ui.RGB(255, 255, 255).Alpha(0.92)
-	if dark {
-		inBg = ui.RGB(255, 255, 255).Alpha(0.055)
-	}
-	inputBox := ui.Row(c.Key("mcp-in-box-"+req.ID+"-"+field.Name)).FillWidth().MinHeight(34).Padding(6, 10).Radius(8).
-		Background(inBg).Border(0.75, tones.CardBorder).
-		AlignItems(ui.Center).MinWidth(0)
-	inputBox.Children(func() {
-		in := ui.TextInputBase(c.Key("mcp-in-"+req.ID+"-"+field.Name), &val).
-			FillWidth().MinWidth(0).
-			FontSize(kit.FontBody).TextColor(p.Text).
-			Placeholder(ph).PlaceholderColor(tones.Tertiary).
-			Label(fieldLabel)
-		if field.IsSecret {
-			in.Password()
-		}
-		if !valid && errMsg != "" {
-			inputBox.Border(1, p.Danger.Alpha(0.75))
-		} else if in.Focused() {
-			inputBox.Border(1, surf.ComposerFocusEdge)
-		}
-		in.OnChange(func() {
-			if val == "" {
-				draft.deleteAnswers(field.Name)
-			} else {
-				draft.setAnswers(field.Name, []string{val})
-			}
-		})
-		in.OnSubmit(func() {
-			if val == "" {
-				draft.deleteAnswers(field.Name)
-			} else {
-				draft.setAnswers(field.Name, []string{val})
-			}
-			if submitting || !isMcpFormValid(tx, req, draft) {
-				return
-			}
-			st.triggerBurst(c, disableMotion)
-			ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-				Action:             "accept",
-				Answers:            buildMcpFormAnswers(req, draft),
-				HandlerAttribution: "user",
-			})
-		})
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape {
-				ctrl.host.FocusComposer(c, rc.BlockID)
-				return true
-			}
-			return false
-		})
+	wrong := live.Of(func() string { _, why := validateMcpField(cd.tx, f, cd.values(f)); return why })
+	cd.field(field{key: f.Name, hint: hint, label: cleanAgentLabel(ui.Untrack(title).Words), secret: f.IsSecret,
+		wrong: func() bool { return wrong() != "" }, done: cd.agree})
+	live.Show(func() bool { return wrong() != "" }, func() {
+		ui.Text(wrong).Style(s.FontSize(kit.FontCaption), s.TextColor(cd.p.Danger), s.Width(s.Fill), s.MinWidth(0)).Selectable()
 	})
-	if !valid && errMsg != "" {
-		ui.Text(c, errMsg).FontSize(kit.FontCaption).TextColor(p.Danger).FillWidth().MinWidth(0).Selectable()
-	}
 }

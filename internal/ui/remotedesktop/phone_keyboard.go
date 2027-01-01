@@ -2,8 +2,8 @@ package remotedesktop
 
 import (
 	"runtime"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -30,21 +30,14 @@ func (st *remoteDesktopState) hasVisualFrameReady() bool {
 	return (!st.codec.IsVideo() && !st.isAppleShare()) || st.decoder.hasDecodedFrame || st.decoder.jpeg != nil || st.decoder.videoBitmap != nil
 }
 
-func (r *Controller) closeMobileSoftKeyboard(c *ui.Context, st *remoteDesktopState) {
+func (r *Controller) closeMobileSoftKeyboard(st *remoteDesktopState) {
 	if st == nil {
 		return
 	}
-	wasOpen := st.softKB.keyboardOpen
 	st.softKB.keyboardOpen = false
 	st.phone.keys = rdKeysState{}
 	st.phone.field.known = false
-	st.softKB.kbFocusBind = false
-	st.softKB.kbPendingFocus = false
-	st.softKB.kbFocusedAt = time.Time{}
 	r.syncRemoteDesktopNativeInteraction()
-	if c != nil && wasOpen {
-		r.host.BlurFocusedInputs(c)
-	}
 	if st.nativeKeyboard() {
 		_ = st.svc.SetKeyboardVisible(false)
 	}
@@ -60,11 +53,7 @@ func (r *Controller) openPhoneKeyboard(st *remoteDesktopState) {
 	r.syncRemoteDesktopNativeInteraction()
 	if st.nativeKeyboard() {
 		_ = st.svc.SetKeyboardVisible(true)
-		return
 	}
-	st.softKB.kbPendingFocus = true
-	st.softKB.kbFocusBind = true
-	st.softKB.kbFocusedAt = time.Time{}
 }
 
 // slideOnSpaceBar moves the text cursor of the computer as a finger slides on
@@ -88,42 +77,35 @@ func (r *Controller) slideOnSpaceBar(st *remoteDesktopState, act remoteview.Inpu
 	}
 }
 
-func (r *Controller) toggleMobileSoftKeyboard(c *ui.Context, st *remoteDesktopState) {
+func (r *Controller) toggleMobileSoftKeyboard(st *remoteDesktopState) {
 	if st.softKB.keyboardOpen {
-		r.closeMobileSoftKeyboard(c, st)
+		r.closeMobileSoftKeyboard(st)
 	} else {
 		r.openPhoneKeyboard(st)
 	}
 	r.host.InvalidateAllWindows()
 }
 
-func (r *Controller) openMobileControlSheet(c *ui.Context, st *remoteDesktopState) {
+func (r *Controller) openMobileControlSheet(st *remoteDesktopState) {
 	if st == nil {
 		return
 	}
 	st.closeMenus()
 	st.menusA.mobileSheetOpen = true
-	r.closeMobileSoftKeyboard(c, st)
+	r.closeMobileSoftKeyboard(st)
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
 }
 
 // renderRDMobileKBInput is the field that holds the phone's keyboard where the
-// picture's view does not. What is typed goes on to the computer at once.
-func (r *Controller) renderRDMobileKBInput(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, floating bool) {
+// picture's view does not. It lasts while the keyboard is up, and what is typed
+// goes on to the computer at once.
+func (r *Controller) renderRDMobileKBInput(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, floating bool) {
 	if st.nativeKeyboard() {
 		return
 	}
-	kbIn := ui.TextInputBase(c.Key("rd-mobile-kb-input"), &st.softKB.kbInput).
-		Bind(&st.softKB.kbHandle).FocusBind(&st.softKB.kbFocusBind, true)
-	if floating {
-		kbIn.Absolute().Top(0).Left(0).Size(2, 2).Padding(0).Opacity(0)
-	} else {
-		kbIn.FillWidth().Height(2).Padding(0).Opacity(0)
-	}
-	kbIn.FontSize(kit.FontReading).TextColor(ch.fgPrimary).
-		Label(tx.RemoteDesktopKeyboardInput()).
-		ReturnKey(ui.ReturnSend).
+	typed := ui.NewSignal("")
+	field := kit.AsTyped(ui.TextInputBase(typed)).ReturnKey(ui.ReturnSend).
 		OnPaste(func(text string) bool {
 			if text != "" {
 				r.remoteDesktopDispatchVirtualText(text)
@@ -139,26 +121,22 @@ func (r *Controller) renderRDMobileKBInput(c *ui.Context, ch rdChromePalette, tx
 			return true
 		}).
 		OnChange(func() {
-			txt := st.softKB.kbInput
-			st.softKB.kbInput = ""
-			if txt != "" {
-				r.remoteDesktopDispatchVirtualText(txt)
+			text := typed.Peek()
+			typed.Set("")
+			if text != "" {
+				r.remoteDesktopDispatchVirtualText(text)
 			}
 		}).
-		OnSubmit(func() {
-			r.remoteDesktopSendKeyTap("return")
-		})
-	if st.softKB.kbPendingFocus {
-		st.softKB.kbPendingFocus = false
-		st.softKB.kbFocusBind = true
-		st.softKB.kbFocusedAt = time.Time{}
-		st.softKB.kbHandle.Focus(c)
-	} else if st.softKB.kbFocusBind {
-		if st.softKB.kbFocusedAt.IsZero() {
-			st.softKB.kbFocusedAt = time.Now()
-		}
-	} else if !st.softKB.kbFocusedAt.IsZero() {
-		r.closeMobileSoftKeyboard(c, st)
-		r.host.InvalidateAllWindows()
+		OnSubmit(func() { r.remoteDesktopSendKeyTap("return") })
+	place := s.Of(s.Width(s.Fill), s.Height(2))
+	if floating {
+		place = s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), rdSize(2, 2))
 	}
+	field.Key("rd-mobile-kb-input").Label(tx.RemoteDesktopKeyboardInput()).Style(place, s.Padding(0), s.Opacity(0), s.FontSize(kit.FontReading), s.TextColor(ch.fgPrimary)).
+		OnFocus(func(in bool) {
+			if !in && st.softKB.keyboardOpen {
+				r.closeMobileSoftKeyboard(st) // the system put the keyboard away
+			}
+		})
+	field.Focus()
 }

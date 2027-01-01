@@ -664,7 +664,6 @@ func (sv *SessionView) resetRenderCaches() {
 	sv.TurnCache.CachedTraceSeq = 0
 	sv.TurnCache.CachedTraceSummary = nil
 	sv.TurnCache.CachedTraceGroups = nil
-	clear(sv.Disclosures.ToolCompactHeights)
 	clear(sv.Disclosures.UserMsgMeasured)
 	clear(sv.Disclosures.UserMsgOverflow)
 	clear(sv.Diag.TraceSig)
@@ -681,41 +680,6 @@ func (a *Controller) isSessionDisplayedInAnyPane(sessionID string) bool {
 		}
 	}
 	return false
-}
-
-func (a *Controller) resetSessionPaneRenderCaches(sessionID string) {
-	if sessionID == "" {
-		return
-	}
-	var blocks map[string]*kit.UIBlock
-	if a.Host.WorkspaceLayout() != nil {
-		blocks = a.Host.WorkspaceLayout().Blocks
-	}
-	for blockID, pv := range a.State.Panes {
-		if pv == nil {
-			continue
-		}
-		matches := pv.ScrollAnchor.LastSessionID == sessionID
-		if !matches && blocks != nil {
-			if blk := blocks[blockID]; blk != nil && blk.SessionID == sessionID {
-				matches = true
-			}
-		}
-		if !matches {
-			continue
-		}
-		pv.MdLayout.showOtherChat()
-		clear(pv.MdLayout.CodeLinkCache)
-		pv.MdLayout.mdOptsKeyLight = AgentMdOptsKey{}
-		pv.MdLayout.mdOptsKeyDark = AgentMdOptsKey{}
-		pv.MdLayout.traceMdOptsKeyLight = AgentMdOptsKey{}
-		pv.MdLayout.traceMdOptsKeyDark = AgentMdOptsKey{}
-		pv.MdLayout.cardMdOptsKeyLight = AgentMdOptsKey{}
-		pv.MdLayout.cardMdOptsKeyDark = AgentMdOptsKey{}
-		pv.MdLayout.userMdOptsKeyLight = AgentMdOptsKey{}
-		pv.MdLayout.userMdOptsKeyDark = AgentMdOptsKey{}
-		pv.ScrollAnchor.LastMaxY = 0
-	}
 }
 
 func (a *Controller) agentPaneHasComposerContent(blockID string) bool {
@@ -810,7 +774,7 @@ func (a *Controller) agentRetryTurnError(blockID, sessionID string) {
 		return
 	}
 	if canResume, _, _ := a.AgentSessionResumeState(blk, sv); canResume {
-		a.agentResumeSession(blockID, a.Host.Msg().AgentContinuePrompt())
+		a.agentResumeSession(blockID, a.Host.Tx().AgentContinuePrompt())
 		return
 	}
 	a.agentRetryHydrateSession(sessionID)

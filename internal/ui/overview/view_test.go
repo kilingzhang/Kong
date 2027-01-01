@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -35,17 +37,19 @@ func testCards(count int) []SessionCard {
 	return cards
 }
 
-func newWallBench(t *testing.T, cards []SessionCard, w, h int, bar ui.TitleBar) *wallBench {
+func newWallBench(t *testing.T, cards []SessionCard, w, h float32, bar ui.TitleBar) *wallBench {
 	t.Helper()
 	b := &wallBench{t: t, ctrl: New(), cards: cards}
 	b.ctrl.Start(time.Unix(0, 0))
 	theme := &ui.Theme{}
 	palette := kit.Colors(false)
-	b.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		ww, wh := c.Size()
-		b.ctrl.Render(c, RenderArgs{
+	b.Tester = ui.NewTesterWith(func() {
+		c := ui.Current()
+		b.ctrl.Render(RenderArgs{
 			Theme: theme, Palette: palette, Tones: kit.AgentChatTones(1, theme, palette), Messages: locales.In("en"),
-			Sessions: b.cards, WindowW: ww, WindowH: wh, TitleBar: c.TitleBar(), MotionDisabled: true,
+			Sessions: func() []SessionCard { return b.cards },
+			WindowW:  func() float32 { return c.Size().Get().Width }, WindowH: func() float32 { return c.Size().Get().Height },
+			TitleBar: c.TitleBar().Get, MotionDisabled: live.Just(true),
 			OnClose:        func() { b.closed++ },
 			OnSelect:       func(id string) { b.selected = append(b.selected, id) },
 			OnFilterChange: func(StatusFilter) {},
@@ -53,8 +57,8 @@ func newWallBench(t *testing.T, cards []SessionCard, w, h int, bar ui.TitleBar) 
 			OnAnswer: func(id, req string, allow bool) {
 				b.answered = append(b.answered, fmt.Sprint(id, " ", req, " ", allow))
 			},
-			RenderTranscript: func(c *ui.Context, id string, _, _ float32) {
-				ui.Text(c, "Transcript of "+id).SingleLine()
+			RenderTranscript: func(id string, _, _ func() float32) {
+				ui.Text("Transcript of " + id).Style(s.SingleLine(true))
 			},
 		})
 	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Now: time.Unix(0, 0)})
@@ -63,7 +67,7 @@ func newWallBench(t *testing.T, cards []SessionCard, w, h int, bar ui.TitleBar) 
 	return b
 }
 
-func (b *wallBench) rect(role ui.Role, name string) ui.Rect {
+func (b *wallBench) rect(role ui.AccessRole, name string) ui.Rect {
 	b.t.Helper()
 	info, ok := b.AccessByRole(role, name)
 	if !ok {
@@ -74,23 +78,23 @@ func (b *wallBench) rect(role ui.Role, name string) ui.Rect {
 
 func (b *wallBench) card(i int) ui.Rect { return b.rect(ui.RoleButton, b.cards[i].Title) }
 
-func (b *wallBench) press(role ui.Role, name string) {
+func (b *wallBench) press(role ui.AccessRole, name string) {
 	b.t.Helper()
 	r := b.rect(role, name)
-	b.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	b.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	b.Frame()
 }
 
 // drag holds the pointer at one place and lets it go at another.
 func (b *wallBench) drag(x, y, tox, toy float32) {
-	b.Press(x, y)
+	b.Press(ui.Point{X: x, Y: y}, 0)
 	b.Frame()
 	for i := 1; i <= 8; i++ {
 		k := float32(i) / 8
-		b.Move(x+(tox-x)*k, y+(toy-y)*k)
+		b.MoveTo(ui.Point{X: x + (tox-x)*k, Y: y + (toy-y)*k})
 		b.Frame()
 	}
-	b.Release(tox, toy)
+	b.Release(ui.Point{X: tox, Y: toy})
 	b.Frame()
 }
 
@@ -102,12 +106,11 @@ func (b *wallBench) title(i int) (x, y float32) {
 // The complaint this wall answers: the second row was cut off, and a bar with
 // title and filters took the room above the first.
 func TestEveryTileIsWholeAtEverySize(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	for _, win := range wallWindows {
 		for _, bar := range []ui.TitleBar{{}, macBar, {Height: 32, Right: 138}, {Height: 32}} {
 			w, h := win[0], win[1]
-			b := newWallBench(t, testCards(7), int(w), int(h), bar)
+			b := newWallBench(t, testCards(7), w, h, bar)
 			_, _, top := overviewHeaderInsets(bar)
 			_, page := wallShape(w, h-top, 7)
 			for i := range min(7, page) {
@@ -127,7 +130,6 @@ func TestEveryTileIsWholeAtEverySize(t *testing.T) {
 }
 
 func TestTitleAndPillKeepClearOfWindowControls(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(7), 1440, 900, macBar)
 	if r, ok := b.Find("Session A"); !ok || r.X < macBar.Left {
@@ -149,7 +151,6 @@ func TestTitleAndPillKeepClearOfWindowControls(t *testing.T) {
 }
 
 func TestDraggingATileChangesPlaces(t *testing.T) {
-	t.Parallel()
 	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
 	first, sixth := b.card(1), b.card(5)
 	x, y := b.title(1)
@@ -181,7 +182,6 @@ func TestDraggingATileChangesPlaces(t *testing.T) {
 }
 
 func TestEveryViewKeepsItsOwnArrangement(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(20), 1440, 900, macBar)
 	second := b.card(1)
@@ -209,9 +209,9 @@ func TestEveryViewKeepsItsOwnArrangement(t *testing.T) {
 	b.Frame()
 	moved("back from another filter")
 
-	b.SetSize(500, 400)
+	b.Resize(500, 400)
 	b.Frame()
-	b.SetSize(1440, 900)
+	b.Resize(1440, 900)
 	b.Frame()
 	moved("back from a small window")
 
@@ -223,7 +223,6 @@ func TestEveryViewKeepsItsOwnArrangement(t *testing.T) {
 }
 
 func TestSeamsMove(t *testing.T) {
-	t.Parallel()
 	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
 	before := b.card(0)
 	x := before.X + before.W + 0.5
@@ -239,11 +238,10 @@ func TestSeamsMove(t *testing.T) {
 }
 
 func TestATileCanFillTheWall(t *testing.T) {
-	t.Parallel()
 	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
 	x, y := b.title(4)
-	b.ClickAt(x, y)
-	b.ClickAt(x, y)
+	b.ClickAt(ui.Point{X: x, Y: y})
+	b.ClickCount(ui.Point{X: x, Y: y}, 2)
 	b.Frame()
 	b.Frame()
 	if r := b.card(4); r.W < 1919 {
@@ -264,7 +262,6 @@ func TestATileCanFillTheWall(t *testing.T) {
 }
 
 func TestASessionStaysOnTheWallWhenItNeedsTheUser(t *testing.T) {
-	t.Parallel()
 	b := newWallBench(t, testCards(5), 1920, 1080, macBar)
 	b.ctrl.SetFilter(FilterWorking)
 	b.Frame()
@@ -292,7 +289,6 @@ func TestASessionStaysOnTheWallWhenItNeedsTheUser(t *testing.T) {
 }
 
 func TestFinishedSessionsLeaveOnceRoomIsShort(t *testing.T) {
-	t.Parallel()
 	b := newWallBench(t, testCards(8), 1280, 720, macBar)
 	b.ctrl.SetFilter(FilterWorking)
 	b.Frame()
@@ -310,7 +306,6 @@ func TestFinishedSessionsLeaveOnceRoomIsShort(t *testing.T) {
 }
 
 func TestWaitingSessionsOutOfViewAreCounted(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(5), 1920, 1080, macBar)
 	b.ctrl.SetFilter(FilterWorking)
@@ -326,7 +321,6 @@ func TestWaitingSessionsOutOfViewAreCounted(t *testing.T) {
 }
 
 func TestMessageBoxSendsAndKeepsWhatWasWritten(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(4), 1440, 900, macBar)
 	open := tx.OverviewQuickSend() + ": Session B"
@@ -350,7 +344,6 @@ func TestMessageBoxSendsAndKeepsWhatWasWritten(t *testing.T) {
 }
 
 func TestPanelChoosesSessionsAndLayout(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
 	b.cards[6].StatusKind = StatusIdle
@@ -381,12 +374,11 @@ func TestPanelChoosesSessionsAndLayout(t *testing.T) {
 }
 
 func TestTileTakenOffLeavesItsRoomToTheNeighbors(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(7), 1920, 1080, macBar)
 	before := b.card(5)
 	x, y := b.title(4)
-	b.Move(x, y)
+	b.MoveTo(ui.Point{X: x, Y: y})
 	b.Frame()
 	b.press(ui.RoleButton, tx.OverviewCardDismiss())
 	if b.HasText("Session E") || b.card(5).W < before.W+100 {
@@ -398,7 +390,6 @@ func TestTileTakenOffLeavesItsRoomToTheNeighbors(t *testing.T) {
 }
 
 func TestPagesShowEveryTileWhole(t *testing.T) {
-	t.Parallel()
 	tx := locales.In("en")
 	b := newWallBench(t, testCards(11), 1280, 720, macBar)
 	seen := map[string]bool{}

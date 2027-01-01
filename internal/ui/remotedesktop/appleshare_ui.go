@@ -3,9 +3,12 @@ package remotedesktop
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -86,264 +89,133 @@ func (r *Controller) remoteDesktopModifierSymbol(st *remoteDesktopState, tx loca
 	return r.remoteDesktopModifierLabel(st, tx, id)
 }
 
-func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := r.remoteDesktopState()
+// renderRDAppleShareAuthStage asks for what Screen Sharing on the Mac wants to
+// know.
+func (r *Controller) renderRDAppleShareAuthStage(p kit.Palette, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, closePanel func()) {
 	as := st.ensureApple()
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if closePanel != nil {
-			closePanel()
+	// Kong on the Mac carries the session, so only a Mac without Kong needs an
+	// address.
+	viaKong := live.Of(func() bool { return appleShareViaKong(r.remoteHostRecord(st.recordID)) })
+	submit := func() { r.startAppleShareConnect(st, false) }
+	if closePanel != nil {
+		ui.Shortcut(0, ui.KeyEscape, closePanel)
+	}
+	field := func(key, label, hint string, value *string) *ui.TextInputElement {
+		var in *ui.TextInputElement
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(ch.fgMuted))
+			in = kit.SettingsTextField(key, live.Field(func() *string { return value }), label, hint, 0)
+			in.Style(s.Width(s.Fill))
+		})
+		return in
+	}
+	choice := func(key, label string, on func() bool, set func(on bool)) {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Text(label).Style(s.Grow(1), s.FontSize(kit.FontLabel), s.TextColor(ch.fgMuted), s.SingleLine(true), s.Ellipsis("…"))
+			kit.SettingsSwitch(live.Via(on, set)).Key(key).Label(label)
+		})
+	}
+	rdCardStage(ch, "rd-appleshare-auth-stage", 420, s.Of(s.Padding(22), s.Gap(14)), func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text(tx.RemoteDesktopAppleShareAuthTitle()).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(ch.fgPrimary))
+			ui.Text(tx.RemoteDesktopAppleShareAuthDetail()).Style(s.FontSize(kit.FontBody), s.TextColor(ch.fgMuted), s.MaxLines(3))
+		})
+		ui.Show(func() bool { return !viaKong() }, func() { field("rd-as-addr", tx.RemoteDesktopAppleShareAddrLabel(), "mac-studio.local:5900", &as.addr) })
+		field("rd-as-user", tx.RemoteDesktopAppleShareUserLabel(), tx.RemoteDesktopAppleShareUserPlaceholder(), &as.user)
+		field("rd-as-pass", tx.RemoteDesktopAppleSharePasswordLabel(), tx.RemoteDesktopAppleSharePasswordPlaceholder(), &as.password).Password(true).OnSubmit(submit).Focus()
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			choice("rd-as-keychain", tx.RemoteDesktopAppleShareSaveKeychain(), func() bool { return as.saveInKeychain }, func(on bool) { as.saveInKeychain = on })
+			choice("rd-as-hp", tx.RemoteDesktopAppleShareHighPerf(), func() bool { return !as.highPerfDisabled }, func(on bool) { as.highPerfDisabled = !on })
+			choice("rd-as-vdisplay", tx.RemoteDesktopVirtualDisplay(), func() bool { return as.virtualDisplay }, func(on bool) { as.virtualDisplay = on })
+		})
+
+		live.Show(func() bool { return as.authErr != "" }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Background(ch.dangerBg), rdRim(ch.dangerBorder)).Children(func() {
+				ui.Text(live.Of(func() string { return as.authErr })).Style(s.FontSize(kit.FontLabel), s.TextColor(ch.danger), s.MaxLines(6)).Selectable()
+			})
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Show(viaKong, func() {
+				rdStageBtn("rd-as-switch-kong", ch, tx.RemoteDesktopSwitchToKong(), 12, false, func() { r.switchRemoteDesktopMode(kongproto.RemoteDesktopModeKong) })
+			})
+			ui.Spacer()
+			if closePanel != nil {
+				rdStageBtn("rd-as-close", ch, tx.RemoteDesktopClose(), 12, false, closePanel)
+			}
+			kit.SettingsPrimaryButton("rd-as-connect", p, tx.RemoteDesktopAppleShareConnect()).Style(s.MinHeight(32)).OnClick(submit).Disabled(live.Of(func() bool {
+				return as.connecting || as.password == "" || strings.TrimSpace(as.user) == "" || !viaKong() && strings.TrimSpace(as.addr) == ""
+			}))
+		})
+	})
+}
+
+// renderRDConnectionMode chooses between Kong's own picture and Apple's Screen
+// Sharing.
+func (r *Controller) renderRDConnectionMode(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, tall bool) {
+	live.From(func() bool { return r.remoteDesktopSupportsAppleShare(st) }, func(apple bool) {
+		now := func() kongproto.RemoteDesktopMode {
+			if mode := st.applePreferredMode(); apple || mode != kongproto.RemoteDesktopModeAppleShare {
+				return mode
+			}
+			return kongproto.RemoteDesktopModeKong
 		}
-	})
-	rdCardStage(c, ch, "rd-appleshare-auth-stage", 420, func(card ui.Element) {
-		card.Padding(22).Gap(14).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppleShareAuthTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary)
-				ui.Text(c, tx.RemoteDesktopAppleShareAuthDetail()).FontSize(kit.FontBody).TextColor(ch.fgMuted).MaxLines(3)
-			})
-
-			// Kong on the Mac carries the session, so only a Mac without Kong needs an address.
-			viaKong := appleShareViaKong(r.remoteHostRecord(st.recordID))
-			if !viaKong {
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppleShareAddrLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
-					kit.SettingsTextField(c, "rd-as-addr", &as.addr, tx.RemoteDesktopAppleShareAddrLabel(), "mac-studio.local:5900", 0).
-						FillWidth()
-				})
-			}
-
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppleShareUserLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
-				kit.SettingsTextField(c, "rd-as-user", &as.user, tx.RemoteDesktopAppleShareUserLabel(), tx.RemoteDesktopAppleShareUserPlaceholder(), 0).
-					FillWidth()
-			})
-
-			submitAuth := func() {
-				r.startAppleShareConnect(st, false)
-			}
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppleSharePasswordLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
-				kit.SettingsTextField(c, "rd-as-pass", &as.password, tx.RemoteDesktopAppleSharePasswordLabel(), tx.RemoteDesktopAppleSharePasswordPlaceholder(), 0).
-					FillWidth().Password().AutoFocus().OnSubmit(submitAuth)
-			})
-
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				saveKC := as.saveInKeychain
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppleShareSaveKeychain()).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
-					kit.SettingsSwitchKeyed(c.Key("rd-as-keychain"), &saveKC).OnChange(func() {
-						as.saveInKeychain = saveKC
-						r.host.InvalidateAllWindows()
-					})
-				})
-				hpEnabled := !as.highPerfDisabled
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppleShareHighPerf()).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
-					kit.SettingsSwitchKeyed(c.Key("rd-as-hp"), &hpEnabled).OnChange(func() {
-						as.highPerfDisabled = !hpEnabled
-						r.host.InvalidateAllWindows()
-					})
-				})
-				vDisp := as.virtualDisplay
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteDesktopVirtualDisplay()).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
-					kit.SettingsSwitchKeyed(c.Key("rd-as-vdisplay"), &vDisp).OnChange(func() {
-						as.virtualDisplay = vDisp
-						r.host.InvalidateAllWindows()
-					})
-				})
-			})
-
-			if as.authErr != "" {
-				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
-					Background(ch.dangerBg).Border(0.5, ch.dangerBorder).Children(func() {
-					ui.Text(c, as.authErr).FontSize(kit.FontLabel).TextColor(ch.danger).MaxLines(6).Selectable()
-				})
-			}
-
-			canSubmit := (viaKong || strings.TrimSpace(as.addr) != "") && strings.TrimSpace(as.user) != "" && as.password != "" && !as.connecting
-			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				if viaKong {
-					swBtn := ui.ButtonBase(c.Key("rd-as-switch-kong")).Height(32).Padding(0, 12).Radius(8).Center().
-						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopSwitchToKong())
-					if swBtn.Hovered() {
-						swBtn.Background(ch.pillHover)
-					}
-					swBtn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopSwitchToKong()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-					})
-					swBtn.OnClick(func() {
-						r.switchRemoteDesktopMode(kongproto.RemoteDesktopModeKong)
-					})
-				}
-				ui.Spacer(c)
-				if closePanel != nil {
-					clsBtn := ui.ButtonBase(c.Key("rd-as-close")).Height(32).Padding(0, 12).Radius(8).Center().
-						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
-					if clsBtn.Hovered() {
-						clsBtn.Background(ch.pillHover)
-					}
-					clsBtn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopClose()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-					})
-					clsBtn.OnClick(closePanel)
-				}
-				conBtn := kit.SettingsPrimaryButton(c, "rd-as-connect", p, tx.RemoteDesktopAppleShareConnect()).
-					MinHeight(32).Disabled(!canSubmit).OnClick(submitAuth)
-				_ = conBtn
-			})
-		})
+		mode := func(key, label string, mode kongproto.RemoteDesktopMode) rdChoice {
+			return rdChoice{key: key, label: label, on: func() bool { return now() == mode }, pick: func() { r.switchRemoteDesktopMode(mode) }}
+		}
+		modes := []rdChoice{
+			mode("rd-cm-auto", tx.RemoteDesktopConnModeAuto(), kongproto.RemoteDesktopModeAuto),
+			mode("rd-cm-kong", tx.RemoteDesktopConnModeKong(), kongproto.RemoteDesktopModeKong),
+		}
+		if apple {
+			modes = append(modes, mode("rd-cm-apple", tx.RemoteDesktopConnModeAppleShare(), kongproto.RemoteDesktopModeAppleShare))
+		}
+		rdChoices(ch, tall, tx.RemoteDesktopConnModeLabel(), modes...)
 	})
 }
 
-func (r *Controller) renderRDConnectionModeSwitch(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, mobile bool) {
-	pref := st.applePreferredMode()
-	if pref == kongproto.RemoteDesktopModeAppleShare && !r.remoteDesktopSupportsAppleShare(st) {
-		pref = kongproto.RemoteDesktopModeKong
-	}
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteDesktopConnModeLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
-		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
-			type modeItem struct {
-				key    string
-				label  string
-				mode   kongproto.RemoteDesktopMode
-				active bool
-			}
-			items := []modeItem{
-				{"rd-cm-auto", tx.RemoteDesktopConnModeAuto(), kongproto.RemoteDesktopModeAuto, pref == kongproto.RemoteDesktopModeAuto},
-				{"rd-cm-kong", tx.RemoteDesktopConnModeKong(), kongproto.RemoteDesktopModeKong, pref == kongproto.RemoteDesktopModeKong},
-			}
-			if r.remoteDesktopSupportsAppleShare(st) {
-				items = append(items, modeItem{"rd-cm-apple", tx.RemoteDesktopConnModeAppleShare(), kongproto.RemoteDesktopModeAppleShare, pref == kongproto.RemoteDesktopModeAppleShare})
-			}
-			for _, it := range items {
-				h := float32(26)
-				fs := kit.FontCaption
-				if mobile {
-					h = 34
-					fs = kit.FontLabel
-				}
-				btn := ui.ButtonBase(c.Key(it.key)).Grow(1).Height(h).Radius(7).Center().
-					Label(it.label).AccessSelected(it.active)
-				fg := ch.fgMuted
-				if it.active {
-					btn.Background(ch.accent)
-					fg = ui.Hex("#FFFFFF")
-				} else if btn.Hovered() {
-					btn.Background(ch.pillHover)
-					fg = ch.fgPrimary
-				}
-				btn.Children(func() {
-					ui.Text(c, it.label).FontSize(fs).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
-				})
-				targetMode := it.mode
-				btn.OnClick(func() {
-					r.switchRemoteDesktopMode(targetMode)
-				})
-			}
-		})
-	})
-}
-
-func (r *Controller) renderRDAppleShareInfoControls(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+// renderRDAppleShareControls are the settings of a picture that Screen Sharing
+// brings.
+func (r *Controller) renderRDAppleShareControls(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	as := st.ensureApple()
-	ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
-	hpEnabled := !as.highPerfDisabled
-	hpRow := ui.ButtonBase(c.Key("rd-as-info-hp")).FillWidth().Height(28).Padding(0, 6).Radius(7).
-		AlignItems(ui.Center).Label(tx.RemoteDesktopAppleShareHighPerf()).AccessSelected(hpEnabled)
-	if hpRow.Hovered() {
-		hpRow.Background(ch.pillHover)
-	}
-	hpRow.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.RemoteDesktopAppleShareHighPerf()).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-			trackCol := ch.pillBg
-			knobAlign := ui.Start
-			if hpEnabled {
-				trackCol = ch.emerald
-				knobAlign = ui.End
-			}
-			ui.Row(c).Size(28, 16).Padding(2).Radius(8).Background(trackCol).AlignItems(ui.Center).Justify(knobAlign).Shrink(0).Children(func() {
-				ui.Box(c).Size(12, 12).Radius(6).Background(ui.Hex("#FFFFFF"))
-			})
-		})
-	})
-	hpRow.OnClick(func() {
+	rdLine(ch)
+	rdSwitch{key: "rd-as-info-hp", label: tx.RemoteDesktopAppleShareHighPerf(), on: func() bool { return !as.highPerfDisabled }, toggle: func() {
 		as.highPerfDisabled = !as.highPerfDisabled
-		st.menusA.infoMenuOpen = false
-		st.menusA.mobileSheetOpen = false
+		st.closeMenus()
 		r.startAppleShareConnect(st, false)
-	})
-	vdRow := ui.ButtonBase(c.Key("rd-as-info-vdisplay")).FillWidth().Height(28).Padding(0, 6).Radius(7).
-		AlignItems(ui.Center).Label(tx.RemoteDesktopVirtualDisplay()).AccessSelected(as.virtualDisplay)
-	if vdRow.Hovered() {
-		vdRow.Background(ch.pillHover)
-	}
-	vdRow.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.RemoteDesktopVirtualDisplay()).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-			trackCol := ch.pillBg
-			knobAlign := ui.Start
-			if as.virtualDisplay {
-				trackCol = ch.emerald
-				knobAlign = ui.End
-			}
-			ui.Row(c).Size(28, 16).Padding(2).Radius(8).Background(trackCol).AlignItems(ui.Center).Justify(knobAlign).Shrink(0).Children(func() {
-				ui.Box(c).Size(12, 12).Radius(6).Background(ui.Hex("#FFFFFF"))
-			})
-		})
-	})
-	vdRow.OnClick(func() {
-		r.toggleAppleShareVirtualDisplay(st)
-	})
-
-	ui.Row(c).FillWidth().Gap(6).Children(func() {
-		r.rdPopActionBtn(c, "rd-as-full-refresh", ch, tx.RemoteDesktopAppleShareRefresh(), as.session == nil, func() {
-			st.menusA.infoMenuOpen = false
-			st.menusA.mobileSheetOpen = false
+	}}.render(ch)
+	rdSwitch{key: "rd-as-info-vdisplay", label: tx.RemoteDesktopVirtualDisplay(), on: func() bool { return as.virtualDisplay }, toggle: func() { r.toggleAppleShareVirtualDisplay(st) }}.render(ch)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		rdMenuBtn("rd-as-full-refresh", ch, tx.RemoteDesktopAppleShareRefresh(), func() bool { return as.session == nil }, func() {
+			st.closeMenus()
 			r.requestAppleShareFullUpdate(st)
 		})
-		r.rdPopActionBtn(c, "rd-as-edit-creds", ch, tx.RemoteDesktopAppleShareCredentials(), false, func() {
-			st.menusA.infoMenuOpen = false
-			st.menusA.mobileSheetOpen = false
+		rdMenuBtn("rd-as-edit-creds", ch, tx.RemoteDesktopAppleShareCredentials(), nil, func() {
+			st.closeMenus()
 			r.openAppleShareAuthStage(st, "")
 		})
 	})
 }
 
-func (r *Controller) renderRDNoticeModeSwitchButton(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	if st == nil {
-		return
-	}
-	if !st.isAppleShare() && !r.remoteDesktopSupportsAppleShare(st) {
-		return
-	}
-	if st.isAppleShare() {
-		if rec := r.remoteHostRecord(st.recordID); len(rec.Endpoints) == 0 {
-			return
+// renderRDNoticeModeSwitchButton offers the other way to the picture where this
+// one failed.
+func (r *Controller) renderRDNoticeModeSwitchButton(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	live.From(func() kongproto.RemoteDesktopMode {
+		switch {
+		case !st.isAppleShare() && r.remoteDesktopSupportsAppleShare(st):
+			return kongproto.RemoteDesktopModeAppleShare
+		case st.isAppleShare() && len(r.remoteHostRecord(st.recordID).Endpoints) > 0:
+			return kongproto.RemoteDesktopModeKong
 		}
-		btn := ui.ButtonBase(c.Key("rd-notice-switch-kong")).Height(32).Padding(0, 14).Radius(8).Center().
-			Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopSwitchToKong())
-		if btn.Hovered() || btn.Pressed() {
-			btn.Background(ch.pillHover)
+		return ""
+	}, func(other kongproto.RemoteDesktopMode) {
+		change := func() { r.switchRemoteDesktopMode(other) }
+		switch other {
+		case kongproto.RemoteDesktopModeKong:
+			rdStageBtn("rd-notice-switch-kong", ch, tx.RemoteDesktopSwitchToKong(), 14, false, change).Style(s.FontSize(kit.FontBody))
+		case kongproto.RemoteDesktopModeAppleShare:
+			rdStageBtn("rd-notice-switch-appleshare", ch, tx.RemoteDesktopTryAppleShare(), 14, false, change).Style(s.FontSize(kit.FontBody))
 		}
-		btn.Children(func() {
-			ui.Text(c, tx.RemoteDesktopSwitchToKong()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-		})
-		btn.OnClick(func() {
-			r.switchRemoteDesktopMode(kongproto.RemoteDesktopModeKong)
-		})
-		return
-	}
-	btn := ui.ButtonBase(c.Key("rd-notice-switch-appleshare")).Height(32).Padding(0, 14).Radius(8).Center().
-		Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopTryAppleShare())
-	if btn.Hovered() || btn.Pressed() {
-		btn.Background(ch.pillHover)
-	}
-	btn.Children(func() {
-		ui.Text(c, tx.RemoteDesktopTryAppleShare()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-	})
-	btn.OnClick(func() {
-		r.switchRemoteDesktopMode(kongproto.RemoteDesktopModeAppleShare)
 	})
 }

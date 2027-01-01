@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -26,102 +28,109 @@ const (
 // RenderHiveTeam draws who will work on the message at the top of a message
 // box that starts a hive, and what keeps it from starting. Every character
 // opens its card (docs/specs/hive.md 7.1).
-func (ctrl *Controller) RenderHiveTeam(c *ui.Context, box kit.HiveBox) {
-	s := ctrl.startAt(box.Place)
-	if s == nil {
-		return
+func (ctrl *Controller) RenderHiveTeam(box kit.HiveBox) {
+	live.From(func() *starter { return ctrl.startAt(box.Place()) }, func(s *starter) {
+		if s == nil {
+			return
+		}
+		box.PutAway = func() { ctrl.LeaveHiveStart(box.Place()) }
+		col := ui.Column().Key("hive-team-"+box.BlockID).KeepFocus().Style(style.Width(style.Fill), style.MinWidth(0))
+		kit.FadesOut(col, kit.MotionContextDisabled())
+		col.Children(func() { ctrl.team(box, s) })
+	})
+}
+
+// person is one of the team as the row shows it: where it stands, and whether
+// it leads.
+type person struct {
+	d     *memberDraft
+	look  agentproto.BotAvatar
+	at    int
+	leads bool
+}
+
+func (ctrl *Controller) people(s *starter) []person {
+	looks := ctrl.looksOf(s)
+	out := make([]person, len(s.team))
+	for i, d := range s.team {
+		out[i] = person{d, looks[i], i, i == 0 && s.invite == ""}
 	}
-	box.PutAway = func() { ctrl.LeaveHiveStart(box.Place) }
-	col := ui.Column(c.Key("hive-team-" + box.Place.BlockID)).FillWidth().MinWidth(0)
-	kit.FadesOut(c, col, kit.MotionContextDisabled(c))
-	col.Children(func() { ctrl.team(c, box, s) })
+	return out
 }
 
 // team is the row of people, with what keeps any of them from starting below.
-func (ctrl *Controller) team(c *ui.Context, box kit.HiveBox, s *starter) {
-	ctrl.settle(box.Tx, s)
-	looks := ctrl.looksOf(s)
+func (ctrl *Controller) team(box kit.HiveBox, s *starter) {
+	live.Sync(func() { ctrl.settle(box.Tx, s) })
 	people := func() {
-		for i := range s.team {
-			ctrl.personChip(c, box, s, i, looks[i])
-		}
+		live.Each(func() []person { return ctrl.people(s) }, func(who person) int { return who.d.id }, func(_ int, now func() person) { ctrl.personChip(box, s, now) })
 	}
-	row := ui.Row(c.Key("hive-people")).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Padding(9, 9, 0, 9)
-	if kit.IsPhoneWorkspace(c) {
+	row := ui.Row().Key("hive-people").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(4), style.Align(style.Center), style.Padding(9, 9, 0, 9))
+	if kit.IsPhoneWorkspace() {
 		// One line that scrolls: the way to add somebody stays in reach.
 		row.Children(func() {
-			strip := ui.ScrollHorizontal(c.Key("hive-people-scroll")).MinWidth(0).Shrink(1).ScrollbarAxes(false, false).TrackScroll(&s.strip)
+			strip := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.MinWidth(0), style.Shrink(1)).Key("hive-people-scroll").ScrollbarAxes(false, false).TrackScroll(&s.strip)
 			strip.Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(people)
+				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(people)
 			})
 			kit.FadeStripEdges(strip, &s.strip, box.Surface.PopoverBg)
-			ctrl.addChip(c, box, s)
+			ctrl.addChip(box, s)
 		})
 	} else {
-		row.Wrap().Children(func() {
+		row.Style(style.Wrap(true)).Children(func() {
 			people()
-			ctrl.addChip(c, box, s)
+			ctrl.addChip(box, s)
 		})
 	}
-	for _, d := range s.team {
-		ctrl.problem(c, box, s, d)
-	}
-	if s.err != "" {
-		note := ui.Box(c.Key("hive-start-err")).FillWidth().Padding(7, 14, 0, 14)
-		kit.FadeIn(c, note, kit.MotionContextDisabled(c))
+	live.Each(func() []problem { return ctrl.problems(box.Tx, s) }, func(p problem) int { return p.d.id }, func(_ int, now func() problem) { ctrl.problemLine(box, s, now) })
+	live.Show(func() bool { return s.err != "" }, func() {
+		note := ui.Box().Key("hive-start-err").Style(style.Width(style.Fill), style.Padding(7, 14, 0, 14))
+		kit.FadeIn(note, kit.MotionContextDisabled())
 		note.Children(func() {
-			ui.Text(c, s.err).FontSize(kit.FontBody).LineHeight(1.4).TextColor(box.Palette.Danger).Selectable().MinWidth(0)
+			ui.Text(live.Of(func() string { return s.err })).Style(style.FontSize(kit.FontBody), style.LineHeight(1.4), style.TextColor(box.Palette.Danger), style.MinWidth(0)).Selectable()
 		})
-	}
+	})
 }
 
 // joins is how el, the i'th in the row, comes into it and goes: one after
 // another as the row comes up, and popping in later, as the others make room.
-func (ctrl *Controller) joins(c *ui.Context, s *starter, el ui.Element, i int) {
-	if kit.MotionContextDisabled(c) {
+func (ctrl *Controller) joins(s *starter, el ui.Element, i int) {
+	if kit.MotionContextDisabled() {
 		return
 	}
-	anim := kit.MotionSelectionGlideAnim(kit.MotionContextMode(c))
-	el.Transition(ui.ElementTransition{
-		Position: true, Colors: true, Animation: &anim,
-		Enter:        &ui.Motion{Scale: .7, Opacity: 0},
-		Exit:         &ui.Motion{Scale: .7, Opacity: 0},
-		ExitDuration: 120 * time.Millisecond,
-	})
+	away := style.Of(style.Scale(.7), style.Opacity(0))
+	el.Style(ui.Animate(&ui.Transition{
+		Position: true, Colors: true, Pose: true, Opacity: true,
+		Animation: kit.MotionSelectionGlideAnim(kit.MotionContextMode()), ExitDuration: 120 * time.Millisecond,
+	}), style.Enter(away), style.Exit(away))
 	if ctrl.now().Sub(s.since) < teamRises {
-		kit.RiseIn(c, el, 8, teamStep*time.Duration(i), false)
+		kit.RiseIn(el, 8, teamStep*time.Duration(i), false)
 	}
 }
 
 // personChip is one of the team: its character, its name, and what it runs on,
 // and the way to take it out, which only the chat's own agent has not.
-func (ctrl *Controller) personChip(c *ui.Context, box kit.HiveBox, s *starter, i int, look agentproto.BotAvatar) {
-	p, tx, d := box.Palette, box.Tx, s.team[i]
-	name := ctrl.nameOf(d)
-	runs := kit.EngineName(d.Engine)
-	if d.Computer != "" && d.Computer != ctrl.starterServer(s) {
-		runs = ctrl.host.ServerLabel(d.Computer) + " · " + runs
-	}
-	leads := i == 0 && s.invite == ""
-	still := kit.MotionContextDisabled(c)
-	whole := ui.Row(c.Key("hive-person-" + strconv.Itoa(d.id))).Radius(13).AlignItems(ui.Center).Shrink(0)
-	ctrl.joins(c, s, whole, i)
-	if s.newest == d {
-		s.newest = nil
-		glide := kit.MotionScrollGlideAnimForMode(kit.MotionContextMode(c))
-		whole.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: &glide})
-	}
-	if d.card || kit.TouchHover(c, whole) {
-		whole.Background(p.Hover)
-	}
-	whole.Children(func() {
-		ctrl.personButton(c, box, s, d, look, runs, leads)
-		if !d.own {
-			out := kit.RenderWhoOut(c, p, "hive-person-out", tx.RoomStartLeaveFmt(name)).Margin(0, 5, 0, 0)
-			out.KeepFocus()
-			kit.ApplyTouchPressScale(c, out, .9, still)
-			kit.BindTouchClickEnabled(c, out.Disabled(s.busy), !s.busy, func() { takeOut(box, s, d) })
+func (ctrl *Controller) personChip(box kit.HiveBox, s *starter, now func() person) {
+	p, tx, who := box.Palette, box.Tx, now()
+	d := who.d
+	whole := ui.Row().Key("hive-person-"+strconv.Itoa(d.id)).Style(style.Radius(13), style.Align(style.Center), style.NoShrink(true),
+		style.When(live.Of(func() bool { return d.card }), style.Background(p.Hover)), kit.Hovered(style.Background(p.Hover)))
+	ctrl.joins(s, whole, who.at)
+	live.Sync(func() {
+		if s.newest == d {
+			s.newest = nil
+			glide := kit.MotionScrollGlideAnimForMode(kit.MotionContextMode())
+			whole.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: &glide})
 		}
+	})
+	whole.Children(func() {
+		ctrl.personButton(box, s, now)
+		if d.own {
+			return
+		}
+		out := kit.RenderWhoOut(p, "hive-person-out", tx.RoomStartLeaveFmt(ctrl.nameOf(d))).Style(style.Margin(0, 5, 0, 0)).Disabled(live.Of(func() bool { return s.busy }))
+		out.KeepFocus()
+		kit.ApplyTouchPressScale(out, .9, kit.MotionContextDisabled())
+		kit.BindTouchClick(out, func() { takeOut(box, s, d) })
 	})
 }
 
@@ -136,51 +145,56 @@ func takeOut(box kit.HiveBox, s *starter, d *memberDraft) {
 	box.PutAway()
 }
 
+// runsOn is the agent d runs on, and the computer where that is another one.
+func (ctrl *Controller) runsOn(s *starter, d *memberDraft) string {
+	computer := ""
+	if d.Computer != "" && d.Computer != ctrl.starterServer(s) {
+		computer = ctrl.host.ServerLabel(d.Computer)
+	}
+	return kit.JoinWords(computer, kit.EngineName(d.Engine))
+}
+
 // personButton is who a member of the team is. It opens the card about it.
-func (ctrl *Controller) personButton(c *ui.Context, box kit.HiveBox, s *starter, d *memberDraft, look agentproto.BotAvatar, runs string, leads bool) {
-	p, tx, name := box.Palette, box.Tx, ctrl.nameOf(d)
+func (ctrl *Controller) personButton(box kit.HiveBox, s *starter, now func() person) {
+	p, tx, d, still := box.Palette, box.Tx, now().d, kit.MotionContextDisabled()
+	name := live.Of(func() string { return ctrl.nameOf(d) })
+	runs := live.Of(func() string { return ctrl.runsOn(s, d) })
 	right := float32(4)
 	if d.own {
 		right = 11
 	}
-	chip := ui.ButtonBase(c.Key("hive-person-who")).Padding(4, right, 4, 4).Radius(13).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Shrink(0).
-		Label(name).Description(runs).Role(ui.RolePopUpButton).Expanded(d.card).Disabled(s.busy)
+	chip := ui.ButtonBase().Key("hive-person-who").Style(style.Padding(4, right, 4, 4), style.Radius(13), style.Gap(8), style.Align(style.Center), style.Justify(style.Start), style.NoShrink(true), style.Pressed(style.Background(p.Pressed))).
+		Label(name).Description(runs).Role(ui.RolePopUpButton).Expanded(live.Of(func() bool { return d.card })).Disabled(live.Of(func() bool { return s.busy }))
 	chip.KeepFocus()
-	if chip.Pressed() {
-		chip.Background(p.Pressed)
-	}
-	still := kit.MotionContextDisabled(c)
-	kit.ApplyTouchPressScale(c, chip, .97, still)
+	kit.ApplyTouchPressScale(chip, .97, still)
+	over := kit.Over(chip)
 	chip.Children(func() {
-		face := ui.Box(c.Key("face")).Shrink(0)
+		face := ui.Box().Key("face").Style(style.NoShrink(true))
 		if !still {
-			face.Transition(kit.HiveFaceFlight(c, s.roomID, d.name))
+			face.Style(ui.Animate(kit.HiveFaceFlight(s.roomID, d.name)))
 		}
 		face.Children(func() {
-			kit.RenderHiveFace(c, kit.BotFace{BotAvatar: look, ID: s.roomID + d.name, Still: !d.card && !chip.Hovered()}, teamFace)
+			live.From(func() kit.BotFace {
+				return kit.BotFace{BotAvatar: now().look, ID: s.roomID + d.name, Still: !d.card && !over()}
+			}, func(f kit.BotFace) { kit.RenderHiveFace(f, teamFace) })
 		})
-		ui.Column(c).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(kit.FontBody).LineHeight(1.3).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-				if leads {
-					tag := kit.RenderWhoTag(c, p, leadWords(tx, d.own))
-					kit.FadeIn(c, tag, still)
-				}
+		ui.Column().Style(style.MinWidth(0)).Children(func() {
+			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+				ui.Text(name).Style(style.FontSize(kit.FontBody), style.LineHeight(1.3), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true))
+				live.Show(func() bool { return now().leads }, func() {
+					kit.FadeIn(kit.RenderWhoTag(p, leadWords(tx, d.own)), still)
+				})
 			})
-			tone := p.Muted
-			if ctrl.cannotStart(tx, s, d) != "" {
-				tone = p.Warning
-			}
-			ui.Text(c, runs).FontSize(kit.FontLabel).LineHeight(1.3).TextColor(tone).SingleLine().Ellipsis("…").MaxWidth(170)
+			ui.Text(runs).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.3), style.TextColor(p.Muted), style.When(live.Of(func() bool { return ctrl.cannotStart(tx, s, d) != "" }), style.TextColor(p.Warning)), style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(170))
 		})
 	})
-	kit.BindTouchClickEnabled(c, chip, !s.busy, func() {
+	kit.BindTouchClick(chip, func() {
 		open := !d.card
 		s.closeCards()
 		d.card = open
 	})
-	kit.AnchoredCard{Key: "hive-person-card-" + box.Place.BlockID + "-" + strconv.Itoa(d.id), Open: &d.card, Width: kit.WhoCardWidth, Surface: box.Surface, Above: teamGap}.
-		Show(c, chip, func() { ctrl.personCard(c, box, s, d, look, leads) })
+	kit.AnchoredCard{Key: "hive-person-card-" + box.BlockID + "-" + strconv.Itoa(d.id), Open: live.Field(func() *bool { return &d.card }), Width: kit.WhoCardWidth, Surface: box.Surface, Above: teamGap}.
+		Show(chip, func() { ctrl.personCard(box, s, now) })
 }
 
 // leadWords mark the member that leads. here says that it is the very chat the
@@ -199,35 +213,36 @@ func (ctrl *Controller) nameOf(d *memberDraft) string {
 }
 
 // addChip brings one more person in.
-func (ctrl *Controller) addChip(c *ui.Context, box kit.HiveBox, s *starter) {
+func (ctrl *Controller) addChip(box kit.HiveBox, s *starter) {
 	p, tx := box.Palette, box.Tx
-	if len(s.team) >= mostMembers {
-		return
-	}
-	only, one := ctrl.onlyChoice(tx, s)
-	add := ui.ButtonBase(c.Key("hive-person-add")).Size(teamFace, teamFace).Radius(kit.BotPictureRadius(teamFace)).Center().Shrink(0).Margin(4, 2, 4, 4).
-		Label(tx.RoomStartAdd()).Tooltip(tx.RoomStartAdd()).Disabled(s.busy)
-	if !one {
-		add.Role(ui.RolePopUpButton).Expanded(s.adding)
-	}
-	add.KeepFocus()
-	tone, bg := p.Muted, p.Text.Alpha(.055)
-	if s.adding || kit.TouchHover(c, add) || add.Pressed() {
-		tone, bg = p.Text, p.Text.Alpha(.1)
-	}
-	add.Background(bg)
-	ctrl.joins(c, s, add, len(s.team))
-	kit.ApplyTouchPressScale(c, add, .92, kit.MotionContextDisabled(c))
-	add.Children(func() { kit.NewTabIcon.View(c, 14, tone) })
-	kit.BindTouchClickEnabled(c, add, !s.busy, func() {
-		open := !s.adding && !one
-		s.closeCards()
-		if s.adding = open; one {
-			ctrl.addTo(s, only)
-		}
+	live.Show(func() bool { return len(s.team) < mostMembers }, func() {
+		add := ui.ButtonBase().Key("hive-person-add").Style(style.Width(teamFace), style.Height(teamFace), style.Radius(kit.BotPictureRadius(teamFace)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Margin(4, 2, 4, 4),
+			style.TextColor(p.Muted), style.Background(p.Text.Alpha(.055))).
+			Label(tx.RoomStartAdd()).Tooltip(tx.RoomStartAdd()).Disabled(live.Of(func() bool { return s.busy }))
+		lit := style.Of(style.TextColor(p.Text), style.Background(p.Text.Alpha(.1)))
+		add.Style(style.When(live.Of(func() bool { return s.adding }), lit), kit.Hovered(lit), style.Pressed(lit))
+		add.KeepFocus()
+		live.Sync(func() {
+			role := ui.RolePopUpButton
+			if _, one := ctrl.onlyChoice(tx, s); one {
+				role = ui.RoleButton
+			}
+			add.Role(role)
+		})
+		ctrl.joins(s, add, len(s.team))
+		kit.ApplyTouchPressScale(add, .92, kit.MotionContextDisabled())
+		add.Children(func() { kit.NewTabIcon.View(14, style.Color{}) })
+		kit.BindTouchClick(add, func() {
+			only, one := ctrl.onlyChoice(tx, s)
+			open := !s.adding && !one
+			s.closeCards()
+			if s.adding = open; one {
+				ctrl.addTo(s, only)
+			}
+		})
+		kit.AnchoredCard{Key: "hive-add-card-" + box.BlockID, Open: live.Field(func() *bool { return &s.adding }), Width: 264, Surface: box.Surface, Above: teamGap + 4}.
+			Show(add, func() { ctrl.addCard(box, s) })
 	})
-	kit.AnchoredCard{Key: "hive-add-card-" + box.Place.BlockID, Open: &s.adding, Width: 264, Surface: box.Surface, Above: teamGap + 4}.
-		Show(c, add, func() { ctrl.addCard(c, box, s) })
 }
 
 // ---- The cards ----
@@ -261,81 +276,129 @@ func (ctrl *Controller) onlyChoice(tx locales.Messages, s *starter) (kit.HiveAge
 
 // addCard lists who can join: one click adds an agent of the hive's computer,
 // or one that runs on another.
-func (ctrl *Controller) addCard(c *ui.Context, box kit.HiveBox, s *starter) {
-	p, tx, server := box.Palette, box.Tx, ctrl.starterServer(s)
-	kit.RenderWhoHint(c, p, tx.RoomStartAddHint())
-	add := func(a kit.HiveAgent) { ctrl.addTo(s, a) }
-	some := false
-	for _, eng := range agentproto.AgentEngines {
-		if has, _ := ctrl.host.Installed(server, eng); !has {
-			continue
+func (ctrl *Controller) addCard(box kit.HiveBox, s *starter) {
+	p, tx := box.Palette, box.Tx
+	kit.RenderWhoHint(p, tx.RoomStartAddHint())
+	type choice struct{ engine, why string }
+	live.From(func() []choice {
+		server := ctrl.starterServer(s)
+		var out []choice
+		for _, eng := range agentproto.AgentEngines {
+			if has, _ := ctrl.host.Installed(server, eng); !has {
+				continue
+			}
+			why := ""
+			if ctrl.host.SignedOut(server, eng) {
+				why = tx.RoomStartSignedOut()
+			}
+			out = append(out, choice{eng, why})
 		}
-		some = true
-		why := ""
-		if ctrl.host.SignedOut(server, eng) {
-			why = tx.RoomStartSignedOut()
+		if out == nil {
+			out = []choice{{engine: ctrl.host.DefaultEngine(server)}}
 		}
-		kit.WhoAct{Key: "add-" + eng, Icon: kit.EngineBrandIcon(eng), Label: kit.EngineName(eng), Sub: why, Off: why != "", Run: func() { add(kit.HiveAgent{Engine: eng}) }}.Render(c, p)
-	}
-	if !some {
-		eng := ctrl.host.DefaultEngine(server)
-		kit.WhoAct{Key: "add-" + eng, Icon: kit.EngineBrandIcon(eng), Label: kit.EngineName(eng), Run: func() { add(kit.HiveAgent{Engine: eng}) }}.Render(c, p)
-	}
-	for _, pc := range ctrl.host.Computers(tx, server) {
-		if pc.ServerID == server {
-			continue
+		return out
+	}, func(choices []choice) {
+		for _, c := range choices {
+			kit.WhoAct{Key: "add-" + c.engine, Icon: kit.EngineBrandIcon(c.engine), Label: kit.EngineName(c.engine), Sub: c.why, Off: live.Just(c.why != ""), Run: func() { ctrl.addTo(s, kit.HiveAgent{Engine: c.engine}) }}.Render(p)
 		}
-		ctrl.host.LoadAgents(pc.ServerID)
-		kit.WhoAct{Key: "add-on-" + pc.ServerID, Icon: kit.WSDeviceIcon, Label: tx.RoomOnComputerFmt(pc.Label), Sub: pc.Why, Off: pc.Why != "" && !pc.CanSetUp, Run: func() {
-			add(kit.HiveAgent{Engine: ctrl.host.DefaultEngine(pc.ServerID), Computer: pc.ServerID})
-		}}.Render(c, p)
+	})
+	others := func() []Computer {
+		server := ctrl.starterServer(s)
+		return slices.DeleteFunc(slices.Clone(ctrl.host.Computers(tx, server)), func(pc Computer) bool { return pc.ServerID == server })
 	}
+	// Each is asked once while the card shows: what it lacks stays unknown to it,
+	// and its answer would have it asked again without an end.
+	asked := map[string]bool{}
+	live.Sync(func() {
+		for _, pc := range others() {
+			if !asked[pc.ServerID] {
+				asked[pc.ServerID] = true
+				ctrl.host.LoadAgents(pc.ServerID)
+			}
+		}
+	})
+	live.From(others, func(computers []Computer) {
+		for _, pc := range computers {
+			kit.WhoAct{Key: "add-on-" + pc.ServerID, Icon: kit.WSDeviceIcon, Label: tx.RoomOnComputerFmt(pc.Label), Sub: pc.Why, Off: live.Just(pc.Why != "" && !pc.CanSetUp), Run: func() {
+				ctrl.addTo(s, kit.HiveAgent{Engine: ctrl.host.DefaultEngine(pc.ServerID), Computer: pc.ServerID})
+			}}.Render(p)
+		}
+	})
+}
+
+// about is what one of the team is there for.
+func (ctrl *Controller) about(tx locales.Messages, s *starter, who person) string {
+	switch name := ctrl.nameOf(who.d); {
+	case who.d.own:
+		return tx.RoomStartOwnFmt(name)
+	case who.leads:
+		return tx.RoomStartFirstFmt(name)
+	case s.invite != "":
+		return tx.RoomInviteDesc()
+	}
+	return tx.RoomStartOther()
 }
 
 // personCard is one of the team up close: who it is, the agent, the model, and
 // the computer it runs on, and what the person can change about it.
-func (ctrl *Controller) personCard(c *ui.Context, box kit.HiveBox, s *starter, d *memberDraft, look agentproto.BotAvatar, leads bool) {
-	p, tx, name := box.Palette, box.Tx, ctrl.nameOf(d)
-	about := tx.RoomStartOther()
-	switch {
-	case d.own:
-		about = tx.RoomStartOwnFmt(name)
-	case leads:
-		about = tx.RoomStartFirstFmt(name)
-	case s.invite != "":
-		about = tx.RoomInviteDesc()
+func (ctrl *Controller) personCard(box kit.HiveBox, s *starter, now func() person) {
+	p, tx, d := box.Palette, box.Tx, now().d
+	type head struct {
+		name, about string
+		look        agentproto.BotAvatar
 	}
-	kit.RenderWhoHead(c, p, kit.WhoLook{Face: &kit.BotFace{BotAvatar: look, ID: "card" + s.roomID + d.name}}, name, about)
+	live.From(func() head { return head{ctrl.nameOf(d), ctrl.about(tx, s, now()), now().look} }, func(h head) {
+		kit.RenderWhoHead(p, kit.WhoLook{Face: &kit.BotFace{BotAvatar: h.look, ID: "card" + s.roomID + d.name}}, h.name, h.about)
+	})
 	if d.own {
 		return
 	}
-	server := ctrl.serverOfDraft(s, d)
-	var agents []kit.WhoPick
-	for _, eng := range agentproto.AgentEngines {
-		if has, _ := ctrl.host.Installed(server, eng); !has && eng != d.Engine {
-			continue
-		}
-		label, out := kit.EngineName(eng), ctrl.host.SignedOut(server, eng)
-		if out {
-			label += " · " + tx.RoomStartSignedOut()
-		}
-		agents = append(agents, kit.WhoPick{Key: "agent-" + eng, Label: label, On: d.Engine == eng, Off: out, Run: func() { s.runOn(d, eng) }})
-	}
-	kit.RenderWhoPicks(c, p, tx.RoomStartAgent(), agents)
-	kit.RenderWhoPart(c, "model", func() {
-		ctrl.host.RenderAgentFields(c, p, kit.ModelRuntimeFieldsOpts{
-			Key: "hive-" + box.Place.BlockID + "-" + strconv.Itoa(d.id), ServerID: server,
-			Engine: &d.Engine, Model: &d.Model, Effort: &d.Effort, ServiceTier: &d.Tier, Picker: &d.picker,
+	ctrl.agentCard(box, s, d)
+	kit.RenderWhoPart("model", func() {
+		live.From(func() string { return ctrl.serverOfDraft(s, d) }, func(server string) {
+			ctrl.host.RenderAgentFields(p, kit.ModelRuntimeFieldsOpts{
+				Key: "hive-" + box.BlockID + "-" + strconv.Itoa(d.id), ServerID: server,
+				Engine: &d.Engine, Model: &d.Model, Effort: &d.Effort, ServiceTier: &d.Tier, Picker: &d.picker,
+			})
 		})
 	})
-	ctrl.whereCard(c, box, s, d)
-	if s.invite == "" && !leads && s.at.SessionID == "" {
+	ctrl.whereCard(box, s, d)
+	name := ctrl.nameOf(d)
+	live.Show(func() bool { return s.invite == "" && !now().leads && s.at.SessionID == "" }, func() {
 		kit.WhoAct{Key: "leads", Label: tx.RoomStartLeadsFmt(name), Run: func() {
 			s.closeCards()
 			s.leads(d)
-		}}.Render(c, p)
+		}}.Render(p)
+	})
+	kit.WhoAct{Key: "leave", Label: tx.RoomStartLeaveFmt(name), Danger: true, Run: func() { takeOut(box, s, d) }}.Render(p)
+}
+
+// agentCard is the agent d runs on, and the others its computer has.
+func (ctrl *Controller) agentCard(box kit.HiveBox, s *starter, d *memberDraft) {
+	type agent struct {
+		engine string
+		out    bool
 	}
-	kit.WhoAct{Key: "leave", Label: tx.RoomStartLeaveFmt(name), Danger: true, Run: func() { takeOut(box, s, d) }}.Render(c, p)
+	live.From(func() []agent {
+		server := ctrl.serverOfDraft(s, d)
+		var there []agent
+		for _, eng := range agentproto.AgentEngines {
+			if has, _ := ctrl.host.Installed(server, eng); has || eng == d.Engine {
+				there = append(there, agent{eng, ctrl.host.SignedOut(server, eng)})
+			}
+		}
+		return there
+	}, func(there []agent) {
+		picks := make([]kit.WhoPick, len(there))
+		for i, a := range there {
+			out := ""
+			if a.out {
+				out = box.Tx.RoomStartSignedOut()
+			}
+			picks[i] = kit.WhoPick{Key: "agent-" + a.engine, Label: kit.JoinWords(kit.EngineName(a.engine), out), On: func() bool { return d.Engine == a.engine }, Off: live.Just(a.out), Run: func() { s.runOn(d, a.engine) }}
+		}
+		kit.RenderWhoPicks(box.Palette, box.Tx.RoomStartAgent(), picks)
+	})
 }
 
 // fewest is how many people the row keeps: a hive is at least two, and
@@ -349,60 +412,92 @@ func (s *starter) fewest() int {
 
 // whereCard is the computer d runs on, and the others it could. One that
 // cannot open the project's files says why.
-func (ctrl *Controller) whereCard(c *ui.Context, box kit.HiveBox, s *starter, d *memberDraft) {
-	p, tx, home := box.Palette, box.Tx, ctrl.starterServer(s)
-	computers := ctrl.host.Computers(tx, home)
-	if len(computers) < 2 && d.Computer == "" {
-		return
+func (ctrl *Controller) whereCard(box kit.HiveBox, s *starter, d *memberDraft) {
+	p, tx := box.Palette, box.Tx
+	type where struct {
+		home      string
+		computers []Computer
 	}
-	var why []string
-	var picks []kit.WhoPick
-	for _, pc := range computers {
-		sid := pc.ServerID
-		if sid == home {
-			sid = ""
+	live.From(func() where {
+		w := where{home: ctrl.starterServer(s)}
+		if w.computers = ctrl.host.Computers(tx, w.home); len(w.computers) < 2 && d.Computer == "" {
+			w.computers = nil
 		}
-		off := pc.Why != "" && !pc.CanSetUp
-		if off {
-			why = append(why, pc.Label+" · "+pc.Why)
+		return w
+	}, func(w where) {
+		if len(w.computers) == 0 {
+			return
 		}
-		picks = append(picks, kit.WhoPick{Key: "on-" + pc.ServerID, Label: pc.Label, On: d.Computer == sid, Off: off, Run: func() { ctrl.move(s, d, sid) }})
-	}
-	kit.RenderWhoPicks(c, p, tx.RoomStartComputer(), picks)
-	if len(why) > 0 {
-		ui.Box(c.Key("where-why")).FillWidth().Padding(0, 8, 4, 8).Children(func() {
-			ui.Text(c, strings.Join(why, "\n")).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).MinWidth(0)
-		})
-	}
+		var why []string
+		picks := make([]kit.WhoPick, len(w.computers))
+		for i, pc := range w.computers {
+			on, off := pc.ServerID, pc.Why != "" && !pc.CanSetUp
+			if on == w.home {
+				on = ""
+			}
+			if off {
+				why = append(why, kit.JoinWords(pc.Label, pc.Why))
+			}
+			picks[i] = kit.WhoPick{Key: "on-" + pc.ServerID, Label: pc.Label, On: func() bool { return d.Computer == on }, Off: live.Just(off), Run: func() { ctrl.move(s, d, on) }}
+		}
+		kit.RenderWhoPicks(p, tx.RoomStartComputer(), picks)
+		if len(why) > 0 {
+			ui.Box().Key("where-why").Style(style.Width(style.Fill), style.Padding(0, 8, 4, 8)).Children(func() {
+				ui.Text(strings.Join(why, "\n")).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.4), style.TextColor(p.Muted), style.MinWidth(0))
+			})
+		}
+	})
 }
 
-// problem says what keeps d from starting, with Set Up where that can fix it.
-func (ctrl *Controller) problem(c *ui.Context, box kit.HiveBox, s *starter, d *memberDraft) {
-	p, tx := box.Palette, box.Tx
-	why := ctrl.cannotStart(tx, s, d)
-	if why == "" {
-		return
-	}
-	pc, _ := ctrl.computerOf(tx, s, d)
-	line := ui.Row(c.Key("hive-problem-"+strconv.Itoa(d.id))).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Padding(7, 14, 0, 14)
-	kit.FadeIn(c, line, kit.MotionContextDisabled(c))
-	line.Children(func() {
-		text, tone := why, p.Warning
+// problem is what keeps d from starting, or how setting its computer up goes.
+type problem struct {
+	d      *memberDraft
+	text   string
+	failed bool
+	// setUp is the computer Set Up can fix it on, "" for none.
+	setUp string
+}
+
+func (ctrl *Controller) problems(tx locales.Messages, s *starter) []problem {
+	var out []problem
+	for _, d := range s.team {
+		text := ctrl.cannotStart(tx, s, d)
+		if text == "" {
+			continue
+		}
+		p := problem{d: d, text: text}
+		pc, _ := ctrl.computerOf(tx, s, d)
 		switch {
 		case d.settingUp || d.setUpShown:
-			text = tx.DevicePlacementSetupWaitingFmt(pc.Label)
+			p.text = tx.DevicePlacementSetupWaitingFmt(pc.Label)
 		case d.setUpErr != "":
-			text, tone = d.setUpErr, p.Danger
+			p.text, p.failed = d.setUpErr, true
 		}
-		ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.4).TextColor(tone).Shrink(1).MinWidth(0)
 		if pc.CanSetUp {
-			kit.SettingsButton(c, "set-up", p, tx.RunElsewhereSetUp()).Shrink(0).Disabled(d.settingUp || s.busy).OnClick(func() {
+			p.setUp = pc.ServerID
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// problemLine says what keeps one of the team from starting, with Set Up where
+// that can fix it.
+func (ctrl *Controller) problemLine(box kit.HiveBox, s *starter, now func() problem) {
+	p, tx, d := box.Palette, box.Tx, now().d
+	line := ui.Row().Key("hive-problem-"+strconv.Itoa(d.id)).Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Align(style.Center), style.Padding(7, 14, 0, 14))
+	kit.FadeIn(line, kit.MotionContextDisabled())
+	line.Children(func() {
+		ui.Text(live.Of(func() string { return now().text })).Style(style.FontSize(kit.FontBody), style.LineHeight(1.4), style.TextColor(p.Warning), style.When(func() bool { return now().failed }, style.TextColor(p.Danger)), style.Shrink(1), style.MinWidth(0))
+		live.Show(func() bool { return now().setUp != "" }, func() {
+			kit.SettingsButton("set-up", p, tx.RunElsewhereSetUp()).Style(style.NoShrink(true)).Disabled(live.Of(func() bool { return d.settingUp || s.busy })).OnClick(func() {
+				server := now().setUp
 				d.settingUp, d.setUpShown, d.setUpErr = true, false, ""
-				ctrl.host.SetUpFileAccess(tx, pc.ServerID, func(problem string) {
+				ctrl.host.SetUpFileAccess(tx, server, func(problem string) {
 					d.settingUp, d.setUpShown, d.setUpErr = false, problem == "", problem
 				})
 			})
-		}
+		})
 	})
 }
 
@@ -411,96 +506,92 @@ func (ctrl *Controller) problem(c *ui.Context, box kit.HiveBox, s *starter, d *m
 // RenderHiveWays draws, among the buttons of a message box, how the hive will
 // work: together or each alone, and whether it goes on until the job is done.
 // A phone has room for the first, whose card then has both.
-func (ctrl *Controller) RenderHiveWays(c *ui.Context, box kit.HiveBox) {
-	s := ctrl.startAt(box.Place)
-	if s == nil {
-		return
-	}
-	tx, phone := box.Tx, kit.IsPhoneWorkspace(c)
-	label := tx.RoomModeSplit()
-	if s.each {
-		label = tx.RoomModeEach()
-	}
-	how := ctrl.wayChip(c, box, s, "hive-how", label, false, true)
-	how.Role(ui.RolePopUpButton).Expanded(s.how)
-	kit.BindTouchClickEnabled(c, how, !s.busy, func() {
-		open := !s.how
-		s.closeCards()
-		s.how = open
+func (ctrl *Controller) RenderHiveWays(box kit.HiveBox) {
+	live.From(func() *starter { return ctrl.startAt(box.Place()) }, func(s *starter) {
+		if s == nil {
+			return
+		}
+		tx, phone := box.Tx, kit.IsPhoneWorkspace()
+		how := ctrl.wayChip(box, s, "hive-how", live.Of(func() string {
+			if s.each {
+				return tx.RoomModeEach()
+			}
+			return tx.RoomModeSplit()
+		}), nil)
+		how.Role(ui.RolePopUpButton).Expanded(live.Of(func() bool { return s.how }))
+		kit.BindTouchClick(how, func() {
+			open := !s.how
+			s.closeCards()
+			s.how = open
+		})
+		kit.AnchoredCard{Key: "hive-how-card-" + box.BlockID, Open: live.Field(func() *bool { return &s.how }), Width: 300, Surface: box.Surface, Above: 6}.
+			Show(how, func() { ctrl.howCard(box, s, phone) })
+		if phone {
+			return
+		}
+		keeps := live.Of(func() bool { return s.keepGoing })
+		on := ctrl.wayChip(box, s, "hive-until-done", live.Just(tx.RoomKeepGoingLabel()), keeps)
+		on.Role(ui.RoleCheckBox).Checked(keeps).Tooltip(tx.RoomKeepGoingDesc())
+		kit.BindTouchClick(on, func() { s.keepGoing = !s.keepGoing })
 	})
-	kit.AnchoredCard{Key: "hive-how-card-" + box.Place.BlockID, Open: &s.how, Width: 300, Surface: box.Surface, Above: 6}.
-		Show(c, how, func() { ctrl.howCard(c, box, s, phone) })
-	if phone {
-		return
-	}
-	on := ctrl.wayChip(c, box, s, "hive-until-done", tx.RoomKeepGoingLabel(), s.keepGoing, false)
-	on.Role(ui.RoleCheckBox).Checked(s.keepGoing).Tooltip(tx.RoomKeepGoingDesc())
-	kit.BindTouchClickEnabled(c, on, !s.busy, func() { s.keepGoing = !s.keepGoing })
 }
 
-// wayChip is a quiet button with words among those of the message box.
-func (ctrl *Controller) wayChip(c *ui.Context, box kit.HiveBox, s *starter, key, label string, on, opens bool) ui.Element {
+// wayChip is a quiet button with words among those of the message box. One with
+// on is a switch, and one without opens a card.
+func (ctrl *Controller) wayChip(box kit.HiveBox, s *starter, key string, label func() string, on func() bool) ui.Element {
 	p := box.Palette
-	b := ui.ButtonBase(c.Key(key+"-"+box.Place.BlockID)).Height(box.Height).Padding(0, 9).Radius(8).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(label).Disabled(s.busy)
+	b := ui.ButtonBase().Key(key+"-"+box.BlockID).Style(style.Height(box.Height), style.Padding(0, 9), style.Radius(8), style.Gap(5), style.Align(style.Center), style.Shrink(1), style.MinWidth(0),
+		style.TextColor(p.Muted), kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed))).
+		Label(label).Disabled(live.Of(func() bool { return s.busy }))
+	if on != nil {
+		b.Style(style.When(on, style.Background(p.Accent.Alpha(.12)), style.TextColor(p.AccentOnContainer)))
+	}
 	b.KeepFocus()
-	switch {
-	case b.Pressed():
-		b.Background(p.Pressed)
-	case kit.TouchHover(c, b):
-		b.Background(p.Hover)
-	case on:
-		b.Background(p.Accent.Alpha(.12))
-	}
-	still := kit.MotionContextDisabled(c)
+	still := kit.MotionContextDisabled()
 	if !still {
-		anim := kit.MotionSelectionGlideAnim(kit.MotionContextMode(c))
-		b.Transition(ui.ElementTransition{
-			Position: true, Width: true, Colors: true, Animation: &anim,
-			// It goes at once: the chat's own buttons take its place.
-			Enter: &ui.Motion{X: -8, Opacity: 0},
-		})
+		// It goes at once: the chat's own buttons take its place.
+		b.Style(ui.Animate(&ui.Transition{
+			Position: true, Width: true, Colors: true, Pose: true, Opacity: true, Animation: kit.MotionSelectionGlideAnim(kit.MotionContextMode()),
+		}), style.Enter(style.X(-8), style.Opacity(0)))
 	}
-	kit.ApplyTouchPressScale(c, b, .97, still)
+	kit.ApplyTouchPressScale(b, .97, still)
 	b.Children(func() {
-		tone := p.Muted
-		if on {
-			tone = p.AccentOnContainer
-			kit.CheckIcon.View(c, 11, tone).Shrink(0)
+		if on != nil {
+			live.Show(on, func() { kit.CheckIcon.View(11, style.Color{}).Style(style.NoShrink(true)) })
 		}
-		ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
-		if opens {
-			kit.RenderDisclosureChevron(c, 9, 1, 90, tone)
+		ui.Text(label).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+		if on == nil {
+			kit.RenderDisclosureChevron(9, 1, 90, p.Muted)
 		}
 	})
 	return b
 }
 
 // howCard chooses how the members work, and what they do about files.
-func (ctrl *Controller) howCard(c *ui.Context, box kit.HiveBox, s *starter, untilDone bool) {
+func (ctrl *Controller) howCard(box kit.HiveBox, s *starter, untilDone bool) {
 	p, tx := box.Palette, box.Tx
 	for i, way := range [][2]string{{tx.RoomModeSplit(), tx.RoomModeSplitDesc()}, {tx.RoomModeEach(), tx.RoomModeEachDesc()}} {
 		each := i == 1
-		kit.WhoAct{Key: "way-" + strconv.Itoa(i), Label: way[0], Sub: way[1], Choice: true, On: s.each == each, Run: func() { s.each = each }}.Render(c, p)
+		kit.WhoAct{Key: "way-" + strconv.Itoa(i), Label: way[0], Sub: way[1], On: func() bool { return s.each == each }, Run: func() { s.each = each }}.Render(p)
 	}
 	if untilDone {
-		ui.Box(c.Key("how-line")).FillWidth().Height(1).Margin(4, 8).Background(p.Border)
-		kit.WhoAct{Key: "until-done", Label: tx.RoomKeepGoingLabel(), Sub: tx.RoomKeepGoingDesc(), Choice: true, On: s.keepGoing, Run: func() { s.keepGoing = !s.keepGoing }}.Render(c, p)
+		ui.Box().Key("how-line").Style(style.Width(style.Fill), style.Height(1), style.Margin(4, 8), style.Background(p.Border))
+		kit.WhoAct{Key: "until-done", Label: tx.RoomKeepGoingLabel(), Sub: tx.RoomKeepGoingDesc(), On: func() bool { return s.keepGoing }, Run: func() { s.keepGoing = !s.keepGoing }}.Render(p)
 	}
-	if s.each {
-		return
-	}
-	files := ui.Column(c.Key("how-files")).FillWidth()
-	kit.ApplyCollapseTransition(c, files)
-	files.Children(func() {
-		names := []string{tx.RoomFilesKong(), tx.RoomFilesOwn(), tx.RoomFilesShared()}
-		picks := make([]kit.WhoPick, len(names))
-		for i, name := range names {
-			picks[i] = kit.WhoPick{Key: "files-" + strconv.Itoa(i), Label: name, On: s.files == i, Run: func() { s.files = i }}
-		}
-		kit.RenderWhoPicks(c, p, tx.RoomFilesLabel(), picks)
-		ui.Box(c).FillWidth().Padding(0, 8, 6, 8).Children(func() {
-			about := []string{tx.RoomFilesKongDesc(), tx.RoomFilesOwnDesc(), tx.RoomFilesSharedDesc()}[s.files]
-			ui.Text(c, about).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).MinWidth(0)
+	live.Show(func() bool { return !s.each }, func() {
+		files := ui.Column().Key("how-files").Style(style.Width(style.Fill))
+		kit.ApplyCollapseTransition(files)
+		files.Children(func() {
+			names := []string{tx.RoomFilesKong(), tx.RoomFilesOwn(), tx.RoomFilesShared()}
+			abouts := []string{tx.RoomFilesKongDesc(), tx.RoomFilesOwnDesc(), tx.RoomFilesSharedDesc()}
+			picks := make([]kit.WhoPick, len(names))
+			for i, name := range names {
+				picks[i] = kit.WhoPick{Key: "files-" + strconv.Itoa(i), Label: name, On: func() bool { return s.files == i }, Run: func() { s.files = i }}
+			}
+			kit.RenderWhoPicks(p, tx.RoomFilesLabel(), picks)
+			ui.Box().Style(style.Width(style.Fill), style.Padding(0, 8, 6, 8)).Children(func() {
+				ui.Text(live.Of(func() string { return abouts[s.files] })).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.4), style.TextColor(p.Muted), style.MinWidth(0))
+			})
 		})
 	})
 }

@@ -4,15 +4,11 @@ import (
 	"sync"
 	"unsafe"
 
+	"kong/internal/streamreveal"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/streamreveal"
 )
-
-var defaultMarkdownOptions = markdown.Options{
-	ColorLiterals: true,
-	RichTokens:    true,
-}
 
 const mdNormalizeCacheSlots = 128
 
@@ -62,22 +58,20 @@ func NormalizeMarkdownText(text string) string {
 	return norm
 }
 
-// RenderNormalizedMarkdown renders Markdown text that has already passed
-// through NormalizeMarkdownText.
-func RenderNormalizedMarkdown(c *ui.Context, text string, opts *markdown.Options) ui.Element {
-	if opts == nil {
-		opts = &defaultMarkdownOptions
-	}
-	return streamreveal.View(c, text, opts)
+// RenderMarkdown renders Markdown as it is written, while streaming says it
+// is: text comes in as the user chose.
+func RenderMarkdown(text func() string, opts *markdown.Options, streaming func() bool) streamreveal.Reply {
+	return RenderReply(text, streaming, streamreveal.Options{Markdown: opts})
 }
 
-// MarkdownRevealed reports whether a Markdown element finished streaming reveal.
-func MarkdownRevealed(el ui.Element) bool {
-	return streamreveal.Revealed(el)
+// RenderReply is RenderMarkdown with more to say about how the text comes in.
+func RenderReply(text func() string, streaming func() bool, o streamreveal.Options) streamreveal.Reply {
+	return streamreveal.RenderWith(func() string {
+		return LiveLinks(NormalizeMarkdownText(text()), o.Markdown)
+	}, streaming, o)
 }
 
-// RenderMarkdown renders Markdown with the streaming parser when streaming is true.
-func RenderMarkdown(c *ui.Context, text string, opts *markdown.Options, streaming bool) ui.Element {
-	text = LiveLinks(NormalizeMarkdownText(text), opts)
-	return streamreveal.RenderMarkdown(c, text, opts, streaming)
+// ShowMarkdown renders Markdown that is all there.
+func ShowMarkdown(text func() string, opts *markdown.Options) ui.Element {
+	return RenderMarkdown(text, opts, func() bool { return false }).Element
 }

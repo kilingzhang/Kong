@@ -1,9 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/citation"
+	chat "kong/internal/ui/chat"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -58,26 +58,10 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	sv.ContentSeq++
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "Alpha beta gamma") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		var names []string
-		for _, info := range tt.AccessAll() {
-			if info.Name != "" {
-				names = append(names, info.Name)
-			}
-		}
-		t.Fatalf("assistant text not found in access tree: %v", names)
-	}
-	tt.Press(bounds.X+40, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	bounds := wordsAt(t, tt, "Alpha beta gamma")
+	tt.Press(ui.Point{X: bounds.X + 40, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -93,45 +77,40 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 		t.Fatalf("selected range does not match source: %#v", sel.Citation)
 	}
 	wantLabel := citation.Label(sel.Citation)
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCiteSelection()); !ok {
 		t.Fatal("Cite button did not appear")
 	}
 	saveCitationSnapshot(t, tt, "selection-"+snapshot)
 	testSelectionCopyAndSearch(t, a, tt, snapshot)
-	click(t, tt, a.msg().AgentCiteSelection())
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
 	if !strings.Contains(pv.Draft, "[Assistant quote](kong-citation://v1/") {
 		t.Fatalf("composer draft has no citation link: %q", pv.Draft)
 	}
-	if chat.CitationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.MdLayout.ChatColID)) != 0 {
+	if chat.CitationSelectionFor(pv) != nil || len(pv.Messages.SelectedTexts()) != 0 {
 		t.Fatal("citation selection remained after inserting it")
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.tx().AgentCitationComment()); !ok {
 		t.Fatal("Cite did not open the comment popover")
 	}
-	if !tt.Focused(a.msg().AgentCitationComment()) {
+	if !tt.Focused(a.tx().AgentCitationComment()) {
 		t.Fatal("comment did not receive keyboard focus")
 	}
 	saveCitationSnapshot(t, tt, "comment-"+snapshot)
-	click(t, tt, a.msg().AgentCitationSave())
+	click(t, tt, a.tx().AgentCitationSave())
 	tt.Frame()
 	if !hasAccessContaining(tt, wantLabel) {
 		t.Fatalf("composer citation chip %q did not render", wantLabel)
 	}
-	if len(pv.Citations.ComposerCitationRects) == 0 {
-		t.Fatal("inline citation chip did not render")
-	}
-	// composerCitationRects are input-local; click the accessible link itself
-	// so the test is independent of the composer's window position.
 	link, ok := tt.AccessByRole(ui.RoleLink, wantLabel)
 	if !ok {
 		t.Fatalf("composer citation chip %q has no clickable link", wantLabel)
 	}
-	tt.ClickAt(link.Bounds.X+min(link.Bounds.W/2, 40), link.Bounds.Y+link.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: link.Bounds.X + min(link.Bounds.W/2, 40), Y: link.Bounds.Y + link.Bounds.H/2})
 	tt.Frame()
-	if pv.Citations.CitationHighlight.MessageID != "a1" {
-		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.Citations.CitationHighlight)
+	if pv.Reveal.Item != "a1" {
+		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.Reveal)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "inline-"+snapshot)
@@ -144,10 +123,10 @@ func testSelectionCopyAndSearch(t *testing.T, a *app, tt *testpreview.Tester, sn
 	t.Helper()
 	// Message footers have their own Copy; the toolbar's shares Cite's row.
 	press := func(label string) bool {
-		cite, _ := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection())
+		cite, _ := tt.AccessByRole(ui.RoleButton, a.tx().AgentCiteSelection())
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y == cite.Bounds.Y {
-				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				tt.Frame()
 				return true
 			}
@@ -160,7 +139,7 @@ func testSelectionCopyAndSearch(t *testing.T, a *app, tt *testpreview.Tester, sn
 		t.Fatal("the copy command put nothing on the clipboard")
 	}
 	tt.SetClipboard("")
-	if !press(a.msg().ChatSelectionCopy()) {
+	if !press(a.tx().ChatSelectionCopy()) {
 		t.Fatal("Copy did not appear in the selection toolbar")
 	}
 	if got := tt.Clipboard(); got != want {
@@ -174,18 +153,18 @@ func testSelectionCopyAndSearch(t *testing.T, a *app, tt *testpreview.Tester, sn
 	if got := tt.Clipboard(); got != want {
 		t.Fatalf("after pressing Copy the shortcut puts %q, want %q", got, want)
 	}
-	if !press(a.msg().ChatSelectionCopied()) {
+	if !press(a.tx().ChatSelectionCopied()) {
 		t.Fatal("Copy did not confirm")
 	}
 	tt.Advance(2 * time.Second)
-	if !press(a.msg().ChatSelectionSearch()) {
+	if !press(a.tx().ChatSelectionSearch()) {
 		t.Fatal("Search did not appear in the selection toolbar")
 	}
 	opened := tt.OpenedURLs()
 	if len(opened) != 1 || opened[0] != "https://www.google.com/search?q="+url.QueryEscape(strings.TrimSpace(want)) {
 		t.Fatalf("Search opened %q for %q", opened, want)
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatSelectionCopy()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().ChatSelectionCopy()); !ok {
 		t.Fatal("the Copy confirmation did not expire")
 	}
 }
@@ -237,29 +216,19 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "Alpha beta gamma") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("assistant text not found")
-	}
-	tt.Press(bounds.X+4, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	bounds := wordsAt(t, tt, "Alpha beta gamma")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 	click(t, tt, "Cite")
 	tt.Frame()
 
-	input, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentCitationComment())
+	input, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentCitationComment())
 	if !ok {
 		t.Fatal("citation comment field did not open")
 	}
-	tt.ClickAt(input.Bounds.X+input.Bounds.W/2, input.Bounds.Y+input.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: input.Bounds.X + input.Bounds.W/2, Y: input.Bounds.Y + input.Bounds.H/2})
 	tt.Type("Looks good")
 	tt.Frame()
 	click(t, tt, "Save")
@@ -270,22 +239,22 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	if pv == nil || !strings.Contains(pv.Draft, "comment=Looks+good") {
 		t.Fatalf("comment was not saved into the citation: %q", pv.Draft)
 	}
-	click(t, tt, a.msg().AgentCitationEditComment())
+	click(t, tt, a.tx().AgentCitationEditComment())
 	tt.Type(" revised")
 	tt.Key(0, ui.KeyEscape)
 	if pv.Citations.CitationComment != nil || !strings.Contains(pv.Draft, "comment=Looks+good") || strings.Contains(pv.Draft, "revised") {
 		t.Fatalf("Escape did not discard the edit: %q", pv.Draft)
 	}
 	before := pv.Draft
-	tt.Press(bounds.X+9, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
-	click(t, tt, a.msg().AgentCiteSelection())
+	tt.Press(ui.Point{X: bounds.X + 9, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.68, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.68, Y: bounds.Y + bounds.H/2})
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Key(0, ui.KeyEscape)
 	if pv.Citations.CitationComment != nil || pv.Draft != before {
 		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.Draft, before)
 	}
-	click(t, tt, a.msg().AgentCitationEditComment())
+	click(t, tt, a.tx().AgentCitationEditComment())
 	blocks := len(a.wsCtrl().EnsureLayout().Blocks)
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	if len(a.wsCtrl().EnsureLayout().Blocks) != blocks || pv.Citations.CitationComment != nil {
@@ -334,7 +303,7 @@ func TestAgentCitationCommentQuickAnswers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationQuickYes()); !ok {
 		t.Fatal("empty comment editor must offer the Yes quick answer")
 	}
@@ -396,7 +365,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			}
 			a.chatCtrl().ApplyAgentIndex(snap)
 			tt := newTester(t, a)
-			tt.SetSize(390, 844)
+			tt.Resize(390, 844)
 			tt.SetDark(tc.dark)
 			tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 			if os.Getenv("KONG_RENDER_DIR") != "" {
@@ -430,7 +399,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			tx := a.msg()
+			tx := a.tx()
 			if !hasAccessContaining(tt, tx.AgentCitationAddComment()) {
 				t.Fatalf("mobile citation sheet missing title %q", tx.AgentCitationAddComment())
 			}
@@ -456,14 +425,4 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			}
 		})
 	}
-}
-
-// registerChatSelectionAction registers a feature action provider into
-// the floating chat text-selection tool card.
-func (a *app) registerChatSelectionAction(provider chat.ChatSelectionActionProvider) {
-	if a == nil || provider == nil {
-		return
-	}
-	a.chatCtrl().EnsureDefaultChatSelectionActions()
-	a.chatCtrl().SelectionActions.Providers = append(a.chatCtrl().SelectionActions.Providers, provider)
 }

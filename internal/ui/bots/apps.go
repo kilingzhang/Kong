@@ -6,10 +6,12 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -46,10 +48,8 @@ type appsState struct {
 	toolsLoading string
 
 	form appForm
-	// listScroll is the list's place, and scroll that of what it opened, which
-	// a finger pulled aside by swipe on the phone.
-	listScroll, scroll ui.ScrollState
-	swipe              ui.Point
+	// listScroll is the list's place, and scroll that of what it opened.
+	listScroll, scroll *ui.ScrollState
 }
 
 // appForm holds what the user types about an app.
@@ -89,11 +89,7 @@ func (ctl *Controller) appNames() []string {
 }
 
 func (ctl *Controller) openAppsOf(serverID string) {
-	catalog := ctl.apps.catalog
-	if catalog == nil {
-		catalog = map[string][]agentproto.BotAppEntry{}
-	}
-	ctl.apps = appsState{open: true, serverID: serverID, catalog: catalog}
+	ctl.apps = appsState{open: true, serverID: serverID, catalog: ctl.apps.catalog, listScroll: ui.NewScrollState(), scroll: ui.NewScrollState()}
 	ctl.loadCatalog()
 }
 
@@ -123,17 +119,24 @@ func (ctl *Controller) loadCatalog() {
 	sid := ctl.apps.serverID
 	ctl.host.Bots().AppCatalogAsync(sid, func(list []agentproto.BotAppEntry, err error) {
 		if err == nil {
-			ctl.apps.catalog[sid] = list
+			// Another map, for what shows the list to notice.
+			next := map[string][]agentproto.BotAppEntry{sid: list}
+			for id, list := range ctl.apps.catalog {
+				if id != sid {
+					next[id] = list
+				}
+			}
+			ctl.apps.catalog = next
 		} else if ctl.apps.serverID == sid {
 			ctl.apps.err = ctl.host.FormatError(err)
 		}
 	})
 }
 
-// show moves to another part of the dialog.
+// showApps moves to another part of the dialog.
 func (ctl *Controller) showApps(view string) {
 	st := &ctl.apps
-	st.view, st.err, st.form, st.scroll = view, "", appForm{}, ui.ScrollState{}
+	st.view, st.err, st.form, st.scroll = view, "", appForm{}, ui.NewScrollState()
 	st.toolsFor, st.toolsLoading, st.tools = "", "", nil
 }
 
@@ -217,119 +220,130 @@ func (ctl *Controller) addApp(tx locales.Messages, in agentproto.BotAppAddInput)
 	})
 }
 
-func (ctl *Controller) renderApps(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
-	st := &ctl.apps
-	ctl.dialog(c, dialogSpec{key: "bots-apps", open: &st.open, width: 640, close: ctl.closeApps, body: func(maxH float32) {
-		a, have := ctl.host.Bots().App(st.serverID, st.appID)
-		if st.view == appsApp && !have {
-			ctl.showApps(appsList)
-		}
-		back := func() { ctl.showApps(appsList) }
-		foot := dialogFoot(c)
-		part := func(view string) func() {
-			return func() {
-				switch view {
-				case appsApp:
-					ctl.appHeader(c, p, tx, a.CatalogID, a.Name, func() { ctl.appMenu(c, p, tx, a) })
-				case appsEntry:
-					ctl.appHeader(c, p, tx, st.entry.ID, st.entry.Name, nil)
-				case appsCustom:
-					ctl.appHeader(c, p, tx, "", tx.BotsAppsCustom(), nil)
-				default:
-					ctl.renderAppsTop(c, p, tx)
-				}
-				// One height for every part, with or without an error, keeps the dialog
-				// still while moving through it.
-				_, winH := c.Size()
-				h, scroll := max(240, min(520, winH-220)), &st.scroll
-				if view == appsList {
-					h -= 62 // its top is taller by this much
-					scroll = &st.listScroll
-				}
-				h = min(maxH, h)
-				// The area reaches into the dialog's margins: a row's highlight and the
-				// scrollbar have their place there, beside the text, and the list runs
-				// on to the dialog's lower edge.
-				ui.Column(c.Key("bots-apps-body")).Height(h + foot).FillWidth().MinWidth(0).Gap(14).Children(func() {
-					if view == st.view {
-						dialogError(c, p, "bots-apps-err", st.err)
-					}
-					ui.Scroll(c.Key("bots-apps-scroll")).TrackScroll(scroll).Grow(1).MinHeight(0).AlignSelf(ui.Stretch).Margin(0, -14).Children(func() {
-						ui.Column(c).FillWidth().MinWidth(0).Gap(18).Padding(0, 14, 6+foot, 14).Children(func() {
-							switch view {
-							case appsApp:
-								ctl.renderApp(c, p, tx, a)
-							case appsEntry:
-								ctl.renderAppEntry(c, p, tx, st.entry)
-							case appsCustom:
-								ctl.renderCustomApp(c, p, tx)
-							default:
-								ctl.renderAppsList(c, p, tx)
-							}
-						})
-					})
-				})
+// appsView draws the Connect apps dialog.
+type appsView struct {
+	ctl *Controller
+	p   kit.Palette
+	tx  locales.Messages
+}
+
+func (ctl *Controller) renderApps(p kit.Palette, tx locales.Messages) {
+	ctl.dialog(dialogSpec{key: "bots-apps", open: func() *bool { return &ctl.apps.open }, width: 640, close: ctl.closeApps, body: func(maxH func() float32) {
+		v := &appsView{ctl: ctl, p: p, tx: tx}
+		live.Sync(func() {
+			st := &ctl.apps
+			if _, have := ctl.host.Bots().App(st.serverID, st.appID); st.view == appsApp && !have {
+				ctl.showApps(appsList)
 			}
-		}
-		level := kit.SwipeLevel{Key: "bots-apps-part", Name: st.view, Inset: dialogPadX, Foot: foot, Gap: dialogGap}
-		if st.view == appsApp {
-			level.Name += st.appID
-		}
-		if st.view != appsList {
-			level.Back, level.Under = back, part(appsList)
-		}
-		kit.BackSwipe{Offset: &st.swipe}.Level(c, level, part(st.view))
+		})
+		kit.SwipeLevels[string]{
+			At: func() string {
+				if st := &ctl.apps; st.view == appsApp {
+					return appsApp + "/" + st.appID
+				}
+				return ctl.apps.view
+			},
+			From:  func(name string) (string, bool) { return appsList, name != appsList },
+			Draw:  func(name string) { v.renderPart(name, maxH) },
+			Back:  func() { ctl.showApps(appsList) },
+			Inset: dialogPadX, Gap: dialogGap, Foot: dialogFoot,
+		}.Show()
 	}})
 }
 
-// appHeader is the top of a part with a way back to the list.
-func (ctl *Controller) appHeader(c *ui.Context, p kit.Palette, tx locales.Messages, catalogID, name string, trailing func()) {
-	ui.Row(c.Key("bots-apps-header")).MinWidth(0).Margin(-4, 0, 0, -8).Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.SettingsIconButton(c, "bots-apps-back", p, tx.BotsBack(), kit.BackIcon).Tooltip(tx.BotsBack()).OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.showApps(appsList)
+// renderPart draws the list, or what was opened from it.
+func (v *appsView) renderPart(name string, maxH func() float32) {
+	ctl, c := v.ctl, ui.Current()
+	st := &ctl.apps
+	less, scroll := float32(0), st.scroll
+	var body func()
+	switch view, id, _ := strings.Cut(name, "/"); view {
+	case appsApp:
+		page := &appPage{appsView: v, serverID: st.serverID, id: id}
+		page.renderName()
+		body = page.render
+	case appsEntry:
+		entry := st.entry
+		v.renderHeader(func() {
+			kit.RenderAppTile(entry.ID, entry.Name, 28)
+			v.headerName(entry.Name)
 		})
-		if ctl.apps.view != appsCustom {
-			kit.RenderAppTile(c, catalogID, name, 28)
-		}
-		ui.Text(c, name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if trailing != nil {
-			trailing()
-		}
+		body = func() { v.renderAppEntry(entry) }
+	case appsCustom:
+		v.renderHeader(func() { v.headerName(v.tx.BotsAppsCustom()) })
+		body = v.renderCustomApp
+	default:
+		v.renderTop()
+		less, scroll, body = 62, st.listScroll, v.renderList // its top is taller by this much
+	}
+	// One height for every part, with or without an error, keeps the dialog
+	// still while moving through it. The area reaches into the dialog's margins:
+	// a row's highlight and the scrollbar have their place there, beside the
+	// text, and the list runs on to the dialog's lower edge.
+	height := func() float32 {
+		return min(maxH(), max(240, min(520, c.Size().Get().Height-220))-less) + dialogFoot()
+	}
+	ui.Column().Key("bots-apps-body").Style(s.Height(height), s.Width(s.Fill), s.MinWidth(0), s.Gap(14)).Children(func() {
+		dialogError(v.p, "bots-apps-err", func() string {
+			if st.view != name && !strings.HasPrefix(name, st.view+"/") {
+				return ""
+			}
+			return st.err
+		})
+		ui.ScrollView().Key("bots-apps-scroll").TrackScroll(scroll).Style(s.Grow(1), s.MinHeight(0), s.AlignSelf(s.Stretch), s.Margin(0, -14)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(18), s.Dynamic(func() s.Attr { return s.Padding(0, 14, 6+dialogFoot(), 14) })).Children(body)
+		})
 	})
 }
 
-func (ctl *Controller) renderAppsTop(c *ui.Context, p kit.Palette, tx locales.Messages) {
+// renderHeader is the top of a part with a way back to the list.
+func (v *appsView) renderHeader(content func()) {
+	ui.Row().Key("bots-apps-header").Style(s.MinWidth(0), s.Margin(-4, 0, 0, -8), s.Gap(8), s.Align(s.Center)).Children(func() {
+		back := kit.SettingsIconButton("bots-apps-back", v.p, v.tx.BotsBack(), kit.BackIcon).Tooltip(v.tx.BotsBack())
+		press(back, func() { v.ctl.showApps(appsList) })
+		content()
+	})
+}
+
+func (v *appsView) headerName(name string) {
+	ui.Text(name).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+}
+
+// renderTop heads the list, with the search and the computer.
+func (v *appsView) renderTop() {
+	ctl, p, tx, c := v.ctl, v.p, v.tx, ui.Current()
 	st := &ctl.apps
-	dialogTitle(c, p, tx.BotsApps(), tx.BotsAppsDesc(ctl.host.ServerLabel(st.serverID)))
-	ui.Row(c.Key("bots-apps-top")).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		in := kit.SettingsTextField(c, "bots-apps-search", &st.query, tx.BotsAppsSearch(), tx.BotsAppsSearch(), 0).Grow(1).MinWidth(0).MaxLength(100)
-		if !kit.UsesTouchControls(c) {
+	live.From(func() string { return ctl.host.ServerLabel(st.serverID) }, func(home string) {
+		dialogTitle(p, tx.BotsApps(), tx.BotsAppsDesc(home))
+	})
+	ui.Row().Key("bots-apps-top").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+		in := kit.SettingsTextField("bots-apps-search", live.Field(func() *string { return &st.query }), tx.BotsAppsSearch(), tx.BotsAppsSearch(), 0).
+			MaxLength(100).OnChange(func() { st.typedAt = c.Now() }).Style(s.Grow(1), s.MinWidth(0))
+		if !kit.UsesTouchControls() {
 			in.AutoFocus()
 		}
-		if in.Changed() {
-			st.typedAt = c.Now()
-		}
-		if len(ctl.appHosts()) > 1 {
-			before := st.serverID
-			ctl.hostPicker(c, tx, "bots-apps-host", &st.serverID, ctl.appHosts())
-			if st.serverID != before {
-				st.err, st.searched = "", ""
+		live.Show(func() bool { return len(ctl.appHosts()) > 1 }, func() {
+			home := live.Via(func() string { return st.serverID }, func(sid string) {
+				st.serverID, st.err, st.searched = sid, "", ""
 				ctl.loadCatalog()
-			}
-		}
+			})
+			kit.SettingsSelect(home, func() []kit.SelectOption { return ctl.computers(ctl.appHosts()) }).Key("bots-apps-host").Label(tx.BotsFieldHome())
+		})
 	})
 }
 
+// wanted is what the user searches for.
+func (st *appsState) wanted() string { return strings.Join(strings.Fields(st.query), " ") }
+
 // searchRegistry asks for more apps once the user stops typing.
-func (ctl *Controller) searchRegistry(c *ui.Context, query string) {
+func (ctl *Controller) searchRegistry(now time.Time) {
 	st := &ctl.apps
-	if query == st.searched || query == st.searching {
+	query := st.wanted()
+	if query == "" || query == st.searched || query == st.searching {
 		return
 	}
-	if left := appSearchDelay - c.Now().Sub(st.typedAt); left > 0 {
-		c.After(left)
+	if left := appSearchDelay - now.Sub(st.typedAt); left > 0 {
+		live.Again(left)
 		return
 	}
 	st.searching = query
@@ -343,9 +357,19 @@ func (ctl *Controller) searchRegistry(c *ui.Context, query string) {
 	})
 }
 
-func (ctl *Controller) renderAppsList(c *ui.Context, p kit.Palette, tx locales.Messages) {
+// appsFound is what the list has for the words in the search field.
+type appsFound struct {
+	device    []deviceApp
+	installed []agentproto.BotApp
+	own, more []agentproto.BotAppEntry
+	// note stands where more apps would: they are looked for, or there are none.
+	note string
+}
+
+func (v *appsView) find() appsFound {
+	ctl, tx := v.ctl, v.tx
 	st := &ctl.apps
-	query := strings.Join(strings.Fields(st.query), " ")
+	query := st.wanted()
 	words := strings.Fields(strings.ToLower(query))
 	matches := func(texts ...string) bool {
 		hay := strings.ToLower(strings.Join(texts, " "))
@@ -355,109 +379,116 @@ func (ctl *Controller) renderAppsList(c *ui.Context, p kit.Palette, tx locales.M
 	added := func(e agentproto.BotAppEntry) bool {
 		return slices.ContainsFunc(installed, func(a agentproto.BotApp) bool { return a.CatalogID == e.ID })
 	}
-	shown := slices.DeleteFunc(slices.Clone(installed), func(a agentproto.BotApp) bool { return !matches(a.Name, tx.AppAbout(a.CatalogID, a.Description)) })
-	own := slices.DeleteFunc(slices.Clone(st.catalog[st.serverID]), func(e agentproto.BotAppEntry) bool {
-		return added(e) || !matches(e.ID, e.Name, e.Description, tx.AppAbout(e.ID, ""))
-	})
-	var more []agentproto.BotAppEntry
-	if query != "" {
-		ctl.searchRegistry(c, query)
-		if st.searched == query {
-			more = slices.DeleteFunc(slices.Clone(st.found.Found), func(e agentproto.BotAppEntry) bool { return e.Official || added(e) })
-		}
+	out := appsFound{
+		device:    ctl.deviceApps(tx, matches),
+		installed: slices.DeleteFunc(slices.Clone(installed), func(a agentproto.BotApp) bool { return !matches(a.Name, tx.AppAbout(a.CatalogID, a.Description)) }),
+		own: slices.DeleteFunc(slices.Clone(st.catalog[st.serverID]), func(e agentproto.BotAppEntry) bool {
+			return added(e) || !matches(e.ID, e.Name, e.Description, tx.AppAbout(e.ID, ""))
+		}),
 	}
-	device := ctl.renderDeviceApps(c, p, tx, matches)
-	if len(shown) > 0 {
-		appsSection(c, p, "installed", tx.BotsAppsInstalled(), func() {
-			for _, a := range shown {
-				ctl.renderInstalledRow(c, p, tx, a)
-			}
-		})
+	if query == "" {
+		return out
 	}
-	if len(own) > 0 {
-		appsSection(c, p, "all", tx.BotsAppsAll(), func() { ctl.renderEntries(c, p, own) })
+	if st.searched != query {
+		out.note = tx.BotsAppsSearching()
+		return out
 	}
-	if query != "" {
-		switch {
-		case st.searched != query:
-			ui.Text(c, tx.BotsAppsSearching()).FontSize(kit.FontBody).TextColor(p.Muted)
-		case len(more) > 0:
-			appsSection(c, p, "more", tx.BotsAppsRegistry(), func() { ctl.renderEntries(c, p, more) })
-		case st.found.RegistryFailed:
-			ui.Text(c, tx.BotsAppsRegistryFailed()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
-		case len(shown)+len(own) == 0 && !device:
-			ui.Text(c, tx.BotsAppsNone()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
-		}
+	out.more = slices.DeleteFunc(slices.Clone(st.found.Found), func(e agentproto.BotAppEntry) bool { return e.Official || added(e) })
+	switch {
+	case len(out.more) > 0:
+	case st.found.RegistryFailed:
+		out.note = tx.BotsAppsRegistryFailed()
+	case len(out.installed)+len(out.own)+len(out.device) == 0:
+		out.note = tx.BotsAppsNone()
 	}
-	add := ui.ButtonBase(c.Key("bots-apps-custom")).AlignSelf(ui.Start).MinHeight(ctl.host.TouchControlSize(c, 30)).Margin(0, 0, 0, -8).Padding(0, 8).Radius(7).Gap(7).
-		AlignItems(ui.Center).Label(tx.BotsAppsCustom())
-	if kit.TouchHover(c, add) || add.Pressed() {
-		add.Background(p.Hover)
-	}
-	add.Children(func() {
-		kit.AddIcon.DrawView(c, 12, p.Accent, 0, true)
-		ui.Text(c, tx.BotsAppsCustom()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-	})
-	add.OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		ctl.showApps(appsCustom)
-	})
+	return out
 }
 
-func appsSection(c *ui.Context, p kit.Palette, key, title string, body func()) {
-	ui.Column(c.Key("bots-apps-" + key)).FillWidth().MinWidth(0).Gap(6).Children(func() {
-		sectionTitle(c, p, title, "")
+func (v *appsView) renderList() {
+	ctl, p, tx, c := v.ctl, v.p, v.tx, ui.Current()
+	live.Sync(func() { ctl.searchRegistry(c.Now()) })
+	found := live.Memo(v.find)
+	v.renderDeviceApps(func() []deviceApp { return found().device })
+	live.Show(func() bool { return len(found().installed) > 0 }, func() {
+		appsSection(p, "installed", tx.BotsAppsInstalled(), func() {
+			live.Each(func() []agentproto.BotApp { return found().installed }, func(a agentproto.BotApp) string { return a.ID }, v.renderInstalled)
+		})
+	})
+	v.renderEntries("all", tx.BotsAppsAll(), func() []agentproto.BotAppEntry { return found().own })
+	v.renderEntries("more", tx.BotsAppsRegistry(), func() []agentproto.BotAppEntry { return found().more })
+	live.From(func() string { return found().note }, func(note string) {
+		if note != "" {
+			ui.Text(note).Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(p.Muted))
+		}
+	})
+	add := ui.ButtonBase().Key("bots-apps-custom").Label(tx.BotsAppsCustom()).
+		Style(s.AlignSelf(s.Start), s.MinHeight(kit.WorkspaceControlSize(30)), s.Margin(0, 0, 0, -8), s.Padding(0, 8), s.Radius(7), s.Gap(7), s.Align(s.Center))
+	fills(add, p.Hover, p.Hover)
+	add.Children(func() {
+		kit.AddIcon.DrawView(12, p.Accent, 0, true)
+		ui.Text(tx.BotsAppsCustom()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
+	})
+	press(add, func() { ctl.showApps(appsCustom) })
+}
+
+func appsSection(p kit.Palette, key, title string, body func()) {
+	ui.Column().Key("bots-apps-"+key).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6)).Children(func() {
+		sectionTitle(p, title, "")
 		body()
 	})
 }
 
 // appRow is the surface of an app in the list.
-func appRow(c *ui.Context, p kit.Palette, key, label, description string) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).Row().MinWidth(0).Padding(8).Gap(10).Radius(9).AlignItems(ui.Center).Label(label).Description(description)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, row)
+func appRow(p kit.Palette, key, label, description string) ui.Element {
+	row := ui.ButtonBase().Key(key).Label(label).Description(description).Style(s.MinWidth(0), s.Padding(8), s.Gap(10), s.Radius(9), s.Align(s.Center))
+	fills(row, p.Hover, p.Pressed)
+	kit.ApplyHoverColorTransition(row)
 	return row
 }
 
-func (ctl *Controller) renderInstalledRow(c *ui.Context, p kit.Palette, tx locales.Messages, a agentproto.BotApp) {
-	state, tone := appState(c, tx, p, a.State())
-	if acc, ok := a.Account(""); ok {
-		if _, busy := ctl.host.Bots().AppSignIn(ctl.apps.serverID, a.ID, acc.ID); busy {
-			state, tone = tx.BotsAppsInBrowser(), p.Muted
-		}
+func (v *appsView) renderInstalled(id string, app func() agentproto.BotApp) {
+	ctl, p, tx := v.ctl, v.p, v.tx
+	type line struct {
+		catalog, name, about, state string
+		tone                        s.Color
 	}
-	row := appRow(c, p, "bots-app-"+a.ID, a.Name, state).Margin(0, -8)
-	row.Children(func() {
-		kit.RenderAppTile(c, a.CatalogID, a.Name, 32)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, a.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-			if about := tx.AppAbout(a.CatalogID, a.Description); about != "" {
-				ui.Text(c, about).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
+	live.From(func() line {
+		a := app()
+		l := line{catalog: a.CatalogID, name: a.Name, about: tx.AppAbout(a.CatalogID, a.Description)}
+		l.state, l.tone = appState(tx, p, a.State())
+		if acc, ok := a.Account(""); ok {
+			if _, busy := ctl.host.Bots().AppSignIn(ctl.apps.serverID, a.ID, acc.ID); busy {
+				l.state, l.tone = tx.BotsAppsInBrowser(), p.Muted
 			}
+		}
+		return l
+	}, func(l line) {
+		row := appRow(p, "bots-app-"+id, l.name, l.state).Style(s.Margin(0, -8))
+		row.Children(func() {
+			kit.RenderAppTile(l.catalog, l.name, 32)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+				ui.Text(l.name).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
+				if l.about != "" {
+					ui.Text(l.about).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"))
+				}
+			})
+			renderAppState(l.state, l.tone)
+			kit.WSChevronRightIcon.DrawView(11, p.Muted.Alpha(.7), 0, true)
 		})
-		renderAppState(c, state, tone)
-		kit.WSChevronRightIcon.DrawView(c, 11, p.Muted.Alpha(.7), 0, true)
-	})
-	row.OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		ctl.showApp(a.ID)
+		press(row, func() { ctl.showApp(id) })
 	})
 }
 
-func renderAppState(c *ui.Context, state string, tone ui.Color) {
-	ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-		kit.RenderStatusDot(c, 6, tone)
-		ui.Text(c, state).FontSize(kit.FontLabel).TextColor(c.Theme().Text.Alpha(.68)).SingleLine()
+func renderAppState(state string, tone s.Color) {
+	ui.Row().Style(s.Gap(6), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+		kit.RenderStatusDot(6, tone)
+		ui.Text(state).Style(s.FontSize(kit.FontLabel), s.TextColor(kit.Theme().Text.Alpha(.68)), s.SingleLine(true))
 	})
 }
 
 // appState says where an app or an account stands.
-func appState(c *ui.Context, tx locales.Messages, p kit.Palette, state string) (string, ui.Color) {
-	colors := kit.SidebarSessionStatusColors(c.Theme().Dark)
+func appState(tx locales.Messages, p kit.Palette, state string) (string, s.Color) {
+	colors := kit.SidebarSessionStatusColors(kit.IsDark())
 	switch state {
 	case agentproto.BotAppReady:
 		return tx.BotsAppsReady(), colors.Completed
@@ -470,45 +501,44 @@ func appState(c *ui.Context, tx locales.Messages, p kit.Palette, state string) (
 }
 
 // renderEntries lists apps one can add, side by side where there is room.
-func (ctl *Controller) renderEntries(c *ui.Context, p kit.Palette, entries []agentproto.BotAppEntry) {
-	columns := 2
-	if w, _ := c.Size(); w < 600 {
-		columns = 1
-	}
-	ui.Column(c).MinWidth(0).Margin(0, -8).Gap(2).Children(func() {
-		for line := range slices.Chunk(entries, columns) {
-			ui.Row(c.Key("bots-apps-line-" + line[0].ID)).FillWidth().MinWidth(0).Gap(4).Children(func() {
-				for _, e := range line {
-					ctl.renderEntry(c, p, e)
+func (v *appsView) renderEntries(key, title string, entries func() []agentproto.BotAppEntry) {
+	c := ui.Current()
+	live.Show(func() bool { return len(entries()) > 0 }, func() {
+		appsSection(v.p, key, title, func() {
+			columns := func() s.TrackList {
+				if c.Size().Get().Width < 600 {
+					return s.Repeat(1, s.Fr(1))
 				}
-				for range columns - len(line) {
-					ui.Box(c).Grow(1).Basis(0)
-				}
+				return s.Repeat(2, s.Fr(1))
+			}
+			ui.Box().Style(s.Columns(columns), s.MinWidth(0), s.Margin(0, -8), s.GapX(4), s.GapY(2)).Children(func() {
+				live.Each(entries, func(e agentproto.BotAppEntry) string { return e.ID }, func(_ string, entry func() agentproto.BotAppEntry) {
+					live.From(entry, v.renderEntry)
+				})
 			})
-		}
+		})
 	})
 }
 
-func (ctl *Controller) renderEntry(c *ui.Context, p kit.Palette, e agentproto.BotAppEntry) {
-	about := ctl.host.Tx(c).AppAbout(e.ID, e.Description)
-	row := appRow(c, p, "bots-app-entry-"+e.ID, e.Name, about).Grow(1).Basis(0)
+func (v *appsView) renderEntry(e agentproto.BotAppEntry) {
+	about := v.tx.AppAbout(e.ID, e.Description)
+	sub := about
+	if e.Publisher != "" {
+		sub = e.Publisher + " · " + sub
+	}
+	if e.Auth == agentproto.BotAppAuthBrowser {
+		sub = v.tx.BotsAppsBrowser() + " · " + sub
+	}
+	row := appRow(v.p, "bots-app-entry-"+e.ID, e.Name, about)
 	row.Children(func() {
-		kit.RenderAppTile(c, e.ID, e.Name, 32)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, e.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-			sub := about
-			if e.Publisher != "" {
-				sub = e.Publisher + " · " + sub
-			}
-			if e.Auth == agentproto.BotAppAuthBrowser {
-				sub = ctl.host.Tx(c).BotsAppsBrowser() + " · " + sub
-			}
-			ui.Text(c, sub).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+		kit.RenderAppTile(e.ID, e.Name, 32)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(e.Name).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(sub).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.35), s.TextColor(v.p.Muted), s.MaxLines(2), s.Ellipsis("…"))
 		})
 	})
-	row.OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		ctl.showApps(appsEntry)
-		ctl.apps.entry = e
+	press(row, func() {
+		v.ctl.showApps(appsEntry)
+		v.ctl.apps.entry = e
 	})
 }

@@ -6,7 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 // BotMood is what a bot's character acts out.
@@ -74,10 +76,10 @@ type BotCharacter struct {
 	// Seed keeps several characters from blinking in step.
 	Seed string
 	// Signal colors the exclamation mark.
-	Signal ui.Color
+	Signal style.Color
 	Dark   bool
-	// Still draws the mood without motion.
-	Still bool
+	// Still, when given, tells while the mood is drawn without motion.
+	Still func() bool
 	// RestAt is when it stops moving, so a figure nobody looks at draws
 	// nothing. Zero keeps it going.
 	RestAt time.Time
@@ -212,24 +214,28 @@ func botGlance(n time.Duration) float32 {
 
 // RenderBotCharacter draws a bot's character acting out its mood. The dots,
 // the mark, the sparks and the jumps reach past its box, which stays in place.
-func RenderBotCharacter(c *ui.Context, s BotCharacter) ui.Element {
-	still := s.Still || c.Instant()
+func RenderBotCharacter(s BotCharacter) ui.Element {
+	c := ui.Current()
+	still := live.Of(func() bool {
+		return s.Still != nil && s.Still() || c.Instant()
+	})
 	seed := fnv.New32a()
 	_, _ = seed.Write([]byte(s.Seed + s.Shape + s.Color))
 	offset := time.Duration(seed.Sum32()%uint32(botBlinkEvery/time.Millisecond)) * time.Millisecond
 	cell := s.Size / 9
-	box := ui.Box(c).Size(s.Size, s.Size).Shrink(0)
+	box := ui.Box().Style(style.Width(s.Size), style.Height(s.Size), style.NoShrink(true))
 	box.Children(func() {
-		stage := ui.Box(c).Absolute().Left(-2*cell).Top(-3*cell).Size(14*cell, 13*cell).IgnoreInput(true).AccessHidden(true)
+		stage := ui.Box().Style(style.Position(style.Absolute), style.Left(-2*cell), style.Top(-3*cell), style.Width(14*cell), style.Height(13*cell)).IgnoreInput(true).AccessHidden(true)
 		if s.Mood == BotAsleep && s.Picture != nil {
-			stage.Opacity(.42)
+			stage.Style(style.Opacity(.42))
 		}
+		ui.Watch(still, func(_, _ bool) { stage.Repaint() })
 		stage.Draw(func(pt *ui.Painter, r ui.Rect) {
 			pose := stillBotPose(s.Mood)
-			if now := pt.Now(); !still && (s.RestAt.IsZero() || now.Before(s.RestAt)) {
+			if now := pt.Now(); !ui.Untrack(still) && (s.RestAt.IsZero() || now.Before(s.RestAt)) {
 				pose = poseBot(s.Mood, time.Duration(now.UnixNano())+offset, now.Sub(s.Since))
 				if pose.next > 0 {
-					pt.After(pose.next)
+					pt.RepaintAfter(pose.next)
 				}
 			}
 			s.draw(pt, r, pose)
@@ -248,7 +254,7 @@ func (s BotCharacter) draw(pt *ui.Painter, r ui.Rect, pose botPose) {
 		return float32(math.Round(float64(v)*unit) / unit)
 	}
 	pose.y, pose.lookX, pose.lookY = snap(pose.y), snap(pose.lookX), snap(pose.lookY)
-	put := func(cx, cy, w, h float32, fill ui.Color) {
+	put := func(cx, cy, w, h float32, fill style.Color) {
 		pt.Fill(ui.Rect{X: r.X + cx*cell, Y: r.Y + cy*cell, W: w * cell, H: h * cell}, fill, 0)
 	}
 	inks := inksOf(s.Color, s.Dark)
@@ -288,13 +294,13 @@ func (s BotCharacter) draw(pt *ui.Painter, r ui.Rect, pose botPose) {
 
 // botCellInks are the colors of one avatar's cells. onLight is an eye or a
 // mouth on a lighter part.
-type botCellInks struct{ body, lighter, darker, eye, onLight ui.Color }
+type botCellInks struct{ body, lighter, darker, eye, onLight style.Color }
 
 func inksOf(color string, dark bool) botCellInks {
-	body, ink := BotInk(color, dark), ui.Hex("#10131a")
-	k := botCellInks{body: body, lighter: body.Mix(ui.Hex("#ffffff"), .48), darker: body.Mix(ui.Hex("#000000"), .28), eye: ink, onLight: ink}
+	body, ink := BotInk(color, dark), style.Hex("#10131a")
+	k := botCellInks{body: body, lighter: body.Mix(style.Hex("#ffffff"), .48), darker: body.Mix(style.Hex("#000000"), .28), eye: ink, onLight: ink}
 	if !dark {
-		k.eye = ui.Hex("#ffffff")
+		k.eye = style.Hex("#ffffff")
 	}
 	return k
 }
@@ -302,18 +308,18 @@ func inksOf(color string, dark bool) botCellInks {
 // faded is how the inks look on a sleeping character. They stay opaque, since
 // the rows overlap and would show through each other.
 func (k botCellInks) faded(dark bool) botCellInks {
-	under := ui.Hex("#eff1f8")
+	under := style.Hex("#eff1f8")
 	if dark {
-		under = ui.Hex("#181c2a")
+		under = style.Hex("#181c2a")
 	}
-	fade := func(c ui.Color) ui.Color { return c.Mix(under, .58) }
+	fade := func(c style.Color) style.Color { return c.Mix(under, .58) }
 	return botCellInks{body: fade(k.body), lighter: fade(k.lighter), darker: fade(k.darker), eye: fade(k.eye), onLight: fade(k.onLight)}
 }
 
 // drawBotShape paints a built-in shape in a pose. Cells of one color that
 // touch in a row are one rectangle, and rows overlap a hair, so no seam shows
 // at any size.
-func drawBotShape(shape string, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill ui.Color)) {
+func drawBotShape(shape string, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill style.Color)) {
 	if !HasBotShape(shape) {
 		shape = "robot"
 	}
@@ -322,7 +328,7 @@ func drawBotShape(shape string, pose botPose, inks botCellInks, dark bool, put f
 	// Another mouth takes the place of its own.
 	ownMouth := pose.feel.mouth == mouthOwn || feltShapes[shape].keeps
 	// The body runs on under the eyes, which move on their own.
-	fill := func(row int, cell byte) (ui.Color, bool) {
+	fill := func(row int, cell byte) (style.Color, bool) {
 		eyes := slices.Contains(eyeRows, row)
 		switch {
 		case cell == '#', cell == 'o' && (eyes || !ownMouth):
@@ -336,7 +342,7 @@ func drawBotShape(shape string, pose botPose, inks botCellInks, dark bool, put f
 		case cell == 'O':
 			return inks.onLight, true
 		}
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	const seam = .03
 	for row, line := range grid {

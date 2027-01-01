@@ -1,6 +1,7 @@
 package room
 
 import (
+	"kong/internal/ui/live"
 	"slices"
 	"strings"
 	"testing"
@@ -242,7 +243,7 @@ func TestTheEndTellsWhatStillGoesOn(t *testing.T) {
 		task(kong, "t2", agentproto.RoomTaskWait, agentproto.RoomTaskChange{}),
 		agentproto.RoomRecord{Author: kong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: kong}},
 	)
-	v := &view{e: e, tx: tx}
+	v := &view{e: live.Just(e), tx: tx}
 	all := rowTexts(buildFeed(e, tx))
 	if got := rowTexts(v.shown(buildFeed(e, tx))); !slices.Equal(got, all) {
 		t.Fatalf("with nothing going on, the history reads %q, want %q", got, all)

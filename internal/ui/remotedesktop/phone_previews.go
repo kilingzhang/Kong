@@ -6,11 +6,13 @@ import (
 	"image/jpeg"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Holding an icon on the bar shows its windows as pictures above the bar. The
@@ -43,7 +45,6 @@ type rdPhoneItem struct {
 	title string
 	icon  *ui.Bitmap
 	on    bool // what the phone shows now
-	open  func()
 }
 
 func (r *Controller) phoneItems(st *remoteDesktopState, id string) []rdPhoneItem {
@@ -57,9 +58,8 @@ func (r *Controller) phoneItems(st *remoteDesktopState, id string) []rdPhoneItem
 			number++
 			items = append(items, rdPhoneItem{
 				key:   rdPictureKey{display: d.ID},
-				title: rdDisplayTitle(d, r.host.Msg().RemoteDesktopPhoneComputer()+" "+itoa(uint64(number))),
+				title: rdDisplayTitle(d, r.host.Tx().RemoteDesktopPhoneComputer()+" "+itoa(uint64(number))),
 				on:    st.target.Kind == "display" && st.target.DisplayID == d.ID && !r.remoteDesktopIsAppMode(st),
-				open:  func() { r.remoteDesktopShowScreen(d) },
 			})
 		}
 		if len(items) < 2 {
@@ -72,23 +72,33 @@ func (r *Controller) phoneItems(st *remoteDesktopState, id string) []rdPhoneItem
 			continue
 		}
 		icon := r.remoteDesktopAppIconBitmap(st, g.key, g.iconPNG)
-		for _, w := range g.windows {
-			if len(items) == rdPhoneMostWindows {
-				break
-			}
-			title := w.Title
-			if title == "" {
-				title = g.appName
-			}
-			active := st.appLib.activeAppWindow
+		active := st.appLib.activeAppWindow
+		for _, w := range g.windows[:min(len(g.windows), rdPhoneMostWindows)] {
 			items = append(items, rdPhoneItem{
-				key: rdPictureKey{window: w.ID}, title: title, icon: icon,
-				on:   active != nil && active.ID == w.ID && r.remoteDesktopIsAppMode(st),
-				open: func() { r.remoteDesktopShowApp(w) },
+				key: rdPictureKey{window: w.ID}, title: kit.FirstNonEmptyString(w.Title, g.appName), icon: icon,
+				on: active != nil && active.ID == w.ID && r.remoteDesktopIsAppMode(st),
 			})
 		}
 	}
 	return items
+}
+
+// openPhoneItem shows what a picture above the bar stands for.
+func (r *Controller) openPhoneItem(st *remoteDesktopState, key rdPictureKey) {
+	r.closePhonePanel(st)
+	kit.PlayTouchHapticLight()
+	if key.window == 0 {
+		if d, ok := rdDisplayByID(st.displays, key.display); ok {
+			r.remoteDesktopShowScreen(d)
+		}
+		return
+	}
+	for _, w := range st.windows {
+		if w.ID == key.window {
+			r.remoteDesktopShowApp(w)
+			return
+		}
+	}
 }
 
 // remoteDesktopShowScreen shows one of the computer's own screens as a whole.
@@ -106,170 +116,163 @@ func (r *Controller) remoteDesktopShowScreen(d kongproto.RemoteHostDisplay) {
 
 // bindPhoneHold opens an icon's windows once the finger rests on it, and
 // follows the finger from there.
-func (r *Controller) bindPhoneHold(c *ui.Context, st *remoteDesktopState, b ui.Element, s rdPhoneSlot) {
-	if s.id == rdSlotAllApps {
+func (r *Controller) bindPhoneHold(st *remoteDesktopState, b ui.Element, id string) {
+	if id == rdSlotAllApps {
 		return
 	}
-	hold := &st.phone.hold
-	var self ui.Handle
-	b.Bind(&self)
-	b.PointerPosition() // the finger stays with the icon wherever it goes
-	if hold.pressed == s.id {
-		if hold.at.IsZero() {
-			hold.at = c.Now() // the time is known only while drawing
-		}
-		if left := rdPhoneHoldAfter - c.Now().Sub(hold.at); left > 0 {
-			c.After(left)
-		} else {
-			hold.pressed = ""
-			if items := r.phoneItems(st, s.id); len(items) > 0 {
-				r.openPhonePanel(st, rdPhoneWindows)
-				hold.open, hold.picked, hold.taken = s.id, -1, true
-				kit.PlayTouchHapticLight(c)
-			}
-		}
-	}
-	b.HandleInput(func(ev ui.InputEvent) bool {
+	c, hold := ui.Current(), &st.phone.hold
+	b.DragAxis().OnPointer(func(ev ui.PointerEvent) {
+		following := hold.open == id && hold.taken
 		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button != 0 {
-				return false
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				hold.pressed, hold.at, hold.taken = id, c.Now(), false
 			}
-			hold.pressed, hold.at, hold.taken = s.id, time.Time{}, false
-			r.host.InvalidateAllWindows()
-			return true // the moves and the end come here too
-		case ui.InputPointerMove:
-			at := self.Bounds(c)
-			if hold.open != s.id || !hold.taken {
-				if hold.pressed == s.id && (ev.X < 0 || ev.Y < 0 || ev.X > at.W || ev.Y > at.H) {
-					hold.pressed = "" // it left before the windows came
+		case ui.PointerMove:
+			switch {
+			case following:
+				if picked := hold.itemAt(ev.Window); picked != hold.picked {
+					hold.picked = picked
+					if picked >= 0 {
+						kit.PlayTouchHapticSelection()
+					}
+					return
 				}
-				return true
+			case hold.pressed == id && !b.LayoutBounds().Contains(ev.Window):
+				hold.pressed = "" // it left before the windows came
+				return
 			}
-			if picked := hold.itemAt(c, at.X+ev.X, at.Y+ev.Y); picked != hold.picked {
-				hold.picked = picked
-				if picked >= 0 {
-					kit.PlayTouchHapticSelection(c)
-				}
-				r.host.InvalidateAllWindows()
-			}
-			return true
-		case ui.InputPointerUp:
+			live.Quiet()
+		default:
 			hold.pressed = ""
-			if hold.open != s.id || !hold.taken {
-				return false
+			if !following {
+				return
 			}
 			picked := hold.picked
 			hold.picked = -1
-			if ev.Canceled {
+			if ev.Kind == ui.PointerCancel {
 				hold.taken = false
-			} else if items := r.phoneItems(st, s.id); picked >= 0 && picked < len(items) {
-				r.closePhonePanel(st)
-				kit.PlayTouchHapticLight(c)
-				items[picked].open()
+			} else if items := r.phoneItems(st, id); picked >= 0 && picked < len(items) {
+				r.openPhoneItem(st, items[picked].key)
 			}
-			r.host.InvalidateAllWindows()
-			return true
 		}
-		return false
 	})
 }
 
-func (h *rdHoldState) itemAt(c *ui.Context, x, y float32) int {
-	for i := range h.items {
-		b := h.items[i].Bounds(c)
-		if b.W > 0 && x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+// followPhoneHold opens the windows of the icon that a finger rests on.
+func (r *Controller) followPhoneHold(st *remoteDesktopState) {
+	hold := &st.phone.hold
+	if hold.pressed == "" {
+		return
+	}
+	if left := rdPhoneHoldAfter - ui.Current().Now().Sub(hold.at); left > 0 {
+		live.Again(left)
+		return
+	}
+	id := hold.pressed
+	hold.pressed = ""
+	if len(r.phoneItems(st, id)) > 0 {
+		r.openPhonePanel(st, rdPhoneWindows)
+		hold.open, hold.picked, hold.taken = id, -1, true
+		kit.PlayTouchHapticLight()
+	}
+}
+
+func (h *rdHoldState) itemAt(at ui.Point) int {
+	for i, item := range h.items {
+		if b := item.LayoutBounds(); b.W > 0 && b.Contains(at) {
 			return i
 		}
 	}
 	return -1
 }
 
-func (r *Controller) renderPhoneWindows(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
+func (r *Controller) renderPhoneWindows(st *remoteDesktopState, a rdPhoneArgs) {
 	hold := &st.phone.hold
-	items := r.phoneItems(st, hold.open)
-	if len(items) == 0 {
-		st.phone.closePanel()
-		return
-	}
-	keys := make([]rdPictureKey, len(items))
-	for i := range items {
-		keys[i] = items[i].key
-	}
-	r.askPhonePictures(st, keys)
-	if len(hold.items) != len(items) {
-		hold.items = make([]ui.Handle, len(items))
-	}
-	r.renderPhoneDim(c, st)
-	perRow := min(3, len(items))
-	if len(items) == 4 {
-		perRow = 2
-	}
-	ui.Column(c.Key("rd-phone-windows")).Absolute().Left(8).Right(8).Bottom(8).Padding(12, 12, 10, 12).Gap(12).Radius(20).
-		Background(a.ch.popBg).Border(1, a.ch.popBorder).Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-		for from := 0; from < len(items); from += perRow {
-			row := items[from:min(len(items), from+perRow)]
-			ui.Row(c.Key("rd-phone-windows-" + itoa(uint64(from)))).FillWidth().Gap(9).Children(func() {
-				for i, item := range row {
-					r.renderPhoneWindow(c, st, a, item, rdPhonePictureAt{&hold.items[from+i], hold.picked == from+i, rdPhonePictureH(perRow)})
-				}
-				for i := len(row); i < perRow && from > 0; i++ {
-					ui.Box(c.Key("rd-phone-window-none-" + itoa(uint64(i)))).Grow(1).Basis(0)
-				}
-			})
+	items := live.Memo(func() []rdPhoneItem { return r.phoneItems(st, hold.open) })
+	keys := func() []rdPictureKey {
+		out := make([]rdPictureKey, len(items()))
+		for i, item := range items() {
+			out[i] = item.key
 		}
+		return out
+	}
+	live.Sync(func() {
+		if len(items()) == 0 {
+			st.phone.closePanel()
+			return
+		}
+		r.askPhonePictures(st, keys())
 	})
-}
-
-// rdPhonePictureAt is the place of one picture above the bar.
-type rdPhonePictureAt struct {
-	handle *ui.Handle
-	picked bool // the finger is on it
-	h      float32
-}
-
-func (r *Controller) renderPhoneWindow(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs, item rdPhoneItem, at rdPhonePictureAt) {
-	key := "rd-phone-window-" + itoa(uint64(item.key.window)) + "-" + itoa(uint64(item.key.display))
-	b := ui.ButtonBase(c.Key(key)).Bind(at.handle).Grow(1).Basis(0).MinWidth(0).Label(item.title).AccessSelected(item.on)
-	marked := at.picked || (item.on && st.phone.hold.picked < 0) || b.Pressed()
-	b.Children(func() {
-		ui.Column(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			frame := ui.Box(c).FillWidth().Height(at.h).Radius(10).Clip().Center().Background(a.ch.pillBg).Border(1, a.ch.popBorder)
-			if marked {
-				frame.Border(2.5, a.ch.accent)
+	r.renderPhoneDim(st)
+	ui.Column().Key("rd-phone-windows").Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(8), s.Padding(12, 12, 10, 12), s.Gap(12), s.Radius(20),
+		s.Background(a.ch.popBg), s.BorderWidth(1), s.BorderColor(a.ch.popBorder), s.Shadow(s.BoxShadow{Y: 16, Blur: 40, Color: s.RGBA(0, 0, 0, 0.5)})).Children(func() {
+		live.From(keys, func(keys []rdPictureKey) {
+			hold.items = make([]ui.Element, len(keys))
+			perRow := min(3, len(keys))
+			if len(keys) == 4 {
+				perRow = 2
 			}
-			frame.Children(func() {
-				if pic := st.phone.hold.pictures[item.key]; pic != nil && pic.bmp != nil {
-					ui.Image(c, pic.bmp).Fill().Fit(ui.Cover).ObjectPosition(0, 0) // where its title and its text begin
-				} else if item.icon != nil {
-					ui.Image(c, item.icon).Size(36, 36).Fit(ui.Contain)
-				} else {
-					kit.WSRemoteDesktopIcon.DrawView(c, 24, a.ch.fgFaint, kit.WSRemoteDesktopIcon.Weight, true)
-				}
-			})
-			col := a.ch.fgMuted
-			if marked {
-				col = a.ch.fgPrimary
+			for from := 0; from < len(keys); from += perRow {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Start)).Children(func() {
+					for i := from; i < from+perRow; i++ {
+						if i < len(keys) {
+							hold.items[i] = r.renderPhoneWindow(st, a, i, keys[i], rdPhonePictureH(perRow), func() rdPhoneItem {
+								if now := items(); i < len(now) {
+									return now[i]
+								}
+								return rdPhoneItem{key: keys[i]}
+							})
+						} else if from > 0 {
+							ui.Box().Style(s.Grow(1), s.Basis(0))
+						}
+					}
+				})
 			}
-			ui.Text(c, item.title).MaxWidthPercent(100).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(col).SingleLine().Ellipsis("…")
 		})
 	})
-	b.OnClick(func() {
-		r.closePhonePanel(st)
-		kit.PlayTouchHapticLight(c)
-		item.open()
+}
+
+func (r *Controller) renderPhoneWindow(st *remoteDesktopState, a rdPhoneArgs, i int, key rdPictureKey, h float32, now func() rdPhoneItem) ui.Element {
+	hold := &st.phone.hold
+	title, on := live.Of(func() string { return now().title }), live.Of(func() bool { return now().on })
+	b := ui.ButtonBase().Key("rd-phone-window-" + itoa(uint64(key.window)) + "-" + itoa(uint64(key.display))).Label(title).AccessSelected(on)
+	down := kit.Down(b)
+	marked := live.Of(func() bool { return hold.picked == i || on() && hold.picked < 0 || down() })
+	return b.Style(s.Direction(s.Vertical), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(7), s.Align(s.Center), rdInk(kit.FontBody, kit.WeightMedium, a.ch.fgMuted),
+		kit.Holds(marked, s.TextColor(a.ch.fgPrimary))).
+		OnClick(func() { r.openPhoneItem(st, key) }).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(h), s.Radius(10), s.Overflow(s.Clip), rdCenter(), s.Background(a.ch.pillBg),
+			s.BorderWidth(1), s.BorderColor(a.ch.popBorder), s.When(marked, s.BorderWidth(2.5), s.BorderColor(a.ch.accent))).Children(func() {
+			type looks struct{ picture, icon *ui.Bitmap }
+			live.From(func() looks {
+				if pic := hold.pictures[key]; pic != nil && pic.bmp != nil {
+					return looks{picture: pic.bmp}
+				}
+				return looks{icon: now().icon}
+			}, func(show looks) {
+				switch {
+				case show.picture != nil:
+					// Where its title and its text begin.
+					ui.Image(show.picture).Fit(ui.Cover).ObjectPosition(0, 0).Style(rdFill())
+				case show.icon != nil:
+					ui.Image(show.icon).Fit(ui.Contain).Style(rdSize(36, 36))
+				default:
+					kit.WSRemoteDesktopIcon.DrawView(24, a.ch.fgFaint, kit.WSRemoteDesktopIcon.Weight, true)
+				}
+			})
+		})
+		rdLabel(title).Style(s.MaxWidth(s.Percent(100)))
 	})
 }
 
 // renderPhoneDim darkens the picture under a panel. A tap on it closes the
 // panel.
-func (r *Controller) renderPhoneDim(c *ui.Context, st *remoteDesktopState) {
-	dim := ui.Box(c.Key("rd-phone-dim")).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.45))
-	dim.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown {
+func (r *Controller) renderPhoneDim(st *remoteDesktopState) {
+	ui.Box().Key("rd-phone-dim").Style(rdCover(), s.Background(s.RGBA(0, 0, 0, 0.45))).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
 			r.closePhonePanel(st)
 		}
-		return true
 	})
 }
 

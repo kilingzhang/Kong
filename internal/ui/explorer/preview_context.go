@@ -4,13 +4,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/egoist/mygo/ui"
-
-	"kong/locales"
 
 	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
@@ -227,7 +222,7 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 	}
 
 	var tokenize []int
-	walk := func(dir string, depth int) {}
+	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
 		if depth > skillResourceDepth || len(resources) >= skillResourceMax {
 			return
@@ -323,134 +318,4 @@ func isTokenizablePreviewPath(path string) bool {
 		return true
 	}
 	return false
-}
-
-func (ex *Controller) openPreviewFileFromCard(c *ui.Context, blockID string, fp *filePreviewPane, path string) {
-	if fp == nil || path == "" || path == fp.path {
-		return
-	}
-	ex.followPreviewLink(blockID, fp, kit.FilePreviewTarget{Path: path})
-	if c != nil {
-		c.Services().Invalidate()
-	}
-}
-
-func (ex *Controller) renderSkillResources(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
-	if len(fm.Resources) == 0 && len(fm.MissingRefs) == 0 {
-		return
-	}
-	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.FilePreviewSkillResources()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
-		if fm.FolderTokens > 0 {
-			ui.Text(c, tx.FilePreviewSkillFolderTokens(formatTokenCount(fm.FolderTokens))).
-				FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
-		}
-	})
-	maxRows := min(len(fm.Resources), 8)
-	for i := 0; i < maxRows; i++ {
-		res := fm.Resources[i]
-		row := ui.ButtonBase(c.Key("fp-skill-res-"+blockID+"-"+strconv.Itoa(i))).FillWidth().Height(24).
-			Padding(0, 6).Radius(5).Gap(6).AlignItems(ui.Center).Label(res.RelPath)
-		if row.Hovered() {
-			row.Background(p.Hover)
-		}
-		row.Children(func() {
-			kit.FilePreviewIconForPath(res.AbsPath).StandardView(c, p.Muted)
-			ui.Text(c, res.RelPath).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Text).
-				SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-			if res.Referenced {
-				ui.Text(c, "•").FontSize(kit.FontCaption).TextColor(p.Accent).SingleLine()
-			}
-			if res.Tokens > 0 {
-				ui.Text(c, tx.FilePreviewStatusTokens(formatTokenCount(res.Tokens))).
-					FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
-			}
-			ui.Text(c, kit.FormatByteSize(res.Size)).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
-		})
-		row.OnClick(func() { ex.openPreviewFileFromCard(c, blockID, fp, res.AbsPath) })
-	}
-	if len(fm.Resources) > maxRows {
-		ui.Text(c, "+"+strconv.Itoa(len(fm.Resources)-maxRows)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
-	}
-	if len(fm.MissingRefs) > 0 {
-		ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-			Background(p.DangerContainer).Children(func() {
-			kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
-			ui.Text(c, tx.FilePreviewSkillMissingRefs(len(fm.MissingRefs))).
-				FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
-			ui.Text(c, strings.Join(fm.MissingRefs, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
-				TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
-		})
-	}
-}
-
-func (ex *Controller) renderAgentContextCard(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, ctx *agentContextPreview) {
-	if ctx == nil {
-		return
-	}
-	card := ui.Column(c.Key("fp-agent-ctx-"+blockID)).FillWidth().Padding(14).Gap(10).Radius(12).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border)
-	card.Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(34, 34).Radius(9).Center().Shrink(0).
-				Background(p.InfoContainer).Border(0.5, p.Info.Alpha(0.25)).Children(func() {
-				kit.ContextIcon.StandardView(c, p.InfoOnContainer)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.FilePreviewAgentContext()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-				ui.Text(c, tx.FilePreviewAgentContextSummary(len(ctx.Files), formatTokenCount(ctx.TotalTokens))).
-					FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
-			})
-		})
-		for i, file := range ctx.Files {
-			if i >= 8 {
-				break
-			}
-			file := file
-			row := ui.ButtonBase(c.Key("fp-agent-ctx-file-"+blockID+"-"+strconv.Itoa(i))).FillWidth().Height(24).
-				Padding(0, 6).Radius(5).Gap(6).AlignItems(ui.Center).Label(file.DisplayPath).Tooltip(file.DisplayPath)
-			if !file.Root && row.Hovered() {
-				row.Background(p.Hover)
-			}
-			row.Children(func() {
-				kit.FilePreviewIconForPath(file.Path).StandardView(c, p.Muted)
-				ui.Text(c, file.DisplayPath).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Text).
-					SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-				if file.Root {
-					ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(kit.FontMicro).TextColor(p.Accent).SingleLine()
-				} else {
-					ui.Text(c, tx.FilePreviewStatusTokens(formatTokenCount(file.Tokens))).
-						FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
-				}
-			})
-			if !file.Root {
-				row.OnClick(func() { ex.openPreviewFileFromCard(c, blockID, fp, file.Path) })
-			}
-		}
-		if len(ctx.Files) > 8 {
-			ui.Text(c, "+"+strconv.Itoa(len(ctx.Files)-8)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
-		}
-		if len(ctx.Missing) > 0 {
-			ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-				Background(p.DangerContainer).Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
-				ui.Text(c, tx.FilePreviewAgentContextMissing(len(ctx.Missing))).
-					FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
-				ui.Text(c, strings.Join(ctx.Missing, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
-					TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
-			})
-		}
-		if len(ctx.DuplicateSections) > 0 {
-			tip := strings.Join(ctx.DuplicateSections, "\n")
-			ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-				Background(p.WarningContainer).Tooltip(tip).Children(func() {
-				kit.StatusBlockedIcon.StandardView(c, p.WarningOnContainer)
-				ui.Text(c, tx.FilePreviewAgentContextDuplicates(len(ctx.DuplicateSections))).
-					FontSize(kit.FontCaption).TextColor(p.WarningOnContainer).SingleLine().MinWidth(0).Grow(1)
-				ui.Text(c, strings.Join(ctx.DuplicateSections, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
-					TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
-			})
-		}
-	})
 }

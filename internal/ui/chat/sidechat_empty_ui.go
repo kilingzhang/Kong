@@ -3,9 +3,10 @@ package chat
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -34,62 +35,37 @@ func sideChatComposerEmpty(pv *PaneView) bool {
 		!pv.Creating.CreatingSession
 }
 
-// renderSideChatEmptyState draws the side chat's empty state. When the composer
-// is untouched, it also offers one-click questions that start the first turn.
-func (a *Controller) renderSideChatEmptyState(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	sess agentproto.Session, blk *kit.UIBlock, pv *PaneView,
-) {
-	touch := kit.UsesTouchControls(c)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	hasParent := false
-	if parent, ok := a.AgentFindSession(sess.Lineage.ParentSessionID); ok && parent.ArchivedAt == nil {
-		hasParent = true
-	}
-	showSuggestions := hasParent && sideChatComposerEmpty(pv)
-
-	ui.Column(c.Key("chat-session-empty-"+sess.ID)).FillWidth().Padding(40, 18, 26, 18).Gap(9).AlignItems(ui.Center).Children(func() {
-		kit.RenderEmptyMark(c, p)
-		ui.Text(c, tx.AgentSideChatEmpty()).FontSize(kit.FontReading).TextColor(tones.Secondary).TextAlign(ui.Center)
-		ui.Text(c, tx.AgentSideChatRunsBeside()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
-			TextAlign(ui.Center).MaxWidth(280)
-		if showSuggestions {
-			ui.Column(c.Key("sidechat-suggestions-"+blk.ID)).FillWidth().MaxWidth(296).Gap(6).
-				Padding(12, 0, 0, 0).Children(func() {
-				for _, suggestion := range sideChatSuggestions(tx) {
-					a.renderSideChatSuggestion(c, p, tones, disableMotion, touch, blk.ID, suggestion)
+// sideChatBegins is a side chat in which nothing was said. While the message box
+// is untouched, it offers questions that begin the chat with one press.
+func (cp chatPane) sideChatBegins() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(40, 18, 26, 18), s.Gap(9), s.Align(s.Center)).Children(func() {
+		kit.RenderEmptyMark(cp.P)
+		ui.Text(cp.Tx.AgentSideChatEmpty()).Style(s.FontSize(kit.FontReading), s.TextColor(cp.Tones.Secondary), s.TextAlign(s.Center))
+		ui.Text(cp.Tx.AgentSideChatRunsBeside()).Style(s.FontSize(kit.FontLabel), s.TextColor(cp.Tones.Tertiary), s.TextAlign(s.Center), s.MaxWidth(280))
+		live.Show(func() bool {
+			parent, ok := cp.AgentFindSession(cp.Sess().Lineage.ParentSessionID)
+			return ok && parent.ArchivedAt == nil && sideChatComposerEmpty(cp.Pv)
+		}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(296), s.Gap(6), s.PaddingTop(12)).Children(func() {
+				for _, one := range sideChatSuggestions(cp.Tx) {
+					cp.sideChatSuggestion(one)
 				}
 			})
-		}
+		})
 	})
 }
 
-func (a *Controller) renderSideChatSuggestion(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, disableMotion, touch bool,
-	blockID string, suggestion sideChatSuggestion,
-) {
-	rowH := float32(30)
-	if touch {
-		rowH = 38
-	}
-	button := ui.ButtonBase(c.Key("sidechat-suggest-"+blockID+"-"+suggestion.id)).
-		FillWidth().MinHeight(rowH).Height(rowH).Radius(8).Padding(0, 10).Gap(8).AlignItems(ui.Center).
-		Border(0.5, tones.CardBorder).Background(tones.CardBg).
-		Label(suggestion.prompt).Tooltip(suggestion.prompt)
-	if button.Pressed() {
-		button.Background(p.Pressed)
-	} else if kit.TouchHover(c, button) {
-		button.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, button, 0.98, disableMotion)
-	button.Children(func() {
-		kit.AgentSparkIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, suggestion.prompt).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+func (cp chatPane) sideChatSuggestion(one sideChatSuggestion) {
+	btn := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(kit.MapBoolFloat(kit.UsesTouchControls(), 38, 30)), s.Radius(8), s.Padding(0, 10), s.Gap(8), s.Justify(s.Start),
+		s.BorderWidth(.5), s.BorderColor(cp.Tones.CardBorder), s.Background(cp.Tones.CardBg), kit.Hovered(s.Background(cp.P.Hover)), s.Pressed(s.Background(cp.P.Pressed))).
+		Label(one.prompt).Tooltip(one.prompt)
+	kit.ApplyTouchPressScale(btn, .98, kit.MotionContextDisabled())
+	btn.Children(func() {
+		kit.AgentSparkIcon.StandardView(cp.P.Accent).Style(s.NoShrink(true))
+		ui.Text(one.prompt).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(cp.Tones.Secondary), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
-	button.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		a.AgentSubmitOrSteer(blockID, suggestion.prompt)
-		c.Services().Invalidate()
+	btn.OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		cp.AgentSubmitOrSteer(cp.Blk.ID, one.prompt)
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -73,13 +74,13 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
 		tx := locales.In("en")
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			d.renderConnIngressCard(c, p, tx, ui.Hex("#ffffff"))
-			d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), remotePeer, nil)
-			d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), studioPeer, nil)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			d.renderConnIngressCard(p, tx, s.Hex("#ffffff"))
+			d.renderConnPeerCard(p, tx, s.Hex("#ffffff"), remotePeer, nil)
+			d.renderConnPeerCard(p, tx, s.Hex("#ffffff"), studioPeer, nil)
 		})
 	}, 620, 620)
 	tt.Frame()
@@ -106,10 +107,10 @@ func TestConnectionsMonitorOrphanMediaCardUsesDisplayDeviceNames(t *testing.T) {
 	d := New(fh)
 	d.ensureConnRates()
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
 		tx := locales.In("en")
-		d.renderConnOrphanMediaCard(c, p, tx, ui.Hex("#ffffff"), MediaLinkInfo{
+		d.renderConnOrphanMediaCard(p, tx, s.Hex("#ffffff"), MediaLinkInfo{
 			Key:           "rd-kong-studio",
 			RecordID:      "rec-studio",
 			HostID:        "host-studio",

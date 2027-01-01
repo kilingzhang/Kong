@@ -109,7 +109,7 @@ func TestThreadDetailsUsageSectionReadsSpendAsMoney(t *testing.T) {
 				a.gwMgr().SetThreadDetailsItemVisible(id, false)
 			}
 
-			tt := testpreview.NewTester(t, a.view, 1360, 840)
+			tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 			waitText := func(want string) {
 				t.Helper()
@@ -125,7 +125,7 @@ func TestThreadDetailsUsageSectionReadsSpendAsMoney(t *testing.T) {
 			}
 
 			// The card fetches the limits itself once the section is visible.
-			waitText(a.msg().TdItemUsageLimits())
+			waitText(a.tx().TdItemUsageLimits())
 			waitText(tc.want)
 			if got := gw.CallCount("usage.limits"); got == 0 {
 				t.Fatalf("usage.limits RPC calls = %d, want at least 1", got)
@@ -210,7 +210,7 @@ func TestThreadDetailsUsageSectionShowsTheAccountOfTheChat(t *testing.T) {
 			}
 			a.chatCtrl().ApplyAgentIndex(idx)
 
-			tt := testpreview.NewTester(t, a.view, 1360, 840)
+			tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 			last := tc.want[len(tc.want)-1]
 			for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && !tt.HasText(last); time.Sleep(10 * time.Millisecond) {

@@ -1,104 +1,205 @@
 package workspace
 
 import (
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"log"
-	"math"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.Element, args DesktopWorkspaceArgs) {
-	t, p, m, windowW, h := args.Theme, args.Pal, args.Met, args.WindowW, args.H
-	tx := w.host.Tx(c)
-	shown := !w.host.Collapsed()
-	progress := kit.SidebarProgress(shell, kit.BoolToFloat(shown), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
-	if !w.host.Collapsed() && progress >= .999 && !w.EnsureLayout().InPage() {
-		w.resizeSidebar(c, h)
-	} else if w.SidebarDrag.SidebarDragging {
-		w.SidebarDrag.SidebarDragging = false
-		if w.SplitResize.NodeID == "__sidebar__" {
-			w.SplitResize = WorkspaceResizeState{}
+// RenderShell draws the frame of the window: the column of sides, the list of the
+// side the user is on, and the panes. A narrow window has the first two in a
+// drawer, and a phone has pages instead. It takes the room it is given.
+func (w *Controller) RenderShell(t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
+	d := w.pen(t, p, m)
+	live.From(w.UsesPhoneSessionRoot, func(phone bool) {
+		if phone {
+			d.renderPhone()
+			return
 		}
-		w.host.PreferencesChanged()
+		d.renderWindow()
+	})
+}
+
+// shell is the frame of a window that is not as narrow as a phone.
+type shell struct {
+	*pen
+	// barH is the height of the title bar.
+	barH func() float32
+	// column and list are how much of the column of sides and of the list shows.
+	column, list *ui.Animated
+	// peeks is whether the folded column shows for a moment.
+	peeks ui.Signal[bool]
+	at    func() shellPlaces
+}
+
+// shellPlaces is where the parts of the frame stand, from the left.
+type shellPlaces struct {
+	// column and list are the widths that show, and listW the width the list is
+	// laid out at.
+	column, list, listW float32
+	// mark is where Kong's mark starts in the title bar while the column does not
+	// have it, markShown how much of it there is, and name how much of its name.
+	mark, markShown, name float32
+	// listButton is where the button starts that folds the list away.
+	listButton float32
+	// titleRoom is what the buttons take at the left of the content's title bar.
+	titleRoom float32
+}
+
+func (f *shell) compact() bool { return f.NavA.CompactWorkspace }
+
+// hasList reports whether the list belongs beside the content: not in a narrow
+// window, and not beside a page.
+func (f *shell) hasList() bool { return !f.compact() && !f.EnsureLayout().InPage() }
+
+func (f *shell) places() (at shellPlaces) {
+	if f.compact() {
+		return at
 	}
-	_, safeRight, _, safeLeft := c.SafeArea()
-	contentW := max(float32(0), windowW-safeLeft-safeRight)
-	// A page has no list beside it.
-	list := !w.EnsureLayout().InPage()
-	if !list {
-		progress = 1
-	}
-	sidebarW := w.EffectiveSidebarWidth(contentW)
-	width := max(float32(0), sidebarW*progress)
-	columnShown := kit.SideColumnProgress(shell, kit.BoolToFloat(!w.SideColumnHidden()), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
-	columnTaken := SideColumnWidth * columnShown
-	columnToggle, markShown := w.sideColumnTogglePlace(c, h, columnShown)
+	size, usable := kit.WorkspaceControlSize(28), f.host.Viewport().UsableW
+	shown := max(0, f.column.Get())
+	at.listW, at.column = f.EffectiveSidebarWidth(usable), SideColumnWidth*shown
 	// The window's buttons, then Kong's mark while the column does not have it,
 	// then the list's button while that is folded away. What reaches into the
 	// content is left free in its header.
-	buttonsEnd, contentLeft := w.windowButtonsWidth(c), columnTaken
-	buttonsEnd += (columnToggle + w.TouchControlSize(c, 28) - buttonsEnd) * markShown
-	listToggle := max(buttonsEnd+4, columnTaken+8)
-	if list {
-		contentLeft += width
-		listToggle = max(listToggle, contentLeft-w.TouchControlSize(c, 28)-8)
-		buttonsEnd = listToggle + w.TouchControlSize(c, 28)
-	}
-	titleRoom := max(0, buttonsEnd-contentLeft)
-	beside := ui.Transparent
-	if !list || width < 1 {
-		_, beside, _, _ = w.host.MainSurfaces(t, p)
-	}
-	shell.Children(func() {
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			if columnShown > 0 {
-				ui.Box(c.Key("side-column-slot")).Width(columnTaken).Shrink(0).Clip().Children(func() {
-					ui.Column(c).Width(SideColumnWidth).FillHeight().Margin(0, 0, 0, columnTaken-SideColumnWidth).Children(func() {
-						w.renderSideColumn(c, t, p, sideColumnArgs{barH: h, width: SideColumnWidth, beside: beside})
-					})
-				})
-			}
-			if !list {
-				w.RenderContentSlot(c, t, p, m, h, titleRoom)
-				return
-			}
-			ui.Box(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Width(width).Shrink(0).Clip().Children(func() {
-				ui.Column(c).Width(sidebarW).FillHeight().Margin(0, 0, 0, width-sidebarW).Children(func() { w.Sidebar(c, t, p, m, h) })
-			})
-			w.host.TrackLayoutGuide(tx.LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
-			w.RenderContentSlot(c, t, p, m, h, titleRoom)
-		})
-	})
-	if list {
-		w.toggle(c, t, p, m, h, listToggle)
-	}
-	name := float32(0)
-	if list {
+	at.mark, at.markShown = f.markPlace(f.barH(), shown)
+	buttons, content := f.windowButtonsWidth(), at.column
+	buttons += (at.mark + size - buttons) * at.markShown
+	at.listButton = max(buttons+4, at.column+8)
+	if f.hasList() {
+		out := max(0, f.list.Get())
+		at.list = at.listW * out
+		content += at.list
+		at.listButton = max(at.listButton, content-size-8)
+		buttons = at.listButton + size
 		// The name goes before the list is folded, and stays out of a list
 		// without room for it.
-		right := w.TouchControlSize(c, 28) + 8
-		if w.UseTouchUI(c) {
-			right += w.TouchControlSize(c, 28) + 4 // New Chat
+		right := size + 8
+		if f.touch {
+			right += size + 4 // New Chat
 		}
-		if columnToggle-columnTaken+w.TouchControlSize(c, 28)+52 <= sidebarW-right {
-			name = max(0, min(1, progress*3-2))
+		if at.mark-at.column+size+52 <= at.listW-right {
+			at.name = max(0, min(1, out*3-2))
 		}
 	}
-	w.renderSidePeek(c, shell, t, p, h, columnShown)
-	w.sideColumnToggle(c, t, p, h, columnToggle, name, markShown)
+	at.titleRoom = max(0, buttons-content)
+	return at
 }
 
-// RenderContentSlot draws the content. titleRoom is what the window's buttons
-// take at the left of its title bar.
-func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topH, titleRoom float32) {
-	slot := ui.Box(c.Key("content-slot")).Grow(1).MinHeight(0).MinWidth(0)
-	slot.HandleInput(func(ev ui.InputEvent) bool {
-		return w.host.HandleContentHistoryGesture(c, ev)
+func (d *pen) renderWindow() {
+	mode := kit.MotionContextMode()
+	f := &shell{pen: d, barH: live.Of(func() float32 { return d.TitleBarHeight(d.m) })}
+	f.column = kit.SidebarProgress(func() bool { return !d.SideColumnHidden() }, mode)
+	f.list = kit.SidebarProgress(func() bool { return !d.host.Collapsed() }, mode)
+	f.at = live.Memo(f.places)
+	frame := ui.Box().Key("shell-frame").Style(filled)
+	if !d.touch {
+		frame.OnScroll(d.swipeSidebar)
+	}
+	frame.Children(func() {
+		ui.Row().Style(filled, s.Align(s.Stretch)).Children(func() {
+			live.Show(func() bool { return f.at().column > 0 }, f.renderColumn)
+			live.Show(func() bool { return f.at().list > 0 }, f.renderList)
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				live.Show(func() bool { return f.compact() && f.togglePane() == "" }, f.renderCompactBar)
+				d.renderContent(f.barH, func() float32 { return f.at().titleRoom })
+			})
+		})
+		live.Show(f.hasList, func() {
+			f.renderListButton()
+			live.Show(func() bool { return f.list.Get() >= .999 }, f.renderListGrip)
+		})
+		f.renderPeek()
+		live.Show(func() bool { return f.at().markShown > 0.001 }, f.renderMark)
+		live.Show(f.compact, f.renderDrawer)
 	})
+}
+
+// TitleBar is what the window's own buttons take of its title bar, on a computer.
+func (w *Controller) TitleBar() ui.TitleBar {
+	if !w.IsDesktopPlatform() {
+		return ui.TitleBar{}
+	}
+	return ui.Current().TitleBar().Get()
+}
+
+// TitleBarHeight is the height of the title bar, which has the header of the
+// panes at the top.
+func (w *Controller) TitleBarHeight(m kit.UIMetrics) float32 {
+	if vp := w.host.Viewport(); vp.IsShort() && vp.KeyboardOpen {
+		return 36
+	}
+	return kit.WorkspaceControlSize(max(w.TitleBar().Height, m.PaneHeaderHeight))
+}
+
+// renderContent draws the panes. A swipe on a trackpad goes back and forth
+// through what they showed. titleRoom is what the window's buttons take at the
+// left of its title bar.
+func (d *pen) renderContent(barH, titleRoom func() float32) {
+	slot := ui.Box().Key("content-slot").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0))
+	// An element that hears of scrolling takes a finger that drifts from the
+	// button beneath it, so nothing listens where no trackpad is.
+	if d.IsDesktopPlatform() && !kit.HasTouchPointer() {
+		slot.OnScroll(d.host.HandleContentHistoryGesture)
+	}
 	slot.Children(func() {
-		w.WorkspaceLayoutView(c, t, p, m, topH, titleRoom)
-		w.host.HistorySwipeOverlay(c, p)
+		d.workspace(barH, titleRoom)
+		d.host.HistorySwipeOverlay(d.p)
+	})
+}
+
+// slot is room for a part as it folds away to the left: wide what shows of it, and
+// whole what it is laid out at.
+func slot(key string, wide, whole func() float32, part func()) ui.Element {
+	return ui.Box().Key(key).Style(s.Width(wide), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Width(whole), s.Height(s.Fill), s.NoShrink(true), s.MarginLeft(func() float32 { return wide() - whole() })).Children(part)
+	})
+}
+
+func (f *shell) renderColumn() {
+	// Next to the content the column goes on with its title bar.
+	beside := live.Of(func() s.Color {
+		if at := f.at(); f.hasList() && at.list >= 1 {
+			return s.Color{}
+		}
+		_, active, _, _ := f.host.MainSurfaces(f.t, f.p)
+		return active
+	})
+	slot("side-column-slot", func() float32 { return f.at().column }, live.Just(SideColumnWidth), func() {
+		f.renderSideColumn(sideColumn{barH: f.barH, width: live.Just(SideColumnWidth), beside: beside})
+	})
+}
+
+func (f *shell) renderList() {
+	el := slot("sidebar-slot", func() float32 { return f.at().list }, func() float32 { return f.at().listW }, func() { f.renderSidebar(f.barH) })
+	f.host.TrackLayoutGuide(f.tx.LayoutGuidesSidebar, el)
+}
+
+// renderCompactBar draws the title bar of a narrow window whose panes have no
+// place for the button of the sidebar.
+func (f *shell) renderCompactBar() {
+	bar := ui.Row().Key("compact-chrome").Style(s.Height(f.barH), s.NoShrink(true), s.PaddingRight(8), s.PaddingLeft(live.Of(func() float32 { return max(8, f.TitleBar().Left+8) })))
+	if f.IsDesktopPlatform() {
+		bar.DragWindow()
+	}
+	bar.Children(func() {
+		live.From(func() string {
+			if f.NavA.PhoneWorkspace && f.CanPopCompactPane() {
+				return f.EnsureLayout().ActiveWindow().FocusedBlockID
+			}
+			return ""
+		}, func(over string) {
+			if over != "" {
+				f.renderPaneBack(over)
+				return
+			}
+			f.renderSidebarToggle(false)
+		})
 	})
 }
 
@@ -106,228 +207,134 @@ func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette
 // bar.
 const SidebarBodyTop = float32(8)
 
-func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
-	phoneRoot := w.UsesPhoneSessionRoot()
-	vp := w.host.Viewport()
-	topInset := float32(0)
-	rowH := barHeight
-	sidebarSurface, _, _, _ := w.host.MainSurfaces(t, p)
-	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
-	if phoneRoot {
-		// phone-home-root already paints the active canvas edge-to-edge underneath Sidebar.
-		topInset = kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
-		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
-		if !w.IsDesktopPlatform() {
-			rowH = kit.PhoneTopBarRowHeight
+// renderSidebar draws the list of the side the user is on, under its part of the
+// title bar. Kong's mark is at the top of the column of sides beside it.
+func (d *pen) renderSidebar(barH func() float32) {
+	surface, _, _, _ := d.host.MainSurfaces(d.t, d.p)
+	desktop := d.IsDesktopPlatform()
+	// Over the native material the sidebar is a translucent step, not a fill, so
+	// the desktop keeps showing through it.
+	ui.Column().Key("sidebar").Style(filled, s.Background(surface)).Children(func() {
+		bar := ui.Box().Key("sidebar-titlebar").Style(s.Height(barH), s.NoShrink(true))
+		if desktop {
+			bar.DragWindow()
 		}
-		barHeight = topInset + rowH
-	} else if sidebarSurface.A > 0 {
-		// Over the native material the sidebar is a translucent step, not a
-		// fill, so the desktop keeps showing through it.
-		side.Background(sidebarSurface)
-	}
-	side.Children(func() {
-		titleBarBox := ui.Box(c.Key("sidebar-titlebar")).FillWidth().Height(barHeight).Shrink(0)
-		if w.IsDesktopPlatform() {
-			titleBarBox.DragWindow()
-		}
-		titleBarBox.Children(func() {
-			if phoneRoot {
-				tx := w.host.Tx(c)
-				disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-				ui.Row(c.Key("phone-sessions-topbar")).Fill().
-					Padding(topInset, 14+vp.SafeRight, 0, 14+vp.SafeLeft).
-					Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
-						Key:           "sidebar-brand-row",
-						Title:         tx.MobileTabSessions(),
-						Theme:         t,
-						Palette:       p,
-						Running:       w.host.AnySessionRunning(),
-						DisableMotion: disableMotion,
-						Height:        w.TouchControlSize(c, 28),
-						OnClick: func() {
-							if w.host.SidebarListScrollY() > 1 {
-								w.TouchHapticLight(c)
-								w.host.ScrollSidebarListToTop(disableMotion)
-								c.Invalidate()
-							}
-						},
-					})
-					w.host.MobileRenderSessionsScope(c, t, p)
-					ui.Spacer(c)
-					ui.Row(c.Key("phone-sessions-top-actions")).Gap(kit.PhoneTopBarActionGap).
-						Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-						w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", disableMotion, w.host.MobileSessionsFilter(c, t, p))
-					})
-				})
-				if w.host.SidebarListScrollY() > 2 {
-					kit.ApplyMobileTopBarFrostedGlass(c, titleBarBox, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), w.host.Material() == 0)
-				}
-				return
-			}
-			// Kong's mark is at the top of the column of sides beside it.
-			if w.NavA.CompactWorkspace {
-				size := w.TouchControlSize(c, 28)
-				if w.UseTouchUI(c) {
-					tx := w.host.Tx(c)
-					ui.Row(c.Key("compact-sidebar-top-actions")).Absolute().Top((barHeight - size) / 2).Right(8).Gap(2).AlignItems(ui.Center).Children(func() {
-						newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Size(size, size).Radius(8).Center().Shrink(0).
-							Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
-						col := p.Muted
-						if newBtn.Pressed() {
-							newBtn.Background(p.Pressed)
-							col = p.Text
-						} else if kit.TouchHover(c, newBtn) {
-							newBtn.Background(p.Hover)
-							col = p.Text
-						}
-						kit.ApplyTouchPressScale(c, newBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-						newBtn.Children(func() { kit.AgentSquarePenIcon.StandardView(c, col) })
-						newBtn.OnClick(func() {
-							w.TouchHapticSelection(c)
-							w.NavA.CompactSidebarOpen = false
-							w.host.TriggerShortcutNewSession()
-						})
-						w.CompactSidebarToggle(c, p, true)
-					})
-				} else {
-					w.CompactSidebarToggle(c, p, true).Absolute().Top((barHeight - size) / 2).Right(8)
-				}
-			} else if w.UseTouchUI(c) {
-				size := w.TouchControlSize(c, 28)
-				tx := w.host.Tx(c)
-				rightOffset := size + 12
-				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight-size)/2).Right(rightOffset).
-					Size(size, size).Radius(8).Center().Shrink(0).
-					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
-				col := p.Muted
-				if newBtn.Pressed() {
-					newBtn.Background(p.Pressed)
-					col = p.Text
-				} else if kit.TouchHover(c, newBtn) {
-					newBtn.Background(p.Hover)
-					col = p.Text
-				}
-				kit.ApplyTouchPressScale(c, newBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-				newBtn.Children(func() { kit.AgentSquarePenIcon.StandardView(c, col) })
-				newBtn.OnClick(func() {
-					w.TouchHapticSelection(c)
-					w.host.TriggerShortcutNewSession()
-				})
-			}
+		bar.Children(func() {
+			live.From(func() bool { return d.NavA.CompactWorkspace }, func(drawer bool) { d.renderSidebarButtons(barH, drawer) })
 		})
-		// The title-bar row above already occupies the area where macOS reveals
-		// the traffic-light capsule in full screen, so the search header stays
-		// tied to it instead of reserving a second band.
-		topPadding := float32(2)
-		if w.IsDesktopPlatform() && !phoneRoot {
-			w.titleBarLine(c, t, p).Top(barHeight - .5)
-			topPadding = SidebarBodyTop
+		// The title bar above already takes the area where macOS shows the
+		// window's buttons in full screen, so the search stays close to it.
+		top := float32(2)
+		if desktop {
+			d.titleBarLine(func() float32 { return barH() - .5 })
+			top = SidebarBodyTop
 		}
-		if phoneRoot {
-			topPadding = 0
+		d.host.RenderSidebarBody(d.p, live.Just(top))
+		// One point of line separates the glass of the sidebar from the pane in
+		// both schemes: lit in dark mode, and a subtle dark hairline in light mode.
+		edge, width := d.host.SidebarEdgeColor(d.t.Dark, d.p)
+		live.Show(func() bool { return edge.A > 0 && !d.NavA.CompactWorkspace }, func() {
+			ui.Box().Key("sidebar-edge").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(width), s.Background(edge)).IgnoreInput(true)
+		})
+	})
+}
+
+// renderSidebarButtons draws what stands at the right of the sidebar's title bar:
+// for a finger the button of a new chat, and in the drawer of a narrow window the
+// one that closes it.
+func (d *pen) renderSidebarButtons(barH func() float32, drawer bool) {
+	if !drawer && !d.touch {
+		return
+	}
+	size := kit.WorkspaceControlSize(28)
+	right := float32(8)
+	if !drawer {
+		right = size + 12 // the button that folds the list away
+	}
+	ui.Row().Key("compact-sidebar-top-actions").Style(s.Position(s.Absolute), s.Right(right), s.Gap(2), s.Top(func() float32 { return (barH() - size) / 2 })).Children(func() {
+		if d.touch {
+			d.barButton("sidebar-top-new-chat", d.tx.SidebarNewChat(), kit.AgentSquarePenIcon, size, d.p.Muted).OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				d.NavA.CompactSidebarOpen = false
+				d.host.TriggerShortcutNewSession()
+			})
 		}
-		w.host.RenderSidebarBody(c, t, p, m, topPadding)
-		// The reference app separates the glass sidebar from the pane with a one point line
-		// in both schemes: a lit line in dark mode and a subtle dark hairline
-		// in light mode reinforcing the sidebar's tonal step.
-		edge, edgeWidth := w.host.SidebarEdgeColor(t.Dark, p)
-		if edge.A > 0 && !w.NavA.CompactWorkspace {
-			ui.Box(c.Key("sidebar-edge")).Absolute().Top(0).Bottom(0).Width(edgeWidth).Background(edge).Right(0)
+		if drawer {
+			d.renderSidebarToggle(true)
 		}
 	})
 }
 
-func (w *Controller) toggle(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, left float32) {
-	tx := w.host.Tx(c)
-	safeTop, _, _, safeLeft := c.SafeArea()
-	label := tx.HideSidebar()
-	if w.host.Collapsed() {
-		label = tx.ShowSidebar()
+// renderListButton draws the button that folds the list away and brings it back.
+func (f *shell) renderListButton() {
+	tone := f.p.Muted
+	if f.host.Material() == 0 {
+		tone = f.p.Text.Alpha(kit.ChromeMuted(f.t.Dark))
 	}
-	toggleWidth := w.TouchControlSize(c, 28)
-	th := w.TouchControlSize(c, max(float32(26), m.ControlHeight))
-	top := (h - th) / 2
-	tip := label
-	if sc := w.host.ShortcutDisplayFor("client.sidebar.toggle"); sc != "" {
-		tip += "  " + sc
-	}
-	b := ui.ButtonBase(c.Key("sidebar-toggle")).Absolute().Left(safeLeft+left).Top(safeTop+top).Size(toggleWidth, th).Radius(6).
-		Center().Label(label).Tooltip(tip)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if b.Hovered() {
-		b.Background(p.Hover)
-	}
-	iconColor := p.Muted
-	if w.host.Material() == 0 {
-		iconColor = p.Text.Alpha(kit.ChromeMuted(t.Dark))
-	}
-	if b.Hovered() || b.Pressed() {
-		iconColor = p.Text
-	}
-	b.Children(func() { kit.SidebarIcon.StandardView(c, iconColor) })
-	b.OnClick(func() { w.ToggleSidebar() })
+	h := kit.WorkspaceControlSize(max(26, f.m.ControlHeight))
+	tip := live.Of(func() string {
+		label := f.tx.HideSidebar()
+		if f.host.Collapsed() {
+			label = f.tx.ShowSidebar()
+		}
+		if keys := f.host.ShortcutDisplayFor("client.sidebar.toggle"); keys != "" {
+			label += "  " + keys
+		}
+		return label
+	})
+	f.renderSidebarToggle(false).Tooltip(tip).Style(s.Position(s.Absolute), s.Left(func() float32 { return f.at().listButton }), s.Top(func() float32 { return (f.barH() - h) / 2 }),
+		s.Height(h), s.Radius(6), s.TextColor(tone))
 }
 
-func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
-	tx := w.host.Tx(c)
-	vp := w.host.Viewport()
-	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
-	contentW := max(float32(0), vp.WindowW-safeLeft-safeRight)
-	sideW := w.EffectiveSidebarWidth(contentW)
-	column := w.SideColumnTaken()
-	gripW := float32(8)
-	if w.UseTouchUI(c) {
-		gripW = 28
+// The list is at least and at most as wide as this by hand.
+const (
+	sidebarLeast = float32(220)
+	sidebarMost  = float32(380)
+)
+
+// renderListGrip draws the edge between the list and the content, which the
+// pointer and the arrow keys move.
+func (f *shell) renderListGrip() {
+	c := ui.Current()
+	wide := float32(8)
+	if f.touch {
+		wide = 28
 	}
-	grip := ui.Box(c.Key("sidebar-divider")).Bind(&w.SidebarDrag.SidebarHandle).Absolute().
-		Top(safeTop + h).Bottom(hwBottom + 8).Width(gripW).Cursor(ui.CursorResizeEW).Label(tx.ResizeSidebar()).Focusable()
-	btn, ok := grip.PressedButton()
-	pressed := ok && btn == 0
-	if pressed {
-		grip.PressedPointer()
-		ptrX, _, _ := c.Root().PointerPosition()
-		now := c.Now()
-		if !w.SidebarDrag.SidebarDragging {
-			w.SidebarDrag.SidebarDragging = true
-			w.SidebarDrag.SidebarDragBase = sideW
-			w.SidebarDrag.SidebarStartX = ptrX
-			w.SidebarDrag.SidebarLastPtrX = ptrX
-			w.SplitResize = WorkspaceResizeState{
-				Active:     true,
-				Moving:     false,
-				NodeID:     "__sidebar__",
-				Axis:       kit.ResizeAxisHorizontal,
-				LastMoveAt: now,
-			}
-		} else if math.Abs(float64(ptrX-w.SidebarDrag.SidebarLastPtrX)) >= 0.5 {
-			w.SidebarDrag.SidebarLastPtrX = ptrX
-			w.SplitResize.Moving = true
-			w.SplitResize.LastMoveAt = now
-			delta := ptrX - w.SidebarDrag.SidebarStartX
-			w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.SidebarDrag.SidebarDragBase+delta)))
-			sideW = w.EffectiveSidebarWidth(contentW)
-		} else if w.SplitResize.Moving && now.Sub(w.SplitResize.LastMoveAt) >= kit.ResizePauseSettleDelay {
-			w.SplitResize.Moving = false
+	resize := func(w float32) { f.host.SetSidebarWidth(min(sidebarMost, max(sidebarLeast, w))) }
+	step := func(by float32) {
+		resize(f.at().listW + by)
+		f.host.PreferencesChanged()
+	}
+	var from, was float32
+	held := false
+	let := func() {
+		if held {
+			held = false
+			kit.ClearWorkspaceResizePhase()
+			f.host.PreferencesChanged()
 		}
-		kit.SetWorkspaceResizePhase(c, kit.ResizeAxisHorizontal, w.SplitResize.Moving, w.SplitResize.LastMoveAt)
-	} else if w.SidebarDrag.SidebarDragging {
-		w.SidebarDrag.SidebarDragging = false
-		if w.SplitResize.NodeID == "__sidebar__" {
-			w.SplitResize = WorkspaceResizeState{}
+	}
+	ui.OnCleanup(func() {
+		if held {
+			c.Post(let)
 		}
-		kit.ClearWorkspaceResizePhase(c)
-		w.host.PreferencesChanged()
-	}
-	grip.Left(safeLeft + column + sideW - gripW/2)
-	resize := func(delta float32) {
-		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.EffectiveSidebarWidth(contentW)+delta)))
-		w.host.PreferencesChanged()
-	}
-	grip.OnShortcut(0, ui.KeyLeft, func() { resize(-8) })
-	grip.OnShortcut(0, ui.KeyRight, func() { resize(8) })
+	})
+	ui.Box().Key("sidebar-divider").Role(ui.RoleSplitter).Label(f.tx.ResizeSidebar()).Focusable().
+		Style(s.Position(s.Absolute), s.Top(f.barH), s.Bottom(8), s.Width(wide), s.Cursor(s.CursorResizeEW),
+			s.Left(func() float32 { at := f.at(); return at.column + at.listW - wide/2 })).
+		DragAxis(s.Horizontal).OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			let()
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			from, was, held = ev.Window.X, f.at().listW, true
+			kit.SetPointerDragShield(kit.ResizeAxisHorizontal)
+		case ev.Kind == ui.PointerMove && held:
+			resize(was + ev.Window.X - from)
+			kit.SetWorkspaceResizePhase(kit.ResizeAxisHorizontal)
+		}
+	}).
+		OnShortcut(0, ui.KeyLeft, func() { step(-8) }).OnShortcut(0, ui.KeyRight, func() { step(8) })
 }
 
 // EffectiveSidebarWidth is the width the session list is laid out at in a
@@ -347,25 +354,6 @@ func (w *Controller) EffectiveSidebarWidth(winW float32) float32 {
 		return pref
 	}
 	return min(pref, max(SidebarWidthFloor, (winW-SideColumnWidth)*SidebarWidthRatioMax))
-}
-
-// group is a flat tonal card inside pane content. Theme surfaces step toward
-// the text color like the settings cards; glass panes follow the same light
-// ladder, where a card sits a quiet step below the pane in both schemes. Over
-// the material the card is a translucent wash, so the pane keeps its
-// transmission under it.
-func (w *Controller) Group(c *ui.Context, t *ui.Theme, p kit.Palette, children func()) {
-	var card ui.Color
-	if w.host.Material() == 0 {
-		if t.Dark {
-			card = ui.RGBA(255, 255, 255, .05)
-		} else {
-			card = ui.RGBA(0, 0, 0, .022)
-		}
-	} else {
-		_, _, card, _, _, _, _, _ = kit.AppSettingsSurfaces(t.Dark, p)
-	}
-	ui.Column(c).Radius(12).Background(card).Clip().Children(children)
 }
 
 func (w *Controller) SyncMainWindowMaterial() {
@@ -388,7 +376,7 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 		return cur
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title: w.host.Msg().AppName(), Width: 1360, Height: 840, MinWidth: MainWindowMinWidth, MinHeight: 556,
+		Title: w.host.Tx().AppName(), Width: 1360, Height: 840, MinWidth: MainWindowMinWidth, MinHeight: 556,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: DefaultTitleBarHeight,
 		TrafficLightPosition: &mygo.Point{X: MainTrafficLightX, Y: MainTrafficLightY}, Transparent: true, StateKey: "main", Hidden: true, Content: ui.View(w.host.MainView),
 		Page: mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
@@ -399,7 +387,7 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 	w.SyncMainWindowMaterial()
 	if err := w.host.ConfigureWindowChrome(win, func() {
 		w.host.SetFullScreen(false)
-		win.Invalidate()
+		live.Changed()
 	}); err != nil {
 		log.Printf("Configure native window chrome: %v", err)
 	}
@@ -413,28 +401,28 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 	win.OnFocus(func() {
 		w.host.SetWindowUnfocused(false)
 		w.host.MarkVisibleActiveSessionRead()
-		win.Invalidate()
+		live.Changed()
 	})
 	win.OnMinimize(func() {
 		w.host.SetWindowMinimized(true)
-		win.Invalidate()
+		live.Changed()
 	})
 	win.OnRestore(func() {
 		w.host.SetWindowMinimized(false)
 		w.host.MarkVisibleActiveSessionRead()
-		win.Invalidate()
+		live.Changed()
 	})
 	win.OnEnterFullScreen(func() {
 		w.host.SetFullScreen(w.IsDesktopPlatform())
 		if w.IsDesktopPlatform() {
 			w.host.OnSettingsLeftFullScreen(true)
 		}
-		win.Invalidate()
+		live.Changed()
 	})
 	win.OnLeaveFullScreen(func() {
 		w.host.SetFullScreen(false)
 		w.host.OnSettingsLeftFullScreen(false)
-		win.Invalidate()
+		live.Changed()
 	})
 	win.OnClosed(func() {
 		w.host.StopAllAudioAndRecording()
@@ -460,20 +448,9 @@ func (w *Controller) OpenMainWindow() {
 	w.host.MarkVisibleActiveSessionRead()
 }
 
-// TrackpadSwipeDX maps horizontal trackpad InputScroll travel into Kong's
-// physical-gesture convention (negative = fingers moved right, positive =
-// fingers moved left), regardless of whether macOS Natural Scrolling is on or off.
-func TrackpadSwipeDX(ev ui.InputEvent) float32 {
-	if ev.ScrollDirection == ui.ScrollDirectionTraditional {
-		return -ev.DX
-	}
-	return ev.DX
-}
-
 func (w *Controller) ToggleSidebar() {
 	if w.UsesPhoneSessionRoot() {
 		w.NavA.PhoneOnSessionList = !w.NavA.PhoneOnSessionList
-		w.NavB.PhoneRootPopOffset = ui.Point{}
 		if w.NavA.PhoneOnSessionList {
 			if w.PhoneShell.Tab == kit.PhoneTabUsage {
 				w.host.MobileActivateUsageTab()

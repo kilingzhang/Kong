@@ -12,11 +12,13 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -32,23 +34,23 @@ var (
 	DefaultFeedbackToken = ""
 )
 
-func (a *app) isMainSurfaceHidden(c *ui.Context) bool {
-	return a.backgrounded || a.winLifecycle.windowMinimized || c.WindowHidden()
+func (a *app) isMainSurfaceHidden() bool {
+	c := ui.Current()
+	return a.backgrounded || a.winLifecycle.windowMinimized || c.WindowHidden().Get()
 }
 
-func (a *app) pixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv {
-	var safeTop float32
-	if c != nil && !a.wsCtrl().IsDesktopPlatform() {
-		safeTop = a.viewport.SafeTop
-	}
-	return kit.PixelFluidEnv{
+func (a *app) pixelFluidEnv(disableMotion bool) kit.PixelFluidEnv {
+	env := kit.PixelFluidEnv{
 		SeedOverride:  a.chatCtrl().State.CosmosSeedOverride,
 		Motion:        kit.MotionMode(a.motion),
 		Desktop:       a.wsCtrl().IsDesktopPlatform(),
 		GlassMaterial: a.material == 0,
-		SafeTop:       safeTop,
 		DisableMotion: disableMotion,
 	}
+	if !env.Desktop {
+		env.SafeTop = a.viewport.SafeTop
+	}
+	return env
 }
 
 func (a *app) shell() *shellui.Controller {
@@ -58,54 +60,25 @@ func (a *app) shell() *shellui.Controller {
 	return a.subsystems.shell
 }
 
-func (a *app) shellOverlayFrame(t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32, bar ui.TitleBar) shellui.OverlayFrame {
-	return shellui.OverlayFrame{
-		Theme:    t,
-		Palette:  p,
-		Metrics:  m,
-		BarH:     h,
-		TitleBar: bar,
-	}
-}
-
 type shellHost struct {
 	a *app
 }
 
-func (h *shellHost) Prefs() *prefs.Preferences               { return &h.a.prefs }
-func (h *shellHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *shellHost) EffectiveLocale(c *ui.Context) string    { return h.a.effectiveLocale(c) }
-func (h *shellHost) IsDesktopPlatform() bool                 { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *shellHost) UseTouchUI(c *ui.Context) bool           { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, b)
-}
-func (h *shellHost) TouchHapticLight(c *ui.Context)            { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *shellHost) TouchHapticMedium(c *ui.Context)           { h.a.wsCtrl().TouchHapticMedium(c) }
-func (h *shellHost) TouchHapticSelection(c *ui.Context)        { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureNavAnim(c) }
-func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation {
-	return h.a.wsCtrl().GestureSheetAnim(c)
-}
-func (h *shellHost) Viewport() kit.ViewportProfile { return h.a.viewport }
-func (h *shellHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
-	return h.a.wsCtrl().UpdateViewportProfile(c)
-}
-func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 {
-	return h.a.wsCtrl().EffectiveSidebarWidth(winW)
-}
+func (h *shellHost) Prefs() *prefs.Preferences { return &h.a.prefs }
 
-func (h *shellHost) MaterialPtr() *int                      { return &h.a.material }
-func (h *shellHost) MotionPtr() *int                        { return &h.a.motion }
-func (h *shellHost) MotionSegPtr() *int                     { return &h.a.motionSeg }
-func (h *shellHost) MotionDisabled(c *ui.Context) bool      { return h.a.agentMotionDisabled(c) }
-func (h *shellHost) IsMainSurfaceHidden(c *ui.Context) bool { return h.a.isMainSurfaceHidden(c) }
-func (h *shellHost) IsBackgrounded() bool                   { return h.a.backgrounded }
-func (h *shellHost) MainWindowFullScreen() bool             { return h.a.winLifecycle.fullScreen }
-func (h *shellHost) IsCanary() bool                         { return h.a.subsystems.launchOpts.Canary }
-func (h *shellHost) RuntimeReady() bool                     { return h.a.winLifecycle.runtimeReady }
-func (h *shellHost) PersistSettings() bool                  { return h.a.persistSettings }
-func (h *shellHost) DefaultTitleBarHeight() float32         { return defaultTitleBarHeight }
+func (h *shellHost) EffectiveLocale() string       { return h.a.currentLocale() }
+func (h *shellHost) IsDesktopPlatform() bool       { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *shellHost) Viewport() kit.ViewportProfile { return h.a.viewport }
+
+func (h *shellHost) MaterialPtr() *int              { return &h.a.material }
+func (h *shellHost) MotionPtr() *int                { return &h.a.motion }
+func (h *shellHost) IsMainSurfaceHidden() bool      { return h.a.isMainSurfaceHidden() }
+func (h *shellHost) IsBackgrounded() bool           { return h.a.backgrounded }
+func (h *shellHost) MainWindowFullScreen() bool     { return h.a.winLifecycle.fullScreen }
+func (h *shellHost) IsCanary() bool                 { return h.a.subsystems.launchOpts.Canary }
+func (h *shellHost) RuntimeReady() bool             { return h.a.winLifecycle.runtimeReady }
+func (h *shellHost) PersistSettings() bool          { return h.a.persistSettings }
+func (h *shellHost) DefaultTitleBarHeight() float32 { return defaultTitleBarHeight }
 
 func (h *shellHost) ToggleMainWindowFullScreen() {
 	if h.a.win != nil && !h.a.win.IsDestroyed() {
@@ -128,11 +101,7 @@ func (h *shellHost) BindActivePaneToSession(sessionID string) {
 	h.a.chatCtrl().BindActivePaneToSession(sessionID)
 }
 
-func (h *shellHost) InvalidateSettingsWindow() {
-	if h.a.winLifecycle.settingsWin != nil {
-		h.a.winLifecycle.settingsWin.Invalidate()
-	}
-}
+func (h *shellHost) InvalidateSettingsWindow() { h.a.invalidateAllWindows() }
 
 func (h *shellHost) SyncScreensaverMenus(open bool) {
 	h.a.shortcuts().SetNativeMenuChecked("screensaver", open)
@@ -143,16 +112,10 @@ func (h *shellHost) LanguageSelectOptions(tx locales.Messages) []kit.SelectOptio
 	return settingsui.LanguageSelectOptions(tx)
 }
 
-func (h *shellHost) RenderAppearanceChoice(c *ui.Context, spec shellui.AppearanceChoiceSpec) {
-	h.a.settings.AppearanceChoice(c, spec.Palette, settingsui.AppearanceChoiceOpts{
-		Key:           spec.Key,
-		Label:         spec.Label,
-		Selected:      spec.Selected,
-		Action:        spec.OnSelect,
-		PreviewHeight: spec.PreviewHeight,
-		Body: func() {
-			h.a.settings.AppearancePreview(c, spec.SchemeIdx, false)
-		},
+func (h *shellHost) RenderAppearanceChoice(spec shellui.AppearanceChoiceSpec) {
+	settingsui.AppearanceChoice(spec.Palette, settingsui.AppearanceChoiceOpts{
+		Key: spec.Key, Label: spec.Label, Selected: spec.Selected, Action: spec.OnSelect, PreviewHeight: spec.PreviewHeight,
+		Body: func() { h.a.settings.AppearancePreview(spec.SchemeIdx) },
 	})
 }
 
@@ -264,13 +227,7 @@ func (h *shellHost) MobileReadyStatus() shellui.MobileReadySnapshot {
 	return shellui.MobileReadySnapshot{ConnectedCount: connectedCount}
 }
 
-func (h *shellHost) OpenMobileQRScanner() { h.a.openMobileQRScanner() }
-func (h *shellHost) JoinWithLink(text string) {
-	h.a.subsystems.devices.JoinWithLink(text)
-}
-func (h *shellHost) RenderDevicesConnect(c *ui.Context, p kit.Palette) {
-	h.a.subsystems.devices.RenderConnectPanel(c, p)
-}
+func (h *shellHost) RenderDevicesConnect(p kit.Palette) { h.a.subsystems.devices.RenderConnectPanel(p) }
 func (h *shellHost) OpenProjectPicker(targetBlockID string) {
 	h.a.chatCtrl().AgentOpenProjectPicker(targetBlockID)
 }
@@ -524,7 +481,7 @@ func (h *shellHost) LocalServerActiveTurns() int { return h.a.gwMgr().LocalServe
 func (h *shellHost) MarkServerUpdateFailed() {
 	s := &h.a.server
 	s.LastErrScope = serverErrScopeServer
-	s.LastErr = h.a.msg().ServerUpdateFailed()
+	s.LastErr = h.a.tx().ServerUpdateFailed()
 }
 func (h *shellHost) StopServerForUpdate(force bool) {
 	if force {
@@ -556,7 +513,7 @@ func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
 	}
-	tx := h.Messages(nil)
+	tx := h.a.tx()
 	out := make([]shellui.TrayTriageItem, 0, len(ranked))
 	for _, sess := range ranked {
 		prev := h.a.chatCtrl().AgentSessionPreviewInfo(sess.ID)
@@ -584,15 +541,14 @@ func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 	}
 	return out, total
 }
-func (h *shellHost) RenderAgentMarkdown(c *ui.Context, opts shellui.AgentMarkdownOpts) ui.Element {
+func (h *shellHost) RenderAgentMarkdown(opts shellui.AgentMarkdownOpts) {
 	style := chat.AgentMarkdownChatStyle
 	if opts.Preview {
 		style = chat.AgentMarkdownPreviewStyle
 	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: opts.BlockID, Source: opts.Source, Style: style,
-		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
-		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+	h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{
+		Source: live.Just(opts.Source), Style: style, Tone: opts.Tone, ToneOverride: true,
+		MaxLines: opts.MaxLines, Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
 	})
 }
 func (h *shellHost) ExecuteTrayTriageAction(act shellui.TrayTriageAction) {
@@ -663,9 +619,6 @@ func (h *shellHost) DisconnectRemoteDesktopSession(key string) {
 	h.a.shell().SyncTrayMenu()
 }
 func (h *shellHost) ClientDataDirFallback() string { return gateway.ClientDataDir() }
-func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
-	return h.a.applyTheme(c)
-}
 func (h *shellHost) EffectiveSettingsTargetIsLocal() bool {
 	return h.a.settingsCtrl().EffectiveSettingsTarget() == localServerID
 }
@@ -727,36 +680,8 @@ func (h *shellHost) HasOpenMediaModal() bool {
 	return h.a.media().HasOpenModal()
 }
 
-func (h *shellHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-
-func (h *shellHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts shellui.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         opts.Sheet,
-		BorderColor:   opts.BorderColor,
-		DesktopRadius: opts.DesktopRadius,
-		TopPad:        opts.TopPad,
-		HorizPad:      opts.HorizPad,
-		BottomPad:     opts.BottomPad,
-	})
-}
-
-func (h *shellHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts shellui.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:              opts.Key,
-		Sheet:            opts.Sheet,
-		Open:             opts.Open,
-		OnDismiss:        opts.OnDismiss,
-		BaseAlpha:        opts.BaseAlpha,
-		BorderColor:      opts.BorderColor,
-		DragHeaderHeight: opts.DragHeaderHeight,
-		TrackUnderlay:    opts.TrackUnderlay,
-	})
-}
-
-func (h *shellHost) BindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
-	h.a.bindFeedbackAttachmentPicker(c, p, btn)
+func (h *shellHost) BindFeedbackAttachmentPicker(p kit.Palette, btn ui.Element) {
+	h.a.bindFeedbackAttachmentPicker(p, btn)
 }
 
 func (h *shellHost) IsGeneralUpdateSettingsVisible() bool {
@@ -791,8 +716,8 @@ func (a *app) hasActiveAgentTurn() bool {
 	return false
 }
 
-func (h *shellHost) ConfigureMarkdownRichTokens(req shellui.MarkdownRichTokensRequest) {
-	h.a.markdown().ConfigureRichTokens(req.Opts, req.GetServices, req.GetTx, req.Dark, req.Palette)
+func (h *shellHost) ConfigureMarkdownRichTokens(opts *markdown.Options) {
+	h.a.markdown().ConfigureRichTokens(opts)
 }
 
 func (h *shellHost) UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) shellui.MarkdownToneColors {
@@ -820,4 +745,14 @@ func (a *app) leaveSettingsForMain() {
 		a.win.Focus()
 	}
 	a.invalidateAllWindows()
+}
+
+func (h *shellHost) Tx() locales.Messages { return h.a.tx() }
+
+func (h *shellHost) InWindowLook(view func(p kit.Palette)) {
+	h.a.inWindowLook(nil, func(l windowLook) { view(l.Palette) })
+}
+
+func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 {
+	return h.a.wsCtrl().EffectiveSidebarWidth(winW)
 }

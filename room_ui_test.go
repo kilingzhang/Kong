@@ -22,16 +22,18 @@ import (
 // roomUITest is an app with three member sessions and a room drawn from
 // records, as a computer would send them.
 type roomUITest struct {
-	t    *testing.T
-	a    *app
-	gw   *FakeGateway
-	tt   *testpreview.Tester
-	proj agentproto.Project
-	ids  []string
-	snap agentproto.IndexSnapshot
+	// began is when the first record was made.
+	began int64
+	t     *testing.T
+	a     *app
+	gw    *FakeGateway
+	tt    *testpreview.Tester
+	proj  agentproto.Project
+	ids   []string
+	snap  agentproto.IndexSnapshot
 }
 
-func newRoomUITest(t *testing.T, w, h int) *roomUITest {
+func newRoomUITest(t *testing.T, w, h float32) *roomUITest {
 	harness := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -63,7 +65,7 @@ func newRoomUITest(t *testing.T, w, h int) *roomUITest {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	rt.snap = snap
-	rt.tt = testpreview.NewTester(t, a.view, w, h)
+	rt.tt = testpreview.NewTester(t, a.inWindow(), w, h)
 	rt.tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	// Let the store's first look for rooms come back before a room is put in.
 	rt.tt.Frame()
@@ -80,7 +82,10 @@ const roomUITestID = "room-1700000000000-1"
 // agent.room.delta would.
 func (rt *roomUITest) put(r agentproto.Room, records []agentproto.RoomRecord) {
 	rt.t.Helper()
-	at := time.Now().Add(-20 * time.Minute).UnixMilli()
+	if rt.began == 0 {
+		rt.began = time.Now().Add(-20 * time.Minute).UnixMilli()
+	}
+	at := rt.began
 	for i := range records {
 		records[i].Seq = int64(i + 1)
 		records[i].AtMs = at + int64(i)*45_000
@@ -118,13 +123,13 @@ func (rt *roomUITest) snapshot(name string) {
 	}
 }
 
-func (rt *roomUITest) click(role ui.Role, name string) {
+func (rt *roomUITest) click(role ui.AccessRole, name string) {
 	rt.t.Helper()
 	info, ok := rt.tt.AccessByRole(role, name)
 	if !ok {
 		rt.t.Fatalf("no %v %q on screen", role, name)
 	}
-	rt.tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	rt.tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	rt.tt.Frame()
 	rt.tt.Advance(400 * time.Millisecond)
 	rt.tt.Frame()
@@ -140,7 +145,7 @@ func (rt *roomUITest) sidebarRow(name string) bool {
 // hints reports whether the empty message box says words.
 func (rt *roomUITest) hints(words string) bool {
 	rt.tt.Frame()
-	box, ok := rt.tt.Access(rt.a.msg().RoomComposerLabel())
+	box, ok := rt.tt.AccessNamed(rt.a.tx().RoomComposerLabel())
 	return ok && box.Value == "" && box.Placeholder == words
 }
 
@@ -233,7 +238,7 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 		"Message the hive",
 		"Ledger CLI", // the chat's title in the header
 	)
-	if !rt.hints(rt.a.msg().RoomReplyingFmt("Orin")) {
+	if !rt.hints(rt.a.tx().RoomReplyingFmt("Orin")) {
 		t.Error("the message box does not say that a message answers Orin")
 	}
 
@@ -248,7 +253,7 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	}
 	rt.see("Orin asks about Write tests") // what waits on the person, on the row too
 	// Only who works types: Jade is idle, and Orin's question is its message.
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	if !rt.inView(tx.RoomOpenSessionOfFmt("Lyra")) || rt.inView(tx.RoomOpenSessionOfFmt("Jade")) || rt.inView(tx.RoomOpenSessionOfFmt("Orin")) {
 		t.Error("the end of the chat does not show Lyra alone at work")
 	}
@@ -317,9 +322,9 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	if blk := focused(); blk == nil || blk.RoomID != "" || blk.SessionID != rt.ids[0] {
 		t.Fatalf("Open full chat did not show the lead's chat: %+v", blk)
 	}
-	rt.see(rt.a.msg().RoomBackToGroup())
+	rt.see(rt.a.tx().RoomBackToGroup())
 	rt.snapshot("lead-chat-light")
-	rt.click(ui.RoleButton, rt.a.msg().RoomBackToGroup())
+	rt.click(ui.RoleButton, rt.a.tx().RoomBackToGroup())
 	if blk := focused(); blk == nil || blk.RoomID != r.ID || blk.SessionID != rt.ids[0] {
 		t.Fatalf("Back to the hive did not show the group: %+v", blk)
 	}
@@ -337,7 +342,7 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	if blk := focused(); blk == nil || blk.RoomID != "" || blk.SessionID != rt.ids[0] {
 		t.Fatalf("an ended group still holds its chat: %+v", blk)
 	}
-	rt.see(rt.a.msg().RoomEndedLine(), rt.a.msg().RoomOpenRoom())
+	rt.see(rt.a.tx().RoomEndedLine(), rt.a.tx().RoomOpenRoom())
 	if rt.tt.HasText("In Ledger CLI") {
 		t.Error("the ended hive's own chat names itself as the hive it is in")
 	}
@@ -351,8 +356,8 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 // leave the end of a room however little each step moves.
 func TestRoomFeedLetsGoOnASmallScroll(t *testing.T) {
 	for name, scroll := range map[string]func(*testpreview.Tester){
-		"wheel":    func(tt *testpreview.Tester) { tt.Wheel(740, 400, 0, -12) },
-		"touchpad": func(tt *testpreview.Tester) { tt.Scroll(740, 400, 0, -6) },
+		"wheel":    func(tt *testpreview.Tester) { tt.Wheel(ui.Point{X: 740, Y: 400}, 0, -12, false, 0) },
+		"touchpad": func(tt *testpreview.Tester) { tt.Scroll(ui.Point{X: 740, Y: 400}, 0, -6) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			rt := newRoomUITest(t, 1440, 900)
@@ -426,19 +431,20 @@ func TestRoomFeedFollowsItsEnd(t *testing.T) {
 	}
 
 	// Scrolled up by the person, it stays where they are when more comes.
-	rt.tt.Scroll(800, 400, 0, -600)
+	rt.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -600)
 	for range 4 {
 		rt.tt.Advance(150 * time.Millisecond)
 		rt.tt.Frame()
 	}
-	before, _ := rt.tt.Find("Last one: the report prints plain text.")
+	first := "First: " + strings.TrimSpace(long)
+	before, seen := rt.tt.Find(first)
 	recs = append(recs, say("After you looked up: "+long))
 	rt.put(r, recs)
 	for range 6 {
 		rt.tt.Advance(150 * time.Millisecond)
 		rt.tt.Frame()
 	}
-	if after, ok := rt.tt.Find("Last one: the report prints plain text."); before.Y+before.H <= composer.Y || !ok || after.Y != before.Y {
+	if after, ok := rt.tt.Find(first); !seen || !ok || after.Y != before.Y {
 		t.Fatalf("the feed moved under a person who scrolled up: before %+v, after %+v (composer at %v)", before, after, composer.Y)
 	}
 }
@@ -505,7 +511,7 @@ func TestShortRoomFollowsAsItGrows(t *testing.T) {
 	if !rt.tt.HasText("Jade waits for your answer") && !rt.tt.HasText("Opal waits for your answer") {
 		t.Fatalf("the room does not say it waits; texts=%v", rt.tt.Texts())
 	}
-	if !rt.hints(rt.a.msg().RoomReplyingFmt("Opal")) {
+	if !rt.hints(rt.a.tx().RoomReplyingFmt("Opal")) {
 		t.Fatal("the composer does not say that a message answers Opal")
 	}
 	if bar := rt.composer(); at.Y+at.H > bar.Y-8 {
@@ -542,7 +548,7 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 	rt.snapshot("waits-for-answer-light")
 
 	// A pause of the person's own is no news to them; one Kong made is.
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	e, _ := rt.a.rooms().Room(r.ID)
 	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStatePaused, agentproto.RoomAuthorPerson, ""
 	if n := rt.a.roomUI().NeedsYou(e, tx); n != 0 {
@@ -561,7 +567,7 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 		t.Errorf("Reply starts the message with %q", got)
 	}
 	rt.tt.Frame()
-	if !rt.tt.Focused(rt.a.msg().RoomComposerLabel()) {
+	if !rt.tt.Focused(rt.a.tx().RoomComposerLabel()) {
 		t.Error("Reply leaves the caret out of the composer, so typing goes nowhere")
 	}
 }
@@ -588,10 +594,10 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	// The conclusion is the last message, with the checks and what to do with
 	// the changes; what led up to it stays above it.
 	rt.see("The ledger CLI reads the CSV", "Checks passed", "2 files changed", "View changes", "Merge into main", "Got it, plain text. Sums are next.")
-	if !rt.hints(rt.a.msg().RoomComposerPlaceholder()) {
+	if !rt.hints(rt.a.tx().RoomComposerPlaceholder()) {
 		t.Error("a finished group does not let the person go on with the lead")
 	}
-	if rt.inView(rt.a.msg().RoomOpenSessionOfFmt("Lyra")) {
+	if rt.inView(rt.a.tx().RoomOpenSessionOfFmt("Lyra")) {
 		t.Error("a finished room still shows somebody at work")
 	}
 	rt.snapshot("finished-light")
@@ -631,7 +637,7 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	if !found {
 		t.Fatal("the sidebar has no row for the group")
 	}
-	rt.tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	rt.tt.RightClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 	rt.tt.Frame()
 	if err := rt.tt.ChooseMenuItem("Delete hive"); err != nil {
 		t.Fatalf("room row menu: %v %v", err, rt.tt.Menu())
@@ -658,7 +664,7 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
 	rt.see("Should the totals round to cents", "Round to cents")
-	if !rt.hints(rt.a.msg().RoomReplyingFmt("Orin")) {
+	if !rt.hints(rt.a.tx().RoomReplyingFmt("Orin")) {
 		t.Error("the message box does not say that a message answers Orin")
 	}
 	// One bar: the phone's header names the room and says how it is, and the
@@ -673,11 +679,11 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt.snapshot("phone-dark")
 	rt.tt.SetDark(false)
 
-	rt.click(ui.RoleButton, rt.a.msg().LayoutPaneActions())
+	rt.click(ui.RoleButton, rt.a.tx().LayoutPaneActions())
 	rt.see("Pause", "Details", "End hive")
 	// What ends the hive stands at the end, away from what is used often.
-	if end, ok := rt.tt.Access("End hive"); ok {
-		if rename, ok := rt.tt.Access(rt.a.msg().AgentRenameSession()); !ok || end.Bounds.Y < rename.Bounds.Y {
+	if end, ok := rt.tt.AccessNamed("End hive"); ok {
+		if rename, ok := rt.tt.AccessNamed(rt.a.tx().AgentRenameSession()); !ok || end.Bounds.Y < rename.Bounds.Y {
 			t.Error("ending the hive stands among the everyday actions")
 		}
 	}
@@ -688,14 +694,14 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 
 	rt.click(ui.RoleButton, "Ledger CLI")
 	rt.see("Waits for you", "Print the report", "Give to", "Members", "Timeline")
-	if out, ok := rt.tt.AccessByRole(ui.RoleButton, rt.a.msg().RoomStartLeaveFmt("Lyra")); !ok || out.Bounds.W < 28 || out.Bounds.X+out.Bounds.W > 390 {
+	if out, ok := rt.tt.AccessByRole(ui.RoleButton, rt.a.tx().RoomStartLeaveFmt("Lyra")); !ok || out.Bounds.W < 28 || out.Bounds.X+out.Bounds.W > 390 {
 		t.Errorf("a finger finds no way to take Lyra out on her line: %+v", out.Bounds)
 	}
 	rt.snapshot("phone-details-light")
 	rt.click(ui.RoleButton, "Close details")
 
 	// Bringing somebody in is one line that scrolls, over the composer.
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomAddMembers())
 	rt.settle()
 	rt.see(tx.RoomInviteDesc(), tx.RoomInviteOK())
@@ -710,7 +716,7 @@ func TestAPhoneStartsAHive(t *testing.T) {
 	desktop := false
 	rt.a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	rt.tt.SetInsets(47, 0, 34, 0)
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.a.chatCtrl().AgentCreateSession(rt.proj.ID, "")
 	rt.settle()
 	on, _ := rt.tt.AccessByRole(ui.RoleButton, tx.RoomOpenTitle())
@@ -825,7 +831,7 @@ func TestLastReplyOffersAnotherAgentsCheck(t *testing.T) {
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	info, ok := findAccessContaining(tt, tx.AgentCheckReply())
 	if !ok {
 		var names []string
@@ -836,7 +842,7 @@ func TestLastReplyOffersAnotherAgentsCheck(t *testing.T) {
 		}
 		t.Fatalf("the last reply does not offer another agent's check; buttons: %q", names)
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -869,7 +875,7 @@ func TestTaskQuestionStandsForItsAsker(t *testing.T) {
 		t.Error("Orin's question is told twice")
 	}
 	e, _ := rt.a.rooms().Room(r.ID)
-	if n := rt.a.roomUI().NeedsYou(e, rt.a.msg()); n != 1 {
+	if n := rt.a.roomUI().NeedsYou(e, rt.a.tx()); n != 1 {
 		t.Errorf("the room flags %d things, want Orin's one question", n)
 	}
 }
@@ -879,7 +885,7 @@ func TestTaskQuestionStandsForItsAsker(t *testing.T) {
 // both (docs/specs/hive.md 7.2).
 func TestAHivesPauseHoldsItsGoal(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	r, recs := rt.workingRoom()
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
@@ -1005,7 +1011,7 @@ func TestAHiveShowsThePersonsPicture(t *testing.T) {
 	}, true)
 	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[1])
 	rt.settle()
-	if !beside(rt.a.msg().RoomYou()) {
+	if !beside(rt.a.tx().RoomYou()) {
 		t.Error("the member's own chat does not show the person's picture")
 	}
 }

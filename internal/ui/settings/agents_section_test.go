@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -58,19 +59,19 @@ func openAgents(t *testing.T, host *fakeHost, picture string) (*ui.Tester, *Cont
 	return tt, s
 }
 
-func click(t *testing.T, tt *ui.Tester, role ui.Role, label string) {
+func click(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) {
 	t.Helper()
 	b, ok := tt.AccessByRole(role, label)
 	if !ok {
 		t.Fatalf("no %q to click, texts=%v", label, tt.Texts())
 	}
-	tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: b.Bounds.X + b.Bounds.W/2, Y: b.Bounds.Y + b.Bounds.H/2})
 	tt.Frame()
 }
 
 func TestAgentRowsShowTheAccountAndNothingElse(t *testing.T) {
 	host := agentsHost()
-	tx := host.Msg()
+	tx := host.Tx()
 	tt, s := openAgents(t, host, "normal")
 	for _, want := range []string{"Codex", "ChatGPT Pro", "Claude Code", tx.AgentRowThroughFmt("Magpie"), "Antigravity", "Google AI Ultra", tx.AgentsAddTitle(), tx.AgentsAddMoreFmt(5), tx.AgentsKeepUpdatedOn()} {
 		if !tt.HasText(want) {
@@ -91,7 +92,7 @@ func TestAgentRowsShowTheAccountAndNothingElse(t *testing.T) {
 func TestAddAnAgentOffersOnlyWhatIsMissing(t *testing.T) {
 	host := agentsHost()
 	host.extBin.ExtBinaries[agentproto.EngineGrok] = agentproto.ProviderBinaryState{Driver: agentproto.EngineGrok, Installed: true, AuthStatus: agentproto.ExternalCLIAuthUnauthenticated}
-	tx := host.Msg()
+	tx := host.Tx()
 	tt, s := openAgents(t, host, "")
 	if !tt.HasText("Grok") || !tt.HasText(tx.AgentsAddMoreFmt(4)) {
 		t.Fatalf("an installed agent belongs to the list, texts=%v", tt.Texts())
@@ -111,7 +112,7 @@ func TestAddAnAgentOffersOnlyWhatIsMissing(t *testing.T) {
 	}
 	s.NavigateSubpage("agent_grok")
 	tt.Frame()
-	if got := s.subpageTitle(tx, "agent_grok"); got != tx.GrokBinTitle() || !tt.HasText(tx.GrokBinTitle()) {
+	if got := s.pageTitle(tx, s.currentPage()); got != tx.GrokBinTitle() || !tt.HasText(tx.GrokBinTitle()) {
 		t.Fatalf("Grok has no page of its own: title %q, texts=%v", got, tt.Texts())
 	}
 }
@@ -121,7 +122,7 @@ func TestFirstAgentIsOfferedOpenly(t *testing.T) {
 	host.codexBin.Binary = agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, CanInstallManaged: true}
 	host.agyBinary = agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, CanInstallManaged: true}
 	host.extBin.ExtBinaries[agentproto.EngineClaude] = agentproto.ProviderBinaryState{Driver: agentproto.EngineClaude, CanInstallManaged: true}
-	tx := host.Msg()
+	tx := host.Tx()
 	tt, _ := openAgents(t, host, "first")
 	texts := tt.Texts()
 	if !tt.HasText(tx.AgentsAddFirst()) || !slices.Contains(texts, "Codex") || !slices.Contains(texts, "Kimi") {
@@ -132,7 +133,7 @@ func TestFirstAgentIsOfferedOpenly(t *testing.T) {
 func TestAgentRowAsksOnlyWhenTheUserIsNeeded(t *testing.T) {
 	host := agentsHost()
 	host.agyStatus.Account = agentproto.AccountStatus{LoginExpired: true}
-	tx := host.Msg()
+	tx := host.Tx()
 	tt, s := openAgents(t, host, "needs-you")
 	if !tt.HasText(tx.AgentLoginExpiredHint()) {
 		t.Fatalf("the expired login is not shown, texts=%v", tt.Texts())
@@ -183,7 +184,7 @@ func TestAgentRowAsksOnlyWhenTheUserIsNeeded(t *testing.T) {
 
 func TestKeepAgentsUpToDateSwitch(t *testing.T) {
 	host := agentsHost()
-	tx := host.Msg()
+	tx := host.Tx()
 	tt, _ := openAgents(t, host, "")
 	click(t, tt, ui.RoleSwitch, tx.AgentsKeepUpdated())
 	if got := host.prefs.Integrations.RuntimeUpdatePolicy; got != agentproto.BinaryUpdatePolicyManual || !tt.HasText(tx.AgentsKeepUpdatedOff()) {
@@ -197,7 +198,7 @@ func TestKeepAgentsUpToDateSwitch(t *testing.T) {
 
 func TestServiceNames(t *testing.T) {
 	host := agentsHost()
-	s, tx := New(host), host.Msg()
+	s, tx := New(host), host.Tx()
 	for endpoint, want := range map[string]string{
 		"http://127.0.0.1:3425":     tx.AgentRowThroughFmt("Magpie"),
 		"http://127.0.0.1:9000":     tx.AgentRowThroughOnFmt(s.SettingsTargetLabel(tx, kit.LocalServerID)),
@@ -215,25 +216,26 @@ func TestServiceNames(t *testing.T) {
 func TestAgentRowsFitAPhone(t *testing.T) {
 	host := agentsHost()
 	host.prefs.Interface.Language = "zh-Hans"
-	host.desktop, host.touch = false, true
+	host.desktop = false
 	host.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
 	host.codexStatus.Account = agentproto.AccountStatus{LoginExpired: true}
 	host.agyBinary.Phase, host.agyBinary.DownloadedBytes, host.agyBinary.TotalBytes = agentproto.BinaryPhaseDownloading, 35_300_000, 112_900_000
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() { s.RenderBody(c, p, card) })
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() { s.showPage(p, card) })
 		})
 	}, 390, 844, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tt.Frame()
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeTesterPNG(t, dir, "agents-phone-zh.png", tt)
 	}
-	tx := host.Msg()
+	tx := host.Tx()
 	for _, want := range []string{tx.AgentLoginExpiredHint(), "Google AI Ultra · " + tx.AgentRowUpdating(), tx.AgentRowThroughFmt("Magpie")} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q, texts=%v", want, tt.Texts())
@@ -258,7 +260,7 @@ func TestCheckingAMissingAgentIsNotAFailedInstall(t *testing.T) {
 		st.Driver, st.CanInstallManaged = agentproto.EngineCodex, true
 		host.codexBin.Binary = st
 		tt, _ := openAgents(t, host, "missing-"+strings.ReplaceAll(name, " ", "-"))
-		tx := host.Msg()
+		tx := host.Tx()
 		if tt.HasText(tx.AgentRowInstallFailed()) || tt.HasText("Codex") {
 			t.Errorf("%s: a missing agent is listed as if it had been installed, texts=%v", name, tt.Texts())
 		}

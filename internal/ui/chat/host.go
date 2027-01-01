@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -40,8 +42,6 @@ type Host interface {
 	ShellAlertsPort
 
 	Material() int
-	Motion() int
-	Density() int
 	SidebarCollapsed() bool
 	Viewport() kit.ViewportProfile
 	IsBackgrounded() bool
@@ -59,9 +59,7 @@ type Host interface {
 	ServerStartedAt() time.Time
 
 	CurrentLocale() string
-	EffectiveLocale(c *ui.Context) string
-	Msg() locales.Messages
-	Tx(c *ui.Context) locales.Messages
+	Tx() locales.Messages
 
 	InvalidateAllWindows()
 	PreferencesChanged()
@@ -78,15 +76,10 @@ type Host interface {
 	CloseTerminalsForSession(sessionID string)
 
 	ThemePalette(dark bool, p kit.Palette) kit.Palette
-	MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color)
+	MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected s.Color)
 	AgentCardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette
 	AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
-	AgentMotionDisabled(c *ui.Context) bool
-	AgentProgress(el ui.Element, key string, open bool, c *ui.Context) float32
-	AgentScrollGlideAnim() ui.Animation
-	HD2DEnergyScale(c *ui.Context) float32
-	IsOverdriveMotion(c *ui.Context) bool
 	UIFontFamily() string
 	MonoFontFamily() string
 	ContentFontSize() float32
@@ -96,12 +89,12 @@ type Host interface {
 	AgentUserBubbleMaxWidth(paneW float32) float32
 	ScaledDocFont(base float32) float32
 	ScaledCardMonoFont(base float32) float32
-	PixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv
-	IsMainSurfaceHidden(c *ui.Context) bool
+	PixelFluidEnv(disableMotion bool) kit.PixelFluidEnv
+	IsMainSurfaceHidden() bool
 
 	OpenMobileQRScanner()
 	AgentPickImages(blockID string, camera bool)
-	BindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string)
+	BindPlatformAttachmentPicker(p kit.Palette, btn ui.Element, blockID string)
 	VoiceHostOwnerKey(blockID string) string
 	PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string)
 	PreviewMediaAt(location UserMessageLocation, m agentproto.MediaInput, label string)
@@ -110,7 +103,7 @@ type Host interface {
 	PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput)
 	// NewMarkdownImageLoader loads the pictures of a text; web lets it load
 	// those at web addresses.
-	NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(string) (ui.ImageSource, error)
+	NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS, web bool) func(ctx context.Context, url string) (ui.ImageSource, error)
 }
 
 // SubsystemHost provides access to child chat/* and client-layer controllers.
@@ -160,31 +153,32 @@ type SubsystemHost interface {
 	TaskStepActs(sessionID string, step TaskStep) (open, undo func())
 	// RenderDraftTask draws the task a new chat is for below its message box,
 	// where no header shows it.
-	RenderDraftTask(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, height float32)
+	RenderDraftTask(t *ui.Theme, p kit.Palette, blk *kit.UIBlock, height float32)
 	// RenderFlowLine draws the Workflow run that a chat started as a line over
 	// its message box, and nothing for a chat with no run under way.
-	RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32)
+	RenderFlowLine(t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess func() agentproto.Session, width func() float32)
 	// FlowTalkNow is what the words of a chat about talk change now: nothing once
 	// that run is over, and a run of an ordinary chat while its canvas stands
 	// beside it.
 	FlowTalkNow(blk *kit.UIBlock, talk agentproto.FlowTalk) agentproto.FlowTalk
 	// FlowTalkName is what a new chat about a Workflow or a run is called.
 	FlowTalkName(tx locales.Messages, talk agentproto.FlowTalk) string
-	// FlowTries draws a few sentences to begin a Workflow with; nil where an
-	// empty canvas beside the chat says them.
-	FlowTries(c *ui.Context, p kit.Palette, blk *kit.UIBlock, talk agentproto.FlowTalk) func()
+	// RenderFlowTries draws a few sentences to begin a Workflow with. Where
+	// FlowCanvasBeside reports so, an empty canvas beside the chat says them.
+	RenderFlowTries(p kit.Palette, blk *kit.UIBlock, talk agentproto.FlowTalk)
+	FlowCanvasBeside(blk *kit.UIBlock) bool
 	// FlowStart is what a message box knows of the Workflows; nil without them.
 	FlowStart() FlowStart
 	// RenderRoomPane draws the room a chat block shows.
-	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
+	RenderRoomPane(opts RoomPaneOpts)
 	// RenderRoomMemberLine names the room a session is a member of, if any.
-	RenderRoomMemberLine(c *ui.Context, opts RoomMemberLineOpts)
+	RenderRoomMemberLine(opts RoomMemberLineOpts)
 	// RoomMemberName is the name a session has in its room, or empty.
 	RoomMemberName(sessionID string) string
 	// RenderRoomWakeRow shows who woke a room member and why.
-	RenderRoomWakeRow(c *ui.Context, opts RoomWakeRowOpts)
+	RenderRoomWakeRow(opts RoomWakeRowOpts)
 	// RenderBotRoomCard draws a room a bot opened as a card in its chat.
-	RenderBotRoomCard(c *ui.Context, opts BotRoomCardOpts)
+	RenderBotRoomCard(opts BotRoomCardOpts)
 	// HiveStart is the hive being put together in a message box; nil without one.
 	HiveStart() HiveStart
 	OpenRoom(roomKey string)
@@ -194,9 +188,9 @@ type SubsystemHost interface {
 	OpenBotApp(serverID, appID string)
 	// OpenBotScreen lets the user work in the page a bot has open.
 	OpenBotScreen(chatSessionID, screenSessionID string)
-	// BotFace is how a bot looks now, and ShowBotProfile opens the side with
-	// its screen, its routines, and its settings.
-	BotFace(c *ui.Context, e agentchat.BotEntry) kit.BotFace
+	// ShowBotFace shows a bot as it looks now, and ShowBotProfile opens the side
+	// with its screen, its routines, and its settings.
+	ShowBotFace(now func() agentchat.BotEntry, show func(kit.BotFace))
 	ShowBotProfile()
 	Gateway() gateway.Client
 	ActiveKongdClient() *kongrpc.Client
@@ -207,7 +201,6 @@ type WorkspaceHost interface {
 	EnsureLayout() *kit.WorkspaceLayout
 	WorkspaceLayout() *kit.WorkspaceLayout
 	IsDesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
 	UsesPhoneSessionRoot() bool
 	CompactWorkspace() bool
 	CompactSidebarOpen() bool
@@ -215,31 +208,21 @@ type WorkspaceHost interface {
 	PhoneOnSessionList() bool
 	EnterPhoneThreadView()
 	ToggleSidebar()
-	UpdateViewportProfile(c *ui.Context) kit.ViewportProfile
-	TouchControlSize(c *ui.Context, standard float32) float32
-	TouchHapticLight(c *ui.Context)
-	TouchHapticMedium(c *ui.Context)
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticSuccess(c *ui.Context)
-	TouchHapticWarning(c *ui.Context)
-	BlurFocusedInputs(c *ui.Context)
+	BlurFocusedInputs()
 
-	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)
-	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
-	AttachAdaptiveMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []kit.ActionSheetItem)
+	// AttachAdaptiveContextMenuLazy gives el a menu, and AttachAdaptiveMenuButtonLazy
+	// has a button open one: a sheet on a phone.
+	AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	AttachAdaptiveMenuButtonLazy(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)
 	// PhoneChatMenu attaches the chat's menu to a button of the message box, or
 	// is nil where the box does not carry it.
-	PhoneChatMenu(blk *kit.UIBlock) func(c *ui.Context, p kit.Palette, btn ui.Element)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+	PhoneChatMenu(blk *kit.UIBlock) func(p kit.Palette, btn ui.Element)
 
 	AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (serverID, rootPath string, proj agentproto.Project, hasProj bool)
 	ChatBlockOwnerKey(blk *kit.UIBlock, overrideSessionID, overrideDraftProjID string) string
 	IsCompanionBlock(blk *kit.UIBlock) bool
 	IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool
 	OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock
-	ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock
 	ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock
 	RightPanelOwningSubBlock(subBlockID string) string
 	CloseRightPanelSubBlock(subBlockID string) bool
@@ -250,7 +233,8 @@ type WorkspaceHost interface {
 	SessionLayouts() map[string]*kit.SessionPaneLayout
 	PruneParkedSideChatPanes(ownerKey string, stash *kit.SessionPaneLayout)
 	PruneStaleRightPanelSideChats()
-	ReconcilePaneProjectPicker(blk *kit.UIBlock)
+	// PickProject has a pane work in another project, as its picker asks for.
+	PickProject(blk *kit.UIBlock, value string)
 	ParkActiveWorkbenchForSessionSwitch(win *kit.WorkspaceWindow) bool
 	SyncWorkbenchProjectID(wbKey, projectID string)
 	WorkbenchDockedChatForBlock(blockID string) *kit.UIBlock
@@ -291,7 +275,7 @@ type SettingsHost interface {
 	// ModelWords names a model with its effort, the usual ones for "".
 	ModelWords(tx locales.Messages, serverID, engine, modelID, effort string) string
 	// RenderAgentChoice picks an agent and its model in the card about it.
-	RenderAgentChoice(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts)
+	RenderAgentChoice(p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts)
 
 	ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool)
 	ApplyClaudeStatus(serverID string, st agentproto.ClaudeStatus)

@@ -4,6 +4,7 @@ import (
 	"cmp"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -44,31 +45,29 @@ const scopeMenu = "flow-scope"
 
 // scope is that chip, in the strip of a Workflow. The phone has none: its list
 // stands by project, and where a Workflow counts is set on the desktop.
-func (d *pen) scope(c *ui.Context, t agentchat.FlowTemplateEntry) {
+func (d *pen) scope(t agentchat.FlowTemplateEntry) {
 	word, whose := d.tx.FlowListAll(), ""
 	if t.Project != nil {
 		whose = d.projectName(t.ServerID, t.Project)
 		word = d.tx.FlowPlaceOnly(whose)
 	}
-	chip := ui.ButtonBase(c.Key("scope")).Height(kit.TouchReach(c, 24)).Padding(0, 7).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(0).MaxWidth(220).FocusRing(false).
-		Label(d.tx.FlowScopeTitle() + ": " + word).Tooltip(d.tx.FlowScopeTitle()).Background(d.p.Text.Alpha(.05))
-	if chip.Pressed() || kit.TouchHover(c, chip) {
-		chip.Background(d.p.Text.Alpha(.09))
-	}
+	chip := ui.ButtonBase().Key("scope").Style(s.Height(kit.TouchReach(24)), s.Padding(0, 7), s.Radius(7), s.Gap(5), middle, stays, s.MaxWidth(220), s.Background(d.p.Text.Alpha(.05))).FocusRing(false).
+		Label(d.tx.FlowScopeTitle() + ": " + word).Tooltip(d.tx.FlowScopeTitle())
+	chip.Style(lit(s.Background(d.p.Text.Alpha(.09))))
 	chip.Children(func() {
 		if whose != "" {
-			d.monogram(c, whose, 13)
+			d.monogram(whose, 13)
 		} else {
-			kit.AgentFolderIcon.DrawView(c, 12, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
+			kit.AgentFolderIcon.DrawView(12, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
 		}
-		d.line(c, word, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Shrink(1).MinWidth(0)
-		kit.RenderDisclosureChevron(c, 11, .7, 90, d.tones.Tertiary)
+		d.line(word, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Style(gives)
+		kit.RenderDisclosureChevron(11, .7, 90, d.tones.Tertiary)
 	})
 	if !d.ctl.flows().Connected(t.ServerID) {
 		chip.Disabled(true)
 		return
 	}
-	d.menu(c, chip, scopeMenu, d.tx.FlowScopeTitle(), func() []menuItem { return d.scopeItems(t) })
+	d.menu(chip, scopeMenu, d.tx.FlowScopeTitle(), func() []menuItem { return d.scopeItems(t) })
 }
 
 // scopeItems are the places a Workflow can count in. For one of Kong's, a
@@ -162,7 +161,7 @@ func (d *pen) flowItems(t agentchat.FlowTemplateEntry) []menuItem {
 		if t.Project != nil {
 			where = d.projectName(t.ServerID, t.Project)
 		}
-		items = append(items, menuItem{icon: &kit.AgentFolderIcon, label: tx.FlowScopeTitle(), end: where, run: here(func(*board) { ctl.openMenu, ctl.menuAt = scopeMenu, -1 })})
+		items = append(items, menuItem{icon: &kit.AgentFolderIcon, label: tx.FlowScopeTitle(), end: where, run: here(func(*board) { ctl.openMenu = scopeMenu })})
 	}
 	items = append(items,
 		menuItem{icon: &kit.WorkflowIcon, label: tx.FlowMenuRuns(), run: func() { ctl.showRunsOf(at) }})

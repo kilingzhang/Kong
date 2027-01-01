@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -15,13 +16,13 @@ import (
 	"kong/locales"
 )
 
-func clickControlByRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func clickControlByRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	ctrl, ok := tt.AccessByRole(role, name)
 	if !ok || ctrl.Bounds.W <= 0 || ctrl.Bounds.H <= 0 {
 		t.Fatalf("missing visible control (%v, %q): texts=%v", role, name, tt.Texts())
 	}
-	tt.ClickAt(ctrl.Bounds.X+ctrl.Bounds.W/2, ctrl.Bounds.Y+ctrl.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: ctrl.Bounds.X + ctrl.Bounds.W/2, Y: ctrl.Bounds.Y + ctrl.Bounds.H/2})
 	tt.Frame()
 }
 
@@ -41,7 +42,6 @@ func writeTesterPNG(t *testing.T, dir, filename string, tt *ui.Tester) {
 }
 
 func TestAgentsSettingsAIProvidersCRUDAndProbes(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	tx := locales.In("en")
 	var gotModelsIn kongrpc.AIProviderModelsInput
@@ -70,13 +70,14 @@ func TestAgentsSettingsAIProvidersCRUDAndProbes(t *testing.T) {
 
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 22).Children(func() {
-				s.RenderBody(c, p, card)
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(18, 22)).Children(func() {
+				s.showPage(p, card)
 			})
 		})
 	}, 920, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -180,7 +181,6 @@ func TestAgentsSettingsAIProvidersCRUDAndProbes(t *testing.T) {
 }
 
 func TestSystemOneSettingsPageAndProbes(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	tx := locales.In("en")
 	var gotSysTest kongrpc.SystemOneTestInput
@@ -200,13 +200,14 @@ func TestSystemOneSettingsPageAndProbes(t *testing.T) {
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
 	s.NavigateSubpage("agent_systemone")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 22).Children(func() {
-				s.RenderBody(c, p, card)
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(18, 22)).Children(func() {
+				s.showPage(p, card)
 			})
 		})
 	}, 920, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -252,7 +253,6 @@ func TestSystemOneSettingsPageAndProbes(t *testing.T) {
 }
 
 func TestAIProvidersAndSystemOneVisualSnapshots(t *testing.T) {
-	t.Parallel()
 	dir := os.Getenv("KONG_RENDER_DIR")
 	if dir == "" {
 		t.Skip("KONG_RENDER_DIR not set")
@@ -294,17 +294,18 @@ func TestAIProvidersAndSystemOneVisualSnapshots(t *testing.T) {
 		return h
 	}
 
-	renderSnap := func(dark bool, width int, setup func(*Controller, *fakeHost), filename string) {
+	renderSnap := func(dark bool, width float32, setup func(*Controller, *fakeHost), filename string) {
 		h := makeHost()
 		s := New(h)
 		setup(s, h)
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			_, p, _ := h.ApplyTheme(c)
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
+			_, p, _ := h.WindowTheme()
 			_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-			c.Root().Background(content)
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(18, 24).Children(func() {
-					s.RenderBody(c, p, card)
+			c.Root().Style(style.Background(content))
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(18, 24)).Children(func() {
+					s.showPage(p, card)
 				})
 			})
 		}, width, 680, ui.TesterOptions{

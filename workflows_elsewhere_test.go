@@ -69,7 +69,7 @@ func TestAWorkflowOfAProjectElsewhereStartsThere(t *testing.T) {
 		clickNamed(t, tt, ui.RolePopUpButton, to.from)
 		settleTasks(tt)
 		shotTasks(tt, "elsewhere-pick-"+to.row)
-		clickNamed(t, tt, ui.RoleOption, to.row)
+		clickNamed(t, tt, ui.RoleListItem, to.row)
 		settleTasks(tt)
 		pv, in := pane()
 		if in != to.id || !pv.Flow.On || pv.Flow.Pick.ID != own.ID || pv.Draft != words || !tt.HasText(name) {

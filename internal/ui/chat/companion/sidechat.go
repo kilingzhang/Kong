@@ -165,7 +165,7 @@ func (ctrl *Controller) StartSideChatInternal(parentBlockID, rawCommand, prompt 
 			ctrl.host.RestoreComposerSideChatDraft(parentBlockID, rawCommand)
 		}
 	}
-	tx := ctrl.host.Msg()
+	tx := ctrl.host.Tx()
 	if reason := ctrl.SideChatDisabledReason(tx, parentBlockID); reason != "" {
 		restoreComposerDraft()
 		ctrl.host.ActionBlockedToast(tx.AgentSideChatFleeting(), reason)
@@ -218,7 +218,7 @@ func (ctrl *Controller) RequestDeleteSideChat(sess agentproto.Session) {
 	if ctrl == nil || sess.ID == "" {
 		return
 	}
-	tx := ctrl.host.Msg()
+	tx := ctrl.host.Tx()
 	title := citation.PromptDisplayText(sess.Title)
 	if title == "" {
 		title = tx.AgentSideChatFleeting()
@@ -585,7 +585,7 @@ func (ctrl *Controller) PromoteSideChat(sessionID string) {
 			}
 			rehydrate := out.Session.SideChat != nil && out.Session.SideChat.ForkedFromParent
 			ctrl.host.ApplySideChatPromote(sid, promotedID, out.Index, rehydrate)
-			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatPromoteDone(), "")
+			ctrl.host.QueueToast("success", ctrl.host.Tx().AgentSideChatPromoteDone(), "")
 		})
 	})
 }
@@ -620,7 +620,7 @@ func (ctrl *Controller) MergeBackSideChat(sessionID string) {
 			ctrl.host.RecordMutationAgentIndex(sid, out.Index)
 			ctrl.host.InvalidateAllWindows()
 			_ = out.Session
-			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatBringBackDone(), "")
+			ctrl.host.QueueToast("success", ctrl.host.Tx().AgentSideChatBringBackDone(), "")
 		})
 	})
 }
@@ -653,7 +653,7 @@ func (ctrl *Controller) CancelMergeBackSideChat(sessionID string) {
 				return
 			}
 			ctrl.host.RecordMutationAgentIndex(sid, out.Index)
-			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatBringBackCanceled(), "")
+			ctrl.host.QueueToast("success", ctrl.host.Tx().AgentSideChatBringBackCanceled(), "")
 			ctrl.host.InvalidateAllWindows()
 		})
 	})

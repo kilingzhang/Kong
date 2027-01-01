@@ -67,7 +67,7 @@ func TestBotAsksInTheChat(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := scene(t)
 			openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()[:1]...)
-			got, tx := s.botAnswers(), s.a.msg()
+			got, tx := s.botAnswers(), s.a.tx()
 			yes, no := agentproto.RequestDecision{Action: "accept"}, agentproto.RequestDecision{Action: "decline"}
 			always, never := yes, no
 			always.AlwaysAllow, never.NeverAllow = true, true
@@ -124,7 +124,7 @@ func TestBotQuestionInTheChat(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := scene(t)
 			openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()[:1]...)
-			got, tx := s.botAnswers(), s.a.msg()
+			got, tx := s.botAnswers(), s.a.tx()
 			when := agentproto.PendingQuestion{ID: "when", Question: "When should you meet Mira?", Options: []agentproto.PendingQuestionOption{{Label: "At 3"}, {Label: "At 5"}}}
 			bring := agentproto.PendingQuestion{ID: "bring", Question: "What should I ask Mira to bring?", IsMultiSelect: true, Options: []agentproto.PendingQuestionOption{
 				{Label: "The keys", Description: "So you can get into the flat before the movers come."}, {Label: "The contract", Description: "You both have to sign page four."}, {Label: "Nothing", Description: "I only confirm the time."}}}

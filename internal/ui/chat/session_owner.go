@@ -3,7 +3,6 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -18,8 +17,8 @@ type SessionOwnerLink struct {
 	Name string
 	// Away is the computer it is on when that one cannot be reached.
 	Away string
-	// Face is the picture of a Bot.
-	Face *kit.BotFace
+	// Face is the picture of a Bot, without an ID for what is none.
+	Face kit.BotFace
 	// Open goes there, nil when there is nothing to open.
 	Open func()
 }
@@ -64,7 +63,7 @@ func (a *Controller) AgentSessionOwner(tx locales.Messages, sess agentproto.Sess
 	case agentproto.OwnerBot:
 		if e, ok := a.Host.Bots().Find(server, owner.ID); ok {
 			link.Name = strings.TrimSpace(e.Name)
-			link.Face = &kit.BotFace{BotAvatar: e.Avatar, Picture: a.Host.Bots().Picture(e), ID: e.ID, Still: true}
+			link.Face = kit.BotFace{BotAvatar: e.Avatar, Picture: a.Host.Bots().Picture(e), ID: e.ID, Still: true}
 			if chat := e.ChatSessionID; chat != "" {
 				link.Open = func() { a.BindActivePaneToSession(chat) }
 			}
@@ -100,74 +99,6 @@ func (a *Controller) AgentSessionOwnerName(tx locales.Messages, sess agentproto.
 	}
 	link, _ := a.AgentSessionOwner(tx, sess)
 	return link.Name
-}
-
-// renderOwnerBar stands above a helper's chat. It says what the chat is part
-// of, leads there, and takes the chat into the user's list.
-func (a *Controller) renderOwnerBar(c *ui.Context, rc *chatPaneRenderCtx) {
-	p, tones, tx, sess := rc.P, rc.Tones, rc.Tx, rc.Sess
-	owner, ok := a.AgentSessionOwner(tx, sess)
-	if !ok {
-		return
-	}
-	says := owner.Says(tx)
-	lead := func() {
-		btn := ui.ButtonBase(c.Key("owner")).Row().MinWidth(0).Shrink(1).Height(26).Padding(0, 6).Radius(6).Gap(7).
-			AlignItems(ui.Center).Label(says).Disabled(owner.Open == nil)
-		if owner.Open != nil {
-			btn.Tooltip(tx.HelperGoToOwnerHint())
-			if btn.Pressed() {
-				btn.Background(p.Pressed)
-			} else if kit.TouchHover(c, btn) {
-				btn.Background(p.Hover)
-			}
-			kit.ApplyHoverColorTransition(c, btn)
-			kit.BindTouchClick(c, btn, func() {
-				a.Host.TouchHapticSelection(c)
-				owner.Open()
-			})
-		}
-		btn.Children(func() {
-			if owner.Face != nil {
-				kit.RenderBotPicture(c, *owner.Face, 18)
-			} else {
-				owner.Icon().StandardView(c, tones.Tertiary).Shrink(0)
-			}
-			ui.Text(c, says).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-			if owner.Open != nil {
-				kit.ChevronRightIcon.DrawView(c, 11, tones.Tertiary, 0, true).Shrink(0)
-			}
-		})
-	}
-	take := func() {
-		if !a.AgentMayShowInList(sess) {
-			if sess.IsBotWork() && sess.ArchivedAt == nil {
-				ui.Text(c, tx.BotWorkBannerInBotWorkspace()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			}
-			return
-		}
-		btn := ui.ButtonBase(c.Key("take")).Height(24).Padding(0, 9).Radius(6).
-			Background(p.Accent.Alpha(.14)).Label(tx.HelperShowInList()).Shrink(0)
-		if btn.Pressed() {
-			btn.Background(p.Accent.Alpha(.24))
-		} else if kit.TouchHover(c, btn) {
-			btn.Background(p.Accent.Alpha(.20))
-		}
-		kit.ApplyHoverColorTransition(c, btn)
-		btn.Children(func() {
-			ui.Text(c, tx.HelperShowInList()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
-		})
-		kit.BindTouchClick(c, btn, func() {
-			a.Host.TouchHapticSelection(c)
-			a.AgentSetSessionShowInSessions(sess.ID, true)
-		})
-	}
-	ui.Row(c.Key("owner-bar-"+rc.Blk.ID)).FillWidth().MinWidth(0).Padding(5, 10, 5, 6).Gap(10).Radius(10).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).
-		Background(p.Text.Alpha(.035)).Border(1, tones.CardBorder).Children(func() {
-		lead()
-		take()
-	})
 }
 
 // Says is the sentence that names an owner.

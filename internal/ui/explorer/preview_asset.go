@@ -10,9 +10,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"kong/internal/assetviewer"
 	"kong/internal/ui/kit"
@@ -95,7 +94,7 @@ func (m *htmlPreviewMount) assetViewerURL(kind assetviewer.Kind, size int64, que
 	return u.String()
 }
 
-func cssColor(c ui.Color) string {
+func cssColor(c s.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
 }
 
@@ -110,23 +109,6 @@ func assetViewerConfig(dark bool, p kit.Palette, tx locales.Messages) string {
 		"strings": assetViewerStrings(tx),
 	})
 	return string(raw)
-}
-
-// renderFilePreviewAssetView shows the viewer, loading it again when the
-// file, the theme or the language changed.
-func (ex *Controller) renderFilePreviewAssetView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	a := &fp.richView.asset
-	a.query = assetViewerConfig(t.Dark, p, tx)
-	a.background = fmt.Sprintf("#%02x%02x%02x", p.Canvas.R, p.Canvas.G, p.Canvas.B)
-	want := strings.Join([]string{
-		fp.serverID, fp.path, fp.modTime.Format(time.RFC3339Nano), strconv.FormatInt(fp.fileSize, 10), a.query,
-	}, "\x00")
-	if a.loaded != want {
-		a.loaded = want
-		fp.richView.docErr = ""
-		fp.ensureDocView(ex)
-	}
-	ex.renderFilePreviewDocView(c, t, p, tx, blockID, fp)
 }
 
 // assetKindLabel names the sort of file in the footer.

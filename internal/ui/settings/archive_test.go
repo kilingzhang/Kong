@@ -12,7 +12,6 @@ import (
 )
 
 func TestArchiveRestoreFamilyConfirmation(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.prefs.Interface.Language = "en"
 	host.projects = []agentproto.Project{{ID: "proj-1", Name: "Kong"}}
@@ -31,11 +30,12 @@ func TestArchiveRestoreFamilyConfirmation(t *testing.T) {
 	s.Navigate(CategoryIndex("sessions"))
 	s.NavigateSubpage("archive")
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
-		s.renderOverlays(c, p)
+		s.showPage(p, card)
+		s.renderOverlays(p, false)
 	}, 920, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 

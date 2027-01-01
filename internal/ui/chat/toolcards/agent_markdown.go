@@ -2,93 +2,120 @@ package toolcards
 
 import (
 	"strings"
-	"sync"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/streamreveal"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
 )
 
-// AgentMarkdownElementOpts configures one agent-authored Markdown block.
-// Callers resolve Opts through the shared Markdown configuration for their
-// surface; this helper owns preview trimming, tone treatment, and clipping.
+// AgentMarkdownElementOpts says how Markdown an agent wrote is shown. The caller
+// has the options of its surface; preview trimming, tone and clipping are done
+// here.
 type AgentMarkdownElementOpts struct {
-	Source       string
-	Opts         *markdown.Options
-	Tone         ui.Color
+	Source func() string
+	Opts   *markdown.Options
+	// Full has the options for one line that is more than words, where making them
+	// for every row would be a waste: Opts then needs no more than a Theme.
+	Full         func() *markdown.Options
+	Tone         s.Color
 	ToneOverride bool
-	MaxLines     int
-	// Streaming parses the source as text still being written. Preview cuts
-	// always use it so a boundary inside emphasis or a code span does not show
-	// literal syntax.
-	Streaming bool
+	// MaxLines is 1 for a title or preview that ends in "…", more for a text that is
+	// cut off, or 0 for all of it.
+	MaxLines int
+	// Streaming says that the text is still being written: an end within an emphasis
+	// or code shows none of its marks. That of a preview is always read so.
+	Streaming func() bool
+	// Look is given to the text.
+	Look s.Attr
 }
 
-// RenderAgentMarkdownElement renders agent-authored Markdown through the
-// transcript renderer. A one-line bound uses the compact preview source so
-// large results stay inexpensive to parse.
-func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui.Element {
-	src := strings.TrimSpace(args.Source)
-	if src == "" {
-		return ui.Element{}
-	}
-	src = citation.ReadableLinks(src)
-	opts := args.Opts
-	if opts == nil || opts.Theme == nil {
-		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
-			FontSize(kit.FontLabel).TextColor(args.Tone).FillWidth().MinWidth(0)
-	}
-	previewCut := false
+// RenderAgentMarkdownElement draws Markdown an agent wrote, or nothing while there
+// is none.
+func RenderAgentMarkdownElement(args AgentMarkdownElementOpts) {
+	live.Else(&args.Streaming, false)
+	written := ui.NewMemo(live.Of(args.Source))
+	source := ui.NewMemo(func() string { return citation.ReadableLinks(strings.TrimSpace(written.Get())) })
 	if args.MaxLines == 1 {
-		src, previewCut = singleLinePreviewSource(src)
+		live.From(source.Get, args.line)
+		return
 	}
-	if args.Tone.A != 0 && (args.MaxLines == 1 || args.ToneOverride) {
-		// Clone the theme instead of mutating it: several surfaces share cached
-		// Markdown options, and a tone override on one block must not leak into
-		// the transcript or another card.
-		o := cloneMarkdownOptions(opts)
-		theme := *opts.Theme
-		ApplyMarkdownTone(&theme, args.Tone)
-		o.Theme = &theme
-		opts = o
+	live.Show(func() bool { return source.Get() != "" }, func() { args.block(source.Get) })
+}
+
+// toned is opts with the tone asked for. The options are shared, so it changes a
+// copy of them.
+func (args AgentMarkdownElementOpts) toned(opts *markdown.Options) *markdown.Options {
+	if args.Tone.A == 0 || !args.ToneOverride && args.MaxLines != 1 {
+		return opts
 	}
-	streaming := args.Streaming || previewCut
-	if args.MaxLines == 1 {
-		if single, ok := renderSingleLineMarkdownRichText(c, src, opts, streaming); ok {
-			return single
-		}
+	theme, own := *opts.Theme, &markdown.Options{}
+	ApplyMarkdownTone(&theme, args.Tone)
+	streamreveal.CopyMarkdownOptions(own, opts)
+	own.Theme = &theme
+	return own
+}
+
+func (args AgentMarkdownElementOpts) block(source func() string) {
+	if args.Opts == nil || args.Opts.Theme == nil {
+		ui.Text(func() string { return plainWords(source()) }).Style(s.FontSize(kit.FontLabel), s.TextColor(args.Tone), s.Width(s.Fill), s.MinWidth(0), args.Look)
+		return
 	}
-	el := workbench.RenderMarkdown(c, src, opts, streaming)
+	el := workbench.RenderMarkdown(source, args.toned(args.Opts), args.Streaming)
+	el.Style(s.Width(s.Fill), s.MinWidth(0), args.Look)
 	if args.MaxLines > 0 {
-		lineH := opts.Theme.FontSize * opts.Theme.LineHeight
-		el = el.MaxHeight(float32(args.MaxLines) * lineH).Clip()
+		el.Style(s.MaxHeight(float32(args.MaxLines)*lineHeight(args.Opts.Theme)), s.Overflow(s.Clip))
 	}
-	if args.MaxLines == 1 {
-		width := float32(0)
-		if c != nil {
-			width, _ = c.MeasureText(0, ui.Span{
-				Text:   agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0),
-				Font:   opts.Theme.Font,
-				Size:   opts.Theme.FontSize,
-				Weight: opts.Theme.StrongWeight,
-			})
-		}
-		if width > 0 {
-			return el.MaxWidth(width + 2).Shrink(1).MinWidth(0)
-		}
-		return el.Shrink(1).MinWidth(0)
+}
+
+func lineHeight(theme *markdown.Theme) float32 { return theme.FontSize * theme.LineHeight }
+
+// plainWords is Markdown without its marks.
+func plainWords(source string) string {
+	return agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0)
+}
+
+// line draws the beginning of source on one line.
+func (args AgentMarkdownElementOpts) line(source string) {
+	if source == "" {
+		return
 	}
-	return el.FillWidth().MinWidth(0)
+	if args.Opts == nil || args.Opts.Theme == nil {
+		ui.Text(plainWords(source)).Style(s.FontSize(kit.FontLabel), s.TextColor(args.Tone), s.Width(s.Fill), s.MinWidth(0), args.Look)
+		return
+	}
+	// What is cut off reads like a text that is still being written.
+	cutOff := utf8.RuneCountInString(source) > agentproto.PreviewMarkdownBudget
+	source = agentproto.PreviewMarkdownSource(source)
+	streaming := func() bool { return cutOff || args.Streaming() }
+	opts := args.toned(args.Opts)
+	if spans, look, ok := singleLine(source, opts, live.Read(streaming)); ok {
+		ui.Spans(spans).Style(look, s.SingleLine(true), s.MinWidth(0), args.Look)
+		return
+	}
+	if args.Full != nil {
+		opts = args.toned(args.Full())
+	}
+	// The renderer takes the width it is given: no more than the words need.
+	th := opts.Theme
+	width := ui.ShapeText(plainWords(source), s.Of(s.Font(th.Font), s.FontSize(th.FontSize), s.FontWeight(s.Weight(th.StrongWeight))), 0).Width
+	el := workbench.RenderMarkdown(live.Just(source), opts, streaming)
+	el.Style(s.MaxHeight(lineHeight(th)), s.Overflow(s.Clip), s.MinWidth(0), args.Look)
+	if width > 0 {
+		el.Style(s.MaxWidth(width + 2))
+	}
 }
 
 // ApplyMarkdownTone sets every text color of theme to tone, as a one-line
 // preview or a tone override draws agent text.
-func ApplyMarkdownTone(theme *markdown.Theme, tone ui.Color) {
+func ApplyMarkdownTone(theme *markdown.Theme, tone s.Color) {
 	theme.Text = tone
 	theme.Strong = tone
 	for i := range theme.Headings {
@@ -96,365 +123,146 @@ func ApplyMarkdownTone(theme *markdown.Theme, tone ui.Color) {
 	}
 }
 
-// singleLinePreviewSource bounds src for a one-line preview and reports
-// whether it was cut, which makes the cut end parse as text being written.
-func singleLinePreviewSource(src string) (string, bool) {
-	cut := utf8.RuneCountInString(src) > agentproto.PreviewMarkdownBudget
-	return agentproto.PreviewMarkdownSource(src), cut
-}
-
-// RenderSingleLineMarkdown renders source as one line of rich text, exactly
-// as RenderAgentMarkdownElement renders it with MaxLines 1, from a theme
-// alone: no links, tokens, or tone override apply, so theme must already
-// carry the line's colors. ok is false when the source does not fit one line
-// of rich text and needs the full renderer and its options.
-func RenderSingleLineMarkdown(c *ui.Context, source string, theme *markdown.Theme, streaming bool) (ui.Element, bool) {
-	src := strings.TrimSpace(source)
-	if src == "" || theme == nil {
-		return ui.Element{}, false
+// singleLine reads a paragraph or heading as the spans of one line, so that it ends
+// in "…" where it is cut. It is not ok for what takes more than words: other
+// blocks, pictures and formulas, and marks the surface finds in the text itself.
+func singleLine(source string, opts *markdown.Options, streaming bool) (spans []ui.Span, look s.Attr, ok bool) {
+	if opts.Find != nil && len(opts.Find(source)) > 0 || opts.FindCode != nil && strings.Contains(source, "`") {
+		return nil, look, false
 	}
-	src, previewCut := singleLinePreviewSource(citation.ReadableLinks(src))
-	return renderSingleLineMarkdownRichText(c, src, &markdown.Options{Theme: theme}, streaming || previewCut)
-}
-
-type singleLineInlineStyle struct {
-	weight int
-	italic bool
-	strike bool
-	code   bool
-	inLink bool
-	color  ui.Color
-}
-
-// renderSingleLineMarkdownRichText turns single-block inline Markdown into one
-// ui.RichText so single-line titles and previews truncate with an ellipsis and
-// never overflow Column containers.
-func renderSingleLineMarkdownRichText(c *ui.Context, src string, opts *markdown.Options, streaming bool) (ui.Element, bool) {
-	if opts == nil || opts.Theme == nil || opts.ColorLiterals || opts.RichTokens || opts.InlineChip != nil {
-		return ui.Element{}, false
-	}
-	th := opts.Theme
-	src = workbench.LiveLinks(workbench.NormalizeMarkdownText(src), opts)
-	if text, level, ok := plainMarkdownLine(src); ok {
-		// Plain text parses to a single text node; skip the parser, which
-		// costs more than the rest of a list row.
-		baseSize, baseWeight, baseColor := singleLineBase(th, level)
-		return singleLineRichText(c, []ui.Span{{Text: text, Weight: baseWeight, Size: baseSize}}, th.Font, baseSize, baseWeight, baseColor), true
-	}
-	return renderParsedSingleLine(c, src, opts, streaming)
-}
-
-func renderParsedSingleLine(c *ui.Context, src string, opts *markdown.Options, streaming bool) (ui.Element, bool) {
-	th := opts.Theme
-	ext := opts.Extensions
+	th, ext := opts.Theme, opts.Extensions
 	if ext == 0 {
 		ext = parser.Default
 	}
-	line := parseSingleLine(src, ext, streaming)
-	if !line.ok {
-		return ui.Element{}, false
-	}
-	level := line.level
-	baseSize, baseWeight, baseColor := singleLineBase(th, level)
-	strongWeight := th.StrongWeight
-	if strongWeight <= 0 {
-		strongWeight = max(baseWeight, kit.WeightStrong)
-	}
-	codeScale := th.InlineCodeSize
-	if codeScale <= 0 {
-		codeScale = th.CodeSize
-	}
-	if codeScale <= 0 {
-		codeScale = 0.875
-	}
-	codeSize := baseSize * codeScale
-
-	inlines := line.inlines
-	var spans []ui.Span
-	var walk func(from, to int, st singleLineInlineStyle) bool
-	walk = func(from, to int, st singleLineInlineStyle) bool {
-		for k := from; k < to; k = inlines[k].Next {
-			n := &inlines[k]
-			switch n.Kind {
-			case parser.Text, parser.Mention, parser.Reference:
-				if n.Text == "" {
-					continue
-				}
-				spans = append(spans, singleLineSpan(n.Text, th, baseSize, codeSize, st))
-			case parser.SoftBreak, parser.LineBreak:
-				spans = append(spans, singleLineSpan(" ", th, baseSize, codeSize, st))
-			case parser.Code:
-				if n.Text == "" {
-					continue
-				}
-				cs := st
-				cs.code = true
-				spans = append(spans, singleLineSpan(n.Text, th, baseSize, codeSize, cs))
-			case parser.Emphasis:
-				cs := st
-				cs.italic = true
-				if !walk(k+1, n.Next, cs) {
-					return false
-				}
-			case parser.Strong:
-				cs := st
-				cs.weight = strongWeight
-				if cs.color.A == 0 && !cs.inLink && th.Strong != th.Text && th.Strong.A != 0 {
-					cs.color = th.Strong
-				}
-				if !walk(k+1, n.Next, cs) {
-					return false
-				}
-			case parser.Strikethrough:
-				cs := st
-				cs.strike = true
-				if !walk(k+1, n.Next, cs) {
-					return false
-				}
-			case parser.Link:
-				cs := st
-				cs.inLink = true
-				if th.Link.A != 0 {
-					cs.color = th.Link
-				}
-				if th.LinkWeight > cs.weight {
-					cs.weight = th.LinkWeight
-				}
-				if !walk(k+1, n.Next, cs) {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	if !walk(0, len(inlines), singleLineInlineStyle{weight: baseWeight}) || len(spans) == 0 {
-		return ui.Element{}, false
-	}
-	return singleLineRichText(c, spans, th.Font, baseSize, baseWeight, baseColor), true
-}
-
-// singleLineBase returns the size, weight, and color of a one-line block: a
-// paragraph at level 0, otherwise a heading of that level.
-func singleLineBase(th *markdown.Theme, level int) (size float32, weight int, color ui.Color) {
-	size = th.FontSize
-	if size <= 0 {
-		size = 13
-	}
-	color = th.Text
-	if level > 0 {
-		h := th.Headings[level-1]
-		if h.Size > 0 {
-			size = th.FontSize * h.Size
-		}
-		if h.Weight > 0 {
-			weight = h.Weight
-		}
-		if h.Color.A != 0 {
-			color = h.Color
-		}
-	}
-	return size, weight, color
-}
-
-func singleLineRichText(c *ui.Context, spans []ui.Span, font string, size float32, weight int, color ui.Color) ui.Element {
-	el := ui.RichText(c, spans...).FontSize(size).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-	if font != "" {
-		el.Font(font)
-	}
-	if weight > 0 {
-		el.FontWeight(weight)
-	}
-	if color.A != 0 {
-		el.TextColor(color)
-	}
-	return el
-}
-
-// plainMarkdownBytes are the bytes that may start inline syntax or change how
-// a line parses: emphasis, code, links, images, HTML, entities, escapes,
-// strikethrough, math, mentions, references, tables, and quotes.
-var plainMarkdownBytes = func() (t [256]bool) {
-	for _, c := range "\\`*_[]!<>&~$#@|" {
-		t[c] = true
-	}
-	for c := range 0x20 {
-		t[c] = true
-	}
-	t[0x7f] = true
-	return
-}()
-
-// plainMarkdownLine reports whether src is one paragraph line, or one ATX
-// heading line, whose text holds no Markdown syntax, so that the parser would
-// return it as a single text node. level is 0 for a paragraph. The test is
-// conservative: any byte that could start syntax sends src to the parser.
-func plainMarkdownLine(src string) (text string, level int, ok bool) {
-	text = src
-	for level < len(text) && level < 7 && text[level] == '#' {
-		level++
-	}
-	switch {
-	case level == 0:
-		// A paragraph must not open as a list item, a thematic break, a
-		// setext underline, or indented code.
-		if text == "" || strings.IndexByte("-+=0123456789 ", text[0]) >= 0 {
-			return "", 0, false
-		}
-		// While streaming, the parser holds back a short line of markers
-		// that may still become a block's syntax.
-		if len(text) <= 3 && strings.Trim(text, "-=*+#>|_~`:.)0123456789") == "" {
-			return "", 0, false
-		}
-	case level <= 6 && level < len(text) && text[level] == ' ':
-		text = text[level+1:]
-	default:
-		return "", 0, false
-	}
-	// Streaming also holds back a rune cut short at the end.
-	if text == "" || text[0] == ' ' || text[len(text)-1] == ' ' || !utf8.ValidString(text) {
-		return "", 0, false
-	}
-	for i := 0; i < len(text); i++ {
-		c := text[i]
-		if plainMarkdownBytes[c] {
-			return "", 0, false
-		}
-		switch c {
-		case ':': // a URL autolink
-			if strings.HasPrefix(text[i:], "://") {
-				return "", 0, false
-			}
-		case 'w': // a www autolink
-			if strings.HasPrefix(text[i:], "www.") {
-				return "", 0, false
-			}
-		case '-': // a GH-123 reference
-			if i >= 2 && text[i-2]|0x20 == 'g' && text[i-1]|0x20 == 'h' {
-				return "", 0, false
-			}
-		}
-	}
-	return text, level, true
-}
-
-func singleLineSpan(text string, th *markdown.Theme, baseSize, codeSize float32, st singleLineInlineStyle) ui.Span {
-	sp := ui.Span{
-		Text:          text,
-		Weight:        st.weight,
-		Italic:        st.italic,
-		Strikethrough: st.strike,
-		Color:         st.color,
-	}
-	if st.code {
-		sp.Font = th.CodeFont
-		sp.Size = codeSize
-		sp.Background = th.CodeBackground
-		sp.Radius = max(3, codeSize/4)
-		if !st.inLink && th.Code.A != 0 {
-			sp.Color = th.Code
-		}
-	} else if baseSize > 0 {
-		sp.Size = baseSize
-	}
-	return sp
-}
-
-// cloneMarkdownOptions copies the exported surface of opts. A plain struct
-// assignment would copy Options' unexported image cache lock, so the copy is
-// built field by field and starts without cached images.
-func cloneMarkdownOptions(opts *markdown.Options) *markdown.Options {
-	return &markdown.Options{
-		Theme:          opts.Theme,
-		Extensions:     opts.Extensions,
-		LinkMenu:       opts.LinkMenu,
-		OnLink:         opts.OnLink,
-		LinkIcon:       opts.LinkIcon,
-		LinkColor:      opts.LinkColor,
-		Anchor:         opts.Anchor,
-		AnchorVersion:  opts.AnchorVersion,
-		AnchorBlock:    opts.AnchorBlock,
-		OnTask:         opts.OnTask,
-		Resolve:        opts.Resolve,
-		CodeLink:       opts.CodeLink,
-		FindLinks:      opts.FindLinks,
-		TextLink:       opts.TextLink,
-		Preview:        opts.Preview,
-		LoadImage:      opts.LoadImage,
-		CodeBlock:      opts.CodeBlock,
-		Code:           opts.Code,
-		WrapCode:       opts.WrapCode,
-		Math:           opts.Math,
-		InlineMath:     opts.InlineMath,
-		HTML:           opts.HTML,
-		Block:          opts.Block,
-		Reveal:         opts.Reveal,
-		ShareSelection: opts.ShareSelection,
-	}
-}
-
-// CloneMarkdownOptions copies a shared Markdown options value so a caller can
-// adjust its theme without mutating the cached transcript configuration.
-func CloneMarkdownOptions(opts *markdown.Options) *markdown.Options {
-	if opts == nil {
-		return nil
-	}
-	return cloneMarkdownOptions(opts)
-}
-
-// singleLineParse is the parse of a one-line source: a paragraph (level 0) or
-// heading whose inlines fit one line of rich text, or not ok.
-type singleLineParse struct {
-	ok      bool
-	level   int
-	inlines []parser.Inline
-}
-
-type singleLineParseKey struct {
-	src       string
-	ext       parser.Extensions
-	streaming bool
-}
-
-// singleLineParses keeps recent one-line parses. Lists draw the same titles
-// and previews every frame, and parsing costs more than drawing them. The
-// parses are never changed once stored, so callers share them read-only.
-var singleLineParses struct {
-	sync.Mutex
-	m map[singleLineParseKey]singleLineParse
-}
-
-// maxSingleLineParses bounds the cache well above the rows a list shows; it
-// starts over when full.
-const maxSingleLineParses = 1024
-
-func parseSingleLine(src string, ext parser.Extensions, streaming bool) singleLineParse {
-	key := singleLineParseKey{src: src, ext: ext, streaming: streaming}
-	singleLineParses.Lock()
-	line, hit := singleLineParses.m[key]
-	singleLineParses.Unlock()
-	if hit {
-		return line
-	}
 	doc := parser.New(ext)
 	doc.SetStreaming(streaming)
-	doc.Set(src)
-	if doc.Len() == 2 {
-		blk := doc.Block(1)
-		if blk.Next == 2 && (blk.Kind == parser.Paragraph || blk.Kind == parser.Heading) {
-			line.ok = true
-			if blk.Kind == parser.Heading {
-				line.level = blk.Level
+	doc.Set(workbench.LiveLinks(workbench.NormalizeMarkdownText(source), opts))
+	if doc.Len() != 2 || doc.Block(1).Next != 2 {
+		return nil, look, false
+	}
+	size, weight, tone := th.FontSize, 0, th.Text
+	if size <= 0 {
+		size = kit.FontBody
+	}
+	switch block := doc.Block(1); block.Kind {
+	case parser.Paragraph:
+	case parser.Heading:
+		h := th.Headings[block.Level-1]
+		if h.Size > 0 {
+			size *= h.Size
+		}
+		if h.Color.A != 0 {
+			tone = h.Color
+		}
+		weight = int(h.Weight)
+	default:
+		return nil, look, false
+	}
+	words := lineWords{th: th, weight: weight, codeSize: size * inlineCodeScale(th)}
+	if words.strong = int(th.StrongWeight); words.strong <= 0 {
+		words.strong = max(weight, kit.WeightStrong)
+	}
+	inlines := doc.Inlines(1)
+	if !words.read(inlines, 0, len(inlines), wordLook{weight: weight}) || len(words.spans) == 0 {
+		return nil, look, false
+	}
+	look = s.Of(s.FontSize(size), s.TextColor(tone))
+	if th.Font != "" {
+		look = s.Of(look, s.Font(th.Font))
+	}
+	if weight > 0 {
+		look = s.Of(look, s.FontWeight(s.Weight(weight)))
+	}
+	return words.spans, look, true
+}
+
+func inlineCodeScale(th *markdown.Theme) float32 {
+	switch {
+	case th.InlineCodeSize > 0:
+		return th.InlineCodeSize
+	case th.CodeSize > 0:
+		return th.CodeSize
+	default:
+		return .875
+	}
+}
+
+// lineWords collects the words of a line with the look their marks give them.
+type lineWords struct {
+	th             *markdown.Theme
+	weight, strong int
+	codeSize       float32
+	spans          []ui.Span
+}
+
+type wordLook struct {
+	weight                       int
+	italic, strike, code, inLink bool
+	color                        s.Color
+}
+
+// read reads inlines from one to another, and tells whether they are words alone.
+func (w *lineWords) read(inlines []parser.Inline, from, to int, look wordLook) bool {
+	for k := from; k < to; k = inlines[k].Next {
+		n, in := &inlines[k], look
+		switch n.Kind {
+		case parser.Text, parser.Mention, parser.Reference:
+			w.add(n.Text, look)
+			continue
+		case parser.SoftBreak, parser.LineBreak:
+			w.add(" ", look)
+			continue
+		case parser.Code:
+			in.code = true
+			w.add(n.Text, in)
+			continue
+		case parser.Emphasis:
+			in.italic = true
+		case parser.Strong:
+			in.weight = w.strong
+			if in.color.A == 0 && !in.inLink && w.th.Strong != w.th.Text {
+				in.color = w.th.Strong
 			}
-			line.inlines = doc.Inlines(1)
+		case parser.Strikethrough:
+			in.strike = true
+		case parser.Link:
+			in.inLink = true
+			if w.th.Link.A != 0 {
+				in.color = w.th.Link
+			}
+			in.weight = max(in.weight, int(w.th.LinkWeight))
+		default:
+			return false
+		}
+		if !w.read(inlines, k+1, n.Next, in) {
+			return false
 		}
 	}
-	singleLineParses.Lock()
-	if singleLineParses.m == nil || len(singleLineParses.m) >= maxSingleLineParses {
-		singleLineParses.m = make(map[singleLineParseKey]singleLineParse, 64)
+	return true
+}
+
+func (w *lineWords) add(text string, in wordLook) {
+	if text == "" {
+		return
 	}
-	singleLineParses.m[key] = line
-	singleLineParses.Unlock()
-	return line
+	var look []s.Attr
+	if in.code {
+		look = append(look, s.Font(w.th.CodeFont), s.FontSize(w.codeSize), s.Background(w.th.CodeBackground), s.Radius(max(3, w.codeSize/4)))
+		if !in.inLink && w.th.Code.A != 0 {
+			in.color = w.th.Code
+		}
+	}
+	if in.weight != w.weight {
+		look = append(look, s.FontWeight(s.Weight(in.weight)))
+	}
+	if in.italic {
+		look = append(look, s.Italic(true))
+	}
+	if in.strike {
+		look = append(look, s.Strikethrough(true))
+	}
+	if in.color.A != 0 {
+		look = append(look, s.TextColor(in.color))
+	}
+	w.spans = append(w.spans, ui.Span{Text: text, Style: s.Of(look...)})
 }

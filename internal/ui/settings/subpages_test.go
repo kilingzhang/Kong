@@ -13,7 +13,6 @@ import (
 )
 
 func TestThemeDerivedTokensAndEditorHelpers(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	base := prefs.AppTheme{
 		ID:         "sample-light",
@@ -61,7 +60,6 @@ func TestThemeDerivedTokensAndEditorHelpers(t *testing.T) {
 }
 
 func TestTerminalSettingsRenderAndSummary(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.nodeConfigs = map[string]kongproto.NodeConfig{
 		kit.LocalServerID: {
@@ -77,10 +75,11 @@ func TestTerminalSettingsRenderAndSummary(t *testing.T) {
 	host.nodeOS = "windows"
 	s.Navigate(CategoryIndex("tools"))
 	s.NavigateSubpage("terminal")
-	tt := ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
+		s.showPage(p, card)
 	}, 900, 620)
 	tt.Frame()
 	if !tt.HasText(tx.TerminalDefaultShell()) {
@@ -89,7 +88,6 @@ func TestTerminalSettingsRenderAndSummary(t *testing.T) {
 }
 
 func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.projects = []agentproto.Project{{ID: "proj-1", Name: "Demo"}}
 	s := New(host)
@@ -133,11 +131,12 @@ func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
 	host.viewport.PhoneLayout = true
 	s.Navigate(CategoryIndex("scheduled_tasks"))
 	s.OpenNewScheduledTaskEditor(kit.LocalServerID)
-	tt := ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
-		s.scheduledTasksOverlays(c, p)
+		s.showPage(p, card)
+		s.scheduledTasksOverlays(p)
 	}, 900, 620)
 	tt.Frame()
 	if !tt.HasText("Morning Sync") || !tt.HasText(tx.SchedTaskCreateAction()) {
@@ -146,7 +145,6 @@ func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
 }
 
 func TestCLIRuntimesAndToolsRender(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	host.kongCLI = map[string]KongCLIStatusSnapshot{
 		kit.LocalServerID: {
@@ -168,16 +166,17 @@ func TestCLIRuntimesAndToolsRender(t *testing.T) {
 	host.codexBin.BinaryLoaded = true
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
-	s.ConfirmCodexBinaryUninstall()
-	if !s.CLIRuntimes.CodexConfirmOpen {
+	s.ConfirmUninstall(agentproto.EngineCodex)
+	if !s.CLIRuntimes.UninstallingOpen {
 		t.Fatal("expected Codex uninstall confirm dialog to open")
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
-		s.renderOverlays(c, p)
+		s.showPage(p, card)
+		s.renderOverlays(p, false)
 	}, 920, 640)
 	tt.Frame()
 	tx := locales.In("en")
@@ -185,7 +184,7 @@ func TestCLIRuntimesAndToolsRender(t *testing.T) {
 		t.Fatalf("expected Codex row and Codex uninstall dialog, texts=%v", tt.Texts())
 	}
 
-	s.CLIRuntimes.CodexConfirmOpen = false
+	s.CLIRuntimes.UninstallingOpen = false
 	s.Navigate(CategoryIndex("tools"))
 	tt.Frame()
 	if !tt.HasText(tx.ToolsFeaturesHeading()) || !tt.HasText(tx.KongCliTitle()) {

@@ -25,6 +25,7 @@ const (
 	CodeScrollGuard  = "ARCH-SCROLL-GUARD"
 	CodeTypeScale    = "ARCH-TYPE-SCALE"
 	CodeRoundDot     = "ARCH-ROUND-DOT"
+	CodeFingerDrag   = "ARCH-FINGER-DRAG"
 	CodeIncident     = "ARCH-INCIDENT"
 )
 

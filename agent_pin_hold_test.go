@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
 
@@ -26,12 +25,6 @@ type pinHold struct {
 	moves     []string
 }
 
-// keepsUp reports whether a pane stays with its newest turn: at the bottom, or
-// with the turn's message held at the top.
-func keepsUp(pv *chat.PaneView) bool {
-	return pv.Creating.PinnedBottom || pv.ScrollAnchor.PinnedTopFollow
-}
-
 const pinFrame = 33 * time.Millisecond
 
 func newPinHold(t *testing.T, phone bool) *pinHold {
@@ -46,8 +39,8 @@ func newPinHold(t *testing.T, phone bool) *pinHold {
 	r.tt.SetPreferences(prefs)
 	r.open("Plan the trip")
 	if !phone { // off the session's row, whose preview would cover the timeline
-		vp := r.pane(r.one.ID).MdLayout.ChatViewportBounds
-		r.tt.Move(vp.X+vp.W-6, vp.Y+vp.H/2)
+		vp := messagesAt(r.pane(r.one.ID))
+		r.tt.MoveTo(ui.Point{X: vp.X + vp.W - 6, Y: vp.Y + vp.H/2})
 		r.settle()
 	}
 	return &pinHold{openLatestRig: r, sid: r.one.ID, turn: "turn-live"}
@@ -62,7 +55,7 @@ func (p *pinHold) frames(n int) {
 		}
 		pv := p.pane(p.sid)
 		at, ok := p.tt.Find(p.message)
-		y := at.Y - pv.MdLayout.ChatViewportBounds.Y
+		y := at.Y - messagesAt(pv).Y
 		switch {
 		case !ok:
 			p.moves = append(p.moves, p.step+": gone")
@@ -199,15 +192,15 @@ func TestNewestMessageStaysAtTheTopWhileTheAnswerComesIn(t *testing.T) {
 		{"touched", func(p *pinHold) {
 			p.sendHere(ask)
 			p.firstSteps()
-			vp := p.pane(p.sid).MdLayout.ChatViewportBounds
+			vp := messagesAt(p.pane(p.sid))
 			p.step = "touched"
 			x, y := vp.X+vp.W/2, vp.Y+vp.H*0.8
 			if p.phone {
-				p.tt.TouchDown(1, x, y)
+				p.tt.FingerDown(ui.Point{X: x, Y: y})
 				p.frames(4)
-				p.tt.TouchUp(1, x, y)
+				p.tt.FingerUp(ui.Point{X: x, Y: y})
 			} else {
-				p.tt.ClickAt(x, y)
+				p.tt.ClickAt(ui.Point{X: x, Y: y})
 			}
 			p.frames(4)
 			p.lastSteps()
@@ -242,12 +235,12 @@ func TestNewestMessageStaysAtTheTopWhileTheAnswerComesIn(t *testing.T) {
 		{"view changes its height", func(p *pinHold) {
 			p.sendHere(ask)
 			p.firstSteps()
-			for _, h := range []int{240, 336, 120, 34} {
-				p.step = fmt.Sprintf("height %d", h)
+			for _, h := range []float32{240, 336, 120, 34} {
+				p.step = fmt.Sprintf("height %.0f", h)
 				if p.phone {
-					p.tt.SetInsets(47, 0, float32(h), 0)
+					p.tt.SetInsets(47, 0, h, 0)
 				} else {
-					p.tt.SetSize(1280, 834-h)
+					p.tt.Resize(1280, 834-h)
 				}
 				p.frames(2)
 			}
@@ -285,20 +278,20 @@ func TestScrollingAwayLetsGoOfTheNewestMessage(t *testing.T) {
 			p.firstSteps()
 			p.hold("")
 			pv := p.pane(p.sid)
-			vp := pv.MdLayout.ChatViewportBounds
+			vp := messagesAt(pv)
 			x, y := vp.X+vp.W/2, vp.Y+vp.H/2
-			p.tt.Wheel(x, y, 0, -500)
+			p.tt.Wheel(ui.Point{X: x, Y: y}, 0, -500, false, 0)
 			p.frames(20)
-			away := pv.Scroll.Y
-			if pv.Scroll.MaxY-away < 200 {
-				t.Fatalf("did not scroll up: at %.0f of %.0f", away, pv.Scroll.MaxY)
+			away := pv.Scroll.Y()
+			if pv.Scroll.MaxY()-away < 200 {
+				t.Fatalf("did not scroll up: at %.0f of %.0f", away, pv.Scroll.MaxY())
 			}
 			p.say("m2", "Three hotels fit. Now I compare their prices.")
 			p.run("c2")
-			if pv.Scroll.Y != away {
-				t.Fatalf("the reader was pulled from %.0f to %.0f", away, pv.Scroll.Y)
+			if pv.Scroll.Y() != away {
+				t.Fatalf("the reader was pulled from %.0f to %.0f", away, pv.Scroll.Y())
 			}
-			p.tt.Wheel(x, y, 0, 2000)
+			p.tt.Wheel(ui.Point{X: x, Y: y}, 0, 2000, false, 0)
 			p.frames(20)
 			p.step = "back"
 			p.hold("Book the hotel")

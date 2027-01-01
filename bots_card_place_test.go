@@ -89,7 +89,6 @@ func TestBotCardsStandInTheMiddle(t *testing.T) {
 	} {
 		check := func(t *testing.T, s *botsScene, window, want float32) {
 			s.a.prefs.Interface.Language = "en"
-			s.tt.SetLocale("en")
 			card.open(s)
 			s.frames(6)
 			left, right := cardEdges(t, s, window, card.text)
@@ -118,7 +117,7 @@ func TestNewBotCardStandsInTheMiddleOfThePhone(t *testing.T) {
 	s := newPhoneBotsScene(t, nil)
 	s.a.botsUI().MeetNew()
 	s.frames(6)
-	name, ok := s.tt.AccessByRole(ui.RoleTextField, s.a.msg().BotsFieldName())
+	name, ok := s.tt.AccessByRole(ui.RoleTextField, s.a.tx().BotsFieldName())
 	if !ok || math.Abs(float64(name.Bounds.X+name.Bounds.W/2-390/2)) > 1 {
 		t.Errorf("the card is not in the middle: %v", name.Bounds)
 	}

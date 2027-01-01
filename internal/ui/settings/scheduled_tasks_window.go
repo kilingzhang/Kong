@@ -1,10 +1,11 @@
 package settings
 
 import (
-	"time"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // scheduleWindow is a window over the scheduled tasks: a panel in the middle on
@@ -12,84 +13,56 @@ import (
 type scheduleWindow struct {
 	key  string
 	open *bool
+	// opened counts how many times it was opened. Its content is made anew for
+	// each.
+	opened *int
 	// width and height are what the panel takes where there is room. It keeps
 	// its height whatever it shows, so that nothing in it jumps.
 	width, height float32
-	// held keeps a finger from pulling the sheet away.
-	held bool
-	// shut closes the window, and escape is what the key does.
-	shut, escape func()
+	// shut closes the window. While it leaves it open it stays.
+	shut func()
 }
 
 // windowRoom is what a window has to draw in. On a sheet, height is the most
 // that its middle part can take.
 type windowRoom struct {
 	sheet         bool
-	width, height float32
+	width, height func() float32
 }
 
-// windowPen is the pen of a window over the list.
-func (s *Controller) windowPen(c *ui.Context, p kit.Palette) *schedulePen {
-	return s.schedulePen(c, p, scheduleList{}, time.Now())
-}
-
-func (d *schedulePen) window(c *ui.Context, w scheduleWindow, body func(room windowRoom)) {
-	t, host := c.Theme(), d.s.host
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	kit.DialogBase(c.Key(w.key+"-dialog"), w.open, func(backdrop, panel ui.Element) {
-		scrim, shadow, border := kit.AdaptiveDialogScrimAlpha(t.Dark), float32(.26), t.Text.Alpha(.12)
-		if t.Dark {
-			shadow, border = .54, t.Text.Alpha(.16)
+func (d *schedulePen) window(w scheduleWindow, body func(room windowRoom)) {
+	size, shadow := ui.Current().Size(), float32(.26)
+	if kit.IsDark() {
+		shadow = .54
+	}
+	kit.Dialog(live.Field(func() *bool { return w.open }), kit.DialogOpts{
+		Key: w.key, Width: w.width, Radius: 14, Shadow: kit.DialogShadow(shadow), Shut: w.shut,
+	}, func(panel ui.Element, in kit.DialogRoom) {
+		room := windowRoom{sheet: in.Sheet, width: func() float32 { return size.Get().Width }, height: func() float32 { return in.Height() + 60 }}
+		if !in.Sheet {
+			height := func() float32 { return max(240, min(w.height, size.Get().Height-48)) }
+			panel.Style(style.Height(height))
+			room.width = func() float32 { return min(w.width, size.Get().Width-32) }
+			room.height = func() float32 { return height() - 2 } // inside its border
 		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
-		sheet, middle := host.ConfigureAdaptiveDialog(c, backdrop, panel, w.width)
-		panel.Column().Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadow)).Gap(0).Clip()
-		host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: border, DesktopRadius: 14})
-		if host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
-			Key: w.key, Sheet: sheet && !w.held, Open: w.open, OnDismiss: w.shut, BaseAlpha: scrim, BorderColor: border,
-		}) {
-			return
-		}
-		winW, winH := c.Size()
-		room := windowRoom{sheet: sheet, width: winW, height: middle}
-		if !sheet {
-			height := max(240, min(w.height, winH-48))
-			panel.Height(height)
-			room.width, room.height = min(w.width, winW-32), height-2 // inside its border
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, w.escape)
-			body(room)
-		})
+		ui.DynamicOn(live.Of(func() int { return *w.opened }), func(int) { body(room) })
 	})
 }
 
-// line is a hairline between the parts of a window.
-func (d *schedulePen) line(c *ui.Context, key string) {
-	ui.Box(c.Key(key)).FillWidth().Height(.5).Background(d.p.Text.Alpha(.10)).Shrink(0)
+// line is a hairline between the parts of a window or a page.
+func (d *schedulePen) line(alpha float32) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(.5), style.Background(d.p.Text.Alpha(alpha)), style.NoShrink(true))
 }
+
+// windowLine is the hairline between the parts of a window.
+const windowLine = .10
 
 // caption names what is under it.
-func (d *schedulePen) caption(c *ui.Context, text string) ui.Element {
-	return d.text(c, text, kit.FontLabel, kit.WeightMedium, d.p.Text)
+func (d *schedulePen) caption(text string) ui.Element {
+	return d.text(text, kit.FontLabel, kit.WeightMedium, d.p.Text)
 }
 
-// copyShown is how long a copy button says that it did its work.
-const copyShown = 2 * time.Second
-
 // copyButton puts text on the clipboard.
-func (d *schedulePen) copyButton(c *ui.Context, key, label, text string) ui.Element {
-	until := ui.Local(c.Root(), key+"-copied", func() time.Time { return time.Time{} })
-	icon, tone := kit.CopyIcon, d.secondary
-	if left := until.Sub(time.Now()); left > 0 {
-		icon, tone, label = kit.CopiedIcon, d.p.Success, d.tx.SchedTaskWebhookCopiedAction()
-		c.After(left)
-	}
-	services := c.Services()
-	return kit.PageIconButton(c, key, d.p, kit.PageIcon{Icon: icon, Size: 26, Tone: tone}, label).OnClick(func() {
-		kit.PlayTouchHapticSuccess(c)
-		services.WriteClipboard(text)
-		*until = time.Now().Add(copyShown)
-		c.Invalidate()
-	})
+func (d *schedulePen) copyButton(key string, text func() string) ui.Element {
+	return kit.PageCopyButton(key, d.p, d.secondary, d.tx.SchedTaskWebhookCopyAction(), d.tx.SchedTaskWebhookCopiedAction(), text)
 }

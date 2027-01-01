@@ -62,7 +62,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/botbrowser":            {"internal/binmgr": true},
 	"internal/agentproto":            {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":              {"internal/promptref": true},
-	"internal/pixelart":              {"internal/cosmos": true},
+	"internal/pixelart":              {"internal/cosmos": true, "internal/ui/live": true},
 	"internal/pathfmt":               {"internal/kongproto": true, "internal/agentproto": true},
 	"internal/workshopslot":          {"internal/kongproto": true},
 	"internal/translate":             {"internal/kongproto": true, "internal/silence": true},
@@ -83,8 +83,11 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshjournal": {"internal/kongproto": true, "internal/transport/meshconn": true},
 	"internal/creation":              {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/silence": true, "internal/workshopslot": true},
 	"internal/remoteview":            {"internal/remoteview/mfdec": true},
-	"internal/workbench":             {"internal/streamreveal": true},
-	"internal/ui/kit":                {"resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/assetviewer": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
+	"internal/workbench":             {"internal/streamreveal": true, "internal/ui/kit": true, "internal/ui/live": true},
+	"internal/streamreveal":          {"internal/ui/live": true},
+	"internal/imageeditor":           {"internal/ui/live": true},
+	"internal/ui/live":               {"internal/kongproto": true},
+	"internal/ui/kit":                {"internal/ui/live": true, "resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/assetviewer": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -253,7 +256,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
 	case pkgRel == "resources" || pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand" || pkgRel == "resources/appmarks":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Asset Catalog", zeroKong: true, uiOnly: true}, true
-	case pkgRel == "internal/ui/kit":
+	case pkgRel == "internal/ui/kit" || pkgRel == "internal/ui/live" || pkgRel == "internal/ui/textmarks":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true
 	case strings.HasPrefix(pkgRel, "internal/ui/"):
 		return pkgRole{layer: layerEntry, name: "L4 UI Feature", uiOnly: true, isUIFeature: true}, true
@@ -407,6 +410,11 @@ func checkFileLayering(pkgDir string, pf *parsedFile, violations *[]Violation) {
 			continue
 		}
 
+		if pf.isTest && pkgDir == "internal/ui/room" && targetRel == "internal/agentsvc/sched/room" {
+			// The hive's screens are tested with what its computer makes of the same
+			// records. Nothing of it gets into the app.
+			continue
+		}
 		if msg, rem, bad := validateLayerEdge(pkgDir, srcRole, targetRel, dstRole); bad {
 			*violations = append(*violations, Violation{
 				File:        pf.relPath,

@@ -7,33 +7,26 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/client/agentchat"
 	"kong/internal/genui"
 	"kong/internal/pathfmt"
-	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 // agentVisualCardLoadTimeout bounds reading a fragment from its executor.
 const agentVisualCardLoadTimeout = 20 * time.Second
 
-// agentVisualCardArgs describe one card an answer references.
-type agentVisualCardArgs struct {
-	T           *ui.Theme
-	P           kit.Palette
-	Tones       kit.AgentTones
-	Tx          locales.Messages
-	Pv          *PaneView
-	BlockID     string
-	ProjectRoot string
-	Key         string
-	Path        string
-	Title       string
-	Kind        string
-	MdOpts      *markdown.Options
+// visualCard is one card an answer or a step refers to: a tree of Kong's own
+// components, or a page of HTML.
+type visualCard struct {
+	chatPane
+	Key   string
+	Path  string
+	Title string
+	Kind  string
+	// MdOpts is the Markdown of the answer around it, if any.
+	MdOpts *markdown.Options
 }
 
 func isExternalHTMLRenderTool(rawToolName string) bool {
@@ -108,31 +101,25 @@ func agentVisualToolRef(it *AgentRenderItem) (genui.Ref, bool) {
 	return ref, true
 }
 
-// renderAgentVisualToolStep shows a built-in render tool step as the card it
-// produced instead of as a tool row. It reports whether the step was one.
-func (a *Controller) renderAgentVisualToolStep(c *ui.Context, args AgentTraceToolStepArgs) bool {
-	ref, ok := agentVisualToolRef(args.Item)
+// toolCard is the card that the step of a render tool made, which shows in the
+// place of the step.
+func (cp chatPane) toolCard(it *AgentRenderItem) (visualCard, bool) {
+	ref, ok := agentVisualToolRef(it)
 	if !ok {
-		return false
+		return visualCard{}, false
 	}
 	title := ref.Title
 	if title == "" {
-		title = args.Tx.AgentVisualizeTitle()
+		title = cp.Tx.AgentVisualizeTitle()
 	}
-	a.renderAgentVisualCard(c, agentVisualCardArgs{
-		T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Pv: args.Pv,
-		BlockID: args.BlockID, ProjectRoot: args.ProjectRoot,
-		Key:  "trace-viz-" + agentchat.ItemKey(args.Item),
-		Path: ref.Path, Title: title, Kind: ref.Kind,
-	})
-	return true
+	return visualCard{chatPane: cp, Key: "trace-viz-" + agentchat.ItemKey(it), Path: ref.Path, Title: title, Kind: ref.Kind}, true
 }
 
 // visualCardServerID resolves the executor node hosting fragments for blockID,
 // falling back to a connected remote host on mobile when no local daemon runs.
 func (a *Controller) visualCardServerID(blockID string) string {
 	sid := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
-	if a.Host != nil && !a.Host.IsDesktopPlatform() {
+	if !a.Host.IsDesktopPlatform() {
 		if sid == "" || (a.gwMgr != nil && !a.gwMgr.HasControlBackendFor(sid)) {
 			if fallback := pathfmt.NormalizeServerID(a.connectedProjectPickerServer(blockID)); fallback != "" {
 				return fallback
@@ -142,15 +129,12 @@ func (a *Controller) visualCardServerID(blockID string) string {
 	return sid
 }
 
-// renderAgentVisualCard shows one fragment a settled or streaming answer
-// references. Native JSON specs render with mygo/ui primitives; HTML
-// fragments run inside a sandboxed web view.
-func (a *Controller) renderAgentVisualCard(c *ui.Context, args agentVisualCardArgs) {
-	if genui.InferFragmentKind(args.Kind, args.Path) == genui.FragmentKindUI {
-		a.renderAgentNativeCard(c, args)
+func (v visualCard) render() {
+	if genui.InferFragmentKind(v.Kind, v.Path) == genui.FragmentKindUI {
+		v.native()
 		return
 	}
-	a.renderAgentHTMLCard(c, args)
+	v.html()
 }
 
 // readAgentVisualFragment reads the fragment an agent wrote, through the

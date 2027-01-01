@@ -182,7 +182,7 @@ func (ref AgentSessionReference) PromptText() string {
 	return sessionReferenceOpen + strings.ReplaceAll(string(data), "[", `\u005b`) + sessionReferenceClose
 }
 
-func insertAgentSessionReference(in ui.Element, draft string, caret int, ref AgentSessionReference) {
+func insertAgentSessionReference(in *ui.TextAreaElement, draft string, caret int, ref AgentSessionReference) {
 	runes := []rune(draft)
 	caret = min(max(0, caret), len(runes))
 	for _, match := range CollectAgentPromptReferences(draft) {

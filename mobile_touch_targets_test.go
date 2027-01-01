@@ -18,9 +18,9 @@ import (
 // fingerTap presses a point as a finger does. The engine helps a finger to the
 // nearest control, which a mouse click never shows.
 func fingerTap(tt *ui.Tester, x, y float32) {
-	tt.FingerDown(x, y)
+	tt.FingerDown(ui.Point{X: x, Y: y})
 	tt.Frame()
-	tt.FingerUp(x, y)
+	tt.FingerUp(ui.Point{X: x, Y: y})
 	for range 3 {
 		tt.Frame()
 	}
@@ -30,11 +30,11 @@ func fingerTap(tt *ui.Tester, x, y float32) {
 // the edge of an action still presses it.
 func TestPhoneMessageActionsTakeAFinger(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
-	tx := a.msg()
+	tx := a.tx()
 	at := map[string]ui.Rect{}
 	for _, label := range []string{tx.AgentCopyMessage(), tx.AgentTurnForkAction(), tx.AgentCheckReply(), tx.AgentCopyUserMessage(), tx.AgentTurnRollbackAction()} {
 		node, ok := tt.AccessByRole(ui.RoleButton, label)
@@ -62,6 +62,7 @@ func TestPhoneMessageActionsTakeAFinger(t *testing.T) {
 func TestPhoneSheetCloseTakesAFinger(t *testing.T) {
 	for _, at := range [][2]float32{{0.5, 0.12}, {0.5, 0.88}, {0.12, 0.5}, {0.88, 0.5}, {0.5, 0.5}} {
 		_, _, tt, tx := newMobileHomeTestApp(t)
+		tt.Frame()
 		clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
 		node, ok := tt.AccessByRole(ui.RoleButton, tx.UsageClose())
 		if !ok {
@@ -92,7 +93,7 @@ func TestPhoneHideKeyboardStaysInSight(t *testing.T) {
 		Revision: 1,
 		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio with a long name", RootPath: "/Users/me/studio"}},
 	})
-	tt.SetSize(375, 667)
+	tt.Resize(375, 667)
 	tt.SetInsets(20, 0, 0, 0)
 	tt.Frame()
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
@@ -125,7 +126,7 @@ func TestPhoneLandscapeKeepsClear(t *testing.T) {
 	})
 	seedPendingCommandRequest(a, "sess-pend", "req-1", "ls", "List")
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabUsage
-	tt.SetSize(852, 393)
+	tt.Resize(852, 393)
 	tt.SetInsets(0, 59, 21, 59)
 	tt.Frame()
 	tt.Frame()

@@ -18,7 +18,7 @@ import (
 func TestSideColumnFolds(t *testing.T) {
 	a, _, tt, tx := newTasksTestApp(t)
 	a.motion = int(kit.MotionOff)
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	settleTasks(tt)
 	button := func(name string) ui.Rect {
@@ -50,12 +50,12 @@ func TestSideColumnFolds(t *testing.T) {
 		t.Error("the title bar has the mark beside an open column too")
 	}
 	// A window too low for one more icon keeps the mark in its title bar.
-	tt.SetSize(1280, 430)
+	tt.Resize(1280, 430)
 	settleTasks(tt)
 	if low := button(tx.HideSideColumn()); low.X < 74 || low.Y+low.H > defaultTitleBarHeight {
 		t.Errorf("the mark of a low window is at %+v", low)
 	}
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	settleTasks(tt)
 	shotTasks(tt, "column-open")
 	list := button(tx.HideSidebar())
@@ -108,27 +108,27 @@ func TestSideColumnFolds(t *testing.T) {
 	// picked or the pointer leaves.
 	a.prefs.Interface.SideColumnHidden = true
 	a.showSide("")
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	settleTasks(tt)
-	tt.Move(2, 300)
+	tt.MoveTo(ui.Point{X: 2, Y: 300})
 	settleTasks(tt)
 	if !column() || !a.prefs.Interface.SideColumnHidden {
 		t.Fatal("the edge does not show the column")
 	}
 	shotTasks(tt, "column-peek")
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	settleTasks(tt)
 	if column() {
 		t.Fatal("the column stays after the pointer left")
 	}
-	tt.Move(2, 300)
+	tt.MoveTo(ui.Point{X: 2, Y: 300})
 	settleTasks(tt)
 	clickNamed(t, tt, ui.RoleTab, tx.IssuesTitle())
 	settleTasks(tt)
 	if column() || !a.wsCtrl().EnsureLayout().InTasks() {
 		t.Fatal("picking a side does not put the column away")
 	}
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	a.prefs.Interface.SideColumnHidden = false
 
 	// Folding slides: nothing overlaps on the way, and the button stands still.
@@ -163,7 +163,7 @@ func TestSideColumnFolds(t *testing.T) {
 	shotTasks(tt, "column-folded-full-screen")
 
 	// A narrow window has the column in its drawer all the same.
-	tt.SetSize(700, 800)
+	tt.Resize(700, 800)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	settleTasks(tt)
 	a.wsCtrl().ToggleSideColumn()
@@ -183,8 +183,8 @@ func TestSideColumnFolds(t *testing.T) {
 func TestSideColumnFullScreen(t *testing.T) {
 	a, _, tt, tx := newTasksTestApp(t)
 	a.motion = int(kit.MotionOff)
-	tt.SetSize(1280, 800)
-	find := func(role ui.Role, name string) ui.Rect {
+	tt.Resize(1280, 800)
+	find := func(role ui.AccessRole, name string) ui.Rect {
 		t.Helper()
 		info, ok := tt.AccessByRole(role, name)
 		if !ok {
@@ -243,7 +243,7 @@ func TestSideColumnFullScreen(t *testing.T) {
 	if show := find(ui.RoleButton, tx.ShowSidebar()); show.X < workspace.SideColumnWidth {
 		t.Errorf("the list's button %+v lies on the column", show)
 	}
-	tt.Move(640, 600)
+	tt.MoveTo(ui.Point{X: 640, Y: 600})
 	shotTasks(tt, "corner-list-folded")
 
 	// The column takes its mark along, and the one in the title bar comes under
@@ -273,7 +273,7 @@ func TestSideColumnFullScreen(t *testing.T) {
 
 	// Two apps side by side in full screen make the window narrow.
 	clickNamed(t, tt, ui.RoleButton, tx.ShowSidebar())
-	tt.SetSize(700, 800)
+	tt.Resize(700, 800)
 	tt.SetTitleBar(bar)
 	settleTasks(tt)
 	a.wsCtrl().ToggleSideColumn()
@@ -308,7 +308,7 @@ func TestSideColumnNames(t *testing.T) {
 		if b.X < 0 || b.X+b.W > workspace.SideColumnWidth || b.W < 32 || b.H < 32 {
 			t.Errorf("%s does not fit the column: %+v", name, b)
 		}
-		tt.Move(b.X+b.W/2, b.Y+b.H/2)
+		tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()

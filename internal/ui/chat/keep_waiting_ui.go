@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -21,15 +23,14 @@ var keepWaitingChoices = []time.Duration{
 // silent this long before Kong says so, so a shorter one would change nothing.
 const keepWaitingLeast = 10 * time.Minute
 
-// keepWaitingMenu is the open menu and the wait being typed in it.
-type keepWaitingMenu struct {
-	open bool
+// ownWait is the wait that is typed in the menu.
+type ownWait struct {
 	text string
 	unit int // 0 minutes, 1 hours
 }
 
-// custom reads the wait being typed. ok is false for one Kong cannot wait.
-func (m *keepWaitingMenu) custom() (d time.Duration, ok bool) {
+// wait reads what is typed. ok is false for a wait Kong cannot keep.
+func (m *ownWait) wait() (d time.Duration, ok bool) {
 	n, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(m.text), ",", "."), 64)
 	if err != nil || !(n > 0 && n <= agentproto.MaxStallWait.Minutes()) {
 		return 0, false
@@ -60,15 +61,12 @@ func (a *Controller) keepWaiting(sessionID string, d time.Duration) {
 	a.agentExtendTurnStall(sessionID, d)
 }
 
-func (a *Controller) keepWaitingAction(b agentComposerBannerCtx, key string) agentBannerAction {
-	d := a.keepWaitingTime()
-	return agentBannerAction{
-		Key: key + b.BlockID, Label: b.Tx.AgentTurnStallContinueButton(keepWaitingShort(b.Tx, d)), Primary: true,
-		OnClick:   func() { a.keepWaiting(b.Sess.ID, d) },
-		MenuLabel: b.Tx.AgentKeepWaitingMore(),
-		Menu: func(c *ui.Context, anchor ui.Element, m *keepWaitingMenu) {
-			a.renderKeepWaitingMenu(c, b, anchor, m)
-		},
+// keepsWaiting is the button that waits on, with a menu of other waits.
+func (cp chatPane) keepsWaiting() noticeAction {
+	d := cp.keepWaitingTime()
+	return noticeAction{
+		Label: cp.Tx.AgentTurnStallContinueButton(keepWaitingShort(cp.Tx, d)), Variant: kit.NoticeActionWarningTint,
+		Run: func() { cp.keepWaiting(cp.sid(), cp.keepWaitingTime()) }, MoreHint: cp.Tx.AgentKeepWaitingMore(), More: cp.keepWaitingPanel,
 	}
 }
 
@@ -95,91 +93,96 @@ func keepWaitingUntil(tx locales.Messages, now time.Time, d time.Duration) strin
 	return tx.AgentKeepWaitingUntil(end.Format("15:04"))
 }
 
-// renderKeepWaitingMenu is the choice of how much longer to wait: a line for
-// each usual wait with the time it ends, and one of the user's own.
-func (a *Controller) renderKeepWaitingMenu(c *ui.Context, b agentComposerBannerCtx, anchor ui.Element, m *keepWaitingMenu) {
-	surf, title, key := a.Host.AgentSurfaces(b.T, b.P), b.Tx.AgentKeepWaitingTitle(), "keep-waiting-menu-"+b.BlockID
-	if !m.open && !kit.PhoneSheetShown(c, key) {
-		return
-	}
+// keepWaitingPanel is the choice of how much longer to wait: a line for each
+// usual wait with the time it ends, and one of the user's own.
+func (cp chatPane) keepWaitingPanel(anchor ui.Element, open *ui.Signal[bool]) {
+	surf, title, key := cp.surf(), cp.Tx.AgentKeepWaitingTitle(), "keep-waiting-"+cp.Blk.ID
+	own := live.Keep[ownWait](key)
 	pick := func(d time.Duration) {
-		m.open = false
-		a.keepWaiting(b.Sess.ID, d)
+		open.Set(false)
+		cp.keepWaiting(cp.sid(), d)
 	}
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: key, Open: &m.open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder,
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, Place: kit.PickerPlace,
 	}, func(panel ui.Element, sheet bool) {
-		rowH, padX, size := kit.WorkspaceControlSize(c, 30), float32(8), kit.FontBody
-		edge, heading := float32(14), kit.FontCaption
+		size, edge := kit.FontBody, float32(14)
+		head := ui.Text(title).Role(ui.RoleHeading).Style(s.FontWeight(kit.WeightStrong), s.SingleLine(true), s.NoShrink(true))
 		if sheet {
-			rowH, padX, size = 48, 12, kit.FontHeading
-			edge, heading = 12, kit.FontHeading
+			size, edge = kit.FontHeading, 12
+			head.Style(s.FontSize(kit.FontHeading), s.TextColor(cp.P.Text), s.Padding(0, edge, 8, edge))
 		} else {
-			kit.StylePickerPanel(c, panel, surf, title, 300)
-			kit.PlacePickerPanel(c, panel, anchor, min(400, 122+(rowH+2)*float32(len(keepWaitingChoices))))
+			kit.StylePickerPanel(panel, surf, title, 300)
+			least := min(400, 122+(kit.WorkspaceControlSize(30)+2)*float32(len(keepWaitingChoices)))
+			kit.PickerPanelRoom(panel, anchor, live.Just(least))
+			head.Style(s.FontSize(kit.FontCaption), s.TextColor(cp.Tones.Tertiary), s.Padding(9, edge, 0, edge))
 		}
-		head := ui.Text(c, title).FontSize(heading).FontWeight(kit.WeightStrong).SingleLine().Shrink(0).Role(ui.RoleHeading)
-		if sheet {
-			head.TextColor(b.P.Text).Padding(0, edge, 8, edge)
-		} else {
-			head.TextColor(b.Tones.Tertiary).Padding(9, edge, 0, edge)
-		}
-		now, current := c.Now(), a.keepWaitingTime()
-		lines := ui.Column(c.Key(key + "-choices")).FillWidth().Shrink(0).Gap(2)
-		if sheet {
-			lines.Padding(4, 0)
-		} else {
-			lines.Padding(5, 6)
-		}
-		lines.Children(func() {
-			for i, d := range keepWaitingChoices {
-				name, until := keepWaitingName(b.Tx, d), keepWaitingUntil(b.Tx, now, d)
-				row := ui.ButtonBase(c.Key(i)).FillWidth().Height(rowH).Shrink(0).Padding(0, padX).Radius(7).Gap(12).
-					AlignItems(ui.Center).Justify(ui.Start).Label(name).Description(until).AccessSelected(d == current)
-				switch {
-				case row.Pressed():
-					row.Background(b.P.Pressed)
-				case d == current:
-					row.Background(surf.RowSelected)
-				case kit.TouchHover(c, row):
-					row.Background(b.P.Hover)
-				}
-				kit.ApplyTouchPressScale(c, row, .985, a.Host.AgentMotionDisabled(c))
-				row.Children(func() {
-					text := ui.Text(c, name).FontSize(size).TextColor(b.P.Text).SingleLine().Grow(1).MinWidth(0)
-					if d == current {
-						text.FontWeight(kit.WeightStrong)
-					}
-					ui.Text(c, until).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(b.Tones.Tertiary).SingleLine().Shrink(0)
-				})
-				row.OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					pick(d)
-				})
+		now := live.Every(time.Minute, nil)
+		cp.keepWaitingLines(sheet, size, now, pick)
+		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(surf.PopoverBorder))
+		cp.keepWaitingOwn(own, size, edge, now, pick)
+	})
+}
+
+// keepWaitingLines are the usual waits.
+func (cp chatPane) keepWaitingLines(sheet bool, size float32, now func() time.Time, pick func(time.Duration)) {
+	high, edge := kit.WorkspaceControlSize(30), float32(8)
+	lines := ui.Column().Style(s.NoShrink(true), s.Gap(2), s.Padding(5, 6))
+	if sheet {
+		high, edge = 48, 12
+		lines.Style(s.Padding(4, 0))
+	}
+	current := cp.keepWaitingTime()
+	lines.Children(func() {
+		for _, d := range keepWaitingChoices {
+			name, until := keepWaitingName(cp.Tx, d), live.Of(func() string { return keepWaitingUntil(cp.Tx, now(), d) })
+			row := ui.ButtonBase().Label(name).Description(until).AccessSelected(d == current).Style(
+				s.Height(high), s.NoShrink(true), s.PaddingX(edge), s.Radius(7), s.Gap(12), s.Justify(s.Start))
+			if d == current {
+				row.Style(kit.Holds(live.Just(true), s.Background(cp.surf().RowSelected)))
+			} else {
+				row.Style(kit.Hovered(s.Background(cp.P.Hover)))
 			}
+			row.Style(s.Pressed(s.Background(cp.P.Pressed)))
+			kit.ApplyTouchPressScale(row, .985, kit.MotionContextDisabled())
+			row.Children(func() {
+				text := ui.Text(name).Style(s.FontSize(size), s.TextColor(cp.P.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				if d == current {
+					text.Style(s.FontWeight(kit.WeightStrong))
+				}
+				ui.Text(until).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(cp.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+			}).OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				pick(d)
+			})
+		}
+	})
+}
+
+// keepWaitingOwn is where the user types a wait of their own.
+func (cp chatPane) keepWaitingOwn(own *ownWait, size, edge float32, now func() time.Time, pick func(time.Duration)) {
+	start := func() {
+		if d, ok := own.wait(); ok {
+			pick(d)
+		}
+	}
+	ui.Column().Style(s.NoShrink(true), s.Padding(9, edge, 12, edge), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Text(cp.Tx.AgentKeepWaitingCustom()).Style(s.FontSize(size), s.TextColor(cp.P.Text), s.SingleLine(true), s.Grow(1))
+			ui.Text(live.Of(func() string {
+				if d, ok := own.wait(); ok {
+					return keepWaitingUntil(cp.Tx, now(), d)
+				}
+				return cp.Tx.AgentKeepWaitingRange()
+			})).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(cp.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
 		})
-		ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder).Shrink(0)
-		ui.Column(c.Key(key+"-own")).FillWidth().Shrink(0).Padding(9, edge, 12, edge).Gap(8).Children(func() {
-			d, ok := m.custom()
-			says := b.Tx.AgentKeepWaitingRange()
-			if ok {
-				says = keepWaitingUntil(b.Tx, now, d)
-			}
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, b.Tx.AgentKeepWaitingCustom()).FontSize(size).TextColor(b.P.Text).SingleLine().Grow(1)
-				ui.Text(c, says).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(b.Tones.Tertiary).SingleLine().Shrink(0)
-			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				start := func() {
-					if ok {
-						pick(d)
-					}
-				}
-				kit.SettingsTextField(c, key+"-text", &m.text, b.Tx.AgentKeepWaitingCustom(), "90", 56).OnSubmit(start)
-				kit.SegmentedControlBase(c, key+"-unit", ui.Animation{}, 8, false, &m.unit, b.Tx.BotsUnitMinutes(), b.Tx.BotsUnitHours())
-				ui.Box(c).Grow(1)
-				kit.SettingsPrimaryButton(c, key+"-start", b.P, b.Tx.AgentKeepWaitingStart()).Disabled(!ok).OnClick(start)
-			})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			kit.SettingsTextField("keep-waiting-text", live.Field(func() *string { return &own.text }), cp.Tx.AgentKeepWaitingCustom(), "90", 56).OnSubmit(start)
+			kit.SegmentedControlBase("keep-waiting-unit", ui.Animation{}, 8, false, live.Field(func() *int { return &own.unit }), cp.Tx.BotsUnitMinutes(), cp.Tx.BotsUnitHours())
+			ui.Box().Style(s.Grow(1))
+			kit.SettingsPrimaryButton("keep-waiting-start", cp.P, cp.Tx.AgentKeepWaitingStart()).Disabled(live.Of(func() bool {
+				_, ok := own.wait()
+				return !ok
+			})).OnClick(start)
 		})
 	})
 }

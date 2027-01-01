@@ -30,7 +30,7 @@ func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
 func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.Gen }
 func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.chatCtrl().AgentStateDir() }
 func (h *mobileRuntimeHost) CurrentLocale() string   { return h.a.currentLocale() }
-func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.msg() }
+func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.tx() }
 func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
 	return h.a.prefs.Network.BackgroundKeepAlive
 }

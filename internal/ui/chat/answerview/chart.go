@@ -8,10 +8,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -20,26 +22,61 @@ const (
 	// chartPlotPad keeps the top tick's label and the line's dots
 	// inside the plot.
 	chartPlotPad = 7
+	// chartGap is the room between the value axis and the plot.
+	chartGap = 6
 )
 
-func drawChartBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
-	col := ui.Column(c.Key(keys.el("-chart"))).FillWidth().MinWidth(0).Gap(8)
-	col.Children(func() {
-		drawBlockTitle(c, ctx, blk.Title)
+func (d part) chart(blk genui.UIBlock) {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		d.blockTitle(blk.Title)
 		if blk.Kind == "progress" {
-			drawProgressChart(c, ctx, keys, blk)
+			d.progress(blk)
 			return
 		}
-		drawCartesianChart(c, ctx, keys, blk)
+		if n, lo, hi := chartRange(blk); n > 0 {
+			// A low plot has room for fewer values on its axis.
+			ui.DynamicOn(func() bool { return d.plotHeight() < 150 }, func(low bool) {
+				steps := 4
+				if low {
+					steps = 3
+				}
+				d.newChart(blk, n, lo, hi, steps).draw()
+			})
+		}
 	})
+}
+
+func (v View) seriesColor(tone string, i int) s.Color {
+	if normalizeTone(tone) != "neutral" {
+		return v.tone(tone)
+	}
+	switch i % 6 {
+	case 0:
+		return v.P.Accent
+	case 1:
+		return v.tone("positive")
+	case 2:
+		return v.tone("warn")
+	case 3:
+		if v.T.Dark {
+			return s.RGB(173, 123, 249)
+		}
+		return s.RGB(146, 79, 247)
+	case 4:
+		return v.tone("negative")
+	}
+	if v.T.Dark {
+		return s.RGB(100, 210, 255)
+	}
+	return s.RGB(0, 136, 204)
 }
 
 // progressMax is the value a progress bar is full at: 100 for
 // percentages and plain scores, else the largest value.
 func progressMax(blk genui.UIBlock) float64 {
 	maxVal := 0.0
-	for _, s := range blk.Series {
-		for _, v := range s.Values {
+	for _, one := range blk.Series {
+		for _, v := range one.Values {
 			maxVal = max(maxVal, v)
 		}
 	}
@@ -53,33 +90,27 @@ func progressMax(blk genui.UIBlock) float64 {
 	return maxVal
 }
 
-func drawProgressChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
+func (v View) progress(blk genui.UIBlock) {
 	if len(blk.Series) == 0 {
 		return
 	}
-	s := blk.Series[0]
-	maxVal := progressMax(blk)
-	ui.Column(c.Key(keys.el("-prog"))).FillWidth().MinWidth(0).Gap(9).Children(func() {
-		for i, v := range s.Values {
-			lbl := fmt.Sprintf("#%d", i+1)
+	series, full := blk.Series[0], progressMax(blk)
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(9), s.FontSize(v.fs(kit.FontLabel))).Children(func() {
+		for i, value := range series.Values {
+			label := fmt.Sprintf("#%d", i+1)
 			if i < len(blk.Labels) && strings.TrimSpace(blk.Labels[i]) != "" {
-				lbl = blk.Labels[i]
+				label = blk.Labels[i]
 			}
-			fillColor := chartSeriesColor(ctx.T, ctx.P, s.Tone, i)
-			frac := float32(max(0, min(1, v/maxVal)))
-			ui.Column(c.Key(fmt.Sprintf("%s-p-%d", keys.Elem, i))).FillWidth().MinWidth(0).Gap(4).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, lbl).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0).MaxLines(2).Ellipsis("…")
-					ui.Text(c, formatChartNumber(v, blk.Unit)).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).
-						FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Shrink(0)
+			fill, frac := v.seriesColor(series.Tone, i), float32(max(0, min(1, value/full)))
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10), s.Align(s.Start)).Children(func() {
+					ui.Text(label).Style(s.TextColor(v.P.Text), s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxLines(2))
+					ui.Text(formatChartNumber(value, blk.Unit)).Style(s.FontWeight(kit.WeightMedium), s.FontFeatures("tnum"),
+						s.TextColor(v.Tones.Secondary), s.SingleLine(true), s.NoShrink(true))
 				})
-				ui.Box(c).FillWidth().Height(8).Radius(4).Background(ctx.P.Text.Alpha(0.08)).Draw(func(pt *ui.Painter, r ui.Rect) {
-					w := r.W * frac
-					if frac > 0 && w < 3 {
-						w = 3
-					}
-					if w > 0 {
-						pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, fillColor, r.H/2)
+				ui.Box().Style(s.Width(s.Fill), s.Height(8), s.Radius(4), s.Background(v.P.Text.Alpha(0.08))).Draw(func(pt *ui.Painter, r ui.Rect) {
+					if frac > 0 {
+						pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(3, r.W*frac), H: r.H}, fill, r.H/2)
 					}
 				})
 			})
@@ -93,16 +124,16 @@ func drawProgressChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBloc
 // their values when those sit far from zero, so a trend between 118 and 180
 // uses the plot's height rather than its top third.
 func chartRange(blk genui.UIBlock) (pointCount int, lo, hi float64) {
-	for _, s := range blk.Series {
-		pointCount = max(pointCount, len(s.Values))
+	for _, one := range blk.Series {
+		pointCount = max(pointCount, len(one.Values))
 	}
 	dataLo, dataHi := math.Inf(1), math.Inf(-1)
 	for i := 0; i < pointCount; i++ {
 		if blk.Stacked && blk.Kind == "bar" {
 			pos, neg := 0.0, 0.0
-			for _, s := range blk.Series {
-				if i < len(s.Values) {
-					if v := s.Values[i]; v > 0 {
+			for _, one := range blk.Series {
+				if i < len(one.Values) {
+					if v := one.Values[i]; v > 0 {
 						pos += v
 					} else {
 						neg += v
@@ -112,9 +143,9 @@ func chartRange(blk genui.UIBlock) (pointCount int, lo, hi float64) {
 			dataHi, dataLo = max(dataHi, pos), min(dataLo, neg)
 			continue
 		}
-		for _, s := range blk.Series {
-			if i < len(s.Values) {
-				dataHi, dataLo = max(dataHi, s.Values[i]), min(dataLo, s.Values[i])
+		for _, one := range blk.Series {
+			if i < len(one.Values) {
+				dataHi, dataLo = max(dataHi, one.Values[i]), min(dataLo, one.Values[i])
 			}
 		}
 	}
@@ -268,184 +299,213 @@ func chartTickLabels(ticks []float64, step float64, unit string) []string {
 	return labels
 }
 
-func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
-	pointCount, lo, hi := chartRange(blk)
-	if pointCount == 0 {
-		return
+func (v View) plotHeight() float32 {
+	if h := v.PlotHeight(); h > 0 {
+		return h
 	}
-	bar := blk.Kind == "bar"
-	plotH := ctx.PlotHeight
-	if plotH <= 0 {
-		plotH = 168
-		if ctx.compact() {
-			plotH = 144
-		}
+	if v.compact() {
+		return 144
 	}
-	tickCount := 4
-	if plotH < 150 {
-		tickCount = 3
-	}
-	ticks, step := chartTicks(lo, hi, tickCount)
-	lo, hi = ticks[0], ticks[len(ticks)-1]
-	tickLabels := chartTickLabels(ticks, step, blk.Unit)
-	labelSize := ctx.fs(chartLabelSize)
-	gutter := float32(14)
-	for _, label := range tickLabels {
+	return 168
+}
+
+// chart is a bar or line chart as it is drawn.
+type chart struct {
+	part
+	blk genui.UIBlock
+	bar bool
+	// n is how many points it plots.
+	n int
+	// ticks are the values its axis names, with labels.
+	ticks  []float64
+	labels []string
+	// gutter is the width of the value axis.
+	gutter float32
+	colors []s.Color
+	// plotW tells the plot's width, active the point inspected, -1 for none.
+	plotW  func() float32
+	active func() int
+}
+
+func (d part) newChart(blk genui.UIBlock, n int, lo, hi float64, steps int) *chart {
+	ticks, step := chartTicks(lo, hi, steps)
+	ch := &chart{part: d, blk: blk, bar: blk.Kind == "bar", n: n, ticks: ticks, labels: chartTickLabels(ticks, step, blk.Unit), gutter: 14}
+	for _, label := range ch.labels {
 		// Tabular figures run a little wider than the measured text.
-		gutter = max(gutter, measure(c, label, labelSize, kit.WeightRegular)*1.06+6)
+		ch.gutter = max(ch.gutter, measure(label, d.fs(chartLabelSize), kit.WeightRegular)*1.06+6)
 	}
-	gutter = min(gutter, ctx.fs(72))
-	const gap = 6
-
-	// A tapped point stays picked in the card and in full screen alike;
-	// the hover belongs to the chart the mouse is over.
-	plotKey, hoverKey := keys.State+"-plot", keys.el("-plot")
-	plotW := max(1, ctx.Width-gutter-gap)
-	plot := newChartPlot(lo, hi, plotH)
-
-	// The point under the mouse, or else the one a finger tapped.
-	active := -1
-	if idx, ok := ctx.State.getHoverIdx(hoverKey); ok && idx < pointCount {
-		active = idx
-	} else if idx, ok := ctx.State.pickedIndex(plotKey); ok && idx < pointCount {
-		active = idx
+	ch.gutter = min(ch.gutter, d.fs(72))
+	for i, series := range blk.Series {
+		ch.colors = append(ch.colors, d.seriesColor(series.Tone, i))
 	}
-	drawChartLegend(c, ctx, keys, blk, active)
+	return ch
+}
 
-	ui.Row(c.Key(keys.el("-plot-row"))).FillWidth().MinWidth(0).Gap(gap).AlignItems(ui.Start).Children(func() {
-		ui.Box(c.Key(keys.el("-yaxis"))).Width(gutter).Height(plotH).Shrink(0).Children(func() {
+func (ch *chart) scale() chartPlot {
+	return newChartPlot(ch.ticks[0], ch.ticks[len(ch.ticks)-1], ch.plotHeight())
+}
+
+func (ch *chart) draw() {
+	size := ch.fs(chartLabelSize)
+	// The legend stands above the plot, which tells it the point inspected.
+	ch.active = live.Just(-1)
+	legend := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.GapX(12), s.GapY(4), s.MinHeight(16), s.FontSize(ch.fs(kit.FontLabel)))
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(chartGap), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(s.Width(ch.gutter), s.Height(ch.plotHeight), s.NoShrink(true)).Children(func() {
 			// Labels hang from the axis's right edge, so a label longer
 			// than estimated grows into the margin rather than losing
 			// digits.
-			for i, v := range ticks {
-				ui.Text(c, tickLabels[i]).FontSize(labelSize).FontFeatures("tnum").
-					TextColor(ctx.Tones.Secondary).SingleLine().
-					Absolute().Right(2).Top(plot.y(v) - labelSize*0.67)
+			for i, value := range ch.ticks {
+				ui.Text(ch.labels[i]).Style(s.FontSize(size), s.FontFeatures("tnum"), s.TextColor(ch.Tones.Secondary), s.SingleLine(true),
+					s.Position(s.Absolute), s.Right(2), s.Top(func() float32 { return ch.scale().y(value) - size*0.67 }))
 			}
 		})
-		plotBox := ui.Box(c.Key(keys.el("-plot"))).Grow(1).Basis(0).MinWidth(0).Height(plotH).
-			Label(strings.TrimSpace(blk.Title))
-		if w := plotBox.LayoutBounds().W; w > 1 {
-			plotW = w
-		}
-		px, _, over := plotBox.PointerPosition()
-		if over && !ctx.Touch {
-			ctx.State.setHoverIdx(hoverKey, chartPointAt(bar, px, pointCount, plotW))
-		} else {
-			ctx.State.setHoverIdx(hoverKey, -1)
-		}
-		// A tap keeps a point inspected, which is how touch reads values;
-		// a second tap on it lets it go.
-		plotBox.OnClick(func() {
-			ctx.State.pickIdx(plotKey, chartPointAt(bar, px, pointCount, plotW))
-			ctx.Host.HapticSelection(c)
-			ctx.Host.Invalidate()
-		})
-		gridColor := ctx.P.Text.Alpha(0.08)
-		zeroColor := ctx.P.Text.Alpha(0.22)
-		if ctx.T != nil && ctx.T.Dark {
-			gridColor = ctx.P.Text.Alpha(0.11)
-			zeroColor = ctx.P.Text.Alpha(0.3)
-		}
-		plotBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-			for _, v := range ticks {
-				colr := gridColor
-				if v == 0 {
-					colr = zeroColor
-				}
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y + plot.y(v) - 0.375, W: r.W, H: 0.75}, colr, 0)
-			}
-			args := chartPaintArgs{ctx: ctx, blk: blk, n: pointCount, plot: plot, active: active}
-			if bar {
-				paintBars(pt, r, args)
-				return
-			}
-			paintLines(pt, r, args)
-		})
+		ch.plot()
 	})
-	drawChartXLabels(c, ctx, keys, blk.Labels, chartXAxis{
-		bar: bar, n: pointCount, plotW: plotW, offset: gutter + gap,
-	})
+	legend.Children(ch.legend)
+	ch.xLabels(size)
 }
 
-// drawChartLegend names the series and, for the inspected point,
-// shows its label and every series' value. The row keeps its place while
-// nothing is inspected, so the plot does not move under a finger that
-// picks a point.
-func drawChartLegend(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock, active int) {
-	ui.Row(c.Key(keys.el("-legend"))).FillWidth().MinWidth(0).Wrap().GapX(12).GapY(4).AlignItems(ui.Center).MinHeight(16).Children(func() {
-		if active >= 0 && active < len(blk.Labels) && strings.TrimSpace(blk.Labels[active]) != "" {
-			ui.Text(c, blk.Labels[active]).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text).SingleLine()
+// plot draws the chart's field, where a pointer or a tap picks a point.
+func (ch *chart) plot() {
+	box := ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(ch.plotHeight)).Label(strings.TrimSpace(ch.blk.Title))
+	box.Children(func() {
+		room := kit.Space()
+		ch.plotW = func() float32 {
+			if w := room().Width; w > 1 {
+				return w
+			}
+			return max(1, ch.Width()-ch.gutter-chartGap)
 		}
-		for sIdx, s := range blk.Series {
-			label := strings.TrimSpace(s.Name)
-			if active >= 0 && active < len(s.Values) {
-				val := formatChartNumber(s.Values[active], blk.Unit)
-				if label != "" {
-					label += " " + val
-				} else {
-					label = val
-				}
+	})
+	at := func(x float32) int { return chartPointAt(ch.bar, x, ch.n, ch.plotW()) }
+
+	// A tapped point stays picked in the card and in full screen alike;
+	// the hover belongs to the chart the mouse is over.
+	picked, hovered := kept(&ch.State.points, ch.name, -1), kept(&ch.State.points, ch.key("-hover"), -1)
+	over := live.Just(false)
+	if !ch.Touch {
+		over = kit.Over(box)
+		box.OnPointerMove(func(x, _ float32) { hovered.Set(at(x)) })
+	}
+	ch.active = func() int {
+		if i := hovered.Get(); over() && i >= 0 && i < ch.n {
+			return i
+		}
+		if i := picked.Get(); i < ch.n {
+			return i
+		}
+		return -1
+	}
+	// A tap keeps a point inspected, which is how touch reads values; a
+	// second tap on it lets it go.
+	pressed := float32(0)
+	box.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			pressed = ev.X
+		}
+	})
+	box.OnClick(func() {
+		i := at(pressed)
+		if i == picked.Peek() {
+			i = -1
+		}
+		picked.Set(i)
+		kit.PlayTouchHapticSelection()
+	})
+
+	grid, zero := ch.P.Text.Alpha(0.08), ch.P.Text.Alpha(0.22)
+	if ch.T.Dark {
+		grid, zero = ch.P.Text.Alpha(0.11), ch.P.Text.Alpha(0.3)
+	}
+	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		args := chartPaintArgs{blk: ch.blk, n: ch.n, plot: ch.scale(), active: ch.active(), ink: ch.P.Text, colors: ch.colors}
+		for _, value := range ch.ticks {
+			col := grid
+			if value == 0 {
+				col = zero
 			}
-			if label == "" {
-				continue
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y + args.plot.y(value) - 0.375, W: r.W, H: 0.75}, col, 0)
+		}
+		if ch.bar {
+			paintBars(pt, r, args)
+			return
+		}
+		paintLines(pt, r, args)
+	})
+	ui.Watch(ch.active, func(_, _ int) { box.Repaint() })
+}
+
+// legend names the series and, for the inspected point, shows its label and
+// every series' value. The row keeps its place while nothing is inspected, so
+// the plot does not move under a finger that picks a point.
+func (ch *chart) legend() {
+	point := func() string {
+		if i := ch.active(); i >= 0 && i < len(ch.blk.Labels) {
+			return strings.TrimSpace(ch.blk.Labels[i])
+		}
+		return ""
+	}
+	ui.Show(func() bool { return point() != "" }, func() {
+		ui.Text(point).Style(s.FontWeight(kit.WeightStrong), s.TextColor(ch.P.Text), s.SingleLine(true))
+	})
+	for k, series := range ch.blk.Series {
+		said := func() string {
+			label := strings.TrimSpace(series.Name)
+			if i := ch.active(); i >= 0 && i < len(series.Values) {
+				return strings.TrimSpace(label + " " + formatChartNumber(series.Values[i], ch.blk.Unit))
 			}
-			colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
-			ui.Row(c.Key(fmt.Sprintf("%s-lg-%d", keys.Elem, sIdx))).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Box(c).Size(8, 8).Radius(2).Background(colr).Shrink(0)
-				ui.Text(c, label).FontSize(ctx.fs(kit.FontLabel)).FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Ellipsis("…")
+			return label
+		}
+		ui.Show(func() bool { return said() != "" }, func() {
+			ui.Row().Style(s.Gap(5), s.MinWidth(0)).Children(func() {
+				ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(ch.colors[k]), s.NoShrink(true))
+				ui.Text(said).Style(s.FontFeatures("tnum"), s.TextColor(ch.Tones.Secondary), s.SingleLine(true), s.MinWidth(0))
 			})
-		}
-	})
+		})
+	}
 }
 
-// chartXAxis is where a chart's points sit across its plot.
-type chartXAxis struct {
-	bar bool
-	// n is how many points the plot shows.
-	n int
-	// plotW is the plot's width; offset is how far it starts from the
-	// chart's edge, past the value axis.
-	plotW, offset float32
-}
-
-func drawChartXLabels(c *ui.Context, ctx View, keys blockKeys, labels []string, axis chartXAxis) {
-	if len(labels) == 0 {
+// xLabels names the points under the plot, those there is room for.
+func (ch *chart) xLabels(size float32) {
+	names := ch.blk.Labels[:min(ch.n, len(ch.blk.Labels))]
+	if len(names) == 0 {
 		return
 	}
-	bar, n, plotW, offset := axis.bar, axis.n, axis.plotW, axis.offset
-	n = min(n, len(labels))
 	// Each label is as wide as its text; a long one ends in an ellipsis.
-	labelSize := ctx.fs(chartLabelSize)
-	widths := make([]float32, n)
-	for i, l := range labels[:n] {
-		widths[i] = min(measure(c, l, labelSize, kit.WeightRegular)+4, ctx.fs(96))
+	widths := make([]float32, len(names))
+	for i, name := range names {
+		widths[i] = min(measure(name, size, kit.WeightRegular)+4, ch.fs(96))
 	}
-	picked := chartXLabels(bar, widths, n, plotW)
-	ui.Box(c.Key(keys.el("-xlabels"))).FillWidth().Height(labelSize * 1.35).Children(func() {
-		for _, i := range picked {
-			left := chartLabelLeft(chartPointX(bar, i, n, plotW), widths[i], plotW)
-			ui.Text(c, labels[i]).FontSize(labelSize).TextColor(ctx.Tones.Secondary).
-				SingleLine().Ellipsis("…").TextAlign(ui.Center).
-				Absolute().Left(offset + left).Width(widths[i]).Top(0)
-		}
+	ui.Box().Style(s.Width(s.Fill), s.Height(size*1.35)).Children(func() {
+		live.From(func() []int { return chartXLabels(ch.bar, widths, len(names), ch.plotW()) }, func(picked []int) {
+			for _, i := range picked {
+				ui.Text(names[i]).Style(s.FontSize(size), s.TextColor(ch.Tones.Secondary), s.SingleLine(true), s.TextAlign(s.Center),
+					s.Position(s.Absolute), s.Top(0), s.Width(widths[i]), s.Left(func() float32 {
+						w := ch.plotW()
+						return ch.gutter + chartGap + chartLabelLeft(chartPointX(ch.bar, i, len(names), w), widths[i], w)
+					}))
+			}
+		})
 	})
 }
 
 type chartPaintArgs struct {
-	ctx    View
 	blk    genui.UIBlock
 	n      int
 	plot   chartPlot
 	active int
+	ink    s.Color
+	// colors are the series' own.
+	colors []s.Color
 }
 
 func paintBars(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
-	ctx, blk, n, plot := args.ctx, args.blk, args.n, args.plot
+	blk, n, plot := args.blk, args.n, args.plot
 	slotW := r.W / float32(n)
 	innerGap := min(12, slotW*0.24)
 	inner := max(2, slotW-innerGap)
-	fillBar := func(x, w float32, from, to float64, colr ui.Color, radius float32) {
+	fillBar := func(x, w float32, from, to float64, colr s.Color, radius float32) {
 		y0, y1 := r.Y+plot.y(from), r.Y+plot.y(to)
 		top, h := min(y0, y1), float32(math.Abs(float64(y1-y0)))
 		if h < 1 && to != from {
@@ -461,16 +521,16 @@ func paintBars(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
 	for i := 0; i < n; i++ {
 		x := r.X + float32(i)*slotW + innerGap/2
 		if i == args.active {
-			pt.Fill(ui.Rect{X: r.X + float32(i)*slotW, Y: r.Y, W: slotW, H: r.H}, ctx.P.Text.Alpha(0.05), 4)
+			pt.Fill(ui.Rect{X: r.X + float32(i)*slotW, Y: r.Y, W: slotW, H: r.H}, args.ink.Alpha(0.05), 4)
 		}
 		if blk.Stacked {
 			pos, neg := 0.0, 0.0
-			for sIdx, s := range blk.Series {
-				if i >= len(s.Values) || s.Values[i] == 0 {
+			for k, one := range blk.Series {
+				if i >= len(one.Values) || one.Values[i] == 0 {
 					continue
 				}
-				v := s.Values[i]
-				colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
+				v := one.Values[i]
+				colr := args.colors[k]
 				if v > 0 {
 					fillBar(x, inner, pos, pos+v, colr, 2)
 					pos += v
@@ -484,28 +544,28 @@ func paintBars(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
 		series := max(1, len(blk.Series))
 		const barGap = 2
 		barW := max(2, (inner-barGap*float32(series-1))/float32(series))
-		for sIdx, s := range blk.Series {
-			if i < len(s.Values) {
-				fillBar(x+float32(sIdx)*(barW+barGap), barW, 0, s.Values[i],
-					chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx), 3)
+		for k, one := range blk.Series {
+			if i < len(one.Values) {
+				fillBar(x+float32(k)*(barW+barGap), barW, 0, one.Values[i],
+					args.colors[k], 3)
 			}
 		}
 	}
 }
 
 func paintLines(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
-	ctx, blk, n, plot := args.ctx, args.blk, args.n, args.plot
+	blk, n, plot := args.blk, args.n, args.plot
 	if args.active >= 0 && args.active < n {
 		hx := r.X + chartPointX(false, args.active, n, r.W)
-		pt.Line(hx, r.Y+plot.top, hx, r.Y+plot.top+plot.usable, 1, ctx.P.Text.Alpha(0.24))
+		pt.Line(hx, r.Y+plot.top, hx, r.Y+plot.top+plot.usable, 1, args.ink.Alpha(0.24))
 	}
 	// Dots on every point while they stay apart; a dense series shows
 	// only the inspected one.
 	dots := n <= 1 || r.W/float32(n-1) >= 10
-	for sIdx, s := range blk.Series {
-		colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
-		pts := make([][2]float32, 0, len(s.Values))
-		for i, v := range s.Values {
+	for k, one := range blk.Series {
+		colr := args.colors[k]
+		pts := make([][2]float32, 0, len(one.Values))
+		for i, v := range one.Values {
 			pts = append(pts, [2]float32{r.X + chartPointX(false, i, n, r.W), r.Y + plot.y(v)})
 		}
 		if len(pts) > 1 {

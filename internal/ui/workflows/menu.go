@@ -2,8 +2,10 @@ package workflows
 
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The menus of the page look alike, whether a button opens them or the other
@@ -46,158 +48,94 @@ func (d *pen) slot() *string {
 	return &d.ctl.openMenu
 }
 
+// opens is whether the menu of a key is the open one of a slot.
+func opens(slot *string, key string) *ui.Signal[bool] {
+	return live.Via(func() bool { return *slot == key }, func(on bool) {
+		if on {
+			*slot = key
+		} else if *slot == key {
+			*slot = ""
+		}
+	})
+}
+
 // menu opens lines under a button.
-func (d *pen) menu(c *ui.Context, btn ui.Element, key, title string, build func() []menuItem) {
-	ctl, slot := d.ctl, d.slot()
-	if d.phone || kit.IsPhoneWorkspace(c) {
-		ctl.host.AttachMenu(c, d.p, btn, key, title, func() []kit.ActionSheetItem { return sheetItems(build()) })
+func (d *pen) menu(btn ui.Element, key, title string, build func() []menuItem) {
+	if d.phone || kit.IsPhoneWorkspace() {
+		d.ctl.host.AttachMenu(d.p, btn, key, title, func() []kit.ActionSheetItem { return sheetItems(build()) })
 		return
 	}
-	btn.KeepFocus().OnClick(func() {
-		if *slot == key {
-			*slot = ""
-			return
-		}
-		*slot, ctl.menuAt = key, -1
-	})
-	d.menuAt(c, btn, key, title, build)
+	open := opens(d.slot(), key)
+	btn.KeepFocus().Style(s.When(open.Get, s.Background(d.p.Text.Alpha(.09))))
+	d.menuLines(btn.MenuBase(open), title, build, ui.Placement{Offset: 5})
 }
 
 // rowMenu opens lines at the pointer when a row is pressed with the other button
 // of the mouse, or below the row from the keyboard.
-func (d *pen) rowMenu(c *ui.Context, row ui.Element, key, title string, build func() []menuItem) {
+func (d *pen) rowMenu(row ui.Element, key, title string, build func() []menuItem) {
 	ctl := d.ctl
-	if d.phone || kit.IsPhoneWorkspace(c) {
-		ctl.host.AttachContextMenu(c, d.p, row, key, title, func() []kit.ActionSheetItem { return sheetItems(build()) })
+	if d.phone || kit.IsPhoneWorkspace() {
+		ctl.host.AttachContextMenu(d.p, row, key, title, func() []kit.ActionSheetItem { return sheetItems(build()) })
 		return
 	}
-	was := ctl.rightMenu == key
-	open := was
-	m := ui.ContextMenuBase(c, row, &open)
-	var items []menuItem
-	if open {
-		items = build()
-		open = len(items) > 0
-	}
-	m.Popup(func(panel ui.Element) {
-		d.menuPanel(c, panel, title).MaxHeight(menuMaxH)
-		for i, it := range items {
-			if it.line {
-				d.menuLine(c, i)
-				continue
-			}
-			line := m.Item().Key(i).Disabled(it.off)
-			d.menuRow(c, line, it, line.Highlighted())
-			if line.Clicked() && it.run != nil {
-				it.run()
-			}
+	open := live.Via(func() bool { return ctl.rightMenu == key }, func(on bool) {
+		switch {
+		case !on && ctl.rightMenu == key:
+			ctl.rightMenu = ""
+		case on && len(build()) > 0:
+			ctl.rightMenu = key
 		}
 	})
-	switch {
-	case open:
-		ctl.rightMenu = key
-	case was:
-		ctl.rightMenu = ""
-	}
+	d.menuLines(ui.ContextMenuBase(row, open), title, build)
 }
 
-// menuPanel gives a menu its look.
-func (d *pen) menuPanel(c *ui.Context, panel ui.Element, title string) ui.Element {
-	kit.ApplyAttachedPopoverMotion(c, panel)
-	return panel.Column().Width(menuW).Padding(5).Radius(11).Background(d.surf.PopoverBg).Border(.5, d.p.Text.Alpha(.14)).
-		Shadow(0, 8, 28, 0, ui.RGBA(15, 18, 30, .18)).Role(ui.RoleMenu).Label(title)
-}
-
-// menuAt shows a menu under something while it is the open one.
-func (d *pen) menuAt(c *ui.Context, anchor ui.Element, key, title string, build func() []menuItem) {
-	ctl, slot := d.ctl, d.slot()
-	open := *slot == key
-	if !open {
-		return
-	}
-	anchor.Background(d.p.Text.Alpha(.09))
-	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
-		d.menuPanel(c, panel, title).Margin(5, 0, 0, 0).KeepFocus()
-		items := build()
-		step := func(by int) {
-			for range items {
-				ctl.menuAt = (ctl.menuAt + by + len(items)) % len(items)
-				if it := items[ctl.menuAt]; !it.line && !it.off {
-					return
-				}
-			}
-		}
-		choose := func(it menuItem) {
-			*slot = ""
-			if it.run != nil {
-				it.run()
-			}
-		}
-		c.OnWindowShortcut(0, ui.KeyDown, func() { step(1) })
-		c.OnWindowShortcut(0, ui.KeyUp, func() { step(-1) })
-		c.OnWindowShortcut(0, ui.KeyEnter, func() {
-			if at := ctl.menuAt; at >= 0 && at < len(items) && !items[at].off {
-				choose(items[at])
-			}
-		})
-		c.OnWindowShortcut(0, ui.KeyEscape, func() { *slot = "" })
-		panel.Children(func() {
-			ui.Scroll(c.Key("scroll")).FillWidth().MaxHeight(menuMaxH).Children(func() {
-				ui.Column(c.Key("col")).FillWidth().Children(func() {
-					for i, it := range items {
-						if it.line {
-							d.menuLine(c, i)
-							continue
-						}
-						row := ui.ButtonBase(c.Key(i)).Role(ui.RoleMenuItem).KeepFocus().FocusRing(false).Disabled(it.off)
-						if kit.TouchHover(c, row) {
-							ctl.menuAt = i
-						}
-						d.menuRow(c, row, it, ctl.menuAt == i || row.Pressed()).OnClick(func() { choose(it) })
+// menuLines gives a menu its look and its lines.
+func (d *pen) menuLines(m *ui.MenuParts, title string, build func() []menuItem, at ...ui.Placement) {
+	m.Popup(func(panel ui.Element) {
+		kit.ApplyAttachedPopoverMotion(panel)
+		panel.Label(title).Style(s.Direction(s.Vertical), s.Width(menuW), s.Radius(11), s.Overflow(s.Clip), s.Background(d.surf.PopoverBg),
+			s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.14)), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Color: s.RGBA(15, 18, 30, .18)}))
+		ui.ScrollView().Style(wide, s.MaxHeight(menuMaxH)).Children(func() {
+			ui.Column().Style(wide, s.Padding(5)).Children(func() {
+				for _, it := range build() {
+					if it.line {
+						ui.Box().Style(wide, s.Padding(5, 9), stays).Children(func() {
+							ui.Box().Style(wide, s.Height(.5), s.Background(d.p.Text.Alpha(.14)))
+						})
+						continue
 					}
-				})
+					d.menuRow(m.Item(), it)
+				}
 			})
 		})
-	})
-	if !open && *slot == key {
-		*slot = ""
-	}
+	}, at...)
 }
 
-// menuLine parts the lines of a menu.
-func (d *pen) menuLine(c *ui.Context, i int) {
-	ui.Row(c.Key(i)).FillWidth().Padding(5, 9).Shrink(0).Children(func() {
-		ui.Box(c.Key("l")).Grow(1).Height(.5).Background(d.p.Text.Alpha(.14))
-	})
-}
-
-// menuRow is a line of a menu. lit says that the pointer or the keys are on it.
-func (d *pen) menuRow(c *ui.Context, row ui.Element, it menuItem, lit bool) ui.Element {
-	row.FillWidth().Height(kit.TouchReach(c, 28)).Padding(0, 9).Radius(6).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
-		Label(it.label).Checked(it.on)
-	if lit && !it.off {
-		row.Background(d.p.Text.Alpha(.07))
-	}
-	if it.off {
-		row.Opacity(.5)
-	}
+// menuRow is a line of a menu. The one the pointer or the keys are on has the
+// focus.
+func (d *pen) menuRow(row ui.Element, it menuItem) {
 	tone := d.p.Text
 	if it.danger {
 		tone = d.p.Danger
 	}
-	return row.Children(func() {
+	row.Style(wide, s.Height(kit.TouchReach(28)), s.Padding(0, 9), s.Radius(6), s.Gap(9), middle, stays, s.Focused(s.Background(d.p.Text.Alpha(.07))), s.Disabled(s.Opacity(.25))).
+		FocusRing(false).Label(it.label).Checked(it.on).Disabled(it.off)
+	if it.run != nil {
+		row.OnClick(it.run)
+	}
+	row.Children(func() {
 		switch {
 		case it.mono != "":
-			d.monogram(c, it.mono, 15)
+			d.monogram(it.mono, 15)
 		case it.icon != nil:
-			ui.Box(c.Key("i")).Size(15, 15).Center().Shrink(0).Children(func() { it.icon.DrawView(c, 13, tone, sfsymbols.Medium, true) })
+			d.mark(15, 15, *it.icon, 13, tone)
 		}
-		d.line(c, it.label, kit.FontBody, kit.WeightRegular, tone).Grow(1).Basis(0).MinWidth(0)
+		d.line(it.label, kit.FontBody, kit.WeightRegular, tone).Style(takesRest)
 		if it.end != "" {
-			row.DescribedBy(d.line(c, it.end, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(0).MaxWidth(110))
+			row.DescribedBy(d.line(it.end, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(stays, s.MaxWidth(110)))
 		}
 		if it.on {
-			doneIcon.DrawView(c, 12, d.p.Accent, sfsymbols.Bold, true).Shrink(0)
+			doneIcon.DrawView(12, d.p.Accent, sfsymbols.Bold, true).Style(stays)
 		}
 	})
 }

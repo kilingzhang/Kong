@@ -526,7 +526,7 @@ func (d *Controller) networkReport(probe p2p.ProbeResult, lines []netCheckLine) 
 		}
 		peerPub, peerFake := kongproto.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 		line := fmt.Sprintf("  - %s: state=%s rtt=%dms relay=%s peer_public=%d peer_fake_ip=%t disconnects=%d",
-			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Msg().DevicesUnnamed()), state, conn.RTTMs, relayHostLabels(rec.IrohRelayURLs), len(peerPub), peerFake, conn.DisconnectCount)
+			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Tx().DevicesUnnamed()), state, conn.RTTMs, relayHostLabels(rec.IrohRelayURLs), len(peerPub), peerFake, conn.DisconnectCount)
 		if conn.LastDisconnectReason != "" {
 			line += fmt.Sprintf(" last_disconnect=%q", conn.LastDisconnectReason)
 		} else if conn.LastErr != "" {

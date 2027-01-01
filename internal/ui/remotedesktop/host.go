@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
@@ -60,29 +59,13 @@ type HostEnrichmentSnapshot struct {
 	CloudRegistry []CloudHostEntry
 }
 
-// AdaptiveDialogConfig describes styling and bottom-sheet dismiss behavior for an adaptive modal.
-type AdaptiveDialogConfig struct {
-	Key              string
-	MaxWidth         float32
-	BorderColor      ui.Color
-	DesktopRadius    float32
-	TopPad           float32
-	HorizPad         float32
-	BottomPad        float32
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	DragHeaderHeight float32
-	TrackUnderlay    bool
-}
-
 // EmbeddedSurfaceOpts parameterizes rendering Remote Desktop inside a Right Panel split tab.
 type EmbeddedSurfaceOpts struct {
 	Palette      kit.Palette
 	Tx           locales.Messages
 	RightPanelID string
 	SurfaceID    string
-	ContentPaneW float32
+	ContentPaneW func() float32
 	SetTitle     func(string)
 	OnClose      func()
 	OnPopOut     func()
@@ -105,19 +88,17 @@ type HostTransportPort interface {
 	SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 }
 
-// ShellWindowPort abstracts platform windows, UI scheduling, themes, and adaptive dialogs.
+// ShellWindowPort abstracts platform windows, UI scheduling, and themes.
 type ShellWindowPort interface {
 	IsDesktopPlatform() bool
 	PhoneWorkspace() bool
-	ViewportSize(c *ui.Context) (w, h float32)
-	MotionDisabled(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, desktop float32) float32
+	// ViewportSize is the size of the window the computer is shown in.
+	ViewportSize() (w, h float32)
 	ThemePalette(dark bool, base kit.Palette) kit.Palette
 	PostHubUIUpdate(fn func())
 	RunHubUIUpdate(fn func())
 	DeferInvalidate() bool
 	InvalidateAllWindows()
-	BlurFocusedInputs(c *ui.Context)
 	MarkVisibleActiveSessionRead()
 	OpenSettingsCategory(id string)
 	CloseInWindowSettings()
@@ -137,7 +118,6 @@ type ShellWindowPort interface {
 	ResizeDedicatedWindowToAspect(frameW, frameH int)
 	QueueToast(kind, title, body string)
 	RecordDiagnostic(category, event string, fields map[string]any)
-	BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (sheet bool, bodyMaxH float32, dismissed bool)
 	// ChatBehind reports whether a chat lies behind the computer's screen, and
 	// whether something new waits in it.
 	ChatBehind() (open, news bool)
@@ -215,9 +195,8 @@ type EmbeddedPanelPort interface {
 
 // PrefsAndLocalePort exposes localization and Remote Desktop user preferences.
 type PrefsAndLocalePort interface {
-	Msg() locales.Messages
-	Tx(c *ui.Context) locales.Messages
-	EffectiveLocale(c *ui.Context) string
+	Tx() locales.Messages
+	EffectiveLocale() string
 	MaxFPS() int
 	SetMaxFPS(fps int)
 	QuickInputs() []QuickInput

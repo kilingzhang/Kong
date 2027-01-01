@@ -44,7 +44,7 @@ func (d *devicePair) shows(text string) {
 // holds checks that the message came back into the message box.
 func (d *devicePair) holds(want string) {
 	d.Helper()
-	if got, ok := d.box(d.a.msg().AgentComposerPlaceholder()); !ok || got != want {
+	if got, ok := d.box(d.a.tx().AgentComposerPlaceholder()); !ok || got != want {
 		d.Fatalf("the message box holds %q, want %q", got, want)
 	}
 }
@@ -60,7 +60,7 @@ func (d *devicePair) showsNot(text string) {
 // beside it, whatever the agent, and with Set Up when that is file access.
 func TestAChatThatCannotStartSaysWhy(t *testing.T) {
 	d := newDevicePair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled))
 	d.gw.Handle("agent.session.create", refusal(kongproto.ErrCodeMountUnavailable, "mount_unavailable: fskit_disabled"))
 	asked := make(chan string, 1)
@@ -106,7 +106,7 @@ func TestAChatThatCannotStartSaysWhy(t *testing.T) {
 // another device, and a device whose access is on is not asked to set it up.
 func TestAFailureBelongsToThePickedDevice(t *testing.T) {
 	d := newDevicePair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.gw.Handle("agent.session.create", refusal(kongproto.ErrCodeMountUnavailable, "mount_unavailable: fskit_disabled"))
 	d.runOn(tx.DevicePlacementThisDevice(), "build-box")
 	d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "Build the ledger")
@@ -136,7 +136,7 @@ func TestAMessageThatDidNotGoOutSaysWhy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDevicePair(t)
-			tx := d.a.msg()
+			tx := d.a.tx()
 			d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled))
 			d.gw.Handle(tc.method, refusal(kongproto.ErrCodeMountUnavailable, "mount_unavailable: fskit_disabled"))
 			sess := sentSession("sess-remote", deviceTestProj, "Remote work", deviceTestThisHostID)
@@ -168,7 +168,7 @@ func TestAMessageThatDidNotGoOutSaysWhy(t *testing.T) {
 // which one it was.
 func TestAFailureInAHiddenChatIsTold(t *testing.T) {
 	d := newDevicePair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.openRemoteWork()
 	d.gw.Handle("agent.turn.start", func(context.Context, string, json.RawMessage) (any, error) {
 		d.a.chatCtrl().SwitchChatBlockToDraft(d.blk, deviceTestProj)
@@ -195,13 +195,13 @@ func TestSendFailureOnAPhone(t *testing.T) {
 	d := newDevicePair(t)
 	d.a.prefs.Interface.Language = "zh-Hans"
 	d.a.setLanguage("zh-Hans")
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled))
 	d.gw.Handle("agent.session.create", refusal(kongproto.ErrCodeMountUnavailable, "mount_unavailable: fskit_disabled"))
 	d.runOn(tx.DevicePlacementThisDevice(), "build-box")
 	d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "Build the ledger")
 	d.a.win = nil
-	tt := ui.NewTesterWith(d.a.view, 393, 852, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	tt := ui.NewTesterWith(d.a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tt.Frame()
 	tt.Frame()
 	saveUITesterRenderSnapshot(t, tt, "send-failure-phone")
@@ -221,7 +221,7 @@ func TestSendFailureOnAPhone(t *testing.T) {
 // it in its place, and it is gone once file access is on again.
 func TestAChatSaysThatItsComputerCannotOpenTheFiles(t *testing.T) {
 	d := newDevicePair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	asked := make(chan string, 1)
 	d.gw.Handle("wsfs.open_settings", func(_ context.Context, node string, _ json.RawMessage) (any, error) {
 		asked <- node
@@ -261,7 +261,7 @@ func TestAChatSaysThatItsComputerCannotOpenTheFiles(t *testing.T) {
 func TestThisComputerSaysAtOnceThatItCannotOpenTheFiles(t *testing.T) {
 	here := sentSession("sess-here", deviceTestProj, "Work here", deviceTestHostID)
 	d := newDevicePair(t, here)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	card := buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled)
 	card.HostID = deviceTestThisHostID
 	// The test's own computer goes by the name of the machine it runs on.
@@ -287,7 +287,7 @@ func TestThisComputerSaysAtOnceThatItCannotOpenTheFiles(t *testing.T) {
 // there is still time, with the way to that computer's page.
 func TestAChatSaysThatItsComputerRunsOutOfOpenFiles(t *testing.T) {
 	d := newDevicePair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.openRemoteWork()
 	why := tx.ChatOpenFilesLowFmt("build-box")
 	d.showsNot(why)

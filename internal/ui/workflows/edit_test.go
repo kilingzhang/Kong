@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 )
@@ -17,10 +18,10 @@ import (
 func (s *screen) drag(id string, dx, dy float32) {
 	s.t.Helper()
 	x, y := s.at(id, .5, .2)
-	s.Press(x, y)
-	s.Move(x+dx/3, y+dy/3)
-	s.Move(x+dx, y+dy)
-	s.Release(x+dx, y+dy)
+	s.Press(ui.Point{X: x, Y: y}, 0)
+	s.MoveTo(ui.Point{X: x + dx/3, Y: y + dy/3})
+	s.MoveTo(ui.Point{X: x + dx, Y: y + dy})
+	s.Release(ui.Point{X: x + dx, Y: y + dy})
 	s.settle()
 }
 
@@ -35,7 +36,7 @@ func (s *screen) edit(id, do string) {
 		s.settle()
 	}
 	r := s.canvas()
-	s.Move(r.X+3, r.Y+3)
+	s.MoveTo(ui.Point{X: r.X + 3, Y: r.Y + 3})
 	s.settle()
 	s.tool(id, do)
 }

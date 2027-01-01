@@ -4,18 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
-
-type cardDetailsHost struct{ ctrlMCPConfirmTestHost }
-
-func (*cardDetailsHost) DeckState(string, bool) *DeckState                 { return &DeckState{} }
-func (*cardDetailsHost) FolderIcon() kit.IconRef                           { return kit.FileDocIcon }
-func (*cardDetailsHost) ToolFileIcon(string) kit.IconRef                   { return kit.FileDocIcon }
-func (*cardDetailsHost) PaneProjectRoot(string) string                     { return "" }
-func (*cardDetailsHost) TouchControlSize(_ *ui.Context, v float32) float32 { return v }
 
 func TestCardInputs(t *testing.T) {
 	got, ok := cardInputs(`{"to":["a@b.c","d@e.f"],"tags":["x\ny"],"body":"Hi\nsubject: x","n":3,"o":{"k":"v"},"z":null}`)
@@ -46,4 +38,19 @@ func TestRemoteCommand(t *testing.T) {
 			t.Errorf("%+v reads as a command", other)
 		}
 	}
+}
+
+// TestRequestDetails shows a call with a row for each thing it gets.
+func TestRequestDetails(t *testing.T) {
+	mail := agentproto.PendingRequest{ID: "mail", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "Gmail", ToolName: "send_mail", ToolArguments: `{"to":["a@b.c","d@e.f"],"body":"Hi there"}`}
+	remote := agentproto.PendingRequest{ID: "ssh", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "kong-ctrlmcp", ToolName: "remote_exec", ToolArguments: `{"host":"laptop","command":["df","-h"],"cwd":"/tmp"}`}
+	pn := scene(t, options{locale: "en", w: 620, h: 420}, func(pn *pane, ctrl *Controller, p kit.Palette, tones kit.AgentTones) {
+		for _, req := range []agentproto.PendingRequest{mail, remote} {
+			ctrl.RenderRequestDetails(DeckRenderArgs{
+				Palette: p, Tones: tones, Tx: pn.tx, BlockID: "blk", SessionID: live.Just("sess"), Draft: pn.draft.state,
+			}, req)
+		}
+	})
+	pn.shows("Gmail · "+agentproto.PlainName("send_mail"), "Hi there", "df -h", "laptop")
+	picture(t, pn.Tester, "request-details")
 }

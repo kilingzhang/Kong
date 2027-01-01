@@ -1,37 +1,30 @@
 package chat
 
 import (
-	"math"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
+// sessionTranscriptPreviewPane is the pane of a small picture of a chat. It has
+// its own place in the messages, as the chat itself may show at the same time.
 type sessionTranscriptPreviewPane struct {
 	block *kit.UIBlock
 	pane  *PaneView
-	// timelineGroups and toolScrolls hold this card's own render state.
-	// During the overview transition the workspace chat pane renders the same
-	// session in the same frame, and a scroll handle can bind to only one
-	// control per build.
-	timelineGroups map[string]*AgentTimelineGroupState
-	toolScrolls    map[string]*ui.ScrollState
-	followBottom   bool
-	lastScrollY    float32
-	lastMaxY       float32
 }
 
-// SessionTranscriptPreviewArgs supplies one sidebar transcript render's inputs.
+// SessionTranscriptPreviewArgs place a small picture of a chat.
 type SessionTranscriptPreviewArgs struct {
-	Theme    *ui.Theme
-	Palette  kit.Palette
-	Messages locales.Messages
-	Session  agentproto.Session
-	Width    float32
-	Height   float32
+	Theme         *ui.Theme
+	Palette       kit.Palette
+	Messages      locales.Messages
+	Session       agentproto.Session
+	Width, Height func() float32
 }
 
 // SessionOverviewPreviewBlock resolves the transient chat block used by one
@@ -89,169 +82,78 @@ func (a *Controller) ensureTranscriptPreviewPane(panes *map[string]*sessionTrans
 			SessionID: sess.ID,
 			ProjectID: sess.ProjectID,
 		},
-		pane: &PaneView{
-			Creating:     paneCreatingSessionState{PinnedBottom: true},
-			ScrollAnchor: paneScrollAnchorState{boxPrefix: "session-overview:"},
-		},
-		followBottom: true,
+		pane: &PaneView{Reading: paneReading{boxPrefix: prefix + ":"}},
 	}
 	(*panes)[sess.ID] = preview
 	return preview
 }
 
-// RenderSessionTranscriptPreview renders the live chat timeline for one
-// session without the composer or transcript-side interactions. It uses the
-// same turn renderer as the main chat pane, follows the newest event while the
-// card is at the bottom, and pauses that follow while the user browses history.
-func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs) {
-	a.renderTranscriptPreview(c, args, &a.sessionOverviewPanes, "session-overview", "session-overview-transcript-", true)
+// RenderSessionTranscriptPreview shows a chat in a card of the overview, as its
+// pane does but without the message box and without anything to press. It shows
+// the newest until the user scrolls away from it.
+func (a *Controller) RenderSessionTranscriptPreview(args SessionTranscriptPreviewArgs) {
+	a.renderTranscriptPreview(args, &a.sessionOverviewPanes, "session-overview", "session-overview-transcript-", true)
 }
 
-// RenderWorkSessionTranscriptPreview renders the live chat timeline for a Bot
-// work session shown inside the Bot's profile sidebar. It keeps its own preview
-// state so the overview cards and the sidebar detail can show the same session.
-func (a *Controller) RenderWorkSessionTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs) {
-	a.renderTranscriptPreview(c, args, &a.workPreviewPanes, "bot-work-preview", "bot-work-transcript-", false)
+// RenderWorkSessionTranscriptPreview shows a session that a Bot works in beside
+// the Bot's profile. The overview may show the same one.
+func (a *Controller) RenderWorkSessionTranscriptPreview(args SessionTranscriptPreviewArgs) {
+	a.renderTranscriptPreview(args, &a.workPreviewPanes, "bot-work-preview", "bot-work-transcript-", false)
 }
 
-func (a *Controller) renderTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs, panes *map[string]*sessionTranscriptPreviewPane, idPrefix, keyPrefix string, hideAccess bool) {
-	t, p, tx, sess := args.Theme, args.Palette, args.Messages, args.Session
-	paneW, paneH := args.Width, args.Height
-	if a == nil || c == nil || t == nil || paneW <= 1 || paneH <= 1 {
+func (a *Controller) renderTranscriptPreview(args SessionTranscriptPreviewArgs, panes *map[string]*sessionTranscriptPreviewPane, prefix, key string, hideAccess bool) {
+	if a == nil || args.Theme == nil {
 		return
 	}
-	preview := a.ensureTranscriptPreviewPane(panes, idPrefix, sess)
-	pv := preview.pane
-	sv := a.State.Sessions[sess.ID]
-	if sv == nil {
-		sv = a.State.EnsureSessionView(sess.ID)
-	}
-	if preview.timelineGroups == nil {
-		preview.timelineGroups = make(map[string]*AgentTimelineGroupState)
-	}
-	if preview.toolScrolls == nil {
-		preview.toolScrolls = make(map[string]*ui.ScrollState)
-	}
-	// The workspace chat pane can render the same session in the same frame
-	// during the overview transition. Scroll handles may bind to only one
-	// control per build, so the card renders with its own timeline group and
-	// tool scroll state while sharing the session's transcript data.
-	workspaceGroups, workspaceToolScrolls := sv.TimelineGroups, sv.ToolScrolls
-	sv.TimelineGroups, sv.ToolScrolls = preview.timelineGroups, preview.toolScrolls
-	defer func() {
-		preview.timelineGroups, preview.toolScrolls = sv.TimelineGroups, sv.ToolScrolls
-		sv.TimelineGroups, sv.ToolScrolls = workspaceGroups, workspaceToolScrolls
-	}()
-	proj, _ := a.AgentFindProject(sess.ProjectID)
-
-	tones := a.Host.AgentChatTones(t, p)
-	sidePad := float32(12)
-	colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
-	if colMaxW <= 0 {
-		colMaxW = paneW
-	}
-	colMaxW = min(colMaxW, max(float32(80), paneW-2*sidePad))
-
-	pv.Creating.PinnedBottom = preview.followBottom
-	if pv.MdLayout.ChatViewportBounds.W <= 0 || pv.MdLayout.ChatViewportBounds.H <= 0 {
-		pv.MdLayout.ChatViewportBounds = ui.Rect{W: paneW, H: paneH}
-	}
-
-	rc := &chatPaneRenderCtx{
-		T: t, P: p, Tx: tx, Tones: tones,
-		Blk: preview.block, Pv: pv, Sv: sv, Sess: sess, Proj: proj,
-		PaneW: paneW, livePaneW: paneW, ColMaxW: colMaxW, sidePad: sidePad,
-		bottomPad: 16,
-	}
-	if a.Host != nil && a.Host.Outbox() != nil {
-		rc.flags.hasMobileOutbox = len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
-	}
-
-	key := keyPrefix + sess.ID
-	root := ui.Column(c.Key(key)).Fill().MinWidth(0).MinHeight(0).Clip()
-	if hideAccess {
-		root.AccessHidden(true)
-	}
-	root.Children(func() {
-		scroll := ui.Scroll(c.Key(key+"-scroll")).Fill().
-			TrackScroll(&pv.Scroll).
-			Scrollbars(true).
-			ScrollbarAxes(false, true).
-			ScrollbarStyle(ui.ScrollbarStyle{
-				TrackWidth: 8,
-				ThumbWidth: 3,
-				Radius:     1.5,
-				MinLength:  24,
-				Track:      tones.Tertiary.Alpha(0.07),
-				Thumb:      tones.Tertiary.Alpha(0.46),
-				Hover:      tones.Secondary.Alpha(0.68),
-				Active:     tones.Secondary.Alpha(0.86),
-			})
-		scroll.Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.Center).
-				Padding(12, sidePad, 18, sidePad).Children(func() {
-				ui.Column(c.Key(key + "-column")).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).
-					Children(func() {
-						ui.Box(c.Key(key + "-content")).FillWidth().MinWidth(0).
-							IgnoreInput(true).Children(func() {
-							a.renderChatPaneTranscriptBody(c, rc)
-						})
-					})
+	sess := args.Session
+	live.Show(func() bool { return args.Width() > 1 && args.Height() > 1 }, func() {
+		ui.Column().Key(key+sess.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip)).AccessHidden(hideAccess).Children(func() {
+			live.From(func() chatShown { return a.chatShown(sess, a.State.EnsureSessionView(sess.ID)) }, func(now chatShown) {
+				preview := a.ensureTranscriptPreviewPane(panes, prefix, sess)
+				cp := chatPane{
+					look: a.lookHere(), Blk: preview.block, Pv: preview.pane, Sv: now.View, Root: now.Root, Bot: now.Bot, PaneW: args.Width,
+					Sess: live.Memo(func() agentproto.Session {
+						if now, ok := a.AgentFindSession(sess.ID); ok {
+							return now
+						}
+						return sess
+					}),
+				}
+				cp.messages(true).render()
 			})
 		})
-		scroll.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if r.W > 0 && r.H > 0 {
-				pv.MdLayout.ChatViewportBounds = r
-				pv.ScrollAnchor.LastViewportH = r.H
-			}
-			if !pv.Scroll.Active() && pv.ScrollAnchor.prependAnchor {
-				delta := pv.Scroll.MaxY - pv.ScrollAnchor.prependAnchorMaxY
-				pv.ScrollAnchor.prependAnchor = false
-				if delta > 0 {
-					pv.Scroll.Y = max(0, min(pv.Scroll.Y+delta, pv.Scroll.MaxY))
-					c.Invalidate()
-				}
-			} else if !pv.Scroll.Active() && sv.OlderPull.PendingOlder != nil {
-				pending := sv.OlderPull.PendingOlder
-				sv.OlderPull.PendingOlder = nil
-				sessionID := sess.ID
-				a.Host.PostHubUIUpdate(func() {
-					a.ApplyAgentOlderTurns(sessionID, *pending)
-				})
-				c.Invalidate()
-			} else if r.H > 0 && sv.Truncated &&
-				!pv.Scroll.Active() &&
-				!sv.OlderPull.OlderBusy &&
-				sv.OlderPull.PendingOlder == nil &&
-				!sv.OlderPull.OlderError &&
-				!a.AgentOlderUnsupported(sess.ID, sv) {
-				olderPrefetchMargin := max(float32(260), r.H*0.4)
-				atTop := pv.Scroll.Y <= 0.5
-				scrollingUpNearTop := pv.Scroll.Y < preview.lastScrollY-0.5 &&
-					pv.Scroll.Y <= olderPrefetchMargin
-				if atTop || scrollingUpNearTop {
-					a.agentLoadOlderSessionWithMode(sess.ID, !atTop)
-				}
-			}
-			if preview.followBottom {
-				if preview.lastMaxY > 0 && pv.Scroll.Y < preview.lastScrollY-0.5 {
-					preview.followBottom = false
-				} else if pv.Scroll.MaxY > 0 && !pv.Scroll.Active() &&
-					math.Abs(float64(pv.Scroll.Y-pv.Scroll.MaxY)) > 0.5 {
-					pv.Scroll.Y = pv.Scroll.MaxY
-					c.Invalidate()
-				}
-			}
-			if pv.Scroll.MaxY <= 0 || pv.Scroll.Y >= pv.Scroll.MaxY-0.5 {
-				preview.followBottom = true
-			}
-			pv.Creating.PinnedBottom = preview.followBottom
-			preview.lastScrollY = pv.Scroll.Y
-			preview.lastMaxY = pv.Scroll.MaxY
-			pv.ScrollAnchor.LastMaxY = pv.Scroll.MaxY
-			pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
-			pv.ScrollAnchor.LastSessionID = sess.ID
-			pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
-		})
+	})
+}
+
+// previews completes the list of a small picture: a narrow bar to scroll it by,
+// and older turns once the user is near the top.
+func (m *messageList) previews() {
+	tones, pv, sv, sid := m.Tones, m.Pv, m.Sv, m.sid()
+	m.list.ScrollbarAxes(false, true)
+	m.list.Element.ScrollbarStyle(ui.ScrollbarStyle{
+		TrackWidth: 8, ThumbWidth: 3, Radius: 1.5, MinLength: 24,
+		Track: tones.Tertiary.Alpha(.07), Thumb: tones.Tertiary.Alpha(.46), Hover: tones.Secondary.Alpha(.68), Active: tones.Secondary.Alpha(.86),
+	})
+	was := float32(-1)
+	ui.AfterFrame(func() {
+		live.Quiet()
+		y, high := pv.Scroll.Y(), m.list.LayoutBounds().H
+		up := was >= 0 && y < was-.5
+		was = y
+		if high <= 0 || ui.Untrack(pv.Scroll.Active) {
+			return
+		}
+		older := &sv.OlderPull
+		if came := older.PendingOlder; came != nil {
+			older.PendingOlder = nil
+			m.Host.PostHubUIUpdate(func() { m.ApplyAgentOlderTurns(sid, *came) })
+			return
+		}
+		if !sv.Truncated || older.OlderBusy || older.OlderError || m.AgentOlderUnsupported(sid, sv) {
+			return
+		}
+		if atTop := y <= .5; atTop || up && y <= max(260, high*.4) {
+			m.agentLoadOlderSessionWithMode(sid, !atTop)
+		}
 	})
 }

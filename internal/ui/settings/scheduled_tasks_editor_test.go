@@ -56,11 +56,11 @@ func newScheduleWindowsHost() *scheduleWindowsHost {
 }
 
 // pressNamed clicks what has the role and a name that starts so.
-func pressNamed(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func pressNamed(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	for _, n := range tt.AccessAll() {
 		if n.Role == role && strings.HasPrefix(n.Name, name) {
-			tt.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			frames(tt)
 			return
 		}
@@ -313,8 +313,8 @@ func TestThePromptIsWrittenWhereItIsRead(t *testing.T) {
 	s.OpenEditScheduledTaskEditor(kit.LocalServerID, task)
 	frames(tt)
 	ed := &s.SchedTasks.EditorUI
-	if ed.EditorScroll.MaxY != 0 {
-		t.Errorf("the window scrolls %v with nothing to scroll", ed.EditorScroll.MaxY)
+	if ed.EditorScroll.MaxY() != 0 {
+		t.Errorf("the window scrolls %v with nothing to scroll", ed.EditorScroll.MaxY())
 	}
 	for _, mode := range []string{tx.SchedTaskEditAction(), tx.FilePreviewModeRendered()} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, mode); ok {
@@ -325,7 +325,7 @@ func TestThePromptIsWrittenWhereItIsRead(t *testing.T) {
 	if !ok {
 		t.Fatalf("no box for the prompt among %q", tt.Texts())
 	}
-	tt.ClickAt(box.Bounds.X+9, box.Bounds.Y+10)
+	tt.ClickAt(ui.Point{X: box.Bounds.X + 9, Y: box.Bounds.Y + 10})
 	frames(tt)
 	tt.Type("Now: ")
 	tt.Key(ui.Cmd, ui.KeyEnter)

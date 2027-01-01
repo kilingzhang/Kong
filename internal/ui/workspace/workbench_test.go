@@ -30,18 +30,24 @@ func (h *workbenchTestHost) ParkAndSavePaneDraft(blk *kit.UIBlock) {
 func (h *workbenchTestHost) TerminalDetachView(blockID string) {
 	h.detachedTerms = append(h.detachedTerms, blockID)
 }
-func (h *workbenchTestHost) DetachPreviewMedia(string)             {}
-func (h *workbenchTestHost) FocusChatComposer(blockID string)      { h.focusedChats = append(h.focusedChats, blockID) }
-func (h *workbenchTestHost) DeletePaneBlock(blockID string)        { h.deletedBlocks = append(h.deletedBlocks, blockID) }
-func (h *workbenchTestHost) RDCanQuickOpen(string) bool            { return false }
+func (h *workbenchTestHost) DetachPreviewMedia(string) {}
+func (h *workbenchTestHost) FocusChatComposer(blockID string) {
+	h.focusedChats = append(h.focusedChats, blockID)
+}
+func (h *workbenchTestHost) DeletePaneBlock(blockID string) {
+	h.deletedBlocks = append(h.deletedBlocks, blockID)
+}
+func (h *workbenchTestHost) RDCanQuickOpen(string) bool                        { return false }
 func (h *workbenchTestHost) RDTooltipForBlock(locales.Messages, string) string { return "" }
 func (h *workbenchTestHost) RDPauseIfEmbedded(rpID, surfID string) {
 	h.pausedRDs = append(h.pausedRDs, rpID+":"+surfID)
 }
-func (h *workbenchTestHost) RDCloseIfEmbedded(string, string, bool)       {}
-func (h *workbenchTestHost) SideChatDisabledReason(locales.Messages, string) string { return "disabled" }
-func (h *workbenchTestHost) WireSupportsEngine(string) bool               { return false }
-func (h *workbenchTestHost) CloseWireInspectorBlock(*kit.UIBlock)         {}
+func (h *workbenchTestHost) RDCloseIfEmbedded(string, string, bool) {}
+func (h *workbenchTestHost) SideChatDisabledReason(locales.Messages, string) string {
+	return "disabled"
+}
+func (h *workbenchTestHost) WireSupportsEngine(string) bool       { return false }
+func (h *workbenchTestHost) CloseWireInspectorBlock(*kit.UIBlock) {}
 func (h *workbenchTestHost) GitSummary(string, string, string, bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return kongrpc.FSGitSummaryOutput{}, false, ""
 }

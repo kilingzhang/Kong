@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/egoist/mygo/ui"
 	"testing"
 
 	"kong/internal/agentproto"
@@ -38,7 +39,7 @@ func TestBotChatSaysWhyNow(t *testing.T) {
 						Bot: &agentproto.BotEventDetail{BotID: "b1", Status: agentproto.BotReportMessage, Text: said, SayingID: "say-1", Why: why},
 					}},
 				}})
-			tx := s.a.msg()
+			tx := s.a.tx()
 			whys := func() (n int, x, y float32) {
 				for _, info := range s.tt.AccessAll() {
 					if info.Name == tx.BotsWhyNow() {
@@ -60,13 +61,13 @@ func TestBotChatSaysWhyNow(t *testing.T) {
 				if !ok {
 					t.Fatalf("%q does not show", said)
 				}
-				s.tt.Move(at.X+at.W/2, at.Y+at.H/2)
+				s.tt.MoveTo(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 				s.tt.Frame()
 				n, x, y := whys()
 				if n != 1 {
 					t.Fatalf("%d messages offer the reason, want only the Bot's own", n)
 				}
-				s.tt.ClickAt(x, y)
+				s.tt.ClickAt(ui.Point{X: x, Y: y})
 			}
 			s.frames(30)
 			if !s.tt.HasText(tx.BotsKnowWhy(why)) {
@@ -117,14 +118,14 @@ func TestBotMessageNamesWhatItIsFor(t *testing.T) {
 						Bot: &agentproto.BotEventDetail{BotID: "b1", Status: agentproto.BotReportMessage, Text: said, SayingID: "say-1", Why: why, For: subject},
 					}},
 				}})
-			tx := s.a.msg()
+			tx := s.a.tx()
 			line := tx.BotsBecauseCare(subject)
 			if !s.tt.HasText(line) || s.tt.HasText(tx.BotsKnowWhy(why)) {
 				t.Fatalf("the line does not show by itself: %q", s.tt.Texts())
 			}
 			s.shot(t, "28-because-"+name)
 			at, _ := s.tt.Find(said)
-			s.tt.Move(at.X+at.W/2, at.Y+at.H/2)
+			s.tt.MoveTo(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 			s.tt.Frame()
 			for _, info := range s.tt.AccessAll() {
 				if info.Name == tx.BotsWhyNow() {

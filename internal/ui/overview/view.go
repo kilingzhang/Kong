@@ -3,8 +3,10 @@ package overview
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -42,11 +44,11 @@ type RenderArgs struct {
 	Palette        kit.Palette
 	Tones          kit.AgentTones
 	Messages       locales.Messages
-	Sessions       []SessionCard
-	WindowW        float32
-	WindowH        float32
-	TitleBar       ui.TitleBar
-	MotionDisabled bool
+	Sessions       func() []SessionCard
+	WindowW        func() float32
+	WindowH        func() float32
+	TitleBar       func() ui.TitleBar
+	MotionDisabled func() bool
 	Toggle         Shortcut
 	Sidebar        Shortcut
 	OnClose        func()
@@ -55,7 +57,7 @@ type RenderArgs struct {
 	OnQuickSend    func(sessionID, prompt string)
 	// OnAnswer allows or declines what a session asks for.
 	OnAnswer         func(sessionID, requestID string, allow bool)
-	RenderTranscript func(c *ui.Context, sessionID string, width, height float32)
+	RenderTranscript func(sessionID string, width, height func() float32)
 }
 
 // Shortcut is one of the user's keyboard shortcuts, none with Set false.
@@ -72,174 +74,162 @@ type wallStyle struct {
 	tones  kit.AgentTones
 	colors kit.SidebarSessionColors
 	dark   bool
-	seam   ui.Color
+	seam   s.Color
 }
 
 func newWallStyle(args RenderArgs) wallStyle {
-	s := wallStyle{
+	st := wallStyle{
 		tx: args.Messages, p: args.Palette, tones: args.Tones, dark: args.Theme.Dark,
 		colors: kit.SidebarSessionStatusColors(args.Theme.Dark),
 	}
-	s.seam = s.p.Canvas.Mix(s.p.Text, 0.13)
-	if s.dark {
-		s.seam = s.p.Canvas.Mix(s.p.Text, 0.17)
+	st.seam = st.p.Canvas.Mix(st.p.Text, 0.13)
+	if st.dark {
+		st.seam = st.p.Canvas.Mix(st.p.Text, 0.17)
 	}
-	return s
+	return st
 }
 
-func (s wallStyle) shadow(light, dark float32) ui.Color {
-	if s.dark {
-		return ui.RGBA(0, 0, 0, dark)
+func (st wallStyle) shadow(light, dark float32) s.Color {
+	if st.dark {
+		return s.RGBA(0, 0, 0, dark)
 	}
-	return ui.RGBA(15, 20, 35, light)
+	return s.RGBA(15, 20, 35, light)
 }
 
 // Render draws the wall of sessions: it fills the window from edge to edge,
 // and whatever its size every tile is there in full.
-func (ctrl *Controller) Render(c *ui.Context, args RenderArgs) {
-	if ctrl == nil || c == nil {
+func (ctrl *Controller) Render(args RenderArgs) {
+	if ctrl == nil {
 		return
 	}
-	f := ctrl.prepareFrame(args)
-	ctrl.bindShortcuts(c, &f)
-
-	root := ui.Box(c.Key(overviewContentKey)).
-		Bind(&ctrl.FocusHandle).
-		Fill().
-		Focusable().
-		Role(ui.RoleRegion).
-		Label(args.Messages.OverviewTitle()).
-		Background(f.style.p.Canvas).
-		Clip()
-	if ctrl.Open && ctrl.ComposingID == "" && (ctrl.PendingFocus || !c.Root().FocusWithin()) {
-		ctrl.FocusHandle.Focus(c)
-		ctrl.PendingFocus = false
-	}
-	if ctrl.Open {
-		ctrl.FocusHeld = ctrl.FocusHandle.FocusWithin(c) || !c.Root().FocusWithin()
-		if after := nextRefresh(f.page); after > 0 && !c.WindowHidden() {
-			c.After(after)
+	c, f := ui.Current(), &overviewFrame{args: args, style: newWallStyle(args)}
+	live.Sync(func() {
+		ctrl.lay(f)
+		if after := nextRefresh(f.page); ctrl.Open && after > 0 && !c.WindowHidden().Peek() {
+			live.Again(after)
 		}
-	}
+	})
+	ctrl.bindShortcuts(f)
+
+	root := ui.Box().Key(overviewContentKey).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(f.style.p.Canvas), s.Overflow(s.Clip)).
+		Focusable().Role(ui.RoleRegion).Label(args.Messages.OverviewTitle())
+	focused := c.Root().FocusWithin
+	ui.Watch(live.Of(func() bool { return ctrl.Open && ctrl.ComposingID == "" && (ctrl.PendingFocus || !focused()) }), func(wants, _ bool) {
+		if wants {
+			ctrl.PendingFocus = false
+			root.Focus()
+		}
+	})
+	ui.Watch(func() bool { return root.FocusWithin() || !focused() }, func(held, _ bool) {
+		if ctrl.Open {
+			ctrl.FocusHeld = held
+		}
+	})
 
 	root.Children(func() {
-		if f.top > 0 {
-			ui.Box(c.Key("session-overview-window-band")).Absolute().Top(0).Left(0).Right(0).Height(f.top).DragWindow()
-		}
-		ui.Box(c.Key("session-overview-wall")).Absolute().Top(f.top).Left(0).Width(f.w).Height(f.h).Clip().Children(func() {
-			f.pillW = ctrl.pillWidth(c, &f)
-			if len(f.page) == 0 {
-				ctrl.renderEmpty(c, &f)
-			} else {
-				ctrl.dragSeam(c, &f)
-				ctrl.dragTile(c, &f)
-				f.place(ctrl)
-				ctrl.renderTiles(c, &f)
-			}
-			ctrl.renderPill(c, &f)
-			if f.right > 0 {
-				ui.Box(c.Key("session-overview-window-grip-right")).Absolute().Top(0).Right(0).Width(f.right).Height(wallHeaderH).
-					Background(f.style.p.SurfaceSubtle).DragWindow()
-			}
+		ui.Box().Key("session-overview-window-band").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), live.Style(func() s.Attr { return s.Height(f.top) })).DragWindow()
+		wall := ui.Box().Key("session-overview-wall").Style(s.Position(s.Absolute), s.Left(0), s.Overflow(s.Clip),
+			live.Style(func() s.Attr { return s.Of(s.Top(f.top), s.Width(f.w), s.Height(f.h)) }))
+		wall.Children(func() {
+			live.Show(func() bool { return len(f.page) == 0 }, func() { ctrl.renderEmpty(f) }, func() { ctrl.renderTiles(f) })
+			ctrl.renderPill(f)
+			ui.Box().Key("session-overview-window-grip-right").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Height(wallHeaderH), s.ZIndex(overTiles), s.Background(f.style.p.SurfaceSubtle),
+				live.Style(func() s.Attr { return s.Width(f.right) })).DragWindow()
 		})
-		if ctrl.Panel {
-			ctrl.renderPanel(c, &f)
-		}
+		live.Show(func() bool { return ctrl.Panel }, func() { ctrl.renderPanel(f) })
 	})
 }
 
-func (ctrl *Controller) renderTiles(c *ui.Context, f *overviewFrame) {
-	// The one on top is drawn last, over the seams.
-	top := ctrl.MaximizedID
-	if top == "" && ctrl.tile.moved {
-		top = ctrl.tile.id
+// What lies over what on the wall: the tiles at 0, the grips of the seams, the
+// tile that is held or fills the wall, and what belongs to the wall as a whole.
+const (
+	overSeams = 1
+	topTile   = 2
+	overTiles = 3
+)
+
+// top is the tile over all others, "" for none.
+func (ctrl *Controller) top() string {
+	if ctrl.MaximizedID == "" && ctrl.tile.moved {
+		return ctrl.tile.id
 	}
-	covered := ctrl.MaximizedID != "" && ctrl.wall.covered
-	if !covered {
-		ui.Box(c.Key("session-overview-seams")).Fill().IgnoreInput(true).Background(f.style.seam).Children(func() {
+	return ctrl.MaximizedID
+}
+
+func (ctrl *Controller) renderTiles(f *overviewFrame) {
+	covered := func() bool { return ctrl.MaximizedID != "" && ctrl.wall.covered }
+	cards, id := func() []SessionCard { return f.page }, func(card SessionCard) string { return card.ID }
+	live.Show(func() bool { return !covered() }, func() {
+		ui.Box().Key("session-overview-seams").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(f.style.seam)).IgnoreInput(true).Children(func() {
 			// The place of a tile that is held or on its way.
-			for _, card := range f.page {
-				r := f.rects[card.ID]
-				ui.Box(c.Key("session-overview-place-" + card.ID)).Absolute().
-					Left(r.X).Top(r.Y).Width(r.W).Height(r.H).Background(f.style.p.SurfaceSubtle)
-			}
+			live.Each(cards, id, func(id string, _ func() SessionCard) {
+				ui.Box().Style(s.Position(s.Absolute), s.Background(f.style.p.SurfaceSubtle), live.Style(func() s.Attr { return f.rects[id].place() }))
+			})
 		})
-		for _, card := range f.page {
-			if card.ID != top {
-				ctrl.renderTile(c, f, card)
-			}
-		}
-		if ctrl.MaximizedID == "" {
-			ctrl.renderSeams(c, f)
-		}
-	}
-	for _, card := range f.page {
-		if card.ID == top {
-			ctrl.renderTile(c, f, card)
-		}
-	}
-}
-
-func (ctrl *Controller) bindShortcuts(c *ui.Context, f *overviewFrame) {
-	args := f.args
-	if !ctrl.Open || args.OnClose == nil {
-		return
-	}
-	c.OnWindowShortcut(0, ui.KeyEscape, func() {
-		switch {
-		case ctrl.ComposingID != "":
-			ctrl.StopComposing()
-		case ctrl.Panel:
-			ctrl.Panel = false
-		case ctrl.MaximizedID != "":
-			ctrl.ToggleMaximize(ctrl.MaximizedID)
-		default:
-			args.OnClose()
-		}
 	})
-	if t := args.Toggle; t.Set && (t.Mods != 0 || t.Key != ui.KeyEscape) {
-		c.OnWindowShortcut(t.Mods, t.Key, args.OnClose)
-	}
-	if s := args.Sidebar; s.Set {
-		c.OnWindowShortcut(s.Mods, s.Key, func() { ctrl.Panel = !ctrl.Panel })
-	}
-	if f.pages > 1 && ctrl.ComposingID == "" && !ctrl.Panel && ctrl.MaximizedID == "" {
-		c.OnWindowShortcut(0, ui.KeyLeft, func() { ctrl.Page = max(0, ctrl.Page-1) })
-		c.OnWindowShortcut(0, ui.KeyRight, func() { ctrl.Page = min(f.pages-1, ctrl.Page+1) })
-	}
+	live.Each(cards, id, func(id string, card func() SessionCard) {
+		live.Show(func() bool { return !covered() || ctrl.MaximizedID == id }, func() { ctrl.renderTile(f, id, card) })
+	})
+	live.Show(func() bool { return ctrl.MaximizedID == "" }, func() { ctrl.renderSeams(f) })
 }
 
-func (ctrl *Controller) renderEmpty(c *ui.Context, f *overviewFrame) {
-	tx, p, tones := f.style.tx, f.style.p, f.style.tones
-	title, body := tx.OverviewEmptyTitle(), tx.OverviewEmptyBody()
-	others := len(f.args.Sessions) > 0
-	if others {
-		title, body = tx.OverviewFilterEmptyTitle(), tx.OverviewFilterEmptyBody()
-	}
-	if f.left > 0 {
-		ui.Box(c.Key("session-overview-window-grip")).Absolute().Top(0).Left(0).Right(f.right + f.pillW).Height(wallHeaderH).DragWindow()
-	}
-	ui.Column(c.Key("session-overview-empty")).Fill().Padding(24).Center().Gap(12).Children(func() {
-		kit.RenderEmptyMark(c, p)
-		ui.Text(c, title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		ui.Text(c, body).FontSize(kit.FontBody).TextColor(tones.Secondary).MaxLines(2)
-		if !others {
-			return
-		}
-		btn := ui.ButtonBase(c.Key("session-overview-filter-empty-reset")).
-			Height(28).Padding(0, 12).Radius(7).Center().
-			Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Label(tx.OverviewShowAll())
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
-		}
-		btn.OnClick(func() {
-			ctrl.Project = ""
-			ctrl.pick(f.args, FilterAll)
+func (ctrl *Controller) bindShortcuts(f *overviewFrame) {
+	args := f.args
+	live.Show(func() bool { return ctrl.Open && args.OnClose != nil }, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			switch {
+			case ctrl.ComposingID != "":
+				ctrl.StopComposing()
+			case ctrl.Panel:
+				ctrl.Panel = false
+			case ctrl.MaximizedID != "":
+				ctrl.ToggleMaximize(ctrl.MaximizedID)
+			default:
+				args.OnClose()
+			}
 		})
-		btn.Children(func() {
-			ui.Text(c, tx.OverviewShowAll()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+		if t := args.Toggle; t.Set && (t.Mods != 0 || t.Key != ui.KeyEscape) {
+			ui.Shortcut(t.Mods, t.Key, args.OnClose)
+		}
+		if s := args.Sidebar; s.Set {
+			ui.Shortcut(s.Mods, s.Key, func() { ctrl.Panel = !ctrl.Panel })
+		}
+		live.Show(func() bool { return f.pages > 1 && ctrl.ComposingID == "" && !ctrl.Panel && ctrl.MaximizedID == "" }, func() {
+			ui.Shortcut(0, ui.KeyLeft, func() { ctrl.Page = max(0, ctrl.Page-1) })
+			ui.Shortcut(0, ui.KeyRight, func() { ctrl.Page = min(f.pages-1, ctrl.Page+1) })
+		})
+	})
+}
+
+func (ctrl *Controller) renderEmpty(f *overviewFrame) {
+	tx, p, tones := f.style.tx, f.style.p, f.style.tones
+	others := live.Of(func() bool { return len(f.sessions) > 0 })
+	title, body := live.Two(func() (string, string) {
+		title, body := tx.OverviewEmptyTitle(), tx.OverviewEmptyBody()
+		if others() {
+			title, body = tx.OverviewFilterEmptyTitle(), tx.OverviewFilterEmptyBody()
+		}
+		return title, body
+	})
+	live.Show(func() bool { return f.left > 0 }, func() {
+		ui.Box().Key("session-overview-window-grip").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), live.Style(func() s.Attr { return s.Right(f.right + f.pillW) }), s.Height(wallHeaderH)).DragWindow()
+	})
+	ui.Column().Key("session-overview-empty").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		kit.RenderEmptyMark(p)
+		ui.Text(title).Style(s.FontSize(kit.FontTitle), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true))
+		ui.Text(body).Style(s.FontSize(kit.FontBody), s.TextColor(tones.Secondary), s.MaxLines(2))
+		live.Show(others, func() {
+			btn := ui.ButtonBase().Key("session-overview-filter-empty-reset").
+				Style(s.Height(28), s.Padding(0, 12), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Background(p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(p.BorderStrong)).Label(tx.OverviewShowAll())
+			btn.Style(kit.Hovered(s.Background(p.Hover)))
+			btn.Style(s.Pressed(s.Background(p.Pressed)))
+			btn.OnClick(func() {
+				ctrl.Project = ""
+				ctrl.pick(f.args, FilterAll)
+			})
+			btn.Children(func() {
+				ui.Text(tx.OverviewShowAll()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true))
+			})
 		})
 	})
 }

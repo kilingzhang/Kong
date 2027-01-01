@@ -6,19 +6,17 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// magpieScene is one build of the Magpie tab.
+// magpieScene is what the Magpie tab shows.
 type magpieScene struct {
-	t       *ui.Theme
-	p       kit.Palette
-	tx      locales.Messages
-	compact bool
-
+	tx       locales.Messages
 	question kongproto.MagpieUsageInput // the one the numbers below answer
 	usage    kongproto.MagpieUsage      // of the selected devices together
 	whole    kongproto.MagpieUsage      // the same, before a row was picked
@@ -26,8 +24,16 @@ type magpieScene struct {
 	measure  magpieMeasure
 }
 
+func (pg page) magpieScene() magpieScene {
+	m := &pg.Magpie
+	sc := magpieScene{tx: pg.tx, question: m.shown, measure: m.measure}
+	sc.usage, sc.running = pg.magpieSum(m.shown)
+	sc.whole, _ = pg.magpieSum(magpieUnpicked(m.shown))
+	return sc
+}
+
 // title says what the bars count.
-func (sc *magpieScene) title() string {
+func (sc magpieScene) title() string {
 	name := sc.measure.name(sc.tx)
 	switch sc.usage.Bucket {
 	case kongproto.MagpieBucketHour:
@@ -38,9 +44,10 @@ func (sc *magpieScene) title() string {
 	return sc.tx.UsageMagpiePerDay(name)
 }
 
-func (u *Controller) renderMagpieTab(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool) {
+// followMagpie asks the devices again when it is time to, and turns to the
+// newest question once it is answered.
+func (u *Controller) followMagpie() {
 	m := &u.Magpie
-	c.After(magpieReadEvery)
 	question := u.magpieQuestion()
 	due := len(m.waiting) == 0 && time.Since(m.askedAt) >= magpieReadEvery
 	for _, sid := range u.host.AllHostIDs() {
@@ -54,252 +61,266 @@ func (u *Controller) renderMagpieTab(c *ui.Context, t *ui.Theme, p kit.Palette, 
 	if u.magpieAnswered(question) {
 		m.shown = question
 	}
-	sc := &magpieScene{t: t, p: p, tx: tx, compact: compact, question: m.shown, measure: m.measure}
-	sc.usage, sc.running = u.magpieSum(m.shown)
-	sc.whole, _ = u.magpieSum(magpieUnpicked(m.shown))
+}
 
-	gap := float32(13)
-	page := ui.Column(c.Key("usage-magpie")).FillWidth().Gap(gap)
+func (pg page) magpie() {
+	u, m, tx := pg.Controller, &pg.Magpie, pg.tx
+	live.Sync(func() {
+		live.Again(magpieReadEvery)
+		u.followMagpie()
+	})
+	scene := live.Memo(pg.magpieScene)
+	some := func() bool { return scene().running > 0 }
 	// Numbers of another period are only stale when the new ones take a while.
-	fade := float32(1)
-	if kit.LoadingLasts(c, page, m.shown != question && sc.running > 0) {
-		fade = 0.45
+	stale := s.When(kit.LoadingLasts(func() bool { return m.shown != u.magpieQuestion() && some() }), s.Opacity(0.45))
+
+	const gap = float32(13)
+	beside := func(parts func()) {
+		if pg.compact {
+			parts()
+			return
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Gap(gap), s.Align(s.Stretch)).Children(parts)
 	}
-	page.Children(func() {
-		main := func() { u.renderMagpieMain(c, sc, fade) }
-		devices := func(el ui.Element) { u.renderMagpieDevices(c, sc, el) }
-		several := len(u.magpieHostIDs(u.host.AllHostIDs())) > 1
-		if compact {
-			main()
-			if several {
-				devices(ui.Column(c.Key("usage-magpie-devices")).FillWidth())
-			}
-		} else {
-			ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Stretch).Children(func() {
-				main()
-				if several {
-					devices(ui.Column(c.Key("usage-magpie-devices")).Width(272).Shrink(0))
+	ui.Column().Key("usage-magpie").Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
+		beside(func() {
+			pg.magpieMain(scene, stale)
+			live.Show(func() bool { return len(u.magpieHostIDs(u.host.AllHostIDs())) > 1 }, func() {
+				place := s.Of(s.Width(272), s.NoShrink(true))
+				if pg.compact {
+					place = s.Width(s.Fill)
+				}
+				pg.magpieList("usage-magpie-devices", tx.UsageMagpieDevices(), scene, func() []magpieRow { return u.magpieDevices(scene()) }, place)
+			})
+		})
+		live.Show(some, func() {
+			beside(func() {
+				place := s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0))
+				if pg.compact {
+					place = s.Width(s.Fill)
+				}
+				for _, l := range []struct {
+					list       magpieList
+					key, title string
+				}{
+					{magpieModels, "usage-magpie-models", tx.UsageMagpieModels()},
+					{magpieProviders, "usage-magpie-providers", tx.UsageMagpieProviders()},
+					{magpieApps, "usage-magpie-apps", tx.UsageMagpieApps()},
+				} {
+					pg.magpieList(l.key, l.title, scene, func() []magpieRow { return u.magpieRows(scene(), l.list) }, place, stale)
 				}
 			})
-		}
-		if sc.running == 0 {
-			return
-		}
-		lists := func() {
-			for _, l := range []struct {
-				list       magpieList
-				key, title string
-			}{
-				{magpieModels, "usage-magpie-models", tx.UsageMagpieModels()},
-				{magpieProviders, "usage-magpie-providers", tx.UsageMagpieProviders()},
-				{magpieApps, "usage-magpie-apps", tx.UsageMagpieApps()},
-			} {
-				card := ui.Column(c.Key(l.key)).Opacity(fade)
-				if compact {
-					card.FillWidth()
-				} else {
-					card.Grow(1).Basis(0).MinWidth(0)
-				}
-				u.renderMagpieList(c, sc, card, l.title, u.magpieRows(sc, l.list))
-			}
-		}
-		if compact {
-			lists()
-			return
-		}
-		ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Stretch).Children(lists)
+		})
 	})
 }
 
-func (sc *magpieScene) card(el ui.Element) ui.Element {
-	bg, border := usageCardSurface(sc.t.Dark, sc.p, sc.compact)
-	return el.Radius(kit.PhoneCardRadius).Background(bg).Border(usageCardBorderWidth(sc.compact), border)
-}
-
-// renderMagpieMain is the card with the four figures, which choose what the
-// whole tab counts, and the bars. The figures show the marked bar alone.
-func (u *Controller) renderMagpieMain(c *ui.Context, sc *magpieScene, fade float32) {
-	m, p := &u.Magpie, sc.p
-	card := sc.card(ui.Column(c.Key("usage-magpie-main"))).Clip()
-	if sc.compact {
-		card.FillWidth()
+// magpieMain is the card with the four figures, which choose what the whole tab
+// counts, and the bars. The figures show the marked bar alone.
+func (pg page) magpieMain(scene func() magpieScene, stale s.Attr) {
+	m, p := &pg.Magpie, pg.p
+	card := ui.Column().Key("usage-magpie-main").Style(pg.card(kit.PhoneCardRadius), s.Overflow(s.Clip))
+	plotH := float32(236)
+	if pg.compact {
+		card.Style(s.Width(s.Fill))
+		plotH = 184
 	} else {
-		card.Grow(1).MinWidth(0)
+		card.Style(s.Grow(1), s.MinWidth(0))
 	}
+	spot := ui.NewSignal(-1) // the bar under the mouse
+	marked := live.Of(func() int {
+		at, n := spot.Get(), len(scene().usage.Points)
+		if kit.UsesTouchControls() {
+			at = m.marked - 1
+		}
+		if scene().running == 0 {
+			return -1
+		}
+		return min(at, n-1)
+	})
+	totals := live.Of(func() kongproto.MagpieTotals {
+		if at := marked(); at >= 0 {
+			return scene().usage.Points[at].MagpieTotals
+		}
+		return scene().usage.Totals
+	})
 	card.Children(func() {
-		figures := ui.Row(c.Key("usage-magpie-figures")).FillWidth().Shrink(0)
-		plotH := float32(236)
-		if sc.compact {
-			plotH = 184
-		}
-		var totals kongproto.MagpieTotals
-		hover := -1
-		body := ui.Column(c).FillWidth().Padding(0, 16, 12, 16).Opacity(fade)
-		body.Children(func() {
-			head := ui.Row(c.Key("usage-magpie-head")).FillWidth().Height(44).Gap(8).AlignItems(ui.Center)
-			if sc.running == 0 {
-				u.renderMagpieNothing(c, sc, plotH)
-			} else {
-				hover = u.renderMagpieChart(c, sc, plotH)
-			}
-			head.Children(func() { u.renderMagpieHead(c, sc, hover) })
-		})
-		totals = sc.usage.Totals
-		if hover >= 0 {
-			totals = sc.usage.Points[hover].MagpieTotals
-		}
-
-		anim, still := kit.MotionSelectionGlideAnim(u.host.MotionMode()), u.host.MotionDisabled(c)
-		at := float32(m.measure)
-		if still {
-			at = figures.Jump("measure", at)
-		} else {
-			at = figures.AnimateTo("measure", at, anim)
-		}
+		figures := ui.Row().Key("usage-magpie-figures").Style(s.Width(s.Fill), s.NoShrink(true))
+		at := kit.Moving(func() float32 { return float32(m.measure) }, kit.MotionSelectionGlideAnim(kit.MotionContextMode()), kit.MotionContextDisabled())
 		figures.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, p.Border, 0)
 			w := r.W / float32(magpieMeasures)
-			pt.Fill(ui.Rect{X: r.X + w*at, Y: r.Y + r.H - 2, W: w, H: 2}, p.Accent, 0)
+			pt.Fill(ui.Rect{X: r.X + w*at.Peek(), Y: r.Y + r.H - 2, W: w, H: 2}, p.Accent, 0)
 		})
+		ui.Watch(at.Get, func(float32, float32) { figures.Repaint() })
 		figures.Children(func() {
 			for i := range magpieMeasures {
-				u.renderMagpieFigure(c, sc, i, totals)
+				pg.magpieFigure(i, scene, totals)
 			}
 		})
-	})
-}
-
-func (u *Controller) renderMagpieFigure(c *ui.Context, sc *magpieScene, i magpieMeasure, totals kongproto.MagpieTotals) {
-	m, p := &u.Magpie, sc.p
-	value, note := "–", ""
-	if sc.running > 0 {
-		value = i.text(sc.tx, totals)
-		if i == magpieFailed && totals.Failed > 0 && !sc.compact {
-			note = kongproto.FormatPercent(float64(totals.Failed) / float64(max(totals.Requests, 1)))
-		}
-	}
-	btn := ui.ButtonBase(c.Key("usage-magpie-figure-" + string(rune('0'+i)))).Grow(1).Basis(0).MinWidth(0).
-		AlignItems(ui.Stretch).Label(i.name(sc.tx)).Selected(m.measure == i).Background(ui.Color{})
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if kit.TouchHover(c, btn) && m.measure != i {
-		btn.Background(p.Hover)
-	}
-	if i > 0 {
-		btn.BorderWidth(0, 0, 0, 1).BorderColor(p.Border)
-	}
-	size, padX, padY := kit.FontDisplay, float32(16), float32(13)
-	if sc.compact {
-		size, padX, padY = kit.FontHeading, 10, 11
-	}
-	btn.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Padding(padY, padX).Gap(3).Children(func() {
-			label := ui.Text(c, i.name(sc.tx)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
-			if m.measure == i {
-				label.TextColor(p.Text)
-			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, value).FontSize(size).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-				if note != "" {
-					ui.Text(c, note).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16, 12, 16), stale).Children(func() {
+			ui.Row().Key("usage-magpie-head").Style(s.Width(s.Fill), s.Height(44), s.Gap(8), s.Align(s.Center)).Children(func() { pg.magpieHead(scene, marked) })
+			memory := &struct{ waited bool }{}
+			live.From(func() bool { return scene().running > 0 }, func(some bool) {
+				if some {
+					pg.magpieChart(scene, spot, marked, plotH, memory.waited)
+				} else {
+					memory.waited = true
+					pg.magpieNothing(scene, plotH)
 				}
 			})
 		})
 	})
-	btn.OnClick(func() {
-		u.host.TouchHapticSelection(c)
+}
+
+func (pg page) magpieFigure(i magpieMeasure, scene func() magpieScene, totals func() kongproto.MagpieTotals) {
+	m, p := &pg.Magpie, pg.p
+	name := i.name(pg.tx)
+	chosen := live.Of(func() bool { return m.measure == i })
+	btn := ui.ButtonBase().Key("usage-magpie-figure-"+string(rune('0'+i))).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Stretch),
+		s.When(live.Of(func() bool { return m.measure != i }), kit.Hovered(s.Background(p.Hover))), s.Pressed(s.Background(p.Pressed))).
+		Label(name).AccessSelected(chosen).OnClick(func() {
+		kit.PlayTouchHapticSelection()
 		m.measure = i
 	})
+	if i > 0 {
+		btn.Style(s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.Border))
+	}
+	size, padX, padY := kit.FontDisplay, float32(16), float32(13)
+	if pg.compact {
+		size, padX, padY = kit.FontHeading, 10, 11
+	}
+	value := live.Of(func() string {
+		if scene().running == 0 {
+			return "–"
+		}
+		return i.text(pg.tx, totals())
+	})
+	share := func() string { // of the requests that failed
+		all := totals()
+		if i != magpieFailed || pg.compact || scene().running == 0 || all.Failed == 0 {
+			return ""
+		}
+		return kongproto.FormatPercent(float64(all.Failed) / float64(max(all.Requests, 1)))
+	}
+	btn.Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(padY, padX), s.Gap(3)).Children(func() {
+			ui.Text(name).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.When(chosen, s.TextColor(p.Text)))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Baseline), s.FontFeatures("tnum")).Children(func() {
+				ui.Text(value).Style(s.FontSize(size), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true))
+				live.Show(func() bool { return share() != "" }, func() {
+					ui.Text(live.Of(share)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				})
+			})
+		})
+	})
 }
 
-// renderMagpieHead is the line over the bars: what they count, how to go back,
-// and what a click on the marked bar does.
-func (u *Controller) renderMagpieHead(c *ui.Context, sc *magpieScene, hover int) {
-	m, p, tx := &u.Magpie, sc.p, sc.tx
-	size := u.host.TouchControlSize(c, 24)
-	if len(m.opened) > 0 {
-		back := ui.ButtonBase(c.Key("usage-magpie-back")).Size(size, size).Margin(0, -4, 0, -9).Radius(6).Center().
-			Label(tx.UsageMagpieBack()).Tooltip(tx.UsageMagpieBack())
-		if back.Pressed() {
-			back.Background(p.Pressed)
-		} else if kit.TouchHover(c, back) {
-			back.Background(p.Hover)
+// magpieHead is the line over the bars: what they count, how to go back, and
+// what a click on the marked bar does.
+func (pg page) magpieHead(scene func() magpieScene, marked func() int) {
+	u, m, p, tx := pg.Controller, &pg.Magpie, pg.p, pg.tx
+	size := kit.WorkspaceControlSize(24)
+	opened := func() string {
+		if n := len(m.opened); n > 0 {
+			return m.opened[n-1].title(tx)
 		}
-		back.Children(func() { kit.BackIcon.StandardView(c, p.Muted) })
-		back.OnClick(func() {
-			u.host.TouchHapticSelection(c)
+		return ""
+	}
+	live.Show(func() bool { return len(m.opened) > 0 }, func() {
+		ui.ButtonBase().Key("usage-magpie-back").Style(s.Width(size), s.Height(size), s.Margin(0, -4, 0, -9), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))).
+			Label(tx.UsageMagpieBack()).Tooltip(tx.UsageMagpieBack()).OnClick(func() {
+			kit.PlayTouchHapticSelection()
 			u.closeMagpieSpan()
-		})
-		ui.Text(c, m.opened[len(m.opened)-1].title(tx)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-	}
-	if sc.running > 0 {
-		ui.Text(c, sc.title()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-	}
-	if m.pick.list != 0 {
-		chip := ui.ButtonBase(c.Key("usage-magpie-picked")).Height(24).Padding(0, 9, 0, 10).Radius(12).Gap(6).AlignItems(ui.Center).
-			Shrink(1).MinWidth(0).Background(p.Accent.Alpha(0.14)).Label(tx.UsageMagpieUnpick(m.pick.name)).Tooltip(tx.UsageMagpieUnpick(m.pick.name))
-		if chip.Pressed() || kit.TouchHover(c, chip) {
-			chip.Background(p.Accent.Alpha(0.24))
-		}
-		chip.Children(func() {
-			ui.Text(c, m.pick.name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			kit.CloseIcon.View(c, 9, p.Accent)
-		})
-		chip.OnClick(func() {
-			u.host.TouchHapticSelection(c)
-			u.pickMagpieRow(m.pick)
-		})
-	}
-	ui.Box(c).Grow(1)
-	if hover < 0 {
-		return
-	}
-	span, ok := sc.span(hover)
-	if !ok {
-		return
-	}
-	if !u.host.UsesTouchUI(c) {
-		ui.Text(c, tx.UsageMagpieClickToOpen()).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Shrink(0)
-		return
-	}
-	text := tx.UsageMagpieOpenDay()
-	if span.since != span.until {
-		text = tx.UsageMagpieOpenWeek()
-	}
-	open := ui.ButtonBase(c.Key("usage-magpie-open")).Height(size).Margin(0, -4, 0, 0).Gap(2).AlignItems(ui.Center).Shrink(0).Label(text)
-	kit.ApplyTouchPressScale(c, open, 0.95, u.host.MotionDisabled(c))
-	open.Children(func() {
-		ui.Text(c, text).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-		kit.ForwardIcon.StandardView(c, p.Accent)
+		}).Children(func() { kit.BackIcon.StandardView(p.Muted) })
+		ui.Text(live.Of(opened)).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
 	})
-	open.OnClick(func() {
-		u.host.TouchHapticSelection(c)
-		u.openMagpieSpan(span)
+	live.Show(func() bool { return scene().running > 0 }, func() {
+		ui.Text(live.Of(func() string { return scene().title() })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+	})
+	live.From(func() magpiePick { return m.pick }, func(pick magpiePick) {
+		if pick.list == 0 {
+			return
+		}
+		strong := s.Background(p.Accent.Alpha(0.24))
+		ui.ButtonBase().Key("usage-magpie-picked").Style(s.Height(24), s.Padding(0, 9, 0, 10), s.Radius(12), s.Gap(6), s.Direction(s.Horizontal), s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Background(p.Accent.Alpha(0.14)), kit.Hovered(strong), s.Pressed(strong)).
+			Label(tx.UsageMagpieUnpick(pick.name)).Tooltip(tx.UsageMagpieUnpick(pick.name)).OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			u.pickMagpieRow(pick)
+		}).Children(func() {
+			ui.Text(pick.name).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+			kit.CloseIcon.View(9, p.Accent)
+		})
+	})
+	ui.Box().Style(s.Grow(1))
+	span := func() (magpieSpan, bool) {
+		if at := marked(); at >= 0 {
+			return scene().span(at)
+		}
+		return magpieSpan{}, false
+	}
+	live.Show(func() bool { _, ok := span(); return ok }, func() {
+		if !kit.UsesTouchControls() {
+			ui.Text(tx.UsageMagpieClickToOpen()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Tertiary), s.SingleLine(true), s.NoShrink(true))
+			return
+		}
+		text := live.Of(func() string {
+			if at, _ := span(); at.since != at.until {
+				return tx.UsageMagpieOpenWeek()
+			}
+			return tx.UsageMagpieOpenDay()
+		})
+		open := ui.ButtonBase().Key("usage-magpie-open").Style(s.Height(size), s.Margin(0, -4, 0, 0), s.Gap(2), s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true)).Label(text).OnClick(func() {
+			if at, ok := span(); ok {
+				kit.PlayTouchHapticSelection()
+				u.openMagpieSpan(at)
+			}
+		})
+		kit.ApplyTouchPressScale(open, 0.95, kit.MotionContextDisabled())
+		open.Children(func() {
+			ui.Text(text).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
+			kit.ForwardIcon.StandardView(p.Accent)
+		})
 	})
 }
 
-// renderMagpieNothing stands where the bars go while there are none.
-func (u *Controller) renderMagpieNothing(c *ui.Context, sc *magpieScene, height float32) {
-	p, tx := sc.p, sc.tx
-	if !u.magpieAnswered(u.magpieQuestion()) {
-		kit.ShowLoadingLate(c, ui.Box(c.Key("usage-magpie-loading")).FillWidth().Height(height).Center()).Children(func() {
-			kit.RenderPixelOrbitSpinner(c, 16, sc.t.Dark, p, u.host.MotionDisabled(c))
-		})
-		return
+// magpieNothing stands where the bars go while there are none.
+func (pg page) magpieNothing(scene func() magpieScene, height float32) {
+	u, p, tx := pg.Controller, pg.p, pg.tx
+	type nothing struct {
+		waiting   bool
+		why       string
+		configure string // the device that can be told where its Magpie is
 	}
-	ids := u.magpieHostIDs(u.usageSelectedHostIDs())
-	text := tx.UsageMagpieNone()
-	if len(ids) == 0 {
-		text = tx.UsageEmptyHosts()
-	} else if len(ids) == 1 {
-		text, _ = u.magpieState(tx, ids[0], sc.question)
-	}
-	ui.Column(c.Key("usage-magpie-none")).FillWidth().Height(height).Center().Gap(12).Children(func() {
-		kit.RenderEmptyMark(c, p)
-		ui.Text(c, text).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(360)
-		if len(ids) == 1 && u.magpieSettable(ids[0]) {
-			kit.SettingsButton(c, "usage-magpie-set-address", p, tx.UsageMagpieAddress()).OnClick(func() { u.openMagpieAddress(ids[0]) })
+	live.From(func() nothing {
+		if !u.magpieAnswered(u.magpieQuestion()) {
+			return nothing{waiting: true}
 		}
+		now := nothing{why: tx.UsageMagpieNone()}
+		switch ids := u.magpieHostIDs(u.usageSelectedHostIDs()); len(ids) {
+		case 0:
+			now.why = tx.UsageEmptyHosts()
+		case 1:
+			now.why, _ = u.magpieState(tx, ids[0], scene().question)
+			if u.magpieSettable(ids[0]) {
+				now.configure = ids[0]
+			}
+		}
+		return now
+	}, func(now nothing) {
+		place := s.Of(s.Width(s.Fill), s.Height(height), s.Align(s.Center), s.Justify(s.Center))
+		if now.waiting {
+			kit.ShowLoadingLate(ui.Box().Key("usage-magpie-loading").Style(place)).Children(func() {
+				kit.RenderPixelOrbitSpinner(16, pg.t.Dark, p, kit.MotionContextDisabled())
+			})
+			return
+		}
+		ui.Column().Key("usage-magpie-none").Style(place, s.Gap(12)).Children(func() {
+			kit.RenderEmptyMark(p)
+			ui.Text(now.why).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.TextAlign(s.Center), s.MaxWidth(360))
+			if now.configure != "" {
+				kit.SettingsButton("usage-magpie-set-address", p, tx.UsageMagpieAddress()).OnClick(func() { u.openMagpieAddress(now.configure) })
+			}
+		})
 	})
 }
 
@@ -336,7 +357,7 @@ type magpieRow struct {
 	onClick                     func()
 }
 
-func (sc *magpieScene) tip(name string, t kongproto.MagpieTotals) string {
+func (sc magpieScene) tip(name string, t kongproto.MagpieTotals) string {
 	tx := sc.tx
 	lines := []string{
 		name,
@@ -349,7 +370,7 @@ func (sc *magpieScene) tip(name string, t kongproto.MagpieTotals) string {
 	return strings.Join(lines, "\n")
 }
 
-func (u *Controller) magpieRows(sc *magpieScene, list magpieList) []magpieRow {
+func (u *Controller) magpieRows(sc magpieScene, list magpieList) []magpieRow {
 	m := &u.Magpie
 	from := sc.usage
 	if m.pick.list == list {
@@ -386,7 +407,9 @@ func (u *Controller) magpieRows(sc *magpieScene, list magpieList) []magpieRow {
 	return out
 }
 
-func (u *Controller) renderMagpieDevices(c *ui.Context, sc *magpieScene, card ui.Element) {
+// magpieDevices are the lines of the devices with a Magpie, those that say
+// nothing at the end.
+func (u *Controller) magpieDevices(sc magpieScene) []magpieRow {
 	var rows, silent []magpieRow
 	most := 0.0
 	devices := u.magpieHostIDs(u.host.AllHostIDs())
@@ -416,119 +439,123 @@ func (u *Controller) renderMagpieDevices(c *ui.Context, sc *magpieScene, card ui
 		rows = append(rows, row)
 	}
 	slices.SortStableFunc(rows, func(a, b magpieRow) int { return cmp.Compare(b.share, a.share) })
-	u.renderMagpieList(c, sc, card, sc.tx.UsageMagpieDevices(), append(rows, silent...))
+	return append(rows, silent...)
 }
 
-func (u *Controller) renderMagpieList(c *ui.Context, sc *magpieScene, card ui.Element, title string, rows []magpieRow) {
-	m, p, tx := &u.Magpie, sc.p, sc.tx
-	limit := 7
-	if sc.compact {
-		limit = 5
-	}
-	if len(rows) == limit+1 {
-		limit++ // the last one takes no more room than the button for it
-	}
-	open := m.unfolded[title]
-	for i, r := range rows {
-		if r.picked {
-			limit = max(limit, i+1)
+// magpieList is a card with the most important rows, and the others once they
+// are asked for.
+func (pg page) magpieList(key, title string, scene func() magpieScene, of func() []magpieRow, look ...s.Attr) {
+	m, p, tx := &pg.Magpie, pg.p, pg.tx
+	rows := live.Memo(of)
+	limit := func() int {
+		most := 7
+		if pg.compact {
+			most = 5
 		}
-	}
-	sc.card(card).Padding(12, 8, 8, 8).Children(func() {
-		ui.Row(c).FillWidth().Height(20).Padding(0, 8).Margin(0, 0, 6, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1)
-			ui.Text(c, sc.measure.name(tx)).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine()
-		})
-		if len(rows) == 0 {
-			empty := tx.UsageEmptyActivity()
-			if sc.measure == magpieFailed {
-				empty = tx.UsageMagpieNoFailures()
+		all := rows()
+		if len(all) == most+1 {
+			most++ // the last one takes no more room than the button for it
+		}
+		for i, r := range all {
+			if r.picked {
+				most = max(most, i+1)
 			}
-			ui.Text(c, empty).FontSize(kit.FontBody).TextColor(p.Muted).Margin(5, 8)
-			return
 		}
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			for i, r := range rows {
-				if i < limit || open {
-					u.renderMagpieRow(c, sc, r)
+		return most
+	}
+	ui.Column().Key(key).Style(pg.card(kit.PhoneCardRadius), s.Padding(12, 8, 8, 8)).Style(look...).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(20), s.Padding(0, 8), s.Margin(0, 0, 6, 0), s.Gap(8), s.Align(s.Center), s.FontSize(kit.FontLabel)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Grow(1))
+			ui.Text(live.Of(func() string { return scene().measure.name(tx) })).Style(s.TextColor(p.Tertiary), s.SingleLine(true))
+		})
+		live.Show(func() bool { return len(rows()) == 0 }, func() {
+			ui.Text(live.Of(func() string {
+				if scene().measure == magpieFailed {
+					return tx.UsageMagpieNoFailures()
 				}
-			}
+				return tx.UsageEmptyActivity()
+			})).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.Margin(5, 8))
 		})
-		if len(rows) <= limit {
-			return
-		}
-		text := tx.UsageMagpieShowAll(len(rows))
-		if open {
-			text = tx.AgentToolShowLess()
-		}
-		more := ui.ButtonBase(c.Key("usage-magpie-more")).Height(u.host.TouchControlSize(c, 28)).Padding(0, 8).
-			AlignItems(ui.Center).AlignSelf(ui.Start).Label(text)
-		color := p.Muted
-		if more.Pressed() || kit.TouchHover(c, more) {
-			color = p.Text
-		}
-		more.Children(func() { ui.Text(c, text).FontSize(kit.FontLabel).TextColor(color).SingleLine() })
-		more.OnClick(func() {
-			if m.unfolded == nil {
-				m.unfolded = make(map[string]bool)
-			}
-			m.unfolded[title] = !open
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			live.Each(func() []magpieRow {
+				all := rows()
+				if m.unfolded[title] {
+					return all
+				}
+				return all[:min(limit(), len(all))]
+			}, func(r magpieRow) string { return r.key }, func(_ string, row func() magpieRow) { pg.magpieRow(scene, row) })
+		})
+		live.Show(func() bool { return len(rows()) > limit() }, func() {
+			text := live.Of(func() string {
+				if m.unfolded[title] {
+					return tx.AgentToolShowLess()
+				}
+				return tx.UsageMagpieShowAll(len(rows()))
+			})
+			more := ui.ButtonBase().Key("usage-magpie-more").Style(s.Height(kit.WorkspaceControlSize(28)), s.Padding(0, 8), s.Direction(s.Horizontal), s.Align(s.Center), s.AlignSelf(s.Start), s.TextColor(p.Muted), kit.Hovered(s.TextColor(p.Text)), s.Pressed(s.TextColor(p.Text)))
+			more.Label(text).OnClick(func() {
+				if m.unfolded == nil {
+					m.unfolded = make(map[string]bool)
+				}
+				m.unfolded[title] = !m.unfolded[title]
+			}).Children(func() { ui.Text(text).Style(s.FontSize(kit.FontLabel), s.SingleLine(true)) })
 		})
 	})
 }
 
-func (u *Controller) renderMagpieRow(c *ui.Context, sc *magpieScene, r magpieRow) {
-	p := sc.p
+func (pg page) magpieRow(scene func() magpieScene, now func() magpieRow) {
+	p := pg.p
 	height := float32(30)
-	if sc.compact {
+	if pg.compact {
 		height = 42
 	}
-	row := ui.ButtonBase(c.Key("row-"+r.key)).FillWidth().Height(height).Padding(0, magpieRowInset).Radius(6).Gap(7).
-		AlignItems(ui.Center).Label(strings.TrimSpace(r.name + " " + r.value)).Tooltip(r.tip).Selected(r.picked).Background(ui.Color{})
-	tint := p.Text.Alpha(0.065)
-	if r.picked {
-		tint = p.Accent.Alpha(0.24)
-	} else if sc.measure == magpieFailed && r.value != "" {
-		tint = p.Danger.Alpha(0.14)
-	}
-	if r.onClick != nil {
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if kit.TouchHover(c, row) {
-			row.Background(p.Hover)
-		}
-		row.OnClick(func() {
-			u.host.TouchHapticSelection(c)
-			r.onClick()
+	row := ui.ButtonBase().Key("row-"+ui.Untrack(now).key).Style(s.Width(s.Fill), s.Height(height), s.Padding(0, magpieRowInset), s.Radius(6), s.Gap(7), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.When(live.Of(func() bool { return now().onClick != nil }), kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))),
+		s.When(live.Of(func() bool { return now().faded }), s.Opacity(0.5))).
+		Label(live.Of(func() string { return strings.TrimSpace(now().name + " " + now().value) })).Tooltip(live.Of(func() string { return now().tip })).
+		AccessSelected(live.Of(func() bool { return now().picked })).
+		OnClick(func() {
+			if r := now(); r.onClick != nil {
+				kit.PlayTouchHapticSelection()
+				r.onClick()
+			}
 		})
-	}
-	share := r.share
-	if u.host.MotionDisabled(c) {
-		share = row.Jump("share", share)
-	} else {
-		share = row.AnimateTo("share", share, kit.MotionControlAnim(u.host.MotionMode()))
-	}
+	tint := ui.NewMemo(live.Of(func() s.Color {
+		switch r := now(); {
+		case r.picked:
+			return p.Accent.Alpha(0.24)
+		case scene().measure == magpieFailed && r.value != "":
+			return p.Danger.Alpha(0.14)
+		}
+		return p.Text.Alpha(0.065)
+	}))
+	share := kit.Moving(func() float32 { return now().share }, kit.MotionControlAnim(kit.MotionContextMode()), kit.MotionContextDisabled())
 	row.Draw(func(pt *ui.Painter, at ui.Rect) {
 		// One that ends before the name does would only smudge the edge.
-		if at.W *= min(share, 1); at.W > magpieRowInset {
-			pt.FillRadii(at, [4]float32{6, 3, 3, 6}, tint)
+		if wide := at.W * min(share.Peek(), 1); wide > magpieRowInset {
+			pt.FillRadii(ui.Rect{X: at.X, Y: at.Y, W: wide, H: at.H}, [4]float32{6, 3, 3, 6}, tint.Peek())
 		}
 	})
-	if r.faded {
-		row.Opacity(0.5)
+	ui.Watch(tint.Get, func(s.Color, s.Color) { row.Repaint() })
+	ui.Watch(share.Get, func(float32, float32) { row.Repaint() })
+	type words struct {
+		name, note, value string
+		picked            bool
 	}
-	quiet := r.value == ""
+	line, quiet := s.Of(s.SingleLine(true), s.Ellipsis("…")), s.Of(s.FontSize(kit.FontLabel), s.TextColor(p.Tertiary))
 	row.Children(func() {
-		name := ui.Text(c, r.name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if r.picked {
-			name.FontWeight(kit.WeightMedium)
-		}
-		if quiet {
-			name.TextColor(p.Muted).Shrink(0).MaxWidth(150)
-			ui.Text(c, r.note).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Ellipsis("…").TextAlign(ui.End).Grow(1).Shrink(1).MinWidth(0)
-			return
-		}
-		ui.Text(c, r.note).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Ellipsis("…").Grow(1).Shrink(3).MinWidth(0)
-		ui.Text(c, r.value).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+		live.From(func() words { r := now(); return words{r.name, r.note, r.value, r.picked} }, func(r words) {
+			name := ui.Text(r.name).Style(line, s.FontSize(kit.FontBody), s.TextColor(p.Text), s.Shrink(1), s.MinWidth(0))
+			if r.picked {
+				name.Style(s.FontWeight(kit.WeightMedium))
+			}
+			if r.value == "" {
+				name.Style(s.TextColor(p.Muted), s.NoShrink(true), s.MaxWidth(150))
+				ui.Text(r.note).Style(line, quiet, s.TextAlign(s.End), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+				return
+			}
+			ui.Text(r.note).Style(line, quiet, s.Grow(1), s.Shrink(3), s.MinWidth(0))
+			ui.Text(r.value).Style(s.SingleLine(true), s.FontSize(kit.FontBody), s.FontFeatures("tnum"), s.TextColor(p.Text), s.NoShrink(true))
+		})
 	})
 }

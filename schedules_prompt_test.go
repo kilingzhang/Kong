@@ -40,7 +40,7 @@ func TestAScheduledPromptIsWrittenFormatted(t *testing.T) {
 	}
 	draft := &a.settingsCtrl().SchedTasks.EditorUI.Draft
 	at := field().Bounds
-	tt.ClickAt(at.X+at.W/2, at.Y+12)
+	tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + 12})
 	settleTasks(tt)
 	shotTasks(tt, "schedule-prompt-heading")
 	tt.Type(" **please**")

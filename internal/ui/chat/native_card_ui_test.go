@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/agentchat"
@@ -26,6 +28,8 @@ type nativeCardTestHost struct {
 	desktop bool
 	winW    float32
 	winH    float32
+	mu      sync.Mutex
+	main    []func()
 }
 
 func newNativeCardTestHost(fake *fakeChatHost, desktop bool, w, h float32) *nativeCardTestHost {
@@ -42,29 +46,35 @@ func newNativeCardTestHost(fake *fakeChatHost, desktop bool, w, h float32) *nati
 
 func (h *nativeCardTestHost) IsDesktopPlatform() bool                  { return h.desktop }
 func (h *nativeCardTestHost) BlockWorkspaceServerIDByID(string) string { return gateway.LocalServerID }
-func (h *nativeCardTestHost) AgentScrollGlideAnim() ui.Animation       { return ui.Animation{} }
 func (h *nativeCardTestHost) Viewport() kit.ViewportProfile {
 	return kit.ViewportProfile{
 		WindowW: h.winW, WindowH: h.winH,
 		UsableW: h.winW, UsableH: h.winH,
 	}
 }
-func (h *nativeCardTestHost) UseTouchUI(*ui.Context) bool { return !h.desktop }
-func (h *nativeCardTestHost) TouchControlSize(_ *ui.Context, std float32) float32 {
-	if h.desktop {
-		return std
-	}
-	return max(std, kit.MinTouchTarget)
-}
+func (h *nativeCardTestHost) Tx() locales.Messages { return locales.In("en") }
 func (h *nativeCardTestHost) PostHubUIUpdate(fn func()) {
 	if fn != nil {
 		fn()
 	}
 }
+
+// AgentRunOnMain keeps fn until drain: the app runs it between two frames.
 func (h *nativeCardTestHost) AgentRunOnMain(fn func()) {
-	if fn != nil {
+	h.mu.Lock()
+	h.main = append(h.main, fn)
+	h.mu.Unlock()
+}
+
+func (h *nativeCardTestHost) drain() {
+	h.mu.Lock()
+	fns := h.main
+	h.main = nil
+	h.mu.Unlock()
+	for _, fn := range fns {
 		fn()
 	}
+	tells()
 }
 
 func sampleNativeUISpec() string {
@@ -186,25 +196,25 @@ func newNativeCardHarness(t *testing.T, name, specPath string, desktop bool, w, 
 	ctrl.Host = host
 	blk := &kit.UIBlock{ID: "blk-native-" + name, SessionID: "sess-native"}
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tx := locales.In("en")
-	render := func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		ui.Scroll(c.Key("root")).Fill().Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(8).Children(func() {
-				ctrl.renderAgentVisualCard(c, agentVisualCardArgs{
-					T: tTheme, P: p, Tones: tones, Tx: tx, Pv: pv,
-					BlockID: blk.ID, Key: "card-test",
-					Path: specPath, Title: "Latency Report", Kind: genui.FragmentKindUI,
+	card := &AgentRenderItem{
+		ID: "card-test", Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "render_ui", Completed: true, Status: "completed",
+		Text: fmt.Sprintf(`{"path":%q,"title":"Latency Report"}`, specPath),
+	}
+	tt := ui.NewTester(func() {
+		kit.InLook(func() { kit.SetWorkspacePresentation(!desktop, false, false) }, func() {
+			cp := testPane(ctrl, blk, w)
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+					if card, ok := cp.toolCard(card); ok {
+						card.render()
+					}
 				})
 			})
+			cp.cardViewer()
 		})
-		ctrl.renderAgentCardFullscreenOverlay(c, &chatPaneRenderCtx{
-			T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv,
-		})
-	}
-	return &nativeCardHarness{ctrl: ctrl, blk: blk, pv: pv, tt: ui.NewTester(render, int(w), int(h))}
+	}, w, h)
+	t.Cleanup(tt.Close)
+	return &nativeCardHarness{ctrl: ctrl, blk: blk, pv: pv, tt: tt}
 }
 
 // settle runs frames until the card shows want, or fails.
@@ -212,6 +222,7 @@ func (h *nativeCardHarness) settle(t *testing.T, want string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		h.ctrl.Host.(*nativeCardTestHost).drain()
 		h.tt.Frame()
 		if h.tt.HasText(want) {
 			h.tt.Frame()
@@ -225,8 +236,8 @@ func (h *nativeCardHarness) settle(t *testing.T, want string) {
 // count is how many elements of the last frame show text.
 func (h *nativeCardHarness) count(text string) int {
 	n := 0
-	for _, s := range h.tt.Texts() {
-		if s == text {
+	for _, one := range h.tt.Texts() {
+		if one == text {
 			n++
 		}
 	}
@@ -263,7 +274,7 @@ func TestNativeCardRendersAllBlocksAndInteractionsDesktopAndMobile(t *testing.T)
 			h := newNativeCardHarness(t, layout.name, specPath, layout.desktop, layout.w, layout.h)
 			tt := h.tt
 			h.settle(t, "142ms")
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("a settled native card kept asking for frames")
 			}
 			for _, want := range []string{
@@ -358,7 +369,7 @@ func TestNativeCardRendersAllBlocksAndInteractionsDesktopAndMobile(t *testing.T)
 			}
 			tt.Frame()
 			// The actions end the card, below the fold of a phone.
-			tt.Scroll(layout.w/2, layout.h/2, 0, 4000)
+			tt.Scroll(ui.Point{X: layout.w / 2, Y: layout.h / 2}, 0, 4000)
 			tt.Frame()
 			if err := tt.Click("Investigate Spike"); err != nil {
 				t.Fatalf("failed clicking prompt action: %v", err)

@@ -5,60 +5,42 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-func (s *Controller) selectedWorktreeProject(st worktreeSettingsViewCtx) (agentproto.Project, bool) {
-	if !st.isProjectScope {
-		return agentproto.Project{}, false
-	}
-	for _, proj := range s.host.AgentUserProjects() {
-		if proj.ID == st.scopePID || proj.ID == st.scopeRawPID {
-			return proj, true
-		}
-	}
-	return agentproto.Project{}, false
-}
-
-func (s *Controller) saveProjectExtraRoots(serverID, rawProjectID string, nextRoots []kongproto.ExtraRoot) {
-	gw := s.host
-	if gw == nil || strings.TrimSpace(rawProjectID) == "" {
+func (w *worktreeSettings) saveExtraRoots(roots []kongproto.ExtraRoot) {
+	project := w.projectID()
+	if project == "" {
 		return
 	}
 	go func() {
 		var out struct {
 			Project agentproto.Project `json:"project"`
 		}
-		_ = gw.CallServerNode(context.Background(), serverID, "agent.project.extra_roots.set", map[string]any{
-			"project_id":  rawProjectID,
-			"extra_roots": nextRoots,
+		_ = w.host.CallServerNode(context.Background(), w.target, "agent.project.extra_roots.set", map[string]any{
+			"project_id":  project,
+			"extra_roots": roots,
 		}, &out)
 	}()
 }
 
-func detectLocalUnrealEngine(projectRoot string) (uprojectFound bool, suggestedUE string) {
-	root := filepath.Clean(strings.TrimSpace(projectRoot))
-	if root == "" {
-		return false, ""
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return false, ""
-	}
-	for _, ent := range entries {
-		if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".uproject") {
-			uprojectFound = true
-			break
-		}
-	}
-	if !uprojectFound {
-		return false, ""
+// detectLocalUnrealEngine is the folder of the Unreal Engine on this computer,
+// for a project made with it.
+func detectLocalUnrealEngine(projectRoot string) string {
+	entries, err := os.ReadDir(filepath.Clean(projectRoot))
+	if err != nil || !slices.ContainsFunc(entries, func(ent os.DirEntry) bool {
+		return !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".uproject")
+	}) {
+		return ""
 	}
 	var bases []string
 	switch runtime.GOOS {
@@ -80,139 +62,90 @@ func detectLocalUnrealEngine(projectRoot string) (uprojectFound bool, suggestedU
 		}
 		for _, sub := range subs {
 			if sub.IsDir() && strings.HasPrefix(sub.Name(), "UE_") {
-				return true, filepath.Join(base, sub.Name())
+				return filepath.Join(base, sub.Name())
 			}
 		}
 	}
-	return true, ""
+	return ""
 }
 
-func (s *Controller) renderProjectExtraRootsCard(c *ui.Context, st worktreeSettingsViewCtx, card ui.Color) {
-	proj, ok := s.selectedWorktreeProject(st)
-	if !ok {
-		return
-	}
-	p, tx := st.p, st.tx
-	draft := &s.Worktrees.Draft
-
-	ui.Column(c.Key("wt-extra-roots-wrap")).FillWidth().Children(func() {
-		kit.SettingsHeadingRow(c, p, tx.ExtraRootsHeading(), nil)
-		kit.SettingsCard(c, card, func() {
-			// Check wildcard "*" switch inside standard SettingsRow.
-			hasWildcard := false
-			for _, er := range proj.ExtraRoots {
-				if er.Scope == kongproto.ExtraRootScopeAll {
-					hasWildcard = true
-					break
-				}
+// extraRoots are the folders outside the chosen project that its chats may read.
+func (w *worktreeSettings) extraRoots(card style.Color) {
+	p, tx, draft := w.p, w.tx, w.draft
+	project := live.Memo(func() (project agentproto.Project) {
+		if all := w.host.AgentUserProjects(); w.ofProject() {
+			if i := slices.IndexFunc(all, func(proj agentproto.Project) bool { return proj.ID == w.project() || proj.ID == w.projectID() }); i >= 0 {
+				project = all[i]
 			}
-			kit.SettingsRow(c, p, tx.ExtraRootsAllowAll(), tx.ExtraRootsDesc(), func() {
-				val := hasWildcard
-				kit.SettingsSwitchKeyed(c.Key("wt-extra-wildcard"), &val).Label(tx.ExtraRootsAllowAll()).OnChange(func() {
-					var next []kongproto.ExtraRoot
-					for _, er := range proj.ExtraRoots {
-						if er.Scope != kongproto.ExtraRootScopeAll {
-							next = append(next, er)
-						}
-					}
-					if val {
-						next = append(next, kongproto.ExtraRoot{
-							Alias:    "*",
-							Scope:    kongproto.ExtraRootScopeAll,
-							ReadOnly: true,
+		}
+		return project
+	})
+	everywhere := func(root kongproto.ExtraRoot) bool { return root.Scope == kongproto.ExtraRootScopeAll }
+	roots := func() []kongproto.ExtraRoot { return project().ExtraRoots }
+	named := live.Memo(func() []kongproto.ExtraRoot { return slices.DeleteFunc(slices.Clone(roots()), everywhere) })
+	add := func(root kongproto.ExtraRoot) {
+		root.ReadOnly = true
+		w.saveExtraRoots(append(slices.Clone(roots()), root))
+	}
+	ui.Show(func() bool { return project().ID != "" }, func() {
+		kit.SettingsHeadingRow(p, tx.ExtraRootsHeading(), nil)
+		kit.SettingsCard(card, func() {
+			toggleRow(p, "wt-extra-wildcard", tx.ExtraRootsAllowAll(), tx.ExtraRootsDesc(), func() bool { return slices.ContainsFunc(roots(), everywhere) }, func(on bool) {
+				next := slices.Clone(named())
+				if on {
+					next = append(next, kongproto.ExtraRoot{Alias: "*", Scope: kongproto.ExtraRootScopeAll, ReadOnly: true})
+				}
+				w.saveExtraRoots(next)
+			})
+			ui.DynamicOn(func() string { return project().RootPath }, func(root string) {
+				if w.target != kit.LocalServerID || root == "" {
+					return
+				}
+				engine := detectLocalUnrealEngine(root)
+				if engine == "" {
+					return
+				}
+				ui.Show(func() bool {
+					return !slices.ContainsFunc(roots(), func(r kongproto.ExtraRoot) bool { return filepath.Clean(r.HostPath) == filepath.Clean(engine) })
+				}, func() {
+					kit.SettingsRule(p)
+					ui.Row().Key("wt-extra-ue-banner").Style(style.Width(style.Fill), style.Padding(10, 0), style.Gap(12)).Children(func() {
+						ui.Text(tx.ExtraRootsUnrealBannerFmt(engine)).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0))
+						kit.SettingsButton("wt-extra-ue-allow", p, tx.ExtraRootsUnrealAllowBtn()).OnClick(func() {
+							add(kongproto.ExtraRoot{Alias: "ue-engine", Scope: kongproto.ExtraRootScopeDir, HostPath: engine})
 						})
-					}
-					s.saveProjectExtraRoots(st.target, st.scopeRawPID, next)
+					})
 				})
 			})
-
-			// Auto-detect .uproject when local and not yet configured.
-			if st.target == kit.LocalServerID && proj.RootPath != "" {
-				if isUE, ueDir := detectLocalUnrealEngine(proj.RootPath); isUE && ueDir != "" {
-					already := false
-					for _, er := range proj.ExtraRoots {
-						if filepath.Clean(er.HostPath) == filepath.Clean(ueDir) {
-							already = true
-							break
-						}
-					}
-					if !already {
-						kit.SettingsRule(c, p)
-						ui.Row(c.Key("wt-extra-ue-banner")).FillWidth().Padding(10, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.ExtraRootsUnrealBannerFmt(ueDir)).FontSize(kit.FontBody).TextColor(p.Text)
-							})
-							kit.SettingsButton(c, "wt-extra-ue-allow", p, tx.ExtraRootsUnrealAllowBtn()).OnClick(func() {
-								next := append([]kongproto.ExtraRoot(nil), proj.ExtraRoots...)
-								next = append(next, kongproto.ExtraRoot{
-									Alias:    "ue-engine",
-									Scope:    kongproto.ExtraRootScopeDir,
-									ReadOnly: true,
-									HostPath: ueDir,
-								})
-								s.saveProjectExtraRoots(st.target, st.scopeRawPID, next)
-							})
-						})
-					}
-				}
-			}
-
-			// Existing named ExtraRoots styled as clean SettingsRows.
-			hasNamed := false
-			for idx, er := range proj.ExtraRoots {
-				if er.Scope == kongproto.ExtraRootScopeAll {
-					continue
-				}
-				hasNamed = true
-				idxCopy := idx
-				kit.SettingsRule(c, p)
-				kit.SettingsRow(c, p, er.Alias, er.HostPath, func() {
-					kit.SettingsButton(c, "wt-extra-del-"+er.Alias, p, tx.ExplorerDelete()).OnClick(func() {
-						var next []kongproto.ExtraRoot
-						for i, cur := range proj.ExtraRoots {
-							if i != idxCopy {
-								next = append(next, cur)
-							}
-						}
-						s.saveProjectExtraRoots(st.target, st.scopeRawPID, next)
+			live.Each(named, func(root kongproto.ExtraRoot) [2]string { return [2]string{root.Alias, root.HostPath} }, func(key [2]string, _ func() kongproto.ExtraRoot) {
+				kit.SettingsRule(p)
+				kit.SettingsRow(p, key[0], key[1], func() {
+					kit.SettingsButton("wt-extra-del-"+key[0], p, tx.ExplorerDelete()).OnClick(func() {
+						w.saveExtraRoots(slices.DeleteFunc(slices.Clone(roots()), func(r kongproto.ExtraRoot) bool { return r.Alias == key[0] && r.HostPath == key[1] }))
 					})
 				})
-			}
-			if !hasNamed && !hasWildcard {
-				kit.SettingsRule(c, p)
-				ui.Row(c.Key("wt-extra-empty-row")).FillWidth().Padding(9, 0).Children(func() {
-					ui.Text(c, tx.ExtraRootsEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				})
-			}
-
-			// Add new folder row separated by divider rule.
-			kit.SettingsRule(c, p)
-			ui.Row(c.Key("wt-extra-add-row")).FillWidth().Padding(10, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.SettingsTextField(c, "wt-extra-alias", &draft.ExtraAliasDraft, tx.ExtraRootsAliasPlaceholder(), tx.ExtraRootsAliasPlaceholder(), 148)
-				kit.SettingsTextField(c, "wt-extra-path", &draft.ExtraPathDraft, tx.ExtraRootsPathPlaceholder(), tx.ExtraRootsPathPlaceholder(), 0).Grow(1).MinWidth(0)
-				kit.SettingsButton(c, "wt-extra-add-btn", p, tx.ExtraRootsAddBtn()).OnClick(func() {
-					alias := strings.TrimSpace(draft.ExtraAliasDraft)
-					hostPath := strings.TrimSpace(draft.ExtraPathDraft)
-					if hostPath == "" {
+			})
+			ui.Show(func() bool { return len(roots()) == 0 }, func() {
+				kit.SettingsRule(p)
+				ui.Text(tx.ExtraRootsEmpty()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.Padding(9, 0))
+			})
+			kit.SettingsRule(p)
+			ui.Row().Key("wt-extra-add-row").Style(style.Width(style.Fill), style.Padding(10, 0), style.Gap(8)).Children(func() {
+				kit.SettingsTextField("wt-extra-alias", live.Field(func() *string { return &draft.ExtraAliasDraft }), tx.ExtraRootsAliasPlaceholder(), tx.ExtraRootsAliasPlaceholder(), 148)
+				kit.SettingsTextField("wt-extra-path", live.Field(func() *string { return &draft.ExtraPathDraft }), tx.ExtraRootsPathPlaceholder(), tx.ExtraRootsPathPlaceholder(), 0).
+					Style(style.Grow(1), style.MinWidth(0))
+				kit.SettingsButton("wt-extra-add-btn", p, tx.ExtraRootsAddBtn()).OnClick(func() {
+					name, folder := strings.TrimSpace(draft.ExtraAliasDraft), strings.TrimSpace(draft.ExtraPathDraft)
+					if folder == "" {
 						return
 					}
-					if alias == "" {
-						alias = filepath.Base(filepath.Clean(hostPath))
+					if name == "" {
+						name = filepath.Base(filepath.Clean(folder))
 					}
-					next := append([]kongproto.ExtraRoot(nil), proj.ExtraRoots...)
-					next = append(next, kongproto.ExtraRoot{
-						Alias:    alias,
-						Scope:    kongproto.ExtraRootScopeDir,
-						ReadOnly: true,
-						HostPath: hostPath,
-					})
-					draft.ExtraAliasDraft = ""
-					draft.ExtraPathDraft = ""
-					s.saveProjectExtraRoots(st.target, st.scopeRawPID, next)
+					draft.ExtraAliasDraft, draft.ExtraPathDraft = "", ""
+					add(kongproto.ExtraRoot{Alias: name, Scope: kongproto.ExtraRootScopeDir, HostPath: folder})
 				})
 			})
 		})
 	})
 }
-
-var _ locales.Messages

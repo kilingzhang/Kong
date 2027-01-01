@@ -24,6 +24,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -396,6 +397,7 @@ func runServerCommand(args []string) int {
 	}
 
 	var srv *kongd.Server
+	var asked atomic.Bool // The user quit it from its menu.
 	uiOptions := serverui.Options{
 		OnStopAll: func() {
 			if srv != nil {
@@ -403,6 +405,7 @@ func runServerCommand(args []string) int {
 			}
 		},
 		OnQuit: func() {
+			asked.Store(true)
 			if srv != nil {
 				srv.Shutdown()
 			}
@@ -462,19 +465,40 @@ func runServerCommand(args []string) int {
 			}
 			return 0
 		}
-		srv.Shutdown()
+		code := exitCodeAfterUI(ctx, asked.Load())
+		if code == exitRestart {
+			srv.ShutdownWithReason(kongproto.StopReasonRestarting)
+		} else {
+			srv.Shutdown()
+		}
 		cancel()
 		if err := <-runErr; err != nil {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 			return 1
 		}
-		return 0
+		return code
 	}
 	if err := srv.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// exitRestart ends the server with the wish to be started again: launchd leaves
+// a job alone that ends with 0.
+const exitRestart = 75
+
+// exitCodeAfterUI is what the server ends with once its event loop has ended.
+// Quit by neither its menu nor itself, it was quit by the system, which does so
+// with "Quit & Reopen" after the user allowed it to record the screen, and
+// which cannot open it again with what it was started with.
+func exitCodeAfterUI(ctx context.Context, asked bool) int {
+	if asked || ctx.Err() != nil {
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "server quit by the system: starting again")
+	return exitRestart
 }
 
 func parseStartServerArgs(args []string) (daemonctl.Config, bool, int) {

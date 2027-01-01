@@ -4,14 +4,14 @@ import (
 	"strings"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/genui"
 	"kong/internal/genui/answerui"
 	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // agentNativeCardState loads a card render_ui saved, reads it into the
@@ -24,7 +24,6 @@ type agentNativeCardState struct {
 	failed   bool
 	spec     *genui.UISpec
 	nodes    []answerui.Node
-	blockID  string
 	serverID string
 	path     string
 	title    string
@@ -95,12 +94,6 @@ func (s *agentNativeCardState) nativeSnapshot() ([]answerui.Node, bool, bool) {
 func (s *agentNativeCardState) viewState() *answerview.State      { return &s.view }
 func (s *agentNativeCardState) dispatcher() func(id int, arg any) { return nil }
 
-func (a *Controller) ensureNativeCardState(el ui.Element, path, blockID, serverID, title string) *agentNativeCardState {
-	return ui.Local(el, "agent-native-state:"+path, func() agentNativeCardState {
-		return agentNativeCardState{blockID: blockID, serverID: serverID, path: path, title: title}
-	})
-}
-
 // nativeCardTitle is the title a loaded card shows.
 func nativeCardTitle(spec *genui.UISpec, fallback string) string {
 	if spec != nil {
@@ -111,109 +104,87 @@ func nativeCardTitle(spec *genui.UISpec, fallback string) string {
 	return fallback
 }
 
-// agentNativeCardMarkdown is how text inside a card renders: as the
-// conversation's Markdown.
-func (a *Controller) agentNativeCardMarkdown(c *ui.Context, t *ui.Theme, pv *PaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
-	return a.AgentMarkdownOptions(c, t, pv, blockID, projectRoot, tx, AgentMarkdownChatStyle)
-}
-
-// answerViewHost is what an answer's components need from the chat: the
-// conversation's composer, haptics, and its cards' header.
 type answerViewHost struct {
-	a       *Controller
-	blockID string
-	t       *ui.Theme
-	p       kit.Palette
-	tones   kit.AgentTones
-	tx      locales.Messages
+	look
+	block string
 }
 
-func (h answerViewHost) Invalidate()                   { h.a.Host.InvalidateAllWindows() }
-func (h answerViewHost) HapticSelection(c *ui.Context) { h.a.Host.TouchHapticSelection(c) }
-func (h answerViewHost) HapticSuccess(c *ui.Context)   { h.a.Host.TouchHapticSuccess(c) }
-func (h answerViewHost) GlideAnim() ui.Animation       { return h.a.Host.AgentScrollGlideAnim() }
-func (h answerViewHost) MotionDisabled(c *ui.Context) bool {
-	return h.a.Host.AgentMotionDisabled(c)
-}
-func (h answerViewHost) ControlSize(c *ui.Context, base float32) float32 {
-	return h.a.Host.TouchControlSize(c, base)
-}
+func (h answerViewHost) Invalidate() { h.Host.InvalidateAllWindows() }
 
 func (h answerViewHost) FollowUp(prompt string) {
-	h.a.fillAgentVisualFollowup(h.blockID, prompt)
-	h.a.closeCardFullscreen()
+	h.fillAgentVisualFollowup(h.block, prompt)
+	h.closeCardFullscreen()
 }
 
-func (h answerViewHost) CardHeader(c *ui.Context, key, title, subtitle string, onFullscreen func()) {
-	h.a.renderAgentVisualCardHeader(c, agentVisualHeaderArgs{
-		T: h.t, P: h.p, Tones: h.tones, Tx: h.tx, Key: key, Title: title, Subtitle: subtitle,
-		OnFullscreen: onFullscreen,
+func (h answerViewHost) CardHeader(key, title, subtitle string, onFullscreen func()) {
+	h.cardHeader(key, title, subtitle, s.Color{}, onFullscreen)
+}
+
+// answerView is how the components of an answer draw in the chat of a block.
+func (l look) answerView(block string, state *answerview.State) answerview.View {
+	return answerview.View{
+		Host: answerViewHost{l, block}, State: state, T: l.T, P: l.P, Tones: l.Tones, Tx: l.Tx,
+		Touch: kit.UsesTouchControls(), Surface: l.P.Pane, Scale: l.agentCardTextScale(),
+	}
+}
+
+// nativeCardNow is how far a card render_ui saved has come.
+type nativeCardNow struct {
+	Failed, Loaded  bool
+	Title, Subtitle string
+}
+
+func (v visualCard) native() {
+	server := v.visualCardServerID(v.Blk.ID)
+	st := live.Keep(v.Key+":"+v.Path, func() agentNativeCardState {
+		return agentNativeCardState{serverID: server, path: v.Path, title: v.Title}
 	})
-}
-
-func (a *Controller) renderAgentNativeCard(c *ui.Context, args agentVisualCardArgs) {
-	box := ui.Column(c.Key(args.Key)).FillWidth().MinWidth(0)
-	serverID := a.visualCardServerID(args.BlockID)
-	st := a.ensureNativeCardState(box, args.Path, args.BlockID, serverID, args.Title)
-	if st == nil {
-		return
-	}
-	if gen, ok := st.beginLoad(); ok {
-		a.startAgentNativeCardLoad(st, gen)
-	}
-	spec, nodes, failed := st.snapshot()
-	box.Children(func() {
-		switch {
-		case failed:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-failed",
-				Title: args.Title, Note: args.Tx.AgentNativeCardFailed(), Failed: true,
-				OnRetry: func() {
-					st.retry()
-					a.Host.InvalidateAllWindows()
-				},
-			})
-		case spec == nil:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-loading",
-				Title: args.Title, Note: args.Tx.AgentNativeCardLoading(),
-			})
-		default:
-			title := nativeCardTitle(spec, args.Title)
-			mdOpts := args.MdOpts
-			if mdOpts == nil {
-				mdOpts = a.agentNativeCardMarkdown(c, args.T, args.Pv, args.BlockID, args.ProjectRoot, args.Tx)
-			}
-			openFullscreen := func(path string) {
-				a.openCardFullscreen(&agentCardFullscreen{
-					blockID: args.BlockID, projectRoot: args.ProjectRoot,
-					title: title, subtitle: spec.Subtitle, native: st, nativePath: path,
-				})
-			}
-			answerview.Draw(c, answerview.View{
-				Host:  answerViewHost{a: a, blockID: args.BlockID, t: args.T, p: args.P, tones: args.Tones, tx: args.Tx},
-				State: &st.view, T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, MdOpts: mdOpts,
-				Width: a.nativeInlineContentWidth(box.Bounds().W), Touch: a.Host.UseTouchUI(c),
-				Surface: args.P.Pane, Scale: a.agentCardTextScale(), KeyPfx: args.Key + "-nb",
-				OnFullscreen: openFullscreen,
-			}, nodes)
+	live.Sync(func() {
+		if gen, ok := st.beginLoad(); ok {
+			v.startAgentNativeCardLoad(st, gen)
 		}
 	})
+	now := func() nativeCardNow {
+		spec, _, failed := st.snapshot()
+		now := nativeCardNow{Failed: failed, Loaded: spec != nil, Title: nativeCardTitle(spec, v.Title)}
+		if spec != nil {
+			now.Subtitle = spec.Subtitle
+		}
+		return now
+	}
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		room := kit.Space()
+		live.From(now, func(now nativeCardNow) {
+			if now.Failed || !now.Loaded {
+				v.nativeNotice(st, v.Title, now.Failed)
+				return
+			}
+			view := v.answerView(v.Blk.ID, &st.view)
+			view.MdOpts, view.KeyPfx = v.MdOpts, v.Key+"-nb"
+			if view.MdOpts == nil {
+				view.MdOpts = v.answerMarkdown(v.place())
+			}
+			view.Width = func() float32 { return room().Width }
+			view.OnFullscreen = func(path string) {
+				v.openCardFullscreen(&agentCardFullscreen{
+					blockID: v.Blk.ID, projectRoot: v.Root, title: now.Title, subtitle: now.Subtitle, native: st, nativePath: path,
+				})
+			}
+			answerview.Draw(view, func() []answerui.Node {
+				_, nodes, _ := st.snapshot()
+				return nodes
+			})
+		})
+	})
 }
 
-// nativeInlineContentWidth is the width a card has: what it measured in the
-// frame before, or, for its first layout, the answer column's width as the
-// viewport suggests. MyGo builds the frame again when the measure changes,
-// so the estimate never shows.
-func (a *Controller) nativeInlineContentWidth(measured float32) float32 {
-	if measured > 1 {
-		return measured
+// nativeNotice says that a card of components loads, or that it could not.
+func (l look) nativeNotice(source nativeCardSource, title string, failed bool) {
+	if !failed {
+		l.cardNotice(title, l.Tx.AgentNativeCardLoading())
+		return
 	}
-	vp := a.Host.Viewport()
-	if vp.PhoneLayout || (vp.WindowW > 0 && vp.WindowW < 600) {
-		return max(240, vp.WindowW-32)
-	}
-	return 720
+	l.cardProblem(title, l.Tx.AgentNativeCardFailed(), source.retry)
 }
 
 func (a *Controller) startAgentNativeCardLoad(st *agentNativeCardState, gen uint64) {

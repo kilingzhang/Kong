@@ -7,58 +7,48 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	s "github.com/egoist/mygo/style"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-// renderCodexForkContextBanner shows a "Forked from <source>" system line at
-// the top of a forked session's timeline. The source title is clickable and
-// takes the user back to the session this one was forked from.
-func (a *Controller) renderAgentForkContextBanner(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blk *kit.UIBlock, sess agentproto.Session) {
-	sourceID := strings.TrimSpace(sess.Lineage.ForkedFromID)
-	if sourceID == "" {
+// forkedFrom is a line at the top of a forked chat that names the one it was
+// forked from, and leads there.
+func (cp chatPane) forkedFrom() {
+	from := strings.TrimSpace(cp.Sess().Lineage.ForkedFromID)
+	if from == "" {
 		return
 	}
-	source, hasSource := a.AgentFindSessionAny(sourceID)
-	sourceTitle := tx.AgentUntitledSession()
-	if hasSource && strings.TrimSpace(source.Title) != "" {
-		sourceTitle = citation.PromptDisplayText(source.Title)
-	}
-	key := "fork-context-" + blk.ID
-
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
-		ui.Row(c.Key(key + "-center")).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-			agentForkIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, tx.AgentForkedFrom()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			if !hasSource {
-				ui.Text(c, tx.AgentForkedFromMissing()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
-					SingleLine().Ellipsis("…").MinWidth(0)
-				return
+	cp.divider(func() {
+		ui.Row().Style(s.Gap(6), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			agentForkIcon.StandardView(cp.Tones.Tertiary).Style(s.NoShrink(true))
+			note := func(text string, look ...s.Attr) {
+				ui.Text(text).Style(s.FontSize(kit.FontLabel), s.TextColor(cp.Tones.Tertiary), s.SingleLine(true), s.Of(look...))
 			}
-			openBtn := ui.ButtonBase(c.Key(key+"-open")).Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
-				Label(tx.AgentForkedFrom() + " " + agentproto.CleanSubagentResultPreview(sourceTitle, 0)).
-				Tooltip(tx.AgentForkedFromHint())
-			if openBtn.Hovered() {
-				openBtn.Background(p.Hover)
-			}
-			openBtn.Children(func() {
-				md := a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-					BlockID: blk.ID, Source: sourceTitle, Style: agentMarkdownExcerptStyle,
-					Tone: tones.Secondary, MaxLines: 1,
+			note(cp.Tx.AgentForkedFrom(), s.NoShrink(true))
+			live.Show(func() bool { _, ok := cp.AgentFindSessionAny(from); return ok }, func() {
+				title := live.Of(func() string {
+					source, _ := cp.AgentFindSessionAny(from)
+					if strings.TrimSpace(source.Title) == "" {
+						return cp.Tx.AgentUntitledSession()
+					}
+					return citation.PromptDisplayText(source.Title)
 				})
-				md.Grow(1).Shrink(1).MinWidth(0)
-			})
-			openBtn.OnClick(func() {
-				a.agentForkSourceOpen(sourceID)
-				c.Services().Invalidate()
-			})
+				ui.ButtonBase().Style(s.Height(22), s.Padding(0, 6), s.Radius(6), s.MinWidth(0), s.Shrink(1), s.Hover(s.Background(cp.P.Hover))).
+					Label(func() string {
+						return cp.Tx.AgentForkedFrom() + " " + agentproto.CleanSubagentResultPreview(title(), 0)
+					}).Tooltip(cp.Tx.AgentForkedFromHint()).
+					OnClick(func() { cp.agentForkSourceOpen(from) }).Children(func() {
+					cp.RenderAgentMarkdown(AgentMarkdownRenderOpts{
+						BlockID: cp.Blk.ID, Source: title, Style: agentMarkdownExcerptStyle, Tone: cp.Tones.Secondary, MaxLines: 1, Look: s.Of(s.Grow(1), s.Shrink(1), s.MinWidth(0)),
+					})
+				})
+			}, func() { note(cp.Tx.AgentForkedFromMissing(), s.MinWidth(0)) })
 		})
-		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
 	})
 }
 
-// codexForkSourceOpen jumps to the source session of a fork. An archived source
+// agentForkSourceOpen jumps to the source session of a fork. An archived source
 // is restored first so the active pane has a session to show.
 func (a *Controller) agentForkSourceOpen(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -75,5 +65,5 @@ func (a *Controller) agentForkSourceOpen(sessionID string) {
 		})
 		return
 	}
-	a.Host.ActionBlockedToast(a.Host.Msg().AgentForkedFrom(), a.Host.Msg().AgentForkedFromMissing())
+	a.Host.ActionBlockedToast(a.Host.Tx().AgentForkedFrom(), a.Host.Tx().AgentForkedFromMissing())
 }

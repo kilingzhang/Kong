@@ -1,327 +1,272 @@
 package sidebar
 
 import (
-	"strings"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-// projectPickerDeviceMaxW is the most room a device's name gets in a row.
-const projectPickerDeviceMaxW = 120
+const (
+	// projectPickerDeviceMaxW is the most room a device's name gets in a row, and
+	// projectPickerPinW the room at the end of a row for its pin.
+	projectPickerDeviceMaxW = float32(120)
+	projectPickerPinW       = float32(14)
+)
 
-// projectPickerPinW is the room at the end of a row for its pin.
-const projectPickerPinW = 14
-
-func (s *Controller) renderProjectPickerScrollList(c *ui.Context, fc *projectPickerRenderCtx, scrollMaxH float32) {
-	s.renderProjectPickerListHeader(c, fc)
-	scrollKey := "proj-picker-scroll-" + fc.props.KeyID + "-" + fc.st.scopeServerID
-	padEnd := float32(12)
-	if (!fc.multiHost && len(fc.rows) <= 6) || len(fc.rows) <= 5 {
-		padEnd = 6
+// list has the projects of the device in view, or those a search found.
+func (v *projectPicker) list() {
+	st := v.st
+	if !v.sheet { // where the pills above it say what it shows
+		live.Show(func() bool { return st.multiHost }, v.listHead)
 	}
-	sc := ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).Shrink(1).MinHeight(0).MaxHeight(scrollMaxH).
-		TrackScroll(&fc.st.cache.listScroll).ScrollbarAxes(false, true)
-	if vh := sc.LayoutBounds().H; vh > 0 {
-		fc.listViewH = vh
-	} else {
-		fc.listViewH = scrollMaxH
+	high, gap := kit.WorkspaceControlSize(30), float32(2)
+	if v.sheet {
+		high, gap = 44, 3
 	}
-	fc.listGap = 2
-	sc.Children(func() {
-		ui.Column(c).FillWidth().Padding(5, padEnd, 5, 6).Gap(2).Role(ui.RoleListBox).Children(func() {
-			s.renderProjectPickerListBody(c, fc)
+	// The list of another device begins at its top.
+	live.From(func() string { return st.scopeServerID }, func(scope string) {
+		live.Show(func() bool { return len(st.rows) == 0 }, func() {
+			none := ui.Row().Style(wide, s.Grow(1), s.Align(s.Start), s.Padding(16, 8))
+			if !v.sheet {
+				none.Style(s.Padding(19, 14))
+			}
+			none.Children(func() {
+				v.line(live.Of(func() string {
+					if h, ok := st.host(); ok && !st.searching() {
+						return v.tx.ProjectPickerEmptyHost(h.label)
+					}
+					return v.tx.SidebarNoMatchingProjects()
+				}), kit.FontLabel, kit.WeightRegular, v.tones.Tertiary)
+			})
+		}, func() {
+			list := live.Rows(func() []projectPickerRow { return st.rows }, func(r projectPickerRow) string { return r.proj.ID },
+				func(id string, now func() projectPickerRow, _ ui.ListRow) { v.row(id, high, now) }).
+				RowHeight(high + gap).RowStyle(s.PaddingBottom(gap)).Role(ui.RoleListBox)
+			if v.sheet {
+				list.Style(s.Padding(2, 0, 10-gap))
+			} else {
+				list.Style(s.Padding(5, 0, 5-gap, 6), s.PaddingRight(live.Of(func() float32 {
+					if n := len(st.rows); n <= 5 || n == 6 && !st.multiHost {
+						return 6
+					}
+					return 12
+				})))
+			}
+			ui.Watch(live.Of(func() int { return st.highlightIdx }), func(at, was int) {
+				if at >= 0 && at != was {
+					list.ScrollTo(at, 0)
+				}
+			})
+			list.Style(wide, s.Grow(1), s.MinHeight(0)).Key(scope).FocusRing(false).TabStop(false)
 		})
 	})
 }
 
-func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRenderCtx) {
-	t, p, tones, surf, tx, st := fc.t, fc.p, fc.tones, fc.surf, fc.tx, fc.st
-	q := strings.TrimSpace(st.query)
-	if len(fc.rows) == 0 {
-		msg := tx.SidebarNoMatchingProjects()
-		if q == "" && st.scopeServerID != "" {
-			for _, h := range fc.hosts {
-				if h.id == st.scopeServerID {
-					msg = tx.ProjectPickerEmptyHost(h.label)
-					break
-				}
+// row is a project. One on an offline device shows, dimmed, and cannot be picked.
+func (v *projectPicker) row(id string, high float32, now func() projectPickerRow) {
+	type facts struct {
+		name, label, tip, device string
+		off, pinned, current     bool
+	}
+	live.From(func() facts {
+		r, st := now(), v.st
+		f := facts{
+			name: r.proj.Name, label: kit.ProjectDisplayName(v.tx, r.proj), tip: pathfmt.ShortenHome(r.proj.RootPath),
+			off: r.offline(), pinned: r.proj.PinnedAt != nil, current: id == v.CurrentProjID(),
+		}
+		if id == agentproto.CreationVirtualProjectID {
+			f.tip = v.tx.CreationSidebarTooltip()
+		}
+		// One device's list needs no device names.
+		if st.multiHost && (st.scopeServerID == "" || st.searching()) {
+			if f.device = r.host.label; f.off {
+				f.device += " · " + v.tx.DevicesStatusOffline()
 			}
 		}
-		ui.Row(c.Key("proj-picker-empty-"+fc.props.KeyID)).FillWidth().Padding(14, 8).Children(func() {
-			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-		})
-		return
-	}
-
-	// One device's list needs no device names.
-	showDevice := fc.multiHost && (st.scopeServerID == "" || q != "")
-	rowH := kit.WorkspaceControlSize(c, 30)
-	monogramSz := float32(18)
-	monogramRad := float32(4.5)
-	labelFont := kit.FontBody
-	deviceFont := kit.FontCaption
-	radius := float32(7)
-	padX := float32(8)
-	if fc.sheet {
-		rowH = 44
-		monogramSz = 22
-		monogramRad = 6
-		labelFont = kit.FontReading
-		deviceFont = kit.FontLabel
-		radius = 10
-		padX = 12
-	}
-
-	// A project on an offline device shows, dimmed, and cannot be picked.
-	renderProjRow := func(r projectPickerRow, idx int) {
-		proj, offline := r.proj, r.offline()
-		isActive := proj.ID == fc.props.CurrentProjID
-		isHighlighted := st.highlightIdx == idx
-		projLabel := kit.ProjectDisplayName(tx, proj)
-		tip := pathfmt.ShortenHome(proj.RootPath)
-		if proj.ID == agentproto.CreationVirtualProjectID {
-			tip = tx.CreationSidebarTooltip()
+		return f
+	}, func(f facts) {
+		badge, badgeRadius, size, deviceSize, radius, pad, role := float32(18), float32(4.5), kit.FontBody, kit.FontCaption, float32(7), float32(8), ui.RoleOption
+		if v.sheet {
+			badge, badgeRadius, size, deviceSize, radius, pad, role = 22, 6, kit.FontReading, kit.FontLabel, 10, 12, ui.RoleButton
 		}
-		rowRole := ui.RoleOption
-		if fc.sheet {
-			rowRole = ui.RoleButton
+		weight := kit.WeightRegular
+		if f.current {
+			weight = kit.WeightStrong
 		}
-		rowKey := "proj-picker-opt-" + fc.props.KeyID + "-" + proj.ID
-		canPin := !offline && proj.ID != agentproto.CreationVirtualProjectID
-		line := ui.Row(c.Key(rowKey + "-line")).FillWidth().Height(rowH).AlignItems(ui.Center).MinWidth(0)
-		hovered := kit.TouchHover(c, line)
-		showPin := canPin && hovered && !fc.sheet
-		if canPin {
-			s.h.AttachAdaptiveContextMenuLazy(c, p, line, rowKey+"-actions", projLabel, func() []kit.ActionSheetItem {
-				return []kit.ActionSheetItem{s.projectPickerPinAction(fc, proj)}
+		line := ui.Row().Style(wide, s.Height(high), s.MinWidth(0))
+		over, pins := kit.Over(line), !f.off && id != agentproto.CreationVirtualProjectID
+		if pins {
+			v.ctl.h.AttachAdaptiveContextMenuLazy(v.p, line, "project-"+v.KeyID+"-"+id, f.label, func() []kit.ActionSheetItem {
+				return []kit.ActionSheetItem{v.pinAction(id, f.pinned)}
 			})
 		}
+		offers := func() bool { return pins && !v.sheet && over() }
+		marked := live.Of(func() bool {
+			at := v.st.highlightIdx
+			return at >= 0 && at < len(v.st.rows) && v.st.rows[at].proj.ID == id
+		})
 		line.Children(func() {
-			row := ui.ButtonBase(c.Key(rowKey)).FillHeight().Grow(1).MinWidth(0).Radius(radius).
-				Padding(0, padX).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-				Role(rowRole).Label(projLabel).Tooltip(tip).AccessSelected(isActive).Disabled(offline)
-			if offline {
-				row.Opacity(0.5)
-			}
-			if isHighlighted && st.shownKey != rowKey {
-				st.shownKey = rowKey
-				row.ScrollIntoView()
-			} else if !st.scrolledToActive && isActive && q == "" {
-				st.scrolledToActive = true
-				row.ScrollIntoView()
-			}
-			switch {
-			case row.Pressed():
-				row.Background(p.Pressed)
-			case isActive:
-				row.Background(surf.RowSelected)
-				if fc.sheet {
-					row.Border(0.5, p.Accent.Alpha(0.28))
+			btn := ui.ButtonBase().Role(role).Label(f.label).Tooltip(f.tip).AccessSelected(f.current).Disabled(f.off).Style(
+				s.Height(s.Fill), takes, s.Radius(radius), s.Padding(0, pad), s.Gap(8), s.Justify(s.Start), s.Disabled(s.Opacity(.25)),
+			).OnClick(func() { v.pick(id) })
+			down := kit.Down(btn)
+			btn.Style(s.Background(func() s.Color {
+				switch {
+				case down():
+					return v.p.Pressed
+				case f.current:
+					return v.surf.RowSelected
+				case !f.off && (over() || marked()):
+					return v.surf.RowHover
 				}
-			case !offline && (hovered || isHighlighted):
-				row.Background(surf.RowHover)
+				return s.Transparent
+			}))
+			if f.current && v.sheet {
+				btn.Style(s.BorderWidth(.5), s.BorderColor(v.p.Accent.Alpha(.28)))
 			}
-			kit.ApplyTouchPressScale(c, row, 0.985, fc.disableMotion)
-			row.Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: monogramSz, Radius: monogramRad})
-				lbl := ui.Text(c, projLabel).FontSize(labelFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(p.Text)
-				if isActive {
-					lbl.FontWeight(kit.WeightStrong)
-				}
-				if showDevice {
-					device := r.host.label
-					if offline {
-						device += " · " + tx.DevicesStatusOffline()
-					}
-					ui.Text(c, device).FontSize(deviceFont).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MaxWidth(projectPickerDeviceMaxW).Shrink(0)
+			kit.ApplyTouchPressScale(btn, .985, v.still)
+			btn.Children(func() {
+				kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: v.t.Dark, P: v.p, Name: f.name, Size: badge, Radius: badgeRadius})
+				v.pen.line(f.label, size, weight, v.p.Text).Style(takes)
+				if f.device != "" {
+					v.pen.line(f.device, deviceSize, kit.WeightRegular, v.tones.Tertiary).Style(s.MaxWidth(projectPickerDeviceMaxW), stays)
 				}
 				// The pin keeps its room in every row, so device names line up.
 				// The pin button lies over it while the pointer is on the row.
-				ui.Row(c).Width(projectPickerPinW).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					if proj.PinnedAt != nil && !showPin {
-						kit.AgentPinFillIcon.StandardView(c, tones.Tertiary).Shrink(0)
+				ui.Row().Style(s.Width(projectPickerPinW), stays, centre).Children(func() {
+					if f.pinned {
+						ui.Show(func() bool { return !offers() }, func() { kit.AgentPinFillIcon.StandardView(v.tones.Tertiary) })
 					}
 				})
 			})
-			row.OnClick(func() { s.selectProjectPickerValue(c, fc, proj.ID) })
-			if showPin {
-				s.renderProjectPickerPinButton(c, fc, rowKey+"-pin", proj, rowH, padX)
-			}
+			ui.Show(offers, func() { v.pinButton(id, f.pinned, high, pad) })
 		})
-	}
-
-	n := len(fc.rows)
-	if n > 15 && fc.listViewH > 0 {
-		overscan := max(float32(140), fc.listViewH*0.35)
-		first, last, topH, botH, virtual := kit.VirtualRowRange(st.cache.listScroll.Y, fc.listViewH, 0, rowH, fc.listGap, n, overscan)
-		if virtual && ((st.highlightIdx >= 0 && (st.highlightIdx < first || st.highlightIdx >= last)) || (!st.scrolledToActive && q == "" && fc.props.CurrentProjID != "")) {
-			virtual = false
-		}
-		if virtual {
-			if topH > 0 {
-				ui.Box(c.Key("proj-picker-vpad-top")).FillWidth().Height(topH).Shrink(0)
-			}
-			for i := first; i < last; i++ {
-				renderProjRow(fc.rows[i], i)
-			}
-			if botH > 0 {
-				ui.Box(c.Key("proj-picker-vpad-bot")).FillWidth().Height(botH).Shrink(0)
-			}
-			return
-		}
-	}
-	for i, r := range fc.rows {
-		renderProjRow(r, i)
-	}
+	})
 }
 
-// projectPickerPinAction pins the project, or unpins a pinned one, which
-// stays listed until the picker closes.
-func (s *Controller) projectPickerPinAction(fc *projectPickerRenderCtx, proj agentproto.Project) kit.ActionSheetItem {
-	label, icon := fc.tx.AgentPinProject(), kit.AgentPinIcon
-	if proj.PinnedAt != nil {
-		label, icon = fc.tx.AgentUnpinProject(), kit.AgentPinSlashIcon
+// pinAction pins a project, or unpins a pinned one, which stays listed until the
+// picker closes.
+func (v *projectPicker) pinAction(id string, pinned bool) kit.ActionSheetItem {
+	label, icon := v.tx.AgentPinProject(), kit.AgentPinIcon
+	if pinned {
+		label, icon = v.tx.AgentUnpinProject(), kit.AgentPinSlashIcon
 	}
 	return kit.ActionSheetItem{Label: label, Icon: &icon, Run: func() {
-		if fc.st.kept == nil {
-			fc.st.kept = make(map[string]bool)
+		if v.st.kept == nil {
+			v.st.kept = make(map[string]bool)
 		}
-		fc.st.kept[proj.ID] = true
-		s.h.ToggleProjectPin(proj.ID)
+		v.st.kept[id] = true
+		v.ctl.h.ToggleProjectPin(id)
 	}}
 }
 
-// renderProjectPickerPinButton is the pin button at the end of the row under
-// the pointer, centered where a pinned row has its pin.
-func (s *Controller) renderProjectPickerPinButton(c *ui.Context, fc *projectPickerRenderCtx, key string, proj agentproto.Project, rowH, padX float32) {
+// pinButton is at the end of the row under the pointer, centered where a pinned
+// row has its pin.
+func (v *projectPicker) pinButton(id string, pinned bool, high, pad float32) {
 	const size = float32(22)
-	action := s.projectPickerPinAction(fc, proj)
-	btn := ui.ButtonBase(c.Key(key)).Absolute().Right(padX+projectPickerPinW/2-size/2).Top((rowH-size)/2).
-		Size(size, size).Radius(6).Center().KeepFocus().Label(action.Label).Tooltip(action.Label)
-	tone := fc.tones.Tertiary
-	if btn.Pressed() {
-		btn.Background(fc.p.Pressed)
-		tone = fc.p.Text
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(fc.p.Hover)
-		tone = fc.p.Text
-	}
-	btn.Children(func() { action.Icon.StandardView(c, tone) })
-	btn.OnClick(func() {
-		s.h.TouchHapticLight(c)
+	action := v.pinAction(id, pinned)
+	btn := ui.ButtonBase().KeepFocus().Label(action.Label).Tooltip(action.Label).Style(
+		s.Position(s.Absolute), s.Right(pad+projectPickerPinW/2-size/2), s.Top((high-size)/2), s.Width(size), s.Height(size), s.Radius(6), centre,
+	).OnClick(func() {
+		kit.PlayTouchHapticLight()
 		action.Run()
 	})
+	v.lit(btn, v.tones.Tertiary, v.p.Hover)
+	btn.Children(func() { action.Icon.StandardView(s.Color{}) })
 }
 
-// renderProjectPickerListHeader names what the list shows: the recent
-// projects, one device's, or a search on all devices. A single device has
-// only one list, which needs no name.
-func (s *Controller) renderProjectPickerListHeader(c *ui.Context, fc *projectPickerRenderCtx) {
-	// On a phone the pills above the list say it already.
-	if !fc.multiHost || fc.sheet {
-		return
-	}
-	title, status := fc.tx.ProjectPickerRecent(), ""
-	if strings.TrimSpace(fc.st.query) != "" {
-		title = fc.tx.SidebarAllDevices()
-	} else if fc.st.scopeServerID != "" {
-		for _, h := range fc.hosts {
-			if h.id == fc.st.scopeServerID {
-				title, status = h.label, s.projectPickerOfflineStatus(fc.tx, fc.p, h)
-			}
-		}
-	}
-	ui.Row(c.Key("proj-picker-hdr-"+fc.props.KeyID)).FillWidth().Shrink(0).
-		Padding(8, 14, 2, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if status != "" {
-			ui.Text(c, status).FontSize(kit.FontCaption).TextColor(fc.tones.Tertiary.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-		}
-	})
-}
-
-// renderProjectPickerFooter is the picker's last rows: Open a Folder… on
-// the device in view, and Run on Another Device… for a new chat.
-func (s *Controller) renderProjectPickerFooter(c *ui.Context, fc *projectPickerRenderCtx) {
-	tones, surf, tx, st := fc.tones, fc.surf, fc.tx, fc.st
-	lbl, val, ok, hostLbl := projectPickerFooterAction(tx, fc.hosts, st.scopeServerID, s.h.IsDesktopPlatform())
-	runElsewhere := fc.props.OnRunElsewhere
-	if !ok && hostLbl == "" && runElsewhere == nil {
-		return
-	}
-	ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder).Shrink(0)
-	ui.Column(c).FillWidth().Padding(5, 6).Gap(1).Shrink(0).Children(func() {
-		rowH := kit.WorkspaceControlSize(c, 30)
+// listHead names what the list shows: the recent projects, one device's, or a
+// search on all devices. A single device has only one list, which needs no name.
+func (v *projectPicker) listHead() {
+	st := v.st
+	live.From(func() [2]string {
+		h, ok := st.host()
 		switch {
+		case st.searching():
+			return [2]string{v.tx.SidebarAllDevices()}
 		case ok:
-			s.renderProjectPickerFooterRow(c, fc, "proj-picker-footer-add-"+fc.props.KeyID, lbl, kit.AgentFolderPlusIcon, func() {
-				s.selectProjectPickerValue(c, fc, val)
-			})
-		case hostLbl != "":
-			ui.Row(c.Key("proj-picker-footer-offline-"+fc.props.KeyID)).FillWidth().Height(rowH).Padding(0, 8).
-				AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.RemoteHostNotConnected(hostLbl)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-			})
+			return [2]string{h.label, v.offlineStatus(h)}
 		}
-		if runElsewhere != nil {
-			s.renderProjectPickerFooterRow(c, fc, "proj-picker-footer-run-elsewhere-"+fc.props.KeyID, tx.RunElsewhereMenu(), kit.SidebarMachineIcon, func() {
-				s.runElsewhereFromPicker(c, fc)
-			})
-		}
+		return [2]string{v.tx.ProjectPickerRecent()}
+	}, func(says [2]string) {
+		ui.Row().Style(wide, stays, s.Padding(8, 14, 2), s.Gap(6)).Children(func() {
+			v.line(says[0], kit.FontCaption, kit.WeightStrong, v.tones.Tertiary).Style(s.Shrink(1))
+			if says[1] != "" {
+				v.line(says[1], kit.FontCaption, kit.WeightRegular, v.tones.Tertiary.Alpha(.8)).Style(s.Shrink(2))
+			}
+		})
 	})
 }
 
-// projectPickerFooterRowsH is the height of the footer rows under the
-// projects, for the room the list leaves them.
-func projectPickerFooterRowsH(c *ui.Context, fc *projectPickerRenderCtx) float32 {
-	if fc.props.OnRunElsewhere == nil {
-		return 0
-	}
-	return kit.WorkspaceControlSize(c, 30) + 1
-}
-
-func (s *Controller) renderProjectPickerFooterRow(c *ui.Context, fc *projectPickerRenderCtx, key, label string, icon kit.IconRef, onClick func()) {
-	p, tones, surf := fc.p, fc.tones, fc.surf
-	btn := ui.ButtonBase(c.Key(key)).
-		FillWidth().Height(kit.WorkspaceControlSize(c, 30)).Radius(7).Padding(0, 8).Gap(8).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	txtCol := tones.Secondary
-	switch {
-	case btn.Pressed():
-		btn.Background(p.Pressed)
-		txtCol = p.Text
-	case kit.TouchHover(c, btn):
-		btn.Background(surf.RowHover)
-		txtCol = p.Text
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.985, fc.disableMotion)
-	btn.Children(func() {
-		icon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(txtCol).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-	})
-	btn.OnClick(onClick)
-}
-
-// runElsewhereFromPicker closes the picker and opens Run on Another Device.
-func (s *Controller) runElsewhereFromPicker(c *ui.Context, fc *projectPickerRenderCtx) {
-	s.h.TouchHapticSelection(c)
-	*fc.props.Open = false
-	fc.props.OnRunElsewhere()
-	c.Invalidate()
-}
-
-// projectPickerOfflineStatus is what a device's list header says when the
-// device is offline: "Offline · 2 h ago"; empty while it is online.
-func (s *Controller) projectPickerOfflineStatus(tx locales.Messages, p kit.Palette, host agentProjectPickerHost) string {
+// offlineStatus is what a device's list says when the device is offline:
+// "Offline · 2 h ago"; empty while it is online.
+func (v *projectPicker) offlineStatus(host agentProjectPickerHost) string {
 	if host.connected {
 		return ""
 	}
-	if sum, ok := s.h.DeviceSummary(tx, p, host.id); ok && !sum.Online {
+	if sum, ok := v.ctl.h.DeviceSummary(v.tx, v.p, host.id); ok && !sum.Online {
 		return sum.Status
 	}
-	return tx.DevicesStatusOffline()
+	return v.tx.DevicesStatusOffline()
+}
+
+// footer is the picker's last rows: Open a Folder… on the device in view, and
+// Run on Another Device… for a new chat.
+func (v *projectPicker) footer() {
+	type opens struct{ label, value, offline string }
+	live.From(func() opens {
+		label, value, offline := projectPickerFooterAction(v.tx, v.st.hosts, v.st.scopeServerID, v.ctl.h.IsDesktopPlatform())
+		return opens{label, value, offline}
+	}, func(o opens) {
+		if o == (opens{}) && v.OnRunElsewhere == nil {
+			return
+		}
+		rule, col := ui.Box().Style(wide, stays, s.Height(1), s.Background(v.surf.PopoverBorder)), ui.Column().Style(wide, stays)
+		if v.sheet {
+			rule.Style(s.Height(.5), s.Margin(4, 0, 6))
+			col.Style(s.Gap(8))
+		} else {
+			col.Style(s.Padding(5, 6), s.Gap(1))
+		}
+		col.Children(func() {
+			switch {
+			case o.value != "":
+				v.footerRow(o.label, kit.AgentFolderPlusIcon, func() { v.pick(o.value) })
+			case o.offline != "":
+				line := v.line(v.tx.RemoteHostNotConnected(o.offline), kit.FontLabel, kit.WeightRegular, v.tones.Tertiary)
+				if v.sheet {
+					line.Style(s.FontSize(kit.FontBody), s.Margin(8, 12))
+				} else {
+					line.Style(s.LineHeight(kit.WorkspaceControlSize(30)/kit.FontLabel), s.Margin(0, 8))
+				}
+			}
+			if v.OnRunElsewhere != nil {
+				v.footerRow(v.tx.RunElsewhereMenu(), kit.SidebarMachineIcon, func() {
+					kit.PlayTouchHapticSelection()
+					v.Open.Set(false)
+					v.OnRunElsewhere()
+				})
+			}
+		})
+	})
+}
+
+func (v *projectPicker) footerRow(label string, icon kit.IconRef, press func()) {
+	size, scale := kit.FontBody, float32(.985)
+	btn := ui.ButtonBase().Label(label).Style(wide, stays, s.Justify(s.Start)).OnClick(press)
+	if v.sheet {
+		size, scale = kit.FontReading, .98
+		btn.Style(s.Height(46), s.Padding(0, 12), s.Radius(10), s.Gap(10), s.MarginBottom(4), s.Background(v.p.SurfaceSubtle), s.TextColor(v.p.Text), s.Pressed(s.Background(v.p.Pressed)))
+	} else {
+		btn.Style(s.Height(kit.WorkspaceControlSize(30)), s.Padding(0, 8), s.Radius(7), s.Gap(8))
+		v.lit(btn, v.tones.Secondary, v.surf.RowHover)
+	}
+	kit.ApplyTouchPressScale(btn, scale, v.still)
+	btn.Children(func() {
+		icon.StandardView(v.p.Accent).Style(stays)
+		v.line(label, size, kit.WeightMedium, s.Color{}).Style(takes)
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
@@ -16,6 +17,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/transport/sshconfig"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -142,7 +144,7 @@ func (d *Controller) SaveRemoteHostDraft() {
 	}
 	store := d.host.RemoteHostStore()
 	if store == nil && d.host.IsDesktopPlatform() {
-		st.EditorErr = d.host.Msg().SidebarNotConnected()
+		st.EditorErr = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -168,7 +170,7 @@ func (d *Controller) SaveRemoteHostDraft() {
 	}
 	if store == nil {
 		if len(rec.Endpoints) == 0 && (rec.AppleShareAddr == "" || (rec.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare && rec.RemoteDesktopMode != kongproto.RemoteDesktopModeAuto)) {
-			st.EditorErr = d.host.Msg().RemoteMobileInvalidEndpoint()
+			st.EditorErr = d.host.Tx().RemoteMobileInvalidEndpoint()
 			d.host.InvalidateAllWindows()
 			return
 		}
@@ -183,7 +185,7 @@ func (d *Controller) SaveRemoteHostDraft() {
 		gwLabel := kit.HostRecordDisplayLabel(rec)
 		bStore := d.host.BootstrapStore()
 		if bStore == nil {
-			st.EditorErr = d.host.Msg().SidebarNotConnected()
+			st.EditorErr = d.host.Tx().SidebarNotConnected()
 			d.host.InvalidateAllWindows()
 			return
 		}
@@ -221,7 +223,7 @@ func (d *Controller) SaveRemoteHostDraft() {
 			if err != nil {
 				switch {
 				case errors.Is(err, kongproto.ErrInvalidRemoteEndpoint):
-					st.EditorErr = d.host.Msg().RemoteMobileInvalidEndpoint()
+					st.EditorErr = d.host.Tx().RemoteMobileInvalidEndpoint()
 				default:
 					st.EditorErr = err.Error()
 				}
@@ -261,7 +263,7 @@ func (d *Controller) OpenSSHConfigImportModal() {
 
 	if !d.host.HasControlBackendFor(targetSID) {
 		st.SSHImport.ImportLoading = false
-		st.SSHImport.ImportErr = d.host.Msg().SidebarNotConnected()
+		st.SSHImport.ImportErr = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -299,7 +301,7 @@ func (d *Controller) ImportSelectedSSHHosts() {
 	}
 	targetSID := d.host.EffectiveSettingsTarget()
 	if !d.host.HasControlBackendFor(targetSID) {
-		st.SSHImport.ImportErr = d.host.Msg().SidebarNotConnected()
+		st.SSHImport.ImportErr = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -367,7 +369,7 @@ func (d *Controller) ImportSelectedSSHHosts() {
 type remoteStatusDotOpts struct {
 	key           string
 	p             kit.Palette
-	color         ui.Color
+	color         s.Color
 	size          float32
 	pulsing       bool
 	disableMotion bool
@@ -376,15 +378,23 @@ type remoteStatusDotOpts struct {
 	onClick       func()
 }
 
-func remoteStatusDot(c *ui.Context, o remoteStatusDotOpts) ui.Element {
+func remoteStatusDot(o remoteStatusDotOpts) ui.Element {
+	c := ui.Current()
 	draw := func() {
-		pulseOn := false
-		if o.pulsing && !o.disableMotion {
-			pulseOn = (c.Now().UnixMilli()/280)%2 == 0
-			c.After(280 * time.Millisecond)
-		}
-		ui.Box(c).Size(o.size, o.size).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-			if pulseOn {
+		live.Sync(func() {
+			if o.pulsing && !o.disableMotion {
+				live.Again(280 * time.Millisecond)
+			}
+		})
+		pulseOn := live.Of(func() bool {
+			pulseOn := false
+			if o.pulsing && !o.disableMotion {
+				pulseOn = (c.Now().UnixMilli()/280)%2 == 0
+			}
+			return pulseOn
+		})
+		ui.Box().Style(s.Width(o.size), s.Height(o.size), s.NoShrink(true)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if pulseOn() {
 				halo := o.size * 0.45
 				pt.Fill(ui.Rect{X: r.X - halo, Y: r.Y - halo, W: r.W + halo*2, H: r.H + halo*2},
 					o.color.Alpha(.22), (r.W+halo*2)/2)
@@ -393,16 +403,21 @@ func remoteStatusDot(c *ui.Context, o remoteStatusDotOpts) ui.Element {
 		})
 	}
 	if o.onClick == nil {
-		return ui.Box(c).Size(18, 18).Center().Shrink(0).Tooltip(o.tooltip).Children(draw)
+		return ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Tooltip(o.tooltip).Children(draw)
 	}
-	btn := ui.ButtonBase(c.Key(o.key)).Size(18, 18).Radius(9).Center().Shrink(0).
+	btn := ui.ButtonBase().Key(o.key).Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
 		Label(o.label).Tooltip(o.tooltip)
-	switch {
-	case btn.Pressed():
-		btn.Background(o.p.Text.Alpha(.10))
-	case btn.Hovered():
-		btn.Background(o.p.Text.Alpha(.06))
-	}
+	btnDown := kit.Down(btn)
+	btnOver := kit.Over(btn)
+	btn.Style(live.Style(func() s.Attr {
+		switch {
+		case btnDown():
+			return s.Background(o.p.Text.Alpha(.10))
+		case btnOver():
+			return s.Background(o.p.Text.Alpha(.06))
+		}
+		return s.Of()
+	}))
 	btn.Children(draw)
 	btn.OnClick(o.onClick)
 	return btn

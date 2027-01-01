@@ -4,302 +4,301 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 // RenderSideChatHeader draws the sidechat pane badge, title, and header action buttons.
-func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
+func (ctrl *Controller) RenderSideChatHeader(args HeaderArgs) {
 	if ctrl == nil {
 		return
 	}
 	p, tx, blockID, sess := args.Palette, args.Tx, args.BlockID, args.Session
-	parent, hasParent := ctrl.host.FindSessionAny(sess.Lineage.ParentSessionID)
-	parentTitle := tx.AgentSideChatParentMissing()
-	if hasParent {
-		parentTitle = tx.AgentUntitledSession()
-		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = citation.PromptDisplayText(parent.Title)
+	parent, hasParent := live.Two(func() (agentproto.Session, bool) { return ctrl.host.FindSessionAny(sess.Lineage.ParentSessionID) })
+	parentTitle := live.Of(func() string {
+		parentTitle := tx.AgentSideChatParentMissing()
+		if hasParent() {
+			parentTitle = tx.AgentUntitledSession()
+			if strings.TrimSpace(parent().Title) != "" {
+				parentTitle = citation.PromptDisplayText(parent().Title)
+			}
 		}
-	}
-	disableMotion := ctrl.host.MotionDisabled(c)
-	inRightPanel := ctrl.host.RightPanelOwningSubBlock(blockID) != ""
-	ui.Row(c.Key("sidechat-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
-		if inRightPanel {
-			ctrl.renderSideChatParentContext(c, args, parent, hasParent, parentTitle)
-			return
-		}
-		badge := ui.Box(c.Key("sidechat-badge-"+blockID)).Padding(2, 7).Radius(99).
-			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
-		if !disableMotion {
-			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: kit.MotionEaseOut})
-		}
-		badge.Children(func() {
-			ui.Text(c, tx.AgentSideChatFleeting()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
-		})
+		return parentTitle
+	})
+	disableMotion := kit.MotionContextDisabled()
+	inRightPanel := live.Of(func() bool { return ctrl.host.RightPanelOwningSubBlock(blockID) != "" })
+	ui.Row().Key("sidechat-hdr-title-"+blockID).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		live.Show(inRightPanel, func() {
+			ctrl.renderSideChatParentContext(args, parent, hasParent, parentTitle)
+		}, func() {
+			badge := ui.Box().Key("sidechat-badge-"+blockID).Style(s.Padding(2, 7), s.Radius(99), s.Background(p.Accent.Alpha(0.12)), s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.28)), s.NoShrink(true))
+			if !disableMotion {
+				badge.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond, Ease: kit.MotionEaseOut}, Width: true}))
+			}
+			badge.Children(func() {
+				ui.Text(tx.AgentSideChatFleeting()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
+			})
 
-		if !inRightPanel {
-			title := citation.PromptDisplayText(sess.Title)
-			if title == "" {
-				title = tx.AgentSideChatFleeting()
+			if live.Read(func() bool { return !inRightPanel() }) {
+				title := live.Of(func() string {
+					title := citation.PromptDisplayText(sess.Title)
+					if title == "" {
+						title = tx.AgentSideChatFleeting()
+					}
+					return title
+				})
+				ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Tooltip(live.Of(func() string { return cleanAgentLabel(title()) })).Children(func() {
+					ctrl.agentLine(blockID, title, live.Just(p.Text))
+				})
 			}
-			if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
-				md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
-			} else {
-				ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
-			}
-		}
+		})
 	})
 
-	ctrl.renderSideChatHeaderActions(c, args, parent, hasParent, parentTitle)
+	live.View(func() {
+		ctrl.renderSideChatHeaderActions(args, live.Read(parent), live.Read(hasParent), live.Read(parentTitle))
+	})
 }
 
-func (ctrl *Controller) renderSideChatParentContext(c *ui.Context, args HeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
+func (ctrl *Controller) renderSideChatParentContext(args HeaderArgs, parent func() agentproto.Session, hasParent func() bool, parentTitle func() string) {
 	tones, tx, blockID := args.Tones, args.Tx, args.BlockID
-	ui.Row(c.Key("sidechat-parent-context-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-		kit.AgentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
-		ui.Text(c, tx.AgentSideChatFromLabel()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-		if !hasParent {
-			ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
-			return
-		}
-		btnH := float32(22)
-		if kit.UsesTouchControls(c) {
-			btnH = 30
-		}
-		parentLabel := cleanAgentLabel(parentTitle)
-		btn := ui.ButtonBase(c.Key("sidechat-parent-open-"+blockID)).
-			MinHeight(btnH).Height(btnH).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).AlignItems(ui.Center).
-			Label(tx.AgentSideChatFromParent(parentLabel)).Tooltip(tx.AgentSideChatParentHint() + " · " + parentLabel)
-		if btn.Pressed() {
-			btn.Background(args.Palette.Pressed)
-		} else if kit.TouchHover(c, btn) {
-			btn.Background(args.Palette.Hover)
-		}
-		kit.ApplyTouchPressScale(c, btn, 0.97, ctrl.host.MotionDisabled(c))
-		btn.Children(func() {
-			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+	ui.Row().Key("sidechat-parent-context-"+blockID).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(5), s.Align(s.Center)).Children(func() {
+		kit.AgentSideChatIcon.StandardView(tones.Tertiary).Style(s.NoShrink(true))
+		ui.Text(tx.AgentSideChatFromLabel()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+		live.Show(func() bool { return !hasParent() }, func() {
+			ui.Text(parentTitle).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+		}, func() {
+			btnH := float32(22)
+			if kit.UsesTouchControls() {
+				btnH = 30
 			}
-		})
-		btn.OnClick(func() {
-			ctrl.host.TouchHapticSelection(c)
-			ctrl.FocusSessionBlock(parent.ID)
-			c.Services().Invalidate()
+			parentLabel := live.Of(func() string { return cleanAgentLabel(parentTitle()) })
+			btn := ui.ButtonBase().Key("sidechat-parent-open-"+blockID).
+				Style(s.MinHeight(btnH), s.Height(btnH), s.Padding(0, 6), s.Radius(6), s.MinWidth(0), s.Shrink(1), s.Align(s.Center)).
+				Label(live.Read(func() string { return tx.AgentSideChatFromParent(parentLabel()) })).Tooltip(live.Read(func() string { return tx.AgentSideChatParentHint() + " · " + parentLabel() }))
+			btn.Style(s.Hover(s.Background(args.Palette.Hover)))
+			btn.Style(s.Pressed(s.Background(args.Palette.Pressed)))
+			kit.ApplyTouchPressScale(btn, 0.97, kit.MotionContextDisabled())
+			btn.Children(func() {
+				ctrl.agentLine(blockID, parentTitle, live.Just(tones.Secondary))
+			})
+			btn.OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				ctrl.FocusSessionBlock(parent().ID)
+			})
 		})
 	})
 }
 
-func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
-	p, tones, tx, blockID, sess, leafW, headerActionTone, showUnzoom, showClose :=
-		args.Palette, args.Tones, args.Tx, args.BlockID, args.Session, args.LeafW, args.HeaderActionTone, args.ShowUnzoom, args.ShowClose
-	narrow := leafW > 0 && leafW < 360
-	disableMotion := ctrl.host.MotionDisabled(c)
-	btnSize := float32(24)
-	if kit.UsesTouchControls(c) {
-		btnSize = 38
-	}
-	actionGap := float32(4)
-	if leafW > 0 && leafW < 280 {
-		actionGap = 2
-	}
+func (ctrl *Controller) renderSideChatHeaderActions(args HeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
+	live.View(func() {
+		p := args.Palette
+		tones := args.Tones
+		tx := args.Tx
+		blockID := args.BlockID
+		sess := args.Session
+		// under reports whether the pane is narrower than w.
+		under := func(w float32) bool {
+			return live.Read(func() bool { leaf := args.LeafW(); return leaf > 0 && leaf < w })
+		}
+		headerActionTone := args.HeaderActionTone
+		showUnzoom := live.Of(args.ShowUnzoom)
+		showClose := args.ShowClose
+		narrow := under(360)
+		disableMotion := kit.MotionContextDisabled()
+		btnSize := float32(24)
+		if kit.UsesTouchControls() {
+			btnSize = 38
+		}
+		actionGap := float32(4)
+		if under(280) {
+			actionGap = 2
+		}
 
-	ui.Row(c.Key("sidechat-hdr-actions-" + blockID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-		if hasParent && !narrow && ctrl.host.RightPanelOwningSubBlock(blockID) == "" {
-			parentLabel := cleanAgentLabel(parentTitle)
-			parentBtn := ui.ButtonBase(c.Key("sidechat-parent-"+blockID)).Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
-				Label(parentLabel).Tooltip(tx.AgentSideChatParentHint() + " · " + parentLabel)
-			if parentBtn.Pressed() {
-				parentBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, parentBtn) {
-				parentBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, parentBtn, 0.92, disableMotion)
-			parentBtn.Children(func() {
-				kit.ExternalOpenIcon.ActionView(c, headerActionTone)
+		ui.Row().Key("sidechat-hdr-actions-"+blockID).Style(s.NoShrink(true), s.Gap(actionGap), s.Align(s.Center)).Children(func() {
+			live.Show(func() bool { return hasParent && !narrow && ctrl.host.RightPanelOwningSubBlock(blockID) == "" }, func() {
+				parentLabel := live.Of(func() string { return cleanAgentLabel(parentTitle) })
+				parentBtn := ui.ButtonBase().Key("sidechat-parent-"+blockID).Style(s.Width(btnSize), s.Height(btnSize), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+					Label(parentLabel).Tooltip(live.Of(func() string { return tx.AgentSideChatParentHint() + " · " + parentLabel() }))
+				parentBtn.Style(s.Hover(s.Background(p.Hover)))
+				parentBtn.Style(s.Pressed(s.Background(p.Pressed)))
+				kit.ApplyTouchPressScale(parentBtn, 0.92, disableMotion)
+				parentBtn.Children(func() {
+					kit.ExternalOpenIcon.ActionView(headerActionTone)
+				})
+				parentBtn.OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					ctrl.FocusSessionBlock(parent.ID)
+				})
 			})
-			parentBtn.OnClick(func() {
-				ctrl.host.TouchHapticSelection(c)
-				ctrl.FocusSessionBlock(parent.ID)
-				c.Services().Invalidate()
+
+			promotePending := live.Of(func() bool { return sess.ID != "" && ctrl.host.IsPendingAction("sidechat_promote", sess.ID) })
+			promoteDisabled := live.Of(func() bool { return sess.ID == "" || promotePending() })
+			promote := ui.ButtonBase().Key("sidechat-promote-"+blockID).
+				Style(s.Width(btnSize), s.Height(btnSize), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(tx.AgentSideChatPromote()).
+				Tooltip(tx.AgentSideChatPromoteHint()).
+				Disabled(promoteDisabled)
+			if live.Read(func() bool { return !promoteDisabled() }) {
+				promote.Style(s.Hover(s.Background(p.Hover)))
+				promote.Style(s.Pressed(s.Background(p.Pressed)))
+				kit.ApplyTouchPressScale(promote, 0.92, disableMotion)
+			}
+			promote.Children(func() {
+				color := live.Of(func() s.Color {
+					if promoteDisabled() {
+						return tones.Tertiary.Alpha(0.55)
+					}
+					return headerActionTone
+				})
+				kit.AgentForkIcon.ActionView(color)
 			})
-		}
-
-		promotePending := sess.ID != "" && ctrl.host.IsPendingAction(c, "sidechat_promote", sess.ID)
-		promoteDisabled := sess.ID == "" || promotePending
-		promote := ui.ButtonBase(c.Key("sidechat-promote-"+blockID)).
-			Size(btnSize, btnSize).Radius(8).Center().Shrink(0).Label(tx.AgentSideChatPromote()).
-			Tooltip(tx.AgentSideChatPromoteHint()).
-			Disabled(promoteDisabled)
-		if !promoteDisabled {
-			if promote.Pressed() {
-				promote.Background(p.Pressed)
-			} else if kit.TouchHover(c, promote) {
-				promote.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, promote, 0.92, disableMotion)
-		}
-		promote.Children(func() {
-			color := headerActionTone
-			if promoteDisabled {
-				color = tones.Tertiary.Alpha(0.55)
-			}
-			kit.AgentForkIcon.ActionView(c, color)
-		})
-		promote.OnClick(func() {
-			if promoteDisabled {
-				return
-			}
-			ctrl.host.TouchHapticMedium(c)
-			ctrl.PromoteSideChat(sess.ID)
-			c.Services().Invalidate()
-		})
-
-		bringBackReason := ""
-		sideSnap := ctrl.host.SessionViewSnapshot(sess.ID)
-		sideBusy := sess.HasActiveWork() || (sideSnap.Status == "running" || sideSnap.QueuedTurnCount > 0)
-		completedTurnID := ""
-		if sess.SideChat != nil {
-			completedTurnID = sess.SideChat.CompletedTurnID
-		}
-		hasFinishedReply := completedTurnID != "" || sideSnap.SideChatCompletedTurnID != ""
-		if !hasParent {
-			bringBackReason = tx.AgentSideChatParentMissing()
-		} else if parent.SideChat != nil && parent.SideChat.MergeBackPending && parent.SideChat.MergeBackSourceSessionID != sess.ID {
-			bringBackReason = tx.AgentSideChatBringBackAlreadyPending()
-		} else if sideBusy || !hasFinishedReply {
-			bringBackReason = tx.AgentSideChatBringBackEmpty()
-		}
-		bringBackPending := sess.ID != "" && ctrl.host.IsPendingAction(c, "sidechat_merge_back", sess.ID)
-		bringBackDisabled := bringBackReason != "" || bringBackPending
-		bringBack := ui.ButtonBase(c.Key("sidechat-bringback-"+blockID)).
-			Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
-			Label(tx.AgentSideChatBringBack()).
-			Tooltip(firstNonEmptyString(bringBackReason, tx.AgentSideChatBringBackHint())).
-			Disabled(bringBackDisabled)
-		if !bringBackDisabled {
-			if bringBack.Pressed() {
-				bringBack.Background(p.Pressed)
-			} else if kit.TouchHover(c, bringBack) {
-				bringBack.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, bringBack, 0.92, disableMotion)
-		}
-		bringBack.Children(func() {
-			color := headerActionTone
-			if bringBackDisabled {
-				color = tones.Tertiary.Alpha(0.55)
-			}
-			kit.ImgEditUndoIcon.ActionView(c, color)
-		})
-		bringBack.OnClick(func() {
-			if bringBackDisabled {
-				return
-			}
-			ctrl.host.TouchHapticSuccess(c)
-			ctrl.MergeBackSideChat(sess.ID)
-			c.Services().Invalidate()
-		})
-
-		del := ui.ButtonBase(c.Key("sidechat-delete-"+blockID)).Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
-			Label(tx.AgentSideChatDelete()).Tooltip(tx.AgentSideChatDelete())
-		if del.Pressed() {
-			del.Background(p.Danger.Alpha(0.16))
-		} else if kit.TouchHover(c, del) {
-			del.Background(p.Danger.Alpha(0.10))
-		}
-		kit.ApplyTouchPressScale(c, del, 0.92, disableMotion)
-		del.Children(func() {
-			delTone := headerActionTone
-			if kit.TouchHover(c, del) || del.Pressed() {
-				delTone = p.Danger
-			}
-			kit.AgentTrashIcon.ActionView(c, delTone)
-		})
-		del.OnClick(func() {
-			ctrl.host.TouchHapticWarning(c)
-			if sess.ID == "" {
-				ctrl.host.CloseRightPanelForSubBlock(blockID)
-				c.Services().Invalidate()
-				return
-			}
-			ctrl.RequestDeleteSideChat(sess)
-			c.Services().Invalidate()
-		})
-
-		if showUnzoom {
-			kit.LeafAction(c, p, headerActionTone, "zoom-"+blockID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
-				ctrl.host.ToggleZoomBlock(blockID)
-			})
-		}
-
-		if showClose {
-			kit.LeafAction(c, p, headerActionTone, "sidechat-close-"+blockID, kit.CloseIcon, tx.MenuClosePane(), func() {
-				if ctrl.CloseSideChatPaneBlock(blockID) {
-					ctrl.host.RecordWorkspaceNav()
+			promote.OnClick(func() {
+				if promoteDisabled() {
+					return
 				}
+				kit.PlayTouchHapticMedium()
+				ctrl.PromoteSideChat(sess.ID)
 			})
-		}
+
+			sideSnap := live.Of(func() SessionStatusSnapshot { return ctrl.host.SessionViewSnapshot(sess.ID) })
+			sideBusy := live.Of(func() bool {
+				return sess.HasActiveWork() || (sideSnap().Status == "running" || sideSnap().QueuedTurnCount > 0)
+			})
+			completedTurnID := live.Of(func() string {
+				if sess.SideChat != nil {
+					return sess.SideChat.CompletedTurnID
+				}
+				return ""
+			})
+			hasFinishedReply := live.Of(func() bool { return completedTurnID() != "" || sideSnap().SideChatCompletedTurnID != "" })
+			bringBackReason := live.Of(func() string {
+				switch {
+				case !hasParent:
+					return tx.AgentSideChatParentMissing()
+				case parent.SideChat != nil && parent.SideChat.MergeBackPending && parent.SideChat.MergeBackSourceSessionID != sess.ID:
+					return tx.AgentSideChatBringBackAlreadyPending()
+				case sideBusy() || !hasFinishedReply():
+					return tx.AgentSideChatBringBackEmpty()
+				}
+				return ""
+			})
+			bringBackPending := live.Of(func() bool { return sess.ID != "" && ctrl.host.IsPendingAction("sidechat_merge_back", sess.ID) })
+			bringBackDisabled := live.Of(func() bool { return bringBackReason() != "" || bringBackPending() })
+			bringBack := ui.ButtonBase().Key("sidechat-bringback-"+blockID).
+				Style(s.Width(btnSize), s.Height(btnSize), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+				Label(tx.AgentSideChatBringBack()).
+				Tooltip(live.Of(func() string { return firstNonEmptyString(bringBackReason(), tx.AgentSideChatBringBackHint()) })).
+				Disabled(bringBackDisabled)
+			if live.Read(func() bool { return !bringBackDisabled() }) {
+				bringBack.Style(s.Hover(s.Background(p.Hover)))
+				bringBack.Style(s.Pressed(s.Background(p.Pressed)))
+				kit.ApplyTouchPressScale(bringBack, 0.92, disableMotion)
+			}
+			bringBack.Children(func() {
+				color := live.Of(func() s.Color {
+					if bringBackDisabled() {
+						return tones.Tertiary.Alpha(0.55)
+					}
+					return headerActionTone
+				})
+				kit.ImgEditUndoIcon.ActionView(color)
+			})
+			bringBack.OnClick(func() {
+				if bringBackDisabled() {
+					return
+				}
+				kit.PlayTouchHapticSuccess()
+				ctrl.MergeBackSideChat(sess.ID)
+			})
+
+			del := ui.ButtonBase().Key("sidechat-delete-"+blockID).Style(s.Width(btnSize), s.Height(btnSize), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+				Label(tx.AgentSideChatDelete()).Tooltip(tx.AgentSideChatDelete())
+			delOver := kit.Over(del)
+			delDown := kit.Down(del)
+			del.Style(s.Hover(s.Background(p.Danger.Alpha(0.10))))
+			del.Style(s.Pressed(s.Background(p.Danger.Alpha(0.16))))
+			kit.ApplyTouchPressScale(del, 0.92, disableMotion)
+			del.Children(func() {
+				delTone := live.Of(func() s.Color {
+					if delOver() || delDown() {
+						return p.Danger
+					}
+					return headerActionTone
+				})
+				kit.AgentTrashIcon.ActionView(delTone)
+			})
+			del.OnClick(func() {
+				kit.PlayTouchHapticWarning()
+				if sess.ID == "" {
+					ctrl.host.CloseRightPanelForSubBlock(blockID)
+					return
+				}
+				ctrl.RequestDeleteSideChat(sess)
+			})
+
+			live.Show(showUnzoom, func() {
+				kit.LeafAction(p, headerActionTone, "zoom-"+blockID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
+					ctrl.host.ToggleZoomBlock(blockID)
+				})
+			})
+
+			if showClose {
+				kit.LeafAction(p, headerActionTone, "sidechat-close-"+blockID, kit.CloseIcon, tx.MenuClosePane(), func() {
+					if ctrl.CloseSideChatPaneBlock(blockID) {
+						ctrl.host.RecordWorkspaceNav()
+					}
+				})
+			}
+		})
 	})
 }
 
 // RenderSideChatContextBanner renders the centered "Context from <parent>" header line inside a sidechat timeline.
-func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string, sess agentproto.Session) {
-	if ctrl == nil || !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
-		return
-	}
-	parent, hasParent := ctrl.host.FindSessionAny(sess.Lineage.ParentSessionID)
-	parentTitle := tx.AgentSideChatParentMissing()
-	if hasParent {
-		parentTitle = tx.AgentUntitledSession()
-		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = citation.PromptDisplayText(parent.Title)
-		}
-	}
-	row := ui.Row(c.Key("sidechat-context-from-"+blockID)).FillWidth().Padding(4, 0, 2, 0).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
-	row.Children(func() {
-		kit.AgentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
-		ui.Text(c, tx.AgentSideChatContextFrom()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-		if hasParent {
-			btnH := float32(22)
-			if kit.UsesTouchControls(c) {
-				btnH = 34
-			}
-			parentBtn := ui.ButtonBase(c.Key("sidechat-context-open-"+blockID)).
-				Height(btnH).Padding(0, 8).Radius(7).MinWidth(0).Shrink(1).AlignItems(ui.Center).
-				Label(cleanAgentLabel(parentTitle)).Tooltip(tx.AgentSideChatParentHint())
-			if parentBtn.Pressed() {
-				parentBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, parentBtn) {
-				parentBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, parentBtn, 0.96, ctrl.host.MotionDisabled(c))
-			parentBtn.Children(func() {
-				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+func (ctrl *Controller) RenderSideChatContextBanner(p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string, sess func() agentproto.Session) {
+	live.Show(func() bool {
+		return ctrl != nil && sess().IsSideChat() && strings.TrimSpace(sess().Lineage.ParentSessionID) != ""
+	}, func() {
+		parent, hasParent := live.Two(func() (agentproto.Session, bool) { return ctrl.host.FindSessionAny(sess().Lineage.ParentSessionID) })
+		parentTitle := live.Of(func() string {
+			parentTitle := tx.AgentSideChatParentMissing()
+			if hasParent() {
+				parentTitle = tx.AgentUntitledSession()
+				if strings.TrimSpace(parent().Title) != "" {
+					parentTitle = citation.PromptDisplayText(parent().Title)
 				}
-			})
-			parentBtn.OnClick(func() {
-				ctrl.host.TouchHapticSelection(c)
-				ctrl.FocusSessionBlock(parent.ID)
-				c.Services().Invalidate()
-			})
-		} else {
-			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 			}
-		}
+			return parentTitle
+		})
+		row := ui.Row().Key("sidechat-context-from-"+blockID).Style(s.Width(s.Fill), s.Padding(4, 0, 2, 0), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0))
+		row.Children(func() {
+			kit.AgentSideChatIcon.StandardView(tones.Tertiary).Style(s.NoShrink(true))
+			ui.Text(tx.AgentSideChatContextFrom()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+			live.Show(hasParent, func() {
+				btnH := float32(22)
+				if kit.UsesTouchControls() {
+					btnH = 34
+				}
+				parentBtn := ui.ButtonBase().Key("sidechat-context-open-"+blockID).
+					Style(s.Height(btnH), s.Padding(0, 8), s.Radius(7), s.MinWidth(0), s.Shrink(1), s.Align(s.Center)).
+					Label(live.Of(func() string { return cleanAgentLabel(parentTitle()) })).Tooltip(tx.AgentSideChatParentHint())
+				parentBtn.Style(s.Hover(s.Background(p.Hover)))
+				parentBtn.Style(s.Pressed(s.Background(p.Pressed)))
+				kit.ApplyTouchPressScale(parentBtn, 0.96, kit.MotionContextDisabled())
+				parentBtn.Children(func() {
+					ctrl.agentLine(blockID, parentTitle, live.Just(tones.Secondary))
+				})
+				parentBtn.OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					ctrl.FocusSessionBlock(parent().ID)
+				})
+			}, func() {
+				ctrl.agentLine(blockID, parentTitle, live.Just(tones.Tertiary))
+			})
+		})
 	})
 }
 
@@ -313,248 +312,217 @@ func (ctrl *Controller) SideChatHeaderShowsParentContext(blockID string) bool {
 	return ctrl.host.RightPanelOwningSubBlock(blockID) != ""
 }
 
-// RenderSideChatWaitingBanner renders the waiting-for-approval/input banner at the bottom of a parent chat timeline.
-func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, sess agentproto.Session) {
-	if ctrl == nil || sess.IsSideChat() || ctrl.SideChatPendingRequestKind(sess) != "" {
-		return
+// sideChatWaits is a side chat that waits for the user, and for what.
+type sideChatWaits struct {
+	id, title string
+	approval  bool
+}
+
+// sideChatsWaiting are the side chats of sess that wait for the user, where the
+// chat itself does not.
+func (ctrl *Controller) sideChatsWaiting(sess agentproto.Session) (waiting []sideChatWaits) {
+	if sess.IsSideChat() || ctrl.SideChatPendingRequestKind(sess) != "" {
+		return nil
 	}
-	var waiting []agentproto.Session
-	approvalCount := 0
-	firstKind := ""
 	for _, chat := range ctrl.SideChatsFor(sess.ID) {
-		kind := ctrl.SideChatPendingRequestKind(chat)
-		if kind == "" {
-			continue
+		if kind := ctrl.SideChatPendingRequestKind(chat); kind != "" {
+			waiting = append(waiting, sideChatWaits{id: chat.ID, title: strings.TrimSpace(chat.Title), approval: kind == "approval"})
 		}
-		if len(waiting) == 0 {
-			firstKind = kind
-		}
-		if kind == "approval" {
-			approvalCount++
-		}
-		waiting = append(waiting, chat)
 	}
-	if len(waiting) == 0 {
-		return
-	}
-	first := waiting[0]
-	titleText := tx.AgentSideChatWaitingInput()
-	actionLabel := tx.AgentSideChatOpenQuestion()
-	if firstKind == "approval" {
-		actionLabel = tx.AgentSideChatOpenApproval()
-	}
-	switch {
-	case len(waiting) == 1 && approvalCount == 1:
-		titleText = tx.AgentSideChatWaitingApproval()
-	case len(waiting) > 1 && approvalCount == len(waiting):
-		titleText = tx.AgentSideChatsWaitingApproval(len(waiting))
-	case len(waiting) > 1 && approvalCount == 0:
-		titleText = tx.AgentSideChatsWaitingInput(len(waiting))
-	case len(waiting) > 1:
-		titleText = tx.AgentSideChatsWaitingMixed(len(waiting))
-	}
-	t := c.Theme()
-	surf := ctrl.host.AgentSurfaces(t, p)
-	tones := ctrl.host.ChatTones(t, p)
-	disableMotion := ctrl.host.MotionDisabled(c)
-	stacked := kit.NoticeCompactStack(c, 0)
+	return waiting
+}
 
-	var bar ui.Element
-	if stacked {
-		bar = ui.Column(c.Key("sidechat-waiting-banner-" + blockID + "-" + sess.ID))
-	} else {
-		bar = ui.Row(c.Key("sidechat-waiting-banner-" + blockID + "-" + sess.ID))
-	}
-	dismiss := kit.NoticeDismissAction(bar, struct {
-		firstID   string
-		approvals int
-		waiting   int
-	}{first.ID, approvalCount, len(waiting)})
-	if dismiss == nil {
-		return
-	}
-	style := kit.ApplyNoticeSurface(bar, c, kit.NoticeSurfaceOpts{
-		Palette:    p,
-		CardBorder: tones.CardBorder,
-		BaseBg:     surf.PopoverBg,
-		Tone:       kit.NoticeToneNeutral,
-		Radius:     16,
-	})
-	renderDot := func() {
-		kit.RenderPixelStateDot(c, 6, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
-	}
-	renderLinks := func() {
-		linkH := float32(22)
-		if kit.UsesTouchControls(c) {
-			linkH = 26
-		}
-		for _, chat := range waiting {
-			title := firstNonEmptyString(strings.TrimSpace(chat.Title), tx.AgentSideChatFleeting())
-			titleLabel := cleanAgentLabel(title)
-			link := ui.ButtonBase(c.Key("sidechat-waiting-link-"+chat.ID)).
-				MinHeight(linkH).Height(linkH).MinWidth(0).Padding(0, 8).Radius(linkH/2).
-				AlignItems(ui.Center).Border(0.5, tones.CardBorder).Label(titleLabel).Tooltip(titleLabel)
-			if link.Pressed() {
-				link.Background(p.Pressed)
-			} else if kit.TouchHover(c, link) {
-				link.Background(p.Hover)
-			} else {
-				link.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.05)))
+// RenderSideChatWaitingBanner renders the waiting-for-approval/input banner at the bottom of a parent chat timeline.
+func (ctrl *Controller) RenderSideChatWaitingBanner(p kit.Palette, tx locales.Messages, blockID string, sess func() agentproto.Session) {
+	waiting := live.Memo(func() []sideChatWaits { return ctrl.sideChatsWaiting(sess()) })
+	approvals := func() (n int) {
+		for _, chat := range waiting() {
+			if chat.approval {
+				n++
 			}
-			kit.ApplyTouchPressScale(c, link, 0.96, disableMotion)
-			link.Children(func() {
-				if md, ok := ctrl.renderAgentLine(c, blockID, title, tones.Secondary); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-				}
-			})
-			link.OnClick(func() {
-				ctrl.host.TouchHapticSelection(c)
-				ctrl.OpenSideChatPane(chat.ID, blockID)
+		}
+		return n
+	}
+	live.Show(func() bool { return len(waiting()) > 0 }, func() {
+		title := live.Of(func() string {
+			n, approvals := len(waiting()), approvals()
+			switch {
+			case n == 1 && approvals == 1:
+				return tx.AgentSideChatWaitingApproval()
+			case n > 1 && approvals == n:
+				return tx.AgentSideChatsWaitingApproval(n)
+			case n > 1 && approvals == 0:
+				return tx.AgentSideChatsWaitingInput(n)
+			case n > 1:
+				return tx.AgentSideChatsWaitingMixed(n)
+			}
+			return tx.AgentSideChatWaitingInput()
+		})
+		t := kit.Theme()
+		surf, tones := ctrl.host.AgentSurfaces(t, p), ctrl.host.ChatTones(t, p)
+		disableMotion := kit.MotionContextDisabled()
+		renderDot := func() {
+			kit.RenderPixelStateDot(6, p.Accent, p.Accent.Mix(s.Hex("#ffffff"), 0.30), false, disableMotion)
+		}
+		renderLinks := func() {
+			linkH := float32(22)
+			if kit.UsesTouchControls() {
+				linkH = 26
+			}
+			live.Each(waiting, func(chat sideChatWaits) string { return chat.id }, func(id string, chat func() sideChatWaits) {
+				name := func() string { return firstNonEmptyString(chat().title, tx.AgentSideChatFleeting()) }
+				label := live.Of(func() string { return cleanAgentLabel(name()) })
+				link := ui.ButtonBase().Key("sidechat-waiting-link-"+id).
+					Style(s.MinHeight(linkH), s.Height(linkH), s.MinWidth(0), s.Padding(0, 8), s.Radius(linkH/2), s.Align(s.Center), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder),
+						s.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.05))), s.Hover(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))).
+					Label(label).Tooltip(label).
+					OnClick(func() {
+						kit.PlayTouchHapticSelection()
+						ctrl.OpenSideChatPane(id, blockID)
+					})
+				kit.ApplyTouchPressScale(link, 0.96, disableMotion)
+				link.Children(func() { ctrl.agentLine(blockID, name, live.Just(tones.Secondary)) })
 			})
 		}
-	}
-	renderOpen := func() {
-		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-			Palette:       p,
-			CardBorder:    tones.CardBorder,
-			Key:           "sidechat-waiting-open-" + blockID,
-			Label:         actionLabel,
-			Variant:       kit.NoticeActionAccentTint,
-			DisableMotion: disableMotion,
-			OnClick: func() {
-				ctrl.OpenSideChatPane(first.ID, blockID)
-				c.Services().Invalidate()
-			},
-		})
-	}
-
-	if !stacked {
-		bar.FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(6, 6, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-		bar.Children(func() {
-			renderDot()
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, titleText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-					TextColor(style.Text).SingleLine().Ellipsis("…")
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(renderLinks)
+		renderOpen := func() {
+			live.From(func() string {
+				if waiting()[0].approval {
+					return tx.AgentSideChatOpenApproval()
+				}
+				return tx.AgentSideChatOpenQuestion()
+			}, func(label string) {
+				kit.NoticeActionButton(kit.NoticeActionButtonOpts{
+					Palette: p, CardBorder: tones.CardBorder, Key: "sidechat-waiting-open-" + blockID,
+					Label: label, Variant: kit.NoticeActionAccentTint,
+					OnClick: func() { ctrl.OpenSideChatPane(waiting()[0].id, blockID) },
+				})
 			})
-			renderOpen()
-			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
-		})
-		return
-	}
+		}
 
-	bar.FillWidth().Padding(6, 7, 7, 12).Gap(6).MinWidth(0)
-	bar.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-			renderDot()
-			ui.Text(c, titleText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-				TextColor(style.Text).Grow(1).MinWidth(0)
-			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
-		})
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(4).AlignItems(ui.Center).Children(renderLinks)
-			renderOpen()
+		key := "sidechat-waiting-banner-" + blockID + "-" + live.Read(func() string { return sess().ID })
+		surface := func(bar ui.Element) (words s.Color, dismiss func()) {
+			dismiss = kit.NoticeDismissAction(bar, func() struct {
+				first              string
+				approvals, waiting int
+			} {
+				return struct {
+					first              string
+					approvals, waiting int
+				}{waiting()[0].id, approvals(), len(waiting())}
+			})
+			look := kit.ApplyNoticeSurface(bar, kit.NoticeSurfaceOpts{
+				Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: 16,
+			})
+			return look.Text, dismiss
+		}
+		headline := s.Of(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium))
+		if !kit.NoticeCompactStack(0) {
+			bar := ui.Row().Key(key).Style(s.Width(s.Fill), s.MinHeight(kit.NoticeRowHeight()), s.Padding(6, 6, 6, 12), s.Gap(8), s.Align(s.Center), s.MinWidth(0))
+			words, dismiss := surface(bar)
+			bar.Children(func() {
+				renderDot()
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					ui.Text(title).Style(headline, s.TextColor(words), s.SingleLine(true), s.Ellipsis("…"))
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Gap(4)).Children(renderLinks)
+				})
+				renderOpen()
+				kit.NoticeCloseButton(p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+			})
+			return
+		}
+		bar := ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(6, 7, 7, 12), s.Gap(6), s.MinWidth(0))
+		words, dismiss := surface(bar)
+		bar.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(7), s.Align(s.Center)).Children(func() {
+				renderDot()
+				ui.Text(title).Style(headline, s.TextColor(words), s.Grow(1), s.MinWidth(0))
+				kit.NoticeCloseButton(p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(renderLinks)
+				renderOpen()
+			})
 		})
 	})
 }
 
 // RenderSideChatDeleteOverlay draws the sidechat delete confirmation dialog when open.
-func (ctrl *Controller) RenderSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	if ctrl == nil {
-		return
-	}
-	state := ctrl.host.SideChatDeleteConfirm()
-	if state == nil || !state.Open {
-		return
-	}
-	tx := ctrl.host.Tx(c)
-	tones := ctrl.host.ChatTones(t, p)
-	surf := ctrl.host.AgentSurfaces(t, p)
-	closeDialog := func() {
-		state.Open = false
-		state.SessionID = ""
-		state.Title = ""
-		ctrl.host.InvalidateAllWindows()
-	}
-	confirmDialog := func() {
-		targetID := state.SessionID
-		closeDialog()
-		if targetID != "" {
-			ctrl.host.DeleteSession(targetID)
-		}
-	}
-	kit.DialogBase(c.Key("sidechat-delete-confirm"), &state.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-		sheet := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 380)
-		panel.Column().
-			Background(surf.PopoverBg).
-			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
-			Gap(12).Clip()
-		ctrl.host.StyleAdaptiveDialogPanel(c, panel, AdaptivePanelOpts{
-			Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if !state.Open {
+func (ctrl *Controller) RenderSideChatDeleteOverlay(t *ui.Theme, p kit.Palette) {
+	live.View(func() {
+		if ctrl == nil {
 			return
 		}
-		if ctrl.host.BindAdaptiveSheetGesture(c, backdrop, panel, SheetGestureOpts{
-			Key: "sidechat-delete-confirm", Sheet: sheet, Open: &state.Open, OnDismiss: closeDialog, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder,
-		}) {
-			return
-		}
-		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)
-		btnH := ctrl.host.TouchControlSize(c, 28)
-		panel.Children(func() {
-			title := tx.AgentSideChatDeleteConfirmTitle(state.Title)
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				Source: title, Tone: p.Text, ToneOverride: true, MaxLines: 3,
-			}); ok {
-				md.FillWidth().MinWidth(0)
-			} else {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+		state := live.Read(func() *SideChatDeleteConfirm { return ctrl.host.SideChatDeleteConfirm() })
+		live.Show(func() bool { return state != nil }, func() {
+			tx := ctrl.host.Tx()
+			tones := ctrl.host.ChatTones(t, p)
+			surf := ctrl.host.AgentSurfaces(t, p)
+			closeDialog := func() {
+				state.Open = false
+				state.SessionID = ""
+				state.Title = ""
+				ctrl.host.InvalidateAllWindows()
 			}
-			ui.Text(c, tx.AgentSideChatDeleteConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				kit.SettingsButton(c, "sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).
-					MinHeight(btnH).OnClick(closeDialog)
-				kit.SettingsDangerButton(c, "sidechat-delete-confirm-btn", p, tx.AgentSideChatDeleteConfirmAction()).
-					MinHeight(btnH).OnClick(confirmDialog)
+			confirmDialog := func() {
+				targetID := state.SessionID
+				closeDialog()
+				if targetID != "" {
+					ctrl.host.DeleteSession(targetID)
+				}
+			}
+			kit.Dialog(live.Field(func() *bool { return &state.Open }), kit.DialogOpts{
+				Key:   "sidechat-delete-confirm",
+				Width: 380, Radius: 14, Top: 18, Side: 18, Bottom: 18, Gap: 12,
+				Ground: surf.PopoverBg, Edge: surf.PopoverBorder, Shade: 0.36, Shadow: kit.DialogShadow(0.30),
+				Shut: closeDialog,
+			}, func(_ ui.Element, _ kit.DialogRoom) {
+				ui.Shortcut(0, ui.KeyEscape, closeDialog)
+				btnH := kit.WorkspaceControlSize(28)
+				title := live.Of(func() string { return tx.AgentSideChatDeleteConfirmTitle(state.Title) })
+				ctrl.host.RenderAgentMarkdown(AgentMarkdownOpts{
+					Source: title, Tone: p.Text, ToneOverride: true, MaxLines: live.Just(3),
+				}).Style(s.Width(s.Fill), s.MinWidth(0))
+				ui.Text(tx.AgentSideChatDeleteConfirmBody()).Style(s.FontSize(kit.FontBody), s.TextColor(tones.Secondary))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+					kit.SettingsButton("sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).
+						Style(s.MinHeight(btnH)).OnClick(closeDialog)
+					kit.SettingsDangerButton("sidechat-delete-confirm-btn", p, tx.AgentSideChatDeleteConfirmAction()).
+						Style(s.MinHeight(btnH)).OnClick(confirmDialog)
+				})
 			})
+
 		})
 	})
 }
 
 // RenderMergeBackNotice displays a pending merge-back status indicator above the parent composer.
-func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string, sess agentproto.Session) {
-	if sess.SideChat == nil || !sess.SideChat.MergeBackPending {
-		return
-	}
-	row := ui.Row(c.Key("sidechat-mergeback-"+blockID+"-"+sess.ID)).FillWidth().MinHeight(28).Shrink(0).
-		Padding(0, 10).Gap(7).AlignItems(ui.Center).
-		Radius(8).Background(p.Accent.Alpha(0.08)).Border(0.5, p.Accent.Alpha(0.18))
-	row.Children(func() {
-		kit.RenderStatusDot(c, 6, p.Accent)
-		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		sourceID := strings.TrimSpace(sess.SideChat.MergeBackSourceSessionID)
-		undo := ui.ButtonBase(c.Key("sidechat-mergeback-undo-"+blockID)).MinHeight(22).Padding(0, 8).Radius(6).Center().Shrink(0).
-			Label(tx.AgentSideChatBringBackUndo()).Tooltip(tx.AgentSideChatBringBackUndo()).
-			Disabled(sourceID == "")
-		if undo.Pressed() {
-			undo.Background(p.Pressed)
-		} else if kit.TouchHover(c, undo) {
-			undo.Background(p.Hover)
-		}
-		undo.Children(func() {
-			ui.Text(c, tx.AgentSideChatBringBackUndo()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
-		})
-		undo.OnClick(func() {
-			if sourceID == "" {
-				return
-			}
-			ctrl.host.TouchHapticSelection(c)
-			ctrl.CancelMergeBackSideChat(sourceID)
-			c.Services().Invalidate()
+func (ctrl *Controller) RenderMergeBackNotice(p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string, sess func() agentproto.Session) {
+	live.Show(func() bool { chat := sess().SideChat; return chat != nil && chat.MergeBackPending }, func() {
+		row := ui.Row().Key("sidechat-mergeback-"+blockID).Style(s.Width(s.Fill), s.MinHeight(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(7), s.Align(s.Center), s.Radius(8), s.Background(p.Accent.Alpha(0.08)), s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.18)))
+		row.Children(func() {
+			kit.RenderStatusDot(6, p.Accent)
+			ui.Text(tx.AgentSideChatPendingMerge()).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			sourceID := live.Of(func() string {
+				if chat := sess().SideChat; chat != nil {
+					return strings.TrimSpace(chat.MergeBackSourceSessionID)
+				}
+				return ""
+			})
+			undo := ui.ButtonBase().Key("sidechat-mergeback-undo-"+blockID).Style(s.MinHeight(22), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+				Label(tx.AgentSideChatBringBackUndo()).Tooltip(tx.AgentSideChatBringBackUndo()).
+				Disabled(live.Of(func() bool { return sourceID() == "" }))
+			undo.Style(s.Hover(s.Background(p.Hover)))
+			undo.Style(s.Pressed(s.Background(p.Pressed)))
+			undo.Children(func() {
+				ui.Text(tx.AgentSideChatBringBackUndo()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
+			})
+			undo.OnClick(func() {
+				if sourceID() == "" {
+					return
+				}
+				kit.PlayTouchHapticSelection()
+				ctrl.CancelMergeBackSideChat(sourceID())
+			})
 		})
 	})
 }

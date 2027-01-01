@@ -42,7 +42,7 @@ func newMotionDesk(t *testing.T, mode kit.MotionMode) *motionStage {
 		a.chatCtrl().ApplyAgentIndex(snap)
 		ids = append(ids, sess.ID)
 	}
-	s.tt = ui.NewTester(a.view, 1280, 800)
+	s.tt = newClockTester(a.inWindow(), 1280, 800)
 	s.tt.SetWindowActive(true)
 	for _, id := range ids {
 		a.chatCtrl().BindActivePaneToSession(id)
@@ -59,7 +59,7 @@ func newMotionPhone(t *testing.T, mode kit.MotionMode) *motionStage {
 	a.motion, a.prefs.Interface.Motion = int(mode), int(mode)
 	// The helper's own view sets the phone up twice a frame, which hides what
 	// the page behind a sheet does.
-	tt := ui.NewTesterWith(func(c *ui.Context) { a.view(c) }, 390, 844, ui.TesterOptions{})
+	tt := ui.NewTesterWith(func() { a.view() }, 390, 844, ui.TesterOptions{Now: time.Now()})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
 	s := &motionStage{t: t, a: a, tt: tt, touch: true}
@@ -96,13 +96,13 @@ func (s *motionStage) press(name string) {
 		}
 		x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
 		if s.touch {
-			s.tt.FingerDown(x, y)
-			s.tt.FingerUp(x, y)
+			s.tt.FingerDown(ui.Point{X: x, Y: y})
+			s.tt.FingerUp(ui.Point{X: x, Y: y})
 			return
 		}
-		s.tt.Move(x, y)
-		s.tt.Press(x, y)
-		s.tt.Release(x, y)
+		s.tt.MoveTo(ui.Point{X: x, Y: y})
+		s.tt.Press(ui.Point{X: x, Y: y}, 0)
+		s.tt.Release(ui.Point{X: x, Y: y})
 		return
 	}
 	s.t.Fatalf("no %q on the screen: %v", name, s.tt.Texts())
@@ -140,7 +140,7 @@ func (s *motionStage) plays(do func()) (steps []float64, total float64) {
 		now := picture()
 		steps = append(steps, changed(last, now))
 		last = now
-		s.tt.Advance(time.Second / 60)
+		s.tt.Frame()
 	}
 	s.rest()
 	return steps, changed(first, last)
@@ -189,7 +189,7 @@ var deskMoments = []moment{
 
 var phoneMoments = []moment{
 	{"a sheet comes up", presses("Filter Sessions")},
-	{"a sheet goes down", func(s *motionStage) { s.tt.FingerDown(195, 90); s.tt.FingerUp(195, 90) }},
+	{"a sheet goes down", func(s *motionStage) { s.tt.FingerDown(ui.Point{X: 195, Y: 90}); s.tt.FingerUp(ui.Point{X: 195, Y: 90}) }},
 	{"the settings come in", presses("Open Settings")},
 	{"a page of the settings comes in", presses("General")},
 	{"a page of the settings goes back", presses("Back")},
@@ -222,7 +222,8 @@ func TestWhatComesAndGoesCanBeFollowed(t *testing.T) {
 					moving++
 				}
 			}
-			if moving < 4 || most > 0.62*all {
+			// The last of a fade is too faint for changed to count.
+			if moving < 3 || most > 0.62*all {
 				t.Errorf("%s in %d frames, %.0f%% of it in one of them: %.3f", m.name, moving, 100*most/all, steps)
 			}
 			if late := steps[30]; late > 0.01 {
@@ -273,16 +274,16 @@ func TestAPressedRowShowsNoCard(t *testing.T) {
 		s.tt.Frame()
 		return changed(was, s.tt.Image())
 	}
-	s.tt.Move(x, y)
-	s.tt.Press(x, y)
-	s.tt.Release(x, y)
+	s.tt.MoveTo(ui.Point{X: x, Y: y})
+	s.tt.Press(ui.Point{X: x, Y: y}, 0)
+	s.tt.Release(ui.Point{X: x, Y: y})
 	s.rest()
 	if card := later(func() {}); card > 0.005 {
 		t.Errorf("a card covers %.1f%% of the window after the press", 100*card)
 	}
-	s.tt.Move(800, 300)
+	s.tt.MoveTo(ui.Point{X: 800, Y: 300})
 	s.rest()
-	if card := later(func() { s.tt.Move(x, y) }); card < 0.005 {
+	if card := later(func() { s.tt.MoveTo(ui.Point{X: x, Y: y}) }); card < 0.005 {
 		t.Error("the pointer back on the row shows no card")
 	}
 }

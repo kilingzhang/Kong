@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-"kong/internal/kongproto"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 )
 
@@ -16,7 +16,7 @@ func TestTerminalHeaderHidesDuplicateCwdChip(t *testing.T) {
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
-	tt.SetSize(1100, 780)
+	tt.Resize(1100, 780)
 	tt.Frame()
 
 	blkID := a.openNewTerminalInWorkspace("tab", "")

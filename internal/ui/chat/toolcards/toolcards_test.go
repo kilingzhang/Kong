@@ -28,7 +28,7 @@ func TestComputeLineWindowAndCommandHelpers(t *testing.T) {
 	if got := agentproto.SearchMatchCount("a.go:10:foo\nplain line\n22:bar"); got != 2 {
 		t.Fatalf("expected 2 matches, got %d", got)
 	}
-	if kind, act := ClassifyCommandCard(&Item{Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "a.go"}}}); kind != "read" || act == nil {
+	if kind, act := ClassifyCommandCard(Item{Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "a.go"}}}); kind != "read" || act == nil {
 		t.Fatalf("expected read classification, got %q %+v", kind, act)
 	}
 }
@@ -50,7 +50,7 @@ func TestParseReadLinesAndPlanHelpers(t *testing.T) {
 	if done != 1 || total != 3 || cur != "Two" {
 		t.Fatalf("unexpected checklist summary: done=%d total=%d cur=%q", done, total, cur)
 	}
-	if !IsSuppressedGoalTimelineEvent(&Item{Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{EventKind: "goal_set"}}) {
+	if !IsSuppressedGoalTimelineEvent(Item{Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{EventKind: "goal_set"}}) {
 		t.Fatal("expected goal_set event to be suppressed")
 	}
 }

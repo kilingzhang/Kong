@@ -5,11 +5,13 @@ import (
 	"errors"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -57,8 +59,8 @@ func (d *Controller) keepLooking() {
 }
 
 // RenderConnectPanel renders the Connect panel inline, for onboarding.
-func (d *Controller) RenderConnectPanel(c *ui.Context, p kit.Palette) {
-	d.renderConnectBody(c, p, connectOpts{inline: true})
+func (d *Controller) RenderConnectPanel(p kit.Palette) {
+	d.renderConnectBody(p, connectOpts{inline: true})
 }
 
 // LinkConfirmState is the "Join {device}'s devices?" dialog for a link.
@@ -105,7 +107,7 @@ func (d *Controller) ApplyDevicesAsks(serverID string, asks kongproto.DevicesAsk
 			d.host.SyncRemoteHostsFromLocalServer()
 		}
 	}
-	tx := d.host.Msg()
+	tx := d.host.Tx()
 	if q, ok := d.question(); ok {
 		if st.notified != q.ID {
 			st.notified = q.ID
@@ -191,7 +193,7 @@ func (d *Controller) AskNearby(item kongproto.DiscoveredHost) {
 		return
 	}
 	if !d.host.HasControlBackendFor(localServerID) {
-		st.errs[key] = d.host.Msg().SidebarNotConnected()
+		st.errs[key] = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -228,7 +230,7 @@ func (d *Controller) askFromPhone(card kongproto.NodeCard) {
 	st := &d.Ask
 	store := d.host.BootstrapStore()
 	if store == nil {
-		st.errs[card.DeviceKey()] = d.host.Msg().SidebarNotConnected()
+		st.errs[card.DeviceKey()] = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -345,7 +347,7 @@ func (d *Controller) AnswerQuestion(q kongproto.DevicesAskQuestion, accept bool)
 		d.host.RunHubUIUpdate(func() {
 			st.Answering = false
 			if err != nil {
-				d.host.ActionBlockedToast(questionTitle(d.host.Msg(), q), d.host.FormatAppError(err))
+				d.host.ActionBlockedToast(questionTitle(d.host.Tx(), q), d.host.FormatAppError(err))
 			}
 			// The asks event follows; drop the question now so the
 			// dialog closes at once.
@@ -377,7 +379,7 @@ func (d *Controller) NoteDevicesList(list kongproto.DevicesListOutput) {
 		st.known, st.knownSelf = members, list.Self
 		return
 	}
-	tx := d.host.Msg()
+	tx := d.host.Tx()
 	for _, e := range list.Devices {
 		if !members[e.Key] || st.known[e.Key] {
 			continue
@@ -404,10 +406,10 @@ func (d *Controller) NoteDevicesList(list kongproto.DevicesListOutput) {
 func (d *Controller) JoinWithLink(raw string) {
 	l, err := kongproto.ParseJoinLink(raw)
 	if err != nil {
-		d.host.ActionBlockedToast(d.host.Msg().DevicesJoinTitle(), d.host.Msg().DevicesJoinNoLink())
+		d.host.ActionBlockedToast(d.host.Tx().DevicesJoinTitle(), d.host.Tx().DevicesJoinNoLink())
 		return
 	}
-	d.Ask.Link = LinkConfirmState{Open: true, Raw: raw, Name: kit.FirstDisplayHostLabelOr(d.host.Msg().DevicesUnnamed(), l.Card.Label)}
+	d.Ask.Link = LinkConfirmState{Open: true, Raw: raw, Name: kit.FirstDisplayHostLabelOr(d.host.Tx().DevicesUnnamed(), l.Card.Label)}
 	d.host.InvalidateAllWindows()
 }
 
@@ -432,7 +434,7 @@ func (d *Controller) confirmLinkJoin() {
 		return
 	}
 	if desktop && !d.host.HasControlBackendFor(localServerID) {
-		st.Err = d.host.Msg().SidebarNotConnected()
+		st.Err = d.host.Tx().SidebarNotConnected()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -473,100 +475,105 @@ func (d *Controller) confirmLinkJoin() {
 
 // RenderAskDialogs renders the question on this device and the link
 // confirmation, over whatever window shows them.
-func (d *Controller) RenderAskDialogs(c *ui.Context, p kit.Palette) {
-	if q, ok := d.question(); ok {
-		d.renderQuestionDialog(c, p, q)
-	}
-	if d.Ask.Link.Open {
-		d.renderLinkConfirmDialog(c, p)
-	}
+func (d *Controller) RenderAskDialogs(p kit.Palette) {
+	live.View(func() {
+		if q, ok := live.Pair(func() (kongproto.DevicesAskQuestion, bool) { return d.question() }); ok {
+			d.renderQuestionDialog(p, q)
+		}
+	})
+	live.Show(func() bool { return d.Ask.Link.Open }, func() {
+		d.renderLinkConfirmDialog(p)
+	})
 }
 
 // askDialog is the frame both dialogs share.
-func (d *Controller) askDialog(c *ui.Context, key string, open *bool, onDismiss func(), body func(btnH float32)) {
-	t := c.Theme()
+func (d *Controller) askDialog(key string, open *bool, onDismiss func(), body func(btnH float32)) {
+	t := kit.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	kit.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
-		scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
-		if t.Dark {
-			scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 380)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 20, HorizPad: 20, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: key, Sheet: sheet, Open: open, OnDismiss: onDismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := d.host.TouchControlSize(c, 32)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, onDismiss)
-			body(btnH)
-		})
+	scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
+	if t.Dark {
+		scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18
+	}
+	kit.Dialog(live.Field(func() *bool { return open }), kit.DialogOpts{
+		Key:   key,
+		Width: 380, Radius: 14, Top: 20, Side: 20, Bottom: 18, Gap: 14,
+		Ground: popupColor, Edge: s.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: s.BoxShadow{X: 0, Y: 20, Blur: 52, Spread: 0, Color: s.Hex("#000000").Alpha(shadowAlpha)},
+		Shut: onDismiss,
+	}, func(_ ui.Element, _ kit.DialogRoom) {
+		btnH := kit.WorkspaceControlSize(32)
+		ui.Shortcut(0, ui.KeyEscape, onDismiss)
+		body(btnH)
 	})
+
 }
 
 // renderQuestionDialog asks the person at this device whether to add the
 // device that asks, with the number both devices show.
-func (d *Controller) renderQuestionDialog(c *ui.Context, p kit.Palette, q kongproto.DevicesAskQuestion) {
-	tx := d.host.Tx(c)
-	t := c.Theme()
+func (d *Controller) renderQuestionDialog(p kit.Palette, q kongproto.DevicesAskQuestion) {
+	tx := d.host.Tx()
+	t := kit.Theme()
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	name := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), q.Name)
 	open := true
 	notNow := func() { d.AnswerQuestion(q, false) }
-	d.askDialog(c, "devices-question-"+q.ID, &open, notNow, func(btnH float32) {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, questionTitle(tx, q)).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+	d.askDialog("devices-question-"+q.ID, &open, notNow, func(btnH float32) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(live.Of(func() string { return questionTitle(tx, q) })).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
 			detail := tx.DevicesQuestionAddDetail()
 			if q.Joining {
 				detail = tx.DevicesQuestionJoinDetail(name)
 			}
-			ui.Text(c, detail).FontSize(kit.FontBody).TextColor(p.Muted)
+			ui.Text(detail).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
 		})
-		ui.Column(c.Key("devices-question-number")).FillWidth().Padding(14, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, kongproto.FormatAskNumber(q.Number)).FontSize(kit.FontFigure).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
-			ui.Text(c, tx.DevicesQuestionCheck(name)).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
+		ui.Column().Key("devices-question-number").Style(s.Width(s.Fill), s.Padding(14, 12), s.Radius(10), s.Background(trackColor), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.08)), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(kongproto.FormatAskNumber(q.Number)).Style(s.FontSize(kit.FontFigure), s.FontWeight(kit.WeightStrong), live.Style(func() s.Attr { return s.Font(d.host.MonoFontFamily()) }), s.TextColor(p.Text)).Selectable()
+			ui.Text(tx.DevicesQuestionCheck(name)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.TextAlign(s.Center))
 		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1)
-			kit.SettingsButton(c, "devices-question-not-now", p, tx.DevicesQuestionNotNow()).Height(btnH).
-				Disabled(d.Ask.Answering).OnClick(notNow)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			kit.SettingsButton("devices-question-not-now", p, tx.DevicesQuestionNotNow()).Style(s.Height(btnH)).
+				Disabled(live.Of(func() bool { return d.Ask.Answering })).OnClick(notNow)
 			label := tx.DevicesQuestionAdd()
 			if q.Joining {
 				label = tx.DevicesQuestionJoin()
 			}
-			kit.SettingsPrimaryButton(c, "devices-question-accept", p, label).Height(btnH).
-				Disabled(d.Ask.Answering).OnClick(func() { d.AnswerQuestion(q, true) })
+			kit.SettingsPrimaryButton("devices-question-accept", p, label).Style(s.Height(btnH)).
+				Disabled(live.Of(func() bool { return d.Ask.Answering })).OnClick(func() { d.AnswerQuestion(q, true) })
 		})
 	})
 }
 
 // renderLinkConfirmDialog asks "Join {device}'s devices?" before a link
 // joins.
-func (d *Controller) renderLinkConfirmDialog(c *ui.Context, p kit.Palette) {
-	tx := d.host.Tx(c)
+func (d *Controller) renderLinkConfirmDialog(p kit.Palette) {
+	tx := d.host.Tx()
 	st := &d.Ask.Link
-	d.askDialog(c, "devices-link-confirm", &st.Open, d.closeLinkConfirm, func(btnH float32) {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.DevicesLinkJoinTitle(st.Name)).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Text(c, tx.DevicesLinkJoinDetail()).FontSize(kit.FontBody).TextColor(p.Muted)
+	d.askDialog("devices-link-confirm", &st.Open, d.closeLinkConfirm, func(btnH float32) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(tx.DevicesLinkJoinTitle(st.Name)).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+			ui.Text(tx.DevicesLinkJoinDetail()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
 		})
-		if st.Err != "" {
-			kit.ServerErrorRow(c, "devices-link-err", p, tx, st.Err, func() {
-				st.Err = ""
-				d.host.InvalidateAllWindows()
+		live.Show(func() bool { return st.Err != "" }, func() {
+			live.View(func() {
+				kit.ServerErrorRow("devices-link-err", p, tx, live.Read(func() string { return st.Err }), func() {
+					st.Err = ""
+					d.host.InvalidateAllWindows()
+				})
 			})
-		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1)
-			kit.SettingsButton(c, "devices-link-cancel", p, tx.ServerCancel()).Height(btnH).OnClick(d.closeLinkConfirm)
-			label := tx.DevicesJoinSubmit()
-			if st.Saving {
-				label = tx.DevicesJoinJoining()
-			}
-			kit.SettingsPrimaryButton(c, "devices-link-join", p, label).Height(btnH).
-				Disabled(st.Saving).OnClick(d.confirmLinkJoin)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			kit.SettingsButton("devices-link-cancel", p, tx.ServerCancel()).Style(s.Height(btnH)).OnClick(d.closeLinkConfirm)
+			label := live.Of(func() string {
+				if st.Saving {
+					return tx.DevicesJoinJoining()
+				}
+				return tx.DevicesJoinSubmit()
+			})
+			live.View(func() {
+				kit.SettingsPrimaryButton("devices-link-join", p, live.Read(label)).Style(s.Height(btnH)).
+					Disabled(live.Of(func() bool { return st.Saving })).OnClick(d.confirmLinkJoin)
+			})
 		})
 	})
 }

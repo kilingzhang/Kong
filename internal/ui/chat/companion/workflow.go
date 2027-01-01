@@ -4,10 +4,12 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -62,7 +64,7 @@ func WorkflowProgressSummary(tx locales.Messages, wf *agentproto.SubagentWorkflo
 	return tx.AgentWorkflowProgressCount(settled, total)
 }
 
-func workflowMemberStatusTone(p kit.Palette, tones kit.AgentTones, state string) ui.Color {
+func workflowMemberStatusTone(p kit.Palette, tones kit.AgentTones, state string) s.Color {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "queued":
 		return tones.Tertiary
@@ -98,15 +100,18 @@ func workflowMemberStatusLabel(tx locales.Messages, state string) string {
 
 // renderWorkflowMemberMark draws an agent of a workflow, which is the same
 // character on its own page. It is pale until its turn comes.
-func (ctrl *Controller) renderWorkflowMemberMark(c *ui.Context, ag agentproto.SubagentWorkflowAgent, size float32) {
-	seed := firstNonEmptyString(kit.SubagentSeed(agentproto.SubagentStateMeta{SubagentID: ag.AgentID, SessionID: ag.ChildSessionID}), ag.Label)
-	if sess, ok := ctrl.ResolveSubagentSession(ag.ChildSessionID, ""); ok {
-		seed = kit.HelperSeed(&sess)
-	}
-	face := kit.RenderHelperFace(c, seed, ag.State, size)
-	if ag.State == "queued" {
-		face.Opacity(.45)
-	}
+func (ctrl *Controller) renderWorkflowMemberMark(ag agentproto.SubagentWorkflowAgent) {
+	live.From(func() string {
+		if sess, ok := ctrl.ResolveSubagentSession(ag.ChildSessionID, ""); ok {
+			return kit.HelperSeed(&sess)
+		}
+		return firstNonEmptyString(kit.SubagentSeed(agentproto.SubagentStateMeta{SubagentID: ag.AgentID, SessionID: ag.ChildSessionID}), ag.Label)
+	}, func(seed string) {
+		face := kit.RenderHelperFace(seed, live.Just(ag.State), 18)
+		if ag.State == "queued" {
+			face.Style(s.Opacity(.45))
+		}
+	})
 }
 
 func (ctrl *Controller) formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWorkflowAgent) string {
@@ -126,86 +131,55 @@ func (ctrl *Controller) formatWorkflowMemberMetrics(tx locales.Messages, ag agen
 }
 
 type subagentRowElemArgs struct {
-	p          kit.Palette
-	tx         locales.Messages
-	rowKey     string
-	title      string
-	statusText string
-	blockID    string
-	targetID   string
-	canOpen    bool
-	isWorkflow bool
-	minHeight  float32
-	twoColumn  bool
-	gutterMode uint8
-	flushRight bool
+	p                 kit.Palette
+	tx                locales.Messages
+	rowKey            string
+	title, statusText func() string
+	blockID           string
+	targetID          string
+	isWorkflow        func() bool
+	minHeight         float32
+	twoColumn         bool
+	gutterMode        uint8
+	flushRight        func() bool
 }
 
-func (ctrl *Controller) buildSubagentRowElement(c *ui.Context, args subagentRowElemArgs) (el ui.Element, hovered, pressed bool) {
-	padY := float32(3)
-	padL := float32(6)
-	padR := float32(6)
-	marginL := float32(-6)
-	marginR := float32(0)
+// buildSubagentRowElement makes the row of a helper: a button where there is a
+// chat of it to open.
+func (ctrl *Controller) buildSubagentRowElement(args subagentRowElemArgs) ui.Element {
+	padY, padL, marginL := float32(3), float32(6), float32(-6)
 	if args.twoColumn {
 		padY = 2
 	}
 	if args.gutterMode == 1 {
-		padL = 4
-		padR = 6
-		marginL = -4
-		if args.flushRight {
-			marginR = -6
-		}
-	} else if args.gutterMode == 2 || (args.twoColumn && args.gutterMode == 0) {
-		padL = 6
-		padR = 6
-		marginL = -6
-		if args.flushRight {
-			marginR = -6
-		}
+		padL, marginL = 4, -4
 	}
-	if args.canOpen {
-		openHint := args.tx.AgentSubagentOpenHint()
-		if args.isWorkflow {
-			openHint = args.tx.AgentWorkflowOpenHint()
-		}
-		btn := ui.ButtonBase(c.Key(args.rowKey)).MinWidth(0).
-			MinHeight(args.minHeight).Radius(7).Padding(padY, padR, padY, padL).Margin(0, marginR, 0, marginL).
-			Gap(4).AlignItems(ui.Center).Justify(ui.Start).
-			Label(args.title + " · " + args.statusText).
-			Description(openHint)
-		if args.twoColumn {
-			btn.Grow(1)
-		} else {
-			btn.MaxWidthPercent(100).Shrink(1)
-		}
-		if btn.Pressed() {
-			btn.Background(args.p.Pressed)
-			pressed = true
-		} else if btn.Hovered() {
-			btn.Background(args.p.Hover)
-			hovered = true
-		}
-		targetID := args.targetID
-		blockID := args.blockID
-		btn.OnClick(func() {
-			if targetID != "" {
-				ctrl.OpenSubagentPane(targetID, blockID)
-				c.Services().Invalidate()
+	reaches := args.gutterMode == 1 || args.gutterMode == 2 || (args.twoColumn && args.gutterMode == 0)
+	look := s.Of(s.MinWidth(0), s.MinHeight(args.minHeight), s.Radius(7), s.Padding(padY, 6, padY, padL), s.Gap(4), s.Align(s.Center), s.Justify(s.Start),
+		live.Style(func() s.Attr {
+			if reaches && args.flushRight() {
+				return s.Margin(0, -6, 0, marginL)
 			}
-		})
-		return btn, hovered, pressed
-	}
-	row := ui.Row(c.Key(args.rowKey)).MinWidth(0).
-		MinHeight(args.minHeight).Radius(7).Padding(padY, padR, padY, padL).Margin(0, marginR, 0, marginL).
-		Gap(4).AlignItems(ui.Center).Justify(ui.Start)
+			return s.Margin(0, 0, 0, marginL)
+		}))
 	if args.twoColumn {
-		row.Grow(1)
+		look = s.Of(look, s.Grow(1))
 	} else {
-		row.MaxWidthPercent(100).Shrink(1)
+		look = s.Of(look, s.MaxWidth(s.Percent(100)), s.Shrink(1))
 	}
-	return row, false, false
+	if args.targetID == "" {
+		return ui.Row().Key(args.rowKey).Style(look)
+	}
+	return ui.ButtonBase().Key(args.rowKey).
+		Style(look, s.Hover(s.Background(args.p.Hover)), s.Pressed(s.Background(args.p.Pressed))).
+		Label(live.Of(func() string { return args.title() + " · " + args.statusText() })).
+		Description(live.Of(func() string {
+			if args.isWorkflow() {
+				return args.tx.AgentWorkflowOpenHint()
+			}
+			return args.tx.AgentSubagentOpenHint()
+		})).
+		OnClick(func() { ctrl.OpenSubagentPane(args.targetID, args.blockID) })
 }
 
 func workflowAgentsForPhase(wf *agentproto.SubagentWorkflowMeta, ph agentproto.SubagentWorkflowPhase) []agentproto.SubagentWorkflowAgent {
@@ -249,418 +223,378 @@ func workflowUnphasedAgents(wf *agentproto.SubagentWorkflowMeta) []agentproto.Su
 }
 
 func (ctrl *Controller) renderWorkflowOpeningMemberRow(
-	c *ui.Context,
+
 	args WorkflowOpeningBlockArgs,
 	ag agentproto.SubagentWorkflowAgent,
 	rowKey string,
 ) {
 	t, p, tones, tx := args.Theme, args.Palette, args.Tones, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
-	agentLabel := citation.PromptDisplayText(ag.Label)
-	statusLabel := workflowMemberStatusLabel(tx, ag.State)
+	agentLabel := live.Of(func() string { return citation.PromptDisplayText(ag.Label) })
+	statusLabel := live.Of(func() string { return workflowMemberStatusLabel(tx, ag.State) })
 	tone := workflowMemberStatusTone(p, tones, ag.State)
-	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
+	metrics := live.Of(func() string { return ctrl.formatWorkflowMemberMetrics(tx, ag) })
 
 	var rowEl ui.Element
 	if canOpen {
-		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
-			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
-			Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-			Label(cleanAgentLabel(agentLabel) + " · " + statusLabel).
+		btn := ui.ButtonBase().Key(rowKey).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(28)), s.Radius(7), s.Padding(4, 8, 4, 8), s.Gap(6), s.Align(s.Center), s.Justify(s.Start)).
+			Label(live.Of(func() string { return cleanAgentLabel(agentLabel()) + " · " + statusLabel() })).
 			Description(tx.AgentWorkflowMemberOpenHint())
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
-		}
+		btn.Style(s.Hover(s.Background(p.Hover)))
+		btn.Style(s.Pressed(s.Background(p.Pressed)))
 		childID := ag.ChildSessionID
 		blkID := args.BlockID
 		btn.OnClick(func() {
 			ctrl.OpenSubagentPane(childID, blkID)
-			c.Services().Invalidate()
 		})
 		rowEl = btn
 	} else {
-		rowEl = ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).
-			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
-			Gap(6).AlignItems(ui.Center).Justify(ui.Start)
+		rowEl = ui.Row().Key(rowKey).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(28)), s.Radius(7), s.Padding(4, 8, 4, 8), s.Gap(6), s.Align(s.Center), s.Justify(s.Start))
 	}
 
 	rowEl.Children(func() {
-		ctrl.renderWorkflowMemberMark(c, ag, 18)
-		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
-			md.Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			ui.Text(c, cleanAgentLabel(agentLabel)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		}
-		if metrics != "" {
-			ui.Text(c, metrics).FontSize(kit.FontCaption).TextColor(tones.Tertiary).FontFeatures("tnum").
-				SingleLine().Shrink(0)
-		}
-		ui.Text(c, statusLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).
-			SingleLine().Shrink(0)
+		ctrl.renderWorkflowMemberMark(ag)
+		ctrl.agentLine(args.BlockID, agentLabel, live.Just(p.Text))
+		live.Show(func() bool { return metrics() != "" }, func() {
+			ui.Text(metrics).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		})
+		ui.Text(statusLabel).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tone), s.SingleLine(true), s.NoShrink(true))
 		if canOpen {
-			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronRightIcon.StandardView(tones.Tertiary).Style(s.NoShrink(true))
 		}
 	})
 
-	elapsedLabel := ""
+	elapsed := ""
 	if ag.DurationMs > 0 {
-		elapsedLabel = ctrl.host.FormatWorkDuration(ag.DurationMs)
+		elapsed = ctrl.host.FormatWorkDuration(ag.DurationMs)
 	}
-	ctrl.renderSubagentCard(c, rowEl, subagentTooltipArgs{
-		t: t, p: p, tones: tones, tx: tx, title: ag.Label, model: ag.Model, effort: ag.Effort,
-		rowKey:      rowKey,
-		statusLabel: statusLabel, elapsedLabel: elapsedLabel,
-		blockID:      args.BlockID,
-		promptSource: ag.Prompt,
-		resultSource: firstNonEmptyString(ag.Result, ag.Prompt),
-		status:       ag.State,
+	ctrl.renderSubagentCard(rowEl, subagentCardArgs{
+		t: t, p: p, tones: tones, tx: tx, rowKey: rowKey, blockID: args.BlockID, elapsed: live.Just(elapsed),
+		now: live.Just(subagentCardText{
+			title: ag.Label, model: ag.Model, effort: ag.Effort, status: ag.State, statusLabel: statusLabel(),
+			prompt: ag.Prompt, result: firstNonEmptyString(ag.Result, ag.Prompt),
+		}),
 	})
 }
 
 func (ctrl *Controller) renderWorkflowOpeningPhaseSection(
-	c *ui.Context,
+
 	args WorkflowOpeningBlockArgs,
-	title string,
-	members []agentproto.SubagentWorkflowAgent,
+	title func() string,
+	members func() []agentproto.SubagentWorkflowAgent,
 	phaseKey string,
 ) {
-	if len(members) == 0 && title == "" {
-		return
-	}
-	tones, tx := args.Tones, args.Tx
-	settled := 0
-	for _, ag := range members {
-		if agentproto.IsWorkflowMemberSettled(ag.State) {
-			settled++
-		}
-	}
-	ui.Column(c.Key(phaseKey)).FillWidth().MinWidth(0).Gap(3).Children(func() {
-		if title != "" {
-			ui.Row(c).FillWidth().Padding(2, 4, 2, 4).Gap(6).AlignItems(ui.Center).Children(func() {
-				if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, tones.Secondary); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	live.Show(func() bool { return len(members()) != 0 || title() != "" }, func() {
+		tones, tx := args.Tones, args.Tx
+		settled := live.Of(func() int {
+			settled := 0
+			for _, ag := range members() {
+				if agentproto.IsWorkflowMemberSettled(ag.State) {
+					settled++
 				}
-				if len(members) > 0 {
-					ui.Text(c, tx.AgentWorkflowProgressCount(settled, len(members))).
-						FontSize(kit.FontCaption).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
+			}
+			return settled
+		})
+		ui.Column().Key(phaseKey).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(3)).Children(func() {
+			live.Show(func() bool { return title() != "" }, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4, 2, 4), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ctrl.agentLine(args.BlockID, title, live.Just(tones.Secondary))
+					live.Show(func() bool { return len(members()) > 0 }, func() {
+						ui.Text(live.Of(func() string { return tx.AgentWorkflowProgressCount(settled(), len(members())) })).
+							Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+					})
+				})
 			})
-		}
-		for _, ag := range members {
-			ctrl.renderWorkflowOpeningMemberRow(c, args, ag, phaseKey+"-ag-"+strconv.Itoa(ag.Index))
-		}
+			for _, ag := range live.Read(members) {
+				ctrl.renderWorkflowOpeningMemberRow(args, ag, phaseKey+"-ag-"+strconv.Itoa(ag.Index))
+			}
+		})
 	})
 }
 
 // RenderWorkflowOpeningBlock draws a structured workflow overview card with phases, agents, and collapsible script.
-func (ctrl *Controller) RenderWorkflowOpeningBlock(c *ui.Context, args WorkflowOpeningBlockArgs) {
-	if ctrl == nil {
-		return
-	}
-	p, tones, tx, sess := args.Palette, args.Tones, args.Tx, args.Session
-	var wf *agentproto.SubagentWorkflowMeta
-	if sess.ProviderSubagent != nil {
-		wf = sess.ProviderSubagent.Workflow
-	}
-	cardKey := "wf-opening-" + firstNonEmptyString(args.ScriptKey, sess.ID, "card")
-	title := FormatSubagentSessionTitle(sess)
-	if title == "" {
-		title = tx.AgentWorkflowLabel()
-	}
-	summary := WorkflowProgressSummary(tx, wf)
-	var aggParts []string
-	if wf != nil {
-		if wf.ToolCalls > 0 {
-			aggParts = append(aggParts, tx.AgentWorkflowToolCallsCount(wf.ToolCalls))
+func (ctrl *Controller) RenderWorkflowOpeningBlock(args WorkflowOpeningBlockArgs) {
+	live.View(func() {
+		if ctrl == nil {
+			return
 		}
-		if wf.TotalTokens > 0 {
-			aggParts = append(aggParts, kit.FormatCompactTokenCount(wf.TotalTokens)+" tok")
-		}
-		if wf.DurationMs > 0 {
-			if dur := ctrl.host.FormatWorkDuration(wf.DurationMs); dur != "" {
-				aggParts = append(aggParts, dur)
+		p := args.Palette
+		tones := args.Tones
+		tx := args.Tx
+		sess := live.Of(args.Session)
+		wf := live.Of(func() *agentproto.SubagentWorkflowMeta {
+			if sess().ProviderSubagent != nil {
+				return sess().ProviderSubagent.Workflow
 			}
-		}
-	}
-
-	card := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(10).
-		Padding(10, 12, 10, 12).Gap(8).
-		Background(tones.CardBg).Border(0.5, tones.CardBorder)
-	card.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			badge := ui.Box(c).Padding(2, 7).Radius(99).
-				Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
-			badge.Children(func() {
-				ui.Text(c, tx.AgentWorkflowLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
-			})
-			if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, p.Text); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			return nil
+		})
+		cardKey := live.Of(func() string { return "wf-opening-" + firstNonEmptyString(args.ScriptKey, sess().ID, "card") })
+		title := live.Of(func() string {
+			title := FormatSubagentSessionTitle(sess())
+			if title == "" {
+				title = tx.AgentWorkflowLabel()
 			}
-			if len(aggParts) > 0 {
-				ui.Text(c, strings.Join(aggParts, " · ")).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
-					FontFeatures("tnum").SingleLine().Shrink(0)
+			return title
+		})
+		summary := live.Of(func() string { return WorkflowProgressSummary(tx, wf()) })
+		aggParts := live.Of(func() []string {
+			var aggParts []string
+			if wf() != nil {
+				if wf().ToolCalls > 0 {
+					aggParts = append(aggParts, tx.AgentWorkflowToolCallsCount(wf().ToolCalls))
+				}
+				if wf().TotalTokens > 0 {
+					aggParts = append(aggParts, kit.FormatCompactTokenCount(wf().TotalTokens)+" tok")
+				}
+				if wf().DurationMs > 0 {
+					if dur := ctrl.host.FormatWorkDuration(wf().DurationMs); dur != "" {
+						aggParts = append(aggParts, dur)
+					}
+				}
 			}
-			if summary != "" {
-				ui.Text(c, summary).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
-					FontFeatures("tnum").SingleLine().Shrink(0)
-			}
+			return aggParts
 		})
 
-		if wf == nil || (len(wf.Phases) == 0 && len(wf.Agents) == 0) {
-			ui.Text(c, tx.AgentWorkflowMembersEmpty()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).Padding(2, 4)
-		} else {
-			for _, ph := range wf.Phases {
-				members := workflowAgentsForPhase(wf, ph)
-				ctrl.renderWorkflowOpeningPhaseSection(c, args, ph.Title, members, cardKey+"-ph-"+strconv.Itoa(ph.Index))
-			}
-			if unphased := workflowUnphasedAgents(wf); len(unphased) > 0 {
-				hdr := ""
-				if len(wf.Phases) > 0 {
-					hdr = tx.AgentWorkflowUnphasedLabel()
-				}
-				ctrl.renderWorkflowOpeningPhaseSection(c, args, hdr, unphased, cardKey+"-unphased")
-			}
-		}
+		card := ui.Column().Key(live.Read(cardKey)).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(10), s.Padding(10, 12, 10, 12), s.Gap(8), s.Background(tones.CardBg), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder))
+		card.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+				badge := ui.Box().Style(s.Padding(2, 7), s.Radius(99), s.Background(p.Accent.Alpha(0.12)), s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.28)), s.NoShrink(true))
+				badge.Children(func() {
+					ui.Text(tx.AgentWorkflowLabel()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
+				})
+				ctrl.agentLine(args.BlockID, title, live.Just(p.Text))
+				live.Show(func() bool { return len(aggParts()) > 0 }, func() {
+					ui.Text(live.Of(func() string { return strings.Join(aggParts(), " · ") })).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+				})
+				live.Show(func() bool { return summary() != "" }, func() {
+					ui.Text(summary).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(tones.Secondary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+				})
+			})
 
-		scriptText := strings.TrimSpace(args.ScriptText)
-		if scriptText != "" {
-			sKey := firstNonEmptyString(args.ScriptKey, "wf-script:"+sess.ID)
-			expanded := ctrl.host.ExpandedScriptOpen(sess.ID, sKey)
-			label := tx.AgentWorkflowScriptShow()
-			if expanded {
-				label = tx.AgentWorkflowScriptHide()
-			}
-			toggleBtn := ui.ButtonBase(c.Key(cardKey+"-script-toggle")).MaxWidthPercent(100).MinWidth(0).
-				Height(24).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
-				Label(label)
-			if toggleBtn.Hovered() {
-				toggleBtn.Background(p.Hover)
-			} else if toggleBtn.Pressed() {
-				toggleBtn.Background(p.Pressed)
-			}
-			toggleBtn.Children(func() {
-				col := tones.Secondary
-				if toggleBtn.Hovered() || toggleBtn.Pressed() {
-					col = p.Text
+			live.Show(func() bool { return wf() == nil || (len(wf().Phases) == 0 && len(wf().Agents) == 0) }, func() {
+				ui.Text(tx.AgentWorkflowMembersEmpty()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.Padding(2, 4))
+			}, func() {
+				for _, ph := range live.Read(func() []agentproto.SubagentWorkflowPhase { return wf().Phases }) {
+					members := live.Of(func() []agentproto.SubagentWorkflowAgent { return workflowAgentsForPhase(wf(), ph) })
+					ctrl.renderWorkflowOpeningPhaseSection(args, live.Just(ph.Title), members, live.Read(func() string { return cardKey() + "-ph-" + strconv.Itoa(ph.Index) }))
 				}
-				ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
-				rot := float32(90)
-				if expanded {
-					rot = -90
-				}
-				kit.RenderDisclosureChevron(c, 11, 1, rot, col)
-			})
-			toggleBtn.OnClick(func() {
-				ctrl.host.TouchHapticSelection(c)
-				ctrl.host.ToggleExpandedScript(sess.ID, sKey)
-				c.Services().Invalidate()
-			})
-			if expanded {
-				ui.Box(c.Key(cardKey+"-script-body")).FillWidth().MinWidth(0).Radius(8).
-					Padding(8, 10, 8, 10).
-					Background(p.Text.Alpha(0.04)).Border(0.5, tones.CardBorder).
-					Children(func() {
-						ui.Text(c, scriptText).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).
-							TextColor(tones.Secondary).MinWidth(0)
+				if unphased := live.Read(func() []agentproto.SubagentWorkflowAgent { return workflowUnphasedAgents(wf()) }); len(unphased) > 0 {
+					hdr := live.Of(func() string {
+						if len(wf().Phases) > 0 {
+							return tx.AgentWorkflowUnphasedLabel()
+						}
+						return ""
 					})
-			}
-		}
+					ctrl.renderWorkflowOpeningPhaseSection(args, hdr, live.Just(unphased), live.Read(func() string { return cardKey() + "-unphased" }))
+				}
+			})
+
+			scriptText := live.Of(func() string { return strings.TrimSpace(args.ScriptText()) })
+			live.Show(func() bool { return scriptText() != "" }, func() {
+				sKey := live.Of(func() string { return firstNonEmptyString(args.ScriptKey, "wf-script:"+sess().ID) })
+				expanded := live.Of(func() bool { return ctrl.host.ExpandedScriptOpen(sess().ID, sKey()) })
+				label := live.Of(func() string {
+					if expanded() {
+						return tx.AgentWorkflowScriptHide()
+					}
+					return tx.AgentWorkflowScriptShow()
+				})
+				toggleBtn := ui.ButtonBase().Key(cardKey()+"-script-toggle").Style(s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Height(24), s.Padding(0, 6), s.Radius(6), s.Gap(4), s.Align(s.Center)).
+					Label(label)
+				toggleBtnOver := kit.Over(toggleBtn)
+				toggleBtnDown := kit.Down(toggleBtn)
+				toggleBtn.Style(s.Hover(s.Background(p.Hover)))
+				toggleBtn.Style(s.Pressed(s.Background(p.Pressed)))
+				toggleBtn.Children(func() {
+					col := live.Of(func() s.Color {
+						if toggleBtnOver() || toggleBtnDown() {
+							return p.Text
+						}
+						return tones.Secondary
+					})
+					ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(col), s.SingleLine(true))
+					rot := live.Of(func() float32 {
+						if expanded() {
+							return -90
+						}
+						return 90
+					})
+					live.View(func() {
+						kit.RenderDisclosureChevron(11, 1, live.Read(rot), col)
+					})
+				})
+				toggleBtn.OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					ctrl.host.ToggleExpandedScript(sess().ID, sKey())
+				})
+				live.Show(expanded, func() {
+					ui.Box().Key(cardKey()+"-script-body").Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(8), s.Padding(8, 10, 8, 10), s.Background(p.Text.Alpha(0.04)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder)).
+						Children(func() {
+							ui.Text(scriptText).Style(live.Style(func() s.Attr { return s.Font(ctrl.host.MonoFontFamily()) }), s.FontSize(kit.FontLabel), s.TextColor(tones.Secondary), s.MinWidth(0))
+						})
+				})
+			})
+		})
 	})
 }
 
 func (ctrl *Controller) renderTDWorkflowMemberRow(
-	c *ui.Context, args WorkflowLineageRowArgs, ag agentproto.SubagentWorkflowAgent, key string,
+	args WorkflowLineageRowArgs, ag agentproto.SubagentWorkflowAgent, key string,
 ) {
 	p, tones, surf, tx := args.Palette, args.Tones, args.Surface, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
-	agentLabel := citation.PromptDisplayText(ag.Label)
-	statusLabel := workflowMemberStatusLabel(tx, ag.State)
-	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
+	agentLabel := live.Of(func() string { return citation.PromptDisplayText(ag.Label) })
+	statusLabel := live.Of(func() string { return workflowMemberStatusLabel(tx, ag.State) })
+	metrics := live.Of(func() string { return ctrl.formatWorkflowMemberMetrics(tx, ag) })
 
 	var rowEl ui.Element
 	if canOpen {
-		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(cleanAgentLabel(agentLabel)).
-			Tooltip(tx.AgentWorkflowMemberOpenHint() + " · " + statusLabel)
-		kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
-			Palette:       p,
-			Surface:       surf,
-			DisableMotion: ctrl.host.MotionDisabled(c),
-			MinHeight:     ctrl.host.TouchControlSize(c, 34),
-			OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
+		btn := ui.ButtonBase().Key(key).Style(s.Width(s.Fill)).Label(live.Of(func() string { return cleanAgentLabel(agentLabel()) })).
+			Tooltip(live.Of(func() string { return tx.AgentWorkflowMemberOpenHint() + " · " + statusLabel() }))
+		kit.StyleThreadDetailsRow(btn, kit.ThreadDetailsRowOpts{
+			Palette:   p,
+			Surface:   surf,
+			MinHeight: kit.WorkspaceControlSize(34),
+			OnHaptic:  func() { kit.PlayTouchHapticSelection() },
 		})
 		btn.OnClick(func() {
 			ctrl.host.DismissTDTransient(args.BlockID)
 			ctrl.OpenSubagentPane(ag.ChildSessionID, args.BlockID)
-			c.Services().Invalidate()
 		})
 		rowEl = btn
 	} else {
-		rowEl = ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(4, 8).Gap(6).AlignItems(ui.Center)
+		rowEl = ui.Row().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(4, 8), s.Gap(6), s.Align(s.Center))
 	}
 	rowEl.Children(func() {
-		ctrl.renderWorkflowMemberMark(c, ag, 18)
-		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
-			md.Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			ui.Text(c, cleanAgentLabel(agentLabel)).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		}
-		if metrics != "" {
-			ui.Text(c, metrics).FontSize(kit.FontCaption).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-		}
+		ctrl.renderWorkflowMemberMark(ag)
+		ctrl.agentLine(args.BlockID, agentLabel, live.Just(p.Text))
+		live.Show(func() bool { return metrics() != "" }, func() {
+			ui.Text(metrics).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		})
 		if ag.State == "failed" {
-			ui.Text(c, statusLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine().Shrink(0)
+			ui.Text(statusLabel).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(p.Danger), s.SingleLine(true), s.NoShrink(true))
 		}
 		if canOpen {
-			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronRightIcon.StandardView(tones.Tertiary).Style(s.NoShrink(true))
 		}
 	})
 }
 
 // RenderTDWorkflowLineageRow draws an expandable workflow hierarchy row inside Thread Details.
-func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowLineageRowArgs) {
-	if ctrl == nil {
-		return
-	}
-	p, tones, surf, tx, blockID, sub := args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Session
-	subSt := ""
-	var wf *agentproto.SubagentWorkflowMeta
-	if sub.ProviderSubagent != nil {
-		subSt = sub.ProviderSubagent.Status
-		wf = sub.ProviderSubagent.Workflow
-	}
-	subStatus := firstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
-	active := agentproto.IsSubagentActiveStatus(subStatus) || sub.Status == "running"
-	subTitle := FormatSubagentSessionTitle(sub)
-	wfSummary := WorkflowProgressSummary(tx, wf)
-
-	isOpen := ctrl.host.TDWorkflowExpanded(blockID, sub.ID, active)
-
-	ui.Column(c.Key("td-wf-col-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
-		ui.Row(c.Key("td-wf-row-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
-			expBtn := ui.ButtonBase(c.Key("td-wf-toggle-"+blockID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
-				Label(tx.AgentWorkflowExpandHint()).Tooltip(tx.AgentWorkflowExpandHint())
-			if expBtn.Hovered() {
-				expBtn.Background(p.Hover)
-			}
-			expBtn.Children(func() {
-				rot := float32(0)
-				if isOpen {
-					rot = 90
-				}
-				ui.Box(c).Size(12, 12).Center().Rotate(rot).Children(func() {
-					kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
-				})
-			})
-			expBtn.OnClick(func() {
-				ctrl.host.ToggleTDWorkflowExpanded(blockID, sub.ID, !isOpen)
-				c.Services().Invalidate()
-			})
-
-			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blockID + "-" + sub.ID)).
-				Grow(1).MinWidth(0).Label(cleanAgentLabel(subTitle)).
-				Tooltip(tx.AgentWorkflowOpenHint() + " · " + SubagentStatusLabel(tx, subStatus))
-			kit.StyleThreadDetailsRow(c, openBtn, kit.ThreadDetailsRowOpts{
-				Palette:       p,
-				Surface:       surf,
-				DisableMotion: ctrl.host.MotionDisabled(c),
-				MinHeight:     ctrl.host.TouchControlSize(c, 34),
-				OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
-			})
-			openBtn.Children(func() {
-				kit.RenderStatusDot(c, 6, SubagentStatusTone(p, tones, subStatus))
-				if md, ok := ctrl.renderAgentLine(c, blockID, subTitle, p.Text); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, cleanAgentLabel(subTitle)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				}
-				if wfSummary != "" {
-					ui.Text(c, wfSummary).FontSize(kit.FontCaption).TextColor(tones.Tertiary).FontFeatures("tnum").
-						SingleLine().Shrink(0)
-				}
-				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			})
-			openBtn.OnClick(func() {
-				ctrl.host.DismissTDTransient(blockID)
-				ctrl.OpenSubagentPane(sub.ID, blockID)
-				c.Services().Invalidate()
-			})
-
-			if active {
-				stopBtn := ui.ButtonBase(c.Key("td-wf-stop-"+blockID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
-					Label(tx.AgentSubagentStopAction()).Tooltip(tx.AgentWorkflowStopHint())
-				if stopBtn.Hovered() {
-					stopBtn.Background(p.Danger.Alpha(0.12))
-				}
-				stopBtn.Children(func() {
-					kit.AgentStopIcon.StandardView(c, p.Danger)
-				})
-				stopBtn.OnClick(func() {
-					ctrl.host.InterruptTurn(sub.ID)
-					c.Services().Invalidate()
-				})
-			}
-		})
-
-		if isOpen && wf != nil {
-			ui.Column(c.Key("td-wf-tree-"+blockID+"-"+sub.ID)).FillWidth().MinWidth(0).Padding(0, 0, 2, 16).Gap(2).Children(func() {
-				for _, ph := range wf.Phases {
-					members := workflowAgentsForPhase(wf, ph)
-					phKey := sub.ID + ":" + strconv.Itoa(ph.Index)
-					phOpen := ctrl.host.TDWorkflowPhaseOpen(blockID, phKey)
-					phDone := 0
-					for _, m := range members {
-						if agentproto.IsWorkflowMemberSettled(m.State) {
-							phDone++
-						}
-					}
-					phBtn := ui.ButtonBase(c.Key("td-wf-ph-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).
-						Radius(6).Padding(3, 6, 3, 6).Gap(5).AlignItems(ui.Center).Label(cleanAgentLabel(ph.Title))
-					if phBtn.Hovered() {
-						phBtn.Background(p.Hover)
-					}
-					phBtn.Children(func() {
-						rot := float32(0)
-						if phOpen {
-							rot = 90
-						}
-						ui.Box(c).Size(10, 10).Center().Rotate(rot).Shrink(0).Children(func() {
-							kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
-						})
-						if md, ok := ctrl.renderAgentLine(c, blockID, ph.Title, tones.Secondary); ok {
-							md.Grow(1).Shrink(1).MinWidth(0)
-						} else {
-							ui.Text(c, cleanAgentLabel(ph.Title)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						}
-						ui.Text(c, tx.AgentWorkflowProgressCount(phDone, len(members))).FontSize(kit.FontCaption).
-							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-					})
-					phBtn.OnClick(func() {
-						ctrl.host.ToggleTDWorkflowPhaseOpen(blockID, phKey, !phOpen)
-						c.Services().Invalidate()
-					})
-					if phOpen {
-						ui.Column(c.Key("td-wf-ph-m-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).Padding(0, 0, 0, 10).Gap(1).Children(func() {
-							for _, m := range members {
-								ctrl.renderTDWorkflowMemberRow(c, args, m, "td-wf-ag-"+blockID+"-"+phKey+"-"+strconv.Itoa(m.Index))
-							}
-						})
-					}
-				}
-				for _, m := range workflowUnphasedAgents(wf) {
-					ctrl.renderTDWorkflowMemberRow(c, args, m, "td-wf-uag-"+blockID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
-				}
-			})
+func (ctrl *Controller) RenderTDWorkflowLineageRow(args WorkflowLineageRowArgs) {
+	live.View(func() {
+		if ctrl == nil {
+			return
 		}
+		p, tones, surf, tx, blockID, sub := args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Session
+		subSt := live.Of(func() string {
+			if sub.ProviderSubagent != nil {
+				return sub.ProviderSubagent.Status
+			}
+			return ""
+		})
+		wf := live.Of(func() *agentproto.SubagentWorkflowMeta {
+			if sub.ProviderSubagent != nil {
+				return sub.ProviderSubagent.Workflow
+			}
+			return nil
+		})
+		subStatus := live.Of(func() string { return firstNonEmptyString(subSt(), agentproto.SubagentStatusCompleted) })
+		active := live.Of(func() bool { return agentproto.IsSubagentActiveStatus(subStatus()) || sub.Status == "running" })
+		subTitle := live.Of(func() string { return FormatSubagentSessionTitle(sub) })
+		wfSummary := live.Of(func() string { return WorkflowProgressSummary(tx, wf()) })
+
+		isOpen := live.Of(func() bool { return ctrl.host.TDWorkflowExpanded(blockID, sub.ID, active()) })
+
+		ui.Column().Key("td-wf-col-"+blockID+"-"+sub.ID).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Key("td-wf-row-"+blockID+"-"+sub.ID).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(2), s.Align(s.Center)).Children(func() {
+				expBtn := ui.ButtonBase().Key("td-wf-toggle-"+blockID+"-"+sub.ID).Style(s.Width(22), s.Height(22), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+					Label(tx.AgentWorkflowExpandHint()).Tooltip(tx.AgentWorkflowExpandHint())
+				expBtn.Style(s.Hover(s.Background(p.Hover)))
+				expBtn.Children(func() {
+					ui.Box().Style(s.Width(12), s.Height(12), s.Align(s.Center), s.Justify(s.Center), s.When(isOpen, s.Rotate(90))).Children(func() {
+						kit.WSChevronRightIcon.StandardView(tones.Tertiary)
+					})
+				})
+				expBtn.OnClick(func() {
+					ctrl.host.ToggleTDWorkflowExpanded(blockID, sub.ID, !isOpen())
+				})
+
+				openBtn := ui.ButtonBase().Key("td-wf-open-"+blockID+"-"+sub.ID).
+					Style(s.Grow(1), s.MinWidth(0)).Label(live.Of(func() string { return cleanAgentLabel(subTitle()) })).
+					Tooltip(live.Of(func() string { return tx.AgentWorkflowOpenHint() + " · " + SubagentStatusLabel(tx, subStatus()) }))
+				kit.StyleThreadDetailsRow(openBtn, kit.ThreadDetailsRowOpts{
+					Palette:   p,
+					Surface:   surf,
+					MinHeight: kit.WorkspaceControlSize(34),
+					OnHaptic:  func() { kit.PlayTouchHapticSelection() },
+				})
+				openBtn.Children(func() {
+					kit.RenderStatusDot(6, live.Of(func() s.Color { return SubagentStatusTone(p, tones, subStatus()) }))
+					ctrl.agentLine(blockID, subTitle, live.Just(p.Text))
+					live.Show(func() bool { return wfSummary() != "" }, func() {
+						ui.Text(wfSummary).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+					})
+					kit.WSChevronRightIcon.StandardView(tones.Tertiary).Style(s.NoShrink(true))
+				})
+				openBtn.OnClick(func() {
+					ctrl.host.DismissTDTransient(blockID)
+					ctrl.OpenSubagentPane(sub.ID, blockID)
+				})
+
+				live.Show(active, func() {
+					stopBtn := ui.ButtonBase().Key("td-wf-stop-"+blockID+"-"+sub.ID).Style(s.Width(22), s.Height(22), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+						Label(tx.AgentSubagentStopAction()).Tooltip(tx.AgentWorkflowStopHint())
+					stopBtn.Style(s.Hover(s.Background(p.Danger.Alpha(0.12))))
+					stopBtn.Children(func() {
+						kit.AgentStopIcon.StandardView(p.Danger)
+					})
+					stopBtn.OnClick(func() {
+						ctrl.host.InterruptTurn(sub.ID)
+					})
+				})
+			})
+
+			live.Show(func() bool { return isOpen() && wf() != nil }, func() {
+				ui.Column().Key("td-wf-tree-"+blockID+"-"+sub.ID).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 0, 2, 16), s.Gap(2)).Children(func() {
+					for _, ph := range live.Read(func() []agentproto.SubagentWorkflowPhase { return wf().Phases }) {
+						members := live.Of(func() []agentproto.SubagentWorkflowAgent { return workflowAgentsForPhase(wf(), ph) })
+						phKey := sub.ID + ":" + strconv.Itoa(ph.Index)
+						phOpen := live.Of(func() bool { return ctrl.host.TDWorkflowPhaseOpen(blockID, phKey) })
+						phDone := live.Of(func() int {
+							phDone := 0
+							for _, m := range members() {
+								if agentproto.IsWorkflowMemberSettled(m.State) {
+									phDone++
+								}
+							}
+							return phDone
+						})
+						phBtn := ui.ButtonBase().Key("td-wf-ph-"+blockID+"-"+phKey).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(6), s.Padding(3, 6, 3, 6), s.Gap(5), s.Align(s.Center)).Label(live.Of(func() string { return cleanAgentLabel(ph.Title) }))
+						phBtn.Style(s.Hover(s.Background(p.Hover)))
+						phBtn.Children(func() {
+							ui.Box().Style(s.Width(10), s.Height(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.When(phOpen, s.Rotate(90))).Children(func() {
+								kit.WSChevronRightIcon.StandardView(tones.Tertiary)
+							})
+							ctrl.agentLine(blockID, live.Just(ph.Title), live.Just(tones.Secondary))
+							ui.Text(live.Of(func() string { return tx.AgentWorkflowProgressCount(phDone(), len(members())) })).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+						})
+						phBtn.OnClick(func() {
+							ctrl.host.ToggleTDWorkflowPhaseOpen(blockID, phKey, !phOpen())
+						})
+						live.Show(phOpen, func() {
+							ui.Column().Key("td-wf-ph-m-"+blockID+"-"+phKey).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 0, 0, 10), s.Gap(1)).Children(func() {
+								for _, m := range live.Read(members) {
+									ctrl.renderTDWorkflowMemberRow(args, m, "td-wf-ag-"+blockID+"-"+phKey+"-"+strconv.Itoa(m.Index))
+								}
+							})
+						})
+					}
+					for _, m := range live.Read(func() []agentproto.SubagentWorkflowAgent { return workflowUnphasedAgents(wf()) }) {
+						ctrl.renderTDWorkflowMemberRow(args, m, "td-wf-uag-"+blockID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
+					}
+				})
+			})
+		})
 	})
 }

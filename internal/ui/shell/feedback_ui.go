@@ -1,424 +1,283 @@
 package shell
 
 import (
-	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-type mobileCapturePromptDragKey struct{}
-
-type mobileCapturePromptDragState struct {
-	offset   ui.Point
-	prevOpen bool
-}
-
-func (ctl *Controller) RenderMobileCapturePromptOverlay(c *ui.Context, p kit.Palette) {
-	f := &ctl.Feedback
-	drag := ui.Local(c.Root(), mobileCapturePromptDragKey{}, func() mobileCapturePromptDragState {
-		return mobileCapturePromptDragState{}
-	})
-	if !f.Capture.CapturePromptVisible || f.Open || ctl.host.IsDesktopPlatform() {
-		drag.offset = ui.Point{}
-		drag.prevOpen = false
+// RenderMobileCapturePromptOverlay offers on a phone to report what a screenshot
+// or a recording shows that the user just made, for a moment.
+func (ctl *Controller) RenderMobileCapturePromptOverlay(p kit.Palette) {
+	if ctl.host.IsDesktopPlatform() {
 		return
 	}
-	now := c.Now()
-	if !f.Capture.CapturePromptExpiresAt.IsZero() {
-		if !now.Before(f.Capture.CapturePromptExpiresAt) {
-			f.Capture.CapturePromptVisible = false
-			f.Capture.CapturePromptExpiresAt = time.Time{}
-			drag.offset = ui.Point{}
-			drag.prevOpen = false
-			return
-		}
-		c.After(f.Capture.CapturePromptExpiresAt.Sub(now))
-	}
-
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	disableMotion := ctl.host.MotionDisabled(c) || c.Instant()
-	safeTop, safeRight, _, safeLeft := c.SafeArea()
-	winW, _ := c.Size()
-	availW := max(float32(280), winW-safeLeft-safeRight-24)
-	pillW := min(availW, float32(392))
-	pillLeft := safeLeft + (winW-safeLeft-safeRight-pillW)/2
-	pillTop := safeTop + 8
-
-	isRecording := f.Capture.CaptureTrigger == "screen_recording"
-	title := tx.FeedbackCaptureScreenshotTitle()
-	badgeIcon := kit.FileImageIcon
-	badgeTint := p.Accent
-	if isRecording {
-		title = tx.FeedbackCaptureRecordingTitle()
-		badgeIcon = kit.FileVideoIcon
-		badgeTint = p.Danger
-	}
-
-	const pillH = float32(52)
-	const pillRadius = pillH / 2
-	const dismissThreshold = float32(-22)
-
-	ui.Overlay(c, func() {
-		pill := ui.Row(c.Key("mobile-capture-prompt-card")).
-			Absolute().Left(pillLeft).Top(pillTop).ZIndex(1000).
-			Width(pillW).MinHeight(pillH).Padding(8, 10, 8, 9).Gap(9).
-			AlignItems(ui.Center)
-		kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{
-			Palette:       p,
-			Radius:        pillRadius,
-			Interactive:   true,
-			Desktop:       ctl.host.IsDesktopPlatform(),
-			GlassMaterial: *ctl.host.MaterialPtr() == 0,
-		})
-		kit.ApplyHD2DCrystalRim(pill, t.Dark, c.Preferences().HighContrast, p, pillRadius, 0.35)
-
-		if !drag.prevOpen {
-			drag.prevOpen = true
-			drag.offset = ui.Point{}
-			if !disableMotion {
-				pill.Jump("capture-prompt-enter-y", -18)
-			} else {
-				pill.Jump("capture-prompt-enter-y", 0)
+	c, f := ui.Current(), &ctl.Feedback
+	live.Sync(func() {
+		if f.Capture.CapturePromptVisible && !f.Capture.CapturePromptExpiresAt.IsZero() {
+			if left := f.Capture.CapturePromptExpiresAt.Sub(c.Now()); left > 0 {
+				live.Again(left)
+				return
 			}
+			f.Capture.CapturePromptVisible, f.Capture.CapturePromptExpiresAt = false, time.Time{}
 		}
-		enterY := float32(0)
-		if !disableMotion {
-			enterY = pill.AnimateTo("capture-prompt-enter-y", 0, ui.Animation{
-				Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.10, Precision: 0.25},
-			})
-		}
-		if enterY < -0.5 || enterY > 0.5 {
-			pill.Translate(0, enterY)
-		}
-
-		pill.Draggable(&drag.offset, ui.DraggableOptions{
-			Axis:      ui.Vertical,
-			Bounds:    &ui.Rect{Y: -72, H: 80},
-			Animation: ctl.host.GestureSheetAnim(c),
-			Snap: func(pt ui.Point) ui.Point {
-				if pt.Y <= dismissThreshold {
-					return ui.Point{Y: -72}
-				}
-				return ui.Point{}
-			},
+	})
+	safe := c.SafeArea()
+	ui.Overlay(func() {
+		ui.Column().PassThrough(true).Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Dynamic(func() s.Attr {
+			in := safe.Get()
+			return s.Padding(in.Top+8, in.Right+12, 0, in.Left+12)
+		})).Children(func() {
+			live.Show(func() bool { return f.Capture.CapturePromptVisible && !f.Open }, func() { ctl.capturePrompt(p) })
 		})
-		shown := pill.DragOffset()
-		if !pill.Dragging() && drag.offset.Y <= dismissThreshold &&
-			(disableMotion || !pill.Transitioning() || shown.Y <= -60) {
-			drag.offset = ui.Point{}
-			drag.prevOpen = false
-			pill.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-			ctl.host.TouchHapticLight(c)
-			ctl.dismissCapturePrompt(now)
-			return
-		}
-		if !disableMotion && drag.offset.Y > dismissThreshold {
-			pill.Transition(ui.ElementTransition{
-				ExitDuration: 145 * time.Millisecond,
-				ExitEase:     kit.MotionEaseOut,
-				Exit:         &ui.Motion{Y: -20, Opacity: 0},
-			})
-		}
-		if shown.Y < -1 {
-			fade := max(float32(0.15), 1+shown.Y/72)
-			pill.Opacity(fade)
-		}
+	})
+}
 
-		pill.Children(func() {
-			ui.Box(c).Size(34, 34).Radius(17).Center().Shrink(0).
-				Background(badgeTint.Alpha(0.13)).Border(0.5, badgeTint.Alpha(0.24)).Children(func() {
-				badgeIcon.StandardView(c, badgeTint)
-			})
-
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FeedbackCapturePromptDesc()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
-			})
-
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				reportBtn := ui.ButtonBase(c.Key("mobile-capture-report")).
-					Height(32).Padding(0, 12).Radius(16).Center().Shrink(0).
-					Background(p.Accent).
-					InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
-					Label(tx.FeedbackCaptureReportAction())
-				if reportBtn.Pressed() {
-					reportBtn.Background(p.Accent.Alpha(0.84))
-				}
-				kit.ApplyTouchPressScale(c, reportBtn, 0.95, disableMotion)
-				reportBtn.Children(func() {
-					ui.Text(c, tx.FeedbackCaptureReportAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				reportBtn.OnClick(func() {
-					ctl.host.TouchHapticMedium(c)
+func (ctl *Controller) capturePrompt(p kit.Palette) {
+	const height = float32(52)
+	tx, still := ctl.host.Tx(), kit.MotionContextDisabled()
+	title, icon, tone := tx.FeedbackCaptureScreenshotTitle(), kit.FileImageIcon, p.Accent
+	if ctl.Feedback.Capture.CaptureTrigger == "screen_recording" {
+		title, icon, tone = tx.FeedbackCaptureRecordingTitle(), kit.FileVideoIcon, p.Danger
+	}
+	pill := ui.Row().Style(s.Width(s.Fill), s.MaxWidth(392), s.MinHeight(height), s.Padding(8, 10, 8, 9), s.Gap(9))
+	kit.ApplyMobileFloatingPillGlass(pill, p, height/2, ui.Element{})
+	pill.Style(kit.CrystalRim(kit.IsDark(), kit.HighContrast(), p, 0.35, kit.FloatingPillShadow()))
+	if !still {
+		pill.Style(s.Enter(s.Y(-18)), s.Exit(s.Y(-20), s.Opacity(0)), ui.Animate(&ui.Transition{
+			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.10, Precision: 0.25}},
+			Pose:      true, Opacity: true, ExitDuration: 145 * time.Millisecond, ExitEase: kit.MotionEaseOut,
+		}))
+	}
+	kit.ThrowsAway(pill, true, live.Just(true), ctl.dismissCapturePrompt)
+	pill.Children(func() {
+		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(17), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(tone.Alpha(0.13)), s.BorderWidth(0.5), s.BorderColor(tone.Alpha(0.24))).Children(func() { icon.StandardView(tone) })
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true))
+			ui.Text(tx.FeedbackCapturePromptDesc()).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted), s.SingleLine(true))
+		})
+		ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+			report := ui.ButtonBase().Key("mobile-capture-report").Label(tx.FeedbackCaptureReportAction()).
+				Style(s.Height(32), s.Padding(0, 12), s.Radius(16), s.NoShrink(true), s.Background(p.Accent),
+					s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.28), Inset: true}), s.Pressed(s.Background(p.Accent.Alpha(0.84)))).
+				OnClick(func() {
+					kit.PlayTouchHapticMedium()
 					ctl.openFeedbackFromCapturePrompt()
 				})
+			kit.ApplyTouchPressScale(report, 0.95, still)
+			report.Children(func() {
+				ui.Text(tx.FeedbackCaptureReportAction()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.AccentOnSolid), s.SingleLine(true))
+			})
+			ground := p.Text.Alpha(0.06)
+			if kit.IsDark() {
+				ground = s.RGBA(255, 255, 255, 0.09)
+			}
+			away := ui.ButtonBase().Key("mobile-capture-dismiss").Label(tx.FeedbackCrashBannerDismiss()).Tooltip(tx.FeedbackCrashBannerDismiss()).
+				Style(s.Width(28), s.Height(28), s.Radius(14), s.NoShrink(true), s.Background(ground), s.Pressed(s.Background(p.Pressed))).
+				OnClick(func() {
+					kit.PlayTouchHapticLight()
+					ctl.dismissCapturePrompt()
+				})
+			kit.ApplyTouchPressScale(away, 0.92, still)
+			away.Children(func() { kit.CloseIcon.StandardView(p.Muted) })
+		})
+	})
+}
 
-				dismissBg := p.Text.Alpha(0.06)
-				if t.Dark {
-					dismissBg = ui.RGBA(255, 255, 255, 0.09)
-				}
-				dismissBtn := ui.ButtonBase(c.Key("mobile-capture-dismiss")).
-					Size(28, 28).Radius(14).Center().Shrink(0).
-					Background(dismissBg).
-					Label(tx.FeedbackCrashBannerDismiss()).Tooltip(tx.FeedbackCrashBannerDismiss())
-				if dismissBtn.Pressed() {
-					dismissBtn.Background(p.Pressed)
-				}
-				kit.ApplyTouchPressScale(c, dismissBtn, 0.92, disableMotion)
-				dismissBtn.Children(func() {
-					kit.CloseIcon.StandardView(c, p.Muted)
-				})
-				dismissBtn.OnClick(func() {
-					ctl.host.TouchHapticLight(c)
-					ctl.dismissCapturePrompt(now)
-				})
+// RenderPendingCrashBanner tells that the app stopped the last time, and offers
+// to report it.
+func (ctl *Controller) RenderPendingCrashBanner(p kit.Palette) {
+	tx := ctl.host.Tx()
+	live.Show(func() bool {
+		return ctl.Feedback.Capture.CrashBannerVisible && ctl.Feedback.Capture.PendingCrash != nil
+	}, func() {
+		ground, edge := p.Warning.Alpha(.11), p.Warning.Alpha(.34)
+		if kit.IsDark() {
+			ground, edge = p.Warning.Alpha(.15), p.Warning.Alpha(.42)
+		}
+		ui.Column().Key("feedback-crash-banner").Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(8), s.Radius(11),
+			s.Background(ground), s.BorderWidth(1), s.BorderColor(edge)).Children(func() {
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text(tx.FeedbackCrashDetectedTitle()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+				ui.Text(tx.FeedbackCrashDetectedDetail()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				kit.SettingsPrimaryButton("feedback-crash-banner-report", p, tx.FeedbackCrashBannerReport()).
+					OnClick(func() { ctl.OpenFeedbackDialog(true, true) })
+				kit.SettingsButton("feedback-crash-banner-dismiss", p, tx.FeedbackCrashBannerDismiss()).
+					OnClick(ctl.dismissPendingCrashReport)
 			})
 		})
+		kit.SettingsCardGap()
 	})
 }
 
-func (ctl *Controller) RenderPendingCrashBanner(c *ui.Context, p kit.Palette) {
+// RenderFeedbackOverlay is the dialog that sends the developers a word, a problem
+// or a crash, in the window it was opened from.
+func (ctl *Controller) RenderFeedbackOverlay(p kit.Palette, inSettingsWindow bool) {
 	f := &ctl.Feedback
-	if !f.Capture.CrashBannerVisible || f.Capture.PendingCrash == nil {
-		return
+	here := func() bool {
+		main, settings := ctl.host.MainWindow(), ctl.host.SettingsWindow()
+		both := main != nil && !main.IsDestroyed() && settings != nil && !settings.IsDestroyed()
+		return !both || f.OpenInSettings == inSettingsWindow
 	}
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	warnBg := p.Warning.Alpha(.11)
-	warnBorder := p.Warning.Alpha(.34)
-	if t.Dark {
-		warnBg = p.Warning.Alpha(.15)
-		warnBorder = p.Warning.Alpha(.42)
-	}
-	ui.Column(c.Key("feedback-crash-banner")).FillWidth().Padding(10, 14).Gap(8).Radius(11).
-		Background(warnBg).Border(1, warnBorder).Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, tx.FeedbackCrashDetectedTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Text(c, tx.FeedbackCrashDetectedDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
-		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.SettingsPrimaryButton(c, "feedback-crash-banner-report", p, tx.FeedbackCrashBannerReport()).
-				OnClick(func() {
-					ctl.OpenFeedbackDialog(true, true)
-				})
-			kit.SettingsButton(c, "feedback-crash-banner-dismiss", p, tx.FeedbackCrashBannerDismiss()).
-				OnClick(func() {
-					ctl.dismissPendingCrashReport()
-				})
-		})
-	})
-	kit.SettingsCardGap(c)
-}
-
-func (ctl *Controller) RenderFeedbackOverlay(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
-	f := &ctl.Feedback
-	if !f.Open {
-		return
-	}
-	mainWin := ctl.host.MainWindow()
-	settingsWin := ctl.host.SettingsWindow()
-	bothOpen := mainWin != nil && !mainWin.IsDestroyed() && settingsWin != nil && !settingsWin.IsDestroyed()
-	if bothOpen && f.OpenInSettings != inSettingsWindow {
-		return
-	}
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	_, _, cardColor, searchBg, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	services := c.Services()
-
 	dismiss := func() {
-		if !f.Sending {
+		if !f.Sending && !ctl.host.HasOpenMediaModal() {
 			ctl.closeFeedbackDialog()
 		}
 	}
-
-	dialog := kit.DialogBase(c.Key("feedback-report-dialog"), &f.Open, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			scrimAlpha = .56
-			shadowAlpha = .52
-			borderAlpha = .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 490)
-		panel.Column().Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		ctl.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
-			Key: "feedback-report-dialog", Sheet: sheet, Open: &f.Open, OnDismiss: dismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
-		}) {
-			return
-		}
-		if files := panel.DroppedFiles(); len(files) > 0 && !f.Sending {
-			ctl.AddFeedbackAttachments(files...)
-		}
-
-		title := tx.FeedbackDialogTitle()
+	tx := ctl.host.Tx()
+	title := live.Of(func() string {
 		if f.Kind == FeedbackKindCrash {
-			title = tx.FeedbackDialogCrashTitle()
+			return tx.FeedbackDialogCrashTitle()
 		}
-
-		panel.Children(func() {
-			if !ctl.host.HasOpenMediaModal() {
-				c.OnShortcut(0, ui.KeyEscape, dismiss)
+		return tx.FeedbackDialogTitle()
+	})
+	sending := live.Of(func() bool { return f.Sending })
+	kit.Dialog(live.Via(func() bool { return f.Open && here() }, func(bool) {}), kit.DialogOpts{
+		Key: "feedback-report-dialog", Title: tx.FeedbackDialogTitle(),
+		Width: 490, Radius: 14, Top: 18, Side: 18, Bottom: 18, Gap: 12, Shut: dismiss,
+	}, func(panel ui.Element, room kit.DialogRoom) {
+		panel.OnFileDrop(func(files []string) {
+			if !f.Sending {
+				ctl.AddFeedbackAttachments(files...)
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
-				kit.SettingsHeaderActionButton(c, "feedback-close", p, tx.ServerCancel()).
-					Disabled(f.Sending).OnClick(dismiss)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Grow(1), s.MinWidth(0))
+			kit.SettingsHeaderActionButton("feedback-close", p, tx.ServerCancel()).Disabled(sending).OnClick(dismiss)
+		})
+		ui.ScrollView().Key("feedback-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(room.Height), s.Shrink(1)).Children(func() {
+			ui.Column().Selectable().Style(s.Width(s.Fill), s.Gap(12)).Children(func() { ctl.feedbackForm(p, tx) })
+		})
+		problem := live.Of(func() string { return ctl.feedbackErrorText(tx) })
+		ui.Show(func() bool { return problem() != "" }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.NoShrink(true),
+				s.Background(p.Danger.Alpha(.12)), s.BorderWidth(1), s.BorderColor(p.Danger.Alpha(.34))).Children(func() {
+				ui.Text(problem).Selectable().Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger))
 			})
-
-			ctl.renderFeedbackFormScrollBody(c, p, cardColor, searchBg, bodyMaxH)
-
-			if errText := ctl.feedbackErrorText(tx); errText != "" {
-				ui.Box(c.Key("feedback-err-banner")).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
-					Background(p.Danger.Alpha(.12)).Border(1, p.Danger.Alpha(.34)).Children(func() {
-					ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-				})
-			}
-
-			sendLabel := tx.FeedbackSendAction()
-			if f.Sending {
-				if f.UploadTotal > 0 && f.UploadIndex > 0 {
-					sendLabel = tx.FeedbackUploadingActionFmt(strconv.Itoa(f.UploadIndex), strconv.Itoa(f.UploadTotal))
-				} else {
-					sendLabel = tx.FeedbackSendingAction()
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
+			height := s.MinHeight(kit.WorkspaceControlSize(32))
+			c := ui.Current()
+			kit.SettingsButton("feedback-copy", p, tx.FeedbackCopyAction()).Style(height).OnClick(func() {
+				c.WriteClipboard(ctl.formatFeedbackClipboardText())
+				ctl.pushFeedbackToast(tx.FeedbackCopiedToast())
+			})
+			ui.Box().Style(s.Grow(1))
+			kit.SettingsPrimaryButton("feedback-send", p, func() string {
+				switch {
+				case !f.Sending:
+					return tx.FeedbackSendAction()
+				case f.UploadTotal > 0 && f.UploadIndex > 0:
+					return tx.FeedbackUploadingActionFmt(strconv.Itoa(f.UploadIndex), strconv.Itoa(f.UploadTotal))
 				}
-			}
-			btnH := ctl.host.TouchControlSize(c, 32)
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				kit.SettingsButton(c, "feedback-copy", p, tx.FeedbackCopyAction()).
-					MinHeight(btnH).
-					OnClick(func() {
-						services.WriteClipboard(ctl.formatFeedbackClipboardText())
-						ctl.pushFeedbackToast(tx.FeedbackCopiedToast())
-					})
-				ui.Box(c).Grow(1)
-				kit.SettingsPrimaryButton(c, "feedback-send", p, sendLabel).
-					MinHeight(btnH).
-					Disabled(f.Sending).
-					OnClick(func() {
-						ctl.submitFeedbackReportAsync()
-					})
-			})
+				return tx.FeedbackSendingAction()
+			}).Style(height).Disabled(sending).OnClick(ctl.submitFeedbackReportAsync)
 		})
 	})
-	if dialog.Dismissed() && !f.Sending && !ctl.host.HasOpenMediaModal() {
-		ctl.closeFeedbackDialog()
-	}
 }
 
-func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette, cardColor, searchBg ui.Color, bodyMaxH float32) {
+// feedbackForm is what the dialog asks for, all of which can be left out but the
+// message.
+func (ctl *Controller) feedbackForm(p kit.Palette, tx locales.Messages) {
 	f := &ctl.Feedback
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	services := c.Services()
-	fieldBg := searchBg
-	fieldBorder := t.Text.Alpha(.18)
-	if !t.Dark {
-		fieldBg = cardColor.Mix(t.Text, .028)
-		fieldBorder = t.Text.Alpha(.20)
+	_, _, card, search, _, _, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	field, edge := search, s.Palette.Text.Alpha(.18)
+	if !kit.IsDark() {
+		field, edge = card.Mix(kit.Theme().Text, .028), s.Palette.Text.Alpha(.20)
 	}
-	ui.Scroll(c.Key("feedback-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-		ui.Column(c).FillWidth().Gap(12).Selectable().Children(func() {
-			kit.SettingsSegmented(c, "feedback-kind-seg", kit.MotionMode(*ctl.host.MotionPtr()), &f.Kind,
-				tx.FeedbackKindFeedback(), tx.FeedbackKindBug(), tx.FeedbackKindCrash()).
-				FillWidth().
+	label := func(text string) {
+		ui.Text(text).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Muted))
+	}
+	group := s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Radius(10), s.Background(card), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.08)))
+
+	kit.SettingsSegmented("feedback-kind-seg", live.Field(func() *int { return &f.Kind }), tx.FeedbackKindFeedback(), tx.FeedbackKindBug(), tx.FeedbackKindCrash()).
+		Style(s.Width(s.Fill)).OnChange(func() {
+		f.ErrKind, f.ErrDetail = "", ""
+		if f.Kind == FeedbackKindCrash && f.Capture.PendingCrash != nil {
+			f.IncludeCrashTrace = true
+		}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+		label(tx.FeedbackMessageLabel())
+		ui.Box().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(9), s.Background(field), s.BorderWidth(1), s.BorderColor(edge),
+			s.FocusWithin(s.Padding(7.75, 9.75), s.BorderWidth(1.25), s.BorderColor(s.Palette.Accent.Alpha(.65)))).Children(func() {
+			ui.TextAreaBase(live.Field(func() *string { return &f.Message })).Lines(3, 6).
+				Placeholder(live.Of(func() string {
+					if f.Kind == FeedbackKindCrash {
+						return tx.FeedbackCrashPlaceholder()
+					}
+					return tx.FeedbackMessagePlaceholder()
+				})).
+				OnPaste(ctl.pasteFeedback).
 				OnChange(func() {
-					f.ErrKind = ""
-					f.ErrDetail = ""
-					if f.Kind == FeedbackKindCrash && f.Capture.PendingCrash != nil {
-						f.IncludeCrashTrace = true
+					if f.ErrKind == "message_required" {
+						f.ErrKind = ""
 					}
-				})
-
-			placeholder := tx.FeedbackMessagePlaceholder()
-			if f.Kind == FeedbackKindCrash {
-				placeholder = tx.FeedbackCrashPlaceholder()
-			}
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.FeedbackMessageLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-				msgBox := ui.Box(c.Key("feedback-msg-box")).FillWidth().Padding(8, 10).Radius(9).
-					Background(fieldBg).Border(1, fieldBorder)
-				msgBox.Children(func() {
-					in := ui.TextAreaBase(c.Key("feedback-msg-in"), &f.Message).
-						FillWidth().MinWidth(0).Lines(3, 6).
-						FontSize(kit.FontBody).TextColor(p.Text).
-						Placeholder(placeholder).PlaceholderColor(p.Muted).
-						Label(tx.FeedbackMessageLabel())
-					if in.Focused() {
-						msgBox.Border(1.25, t.Accent.Alpha(.65))
-					}
-					in.OnChange(func() {
-						if f.ErrKind == "message_required" {
-							f.ErrKind = ""
-						}
-					})
-					in.OnPaste(func(text string) bool {
-						if f.Sending {
-							return false
-						}
-						d := services.ReadClipboardData(transfer.PNG, transfer.FileList)
-						if files, err := d.Files(); err == nil && len(files) > 0 {
-							if ctl.AddFeedbackAttachments(files...) > 0 {
-								return strings.TrimSpace(text) == ""
-							}
-						}
-						if pngBytes, err := d.Read(transfer.PNG); err == nil && len(pngBytes) > 0 {
-							return ctl.addFeedbackPastedImage(pngBytes)
-						}
-						return false
-					})
-				})
-			})
-
-			ctl.renderFeedbackAttachmentsSection(c, p, cardColor, fieldBg)
-
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.FeedbackContactLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-				kit.SettingsTextField(c, "feedback-contact-in", &f.Contact,
-					tx.FeedbackContactLabel(), tx.FeedbackContactPlaceholder(), 0).FillWidth()
-			})
-
-			ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).
-				Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.FeedbackIncludeDiagnostics()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-						ui.Text(c, tx.FeedbackIncludeDiagnosticsDesc()).FontSize(kit.FontCaption).TextColor(p.Muted)
-					})
-					kit.SettingsSwitchKeyed(c.Key("feedback-include-diag"), &f.IncludeDiagnostics).
-						Label(tx.FeedbackIncludeDiagnostics())
-				})
-				if f.Capture.PendingCrash != nil {
-					kit.SettingsRule(c, p)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-							ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
-								f.Capture.PendingCrash.Source,
-								formatDiagnosticSize(f.Capture.PendingCrash.SizeBytes),
-							)).FontSize(kit.FontCaption).TextColor(p.Muted)
-						})
-						kit.SettingsSwitchKeyed(c.Key("feedback-include-crash"), &f.IncludeCrashTrace).
-							Label(tx.FeedbackIncludeCrashTrace())
-					})
-				}
-			})
-
-			ui.Text(c, tx.FeedbackPrivacyNote()).FontSize(kit.FontCaption).TextColor(p.Muted)
+				}).
+				Label(tx.FeedbackMessageLabel()).
+				Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(p.Muted))
 		})
 	})
+
+	ui.Column().Style(group).Children(func() { ctl.feedbackAttachments(p, tx, field) })
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+		label(tx.FeedbackContactLabel())
+		kit.SettingsTextField("feedback-contact-in", live.Field(func() *string { return &f.Contact }), tx.FeedbackContactLabel(), tx.FeedbackContactPlaceholder(), 0).
+			Style(s.Width(s.Fill))
+	})
+
+	choice := func(title string, detail func() string, on func() *bool) {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text))
+				ui.Text(detail).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+			})
+			kit.SettingsSwitch(live.Field(on)).Label(title)
+		})
+	}
+	ui.Column().Style(group).Children(func() {
+		choice(tx.FeedbackIncludeDiagnostics(), live.Just(tx.FeedbackIncludeDiagnosticsDesc()), func() *bool { return &f.IncludeDiagnostics })
+		live.Show(func() bool { return f.Capture.PendingCrash != nil }, func() {
+			kit.SettingsRule(p)
+			choice(tx.FeedbackIncludeCrashTrace(), live.Of(func() string {
+				if crash := f.Capture.PendingCrash; crash != nil {
+					return tx.FeedbackIncludeCrashTraceFmt(crash.Source, formatDiagnosticSize(crash.SizeBytes))
+				}
+				return ""
+			}), func() *bool { return &f.IncludeCrashTrace })
+		})
+	})
+
+	ui.Text(tx.FeedbackPrivacyNote()).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+}
+
+// pasteFeedback attaches files and pictures that are pasted, and says whether
+// there is no text left to paste.
+func (ctl *Controller) pasteFeedback(text string) bool {
+	if ctl.Feedback.Sending {
+		return false
+	}
+	data := ui.Current().Clipboard().Data(transfer.PNG, transfer.FileList)
+	if files, err := data.Files(); err == nil && len(files) > 0 && ctl.AddFeedbackAttachments(files...) > 0 {
+		return strings.TrimSpace(text) == ""
+	}
+	if picture, err := data.Read(transfer.PNG); err == nil && len(picture) > 0 {
+		return ctl.addFeedbackPastedImage(picture)
+	}
+	return false
 }
 
 func feedbackAttachmentIcon(mimeType string) kit.IconRef {
@@ -434,200 +293,113 @@ func feedbackAttachmentIcon(mimeType string) kit.IconRef {
 	}
 }
 
-func (ctl *Controller) renderFeedbackAttachmentsSection(c *ui.Context, p kit.Palette, cardColor, chipBg ui.Color) {
+func (ctl *Controller) feedbackAttachments(p kit.Palette, tx locales.Messages, ground s.Color) {
 	f := &ctl.Feedback
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	touch := ctl.host.UseTouchUI(c)
-
-	ui.Column(c.Key("feedback-attachments-card")).FillWidth().Gap(8).Padding(10, 12).Radius(10).
-		Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, tx.FeedbackAttachmentsLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				if len(f.Attachments) > 0 {
-					ui.Box(c).Padding(2, 6).Radius(999).Background(p.Accent.Alpha(.14)).Children(func() {
-						ui.Text(c, strconv.Itoa(len(f.Attachments))).
-							FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent)
-					})
-				}
+	touch := kit.UsesTouchControls()
+	count := live.Of(func() int { return len(f.Attachments) })
+	sending := live.Of(func() bool { return f.Sending })
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+			ui.Text(tx.FeedbackAttachmentsLabel()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text))
+			ui.Show(func() bool { return count() > 0 }, func() {
+				ui.Box().Style(s.Padding(2, 6), s.Radius(999), s.Background(p.Accent.Alpha(.14))).Children(func() {
+					ui.Text(func() string { return strconv.Itoa(count()) }).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent))
+				})
 			})
-
-			addH := float32(28)
-			if touch {
-				addH = 34
-			}
-			addBtn := ui.ButtonBase(c.Key("feedback-add-attachments")).
-				Height(addH).Padding(0, 10).Radius(8).Gap(5).AlignItems(ui.Center).Shrink(0).
-				Background(chipBg).Border(1, t.Text.Alpha(.14)).
-				Label(tx.FeedbackAddAttachmentsAction()).
-				Disabled(f.Sending)
-			if !f.Sending {
-				if addBtn.Pressed() {
-					addBtn.Background(p.Pressed)
-				} else if addBtn.Hovered() {
-					addBtn.Background(t.Text.Alpha(.07))
-				}
-			}
-			addBtn.Children(func() {
-				icCol := p.Accent
-				txtCol := p.Text
-				if f.Sending {
-					icCol = p.Muted
-					txtCol = p.Muted
-				}
-				ctl.host.PaperclipIcon().StandardView(c, icCol)
-				ui.Text(c, tx.FeedbackAddAttachmentsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(txtCol)
-			})
-			if !f.Sending {
-				ctl.host.BindFeedbackAttachmentPicker(c, p, addBtn)
-			}
 		})
-
-		if f.Capture.CapturingMedia {
-			ui.Text(c, tx.FeedbackCaptureAttachingHint()).FontSize(kit.FontCaption).TextColor(p.Accent)
+		height := float32(28)
+		if touch {
+			height = 34
 		}
-
-		if len(f.Attachments) == 0 {
-			if !f.Capture.CapturingMedia {
-				ui.Text(c, tx.FeedbackAttachmentsHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-			}
-			return
-		}
-
-		hasImages := false
-		hasFiles := false
-		for _, att := range f.Attachments {
-			if att.IsImage {
-				hasImages = true
-			} else {
-				hasFiles = true
-			}
-		}
-
-		if hasImages {
-			ctl.renderFeedbackAttachmentThumbs(c, p, chipBg, touch)
-		}
-
-		if hasFiles {
-			ctl.renderFeedbackFileChips(c, p, chipBg, touch)
-		}
-	})
-}
-
-func (ctl *Controller) renderFeedbackFileChips(c *ui.Context, p kit.Palette, chipBg ui.Color, touch bool) {
-	f := &ctl.Feedback
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	chipH := float32(30)
-	rmSize := float32(18)
-	if touch {
-		chipH = 36
-		rmSize = 24
-	}
-	ui.Row(c.Key("feedback-file-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		for idx, att := range f.Attachments {
-			if att.IsImage {
-				continue
-			}
-			removeIdx := idx
-			ic := feedbackAttachmentIcon(att.MimeType)
-			ui.Row(c.Key("feedback-att-file-"+att.ID)).
-				Height(chipH).Padding(0, 5, 0, 8).Radius(8).Gap(6).AlignItems(ui.Center).
-				Background(chipBg).Border(1, t.Text.Alpha(.12)).Children(func() {
-				ic.StandardView(c, p.Muted)
-				ui.Text(c, att.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
-					MaxWidth(156).SingleLine().Ellipsis("…")
-				ui.Text(c, formatDiagnosticSize(att.SizeBytes)).FontSize(kit.FontCaption).TextColor(p.Muted).Shrink(0)
-				rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+att.ID)).
-					Size(rmSize, rmSize).Radius(rmSize / 2).Center().Shrink(0).
-					Label(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).
-					Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).
-					Disabled(f.Sending)
-				if rmBtn.Hovered() {
-					rmBtn.Background(t.Text.Alpha(.12))
-				}
-				rmBtn.Children(func() {
-					kit.CloseIcon.StandardView(c, p.Muted)
-				})
-				rmBtn.OnClick(func() {
-					ctl.removeFeedbackAttachment(removeIdx)
-				})
-			})
-		}
-	})
-}
-
-func (ctl *Controller) renderFeedbackAttachmentThumbs(c *ui.Context, p kit.Palette, chipBg ui.Color, touch bool) {
-	f := &ctl.Feedback
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	thumbSize, badgeSize := float32(72), float32(20)
-	if touch {
-		thumbSize, badgeSize = 80, 24
-	}
-	ui.Row(c.Key("feedback-image-thumbs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-		for idx, att := range f.Attachments {
-			if !att.IsImage {
-				continue
-			}
-			removeIdx := idx
-			attID := att.ID
-			attName := att.Name
-			tip := fmt.Sprintf("%s (%s)", attName, formatDiagnosticSize(att.SizeBytes))
-			ui.Box(c.Key("feedback-att-img-"+attID)).
-				Size(thumbSize, thumbSize).Radius(9).Clip().Shrink(0).
-				Background(chipBg).Border(1, t.Text.Alpha(.14)).Children(func() {
-				previewBtn := ui.ButtonBase(c.Key("feedback-att-preview-" + attID)).
-					Fill().Center().
-					Label(tx.AgentPreviewFileTooltip(attName)).
-					Tooltip(tip).
-					Disabled(f.Sending)
-				previewBtn.Children(func() {
-					if att.Thumb != nil {
-						ui.Image(c, att.Thumb).Fill().Fit(ui.Cover)
-					} else {
-						kit.FileImageIcon.StandardView(c, p.Muted)
+		add := ui.ButtonBase().Key("feedback-add-attachments").Label(tx.FeedbackAddAttachmentsAction()).Disabled(sending).
+			Style(s.Height(height), s.Padding(0, 10), s.Radius(8), s.Gap(5), s.NoShrink(true), s.Background(ground),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.14)), kit.Hovered(s.Background(s.Palette.Text.Alpha(.07))), s.Pressed(s.Background(p.Pressed)))
+		ctl.host.BindFeedbackAttachmentPicker(p, add)
+		add.Children(func() {
+			tone := func(rest s.Color) func() s.Color {
+				return func() s.Color {
+					if sending() {
+						return p.Muted
 					}
-				})
-				previewBtn.OnClick(func() {
-					ctl.previewFeedbackAttachment(attID)
-				})
-
-				rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+attID)).
-					Absolute().Top(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
-					Background(ui.Hex("#000000").Alpha(.66)).
-					Label(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
-					Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
-					Disabled(f.Sending)
-				if rmBtn.Hovered() {
-					rmBtn.Background(p.Danger.Alpha(.88))
+					return rest
 				}
-				rmBtn.Children(func() {
-					kit.CloseIcon.StandardView(c, ui.Hex("#FFFFFF"))
-				})
-				rmBtn.OnClick(func() {
-					ctl.removeFeedbackAttachment(removeIdx)
-				})
-
-				editBtn := ui.ButtonBase(c.Key("feedback-att-edit-"+attID)).
-					Absolute().Bottom(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
-					Background(ui.Hex("#000000").Alpha(.66)).
-					Label(tx.AgentImageEdit() + " " + attName).
-					Tooltip(tx.AgentImageEdit()).
-					Disabled(f.Sending)
-				if editBtn.Hovered() {
-					editBtn.Background(p.Accent.Alpha(.92))
-				}
-				editBtn.Children(func() {
-					kit.WSEditIcon.StandardView(c, ui.Hex("#FFFFFF"))
-				})
-				editBtn.OnClick(func() {
-					ctl.host.OpenFeedbackEditor(attID)
-				})
-			})
-		}
+			}
+			ctl.host.PaperclipIcon().StandardView(tone(p.Accent))
+			ui.Text(tx.FeedbackAddAttachmentsAction()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tone(p.Text)))
+		})
 	})
+
+	hint := s.Of(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+	live.Show(func() bool { return f.Capture.CapturingMedia }, func() {
+		ui.Text(tx.FeedbackCaptureAttachingHint()).Style(hint, s.TextColor(p.Accent))
+	}, func() {
+		ui.Show(func() bool { return count() == 0 }, func() { ui.Text(tx.FeedbackAttachmentsHint()).Style(hint) })
+	})
+
+	some := func(pictures bool, gap float32, draw func(att FeedbackAttachment)) {
+		of := func() []FeedbackAttachment {
+			return slices.DeleteFunc(slices.Clone(f.Attachments), func(att FeedbackAttachment) bool { return att.IsImage != pictures })
+		}
+		live.Show(func() bool { return len(of()) > 0 }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(gap)).Children(func() {
+				live.Each(of, func(att FeedbackAttachment) string { return att.ID }, func(_ string, att func() FeedbackAttachment) { live.From(att, draw) })
+			})
+		})
+	}
+	some(true, 8, func(att FeedbackAttachment) { ctl.feedbackPicture(p, tx, att, ground, touch) })
+	some(false, 6, func(att FeedbackAttachment) { ctl.feedbackFile(p, tx, att, ground, touch) })
+}
+
+// feedbackFile is an attached file, with a button that takes it off.
+func (ctl *Controller) feedbackFile(p kit.Palette, tx locales.Messages, att FeedbackAttachment, ground s.Color, touch bool) {
+	height, size := float32(30), float32(18)
+	if touch {
+		height, size = 36, 24
+	}
+	ui.Row().Style(s.Height(height), s.Padding(0, 5, 0, 8), s.Radius(8), s.Gap(6), s.Background(ground), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.12))).Children(func() {
+		feedbackAttachmentIcon(att.MimeType).StandardView(p.Muted)
+		ui.Text(att.Name).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.MaxWidth(156), s.SingleLine(true))
+		ui.Text(formatDiagnosticSize(att.SizeBytes)).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted), s.NoShrink(true))
+		remove := tx.FeedbackRemoveAttachmentLabelFmt(att.Name)
+		ctl.feedbackAttachmentButton("feedback-att-rm", remove, remove, size, func() { ctl.removeFeedbackAttachment(att.ID) }).
+			Style(kit.Hovered(s.Background(s.Palette.Text.Alpha(.12)))).
+			Children(func() { kit.CloseIcon.StandardView(p.Muted) })
+	})
+}
+
+// feedbackPicture is an attached picture: a press shows it large, and it has a
+// button to draw on it and one that takes it off.
+func (ctl *Controller) feedbackPicture(p kit.Palette, tx locales.Messages, att FeedbackAttachment, ground s.Color, touch bool) {
+	side, size := float32(72), float32(20)
+	if touch {
+		side, size = 80, 24
+	}
+	white := s.Hex("#FFFFFF")
+	ui.Box().Style(s.Width(side), s.Height(side), s.Radius(9), s.Overflow(s.Clip), s.NoShrink(true),
+		s.Background(ground), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.14))).Children(func() {
+		ui.ButtonBase().Key("feedback-att-preview").Label(tx.AgentPreviewFileTooltip(att.Name)).
+			Tooltip(att.Name+" ("+formatDiagnosticSize(att.SizeBytes)+")").Disabled(live.Of(func() bool { return ctl.Feedback.Sending })).
+			Style(s.Width(s.Fill), s.Height(s.Fill)).OnClick(func() { ctl.previewFeedbackAttachment(att.ID) }).Children(func() {
+			if att.Thumb == nil {
+				kit.FileImageIcon.StandardView(p.Muted)
+				return
+			}
+			ui.Image(func() ui.ImageSource { return att.Thumb }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
+		corner := s.Of(s.Position(s.Absolute), s.Right(3), s.Background(s.Hex("#000000").Alpha(.66)))
+		remove := tx.FeedbackRemoveAttachmentLabelFmt(att.Name)
+		ctl.feedbackAttachmentButton("feedback-att-rm", remove, remove, size, func() { ctl.removeFeedbackAttachment(att.ID) }).
+			Style(corner, s.Top(3), kit.Hovered(s.Background(p.Danger.Alpha(.88)))).
+			Children(func() { kit.CloseIcon.StandardView(white) })
+		ctl.feedbackAttachmentButton("feedback-att-edit", tx.AgentImageEdit()+" "+att.Name, tx.AgentImageEdit(), size, func() { ctl.host.OpenFeedbackEditor(att.ID) }).
+			Style(corner, s.Bottom(3), kit.Hovered(s.Background(p.Accent.Alpha(.92)))).
+			Children(func() { kit.WSEditIcon.StandardView(white) })
+	})
+}
+
+func (ctl *Controller) feedbackAttachmentButton(key, label, tip string, size float32, do func()) ui.Element {
+	return ui.ButtonBase().Key(key).Label(label).Tooltip(tip).Disabled(live.Of(func() bool { return ctl.Feedback.Sending })).
+		Style(s.Width(size), s.Height(size), s.Radius(size/2), s.NoShrink(true)).OnClick(do)
 }
 
 func (ctl *Controller) feedbackErrorText(tx locales.Messages) string {

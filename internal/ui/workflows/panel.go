@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // panelW is the width of the panel of a picked node.
@@ -19,68 +21,130 @@ const panelW = float32(316)
 // inspector is the panel of the picked node, at the right over the canvas,
 // which does not move: what the node is told, how it is judged, where its
 // exits lead, and in a run its rounds and what they found.
-func (d *pen) inspector(c *ui.Context, b *board) {
-	n := b.node(b.sel)
-	if n == nil || b.card != nil || b.rect.W < panelW+120 {
-		return // nothing is picked, or the card that sends the run back has the room
-	}
-	// It comes in softly from the edge it stands at.
-	q := kit.EaseOutCubic(b.shown)
-	if d.still {
-		q = 1
-	}
-	top := b.panelTop()
-	panel := d.float(ui.Column(c.Key("panel")).Absolute().Right(14 - (1-q)*10).Top(top).Width(panelW).MaxHeight(max(160, b.rect.H-top-14)).Radius(13).Clip().Opacity(q)).Label(say(d.tx, n.Name))
-	panel.Children(func() {
-		d.panelHead(c, b, n)
-		ui.Scroll(c.Key("body")).FillWidth().Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(4, 16, 16, 16).Gap(14).Children(func() { d.panelBody(c, b, n) })
+func (d *pen) inspector(b *board) {
+	// Without the room, and where the card that sends the run back has it, there
+	// is none.
+	live.Show(func() bool { return b.node(b.sel) != nil && b.card == nil && b.rect.W >= panelW+120 }, func() {
+		name := live.Of(func() string {
+			if n := b.node(b.sel); n != nil {
+				return say(d.tx, n.Name)
+			}
+			return ""
 		})
-		d.panelSays(c, b, n, 16)
+		panel := d.float(ui.Column().Style(s.Position(s.Absolute), s.Right(14), s.Top(live.Of(b.panelTop)), s.Width(panelW),
+			s.MaxHeight(live.Of(func() float32 { return max(160, b.rect.H-b.panelTop()-14) })), s.Radius(13), s.Overflow(s.Clip))).Label(name)
+		if !d.still {
+			// It comes in softly from the edge it stands at.
+			panel.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: kit.MotionEaseOut}, Pose: true, Opacity: true, ExitDuration: -1}),
+				s.Enter(s.Opacity(0), s.X(10)))
+		}
+		panel.Children(func() {
+			ui.DynamicOn(live.Of(func() string { return b.sel }), func(id string) {
+				d.panelHead(b, id)
+				d.board(b, func() {
+					n := b.node(id)
+					if n == nil {
+						return
+					}
+					ui.ScrollView().Style(wide, s.Shrink(1), s.MinHeight(0)).Children(func() {
+						ui.Column().Style(wide, s.Padding(4, 16, 16, 16), s.Gap(14)).Children(func() { d.panelBody(b, n) })
+					})
+					d.panelSays(b, n, 16)
+				})
+			})
+		})
+	})
+}
+
+// aside is a list about all of a board: the versions of a Workflow, or what a
+// run changed or used. It stands at the right over the canvas, where the panel
+// of a node does, and is a sheet where the canvas has no room for that: on a
+// phone, and in a window too narrow for one.
+type aside struct {
+	key, title string
+	shows      func() bool
+	shut       func()
+	// panel and sheet are what stands around the list of body in each.
+	panel, sheet float32
+	body         func(room func() float32)
+}
+
+func (d *pen) narrow(b *board) bool { return d.phone || b.rect.W < panelW+120 }
+
+func (d *pen) asidePanel(b *board, a aside) {
+	live.Show(func() bool { return a.shows() && !d.narrow(b) }, func() {
+		// Escape shuts it wherever the caret is. A menu or a sheet over the canvas
+		// takes the key first.
+		ui.Shortcut(0, ui.KeyEscape, a.shut)
+		d.float(ui.Column().Style(s.Position(s.Absolute), s.Right(14), s.Top(14), s.Width(panelW),
+			s.MaxHeight(live.Of(func() float32 { return max(160, b.rect.H-28) })), s.Radius(13), s.Overflow(s.Clip))).Label(a.title).Children(func() {
+			a.body(func() float32 { return max(120, b.rect.H-28-a.panel) })
+		})
+	})
+}
+
+func (d *pen) asideSheet(b *board, a aside) {
+	d.dialog(a.key, a.title, 440, func() bool { return a.shows() && d.narrow(b) }, a.shut, func(room func() float32) {
+		a.body(func() float32 { return max(160, room()-a.sheet) })
+	})
+}
+
+// asideHead heads such a list.
+func (d *pen) asideHead(title string, shut func()) {
+	ui.Row().Style(wide, s.Padding(14, 10, 6, 16), s.Gap(10), middle, stays).Children(func() {
+		d.line(title, kit.FontHeading, kit.WeightStrong, d.p.Text).Style(takesRest)
+		d.iconButton("close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).AutoFocus().OnClick(shut)
+	})
+}
+
+// asideList is its list, which scrolls.
+func (d *pen) asideList(room func() float32, side, gap float32, rows func()) {
+	ui.ScrollView().Style(wide, s.MaxHeight(live.Of(room)), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(wide, s.Padding(0, side, side, side), s.Gap(gap)).Children(rows)
 	})
 }
 
 // panelBody is what the panel says of a node: what does not add up, what the
 // node is told and where it leads, and in a run its rounds.
-func (d *pen) panelBody(c *ui.Context, b *board, n *node) {
-	d.panelMarks(c, b, n)
+func (d *pen) panelBody(b *board, n *node) {
+	d.panelMarks(b, n)
 	if b.ed.can {
 		// A Workflow that can be changed is written here.
-		d.formTold(c, b, n)
-		d.formWays(c, b, n)
+		d.formTold(b, n)
+		d.formWays(b, n)
 		return
 	}
 	if b.run != nil && n.Kind == agentproto.FlowNodeStart {
-		d.panelBegun(c, b)
+		d.panelBegun(b)
 	}
 	asks := d.asksHere(b, n)
 	if asks {
-		d.panelAsks(c, b)
+		d.panelAsks(b)
 	}
 	if end := b.madeAt(); end != nil && end.ID == n.ID {
-		d.madeBox(c).Children(func() {
-			d.madeTop(c, b)
-			d.made(c, b, d.panelRoom(c)-24)
+		d.madeBox().Children(func() {
+			d.madeTop(b)
+			d.made(b, d.panelRoom()-24)
 		})
 	}
 	if !asks || n.Kind != agentproto.FlowNodeAsk {
-		d.panelTold(c, b, n) // the question says what a node of that kind is told
+		d.panelTold(b, n) // the question says what a node of that kind is told
 	}
-	d.panelWays(c, b, n)
+	d.panelWays(b, n)
 	if b.run != nil {
-		d.panelRounds(c, b, n)
+		d.panelRounds(b, n)
 	}
 }
 
 // panelBegun is how a run began: what the user wrote, and why Auto took this
 // Workflow for it.
-func (d *pen) panelBegun(c *ui.Context, b *board) {
+func (d *pen) panelBegun(b *board) {
 	for _, p := range []struct{ key, title, words string }{
 		{"wanted", d.tx.FlowPanelWanted(), b.run.Wanted}, {"chosen", d.tx.FlowPanelChosen(), b.run.Chosen},
 	} {
 		if p.words != "" {
-			d.part(c, p.key, p.title, func() {
-				d.text(c, p.words, kit.FontBody, kit.WeightRegular, d.p.Text).LineHeight(1.5).Selectable()
+			d.part(p.key, p.title, func() {
+				d.text(p.words, kit.FontBody, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.5)).Selectable()
 			})
 		}
 	}
@@ -93,75 +157,86 @@ func (d *pen) asksHere(b *board, n *node) bool {
 
 // panelAsks is what the run asks, as the first part of the panel of the node
 // that asks.
-func (d *pen) panelAsks(c *ui.Context, b *board) {
+func (d *pen) panelAsks(b *board) {
 	tone := d.st.Pending
-	ui.Column(c.Key("asks")).FillWidth().Padding(10, 12, 12, 12).Radius(11).Gap(8).Background(tone.Alpha(.07)).Border(.5, tone.Alpha(.22)).Children(func() {
-		d.line(c, d.asksWords(b), kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .35))
-		d.question(c, b, askPlace{place: "canvas", w: d.panelRoom(c) - 24, foot: true})
+	ui.Column().Style(wide, s.Padding(10, 12, 12, 12), s.Radius(11), s.Gap(8), s.Background(tone.Alpha(.07)), s.BorderWidth(.5), s.BorderColor(tone.Alpha(.22))).Children(func() {
+		d.line(d.asksWords(b), kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .35))
+		d.question(b, askPlace{place: "canvas", w: d.panelRoom() - 24, foot: true})
 	})
 }
 
 // panelAnswers are the answers to that at the foot of the panel.
-func (d *pen) panelAnswers(c *ui.Context, b *board, side float32) {
+func (d *pen) panelAnswers(b *board, side float32) {
 	q := d.ctl.questionOf(b)
 	r := q.reply("canvas")
-	d.rule(c, "answers-line")
-	foot := ui.Column(c.Key("answers-foot")).FillWidth().Padding(12, side, side, side).Gap(10).Shrink(0).Children(func() {
-		d.questionAnswers(c, b, askPlace{place: "canvas", w: d.panelRoom(c)}, q, r)
+	d.rule()
+	ui.Column().Style(wide, s.Padding(12, side, side, side), s.Gap(10), stays, d.fades(r)).Children(func() {
+		d.questionAnswers(b, askPlace{place: "canvas", w: d.panelRoom()}, q, r)
 	})
-	if r.busy {
-		foot.Opacity(.6)
-	}
 }
 
-// panelRoom is how wide what the panel holds can be.
-func (d *pen) panelRoom(c *ui.Context) float32 {
+// fades is how a question looks while its answer is on the way.
+func (d *pen) fades(r *reply) s.Attr {
+	return s.When(live.Of(func() bool { return r.busy }), s.Opacity(.6))
+}
+
+// panelRoom is how wide what the panel holds can be. The view that asks is made
+// anew with a phone that is turned.
+func (d *pen) panelRoom() float32 {
 	if d.phone {
-		w, _ := c.Size()
-		return w - 32
+		c := ui.Current()
+		return live.Read(func() float32 { return c.Size().Get().Width }) - 32
 	}
 	return panelW - 32
 }
 
 // panelHead is the top of a node's panel: its name, what kind of node it is,
 // and the button that closes the panel, which it returns.
-func (d *pen) panelHead(c *ui.Context, b *board, n *node) (shut ui.Element) {
-	ui.Row(c.Key("head")).FillWidth().Padding(14, 10, 10, 16).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Column(c.Key("names")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			// What kind of node it is, and who does it; a kind that the name
-			// or the doer already says is left out.
-			name, words, who := say(d.tx, n.Name), kindName(d.tx, n.Kind), b.who(n, d)
-			switch {
-			case who == "" && words == name:
-				words = ""
-			case who == "":
-			case words == name || strings.Contains(who, words):
-				words = who
-			default:
-				words += " · " + who
-			}
-			if b.ed.can && n.Kind != agentproto.FlowNodeStart {
-				d.formName(c, b, n)
-			} else {
-				d.line(c, name, kit.FontHeading, kit.WeightStrong, d.p.Text)
-			}
-			if words != "" {
-				d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
-			}
+func (d *pen) panelHead(b *board, id string) (shut ui.Element) {
+	ui.Row().Style(wide, s.Padding(14, 10, 10, 16), s.Gap(10), middle, stays).Children(func() {
+		ui.Column().Style(takesRest, s.Gap(2)).Children(func() {
+			d.board(b, func() {
+				if n := b.node(id); n != nil {
+					d.panelName(b, n)
+				}
+			})
 		})
-		shut = d.iconButton(c, "close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).OnClick(func() { b.sel, b.card = "", nil })
+		shut = d.iconButton("close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).OnClick(func() { b.sel, b.card = "", nil })
 	})
 	return shut
 }
 
+// panelName is what a node is called, what kind it is of, and who does it. A
+// kind that the name or the doer already says is left out.
+func (d *pen) panelName(b *board, n *node) {
+	name, words, who := say(d.tx, n.Name), kindName(d.tx, n.Kind), b.who(n, d)
+	switch {
+	case who == "" && words == name:
+		words = ""
+	case who == "":
+	case words == name || strings.Contains(who, words):
+		words = who
+	default:
+		words += " · " + who
+	}
+	if b.ed.can && n.Kind != agentproto.FlowNodeStart {
+		d.formName(b, n)
+	} else {
+		d.line(name, kit.FontHeading, kit.WeightStrong, d.p.Text)
+	}
+	if words != "" {
+		d.line(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+	}
+}
+
 // panelMarks says what does not add up at the node, before anything else.
-func (d *pen) panelMarks(c *ui.Context, b *board, n *node) {
+func (d *pen) panelMarks(b *board, n *node) {
 	marks := b.marksOf(n.ID)
 	if len(marks) == 0 {
 		return
 	}
 	tone := d.p.Danger
-	ui.Column(c.Key("marks")).FillWidth().Padding(8, 10).Radius(9).Gap(5).Background(tone.Alpha(.09)).Children(func() {
+	ui.Column().Style(wide, s.Padding(8, 10), s.Radius(9), s.Gap(5), s.Background(tone.Alpha(.09))).Children(func() {
 		seen := map[string]bool{}
 		for i, m := range marks {
 			words := markWords(d.tx, m)
@@ -169,29 +244,29 @@ func (d *pen) panelMarks(c *ui.Context, b *board, n *node) {
 				continue
 			}
 			seen[words] = true
-			ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				kit.RenderStatusDot(c.Key("dot"), 6, tone).Margin(6, 0, 0, 2)
-				d.text(c, words, kit.FontLabel, kit.WeightRegular, tone.Mix(d.p.Text, .45)).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
+			ui.Row().Key(i).Style(wide, s.Gap(8), s.Align(s.Start)).Children(func() {
+				kit.RenderStatusDot(6, tone).Key("dot").Style(s.Margin(6, 0, 0, 2))
+				d.text(words, kit.FontLabel, kit.WeightRegular, tone.Mix(d.p.Text, .45)).Style(s.LineHeight(1.45), takesRest)
 			})
 		}
 		if d.ctl.canSay(b) {
-			ui.Row(c.Key("mend-row")).Padding(3, 0, 2, 13).Children(func() { d.mendButton(c, b, d.p.Text) })
+			ui.Row().Style(s.Padding(3, 0, 2, 13)).Children(func() { d.mendButton(b, d.p.Text) })
 		}
 	})
 }
 
 // whyPaused says why Kong or an agent paused the run. A pause of the user's
 // own mostly has no words, and then nothing is drawn.
-func (d *pen) whyPaused(c *ui.Context, b *board) ui.Element {
-	return ui.Row(c.Key("why-paused")).FillWidth().Padding(9, 12).Radius(10).Gap(9).AlignItems(ui.Start).Shrink(0).Children(func() {
-		ui.Box(c.Key("mark")).Size(14, 18).Center().Shrink(0).Children(func() { pauseIcon.DrawView(c, 11, d.st.Pending.Mix(d.p.Text, .3), sfsymbols.Medium, true) })
+func (d *pen) whyPaused(b *board) ui.Element {
+	return ui.Row().Style(wide, s.Padding(9, 12), s.Radius(10), s.Gap(9), s.Align(s.Start), stays).Children(func() {
+		d.mark(14, 18, pauseIcon, 11, d.st.Pending.Mix(d.p.Text, .3))
 		why := kit.FlowWhy(d.tx, b.run.Why)
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-			d.text(c, why, kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).MaxLines(6).Selectable()
+		ui.Column().Style(takesRest, s.Gap(4)).Children(func() {
+			d.text(why, kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45), s.MaxLines(6)).Selectable()
 			if d.ctl.flows().Reachable(b.entry) {
 				// The words wait in the message box: the user sends them, or
 				// says something else.
-				d.ghostWord(c, "hand", d.tx.FlowPausedHand(), d.p.Text).AlignSelf(ui.Start).Margin(0, 0, 0, -6).OnClick(func() {
+				d.ghostWord("hand", d.tx.FlowPausedHand(), d.p.Text).Style(s.AlignSelf(s.Start), s.Margin(0, 0, 0, -6)).OnClick(func() {
 					d.ctl.talkAbout()
 					d.ctl.host.TalkWrite(d.tx.FlowPausedAsk(why))
 				})
@@ -207,37 +282,45 @@ func (b *board) pausedWhy() bool {
 
 // pauseNote is that reason over the bottom of the canvas, which does not
 // move for it.
-func (d *pen) pauseNote(c *ui.Context, b *board) {
-	if !b.pausedWhy() || b.card != nil || b.rect.W <= 0 {
-		return
-	}
-	ui.Row(c.Key("pause-room")).Absolute().Left(0).Right(0).Bottom(62).Justify(ui.Center).PassThrough().Children(func() {
-		d.float(ui.Box(c.Key("pause-note")).Width(min(460, b.rect.W-28)).Radius(12)).Children(func() { d.whyPaused(c, b) })
+func (d *pen) pauseNote(b *board) {
+	live.Show(func() bool { return b.pausedWhy() && b.card == nil && b.rect.W > 0 }, func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(62), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			d.float(ui.Box().Style(s.Width(live.Of(func() float32 { return min(460, b.rect.W-28) })), s.Radius(12))).Children(func() {
+				d.board(b, func() {
+					if b.pausedWhy() {
+						d.whyPaused(b)
+					}
+				})
+			})
+		})
 	})
 }
 
+// partGap is the room between the lines of a part.
+const partGap = float32(6)
+
 // part is a part of the panel under a small heading.
-func (d *pen) part(c *ui.Context, key, title string, body func()) {
-	ui.Column(c.Key(key)).FillWidth().Gap(6).Children(func() {
-		d.line(c, title, kit.FontCaption, kit.WeightMedium, d.tones.Tertiary)
+func (d *pen) part(key, title string, body func()) {
+	ui.Column().Key(key).Style(wide, s.Gap(partGap)).Children(func() {
+		d.line(title, kit.FontCaption, kit.WeightMedium, d.tones.Tertiary)
 		body()
 	})
 }
 
 // panelTold shows what the node is told, and what has to hold.
-func (d *pen) panelTold(c *ui.Context, b *board, n *node) {
+func (d *pen) panelTold(b *board, n *node) {
 	if work := say(d.tx, n.Work); work != "" {
 		title := d.tx.FlowPanelWork()
 		if n.Kind == agentproto.FlowNodeAsk {
 			title = d.tx.FlowPanelAsks()
 		}
-		d.part(c, "work", title, func() {
-			kit.MarkdownText(c, work, kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, kit.FontBody)).FillWidth()
+		d.part("work", title, func() {
+			kit.MarkdownText(work, kit.MarkdownThemeOf(d.ctl.host, kit.MarkdownNotes, kit.FontBody)).Style(wide)
 		})
 	}
-	d.panelHive(c, b, n)
-	d.panelFields(c, b, n)
-	d.panelCode(c, b, n)
+	d.panelHive(b, n)
+	d.panelFields(b, n)
+	d.panelCode(b, n)
 	facts, said := map[int]agentproto.FlowFact{}, ""
 	if v := n.visit; v != nil && b.run != nil {
 		said = v.Text
@@ -246,23 +329,23 @@ func (d *pen) panelTold(c *ui.Context, b *board, n *node) {
 		}
 	}
 	if len(n.Holds) > 0 {
-		d.part(c, "holds", d.tx.FlowPanelHolds(), func() {
+		d.part("holds", d.tx.FlowPanelHolds(), func() {
 			for i, cond := range n.Holds {
 				f, known := facts[i]
-				d.condRow(c, b, placeKey(n.ID, fmt.Sprintf("hold:%d", i)), cond, condSeen{fact: f, known: known, said: said})
+				d.condRow(b, placeKey(n.ID, fmt.Sprintf("hold:%d", i)), cond, condSeen{fact: f, known: known, said: said})
 			}
 		})
 	}
 	if n.Needed != nil {
-		d.part(c, "needed", d.tx.FlowPanelNeeded(), func() {
+		d.part("needed", d.tx.FlowPanelNeeded(), func() {
 			f, known := facts[agentproto.FlowCondNeeded]
-			d.condRow(c, b, placeKey(n.ID, placeNeeded), *n.Needed, condSeen{fact: f, known: known, said: said})
+			d.condRow(b, placeKey(n.ID, placeNeeded), *n.Needed, condSeen{fact: f, known: known, said: said})
 		})
 	}
 	if n.Reaches {
-		ui.Row(c.Key("reaches")).FillWidth().Padding(8, 10).Radius(9).Gap(8).AlignItems(ui.Start).Background(d.st.Pending.Alpha(.10)).Children(func() {
-			lockIcon.DrawView(c, 13, d.st.Pending.Mix(d.p.Text, .25), sfsymbols.Medium, true).Shrink(0).Margin(2, 0, 0, 0)
-			d.text(c, d.tx.FlowPanelReaches(), kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .45)).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
+		ui.Row().Style(wide, s.Padding(8, 10), s.Radius(9), s.Gap(8), s.Align(s.Start), s.Background(d.st.Pending.Alpha(.10))).Children(func() {
+			lockIcon.DrawView(13, d.st.Pending.Mix(d.p.Text, .25), sfsymbols.Medium, true).Style(stays, s.Margin(2, 0, 0, 0))
+			d.text(d.tx.FlowPanelReaches(), kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .45)).Style(s.LineHeight(1.45), takesRest)
 		})
 	}
 }
@@ -279,44 +362,44 @@ type condSeen struct {
 
 // condRow is one condition: its words, and in a run whether it held. A rule
 // has its code folded under its words, at place.
-func (d *pen) condRow(c *ui.Context, b *board, place string, cond agentproto.FlowCondition, o condSeen) {
+func (d *pen) condRow(b *board, place string, cond agentproto.FlowCondition, o condSeen) {
 	f, known, said, drop := o.fact, o.known, o.said, o.drop
 	judged := known && !f.Pending
-	row := ui.Column(c.Key(place)).FillWidth().Padding(7, 10).Radius(9).Gap(5).Background(d.p.Text.Alpha(.042))
+	row := ui.Column().Key(place).Style(wide, s.Padding(7, 10), s.Radius(9), s.Gap(5), s.Background(d.p.Text.Alpha(.042)))
 	if drop != nil {
-		row.Padding(7, 32, 7, 10)
+		row.Style(s.Padding(7, 32, 7, 10))
 	}
 	row.Children(func() {
 		if drop != nil {
-			d.iconButton(c, "drop", crossIcon, 22, 9, d.tx.FlowFieldRemove(), d.tones.Tertiary).Absolute().Right(4).Top(5).OnClick(drop)
+			d.iconButton("drop", crossIcon, 22, 9, d.tx.FlowFieldRemove(), d.tones.Tertiary).Style(s.Position(s.Absolute), s.Right(4), s.Top(5)).OnClick(drop)
 		}
-		ui.Row(c.Key("row")).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Box(c.Key("mark")).Size(14, 18).Center().Shrink(0).Children(func() {
+		ui.Row().Style(wide, s.Gap(8), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(square(14, 18)).Children(func() {
 				switch {
 				case judged && f.OK:
-					doneIcon.DrawView(c, 12, d.p.Success, sfsymbols.Bold, true)
+					doneIcon.DrawView(12, d.p.Success, sfsymbols.Bold, true)
 				case judged:
-					crossIcon.DrawView(c, 11, d.p.Danger, sfsymbols.Bold, true)
+					crossIcon.DrawView(11, d.p.Danger, sfsymbols.Bold, true)
 				case cond.Kind == agentproto.FlowFactCommand:
-					kit.TerminalIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true)
+					kit.TerminalIcon.DrawView(12, d.tones.Tertiary, sfsymbols.Medium, true)
 				default:
-					kit.RenderStatusDot(c.Key("dot"), 6, d.tones.Tertiary)
+					kit.RenderStatusDot(6, d.tones.Tertiary).Key("dot")
 				}
 			})
 			if means := commandMeans(d.tx, cond); means != "" {
-				ui.Column(c.Key("said")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-					d.text(c, means, kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Selectable()
-					d.text(c, cond.Command, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).Font(d.ctl.host.MonoFontFamily()).LineHeight(1.45).Selectable()
+				ui.Column().Style(takesRest, s.Gap(2)).Children(func() {
+					d.text(means, kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45)).Selectable()
+					d.text(cond.Command, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).Style(s.Font(d.ctl.host.MonoFontFamily()), s.LineHeight(1.45)).Selectable()
 				})
 				return
 			}
-			words := d.text(c, condWords(d.tx, cond), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).Selectable()
+			words := d.text(condWords(d.tx, cond), kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45), takesRest).Selectable()
 			if cond.Kind == agentproto.FlowFactCommand {
-				words.Font(d.ctl.host.MonoFontFamily())
+				words.Style(s.Font(d.ctl.host.MonoFontFamily()))
 			}
 		})
 		if cond.Kind == agentproto.FlowFactEvent {
-			d.sensed(c, b, cond, judged, f, said)
+			d.sensed(b, cond, judged, f, said)
 		} else if judged && !f.OK && f.Output != "" {
 			// What a command printed stays as it is; what else a fact came to
 			// is Kong's own sentence.
@@ -324,19 +407,19 @@ func (d *pen) condRow(c *ui.Context, b *board, place string, cond agentproto.Flo
 			if !command {
 				out = kit.FlowWhy(d.tx, out)
 			}
-			text := d.text(c, out, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).LineHeight(1.45).MaxLines(8).Selectable()
+			text := d.text(out, kit.FontCaption, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.45), s.MaxLines(8)).Selectable()
 			if command {
-				text.Font(d.ctl.host.MonoFontFamily())
+				text.Style(s.Font(d.ctl.host.MonoFontFamily()))
 			}
 		}
 		if f.Pending && f.Output != "" && f.Output != cond.Words {
 			// Why Kong cannot tell yet.
-			ui.Box(c.Key("pending")).FillWidth().Padding(0, 0, 0, 22).Children(func() {
-				d.text(c, kit.FlowWhy(d.tx, f.Output), kit.FontCaption, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .3)).LineHeight(1.45).MaxLines(8).Selectable()
+			ui.Box().Style(wide, s.Padding(0, 0, 0, 22)).Children(func() {
+				d.text(kit.FlowWhy(d.tx, f.Output), kit.FontCaption, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .3)).Style(s.LineHeight(1.45), s.MaxLines(8)).Selectable()
 			})
 		}
 		if cond.Kind == agentproto.FlowFactRule && cond.Words != "" {
-			d.codeUnder(c, b, place, cond.Words, cond.Rule)
+			d.codeUnder(b, place, cond.Words, cond.Rule, 5)
 		}
 	})
 }
@@ -345,10 +428,10 @@ func (d *pen) condRow(c *ui.Context, b *board, place string, cond agentproto.Flo
 // what that is when somebody wrote other words for it, the address a call has
 // to go to until one came, and what happened with what it brought, unless that
 // is what the node left, which its rounds show.
-func (d *pen) sensed(c *ui.Context, b *board, cond agentproto.FlowCondition, judged bool, f agentproto.FlowFact, said string) {
-	small := func(key, text string, tone ui.Color) ui.Element {
-		return ui.Box(c.Key(key)).FillWidth().Padding(0, 0, 0, 22).Children(func() {
-			d.text(c, text, kit.FontCaption, kit.WeightRegular, tone).LineHeight(1.45).MaxLines(8).Selectable()
+func (d *pen) sensed(b *board, cond agentproto.FlowCondition, judged bool, f agentproto.FlowFact, said string) {
+	small := func(key, text string, tone s.Color) ui.Element {
+		return ui.Box().Key(key).Style(wide, s.Padding(0, 0, 0, 22)).Children(func() {
+			d.text(text, kit.FontCaption, kit.WeightRegular, tone).Style(s.LineHeight(1.45), s.MaxLines(8)).Selectable()
 		})
 	}
 	if cond.Words != "" {
@@ -361,33 +444,35 @@ func (d *pen) sensed(c *ui.Context, b *board, cond agentproto.FlowCondition, jud
 		}
 	}
 	if !judged && b.run != nil && b.run.Hook != nil && cond.Sense != nil && cond.Sense.Type == agentproto.BotTriggerWebhook {
-		d.hook(c, *b.run.Hook)
+		d.hook(*b.run.Hook)
 	}
 }
 
 // hook is the address of the run for a call from outside, with its key in it,
 // so that it is all the caller needs.
-func (d *pen) hook(c *ui.Context, hook agentproto.BotWebhook) {
+func (d *pen) hook(hook agentproto.BotWebhook) {
+	c, ctl := ui.Current(), d.ctl
 	address := cmp.Or(hook.URL, hook.Path) + "/" + hook.Key
-	ui.Column(c.Key("hook")).FillWidth().Padding(2, 0, 2, 22).Gap(5).Children(func() {
-		ui.Row(c.Key("address")).FillWidth().MinWidth(0).Padding(4, 4, 4, 9).Radius(8).Gap(6).AlignItems(ui.Center).
-			Background(d.p.Text.Alpha(.035)).Border(.5, d.p.Text.Alpha(.09)).Children(func() {
-			ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-				d.line(c, d.tx.FlowHookAddress(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
-				d.line(c, address, kit.FontCaption, kit.WeightRegular, d.p.Text).Font(d.ctl.host.MonoFontFamily()).Selectable()
+	ui.Column().Style(wide, s.Padding(2, 0, 2, 22), s.Gap(5)).Children(func() {
+		ui.Row().Style(wide, s.MinWidth(0), s.Padding(4, 4, 4, 9), s.Radius(8), s.Gap(6), middle, s.Background(d.p.Text.Alpha(.035)), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.09))).Children(func() {
+			ui.Column().Style(takesRest, s.Gap(1)).Children(func() {
+				d.line(d.tx.FlowHookAddress(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
+				d.line(address, kit.FontCaption, kit.WeightRegular, d.p.Text).Style(s.Font(ctl.host.MonoFontFamily())).Selectable()
 			})
-			label, icon := d.tx.FlowHookCopy(), kit.CopyIcon
-			if left := copiedFor - d.ctl.now().Sub(d.ctl.copiedAt); d.ctl.copied == address && left > 0 {
-				label, icon = d.tx.BotsCopied(), kit.CopiedIcon
-				c.After(left)
-			}
-			d.iconButton(c, "copy", icon, kit.TouchReach(c, 24), 12, label, d.tones.Secondary).OnClick(func() {
-				c.Services().WriteClipboard(address)
-				d.ctl.copied, d.ctl.copiedAt = address, d.ctl.now()
+			live.From(func() bool { return ctl.copied == address && ctl.now().Sub(ctl.copiedAt) < copiedFor }, func(copied bool) {
+				label, icon := d.tx.FlowHookCopy(), kit.CopyIcon
+				if copied {
+					label, icon = d.tx.BotsCopied(), kit.CopiedIcon
+				}
+				d.iconButton("copy", icon, kit.TouchReach(24), 12, label, d.tones.Secondary).OnClick(func() {
+					c.WriteClipboard(address)
+					ctl.copied, ctl.copiedAt = address, ctl.now()
+					live.Again(copiedFor)
+				})
 			})
 		})
 		if !kit.PublicAddress(hook.URL) {
-			d.text(c, d.tx.BotsWebhookUnreachable(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.45)
+			d.text(d.tx.BotsWebhookUnreachable(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.45))
 		}
 	})
 }
@@ -396,12 +481,12 @@ func (d *pen) hook(c *ui.Context, hook agentproto.BotWebhook) {
 const copiedFor = 2 * time.Second
 
 // panelWays lists where each exit of the node leads.
-func (d *pen) panelWays(c *ui.Context, b *board, n *node) {
+func (d *pen) panelWays(b *board, n *node) {
 	ways := b.graph.Out(n.ID, "")
 	if len(ways) == 0 {
 		return
 	}
-	d.part(c, "ways", d.tx.FlowPanelWays(), func() {
+	d.part("ways", d.tx.FlowPanelWays(), func() {
 		for _, w := range ways {
 			to := b.node(w.To)
 			if to == nil {
@@ -412,18 +497,18 @@ func (d *pen) panelWays(c *ui.Context, b *board, n *node) {
 			if w.Why != "" {
 				word = say(d.tx, w.Why)
 			}
-			ui.Row(c.Key(w.ID)).FillWidth().Height(24).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key(w.ID).Style(wide, s.Height(24), s.Gap(7), middle).Children(func() {
 				tone, ic := d.tones.Secondary, doneIcon
 				if back {
 					tone, ic = d.st.Pending.Mix(d.p.Text, .3), backIcon
 				}
-				ic.DrawView(c, 11, tone, sfsymbols.Medium, true).Shrink(0)
-				d.line(c, word, kit.FontLabel, kit.WeightMedium, tone).Shrink(0)
-				d.line(c, "→", kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
-				d.line(c, say(d.tx, to.Name), kit.FontLabel, kit.WeightRegular, d.p.Text).Grow(1).Basis(0).MinWidth(0)
+				ic.DrawView(11, tone, sfsymbols.Medium, true).Style(stays)
+				d.line(word, kit.FontLabel, kit.WeightMedium, tone).Style(stays)
+				d.line("→", kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(stays)
+				d.line(say(d.tx, to.Name), kit.FontLabel, kit.WeightRegular, d.p.Text).Style(takesRest)
 				for _, use := range b.wires {
 					if use.ID == w.ID && b.run != nil && use.times > 0 {
-						d.line(c, d.tx.FlowTimes(use.times), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+						d.line(d.tx.FlowTimes(use.times), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 					}
 				}
 			})
@@ -432,7 +517,7 @@ func (d *pen) panelWays(c *ui.Context, b *board, n *node) {
 }
 
 // stateWord names what a visit came to.
-func (d *pen) stateWord(b *board, n *node, v agentproto.FlowVisit) (string, ui.Color) {
+func (d *pen) stateWord(b *board, n *node, v agentproto.FlowVisit) (string, s.Color) {
 	tx := d.tx
 	switch {
 	case v.Off:
@@ -467,7 +552,7 @@ func (d *pen) stateWord(b *board, n *node, v agentproto.FlowVisit) (string, ui.C
 
 // panelRounds lists the node's passes in the run, the last first: how each
 // ended, what it found, and its session.
-func (d *pen) panelRounds(c *ui.Context, b *board, n *node) {
+func (d *pen) panelRounds(b *board, n *node) {
 	var visits []agentproto.FlowVisit
 	for _, v := range b.run.Visits {
 		if v.Node == n.ID {
@@ -478,68 +563,69 @@ func (d *pen) panelRounds(c *ui.Context, b *board, n *node) {
 		return
 	}
 	slices.Reverse(visits)
-	d.part(c, "rounds", d.tx.FlowPanelRounds(), func() {
+	d.part("rounds", d.tx.FlowPanelRounds(), func() {
 		for _, v := range visits {
-			d.visitRow(c, b, n, v)
+			d.visitRow(b, n, v)
 		}
 	})
 }
 
-func (d *pen) visitRow(c *ui.Context, b *board, n *node, v agentproto.FlowVisit) {
+func (d *pen) visitRow(b *board, n *node, v agentproto.FlowVisit) {
 	word, tone := d.stateWord(b, n, v)
-	ui.Column(c.Key(v.ID)).FillWidth().Padding(8, 10).Radius(9).Gap(6).Background(d.p.Text.Alpha(.042)).Children(func() {
-		ui.Row(c.Key("row")).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			d.line(c, d.tx.FlowChipRound(max(v.Round, 1)), kit.FontLabel, kit.WeightMedium, d.p.Text).Shrink(0)
-			d.line(c, word, kit.FontLabel, kit.WeightMedium, tone.Mix(d.p.Text, .25)).Grow(1).Basis(0).MinWidth(0)
-			end := v.LeftMs
-			if end == 0 {
-				end = d.now.UnixMilli()
+	now := n.visit != nil && n.visit.ID == v.ID
+	ui.Column().Key(v.ID).Style(wide, s.Padding(8, 10), s.Radius(9), s.Gap(6), s.Background(d.p.Text.Alpha(.042))).Children(func() {
+		ui.Row().Style(wide, s.Gap(7), middle).Children(func() {
+			d.line(d.tx.FlowChipRound(max(v.Round, 1)), kit.FontLabel, kit.WeightMedium, d.p.Text).Style(stays)
+			d.line(word, kit.FontLabel, kit.WeightMedium, tone.Mix(d.p.Text, .25)).Style(takesRest)
+			took := live.Just(d.took(v.LeftMs - v.EnteredMs))
+			if v.LeftMs == 0 {
+				took = d.lasts(v.EnteredMs)
 			}
-			words := d.took(end - v.EnteredMs)
+			used := ""
 			if v.Use.Tokens > 0 {
-				words = d.tokens(v.Use) + " · " + words
+				used = d.tokens(v.Use) + " · "
 			}
-			d.line(c, words, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+			d.line(func() string { return used + took() }, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 		})
-		quote := func(key, s string, col ui.Color) {
-			if s != "" {
-				d.text(c.Key(key), agentproto.PlainDigestText(s), kit.FontLabel, kit.WeightRegular, col).LineHeight(1.45).MaxLines(12).Selectable()
+		quote := func(words string, col s.Color) {
+			if words != "" {
+				d.text(agentproto.PlainDigestText(words), kit.FontLabel, kit.WeightRegular, col).Style(s.LineHeight(1.45), s.MaxLines(12)).Selectable()
 			}
 		}
 		if v.Hand && v.Say != "" {
-			quote("say", d.tx.FlowPanelYouSaid(v.Say), d.tones.Secondary)
+			quote(d.tx.FlowPanelYouSaid(v.Say), d.tones.Secondary)
 		}
 		asks := d.asksHere(b, n) && b.ask.Visit == v.ID
 		if w := v.Wait; w != nil && v.LeftMs == 0 && w.Text != n.Work && w.For != agentproto.FlowWaitFact {
 			// What the node asks and what has to hold stand above; this is what
 			// else it waits for.
 			if !asks {
-				quote("wait", kit.FlowWhy(d.tx, w.Text), d.tones.Secondary)
+				quote(kit.FlowWhy(d.tx, w.Text), d.tones.Secondary)
 			}
-			if n.visit != nil && n.visit.ID == v.ID {
-				d.giveButton(c, b, n)
+			if now {
+				d.giveButton(b, n)
 			}
 		}
 		for i, f := range v.Findings {
-			ui.Row(c.Key(i)).FillWidth().Gap(7).AlignItems(ui.Start).Children(func() {
-				kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(6, 0, 0, 2)
-				d.text(c, agentproto.PlainDigestText(b.finding(d.tx, f, false)), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).MaxLines(10).Selectable()
-				if n.Kind == agentproto.FlowNodeReview && (n.visit != nil && n.visit.ID == v.ID || b.filed(f)) {
-					d.fileMark(c, b, f)
+			ui.Row().Key(i).Style(wide, s.Gap(7), s.Align(s.Start)).Children(func() {
+				kit.RenderStatusDot(6, d.st.Pending).Key("dot").Style(s.Margin(6, 0, 0, 2))
+				d.text(agentproto.PlainDigestText(b.finding(d.tx, f, false)), kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45), takesRest, s.MaxLines(10)).Selectable()
+				if n.Kind == agentproto.FlowNodeReview && (now || b.filed(f)) {
+					d.fileMark(b, f)
 				}
 			})
 		}
-		quote("text", leftWords(d.tx, n, v), d.p.Text)
-		if n.visit != nil && n.visit.ID == v.ID {
-			quote("doing", b.doing(d, n), d.p.Text)
+		quote(leftWords(d.tx, n, v), d.p.Text)
+		if now {
+			live.From(func() string { return b.doing(d, n) }, func(words string) { quote(words, d.p.Text) })
 		}
 		if v.Why != "" && v.Skipped {
-			quote("why", kit.FlowWhy(d.tx, v.Why), d.tones.Secondary)
+			quote(kit.FlowWhy(d.tx, v.Why), d.tones.Secondary)
 		}
-		d.visitSteps(c, b, v)
-		if s := v.Session; s != nil {
-			ref := *s
-			d.ghost(c, "open", chatIcon, d.openWord(&v), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).OnClick(func() {
+		d.visitSteps(b, v)
+		if v.Session != nil {
+			ref := *v.Session
+			d.ghost("open", chatIcon, d.openWord(&v), d.tones.Secondary).Style(s.AlignSelf(s.Start), s.Margin(0, 0, 0, -6)).OnClick(func() {
 				d.ctl.host.OpenChat(b.entry.ServerID, ref)
 			})
 		}
@@ -548,76 +634,85 @@ func (d *pen) visitRow(c *ui.Context, b *board, n *node, v agentproto.FlowVisit)
 
 // backCard asks how to send the run back: where to, going on from what is
 // there or starting over, and why. The canvas shows the way it would take.
-func (d *pen) backCard(c *ui.Context, b *board) {
-	card := b.card
-	if card == nil || b.run == nil {
-		return
-	}
-	to := b.node(card.to)
-	if to == nil {
-		b.card = nil
-		return
-	}
-	q := kit.EaseOutCubic(card.born)
-	if d.still {
-		q = 1
-	}
-	ui.Row(c.Key("back-room")).Absolute().Left(0).Right(0).Bottom(62 - (1-q)*8).Justify(ui.Center).PassThrough().Children(func() {
-		box := d.float(ui.Column(c.Key("back-card")).Width(min(440, b.rect.W-28)).Padding(12, 12, 12, 14).Radius(14).Gap(10).Opacity(q)).Label(d.tx.FlowBackTitle(say(d.tx, to.Name)))
-		box.OnShortcut(0, ui.KeyEscape, func() { b.card = nil })
-		box.Children(func() {
-			ui.Row(c.Key("head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				backIcon.DrawView(c, 14, d.st.Pending.Mix(d.p.Text, .2), sfsymbols.Medium, true).Shrink(0)
-				d.line(c, d.tx.FlowBackTitle(say(d.tx, to.Name)), kit.FontBody, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-				d.iconButton(c, "close", crossIcon, 22, 9, d.tx.FlowCancel(), d.tones.Secondary).OnClick(func() { b.card = nil })
-			})
-			d.backModes(c, b, card)
-			if kept := d.keptBehind(b, card.to); kept != "" {
-				d.text(c, d.tx.FlowBackKept(kept), kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .45)).LineHeight(1.4)
+func (d *pen) backCard(b *board) {
+	live.From(func() *backCard {
+		if b.run == nil {
+			return nil
+		}
+		return b.card
+	}, func(card *backCard) {
+		if card == nil {
+			return
+		}
+		shut := func() { b.card = nil }
+		ui.Shortcut(0, ui.KeyEscape, shut)
+		title := live.Of(func() string {
+			if to := b.node(card.to); to != nil {
+				return d.tx.FlowBackTitle(say(d.tx, to.Name))
 			}
-			ui.Row(c.Key("why")).FillWidth().Height(34).Padding(0, 4, 0, 11).Radius(9).Gap(8).AlignItems(ui.Center).Background(d.p.Text.Alpha(.05)).Children(func() {
-				ui.TextInputBase(c.Key("say"), &card.why).Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(d.p.Text).
-					Placeholder(d.tx.FlowBackWhy()).PlaceholderColor(d.tones.Tertiary).Label(d.tx.FlowBackWhy()).Disabled(card.busy).OnSubmit(func() { d.goBack(b) })
-				kit.PageSolidButton(c, "go", d.p, d.tx.FlowBackGo(), 26, kit.FontLabel, false).Disabled(card.busy).OnClick(func() { d.goBack(b) })
+			return ""
+		})
+		busy := live.Of(func() bool { return card.busy })
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(62), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			box := d.float(ui.Column().Style(s.Width(live.Of(func() float32 { return min(440, b.rect.W-28) })), s.Padding(12, 12, 12, 14), s.Radius(14), s.Gap(10))).Label(title)
+			d.comesUp(box, 8, 160*time.Millisecond).Children(func() {
+				ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+					backIcon.DrawView(14, d.st.Pending.Mix(d.p.Text, .2), sfsymbols.Medium, true).Style(stays)
+					d.line(title, kit.FontBody, kit.WeightStrong, d.p.Text).Style(takesRest)
+					d.iconButton("close", crossIcon, 22, 9, d.tx.FlowCancel(), d.tones.Secondary).OnClick(shut)
+				})
+				d.backModes(b, card)
+				kept := live.Of(func() string { return d.keptBehind(b, card.to) })
+				live.Show(func() bool { return kept() != "" }, func() {
+					d.text(func() string { return d.tx.FlowBackKept(kept()) }, kit.FontLabel, kit.WeightRegular, d.st.Pending.Mix(d.p.Text, .45)).Style(s.LineHeight(1.4))
+				})
+				ui.Row().Style(wide, s.Height(34), s.Padding(0, 4, 0, 11), s.Radius(9), s.Gap(8), middle, s.Background(d.p.Text.Alpha(.05))).Children(func() {
+					ui.TextInputBase(live.Field(func() *string { return &card.why })).Placeholder(d.tx.FlowBackWhy()).OnSubmit(func() { d.goBack(b) }).
+						Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontBody), s.TextColor(d.p.Text), s.PlaceholderColor(d.tones.Tertiary)).Label(d.tx.FlowBackWhy()).Disabled(busy)
+					kit.PageSolidButton("go", d.p, d.tx.FlowBackGo(), 26, kit.FontLabel, false).Disabled(busy).OnClick(func() { d.goBack(b) })
+				})
 			})
 		})
 	})
 }
 
 // backModes picks between going on from what is there and starting over.
-func (d *pen) backModes(c *ui.Context, b *board, card *backCard) {
-	own := b.run.Worktree
-	if !own {
-		card.over = false
-	}
-	ui.Row(c.Key("modes")).FillWidth().Height(30).Padding(2).Radius(9).Gap(2).Background(d.p.Text.Alpha(.05)).Children(func() {
-		mode := func(key, word string, over, can bool) {
-			on := card.over == over
-			m := ui.ButtonBase(c.Key(key)).Grow(1).Basis(0).FillHeight().Radius(7).Center().KeepFocus().FocusRing(false).Label(word).AccessSelected(on).Disabled(!can)
-			tone := d.tones.Secondary
-			switch {
-			case !can:
-				tone = d.tones.Tertiary.Alpha(.6)
-			case on:
-				m.Background(d.p.SurfaceRaised).Shadow(0, 1, 2, 0, ui.RGBA(23, 25, 38, .10))
-				tone = d.p.Text
-			}
-			m.Children(func() { d.line(c, word, kit.FontLabel, kit.WeightMedium, tone) })
-			m.OnClick(func() { card.over = over })
+func (d *pen) backModes(b *board, card *backCard) {
+	own := live.Of(func() bool { return b.run != nil && b.run.Worktree })
+	over := live.Of(func() bool { return card.over })
+	ui.Row().Style(wide, s.Height(30), s.Padding(2), s.Radius(9), s.Gap(2), s.Background(d.p.Text.Alpha(.05))).Children(func() {
+		mode := func(key, word string, its bool, can func() bool) {
+			on := func() bool { return can() && over() == its }
+			ui.ButtonBase().Key(key).Style(s.Grow(1), s.Basis(0), s.Height(s.Fill), s.Radius(7), centre,
+				s.When(on, s.Background(d.p.SurfaceRaised), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(23, 25, 38, .10)}))).
+				KeepFocus().FocusRing(false).Label(word).AccessSelected(on).Disabled(func() bool { return !can() }).
+				OnClick(func() { card.over = its }).
+				Children(func() {
+					d.line(word, kit.FontLabel, kit.WeightMedium, func() s.Color {
+						switch {
+						case !can():
+							return d.tones.Tertiary.Alpha(.6)
+						case on():
+							return d.p.Text
+						}
+						return d.tones.Secondary
+					})
+				})
 		}
-		mode("on", d.tx.FlowBackGoOn(), false, true)
+		mode("on", d.tx.FlowBackGoOn(), false, live.Just(true))
 		mode("over", d.tx.FlowBackOver(), true, own)
 	})
-	hint := d.tx.FlowBackGoOnHint()
-	switch {
-	case card.over && b.graph.Beside(card.to):
-		hint = d.tx.FlowBackOverBesideHint()
-	case card.over:
-		hint = d.tx.FlowBackOverHint()
-	case !own:
-		hint = d.tx.FlowBackNoOver()
-	}
-	d.text(c, hint, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.4)
+	d.text(func() string {
+		switch {
+		case over() && b.graph.Beside(card.to):
+			return d.tx.FlowBackOverBesideHint()
+		case over():
+			return d.tx.FlowBackOverHint()
+		case !own():
+			return d.tx.FlowBackNoOver()
+		}
+		return d.tx.FlowBackGoOnHint()
+	}, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.4))
 }
 
 // keptBehind names the nodes behind a node that reached others and ran:

@@ -1,280 +1,296 @@
 package chat
 
 import (
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	citpkg "kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (a *Controller) renderAgentCitationCommentEditor(
-	c *ui.Context, args AgentComposerDeckArgs, group ui.Element, onSend func(string),
-) {
-	t, p, tx, blk, pv := args.T, args.P, args.Tx, args.Blk, args.Pv
-	state := pv.Citations.CitationComment
-	if state == nil {
-		return
+type agentCitationCommentAction uint8
+
+const (
+	citationCommentSave agentCitationCommentAction = iota + 1
+	citationCommentSend
+	citationCommentCancel
+)
+
+// agentCitationCommentState is the comment being written on a quote in the
+// message box.
+type agentCitationCommentState struct {
+	Citation citpkg.Citation
+	// Start is where the quote is in the draft.
+	Start int
+	// anchor is what the editor stands by, in the window.
+	anchor ui.Rect
+	Draft  string
+	// removeOnCancel has a quote go again that was put in for this comment, and
+	// what it took the place of come back.
+	removeOnCancel bool
+	insertionStart int
+	insertionEnd   int
+	replaced       string
+}
+
+func (pv *PaneView) openAgentCitationComment(citation citpkg.Citation, start int, anchor ui.Rect) {
+	pv.Citations.CitationComment = &agentCitationCommentState{
+		Citation: citation, Start: start, anchor: anchor, Draft: citpkg.Comment(citation),
 	}
-	if state.action != 0 {
-		action := state.action
-		state.action = 0
-		a.finishAgentCitationComment(c, pv, action, true, onSend)
-		if pv.Citations.CitationComment == nil {
+}
+
+func (pv *PaneView) OpenNewAgentCitationComment(citation citpkg.Citation, start, insertionStart, insertionEnd int, anchor ui.Rect, replaced string) {
+	pv.openAgentCitationComment(citation, start, anchor)
+	state := pv.Citations.CitationComment
+	state.removeOnCancel = true
+	state.insertionStart, state.insertionEnd = insertionStart, insertionEnd
+	state.replaced = replaced
+}
+
+// quoteNote is where a comment on a quote in the message box is written.
+type quoteNote struct {
+	look
+	Pv    *PaneView
+	Block string
+	// Send sends the message with the comment in it.
+	Send func(text string)
+}
+
+// render has the editor there while a comment is written: beside the quote, or
+// where there is no room for that as a dialog. Without a quote on screen it
+// stands by group, the message box.
+func (n quoteNote) render(group ui.Element) {
+	live.View(func() {
+		state := live.Which(func() *agentCitationCommentState { return n.Pv.Citations.CitationComment })
+		if state == nil {
 			return
 		}
-	}
-
-	bounds := group.Bounds()
-	anchor := state.anchor
-	if anchor.W <= 0 || anchor.H <= 0 {
-		anchor = bounds
-	}
-	marker := ui.Box(c.Key("citation-comment-anchor-"+blk.ID)).
-		Size(max(1, anchor.W), max(1, anchor.H)).Absolute().
-		Left(anchor.X - bounds.X).Top(anchor.Y - bounds.Y).IgnoreInput(true)
-	at, self := ui.AnchorTopStart, ui.AnchorBottomStart
-	if state.removeOnCancel {
-		at, self = ui.AnchorBottomStart, ui.AnchorTopStart
-	}
-
-	surf := a.Host.AgentSurfaces(t, p)
-	bg := p.SurfaceRaised
-	bg.A = 255
-	if a.Host.Viewport().IsCompactOrShort() || a.Host.Viewport().KeyboardOpen {
-		dialogOpen := true
-		kit.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
-			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-			sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
-			card := panel.Column().
-				Role(ui.RolePopup).Label(tx.AgentCitationComment()).
-				Gap(12).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24)).Clip()
-			if sheet {
-				kit.ApplyMobileSheetGlass(c, card, bg)
-			} else {
-				card.Background(bg)
-			}
-			a.Host.StyleAdaptiveDialogPanel(c, card, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 13, TopPad: 24, HorizPad: 16, BottomPad: 14})
-			if a.Host.BindAdaptiveSheetGesture(c, backdrop, card, kit.AdaptiveSheetGestureOpts{Key: "citation-comment-dialog-" + blk.ID, Sheet: sheet, OnDismiss: func() {
-				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			}, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
-				return
-			}
-			card.Children(func() {
-				a.renderAgentCitationCommentBody(c, args, true, sheet, onSend)
+		e := noteEditor{quoteNote: n, state: state}
+		ground := n.P.SurfaceRaised
+		ground.A = 255
+		rim := n.surf().PopoverBorder
+		room := ui.Untrack(func() kit.ViewportProfile { return n.Host.Viewport() })
+		if kit.UsesTouchControls() || room.IsCompactOrShort() {
+			e.dialog = true
+			open := live.Via(func() bool { return n.Pv.Citations.CitationComment == state }, func(bool) {})
+			kit.Dialog(open, kit.DialogOpts{
+				Key: "citation-comment-" + n.Block, Title: n.Tx.AgentCitationComment(), Width: 420, Radius: 13,
+				Top: 24, Side: 16, Bottom: 14, Gap: 12, Ground: ground, Edge: rim, Shade: 0.36,
+				Shadow: s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.24)},
+				Shut:   func() { e.finish(citationCommentSave, false) },
+			}, func(panel ui.Element, room kit.DialogRoom) {
+				panel.OverlayShortcut(0, ui.KeyEscape, func() { e.finish(citationCommentCancel, true) })
+				e.body()
 			})
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			})
-		})
-		if !dialogOpen {
-			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
+			return
 		}
-		return
-	}
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("citation-comment-"+blk.ID)).
-			Role(ui.RolePopup).Label(tx.AgentCitationComment()).
-			Width(320).MaxWidthPercent(92).
-			Padding(12).Radius(12).Gap(8).
-			Background(bg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.36, 0.17))).
-			AttachTo(marker, at, self).Margin(6, 0).AttachEdgeMargin(10)
-		card.Children(func() {
-			a.renderAgentCitationCommentBody(c, args, false, false, onSend)
-		})
-		if card.OverlayShortcut(0, ui.KeyEscape) {
-			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-		} else if card.PressedOutside() {
-			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
+		card := func(panel ui.Element) {
+			panel.Role(ui.RolePopup).Label(n.Tx.AgentCitationComment()).Style(
+				s.Direction(s.Vertical), s.Width(320), s.MaxWidth(s.Percent(92)), s.Padding(12), s.Radius(12), s.Gap(8),
+				s.Background(ground), s.BorderWidth(0.5), s.BorderColor(rim),
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, kit.MapBoolFloat(n.T.Dark, 0.36, 0.17))}),
+			)
+			panel.Children(e.body)
+			panel.OverlayShortcut(0, ui.KeyEscape, func() { e.finish(citationCommentCancel, true) }).
+				OnPressOutside(func() { e.finish(citationCommentSave, false) })
 		}
+		place := ui.Placement{Side: ui.SideTop, Align: s.Start, EdgeMargin: 10}
+		if state.removeOnCancel {
+			place.Side = ui.SideBottom
+		}
+		at := state.anchor
+		if at.W <= 0 || at.H <= 0 {
+			ui.AttachTo(group, place, card)
+			return
+		}
+		ui.Overlay(func() {
+			quote := ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(at.X), s.Top(at.Y), s.Width(at.W), s.Height(at.H))
+			ui.AttachTo(quote, place, card)
+		})
 	})
 }
 
-func (a *Controller) renderAgentCitationCommentBody(
-	c *ui.Context, args AgentComposerDeckArgs, isDialog, isSheet bool, onSend func(string),
-) {
-	t, p, tones, tx, blk, pv := args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv
-	state := pv.Citations.CitationComment
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	isEditing := !state.removeOnCancel && citpkg.Comment(state.Citation) != ""
+// noteEditor is the editor of one comment.
+type noteEditor struct {
+	quoteNote
+	state *agentCitationCommentState
+	// dialog is one in the middle of the window, or a sheet, which says what is
+	// commented on.
+	dialog bool
+}
+
+func (e noteEditor) finish(action agentCitationCommentAction, focus bool) {
+	e.finishAgentCitationComment(e.Pv, action, focus, e.Send)
+}
+
+// tooLong reports whether the comment can not be kept as it is.
+func (e noteEditor) tooLong() bool { return citpkg.RuneLen(e.state.Draft) > citpkg.MaxCommentLength }
+
+func (e noteEditor) body() {
+	p, tones, tx, state := e.P, e.Tones, e.Tx, e.state
 	title := tx.AgentCitationAddComment()
-	if isEditing {
+	if !state.removeOnCancel && citpkg.Comment(state.Citation) != "" {
 		title = tx.AgentCitationEditComment()
 	}
-	quotePreview := strings.TrimSpace(assistantCitationFlatText(state.Citation.Text))
-	if quotePreview == "" && state.Citation.IsFile() {
-		quotePreview = fileCitationTooltip(state.Citation)
-	}
-	touch := kit.UsesTouchControls(c) || isSheet
+	touch := kit.UsesTouchControls()
 	iconSz, titleSize := float32(13), kit.FontBody
-	if isDialog || touch {
+	if e.dialog {
 		iconSz, titleSize = 14, kit.FontHeading
 	}
-	ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+	ui.Row().Style(s.Gap(6)).Children(func() {
 		if state.Citation.IsFile() {
-			fileCitationIcon(state.Citation).View(c, iconSz, p.Accent).Shrink(0)
+			fileCitationIcon(state.Citation).View(iconSz, p.Accent).Style(s.NoShrink(true))
 		} else {
-			ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
+			ui.Image(kit.CitationQuoteSVG).Style(s.Width(iconSz), s.Height(iconSz), s.NoShrink(true), s.TextColor(p.Accent))
 		}
-		ui.Text(c, title).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
-		a.renderAgentCitationQuickAnswers(c, args, touch, onSend)
+		ui.Text(title).Style(s.FontSize(titleSize), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		e.quickAnswers(touch)
 	})
-	if isDialog && quotePreview != "" {
-		ui.Row(c.Key("citation-comment-quote-"+blk.ID)).FillWidth().Padding(8, 10).Radius(9).
-			Background(tones.CardBg).Border(0.5, tones.CardBorder.Alpha(0.8)).Gap(8).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Width(2.5).Radius(1.25).Background(p.Accent.Alpha(0.55)).Shrink(0)
-			ui.Text(c, quotePreview).FontSize(kit.FontBody).LineHeight(1.4).TextColor(tones.Secondary).
-				MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0)
-		})
+	if e.dialog {
+		quote := strings.TrimSpace(assistantCitationFlatText(state.Citation.Text))
+		if quote == "" && state.Citation.IsFile() {
+			quote = fileCitationTooltip(state.Citation)
+		}
+		if quote != "" {
+			ui.Row().Style(s.Padding(8, 10), s.Radius(9), s.Background(tones.CardBg), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder.Alpha(0.8)),
+				s.Gap(8), s.Align(s.Stretch)).Children(func() {
+				ui.Box().Style(s.Width(2.5), s.Radius(1.25), s.Background(p.Accent.Alpha(0.55)), s.NoShrink(true))
+				ui.Text(quote).Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(tones.Secondary), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
+			})
+		}
 	}
-	fieldPadY, fieldPadX, fieldRadius := float32(7), float32(10), float32(8)
-	inputFontSize := a.Host.ContentFontSize()
+	e.field(touch)
+	live.Show(e.tooLong, func() {
+		ui.Text(tx.AgentCitationCommentTooLong()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger))
+	})
+	e.buttons(touch)
+}
+
+func (e noteEditor) field(touch bool) {
+	p, tones, tx, state := e.P, e.Tones, e.Tx, e.state
+	padY, padX, radius, size := float32(7), float32(10), float32(8), e.Host.ContentFontSize()
 	if touch {
-		fieldPadY, fieldPadX, fieldRadius = 10, 12, 10
-		inputFontSize = max(kit.FontReading, inputFontSize)
+		padY, padX, radius = 10, 12, 10
+		size = max(kit.FontReading, size)
 	}
-	tooLong := citpkg.RuneLen(state.Draft) > citpkg.MaxCommentLength
-	input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.Draft).
-		Bind(&pv.Citations.citationCommentHandle).
-		FillWidth().MinWidth(0).Lines(2, 5).
-		Padding(fieldPadY, fieldPadX).Radius(fieldRadius).
-		FontSize(inputFontSize).LineHeight(1.45).TextColor(p.Text).
-		Label(tx.AgentCitationComment()).
-		Placeholder(tx.AgentCitationCommentPlaceholder()).
-		PlaceholderColor(tones.Tertiary)
-	kit.AgentTrayFieldSurface(input, t.Dark, p, tones, kit.TouchHover(c, input), false)
-	if tooLong {
-		input.Border(1, p.Danger)
-	} else if input.Focused() {
-		input.Border(1, surf.ComposerFocusEdge)
-	}
-	if state.needsFocus {
-		state.needsFocus = false
-		input.SetTextSelection(utf8.RuneCountInString(state.Draft), utf8.RuneCountInString(state.Draft))
-		pv.Citations.citationCommentHandle.Focus(c)
-	}
-	send := func() { a.finishAgentCitationComment(c, pv, citationCommentSend, true, onSend) }
-	input.OnShortcut(ui.Cmd, ui.KeyEnter, send)
-	if ui.Cmd != ui.Ctrl {
-		input.OnShortcut(ui.Ctrl, ui.KeyEnter, send)
-	}
-	input.OnTextKey(func(k ui.TextKey) bool {
-		switch {
-		case k.Key == ui.KeyEscape && k.Mods == 0:
-			state.action = citationCommentCancel
-		case k.Key == ui.KeyEnter && k.Mods == 0:
-			state.action = citationCommentSave
-		default:
+	in := ui.TextAreaBase(live.Field(func() *string { return &state.Draft })).Lines(2, 5).Placeholder(tx.AgentCitationCommentPlaceholder())
+	in.OnTextKey(func(k ui.TextKey) bool {
+		if k.Mods != 0 || k.Key != ui.KeyEscape && k.Key != ui.KeyEnter {
 			return false
 		}
 		state.Draft = k.Text()
+		if k.Key == ui.KeyEscape {
+			e.finish(citationCommentCancel, true)
+		} else {
+			e.finish(citationCommentSave, true)
+		}
 		return true
 	})
-	if tooLong {
-		ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(kit.FontLabel).TextColor(p.Danger)
+	in.Label(tx.AgentCitationComment()).Style(
+		s.MinWidth(0), s.Padding(padY, padX), s.Radius(radius), s.FontSize(size), s.LineHeight(1.45), s.TextColor(p.Text), s.PlaceholderColor(tones.Tertiary))
+	kit.AgentTrayPressSurface(in.Element, e.T.Dark, p, tones)
+	in.Style(
+		s.Pressed(s.BorderColor(tones.CardBorder)),
+		s.Focused(s.BorderWidth(1), s.BorderColor(e.surf().ComposerFocusEdge)),
+		kit.Holds(e.tooLong, s.BorderWidth(1), s.BorderColor(p.Danger)), s.When(live.Of(e.tooLong), s.Focused(s.BorderWidth(1), s.BorderColor(p.Danger))),
+	)
+	send := func() { e.finish(citationCommentSend, true) }
+	in.OnShortcut(ui.Cmd, ui.KeyEnter, send)
+	if ui.Cmd != ui.Ctrl {
+		in.OnShortcut(ui.Ctrl, ui.KeyEnter, send)
 	}
-	btnH, btnRadius, btnFontSize := float32(26), float32(7), kit.FontLabel
-	cancelPadX, savePadX, btnGap, minBtnW := float32(12), float32(14), float32(6), float32(0)
+	end := utf8.RuneCountInString(state.Draft)
+	in.SetTextSelection(end, end)
+	in.Focus()
+}
+
+func (e noteEditor) buttons(touch bool) {
+	p, tones, tx := e.P, e.Tones, e.Tx
+	h, radius, size := float32(26), float32(7), kit.FontLabel
+	cancelPad, savePad, gap, least := float32(12), float32(14), float32(6), float32(0)
 	if touch {
-		btnH, btnRadius, btnFontSize, cancelPadX, savePadX, btnGap, minBtnW = 40, 10, kit.FontReading, 18, 20, 8, 72
+		h, radius, size, cancelPad, savePad, gap, least = 40, 10, kit.FontReading, 18, 20, 8, 72
 	}
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(btnGap).Children(func() {
-		cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
-			Height(btnH).MinWidth(minBtnW).Padding(0, cancelPadX).Radius(btnRadius).Center().Shrink(0).
-			Label(tx.AgentCitationCancel())
-		kit.AgentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
-		kit.ApplyTouchPressScale(c, cancel, 0.95, disableMotion)
-		cancel.Children(func() {
-			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+	still := kit.MotionContextDisabled()
+	button := func(label string, pad float32, weight s.Weight, ink s.Color) ui.Element {
+		b := ui.ButtonBase().Label(label).Style(s.Height(h), s.MinWidth(least), s.PaddingX(pad), s.Radius(radius), s.NoShrink(true))
+		b.Children(func() {
+			ui.Text(label).Style(s.FontSize(size), s.FontWeight(weight), s.TextColor(ink), s.SingleLine(true))
 		})
+		return b
+	}
+	ui.Row().Style(s.Justify(s.End), s.Gap(gap)).Children(func() {
+		cancel := button(tx.AgentCitationCancel(), cancelPad, kit.WeightMedium, p.Text)
+		kit.AgentTrayPressSurface(cancel, e.T.Dark, p, tones)
+		kit.ApplyTouchPressScale(cancel, 0.95, still)
 		cancel.OnClick(func() {
-			a.Host.TouchHapticLight(c)
-			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
+			kit.PlayTouchHapticLight()
+			e.finish(citationCommentCancel, true)
 		})
-		save := ui.ButtonBase(c.Key("citation-comment-save-"+blk.ID)).
-			Height(btnH).MinWidth(minBtnW).Padding(0, savePadX).Radius(btnRadius).Center().Shrink(0).
-			Label(tx.AgentCitationSave()).Disabled(tooLong)
-		if tooLong {
-			save.Background(p.Accent.Alpha(0.45)).Opacity(0.55)
-		} else {
-			save.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
-			if save.Pressed() {
-				save.Background(p.Accent.Alpha(0.84))
-			} else if kit.TouchHover(c, save) {
-				save.Background(p.Accent.Alpha(0.92))
-			} else {
-				save.Background(p.Accent)
-			}
-			kit.ApplyTouchPressScale(c, save, 0.95, disableMotion)
-		}
-		save.Children(func() {
-			ui.Text(c, tx.AgentCitationSave()).FontSize(btnFontSize).FontWeight(kit.WeightStrong).
-				TextColor(p.AccentOnSolid).SingleLine()
-		})
+		save := button(tx.AgentCitationSave(), savePad, kit.WeightStrong, p.AccentOnSolid)
+		save.Style(
+			s.Background(p.Accent), s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.24), Inset: true}),
+			kit.Hovered(s.Background(p.Accent.Alpha(0.92))), s.Pressed(s.Background(p.Accent.Alpha(0.84))),
+			s.Disabled(s.Background(p.Accent.Alpha(0.45)), s.Opacity(0.275), s.Shadow(s.BoxShadow{})),
+		).Disabled(live.Of(e.tooLong))
+		kit.ApplyTouchPressScale(save, 0.95, still)
 		save.OnClick(func() {
-			a.Host.TouchHapticSuccess(c)
-			a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
+			kit.PlayTouchHapticSuccess()
+			e.finish(citationCommentSave, true)
 		})
 	})
 }
 
-// renderAgentCitationQuickAnswers shows one-click Yes and No answers while the
-// draft is empty or already one of them, so typed text is never replaced.
-func (a *Controller) renderAgentCitationQuickAnswers(c *ui.Context, args AgentComposerDeckArgs, touch bool, onSend func(string)) {
-	t, p, tones, tx, blk, pv := args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv
-	state := pv.Citations.CitationComment
-	answers := []string{tx.AgentCitationQuickYes(), tx.AgentCitationQuickNo()}
-	draft := strings.TrimSpace(state.Draft)
-	if draft != "" && !strings.EqualFold(draft, answers[0]) && !strings.EqualFold(draft, answers[1]) {
-		return
-	}
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	h, padX, radius, fontSize, minW, gap := float32(22), float32(9), float32(6), kit.FontLabel, float32(0), float32(4)
+// quickAnswers shows one-click Yes and No answers while the draft is empty or
+// already one of them, so typed text is never replaced.
+func (e noteEditor) quickAnswers(touch bool) {
+	p, tones, state := e.P, e.Tones, e.state
+	answers := []string{e.Tx.AgentCitationQuickYes(), e.Tx.AgentCitationQuickNo()}
+	is := func(answer string) bool { return strings.EqualFold(strings.TrimSpace(state.Draft), answer) }
+	h, padX, radius, size, least, gap := float32(22), float32(9), float32(6), kit.FontLabel, float32(0), float32(4)
 	if touch {
-		h, padX, radius, fontSize, minW, gap = 32, 14, 9, kit.FontReading, 52, 6
+		h, padX, radius, size, least, gap = 32, 14, 9, kit.FontReading, 52, 6
 	}
-	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
-		for i, answer := range answers {
-			selected := strings.EqualFold(draft, answer)
-			btn := ui.ButtonBase(c.Key("citation-comment-quick-"+blk.ID+"-"+strconv.Itoa(i))).
-				Height(h).MinWidth(minW).Padding(0, padX).Radius(radius).Center().Shrink(0).
-				Label(answer)
-			ink := p.Text
-			if selected {
-				ink = p.Accent
-				btn.Background(p.Accent.Alpha(kit.MapBoolFloat(btn.Pressed(), 0.2, 0.12))).Border(0.5, p.Accent.Alpha(0.45))
-			} else {
-				kit.AgentTrayFieldSurface(btn, t.Dark, p, tones, kit.TouchHover(c, btn), btn.Pressed())
+	live.Show(func() bool { return is("") || is(answers[0]) || is(answers[1]) }, func() {
+		ui.Row().Style(s.Gap(gap), s.NoShrink(true)).Children(func() {
+			for _, answer := range answers {
+				given := func() bool { return is(answer) }
+				btn := ui.ButtonBase().Label(answer).Style(s.Height(h), s.MinWidth(least), s.PaddingX(padX), s.Radius(radius), s.NoShrink(true))
+				kit.AgentTrayPressSurface(btn, e.T.Dark, p, tones)
+				btn.Style(kit.Holds(given, s.Background(p.Accent.Alpha(0.12)), s.BorderColor(p.Accent.Alpha(0.45))),
+					s.When(live.Of(given), s.Pressed(s.Background(p.Accent.Alpha(0.2)))))
+				kit.ApplyTouchPressScale(btn, 0.95, kit.MotionContextDisabled())
+				btn.Children(func() {
+					ui.Text(answer).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.SingleLine(true), s.TextColor(live.Of(func() s.Color {
+						if given() {
+							return p.Accent
+						}
+						return p.Text
+					})))
+				})
+				btn.OnClick(func() {
+					kit.PlayTouchHapticSuccess()
+					state.Draft = answer
+					e.finish(citationCommentSave, true)
+				})
 			}
-			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
-			btn.Children(func() {
-				ui.Text(c, answer).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine()
-			})
-			btn.OnClick(func() {
-				a.Host.TouchHapticSuccess(c)
-				state.Draft = answer
-				a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
-			})
-		}
+		})
 	})
 }
 
-func (a *Controller) finishAgentCitationComment(c *ui.Context, pv *PaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
+func (a *Controller) finishAgentCitationComment(pv *PaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
 	state := pv.Citations.CitationComment
 	if state == nil || (action != citationCommentCancel && citpkg.RuneLen(state.Draft) > citpkg.MaxCommentLength) {
 		return
 	}
 
 	pv.Citations.CitationComment = nil
-	in := c.Resolve(pv.CompFocus.ComposerHandle)
-	if !in.Valid() {
-		c.Invalidate()
+	in := pv.composer()
+	if in == nil {
 		return
 	}
 	for _, match := range citpkg.Collect(pv.Draft) {
@@ -295,7 +311,6 @@ func (a *Controller) finishAgentCitationComment(c *ui.Context, pv *PaneView, act
 		break
 	}
 	if focusComposer {
-		pv.CompFocus.ComposerHandle.Focus(c)
+		pv.FocusComposer()
 	}
-	c.Invalidate()
 }

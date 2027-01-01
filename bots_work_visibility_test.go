@@ -200,7 +200,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing sidebar composer, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("Also check sleep data")
 	tt.Frame()
@@ -273,7 +273,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing sidebar composer for idle session, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("Add a quick task")
 	tt.Frame()
@@ -360,10 +360,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	}
 	phone := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &phone
-	ttPhone := ui.NewTesterWith(func(c *ui.Context) {
-		a.wsCtrl().UpdateViewportProfile(c)
-		a.view(c)
-	}, 393, 844, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	ttPhone := ui.NewTesterWith(a.inWindow(), 393, 844, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{ReduceMotion: true}})
 	ttPhone.SetWindowActive(true)
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	a.chatCtrl().BindActivePaneToSession(kit.QualifyServerEntityID(localServerID, "work-health"))
@@ -439,13 +436,13 @@ func TestBotWorkSessionsKeepTheirPlaces(t *testing.T) {
 // onScreen reports whether something has this name, such as a button with an
 // icon alone.
 func onScreen(tt *ui.Tester, name string) bool {
-	_, ok := tt.Access(name)
+	_, ok := tt.AccessNamed(name)
 	return ok
 }
 
 // clickRightmostNamed clicks the rightmost control role and name, which is the
 // one in the right sidebar when the chat shows the same title.
-func clickRightmostNamed(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func clickRightmostNamed(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	var best ui.AccessInfo
 	for _, info := range tt.AccessAll() {
@@ -456,7 +453,7 @@ func clickRightmostNamed(t *testing.T, tt *ui.Tester, role ui.Role, name string)
 	if best.Bounds.W <= 0 {
 		t.Fatalf("missing rightmost accessibility node role=%v label=%q; texts=%v", role, name, tt.Texts())
 	}
-	tt.ClickAt(best.Bounds.X+best.Bounds.W/2, best.Bounds.Y+best.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: best.Bounds.X + best.Bounds.W/2, Y: best.Bounds.Y + best.Bounds.H/2})
 	for range 4 {
 		tt.Frame()
 	}

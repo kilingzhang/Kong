@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -60,10 +61,10 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 		bg = bg.Mix(k.ground, .72)
 	}
 	if !dim && !off {
-		p.Shadow(rect, rad, 0, (1+1.5*n.hot)*z, (3+4*n.hot)*z, 0, ui.RGBA(15, 18, 30, .05+.02*n.hot))
-		p.Shadow(rect, rad, 0, (5+3*n.hot)*z, (16+8*n.hot)*z, 0, ui.RGBA(15, 18, 30, .045+.025*n.hot))
+		p.Shadow(rect, rad, 0, (1+1.5*n.hot)*z, (3+4*n.hot)*z, 0, s.RGBA(15, 18, 30, .05+.02*n.hot))
+		p.Shadow(rect, rad, 0, (5+3*n.hot)*z, (16+8*n.hot)*z, 0, s.RGBA(15, 18, 30, .045+.025*n.hot))
 	}
-	glow := ui.Color{}
+	glow := s.Color{}
 	switch {
 	case state == agentproto.FlowNodeRunning:
 		glow = d.st.Running
@@ -74,7 +75,7 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 	}
 	if glow.A > 0 {
 		beat := k.beat()
-		p.Stroke(ui.Rect{X: x - 3, Y: y - 3, W: w + 6, H: h + 6}, glow.Alpha(.10+.10*beat), rad+3, 3+1.5*beat)
+		p.Border(ui.Rect{X: x - 3, Y: y - 3, W: w + 6, H: h + 6}, glow.Alpha(.10+.10*beat), 3+1.5*beat, rad+3)
 	}
 	fresh := b.news.how(n.ID) != "" && (dim || state == stateRest)
 	if fresh {
@@ -92,8 +93,8 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 				ring = k.amber
 			}
 		}
-		p.Stroke(ui.Rect{X: x - 3.5, Y: y - 3.5, W: w + 7, H: h + 7}, ring.Alpha(.10*on), rad+3.5, 3)
-		p.Stroke(rect, ring.Alpha(.82*on), rad, 1.5)
+		p.Border(ui.Rect{X: x - 3.5, Y: y - 3.5, W: w + 7, H: h + 7}, ring.Alpha(.10*on), 3, rad+3.5)
+		p.Border(rect, ring.Alpha(.82*on), 1.5, rad)
 	case state == agentproto.FlowNodeRunning && !d.still:
 		// A light goes round the edge of what works.
 		edge := roundRect(x+.6, y+.6, w-1.2, h-1.2, rad)
@@ -102,17 +103,17 @@ func (k *ink) card(n *node, rect ui.Rect, z float32) {
 		p.StrokePathConicGradient(edge, 2, ui.ConicGradient{Angle: float32(math.Mod(float64(b.clock*170), 360)),
 			Stops: []ui.GradientStop{{Color: clear, At: 0}, {Color: clear, At: .5}, {Color: glow, At: .97}, {Color: glow.Mix(white, .5), At: 1}}})
 	case glow.A > 0:
-		p.Stroke(rect, glow.Alpha(.9), rad, 1.5)
+		p.Border(rect, glow.Alpha(.9), 1.5, rad)
 	case state == stateHeld:
-		p.Stroke(rect, d.p.Text.Alpha(.34), rad, 1.5)
+		p.Border(rect, d.p.Text.Alpha(.34), 1.5, rad)
 	case off:
 		p.StrokeDashed(rect, d.p.Text.Alpha(.24), rad, 1)
 	case fresh:
 		// What an agent changed last, until the user has seen it.
-		p.Stroke(ui.Rect{X: x - 3.5, Y: y - 3.5, W: w + 7, H: h + 7}, d.p.Accent.Alpha(.14), rad+3.5, 3)
-		p.Stroke(rect, d.p.Accent.Alpha(.85), rad, 1.5)
+		p.Border(ui.Rect{X: x - 3.5, Y: y - 3.5, W: w + 7, H: h + 7}, d.p.Accent.Alpha(.14), 3, rad+3.5)
+		p.Border(rect, d.p.Accent.Alpha(.85), 1.5, rad)
 	default:
-		p.Stroke(rect, d.p.Text.Alpha(.09).Mix(d.p.Text.Alpha(.26), n.hot), rad, .75)
+		p.Border(rect, d.p.Text.Alpha(.09).Mix(d.p.Text.Alpha(.26), n.hot), .75, rad)
 	}
 	if small {
 		k.smallFace(n, rect, z, state)
@@ -138,7 +139,7 @@ func (k *ink) smallFace(n *node, rect ui.Rect, z float32, state string) {
 	named := size >= 8.5
 	name := say(d.tx, n.Name)
 	if state == agentproto.FlowNodeDone {
-		k.p.Stroke(rect, d.p.Success.Alpha(.75), h/2, 1.5)
+		k.p.Border(rect, d.p.Success.Alpha(.75), 1.5, h/2)
 	}
 	if n.Kind == agentproto.FlowNodeJoin {
 		// A dot for every way that comes in: it fills as that way arrives.
@@ -281,7 +282,7 @@ func (c *chips) wide(word string) float32 {
 }
 
 // chip draws a word with its icon before it, or the icon alone without one.
-func (c *chips) chip(ic kit.IconRef, word string, col ui.Color) {
+func (c *chips) chip(ic kit.IconRef, word string, col s.Color) {
 	k, z := c.k, c.z
 	size := kit.FontMicro * z
 	cw := k.width(word, size, kit.WeightMedium) + 14*z
@@ -359,7 +360,7 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 	case state == agentproto.FlowNodePassed:
 		c.chip(kit.IconRef{}, d.tx.FlowChipSkipped(), d.tones.Secondary)
 	case state == agentproto.FlowNodeRunning && visit != nil:
-		word := d.took(d.now.UnixMilli() - visit.EnteredMs)
+		word := d.took(d.ctl.now().UnixMilli() - visit.EnteredMs)
 		size := kit.FontCaption * z
 		tw := k.width(word, size, kit.WeightMedium)
 		if news != "" && !fits(tw+8*z+c.wide(news)) {
@@ -405,7 +406,7 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 func (k *ink) badge(n *node, state string, ax, ay, ar, z, near float32) {
 	d := k.d
 	bx, by := ax+ar*.74, ay+ar*.74
-	solid := func(col ui.Color) {
+	solid := func(col s.Color) {
 		k.disc(bx, by, 9.2*z, d.p.SurfaceRaised)
 		k.disc(bx, by, 7.2*z, col)
 	}
@@ -552,7 +553,7 @@ func (k *ink) exits(n *node, rect ui.Rect, z float32) {
 			fill, edge = k.amber.Mix(d.p.SurfaceRaised, .80), k.amber
 		}
 		p.Fill(pill, fill.Alpha(a), ph/2)
-		p.Stroke(pill, edge.Alpha(a), ph/2, 1)
+		p.Border(pill, edge.Alpha(a), 1, ph/2)
 		k.icon(backIcon, pill.X+11.5*z, py, 10*z, word.Alpha(a))
 		k.text(pill.X+19*z, py-size*.66, label, size, kit.WeightMedium, word.Alpha(a))
 	}

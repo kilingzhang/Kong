@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func TestColdImageCanReopenFromCache(t *testing.T) {
@@ -42,20 +44,29 @@ func TestColdImageCanReopenFromCache(t *testing.T) {
 	entry.LastUsedAt = time.Now().Add(-3 * time.Second)
 	cached := &entry
 	size := float32(160)
-	tt := ui.NewTester(func(c *ui.Context) {
-		if cached != nil {
-			ui.Image(c, cached.Src).Width(size).Fit(ui.Contain)
-		}
+	var window *ui.Context
+	tt := ui.NewTester(func() {
+		window = ui.Current()
+		live.Show(func() bool { return cached != nil }, func() {
+			ui.Image(func() ui.ImageSource { return cached.Src }).Fit(ui.Contain).Style(s.Width(live.Of(func() float32 { return size })), s.Height(s.Auto), s.AspectRatio(1.25))
+		})
 	}, 720, 560)
+	t.Cleanup(tt.Close)
 	frame := func(width float32) []byte {
-		size = width
+		window.Do(func() {
+			size = width
+			live.Changed()
+		})
 		tt.Frame()
 		return bytes.Clone(tt.Image().Pix)
 	}
 	preview := frame(160)
 	fullSize := frame(640)
 	source := cached.Src
-	cached = nil
+	window.Do(func() {
+		cached = nil
+		live.Changed()
+	})
 	tt.Frame()
 	if bytes.Equal(fullSize, tt.Image().Pix) {
 		t.Fatal("the fixture did not render")

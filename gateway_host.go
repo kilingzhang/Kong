@@ -26,10 +26,8 @@ import (
 )
 
 const (
-	localServerID           = gateway.LocalServerID
-	serverErrScopeServer    = kit.ServerErrScopeServer
-	serverErrScopeTailscale = kit.ServerErrScopeTailscale
-	serverErrScopeClient    = kit.ServerErrScopeClient
+	localServerID        = gateway.LocalServerID
+	serverErrScopeServer = kit.ServerErrScopeServer
 )
 
 type (
@@ -96,21 +94,6 @@ func (a *app) canApplyAgentRPCResult(sid, sessionID string, sv *chat.SessionView
 	return a.gwMgr().CanApplyAgentRPCResult(sid, sessionID, core, gen, err)
 }
 
-func (a *app) invalidateAllWindows() {
-	if a.shell().Dispatch.DeferInvalidate() {
-		return
-	}
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
-	}
-	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
-		a.winLifecycle.settingsWin.Invalidate()
-	}
-	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
-		a.winLifecycle.desktopWin.Invalidate()
-	}
-}
-
 // blockWorkspaceServerID returns the computer of what a pane shows: of a chat
 // the one that keeps it, of everything beside a chat the one with its folder.
 func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
@@ -165,7 +148,7 @@ type gatewayHost struct {
 
 func (h *gatewayHost) PostHubUIUpdate(fn func())             { h.a.postHubUIUpdate(fn) }
 func (h *gatewayHost) InvalidateAllWindows()                 { h.a.invalidateAllWindows() }
-func (h *gatewayHost) InvalidateSettingsViews()              { h.a.invalidateSettingsViews() }
+func (h *gatewayHost) InvalidateSettingsViews()              { h.a.invalidateAllWindows() }
 func (h *gatewayHost) RefreshMain()                          { h.a.refreshMain() }
 func (h *gatewayHost) OpenMainWindow()                       { h.a.wsCtrl().OpenMainWindow() }
 func (h *gatewayHost) OpenSettings()                         { h.a.openSettings() }
@@ -185,7 +168,7 @@ func (h *gatewayHost) RemoteMediaCacheDir() string           { return h.a.paneMa
 func (h *gatewayHost) LocalSettingsTargetLabel(tx locales.Messages) string {
 	return h.a.settingsCtrl().LocalSettingsTargetLabel(tx)
 }
-func (h *gatewayHost) Msg() locales.Messages { return h.a.msg() }
+func (h *gatewayHost) Msg() locales.Messages { return h.a.tx() }
 func (h *gatewayHost) TransportBadgeText(tx locales.Messages, kind string) string {
 	return kit.TransportBadgeText(tx, kind)
 }

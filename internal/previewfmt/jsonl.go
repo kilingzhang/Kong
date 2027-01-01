@@ -22,10 +22,11 @@ type JSONLEvent struct {
 	Detail string
 	Tokens int
 }
+
 type JSONLUIState struct {
 	Filter   int
 	Expanded map[int]bool
-	List     ui.ListState
+	Scroll   *ui.ScrollState
 }
 
 // ParseJSONL bounds work by non-empty input lines, including malformed records.

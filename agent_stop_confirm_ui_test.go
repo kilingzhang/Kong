@@ -5,6 +5,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
@@ -42,13 +43,13 @@ func TestAgentComposerStopRequiresConfirmation(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.Frame()
-	tx := a.msg()
+	tx := a.tx()
 
 	input, ok := tt.Find(tx.AgentComposerPlaceholder())
 	if !ok {
 		t.Fatalf("missing composer input, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(input.X+20, input.Y+input.H/2)
+	tt.ClickAt(ui.Point{X: input.X + 20, Y: input.Y + input.H/2})
 	tt.Type("start a stoppable task")
 	tt.Key(0, ui.KeyEnter)
 	<-startedCh
@@ -115,11 +116,11 @@ func TestAgentMobileComposerStopOpensConfirmation(t *testing.T) {
 	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 
 	mobilePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: mobilePrefs, Dark: false})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
-	tx := a.msg()
+	tx := a.tx()
 
 	if !tt.HasText(tx.AgentStop()) {
 		t.Fatalf("expected mobile Stop button while running, texts=%v", tt.Texts())

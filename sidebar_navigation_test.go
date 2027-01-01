@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -98,7 +99,7 @@ func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
 	}
 }
 
-func findInPopup(tt *testpreview.Tester, role ui.Role, name string) (ui.Rect, bool) {
+func findInPopup(tt *testpreview.Tester, role ui.AccessRole, name string) (ui.Rect, bool) {
 	all := tt.AccessAll()
 	var popupRect ui.Rect
 	foundPopup := false
@@ -113,7 +114,7 @@ func findInPopup(tt *testpreview.Tester, role ui.Role, name string) (ui.Rect, bo
 		return ui.Rect{}, false
 	}
 	for _, info := range all {
-		if (role == ui.RoleAuto || info.Role == role) && info.Name == name {
+		if (info.Role == role) && info.Name == name {
 			cx := info.Bounds.X + info.Bounds.W/2
 			cy := info.Bounds.Y + info.Bounds.H/2
 			if cx >= popupRect.X && cx <= popupRect.X+popupRect.W && cy >= popupRect.Y && cy <= popupRect.Y+popupRect.H {
@@ -137,7 +138,7 @@ func findSidebarButton(tt *testpreview.Tester, name string) (ui.Rect, bool) {
 func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	m := a.msg()
+	m := a.tx()
 
 	a.prefs.Shortcuts.Set("client.sidebar.filter.focus", "cmd+shift+f")
 	click(t, tt, m.HideSidebar())
@@ -218,7 +219,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	if !ok {
 		t.Fatal("missing search input inside Project Filter popover")
 	}
-	tt.ClickAt(popSearch.X+popSearch.W/2, popSearch.Y+popSearch.H/2)
+	tt.ClickAt(ui.Point{X: popSearch.X + popSearch.W/2, Y: popSearch.Y + popSearch.H/2})
 	tt.Frame()
 	tt.Type("Beta")
 	tt.Frame()
@@ -230,7 +231,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 
 	betaBtn, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
-	tt.ClickAt(betaBtn.X+betaBtn.W/2, betaBtn.Y+betaBtn.H/2)
+	tt.ClickAt(ui.Point{X: betaBtn.X + betaBtn.W/2, Y: betaBtn.Y + betaBtn.H/2})
 	tt.Frame()
 	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("clicking a project in filter popover should keep popover open for multi-select")
@@ -278,13 +279,13 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Alpha Repo in filter popover")
 	}
-	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
+	tt.ClickAt(ui.Point{X: alphaPop.X + alphaPop.W/2, Y: alphaPop.Y + alphaPop.H/2})
 	tt.Frame()
 	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("clicking project row should keep filter popover open for multi-select")
 	}
 	betaPop, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
-	tt.ClickAt(betaPop.X+betaPop.W/2, betaPop.Y+betaPop.H/2)
+	tt.ClickAt(ui.Point{X: betaPop.X + betaPop.W/2, Y: betaPop.Y + betaPop.H/2})
 	tt.Frame()
 	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 2 {
 		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs))
@@ -293,7 +294,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 		t.Fatal("expected multi-project filter button label count=2")
 	}
 
-	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
+	tt.ClickAt(ui.Point{X: alphaPop.X + alphaPop.W/2, Y: alphaPop.Y + alphaPop.H/2})
 	tt.Frame()
 	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj2.ID] {
 		t.Fatalf("expected toggling Alpha Repo off to leave only Beta Docs selected, open=%v ids=%+v", a.chatCtrl().State.SidebarSearch.ProjectFilterOpen, a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
@@ -302,7 +303,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	if !ok {
 		t.Fatal("missing All Projects row in filter popover")
 	}
-	tt.ClickAt(allBtn.X+allBtn.W/2, allBtn.Y+allBtn.H/2)
+	tt.ClickAt(ui.Point{X: allBtn.X + allBtn.W/2, Y: allBtn.Y + allBtn.H/2})
 	tt.Frame()
 	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatalf("All Projects should clear filter and close popover, filter=%+v open=%v", a.chatCtrl().State.SidebarSearch.ProjectFilterIDs, a.chatCtrl().State.SidebarSearch.ProjectFilterOpen)
@@ -327,7 +328,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	m := a.msg()
+	m := a.tx()
 
 	if err := tt.RightClick("Refactor Pin Storage"); err != nil {
 		t.Fatalf("RightClick s2 failed: %v", err)
@@ -341,7 +342,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 		t.Fatal("expected Pinned shelf header after pinning session")
 	}
 
-	tt.Move(650, 320)
+	tt.MoveTo(ui.Point{X: 650, Y: 320})
 	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 	tt.Frame()
 	tt.Key(ui.Super|ui.Alt, ui.KeyP)
@@ -364,7 +365,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing top pinned row %q", firstTitle)
 	}
-	tt.RightClickAt(firstPinnedRow.X+firstPinnedRow.W/2, firstPinnedRow.Y+firstPinnedRow.H/2)
+	tt.RightClickAt(ui.Point{X: firstPinnedRow.X + firstPinnedRow.W/2, Y: firstPinnedRow.Y + firstPinnedRow.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMovePinUp()); err != nil {
 		t.Fatalf("expected Move Up to stay clickable on the first pinned item, got %v", err)
@@ -374,7 +375,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if !tt.HasText(m.AgentPinMoveBlockedTop()) {
 		t.Fatal("expected a toast explaining that the row is already first in pinned")
 	}
-	tt.RightClickAt(firstPinnedRow.X+firstPinnedRow.W/2, firstPinnedRow.Y+firstPinnedRow.H/2)
+	tt.RightClickAt(ui.Point{X: firstPinnedRow.X + firstPinnedRow.W/2, Y: firstPinnedRow.Y + firstPinnedRow.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMovePinDown()); err != nil {
 		t.Fatalf("ChooseMenuItem Move Down failed: %v", err)
@@ -385,7 +386,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 		t.Fatalf("Move Down did not swap pinned order: got [%s, %s]", pinnedAfterMove[0].Title, pinnedAfterMove[1].Title)
 	}
 
-	tt.RightClickAt(firstPinnedRow.X+firstPinnedRow.W/2, firstPinnedRow.Y+firstPinnedRow.H/2)
+	tt.RightClickAt(ui.Point{X: firstPinnedRow.X + firstPinnedRow.W/2, Y: firstPinnedRow.Y + firstPinnedRow.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentCopyPath()); err != nil {
 		t.Fatalf("ChooseMenuItem Copy Path failed: %v", err)
@@ -409,7 +410,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if len(unpinBtns) != 2 {
 		t.Fatalf("expected 2 inline Unpin Session buttons in Pinned shelf, got %d", len(unpinBtns))
 	}
-	tt.ClickAt(unpinBtns[0].Bounds.X+unpinBtns[0].Bounds.W/2, unpinBtns[0].Bounds.Y+unpinBtns[0].Bounds.H/2)
+	tt.ClickAt(ui.Point{X: unpinBtns[0].Bounds.X + unpinBtns[0].Bounds.W/2, Y: unpinBtns[0].Bounds.Y + unpinBtns[0].Bounds.H/2})
 	tt.Frame()
 	if got := len(a.chatCtrl().AgentPinnedSessions(localServerID)); got != 1 {
 		t.Fatalf("expected 1 pinned session remaining after 1-click unpin, got %d", got)
@@ -429,7 +430,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if !okBeta || !okAlpha || alphaBefore.Y >= betaBefore.Y {
 		t.Fatalf("expected Alpha Repo above Beta Docs in Projects popover before pin: alpha=%+v(%v) beta=%+v(%v)", alphaBefore, okAlpha, betaBefore, okBeta)
 	}
-	tt.RightClickAt(betaBefore.X+betaBefore.W/2, betaBefore.Y+betaBefore.H/2)
+	tt.RightClickAt(ui.Point{X: betaBefore.X + betaBefore.W/2, Y: betaBefore.Y + betaBefore.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentPinProject()); err != nil {
 		t.Fatalf("ChooseMenuItem Pin Project failed: %v", err)
@@ -481,7 +482,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	m := a.msg()
+	m := a.tx()
 
 	a.chatCtrl().State.PaletteNav.NavHistory = nil
 	a.chatCtrl().State.PaletteNav.NavIndex = -1
@@ -533,19 +534,19 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 		t.Fatalf("⌘] expected session %s, got %s", env.s2.ID, blk.SessionID)
 	}
 
-	tt.Scroll(650, 320, 45, 0)
+	tt.Scroll(ui.Point{X: 650, Y: 320}, 45, 0)
 	tt.Frame()
-	if a.chatCtrl().State.PaletteNav.SwipeDir != 1 {
-		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.chatCtrl().State.PaletteNav.SwipeDir)
+	if a.swipe.dir != 1 {
+		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.swipe.dir)
 	}
-	tt.Scroll(650, 320, 45, 0)
+	tt.Scroll(ui.Point{X: 650, Y: 320}, 45, 0)
 	tt.Frame()
 	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if tab := a.wsCtrl().ActiveRightPanelSubBlock(blk); tab == nil || tab.Kind != blockKindFilePreview {
 		t.Fatalf("swipe forward expected File Preview, got kind=%q sess=%s", blk.Kind, blk.SessionID)
 	}
 
-	tt.Scroll(650, 320, -90, 0)
+	tt.Scroll(ui.Point{X: 650, Y: 320}, -90, 0)
 	tt.Frame()
 	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk.SessionID != env.s2.ID {
 		t.Fatalf("swipe back expected s2, got %s", blk.SessionID)
@@ -601,10 +602,10 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: cfg.reduce})
 		if !a.collapsed {
-			click(t, tt, a.msg().HideSidebar())
+			click(t, tt, a.tx().HideSidebar())
 		}
 		tt.Frame()
-		cm := a.msg()
+		cm := a.tx()
 		tg, okTg := tt.Find(cm.ShowSidebar())
 		if !okTg {
 			t.Fatalf("cfg=%+v missing collapsed sidebar toggle", cfg)
@@ -672,7 +673,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	tt := newTester(t, a)
-	m := a.msg()
+	m := a.tx()
 
 	proj1, _, err := h.svc.AddProject("Alpha Repo", h.repoDir)
 	if err != nil {
@@ -746,7 +747,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		r.H = 18
 		return r
 	}
-	assertRowHasColor := func(name string, bounds ui.Rect, want ui.Color) {
+	assertRowHasColor := func(name string, bounds ui.Rect, want style.Color) {
 		t.Helper()
 		img := tt.Image()
 		rgba := color.RGBA{R: want.R, G: want.G, B: want.B, A: want.A}
@@ -759,7 +760,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		}
 		t.Fatalf("%s has no pixels with color %v in bounds %+v", name, rgba, bounds)
 	}
-	assertRowNoColor := func(name string, bounds ui.Rect, forbidden ui.Color) {
+	assertRowNoColor := func(name string, bounds ui.Rect, forbidden style.Color) {
 		t.Helper()
 		img := tt.Image()
 		rgba := color.RGBA{R: forbidden.R, G: forbidden.G, B: forbidden.B, A: forbidden.A}
@@ -773,7 +774,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	}
 
 	s2Rect := rowRect(s2.Title)
-	tt.RightClickAt(s2Rect.X+s2Rect.W/2, s2Rect.Y+s2Rect.H/2)
+	tt.RightClickAt(ui.Point{X: s2Rect.X + s2Rect.W/2, Y: s2Rect.Y + s2Rect.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on s2: %v", err)
@@ -807,17 +808,17 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	tt.SetDark(false)
 	a.setLanguage("en")
 	tt.Frame()
-	enM := a.msg()
+	enM := a.tx()
 	if !tt.HasText(enM.SidebarUnreadResult()) {
 		t.Fatalf("expected English %q label", enM.SidebarUnreadResult())
 	}
 	saveSnapshot(t, tt, "sidebar-unread-light-en")
 	a.setLanguage("zh-Hans")
 	tt.Frame()
-	m = a.msg()
+	m = a.tx()
 
 	s2After = rowRect(s2.Title)
-	tt.RightClickAt(s2After.X+s2After.W/2, s2After.Y+s2After.H/2)
+	tt.RightClickAt(ui.Point{X: s2After.X + s2After.W/2, Y: s2After.Y + s2After.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionRead()); err != nil {
 		t.Fatalf("choose Mark as Read on s2: %v", err)
@@ -829,7 +830,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	assertRowNoColor("s2 read clears green", titleLine(rowRect(s2.Title)), kit.SidebarSessionStatusColors(false).Completed)
 
 	intRect := rowRect(interruptedSess.Title)
-	tt.RightClickAt(intRect.X+intRect.W/2, intRect.Y+intRect.H/2)
+	tt.RightClickAt(ui.Point{X: intRect.X + intRect.W/2, Y: intRect.Y + intRect.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on interrupted session: %v", err)
@@ -840,7 +841,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	}
 	assertRowHasColor("interrupted unread green", titleLine(rowRect(interruptedSess.Title)), kit.SidebarSessionStatusColors(false).Completed)
 	intAfter := rowRect(interruptedSess.Title)
-	tt.RightClickAt(intAfter.X+intAfter.W/2, intAfter.Y+intAfter.H/2)
+	tt.RightClickAt(ui.Point{X: intAfter.X + intAfter.W/2, Y: intAfter.Y + intAfter.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionRead()); err != nil {
 		t.Fatalf("choose Mark as Read on interrupted session: %v", err)
@@ -848,7 +849,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 
 	s1Rect := rowRect(s1.Title)
-	tt.RightClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
+	tt.RightClickAt(ui.Point{X: s1Rect.X + s1Rect.W/2, Y: s1Rect.Y + s1Rect.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on active s1: %v", err)
@@ -866,27 +867,27 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	}
 
 	s1Rect = rowRect(s1.Title)
-	tt.ClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
+	tt.ClickAt(ui.Point{X: s1Rect.X + s1Rect.W/2, Y: s1Rect.Y + s1Rect.H/2})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking active row to clear unread, got %+v", cur)
 	}
 
 	s1Rect = rowRect(s1.Title)
-	tt.RightClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
+	tt.RightClickAt(ui.Point{X: s1Rect.X + s1Rect.W/2, Y: s1Rect.Y + s1Rect.H/2})
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("re-choose Mark as Unread on active s1: %v", err)
 	}
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 	s3Click := rowRect(s3.Title)
-	tt.ClickAt(s3Click.X+s3Click.W/2, s3Click.Y+s3Click.H/2)
+	tt.ClickAt(ui.Point{X: s3Click.X + s3Click.W/2, Y: s3Click.Y + s3Click.H/2})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || !cur.HasUnread {
 		t.Fatalf("expected s1 to stay unread after switching to s3, got %+v", cur)
 	}
 	s1Reclick := rowRect(s1.Title)
-	tt.ClickAt(s1Reclick.X+s1Reclick.W/2, s1Reclick.Y+s1Reclick.H/2)
+	tt.ClickAt(ui.Point{X: s1Reclick.X + s1Reclick.W/2, Y: s1Reclick.Y + s1Reclick.H/2})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking s1 to clear unread, got %+v", cur)
@@ -970,7 +971,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	ttOld := newTester(t, aOld)
 	aOld.chatCtrl().BindActivePaneToSession(recentOld.ID)
 	ttOld.Frame()
-	mOld := aOld.msg()
+	mOld := aOld.tx()
 
 	if btn, ok := findSidebarButton(ttOld, oldSess.Title); ok && btn.H > 0 {
 		t.Fatalf("expected >24h session hidden in collapsed Older drawer, got %+v", btn)
@@ -982,7 +983,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("expected >24h session visible after expanding Older drawer")
 	}
 	oldUpdatedAt := oldSess.UpdatedAt
-	ttOld.RightClickAt(oldRect.X+oldRect.W/2, oldRect.Y+oldRect.H/2)
+	ttOld.RightClickAt(ui.Point{X: oldRect.X + oldRect.W/2, Y: oldRect.Y + oldRect.H/2})
 	ttOld.Frame()
 	if err := ttOld.ChooseMenuItem(mOld.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on >24h session: %v", err)
@@ -999,7 +1000,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("expected UpdatedAt preserved (%d) and HasUnread=true, got %+v", oldUpdatedAt, gotOld)
 	}
 
-	ttOld.RightClickAt(surfacedRect.X+surfacedRect.W/2, surfacedRect.Y+surfacedRect.H/2)
+	ttOld.RightClickAt(ui.Point{X: surfacedRect.X + surfacedRect.W/2, Y: surfacedRect.Y + surfacedRect.H/2})
 	ttOld.Frame()
 	if err := ttOld.ChooseMenuItem(mOld.AgentMarkSessionRead()); err != nil {
 		t.Fatalf("choose Mark as Read on surfaced >24h session: %v", err)
@@ -1015,7 +1016,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	if !ok || settledRect.H == 0 {
 		t.Fatalf("expected settled session visible after expanding Settled drawer")
 	}
-	ttOld.RightClickAt(settledRect.X+settledRect.W/2, settledRect.Y+settledRect.H/2)
+	ttOld.RightClickAt(ui.Point{X: settledRect.X + settledRect.W/2, Y: settledRect.Y + settledRect.H/2})
 	ttOld.Frame()
 	if err := ttOld.ChooseMenuItem(mOld.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on settled session: %v", err)
@@ -1074,7 +1075,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	mobile := false
 	desktop := true
 	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.Frame()
 	a.wsCtrl().EnterPhoneThreadView()
 	a.mobileRuntime().OnPowerSuspend()
@@ -1085,7 +1086,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	tt.Frame()
 	assertUnread("mobile power resume", s1.ID, false)
 
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	tt.Frame()
 	assertLocalUnreadAfterTurn("phone session list turn", s1.ID, true)
 	markUnreadFromServer(s1.ID)
@@ -1094,7 +1095,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(s2.ID)
 	tt.Frame()
 	assertUnread("opening s2 preserves s1 unread", s1.ID, true)
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	a.wsCtrl().EnterPhoneThreadView()
 	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
@@ -1120,7 +1121,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	a.usage.Close()
 	assertUnread("closing usage clears unread", s1.ID, false)
 
-	tt.SetSize(760, 844)
+	tt.Resize(760, 844)
 	tt.Frame()
 	a.wsCtrl().NavA.CompactSidebarOpen = true
 	markUnreadFromServer(s1.ID)
@@ -1129,7 +1130,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	assertUnread("closing compact sidebar clears unread", s1.ID, false)
 
 	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
-	tt.SetSize(1280, 840)
+	tt.Resize(1280, 840)
 	tt.Frame()
 	if anchorID := a.layout.ActiveWindow().FocusedBlockID; anchorID != "" {
 		a.remoteDesktop().OpenHostEmbedded(kongproto.HostRecord{ID: "host:embed-test", Label: "Embed"}, anchorID)

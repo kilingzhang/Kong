@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	unicodeenc "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
@@ -344,14 +345,13 @@ func (ex *Controller) destroyFilePreviewPane(blockID string) {
 }
 
 func (fp *filePreviewPane) closeVideoPlayer(ex *Controller) {
-	if fp.mediaView.videoPlayer != nil {
-		if ex != nil {
-			ex.host.ReleaseBorrowedVideoPlayer(fp.mediaView.videoPlayer)
+	if movie := fp.mediaView.movie; movie != nil {
+		if own, ok := movie.(*ui.VideoPlayer); ok {
+			ex.host.ReleaseBorrowedVideoPlayer(own)
 		}
-		fp.mediaView.videoPlayer.Close()
-		fp.mediaView.videoPlayer = nil
+		movie.Close()
+		fp.mediaView.movie = nil
 	}
-	fp.closePlatformVideoPlayer()
 	fp.mediaView.videoPath = ""
 	fp.mediaView.videoModTime = time.Time{}
 	fp.mediaView.videoErr = ""
@@ -362,10 +362,9 @@ func (ex *Controller) pauseAllVideoPreviews() {
 		if fp == nil {
 			continue
 		}
-		if fp.mediaView.videoPlayer != nil && fp.mediaView.videoPlayer.Playing() {
-			fp.mediaView.videoPlayer.Pause()
+		if movie := fp.mediaView.movie; movie != nil {
+			movie.Pause()
 		}
-		fp.pausePlatformVideoPlayer()
 	}
 	ex.host.PauseInlineMarkdownVideo()
 }
@@ -437,26 +436,18 @@ func (ex *Controller) awaitDocRoute(fp *filePreviewPane) bool {
 
 func (fp *filePreviewPane) ensureVideoPlayer(ex *Controller) {
 	source := fp.videoSourcePath()
-	if !ex.host.RuntimeReady() || fp.mediaView.videoPlayer != nil || fp.hasPlatformVideoPlayer() || source == "" {
+	m := &fp.mediaView
+	if !ex.host.RuntimeReady() || m.movie != nil || source == "" {
 		return
 	}
-	if fp.ensurePlatformVideoPlayer(ex) {
+	movie, err := ex.openMovie(source, m.videoMuted, m.videoLoop)
+	if movie == nil && err == nil {
 		return
 	}
-	player, err := kit.OpenVideo(source)
+	m.movie, m.videoErr, m.videoPath, m.videoModTime = movie, "", source, fp.modTime
 	if err != nil {
-		fp.mediaView.videoErr = err.Error()
-		fp.mediaView.videoPath = source
-		fp.mediaView.videoModTime = fp.modTime
-		return
+		m.videoErr = err.Error()
 	}
-	player.SetMuted(fp.mediaView.videoMuted)
-	player.SetLoop(fp.mediaView.videoLoop)
-	player.Pause()
-	fp.mediaView.videoPlayer = player
-	fp.mediaView.videoPath = source
-	fp.mediaView.videoModTime = fp.modTime
-	fp.mediaView.videoErr = ""
 }
 
 func (fp *filePreviewPane) ensureDocView(ex *Controller) {
@@ -653,7 +644,7 @@ func (ex *Controller) openHTMLPreviewFileInRightPanel(fp *filePreviewPane, targe
 // step with the file the pane shows now.
 func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 	videoSource := fp.videoSourcePath()
-	if (fp.mediaView.videoPlayer != nil || fp.hasPlatformVideoPlayer()) &&
+	if fp.mediaView.movie != nil &&
 		(fp.kind != fileKindVideo || fp.mediaView.videoPath != videoSource || !fp.mediaView.videoModTime.Equal(fp.modTime)) {
 		fp.closeVideoPlayer(ex)
 	}
@@ -666,7 +657,7 @@ func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 
 	switch fp.kind {
 	case fileKindVideo:
-		if fp.mediaView.videoPlayer == nil && !fp.hasPlatformVideoPlayer() && fp.mediaView.videoPath == "" && videoSource != "" {
+		if fp.mediaView.movie == nil && fp.mediaView.videoPath == "" && videoSource != "" {
 			fp.ensureVideoPlayer(ex)
 		}
 	case fileKindHTML, fileKindPDF:

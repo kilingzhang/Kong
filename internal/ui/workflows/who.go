@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Who does a node (docs/specs/workflows.md 3.3): the agent of the run, an
@@ -21,7 +23,6 @@ type agentDraft struct {
 	shown, now agentproto.FlowAgent
 	picker     kit.ModelPickerUI
 	keep       func(agentproto.FlowAgent)
-	seen       uint64
 }
 
 // leave keeps what the user picked, where that is another agent.
@@ -32,32 +33,26 @@ func (a *agentDraft) leave() {
 	}
 }
 
-// leaveAgents keeps what was picked for agents that are no longer drawn.
-func (ctl *Controller) leaveAgents() {
-	for key, a := range ctl.agents {
-		if a.seen+1 < ctl.frame {
-			delete(ctl.agents, key)
-			a.leave()
-		}
-	}
+// Close keeps what was picked for an agent that is no longer drawn.
+func (a *agentDraft) Close() error {
+	a.leave()
+	return nil
 }
 
 // agentField draws the field that picks the model of an agent and its
 // effort.
-func (d *pen) agentField(c *ui.Context, key, server string, shown agentproto.FlowAgent, keep func(agentproto.FlowAgent)) {
-	ctl := d.ctl
-	a := ctl.agents[key]
-	if a == nil {
-		a = &agentDraft{shown: shown, now: shown}
-		ctl.agents[key] = a
-	}
-	a.seen, a.keep = ctl.frame, keep
-	if !a.picker.Open {
-		a.leave()
+func (d *pen) agentField(key, server string, shown agentproto.FlowAgent, keep func(agentproto.FlowAgent)) {
+	a := live.Keep("flow-agent:"+key, func() agentDraft { return agentDraft{shown: shown, now: shown} })
+	if a.keep = keep; !a.picker.Open {
 		a.shown, a.now = shown, shown
 	}
-	kit.RenderWhoPart(c, "model", func() {
-		ctl.host.RenderAgentFields(c, d.p, kit.ModelRuntimeFieldsOpts{
+	live.Sync(func() {
+		if !a.picker.Open {
+			a.leave()
+		}
+	})
+	kit.RenderWhoPart("model", func() {
+		d.ctl.host.RenderAgentFields(d.p, kit.ModelRuntimeFieldsOpts{
 			Key: "flow-" + key, ServerID: server, Engine: &a.now.Agent, Model: &a.now.Model, Effort: &a.now.Effort, ServiceTier: &a.now.ServiceTier, Picker: &a.picker,
 		})
 	})
@@ -112,18 +107,18 @@ func (d *pen) setWho(b *board, id string, fn func(w *agentproto.FlowWorker)) {
 
 // formWho is who does the node: a line for each agent, and a way to have one
 // more.
-func (d *pen) formWho(c *ui.Context, b *board, n *node) {
+func (d *pen) formWho(b *board, n *node) {
 	if n.Kind != agentproto.FlowNodeAgent && n.Kind != agentproto.FlowNodeReview {
 		return
 	}
-	d.part(c, "who", d.tx.FlowPanelWho(), func() {
-		ui.Column(c.Key("team")).FillWidth().Gap(2).Margin(-2, 0, 0, 0).Children(func() {
-			d.leadLine(c, b, n)
+	d.part("who", d.tx.FlowPanelWho(), func() {
+		ui.Column().Style(wide, s.Gap(2), s.Margin(-2, 0, 0, 0)).Children(func() {
+			d.leadLine(b, n)
 			for i := 1; i < len(n.team); i++ {
-				d.mateLine(c, b, n, i)
+				d.mateLine(b, n, i)
 			}
 			if n.Kind == agentproto.FlowNodeAgent {
-				d.moreLine(c, b, n)
+				d.moreLine(b, n)
 			}
 		})
 	})
@@ -134,7 +129,7 @@ func (d *pen) formWho(c *ui.Context, b *board, n *node) {
 const whoBleed = float32(8)
 
 // leadLine is the agent that does the node, or that leads those that do.
-func (d *pen) leadLine(c *ui.Context, b *board, n *node) {
+func (d *pen) leadLine(b *board, n *node) {
 	id, tx := n.ID, d.tx
 	who := agentproto.FlowWorker{}
 	if n.Who != nil {
@@ -155,28 +150,28 @@ func (d *pen) leadLine(c *ui.Context, b *board, n *node) {
 	_, away := d.onWord(who.Computer)
 	line.Troubled = away
 	line.Card = &kit.WhoCard{Key: "flow-" + id, Surface: d.surf, Build: func(func()) {
-		kit.RenderWhoHead(c, d.p, line.Look, line.Name, about)
-		kit.RenderWhoPicks(c, d.p, tx.RoomStartAgent(), whoPicks(d.whoItems(b, id)))
+		kit.RenderWhoHead(d.p, line.Look, line.Name, about)
+		kit.RenderWhoPicks(d.p, tx.RoomStartAgent(), whoPicks(d.whoItems(b, id)))
 		if b.node(who.Same) != nil {
 			return // that chat has its agent, and its computer
 		}
 		if who.Agent != "" {
-			d.agentField(c, "who:"+id, server, who.FlowAgent, func(a agentproto.FlowAgent) {
+			d.agentField("who:"+id, server, who.FlowAgent, func(a agentproto.FlowAgent) {
 				d.setWho(b, id, func(w *agentproto.FlowWorker) { w.FlowAgent = a })
 			})
 		}
-		d.onField(c, who.Computer, func(on string) {
+		d.onField(who.Computer, func(on string) {
 			d.setWho(b, id, func(w *agentproto.FlowWorker) {
 				w.Computer = on
 				w.FlowAgent = d.ctl.agentOn(w.FlowAgent, d.ctl.serverOf(on, b.home()))
 			})
 		})
 	}}
-	line.Render(c)
+	line.Render()
 }
 
 // mateLine is the i'th of the team, that works with the one that leads.
-func (d *pen) mateLine(c *ui.Context, b *board, n *node, i int) {
+func (d *pen) mateLine(b *board, n *node, i int) {
 	id, m, tx := n.ID, n.team[i], d.tx
 	at := d.ctl.serverOf(m.agent.Computer, b.home())
 	d.askAgents(b, id, at)
@@ -201,12 +196,12 @@ func (d *pen) mateLine(c *ui.Context, b *board, n *node, i int) {
 		Key: "mate-" + m.name, Palette: d.p, Bleed: whoBleed, Look: m.face(id), Name: m.name, Runs: b.mateRuns(d, n, m), Troubled: away,
 		Out: &kit.WhoOut{Label: tx.RoomStartLeaveFmt(m.name), Run: drop},
 		Card: &kit.WhoCard{Key: "flow-" + id + "-" + m.name, Surface: d.surf, Build: func(shut func()) {
-			kit.RenderWhoHead(c, d.p, m.face(id), m.name, tx.FlowWhoAboutMate())
-			kit.RenderWhoPicks(c, d.p, tx.RoomStartAgent(), whoPicks(d.mateItems(b, n, m.agent, set)))
+			kit.RenderWhoHead(d.p, m.face(id), m.name, tx.FlowWhoAboutMate())
+			kit.RenderWhoPicks(d.p, tx.RoomStartAgent(), whoPicks(d.mateItems(b, n, m.agent, set)))
 			if realAgent(m.agent) {
-				d.agentField(c, "mate:"+id+":"+m.name, at, m.agent, set)
+				d.agentField("mate:"+id+":"+m.name, at, m.agent, set)
 			}
-			d.onField(c, m.agent.Computer, func(on string) {
+			d.onField(m.agent.Computer, func(on string) {
 				a := m.agent
 				a.Computer = on
 				set(d.ctl.agentOn(a, d.ctl.serverOf(on, b.home())))
@@ -215,14 +210,14 @@ func (d *pen) mateLine(c *ui.Context, b *board, n *node, i int) {
 				kit.WhoAct{Key: "leads", Label: tx.RoomStartLeadsFmt(m.name), Run: func() {
 					shut()
 					change(func(w *agentproto.FlowWorker, i int) { w.Lead(id, i) })
-				}}.Render(c, d.p)
+				}}.Render(d.p)
 			}
 			kit.WhoAct{Key: "leave", Label: tx.RoomStartLeaveFmt(m.name), Danger: true, Run: func() {
 				shut()
 				drop()
-			}}.Render(c, d.p)
+			}}.Render(d.p)
 		}},
-	}.Render(c)
+	}.Render()
 }
 
 // realAgent reports whether an agent is named itself, and not as the one of
@@ -232,19 +227,19 @@ func realAgent(a agentproto.FlowAgent) bool {
 }
 
 // moreLine brings one more agent in.
-func (d *pen) moreLine(c *ui.Context, b *board, n *node) {
+func (d *pen) moreLine(b *board, n *node) {
 	id, tx := n.ID, d.tx
 	more := kit.WhoAdd{Key: "more", Label: tx.FlowWhoHiveAdd(), Palette: d.p, Bleed: whoBleed}
 	if len(n.team) > 0 {
 		more.Label = tx.FlowWhoHiveMore()
 	}
 	more.Card = &kit.WhoCard{Key: "flow-more-" + id, Surface: d.surf, Build: func(shut func()) {
-		kit.RenderWhoHint(c, d.p, tx.RoomStartAddHint())
+		kit.RenderWhoHint(d.p, tx.RoomStartAddHint())
 		add := func(key string, icon kit.IconRef, label string, a agentproto.FlowAgent) {
 			kit.WhoAct{Key: key, Icon: icon, Label: label, Run: func() {
 				shut()
 				d.setWho(b, id, func(w *agentproto.FlowWorker) { w.Join(id, a) })
-			}}.Render(c, d.p)
+			}}.Render(d.p)
 		}
 		add("add-same", kit.MobileBotsIcon, tx.FlowWhoHiveSame(), agentproto.FlowAgent{})
 		for _, engine := range d.ctl.host.Agents(b.home()) {
@@ -257,7 +252,7 @@ func (d *pen) moreLine(c *ui.Context, b *board, n *node) {
 			}
 		}
 	}}
-	more.Render(c)
+	more.Render()
 }
 
 // whoItems are the agents a node can be done by: the one of the run, those
@@ -318,7 +313,7 @@ func (d *pen) mateItems(b *board, n *node, now agentproto.FlowAgent, set func(ag
 func whoPicks(items []menuItem) []kit.WhoPick {
 	out := make([]kit.WhoPick, len(items))
 	for i, it := range items {
-		out[i] = kit.WhoPick{Key: strconv.Itoa(i) + it.label, Label: it.label, On: it.on, Off: it.off, Run: it.run}
+		out[i] = kit.WhoPick{Key: strconv.Itoa(i) + it.label, Label: it.label, On: live.Just(it.on), Off: live.Just(it.off), Run: it.run}
 	}
 	return out
 }
@@ -384,12 +379,12 @@ func (b *board) mateRuns(d *pen, n *node, m mate) string {
 
 // panelHive lists the agents of a node that a hive does, where the panel
 // only shows the node.
-func (d *pen) panelHive(c *ui.Context, b *board, n *node) {
+func (d *pen) panelHive(b *board, n *node) {
 	if len(n.team) == 0 {
 		return
 	}
-	d.part(c, "who", d.tx.FlowPanelWho(), func() {
-		ui.Column(c.Key("team")).FillWidth().Gap(2).Margin(-2, 0, 0, 0).Children(func() {
+	d.part("who", d.tx.FlowPanelWho(), func() {
+		ui.Column().Style(wide, s.Gap(2), s.Margin(-2, 0, 0, 0)).Children(func() {
 			for i, m := range n.team {
 				line := kit.WhoLine{Key: "mate-" + m.name, Palette: d.p, Bleed: whoBleed, Look: m.face(n.ID), Name: m.name}
 				if i == 0 {
@@ -397,7 +392,7 @@ func (d *pen) panelHive(c *ui.Context, b *board, n *node) {
 				} else {
 					line.Runs = b.mateRuns(d, n, m)
 				}
-				line.Render(c)
+				line.Render()
 			}
 		})
 	})
@@ -407,7 +402,7 @@ func (d *pen) panelHive(c *ui.Context, b *board, n *node) {
 // it may get, and how it is written.
 type faceLine struct {
 	x, y, room, size float32
-	color            ui.Color
+	color            s.Color
 }
 
 // character draws one of a team on the canvas: on a disc of its color, r wide
@@ -419,7 +414,7 @@ func (k *ink) character(look agentproto.BotAvatar, cx, cy, r, a float32) {
 		tint = .18
 	}
 	k.disc(cx, cy, r, pixelart.BotInk(look.Color, dark).Alpha(tint))
-	pixelart.PaintBotCharacter(k.p, pixelart.BotCharacter{Shape: look.Shape, Color: look.Color, Dark: dark, Still: true}, cx, cy, r*1.3)
+	pixelart.PaintBotCharacter(k.p, pixelart.BotCharacter{Shape: look.Shape, Color: look.Color, Dark: dark, Still: live.Just(true)}, cx, cy, r*1.3)
 	if a < 1 {
 		k.disc(cx, cy, r, k.d.p.SurfaceRaised.Alpha((1-a)*.7))
 	}

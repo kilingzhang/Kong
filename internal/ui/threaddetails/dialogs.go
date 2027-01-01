@@ -8,7 +8,9 @@ import (
 	"kong/internal/ui/kit"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 func (ctrl *Controller) openScriptModal(st PaneState, editScript *agentproto.ProjectScript) {
@@ -52,24 +54,25 @@ func (ctrl *Controller) openCommitModal(blockID string, st PaneState, mode, sid,
 	ctrl.host.InvalidateAllWindows()
 }
 
-func (ctrl *Controller) renderModals(c *ui.Context, args ctrlArgs) {
-	st := args.st
-	if !st.Valid() {
-		return
-	}
-	if st.MenusB.ScriptModalOpen && args.hasProj {
-		ctrl.renderScriptModal(c, args)
-	}
-	if st.Layout.CommitDialogOpen {
-		ctrl.renderCommitModal(c, commitModalArgs{
-			t: args.t, p: args.p, tones: args.tones, surf: args.surf, tx: args.tx,
-			blk: args.blk, st: st, sid: args.sid, root: args.root, sum: args.sum,
-		})
-	}
+func (ctrl *Controller) renderModals(args ctrlArgs) {
+	st := live.Of(args.st)
+	live.Show(func() bool { return st().Valid() }, func() {
+		if live.Read(func() bool { return st().MenusB.ScriptModalOpen && args.hasProj() }) {
+			ctrl.renderScriptModal(args)
+		}
+		if live.Read(func() bool { return st().Layout.CommitDialogOpen }) {
+			ctrl.renderCommitModal(live.Read(func() commitModalArgs {
+				return commitModalArgs{
+					t: args.t, p: args.p, tones: args.tones, surf: args.surf, tx: args.tx,
+					blk: args.blk(), st: st, sid: args.sid, root: args.root, sum: args.sum,
+				}
+			}))
+		}
+	})
 }
 
 func (ctrl *Controller) saveScript(args ctrlArgs, isEdit bool) {
-	tx, blk, st, proj := args.tx, args.blk, args.st, args.proj
+	tx, blk, st, proj := args.tx, args.blk(), args.st(), args.proj()
 	if st.Branch.ScriptBusy {
 		return
 	}
@@ -132,360 +135,407 @@ func (ctrl *Controller) saveScript(args ctrlArgs, isEdit bool) {
 	})
 }
 
-func renderScriptIconPicker(c *ui.Context, args ctrlArgs) {
-	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.TdScriptIconLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
-		iconChoices := []struct {
-			id    string
-			label string
-		}{
-			{"play", tx.TdScriptIconPlay()},
-			{"test", tx.TdScriptIconTest()},
-			{"lint", tx.TdScriptIconLint()},
-			{"configure", tx.TdScriptIconConfigure()},
-			{"build", tx.TdScriptIconBuild()},
-			{"debug", tx.TdScriptIconDebug()},
-		}
-		curIcon := agentproto.NormalizeProjectScriptIcon(st.MenusB.ScriptIcon)
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			for _, ch := range iconChoices {
-				choice := ch
-				sel := curIcon == choice.id
-				icBtn := ui.ButtonBase(c.Key("td-scr-icon-"+blk.ID+"-"+choice.id)).
-					Size(34, 34).Radius(8).Center().Label(choice.label).Tooltip(choice.label).AccessSelected(sel)
-				if sel {
-					icBtn.Background(p.AccentContainer).Border(1, p.Accent)
-				} else if icBtn.Hovered() {
-					icBtn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
-				} else {
-					icBtn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.6))
-				}
-				fg := tones.Secondary
-				if sel {
-					fg = p.Accent
-				}
-				icBtn.Children(func() {
-					ProjectScriptIconRef(choice.id).StandardView(c, fg)
-				})
-				icBtn.OnClick(func() {
-					st.MenusB.ScriptIcon = choice.id
-				})
+func renderScriptIconPicker(args ctrlArgs) {
+	live.View(func() {
+		p := args.p
+		tones := args.tones
+		surf := args.surf
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Text(tx.TdScriptIconLabel()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary))
+			iconChoices := []struct {
+				id    string
+				label string
+			}{
+				{"play", tx.TdScriptIconPlay()},
+				{"test", tx.TdScriptIconTest()},
+				{"lint", tx.TdScriptIconLint()},
+				{"configure", tx.TdScriptIconConfigure()},
+				{"build", tx.TdScriptIconBuild()},
+				{"debug", tx.TdScriptIconDebug()},
 			}
-		})
-	})
-}
-
-func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScript func()) {
-	t, p, tones, surf, tx, blk, st := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.st
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
-		nameBox := ui.Row(c.Key("ws-script-name-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-		kit.AgentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
-		nameBox.Children(func() {
-			in := ui.TextInputBase(c.Key("ws-script-name-in-"+blk.ID), &st.Branch.ScriptName).FillWidth().MinWidth(0).
-				FontSize(kit.FontBody).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
-				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceScriptNameLabel())
-			if in.Focused() {
-				nameBox.Border(1, surf.ComposerFocusEdge)
-			}
-			in.OnSubmit(saveScript)
-		})
-	})
-
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
-		cmdBox := ui.Row(c.Key("ws-script-cmd-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-		kit.AgentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
-		cmdBox.Children(func() {
-			in := ui.TextInputBase(c.Key("ws-script-cmd-in-"+blk.ID), &st.Branch.ScriptCmd).FillWidth().MinWidth(0).
-				Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).TextColor(p.Text).
-				Placeholder(tx.WorkspaceScriptCommandPlaceholder()).PlaceholderColor(tones.Tertiary).
-				Label(tx.WorkspaceScriptCommandLabel())
-			if in.Focused() {
-				cmdBox.Border(1, surf.ComposerFocusEdge)
-			}
-			in.OnSubmit(saveScript)
-		})
-	})
-
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		renderToggleRow := func(key, label string, checked bool, onToggle func()) {
-			row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(5, 8).Radius(7).Gap(8).
-				AlignItems(ui.Center).Label(label).AccessSelected(checked)
-			if row.Hovered() {
-				row.Background(surf.RowHover)
-			}
-			row.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).SingleLine()
-				trackCol := surf.SegmentTrackBg
-				if checked {
-					trackCol = p.Accent
-				}
-				ui.Box(c).Size(28, 16).Radius(8).Background(trackCol).Padding(2).AlignItems(ui.Center).Children(func() {
-					knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
-					if checked {
-						knob.Margin(0, 0, 0, 12)
-					}
-				})
-			})
-			row.OnClick(onToggle)
-		}
-		renderToggleRow("ws-script-wt-create-"+blk.ID, tx.WtScriptRunOnCreate(), st.MenusB.ScriptRunOnWorktreeCreate, func() {
-			st.MenusB.ScriptRunOnWorktreeCreate = !st.MenusB.ScriptRunOnWorktreeCreate
-			if !st.MenusB.ScriptRunOnWorktreeCreate {
-				st.MenusB.ScriptAsync = false
-			}
-		})
-		if st.MenusB.ScriptRunOnWorktreeCreate {
-			renderToggleRow("ws-script-wt-async-"+blk.ID, tx.WtScriptRunAsync(), st.MenusB.ScriptAsync, func() {
-				st.MenusB.ScriptAsync = !st.MenusB.ScriptAsync
-			})
-		}
-	})
-
-	if st.Branch.ScriptErr != "" {
-		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
-			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
-			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(st.Branch.ScriptErr)).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
-		})
-	}
-}
-
-func (ctrl *Controller) renderScriptFooter(c *ui.Context, args ctrlArgs, isEdit, disableMotion bool, saveScript func()) {
-	p, tones, surf, tx, blk, st, proj := args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.proj
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		if isEdit {
-			delLbl := tx.WorkspaceDeleteScript()
-			if st.MenusB.ScriptDeleteConfirm {
-				delLbl = tx.TdScriptDeleteConfirm(st.Branch.ScriptName)
-			}
-			delBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "ws-script-del-" + blk.ID, Label: delLbl,
-				Danger: true, Disabled: st.Branch.ScriptBusy, DisableMotion: disableMotion,
-				OnClick: func() {
-					if st.Branch.ScriptBusy {
-						return
-					}
-					if !st.MenusB.ScriptDeleteConfirm {
-						st.MenusB.ScriptDeleteConfirm = true
-						return
-					}
-					next := make([]agentproto.ProjectScript, 0, len(proj.Scripts))
-					for _, sc := range proj.Scripts {
-						if sc.ID != st.Branch.ScriptEditID {
-							next = append(next, sc)
+			curIcon := live.Of(func() string { return agentproto.NormalizeProjectScriptIcon(st.MenusB.ScriptIcon) })
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				for _, ch := range iconChoices {
+					choice := ch
+					sel := live.Of(func() bool { return curIcon() == choice.id })
+					icBtn := ui.ButtonBase().Key("td-scr-icon-"+blk().ID+"-"+choice.id).
+						Style(s.Width(34), s.Height(34), s.Radius(8), s.Align(s.Center), s.Justify(s.Center)).Label(choice.label).Tooltip(choice.label).AccessSelected(sel)
+					icBtn.Style(s.When(sel, s.Background(p.AccentContainer), s.BorderWidth(1), s.BorderColor(p.Accent)))
+					icBtn.Style(s.When(live.Of(func() bool { return !sel() }), s.Background(surf.SegmentTrackBg), s.BorderWidth(0.5), s.BorderColor(surf.PopoverBorder.Alpha(0.6))))
+					icBtn.Style(s.When(live.Of(func() bool { return !sel() }), s.Hover(s.Background(surf.RowHover), s.BorderWidth(0.5), s.BorderColor(surf.PopoverBorder))))
+					fg := live.Of(func() s.Color {
+						if sel() {
+							return p.Accent
 						}
+						return tones.Secondary
+					})
+					icBtn.Children(func() {
+						ProjectScriptIconRef(choice.id).StandardView(fg)
+					})
+					icBtn.OnClick(func() {
+						st.MenusB.ScriptIcon = choice.id
+					})
+				}
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderScriptFields(args ctrlArgs, saveScript func()) {
+	live.View(func() {
+		t := args.t
+		p := args.p
+		tones := args.tones
+		surf := args.surf
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Text(tx.WorkspaceScriptNameLabel()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary))
+			nameBox := ui.Row().Key("ws-script-name-box-"+blk().ID).Style(s.Width(s.Fill), s.Padding(7, 10), s.Radius(8), s.Align(s.Center))
+			kit.AgentTrayFieldSurface(nameBox, t.Dark, p, tones)
+			nameBox.Children(func() {
+				in := ui.TextInputBase(live.Field(func() *string { return &st.Branch.ScriptName }))
+				in.
+					Placeholder(tx.WorkspaceScriptNamePlaceholder()).Key("ws-script-name-in-"+blk().ID).Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(tones.Tertiary)).Label(tx.WorkspaceScriptNameLabel())
+				nameBox.Style(live.Style(func() s.Attr {
+					if in.Focused() {
+						return s.Of(s.BorderWidth(1), s.BorderColor(surf.ComposerFocusEdge))
 					}
-					st.Branch.ScriptBusy = true
-					st.Branch.ScriptErr = ""
-					ctrl.host.SetProjectScripts(proj.ID, next, func(err error) {
-						cur := ctrl.host.PaneState(blk.ID, false)
-						if !cur.Valid() {
+					return s.Of()
+				}))
+				in.OnSubmit(saveScript)
+			})
+		})
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Text(tx.WorkspaceScriptCommandLabel()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary))
+			cmdBox := ui.Row().Key("ws-script-cmd-box-"+blk().ID).Style(s.Width(s.Fill), s.Padding(7, 10), s.Radius(8), s.Align(s.Center))
+			kit.AgentTrayFieldSurface(cmdBox, t.Dark, p, tones)
+			cmdBox.Children(func() {
+				in := kit.AsTyped(ui.TextInputBase(live.Field(func() *string { return &st.Branch.ScriptCmd })))
+				in.
+					Placeholder(tx.WorkspaceScriptCommandPlaceholder()).Key("ws-script-cmd-in-"+blk().ID).Style(s.Width(s.Fill), s.MinWidth(0), live.Style(func() s.Attr { return s.Font(ctrl.host.MonoFontFamily()) }), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(tones.Tertiary)).
+					Label(tx.WorkspaceScriptCommandLabel())
+				cmdBox.Style(live.Style(func() s.Attr {
+					if in.Focused() {
+						return s.Of(s.BorderWidth(1), s.BorderColor(surf.ComposerFocusEdge))
+					}
+					return s.Of()
+				}))
+				in.OnSubmit(saveScript)
+			})
+		})
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			renderToggleRow := func(key, label string, checked bool, onToggle func()) {
+				row := ui.ButtonBase().Key(key).Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(7), s.Gap(8), s.Align(s.Center)).Label(label).AccessSelected(checked)
+				row.Style(s.Hover(s.Background(surf.RowHover)))
+				row.Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.Grow(1), s.SingleLine(true))
+					trackCol := surf.SegmentTrackBg
+					if checked {
+						trackCol = p.Accent
+					}
+					ui.Box().Style(s.Width(28), s.Height(16), s.Radius(8), s.Background(trackCol), s.Padding(2), s.Align(s.Center)).Children(func() {
+						knob := ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Background(s.RGB(255, 255, 255)))
+						if checked {
+							knob.Style(s.Margin(0, 0, 0, 12))
+						}
+					})
+				})
+				row.OnClick(onToggle)
+			}
+			live.View(func() {
+				renderToggleRow(live.Read(func() string { return "ws-script-wt-create-" + blk().ID }), tx.WtScriptRunOnCreate(), live.Read(func() bool { return st.MenusB.ScriptRunOnWorktreeCreate }), func() {
+					st.MenusB.ScriptRunOnWorktreeCreate = !st.MenusB.ScriptRunOnWorktreeCreate
+					if !st.MenusB.ScriptRunOnWorktreeCreate {
+						st.MenusB.ScriptAsync = false
+					}
+				})
+			})
+			live.Show(func() bool { return st.MenusB.ScriptRunOnWorktreeCreate }, func() {
+				live.View(func() {
+					renderToggleRow(live.Read(func() string { return "ws-script-wt-async-" + blk().ID }), tx.WtScriptRunAsync(), live.Read(func() bool { return st.MenusB.ScriptAsync }), func() {
+						st.MenusB.ScriptAsync = !st.MenusB.ScriptAsync
+					})
+				})
+			})
+		})
+
+		live.Show(func() bool { return st.Branch.ScriptErr != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(8), s.Gap(6), s.Align(s.Center), s.Background(p.DangerContainer.Alpha(0.75))).Children(func() {
+				kit.StatusErrorIcon.StandardView(p.Danger).Style(s.NoShrink(true))
+				ui.Text(live.Of(func() string { return pathfmt.ShortenHomeInText(st.Branch.ScriptErr) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.DangerOnContainer), s.Grow(1), s.MinWidth(0)).Selectable()
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderScriptFooter(args ctrlArgs, isEdit, disableMotion bool, saveScript func()) {
+	live.View(func() {
+		p := args.p
+		tones := args.tones
+		surf := args.surf
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		proj := live.Of(args.proj)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			if isEdit {
+				delLbl := live.Of(func() string {
+					if st.MenusB.ScriptDeleteConfirm {
+						return tx.TdScriptDeleteConfirm(st.Branch.ScriptName)
+					}
+					return tx.WorkspaceDeleteScript()
+				})
+				delBtn := kit.AgentReqActionButton(kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf,
+					Key: live.Read(func() string { return "ws-script-del-" + blk().ID }), Label: live.Read(delLbl),
+					Danger: true, Disabled: live.Read(func() bool { return st.Branch.ScriptBusy }), OnClick: func() {
+						if st.Branch.ScriptBusy {
 							return
 						}
-						cur.Branch.ScriptBusy = false
-						if err != nil {
-							cur.Branch.ScriptErr = err.Error()
-						} else {
-							cur.MenusB.ScriptModalOpen = false
-							cur.MenusB.ScriptDeleteConfirm = false
+						if !st.MenusB.ScriptDeleteConfirm {
+							st.MenusB.ScriptDeleteConfirm = true
+							return
 						}
-						ctrl.host.InvalidateAllWindows()
+						next := make([]agentproto.ProjectScript, 0, len(proj().Scripts))
+						for _, sc := range proj().Scripts {
+							if sc.ID != st.Branch.ScriptEditID {
+								next = append(next, sc)
+							}
+						}
+						st.Branch.ScriptBusy = true
+						st.Branch.ScriptErr = ""
+						ctrl.host.SetProjectScripts(proj().ID, next, func(err error) {
+							cur := ctrl.host.PaneState(blk().ID, false)
+							if !cur.Valid() {
+								return
+							}
+							cur.Branch.ScriptBusy = false
+							if err != nil {
+								cur.Branch.ScriptErr = err.Error()
+							} else {
+								cur.MenusB.ScriptModalOpen = false
+								cur.MenusB.ScriptDeleteConfirm = false
+							}
+							ctrl.host.InvalidateAllWindows()
+						})
+					},
+				})
+				delBtn.Children(func() {
+					kit.WSTrashIcon.StandardView(p.Danger)
+					live.Show(func() bool { return st.MenusB.ScriptDeleteConfirm }, func() {
+						ui.Text(delLbl).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Danger), s.SingleLine(true), s.MaxWidth(150), s.Ellipsis("…"))
 					})
+				})
+			}
+			ui.Box().Style(s.Grow(1))
+			cancelBtn := kit.AgentReqGhostButton(kit.AgentReqButtonOpts{
+				Palette: p, Surface: surf,
+				Key: live.Read(func() string { return "ws-script-cancel-" + blk().ID }), Label: tx.AgentReqCancel(),
+				Disabled: live.Read(func() bool { return st.Branch.ScriptBusy }), OnClick: func() {
+					st.Branch.ScriptErr = ""
+					st.MenusB.ScriptModalOpen = false
+					st.MenusB.ScriptDeleteConfirm = false
 				},
 			})
-			delBtn.Children(func() {
-				kit.WSTrashIcon.StandardView(c, p.Danger)
-				if st.MenusB.ScriptDeleteConfirm {
-					ui.Text(c, delLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
-				}
+			cancelBtn.Children(func() {
+				ui.Text(tx.AgentReqCancel()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary), s.SingleLine(true))
 			})
-		}
-		ui.Box(c).Grow(1)
-		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
-			Palette: p, Surface: surf,
-			Key: "ws-script-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
-			Disabled: st.Branch.ScriptBusy, DisableMotion: disableMotion,
-			OnClick: func() {
-				st.Branch.ScriptErr = ""
+			canSave := live.Of(func() bool {
+				return strings.TrimSpace(st.Branch.ScriptName) != "" && strings.TrimSpace(st.Branch.ScriptCmd) != "" && !st.Branch.ScriptBusy
+			})
+			saveLbl := tx.ServerRelaySave()
+			if isEdit {
+				saveLbl = tx.TdScriptSave()
+			}
+			saveBtn := kit.AgentReqActionButton(live.Read(func() kit.AgentReqButtonOpts {
+				return kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf,
+					Key: "ws-script-save-" + blk().ID, Label: saveLbl,
+					Primary: true, Disabled: !canSave(), OnClick: saveScript,
+				}
+			}))
+			saveBtn.Children(func() {
+				label := ui.Text(saveLbl).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.AccentOnSolid), s.SingleLine(true))
+				live.Show(func() bool { return st.Branch.ScriptBusy }, func() {
+					kit.SpinnerOverLabel(label, 11, p, func() bool { return disableMotion })
+				})
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderScriptModal(args ctrlArgs) {
+	live.View(func() {
+		p := args.p
+		tones := args.tones
+		surf := args.surf
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		disableMotion := kit.MotionContextDisabled()
+		isEdit := live.Of(func() bool { return st.Branch.ScriptEditID != "" })
+		title := live.Of(func() string {
+			if isEdit() {
+				return tx.WorkspaceEditScript()
+			}
+			return tx.WorkspaceAddProjectScript()
+		})
+
+		dismissScript := func() {
+			if !st.Branch.ScriptBusy {
 				st.MenusB.ScriptModalOpen = false
 				st.MenusB.ScriptDeleteConfirm = false
-			},
-		})
-		cancelBtn.Children(func() {
-			ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-		})
-		canSave := strings.TrimSpace(st.Branch.ScriptName) != "" && strings.TrimSpace(st.Branch.ScriptCmd) != "" && !st.Branch.ScriptBusy
-		saveLbl := tx.ServerRelaySave()
-		if isEdit {
-			saveLbl = tx.TdScriptSave()
-		}
-		saveBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-			Palette: p, Tones: tones, Surface: surf,
-			Key: "ws-script-save-" + blk.ID, Label: saveLbl,
-			Primary: true, Disabled: !canSave, DisableMotion: disableMotion, OnClick: saveScript,
-		})
-		saveBtn.Children(func() {
-			label := ui.Text(c, saveLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
-			if st.Branch.ScriptBusy {
-				kit.SpinnerOverLabel(c, label, 11, p, disableMotion)
+				st.Branch.ScriptErr = ""
 			}
-		})
-	})
-}
-
-func (ctrl *Controller) renderScriptModal(c *ui.Context, args ctrlArgs) {
-	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
-	disableMotion := ctrl.host.MotionDisabled(c)
-	isEdit := st.Branch.ScriptEditID != ""
-	title := tx.WorkspaceAddProjectScript()
-	if isEdit {
-		title = tx.WorkspaceEditScript()
-	}
-
-	dismissScript := func() {
-		if !st.Branch.ScriptBusy {
-			st.MenusB.ScriptModalOpen = false
-			st.MenusB.ScriptDeleteConfirm = false
-			st.Branch.ScriptErr = ""
 		}
-	}
-	c.OnWindowShortcut(0, ui.KeyEscape, dismissScript)
+		ui.Shortcut(0, ui.KeyEscape, dismissScript)
 
-	saveScript := func() {
-		ctrl.saveScript(args, isEdit)
-	}
+		saveScript := func() {
+			ctrl.saveScript(args, isEdit())
+		}
 
-	kit.DialogBase(c.Key("td-script-modal-bg-"+blk.ID), &st.MenusB.ScriptModalOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(0.36)
-		backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha))
-		sheet, _ := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 388)
-		panel.Column().Gap(12).Background(surf.PopoverBg).
-			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(title)
-		ctrl.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 16, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if ctrl.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureArgs{
-			Key: "td-script-modal-" + blk.ID, Sheet: sheet, Open: &st.MenusB.ScriptModalOpen,
-			OnDismiss: dismissScript, BaseAlpha: scrimAlpha, BorderColor: surf.PopoverBorder,
-		}) {
-			return
-		}
-		panel.Children(func() {
-			renderCard := func() {
-				card := ui.Column(c.Key("td-script-modal-card-" + blk.ID)).FillWidth().Gap(12)
-				card.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
-						closeBtn := ui.ButtonBase(c.Key("td-script-modal-x-"+blk.ID)).Size(24, 24).Radius(6).Center().
-							Label(tx.AgentReqCancel())
-						if closeBtn.Hovered() {
-							closeBtn.Background(p.Hover)
-						}
-						closeBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
-						closeBtn.OnClick(dismissScript)
-					})
-
-					renderScriptIconPicker(c, args)
-					ctrl.renderScriptFields(c, args, saveScript)
-					ctrl.renderScriptFooter(c, args, isEdit, disableMotion, saveScript)
-				})
+		kit.Dialog(live.Field(func() *bool { return &st.MenusB.ScriptModalOpen }), live.Read(func() kit.DialogOpts {
+			return kit.DialogOpts{
+				Key: "td-script-modal-" + blk().ID, Title: title(),
+				Width: 388, Radius: 16, Top: 18, Side: 18, Bottom: 18, Gap: 12,
+				Ground: surf.PopoverBg, Edge: surf.PopoverBorder, Shade: scrimAlpha, Shadow: kit.DialogShadow(0.32),
+				Shut: dismissScript,
 			}
-			if sheet {
-				ui.Scroll(c.Key("td-script-modal-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(renderCard)
-			} else {
-				renderCard()
-			}
-		})
-	})
-}
+		}), func(_ ui.Element, room kit.DialogRoom) {
+			live.View(func() {
+				renderCard := func() {
+					live.View(func() {
+						card := ui.Column().Key("td-script-modal-card-"+blk().ID).Style(s.Width(s.Fill), s.Gap(12))
+						card.Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+								ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Grow(1), s.SingleLine(true))
+								closeBtn := ui.ButtonBase().Key("td-script-modal-x-"+blk().ID).Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).
+									Label(tx.AgentReqCancel())
+								closeBtn.Style(s.Hover(s.Background(p.Hover)))
+								closeBtn.Children(func() { kit.CloseIcon.ActionView(tones.Secondary) })
+								closeBtn.OnClick(dismissScript)
+							})
 
-func (ctrl *Controller) renderCommitModal(c *ui.Context, args commitModalArgs) {
-	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
-	blk, st, sum := args.blk, args.st, args.sum
-	disableMotion := ctrl.host.MotionDisabled(c)
-	mode := prefs.NormalizeDefaultGitAction(st.Commit.GitActionMode)
-	if mode == "" {
-		mode = "commit_push"
-	}
-
-	dismissCommit := func() {
-		if !st.Commit.GitBusy {
-			st.Layout.CommitDialogOpen = false
-			st.Commit.GitErr = ""
-		}
-	}
-	c.OnWindowShortcut(0, ui.KeyEscape, dismissCommit)
-
-	var selectedFiles []string
-	for _, f := range sum.Files {
-		if st.Layout.CommitExcluded == nil || !st.Layout.CommitExcluded[f.Path] {
-			selectedFiles = append(selectedFiles, f.Path)
-		}
-	}
-	onDefaultBranch := sum.Branch != "" && sum.DefaultBranch != "" && sum.Branch == sum.DefaultBranch
-	runCommitAction := ctrl.buildCommitRunner(args, mode, selectedFiles)
-
-	kit.DialogBase(c.Key("td-commit-modal-bg-"+blk.ID), &st.Layout.CommitDialogOpen, func(backdrop, panel ui.Element) {
-		dialogTitle := tx.TdCommitDialogTitle()
-		if mode == "create_pr" {
-			dialogTitle = tx.WorkspaceGitActionCreatePR(sum.CodeHost)
-		}
-		scrimAlpha := float32(0.36)
-		backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha))
-		sheet, _ := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 432)
-		panel.Column().Gap(12).Background(surf.PopoverBg).
-			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(dialogTitle)
-		ctrl.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 16, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if ctrl.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureArgs{
-			Key: "td-commit-modal-" + blk.ID, Sheet: sheet, Open: &st.Layout.CommitDialogOpen,
-			OnDismiss: dismissCommit, BaseAlpha: scrimAlpha, BorderColor: surf.PopoverBorder,
-		}) {
-			return
-		}
-		panel.Children(func() {
-			renderCard := func() {
-				card := ui.Column(c.Key("td-commit-modal-card-" + blk.ID)).FillWidth().Gap(12)
-				card.Children(func() {
-					ui.Column(c).FillWidth().Gap(3).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, dialogTitle).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
-							closeBtn := ui.ButtonBase(c.Key("td-commit-x-"+blk.ID)).Size(24, 24).Radius(6).Center().
-								Label(tx.AgentReqCancel())
-							if closeBtn.Hovered() {
-								closeBtn.Background(p.Hover)
-							}
-							closeBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
-							closeBtn.OnClick(dismissCommit)
+							renderScriptIconPicker(args)
+							ctrl.renderScriptFields(args, saveScript)
+							live.View(func() {
+								ctrl.renderScriptFooter(args, live.Read(isEdit), disableMotion, saveScript)
+							})
 						})
-						ui.Text(c, tx.TdCommitDialogSubtitle()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 					})
+				}
+				if room.Sheet {
+					ui.ScrollView().Key("td-script-modal-scroll-"+blk().ID).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(renderCard)
+				} else {
+					renderCard()
+				}
+			})
+		})
 
-					ui.Row(c.Key("td-commit-branch-"+blk.ID)).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(8).
-						AlignItems(ui.Center).Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.65)).Children(func() {
-						kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-						brName := kit.FirstNonEmptyString(sum.Branch, "HEAD")
-						ui.Text(c, brName).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						if onDefaultBranch {
-							kit.AgentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.TdCommitDefaultBranchBadge(), false)
-						}
+	})
+}
+
+func (ctrl *Controller) renderCommitModal(args commitModalArgs) {
+	live.View(func() {
+		p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
+		blk := args.blk
+		st := live.Read(args.st)
+		sum := live.Of(args.sum)
+		disableMotion := kit.MotionContextDisabled()
+		mode := live.Of(func() string {
+			st := args.st()
+			mode := prefs.NormalizeDefaultGitAction(st.Commit.GitActionMode)
+			if mode == "" {
+				mode = "commit_push"
+			}
+			return mode
+		})
+
+		dismissCommit := func() {
+			if !st.Commit.GitBusy {
+				st.Layout.CommitDialogOpen = false
+				st.Commit.GitErr = ""
+			}
+		}
+		ui.Shortcut(0, ui.KeyEscape, dismissCommit)
+
+		selectedFiles := live.Of(func() []string {
+			st := args.st()
+			var selectedFiles []string
+			for _, f := range sum().Files {
+				if st.Layout.CommitExcluded == nil || !st.Layout.CommitExcluded[f.Path] {
+					selectedFiles = append(selectedFiles, f.Path)
+				}
+			}
+			return selectedFiles
+		})
+		onDefaultBranch := live.Of(func() bool {
+			return sum().Branch != "" && sum().DefaultBranch != "" && sum().Branch == sum().DefaultBranch
+		})
+		runCommitAction := live.Read(func() func(bool) { return ctrl.buildCommitRunner(args, mode(), selectedFiles()) })
+
+		dialogTitle := live.Of(func() string {
+			if mode() == "create_pr" {
+				return tx.WorkspaceGitActionCreatePR(sum().CodeHost)
+			}
+			return tx.TdCommitDialogTitle()
+		})
+		scrimAlpha := float32(0.36)
+		kit.Dialog(live.Field(func() *bool { return &st.Layout.CommitDialogOpen }), live.Read(func() kit.DialogOpts {
+			return kit.DialogOpts{
+				Key: "td-commit-modal-" + blk.ID, Title: dialogTitle(),
+				Width: 432, Radius: 16, Top: 18, Side: 18, Bottom: 18, Gap: 12,
+				Ground: surf.PopoverBg, Edge: surf.PopoverBorder, Shade: scrimAlpha, Shadow: kit.DialogShadow(0.32),
+				Shut: dismissCommit,
+			}
+		}), func(_ ui.Element, room kit.DialogRoom) {
+			renderCard := func() {
+				live.View(func() {
+					card := ui.Column().Key("td-commit-modal-card-"+blk.ID).Style(s.Width(s.Fill), s.Gap(12))
+					card.Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+								ui.Text(dialogTitle).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Grow(1), s.SingleLine(true))
+								closeBtn := ui.ButtonBase().Key("td-commit-x-"+blk.ID).Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).
+									Label(tx.AgentReqCancel())
+								closeBtn.Style(s.Hover(s.Background(p.Hover)))
+								closeBtn.Children(func() { kit.CloseIcon.ActionView(tones.Secondary) })
+								closeBtn.OnClick(dismissCommit)
+							})
+							ui.Text(tx.TdCommitDialogSubtitle()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Secondary))
+						})
+
+						ui.Row().Key("td-commit-branch-"+blk.ID).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Radius(9), s.Gap(8), s.Align(s.Center), s.Background(surf.SegmentTrackBg), s.BorderWidth(0.5), s.BorderColor(surf.PopoverBorder.Alpha(0.65))).Children(func() {
+							kit.AgentBranchIcon.StandardView(tones.Secondary).Style(s.NoShrink(true))
+							brName := live.Of(func() string { return kit.FirstNonEmptyString(sum().Branch, "HEAD") })
+							ui.Text(brName).Style(live.Style(func() s.Attr { return s.Font(ctrl.host.MonoFontFamily()) }), s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+							live.Show(onDefaultBranch, func() {
+								kit.AgentReqPillBadge(p.WarningContainer, s.Color{}, p.WarningOnContainer, tx.TdCommitDefaultBranchBadge(), false)
+							})
+						})
+
+						ctrl.renderCommitFilesSection(args, live.Read(selectedFiles))
+						ctrl.renderCommitMessageAndPR(args, mode, disableMotion)
+						live.View(func() {
+							ctrl.renderCommitFooter(args, live.Read(mode), live.Read(func() int { return len(selectedFiles()) }), runCommitAction)
+						})
 					})
-
-					ctrl.renderCommitFilesSection(c, args, selectedFiles)
-					ctrl.renderCommitMessageAndPR(c, args, mode, disableMotion)
-					ctrl.renderCommitFooter(c, args, mode, len(selectedFiles), runCommitAction)
 				})
 			}
-			if sheet {
-				ui.Scroll(c.Key("td-commit-modal-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(renderCard)
+			if room.Sheet {
+				ui.ScrollView().Key("td-commit-modal-scroll-"+blk.ID).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(renderCard)
 			} else {
 				renderCard()
 			}
 		})
+
 	})
 }

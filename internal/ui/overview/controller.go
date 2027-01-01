@@ -4,14 +4,15 @@ package overview
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
-	overviewProgressKey = "session-overview-open"
-	overviewLayerKey    = "session-overview-layer"
-	overviewContentKey  = "session-overview-content"
+	overviewLayerKey   = "session-overview-layer"
+	overviewContentKey = "session-overview-content"
 )
 
 // Arrangement is how the tiles of the wall are laid out.
@@ -29,7 +30,9 @@ type tileDrag struct {
 	id           string
 	grabX, grabY float32
 	fromX, fromY float32
-	moved        bool
+	// x and y are where the pointer is on the wall.
+	x, y  float32
+	moved bool
 	// edge is the end of the wall the pointer is at: -1 left, 1 right.
 	edge int
 }
@@ -46,7 +49,6 @@ type seamDrag struct {
 type Controller struct {
 	Open         bool
 	PendingFocus bool
-	FocusHandle  ui.Handle
 	Filter       StatusFilter
 	Project      string
 	Page         int
@@ -252,32 +254,19 @@ func (ctrl *Controller) draft(id string) *string {
 	return ctrl.Drafts[id]
 }
 
-// VisibilityProgress animates the overview's full-window entrance and exit.
-func (ctrl *Controller) VisibilityProgress(root ui.Element, c *ui.Context, motionDisabled bool) float32 {
-	target := kit.BoolToFloat(ctrl.Open)
-	if motionDisabled {
-		return root.Jump(overviewProgressKey, target)
-	}
-	return root.AnimateTo(overviewProgressKey, target, ui.Animation{
-		Duration: 220 * time.Millisecond,
-		Ease:     kit.MotionEaseOut,
-	})
+// Progress is how far the overview is in, from 0 to 1.
+func (ctrl *Controller) Progress(still bool) *ui.Animated {
+	return kit.Moving(func() float32 { return kit.BoolToFloat(ctrl.Open) }, ui.Animation{Duration: 220 * time.Millisecond, Ease: kit.MotionEaseOut}, still)
 }
 
-// TransitionLayer paints the overview while it opens or closes over the workspace.
-func (ctrl *Controller) TransitionLayer(c *ui.Context, args RenderArgs, progress float32) {
-	progress = max(0, min(1, progress))
-	layer := ui.Box(c.Key(overviewLayerKey)).
-		Absolute().Top(0).Right(0).Bottom(0).Left(0).
-		Opacity(progress).Clip()
-	if !args.MotionDisabled && progress < 0.999 {
-		scale := 0.992 + 0.008*progress
-		layer.Scale(scale, scale)
-	}
-	if !ctrl.Open {
-		layer.IgnoreInput(true)
-	}
-	layer.Children(func() {
-		ctrl.Render(c, args)
-	})
+// TransitionLayer shows the overview over the workspace, as far in as progress
+// tells.
+func (ctrl *Controller) TransitionLayer(args RenderArgs, progress func() float32) {
+	ui.Box().Key(overviewLayerKey).
+		Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+			in := max(0, min(1, progress()))
+			return s.Of(s.Opacity(in), s.Scale(0.992+0.008*in))
+		})).
+		IgnoreInput(live.Of(func() bool { return !ctrl.Open })).
+		Children(func() { ctrl.Render(args) })
 }

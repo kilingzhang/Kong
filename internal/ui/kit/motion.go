@@ -3,9 +3,11 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/labelmotion"
+	"kong/internal/ui/live"
 )
 
 // Unified motion language for Kong across Snappy (default), Natural, Overdrive,
@@ -16,7 +18,6 @@ import (
 
 var (
 	MotionEaseOut     = PixelEaseOut
-	motionEaseSharp   = ui.CubicBezier(0.19, 1, 0.22, 1)
 	MotionEaseBackOut = ui.CubicBezier(0.34, 1.56, 0.64, 1)
 
 	// motionInstantDrag is used for DraggableOptions.Animation when motion is
@@ -42,46 +43,6 @@ func StreamRevealMotionScale(mode MotionMode) float32 {
 	default:
 		return 1.0
 	}
-}
-
-type motionContextKey struct{}
-
-type motionContextState struct {
-	set  bool
-	mode MotionMode
-}
-
-// setMotionContext publishes the active Kong motionMode onto the window root
-// once per frame (from applyTheme) so stateless widget helpers can honor
-// Animation Style: Off / Snappy / Natural / Overdrive alongside ReduceMotion.
-func SetMotionContext(c *ui.Context, mode MotionMode) {
-	if c == nil {
-		return
-	}
-	st := ui.Local(c.Root(), motionContextKey{}, func() motionContextState { return motionContextState{} })
-	st.set = true
-	st.mode = mode
-}
-
-func MotionContextMode(c *ui.Context) MotionMode {
-	if c == nil {
-		return MotionSnappy
-	}
-	st := ui.Local(c.Root(), motionContextKey{}, func() motionContextState { return motionContextState{} })
-	if !st.set {
-		return MotionSnappy
-	}
-	return st.mode
-}
-
-func MotionContextDisabled(c *ui.Context) bool {
-	if c == nil {
-		return true
-	}
-	if c.Instant() || c.Preferences().ReduceMotion {
-		return true
-	}
-	return MotionContextMode(c) == MotionOff
 }
 
 func MotionPressDownAnim(mode MotionMode) ui.Animation {
@@ -216,146 +177,70 @@ func AdaptiveDialogScrimAlpha(dark bool) float32 {
 }
 
 // ApplyInteractivePressScale gives pressable buttons and rows crisp Apple-style
-// tactile compression on pointer-down and a damped spring recovery on release
-// across BOTH macOS desktop and touch viewports, while keeping zero map lookups,
-// zero transform overhead, and zero animation frames at rest.
-func ApplyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touchScale float32, disableMotion bool) {
-	ApplyInteractivePressScaleTarget(c, el, el, desktopScale, touchScale, disableMotion)
+// tactile compression on pointer-down and a damped spring recovery on release,
+// on desktop and touch alike, and costs nothing at rest.
+func ApplyInteractivePressScale(el ui.Element, desktopScale, touchScale float32, disableMotion bool) {
+	ApplyInteractivePressScaleTarget(el, el, desktopScale, touchScale, disableMotion)
 }
 
-// ApplyInteractivePressScaleTarget drives press-scale animation from pressEl's
-// pressed state while applying the Scale transform to visualEl, keeping pressEl's
-// hit-test bounds unscaled so edge taps never miss on pointer-up.
-// When pressEl and visualEl are the same element on touch viewports, scaling is
-// skipped because shrinking the clickable node itself invalidates MyGo's
-// pointer-up hit test on rim taps and aimTouch near-miss landings.
-func ApplyInteractivePressScaleTarget(c *ui.Context, pressEl, visualEl ui.Element, desktopScale, touchScale float32, disableMotion bool) {
-	if c == nil || disableMotion || MotionContextDisabled(c) {
+// ApplyInteractivePressScaleTarget has visualEl shrink while pressEl is pressed,
+// so that pressEl keeps its size under the finger and a tap on its rim is no
+// miss. For that reason a control that is its own visual does not shrink where
+// a finger presses it.
+func ApplyInteractivePressScaleTarget(pressEl, visualEl ui.Element, desktopScale, touchScale float32, disableMotion bool) {
+	touch := UsesTouchControls()
+	if disableMotion || MotionContextDisabled() || pressEl == visualEl && touch {
 		return
 	}
-	id := pressEl.ID()
-	if id == visualEl.ID() && UsesTouchControls(c) {
-		return
+	pressed := desktopScale
+	if touch {
+		pressed = touchScale
 	}
-	pressed := pressEl.Pressed()
-	active := ui.Local(c.Root(), touchPressActiveKey{}, func() map[uint64]struct{} {
-		return nil
+	if pressed <= 0 || pressed >= 1 {
+		pressed = 0.97
+	}
+	mode := MotionContextMode()
+	down, up := MotionPressDownAnim(mode), MotionPressReleaseAnim(mode)
+	scale := ui.NewAnimated(1, up)
+	pressEl.OnPress(func(on bool) {
+		if on {
+			scale.Animate(pressed, down)
+		} else {
+			scale.Animate(1, up)
+		}
 	})
-	if !pressed {
-		if len(*active) == 0 {
-			return
-		}
-		if _, ok := (*active)[id]; !ok {
-			return
-		}
-	}
-	pressedScale := desktopScale
-	if UsesTouchControls(c) {
-		pressedScale = touchScale
-	}
-	if pressedScale <= 0 || pressedScale >= 1 {
-		pressedScale = 0.97
-	}
-	mode := MotionContextMode(c)
-	target := float32(1)
-	anim := MotionPressReleaseAnim(mode)
-	if pressed {
-		_, wasActive := (*active)[id]
-		if *active == nil {
-			*active = make(map[uint64]struct{}, 4)
-		}
-		(*active)[id] = struct{}{}
-		if !wasActive {
-			// Seed at rest (1.0) so pointer-down eases smoothly instead of
-			// snapping on the first AnimateTo call.
-			pressEl.Jump("touch-press-scale", 1)
-		}
-		target = pressedScale
-		anim = MotionPressDownAnim(mode)
-	}
-	sc := pressEl.AnimateTo("touch-press-scale", target, anim)
-	if sc < 0.9995 || sc > 1.0005 {
-		visualEl.Scale(sc, sc)
-	} else if !pressed {
-		delete(*active, id)
-	}
+	visualEl.Style(ui.LivePose(ui.AnimatedPose{Scale: scale}))
 }
 
-type touchClickSlopState struct {
-	pressed          bool
-	pendingSlopClick bool
-}
+// touchReleaseSlop is how far beside a button a finger may lift and still press
+// it, as on iOS.
+const touchReleaseSlop = float32(18)
 
-// BindTouchClick attaches onClick to a non-scrollable button with touch tap
-// stabilization: on touch viewports it keeps presses alive past MyGo's 8pt
-// touchSlop (which otherwise cancels presses into a no-op pan over fixed bars)
-// and accepts releases within an 18pt UIKit-style margin around the button,
-// while still letting ancestor Draggables cancel the press cleanly.
-// Do not use on buttons inside vertical/horizontal scroll containers or buttons
-// that rely on LongPressed/Menu.
-func BindTouchClick(c *ui.Context, btn ui.Element, onClick func()) {
-	BindTouchClickEnabled(c, btn, true, onClick)
-}
-
-// BindTouchClickEnabled is BindTouchClick gated by enabled.
-func BindTouchClickEnabled(c *ui.Context, btn ui.Element, enabled bool, onClick func()) {
+// BindTouchClick has a finger press btn as on iOS: one that drifts a little, or
+// lifts a little beside it, still does. In what scrolls, and below an element
+// with an OnScroll, such a finger scrolls instead.
+func BindTouchClick(btn ui.Element, onClick func()) {
 	if onClick == nil {
 		return
 	}
-	if !enabled || !UsesTouchControls(c) {
-		btn.OnClick(onClick)
+	btn.OnClick(onClick)
+	if !UsesTouchControls() {
 		return
 	}
-	const releaseSlop = float32(18)
-	slop := ui.Local(btn, "touch-click-slop", func() touchClickSlopState { return touchClickSlopState{} })
-	_, _, pressedNow := btn.PressedPointer()
-	b := btn.LayoutBounds()
-	bw, bh := b.W, b.H
-	btn.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button != 0 {
-				return false
-			}
-			slop.pressed = true
-			slop.pendingSlopClick = false
-			return true
-		case ui.InputPointerMove:
-			return slop.pressed
-		case ui.InputPointerUp:
-			if ev.Button != 0 {
-				return false
-			}
-			wasPressed := slop.pressed
-			slop.pressed = false
-			// Real PointerUp always clears rt.buttons (ev.Pressure == 0),
-			// whereas touch.cancelPress() from an ancestor Draggable or
-			// long-press fires while the finger is still down (ev.Pressure > 0).
-			if wasPressed && !ev.Canceled && ev.Pressure == 0 && bw > 0 && bh > 0 {
-				inside := ev.X >= 0 && ev.X <= bw && ev.Y >= 0 && ev.Y <= bh
-				withinSlop := ev.X >= -releaseSlop && ev.X <= bw+releaseSlop && ev.Y >= -releaseSlop && ev.Y <= bh+releaseSlop
-				if !inside && withinSlop {
-					slop.pendingSlopClick = true
-				}
-			}
-			return wasPressed
-		default:
-			return false
+	btn.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 {
+			return
 		}
-	})
-	btn.OnClick(func() {
-		slop.pendingSlopClick = false
-		onClick()
-	})
-	if !pressedNow && slop.pendingSlopClick {
-		slop.pendingSlopClick = false
-		if !btn.Clicked() {
+		at, box := ui.Point{X: ev.X, Y: ev.Y}, btn.Bounds()
+		in := ui.Rect{W: box.W, H: box.H}
+		near := ui.Rect{X: -touchReleaseSlop, Y: -touchReleaseSlop, W: box.W + 2*touchReleaseSlop, H: box.H + 2*touchReleaseSlop}
+		if !in.Contains(at) && near.Contains(at) {
 			onClick()
 		}
-	}
+	})
 }
 
-// desktopPressScaleFromTouch derives a restrained macOS mouse-down scale from a
+// DesktopPressScaleFromTouch derives a restrained macOS mouse-down scale from a
 // touch press scale so existing touch-tuned call sites automatically feel crisp
 // and never rubbery on desktop pointers.
 func DesktopPressScaleFromTouch(touchScale float32) float32 {
@@ -367,183 +252,115 @@ func DesktopPressScaleFromTouch(touchScale float32) float32 {
 	return 1 - (1-touchScale)*0.60
 }
 
+// motion gives el the transition of the window's animation style, unless
+// nothing moves there. of is given that style.
+func motion(el ui.Element, of func(mode MotionMode) *ui.Transition, more ...s.Attr) ui.Element {
+	if MotionContextDisabled() {
+		return el
+	}
+	return el.Style(ui.Animate(of(MotionContextMode()))).Style(more...)
+}
+
+// ComesAndGoes has an element play its s.Enter and s.Exit, and nothing else:
+// what follows a finger is not to trail behind it. leaves is how long the Exit
+// takes, or zero for as long as the Enter.
+func ComesAndGoes(come ui.Animation, leaves time.Duration) s.Attr {
+	if MotionContextDisabled() {
+		return s.Of()
+	}
+	// A transition that names nothing animates all there is. The radius stays, so
+	// naming it animates nothing.
+	t := &ui.Transition{Animation: come, Radius: true, ExitDuration: leaves}
+	if leaves != 0 {
+		t.ExitEase = MotionEaseOut
+	}
+	return ui.Animate(t)
+}
+
 // popoverLeaves is how long a menu takes to go.
 const popoverLeaves = 130 * time.Millisecond
 
 // ApplyAttachedPopoverMotion has a popover grow out of what opened it and shrink
-// back there, without touching how its panel is laid out.
-func ApplyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
-	if c == nil {
-		return
-	}
-	panel.AttachedOrigin()
-	if MotionContextDisabled(c) {
-		return
-	}
-	// It goes the way it came, only quicker: the user is done with it.
-	panel.Transition(ui.ElementTransition{
-		Duration: -1, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut,
-		Exit: &ui.Motion{Opacity: 0, Scale: 0.97},
-	})
-	mode := MotionContextMode(c)
-	anim := MotionPopoverAnim(mode)
-	inited := ui.Local(panel, "attached-pop-init", func() bool { return false })
-	if !*inited {
-		*inited = true
-		panel.Jump("attached-pop-enter", 0)
-	}
-	p := panel.AnimateTo("attached-pop-enter", 1, anim)
-	if p < 0.999 {
-		sc := 0.97 + 0.03*p
-		panel.Opacity(0.01+0.99*p).Scale(sc, sc)
-	}
+// back there, without touching how its panel is laid out. It goes the way it
+// came, only quicker: the user is done with it.
+func ApplyAttachedPopoverMotion(panel ui.Element) {
+	motion(panel, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionPopoverAnim(mode), Pose: true, Opacity: true, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut}
+	}, s.Enter(s.Opacity(0.01), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.97)))
 }
 
 // ApplyAdaptiveDialogMotion lets a dialog in the middle of a window come in and
 // go softly. A sheet, which comes from the window's edge and goes back there, has
 // SheetLeaves instead.
-func ApplyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element) {
-	if c == nil {
-		return
-	}
-	if MotionContextDisabled(c) {
-		backdrop.Transition(ui.ElementTransition{Duration: -1})
-		panel.Transition(ui.ElementTransition{Duration: -1})
-		return
-	}
-	mode := MotionContextMode(c)
-	enterAnim := MotionPopoverAnim(mode)
-	backdrop.Transition(ui.ElementTransition{
-		Duration:     150 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Ease:         MotionEaseOut,
-		Enter:        &ui.Motion{Opacity: 0.01},
-		Exit:         &ui.Motion{Opacity: 0},
-	})
-	panel.Transition(ui.ElementTransition{
-		Animation:    &enterAnim,
-		ExitDuration: 120 * time.Millisecond,
-		ExitEase:     MotionEaseOut,
-		Enter:        &ui.Motion{Scale: 0.97, Opacity: 0.01},
-		Exit:         &ui.Motion{Scale: 0.97, Opacity: 0},
-	})
+func ApplyAdaptiveDialogMotion(backdrop, panel ui.Element) {
+	motion(backdrop, func(MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: MotionEaseOut},
+			Opacity: true, Colors: true, ExitDuration: 110 * time.Millisecond}
+	}, s.Enter(s.Opacity(0.01)), s.Exit(s.Opacity(0)))
+	motion(panel, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionPopoverAnim(mode), Position: true, Size: true, Colors: true, Shadow: true,
+			ExitDuration: 120 * time.Millisecond, ExitEase: MotionEaseOut}
+	}, s.Enter(s.Scale(0.97), s.Opacity(0.01)), s.Exit(s.Scale(0.97), s.Opacity(0)))
 }
 
-// applyCollapseTransition smoothly reveals and collapses inline banners,
+// ApplyCollapseTransition smoothly reveals and collapses inline banners,
 // disclosures, and secondary form rows without abrupt layout snaps.
-func ApplyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	anim := MotionDisclosureAnimForMode(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Animation:    &anim,
-		ExitDuration: 135 * time.Millisecond,
-		ExitEase:     MotionEaseOut,
-		Enter:        &ui.Motion{Collapse: true, Opacity: 0, Blur: 1.5},
-		Exit:         &ui.Motion{Collapse: true, Opacity: 0, Blur: 1.5},
-	})
+func ApplyCollapseTransition(el ui.Element) ui.Element {
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionDisclosureAnimForMode(mode), Position: true, Size: true, Colors: true, Shadow: true,
+			ExitDuration: 135 * time.Millisecond, ExitEase: MotionEaseOut}
+	}, s.Enter(s.Collapse(true), s.Opacity(0), s.Blur(1.5)), s.Exit(s.Collapse(true), s.Opacity(0), s.Blur(1.5)))
 }
 
 // ApplyFadeEnter lets el come in softly where something else stood a moment
 // ago. What is there as its parent first shows stands at once.
-func ApplyFadeEnter(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	return el.Transition(ui.ElementTransition{
-		Duration: 220 * time.Millisecond,
-		Ease:     MotionEaseOut,
-		Enter:    &ui.Motion{Opacity: 0},
-	})
+func ApplyFadeEnter(el ui.Element) ui.Element {
+	return motion(el, func(MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: MotionEaseOut},
+			Position: true, Size: true, Colors: true, Shadow: true}
+	}, s.Enter(s.Opacity(0)))
 }
 
 // ApplyHoverColorTransition smoothly interpolates background, border, and
 // shadow changes on interactive surfaces (buttons, rows, chips, inputs) so
-// pointer hover and focus states never snap abruptly, while keeping zero cost
-// at rest and honoring MotionOff / ReduceMotion.
-func ApplyHoverColorTransition(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	dur := 120 * time.Millisecond
-	if MotionContextMode(c) == MotionNatural {
-		dur = 145 * time.Millisecond
-	}
-	return el.Transition(ui.ElementTransition{
-		Colors:   true,
-		Shadows:  true,
-		Duration: dur,
-		Ease:     MotionEaseOut,
+// pointer hover and focus states never snap abruptly.
+func ApplyHoverColorTransition(el ui.Element) ui.Element {
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		dur := 120 * time.Millisecond
+		if mode == MotionNatural {
+			dur = 145 * time.Millisecond
+		}
+		return &ui.Transition{Animation: ui.Animation{Duration: dur, Ease: MotionEaseOut}, Colors: true, Shadow: true}
 	})
 }
 
 // ApplySharedSelectionMatch glides a shared selection highlight or pill from
-// the previously selected element to the newly selected one using MyGo's
-// matched geometry transition, with spring interruptibility and zero idle cost.
-// The backdrop is always ordered below flow siblings via ZIndex(-1).
+// the previously selected element to the newly selected one. It is always
+// ordered below flow siblings.
 //
 // Every element between the gliding ones and their closest common parent
 // takes its children with HoldSelection.
-func ApplySharedSelectionMatch(c *ui.Context, el ui.Element, matchKey any) ui.Element {
-	el.ZIndex(-1)
-	if c != nil {
-		*selectionsBuilt(c)++
+func ApplySharedSelectionMatch(el ui.Element, matchKey any) ui.Element {
+	el.Style(s.ZIndex(-1))
+	for h := holding.Value(); h != nil; h = h.outer {
+		h.highlights.OwnedWrite().Update(func(n int) int { return n + 1 })
+		ui.OnCleanup(func() { h.highlights.Update(func(n int) int { return n - 1 }) })
 	}
-	if c == nil || matchKey == nil || MotionContextDisabled(c) {
+	if matchKey == nil {
 		return el
 	}
-	anim := MotionSelectionGlideAnim(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Match:     matchKey,
-		Position:  true,
-		Size:      true,
-		Colors:    true,
-		Shadows:   true,
-		Animation: &anim,
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionSelectionGlideAnim(mode), Match: matchKey, Position: true, Size: true, Colors: true, Shadow: true}
 	})
 }
 
-// loadingShowsAfter is how long something loads before a sign of it shows. A
-// spinner that comes and goes sooner reads as a flicker, not as progress.
-const loadingShowsAfter = 200 * time.Millisecond
-
-type loadingSinceKey struct{}
-
-// LoadingLasts reports whether loading, told in every frame, has gone on long
-// enough to show. el is an element that stays while the loading comes and goes.
-func LoadingLasts(c *ui.Context, el ui.Element, loading bool) bool {
-	since := ui.Local(el, loadingSinceKey{}, func() time.Time { return time.Time{} })
-	if !loading {
-		*since = time.Time{}
-		return false
-	}
-	now := c.Now()
-	if since.IsZero() {
-		*since = now
-	}
-	if left := loadingShowsAfter - now.Sub(*since); left > 0 {
-		c.After(left)
-		return false
-	}
-	return true
+// holder is an element that may hold a shared highlight.
+type holder struct {
+	outer      *holder
+	highlights ui.Signal[int]
 }
 
-// ShowLoadingLate keeps el, a view shown only while its content loads, unseen
-// at first, so that content arriving at once does not flash a spinner.
-func ShowLoadingLate(c *ui.Context, el ui.Element) ui.Element {
-	if !LoadingLasts(c, el, true) {
-		el.Opacity(0)
-	}
-	return el
-}
-
-type selectionsBuiltKey struct{}
-
-// selectionsBuilt counts the shared highlights built in the window.
-func selectionsBuilt(c *ui.Context) *int {
-	return ui.Local(c.Root(), selectionsBuiltKey{}, func() int { return 0 })
-}
+var holding = ui.NewShared[*holder](nil)
 
 // HoldSelection gives el its children, as el.Children does, for an element
 // that may hold the highlight of ApplySharedSelectionMatch, as a row of a
@@ -551,117 +368,122 @@ func selectionsBuilt(c *ui.Context) *int {
 // leaves, and a ZIndex orders only siblings: the element holding it paints
 // under its own siblings, so that the highlight passes behind their text
 // instead of wiping it out on the way.
-func HoldSelection(c *ui.Context, el ui.Element, children func()) ui.Element {
-	built := selectionsBuilt(c)
-	before := *built
-	el.Children(children)
-	if *built != before {
-		el.ZIndex(-1)
-	}
-	return el
+func HoldSelection(el ui.Element, children func()) ui.Element {
+	h := holds(el, holding.Value())
+	return el.Children(func() { holding.With(h, children) })
 }
 
-// ApplySmoothSizeTransition springs an element's width, height, colors, and
-// shadows when its state or label changes (e.g., morphing action buttons or
-// expanding inline panels).
-func ApplySmoothSizeTransition(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	anim := MotionControlAnim(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Size:      true,
-		Colors:    true,
-		Shadows:   true,
-		Animation: &anim,
+// holds makes el a holder in outer.
+func holds(el ui.Element, outer *holder) *holder {
+	h := &holder{outer: outer}
+	el.Style(s.When(func() bool { return h.highlights.Get() > 0 }, s.ZIndex(-1)))
+	return h
+}
+
+// loadingShowsAfter is how long something loads before a sign of it shows. A
+// spinner that comes and goes sooner reads as a flicker, not as progress.
+const loadingShowsAfter = 200 * time.Millisecond
+
+// LoadingLasts follows loading, and tells once it has gone on long enough to
+// show.
+func LoadingLasts(loading func() bool) func() bool {
+	c := ui.Current()
+	lasts := ui.NewSignal(false)
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(live.Of(loading), func(on, _ bool) {
+		stop()
+		stop = func() {}
+		if on {
+			stop = c.After(loadingShowsAfter, func() { lasts.Set(true) })
+		}
+		lasts.Set(false)
 	})
+	return lasts.Get
+}
+
+// ShowLoadingLate keeps el, a view shown only while its content loads, unseen
+// at first, so that content arriving at once does not flash a spinner.
+func ShowLoadingLate(el ui.Element) ui.Element {
+	lasts := LoadingLasts(func() bool { return true })
+	return el.Style(s.When(func() bool { return !lasts() }, s.Opacity(0)))
 }
 
 // ApplySmoothWidthTransition springs an element's width and colors smoothly
 // while leaving height driven immediately by layout (ideal for toolbar pills
 // and action buttons).
-func ApplySmoothWidthTransition(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	anim := MotionControlAnim(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Width:     true,
-		Colors:    true,
-		Shadows:   true,
-		Animation: &anim,
+func ApplySmoothWidthTransition(el ui.Element) ui.Element {
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionControlAnim(mode), Width: true, Colors: true, Shadow: true}
 	})
 }
 
-// ApplyContentMorphTransition applies MyGo's paint-only character morph
-// transition when text changes in place (status labels, action badges, picker
-// summaries), with zero layout rebuild cost.
-func ApplyContentMorphTransition(c *ui.Context, textEl ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return textEl
+// contentMotion animates what el shows as it changes, as t says at the pace of
+// anim.
+func contentMotion(el ui.Element, t ui.ContentTransition, anim func(MotionMode) ui.Animation) ui.Element {
+	if MotionContextDisabled() {
+		return el
 	}
-	anim := MotionControlAnim(MotionContextMode(c))
-	return textEl.ContentTransition(ui.ContentTransition{
-		Morph:     true,
-		Animation: &anim,
-	})
+	t.Animation = anim(MotionContextMode())
+	return el.ContentTransition(t)
+}
+
+// ApplyContentMorphTransition morphs a text that changes in place, character by
+// character (status labels, action badges, picker summaries).
+func ApplyContentMorphTransition(textEl ui.Element) ui.Element {
+	return contentMotion(textEl, ui.ContentTransition{Morph: true}, MotionControlAnim)
 }
 
 // ApplySubtleFadeEnterExit gives inline banners, chips, and contextual rows a
 // calm enter/exit with slight vertical travel and micro-blur.
-func ApplySubtleFadeEnterExit(c *ui.Context, el ui.Element, yOffset float32) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	anim := MotionPopoverAnim(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Animation:    &anim,
-		ExitDuration: 120 * time.Millisecond,
-		ExitEase:     MotionEaseOut,
-		Enter:        &ui.Motion{Y: yOffset, Opacity: 0.01, Scale: 0.97, Blur: 1.5},
-		Exit:         &ui.Motion{Y: yOffset, Opacity: 0, Scale: 0.97, Blur: 1.5},
-	})
+func ApplySubtleFadeEnterExit(el ui.Element, yOffset float32) ui.Element {
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionPopoverAnim(mode), Position: true, Size: true, Colors: true, Shadow: true,
+			ExitDuration: 120 * time.Millisecond, ExitEase: MotionEaseOut}
+	}, s.Enter(s.Y(yOffset), s.Opacity(0.01), s.Scale(0.97), s.Blur(1.5)), s.Exit(s.Y(yOffset), s.Opacity(0), s.Scale(0.97), s.Blur(1.5)))
 }
 
 // ApplyCardEnterExit has a card that opens over the page come from y beside its
 // place and go back there. What is in it and where it stands changes at once.
-func ApplyCardEnterExit(c *ui.Context, el ui.Element, y float32) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return el
-	}
-	anim := MotionPopoverAnim(MotionContextMode(c))
-	return el.Transition(ui.ElementTransition{
-		Animation: &anim, Colors: true, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut,
-		Enter: &ui.Motion{Y: y, Scale: 0.97}, Exit: &ui.Motion{Y: y, Scale: 0.97},
+func ApplyCardEnterExit(el ui.Element, y float32) ui.Element {
+	return motion(el, func(mode MotionMode) *ui.Transition {
+		return &ui.Transition{Animation: MotionPopoverAnim(mode), Colors: true, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut}
+	}, s.Enter(s.Y(y), s.Scale(0.97), s.Opacity(0)), s.Exit(s.Y(y), s.Scale(0.97), s.Opacity(0)))
+}
+
+// SwappingIcon shows one of two icons in the box every icon has: once swapped says so
+// the second one grows in as the first shrinks away, as SF Symbols do.
+func SwappingIcon(swapped func() bool, first, second func()) ui.Element {
+	shown := live.Of(swapped)
+	return ui.Box().Style(s.Width(UIIconSize), s.Height(UIIconSize), s.NoShrink(true)).Children(func() {
+		swappedIcon(func() bool { return !shown() }, first)
+		swappedIcon(shown, second)
 	})
 }
 
-// applyIconSwapTransition applies MyGo's paint-only SF-Symbol-style replace
-// transition when motion is enabled.
-func ApplyIconSwapTransition(c *ui.Context, iconEl ui.Element) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return iconEl
+func swappedIcon(shown func() bool, draw func()) {
+	at := func(gone, there float32) func() float32 {
+		return func() float32 {
+			if shown() {
+				return there
+			}
+			return gone
+		}
 	}
-	anim := MotionMicroAnim(MotionContextMode(c))
-	return iconEl.ContentTransition(ui.ContentTransition{Animation: &anim})
+	motion(ui.Box().AccessHidden(true).Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center), s.Opacity(at(0, 1)), s.Scale(at(.5, 1))),
+		func(mode MotionMode) *ui.Transition {
+			return &ui.Transition{Animation: Sharing(MotionMicroAnim(mode)), Opacity: true, Pose: true}
+		}).Children(draw)
 }
 
-// applyNumericRollTransition applies MyGo's paint-only odometer numeric roll
-// when motion is enabled (zero layout/rebuild cost, degrades gracefully).
-func ApplyNumericRollTransition(c *ui.Context, textEl ui.Element, down bool) ui.Element {
-	if c == nil || MotionContextDisabled(c) {
-		return textEl
-	}
-	anim := MotionControlAnim(MotionContextMode(c))
-	return textEl.ContentTransition(ui.ContentTransition{
-		Numeric:   true,
-		Down:      down,
-		Animation: &anim,
-	})
+// ApplyNumericRollTransition rolls the digits of a number that changes, up as it
+// grows and down as it shrinks.
+func ApplyNumericRollTransition(textEl ui.Element) ui.Element {
+	return contentMotion(textEl, ui.ContentTransition{Numeric: true}, MotionControlAnim)
 }
 
 // AgentShimmerStyle builds the labelmotion.Style for live shimmer status text.
-func AgentShimmerStyle(dark bool, p Palette, base ui.Color, shimmer, disableMotion bool) labelmotion.Style {
+func AgentShimmerStyle(dark bool, p Palette, base s.Color, shimmer, disableMotion bool) labelmotion.Style {
 	if !shimmer {
 		return labelmotion.Style{DisableMotion: disableMotion}
 	}
@@ -675,27 +497,44 @@ func AgentShimmerStyle(dark bool, p Palette, base ui.Color, shimmer, disableMoti
 }
 
 // MotionDisabled reports whether UI motion should be suppressed for motion mode or context accessibility.
-func MotionDisabled(motion int, c *ui.Context) bool {
+func MotionDisabled(motion int) bool {
 	if motion == int(MotionOff) {
 		return true
 	}
-	return c != nil && (c.Preferences().ReduceMotion || c.Instant())
+	c := ui.Current()
+	return ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
 }
 
-// DisclosureAnim returns the disclosure animation for the configured motion mode.
-func DisclosureAnim(motion int) ui.Animation {
-	return MotionDisclosureAnimForMode(MotionMode(motion))
-}
-
-// ScrollGlideAnim returns the scroll-glide animation for the configured motion mode.
-func ScrollGlideAnim(motion int) ui.Animation {
-	return MotionScrollGlideAnimForMode(MotionMode(motion))
-}
-
-// Progress animates or jumps an element disclosure progress value depending on motion settings.
-func Progress(el ui.Element, key string, open bool, motion int, c *ui.Context) float32 {
-	if MotionDisabled(motion, c) {
-		return el.Jump(key, BoolToFloat(open))
+// GlideToTop scrolls to the top.
+func GlideToTop(scroll *ui.ScrollState) {
+	if MotionContextDisabled() {
+		scroll.ScrollTo(0, 0)
+		return
 	}
-	return el.AnimateTo(key, BoolToFloat(open), DisclosureAnim(motion))
+	scroll.ScrollTo(0, 0, MotionScrollGlideAnimForMode(MotionContextMode()))
+}
+
+// Sharing is anim for a value between 0 and 1. The springs that move things rest
+// a quarter of a pixel from where they go, which of such a value is a quarter of
+// the way.
+func Sharing(anim ui.Animation) ui.Animation {
+	anim.Spring.Precision = min(anim.Spring.Precision, .001)
+	return anim
+}
+
+// Moving is a value that goes to what target tells as state changes, at the pace
+// of anim, or is there at once where nothing moves.
+func Moving(target func() float32, anim ui.Animation, still bool) *ui.Animated {
+	target = live.Of(target)
+	if still {
+		x := ui.NewAnimated(ui.Untrack(target), anim)
+		ui.Watch(target, func(v, _ float32) { x.Jump(v) })
+		return x
+	}
+	return ui.AnimateTo(target, anim)
+}
+
+// Progress is how far something is open, from 0 to 1.
+func Progress(open func() bool) *ui.Animated {
+	return Moving(func() float32 { return BoolToFloat(open()) }, MotionDisclosureAnimForMode(MotionContextMode()), MotionContextDisabled())
 }

@@ -3,39 +3,44 @@ package bots
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // renderWorkDetail shows one work session inside the sidebar: a bar with the
 // way back, how the session stands and what can be done with it, its live
 // transcript, and a field to message it without moving it.
-func (ctl *Controller) renderWorkDetail(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
-	ui.Column(c.Key("bot-work-detail")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ctl.renderWorkDetailBar(c, p, tx, e, st, w)
-		ctl.renderWorkTranscript(c, p, tx, w)
-		ctl.renderWorkComposer(c, p, tx, e, st, w)
+func (v *profile) renderWorkDetail(id string) {
+	last := WorkSession{ID: id}
+	now := func() WorkSession {
+		e := v.bot()
+		if w, ok := findWorkSession(v.ctl.host.BotWorkSessions(e.ServerID, e.ID), id); ok {
+			last = w
+		}
+		return last
+	}
+	ui.Column().Key("bot-work-detail").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		live.From(now, v.renderWorkDetailBar)
+		v.renderWorkTranscript(id)
+		v.renderWorkComposer(id, now)
 	})
 }
 
-func (ctl *Controller) renderWorkDetailBar(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
-	side := ctl.host.TouchControlSize(c, 30)
+func (v *profile) renderWorkDetailBar(w WorkSession) {
+	ctl, p, tx := v.ctl, v.p, v.tx
 	title := workSessionTitle(tx, w)
 	titleFont, noteFont := kit.FontBody, kit.FontCaption
-	if kit.IsPhoneWorkspace(c) {
+	if v.phone {
 		titleFont, noteFont = kit.FontHeading, kit.FontLabel
 	}
 	// The close button of the profile lies over the end of the bar.
-	ui.Row(c.Key("bot-work-detail-bar")).FillWidth().Height(ctl.barHeight(c)).Shrink(0).Padding(0, side+pageEdge+2, 0, pageEdge).AlignItems(ui.Center).Gap(2).Children(func() {
-		ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(p.Border)
-		ctl.quietButton(c, p, "bot-work-back", tx.BotsWorkBackToSessions(), kit.BackIcon).OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.closeWorkDetail(st)
-		})
-		ui.Column(c.Key("what")).Grow(1).MinWidth(0).Gap(1).Padding(0, 6, 0, 2).Children(func() {
-			ui.Text(c, title).FontSize(titleFont).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(title)
+	ui.Row().Key("bot-work-detail-bar").Style(s.Width(s.Fill), s.Height(barHeight()), s.NoShrink(true), s.Padding(0, kit.WorkspaceControlSize(30)+pageEdge+2, 0, pageEdge), s.Align(s.Center), s.Gap(2)).Children(func() {
+		barLine(p)
+		press(quietButton(p, "bot-work-back", tx.BotsWorkBackToSessions(), kit.BackIcon), func() { ctl.closeWorkDetail(v.st) })
+		ui.Column().Key("what").Style(s.Grow(1), s.MinWidth(0), s.Gap(1), s.Padding(0, 6, 0, 2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(titleFont), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…")).Tooltip(title)
 			status, tone := workSessionStatus(tx, p, w)
 			notes := []workNote{{status, tone}}
 			for _, n := range workNotes(tx, p, w) {
@@ -43,73 +48,59 @@ func (ctl *Controller) renderWorkDetailBar(c *ui.Context, p kit.Palette, tx loca
 					notes = append(notes, n)
 				}
 			}
-			renderWorkNotes(c, p, notes, noteFont)
+			renderWorkNotes(p, notes, noteFont)
 		})
-		sid := w.ID
-		ctl.quietButton(c, p, "bot-work-wide", tx.BotsWorkOpenWide(), kit.ExternalOpenIcon).OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.closeWorkDetail(st)
-			ctl.host.OpenWorkSession(sid)
+		press(quietButton(p, "bot-work-wide", tx.BotsWorkOpenWide(), kit.ExternalOpenIcon), func() {
+			ctl.closeWorkDetail(v.st)
+			ctl.host.OpenWorkSession(w.ID)
 		})
 		if w.MayShowInList {
 			label, icon := workMove(tx, w)
-			ctl.quietButton(c, p, "bot-work-move", label, icon).OnClick(func() {
-				ctl.host.TouchHapticSelection(c)
-				ctl.moveWork(tx, e, w)
-			})
+			press(quietButton(p, "bot-work-move", label, icon), func() { ctl.moveWork(tx, v.bot(), w) })
 		}
 	})
 }
 
-func (ctl *Controller) renderWorkTranscript(c *ui.Context, p kit.Palette, tx locales.Messages, w WorkSession) {
-	box := ui.Box(c.Key("bot-work-transcript-" + w.ID)).Grow(1).FillWidth().MinHeight(0).Clip()
-	r := box.LayoutBounds()
+func (v *profile) renderWorkTranscript(id string) {
+	box := ui.Box().Key("bot-work-transcript-"+id).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip))
+	size := box.Size()
 	box.Children(func() {
-		if r.W <= 1 || r.H <= 1 {
-			c.AnimationFrame()
-			return
-		}
-		if !ctl.host.RenderWorkSessionTranscript(c, p, w.ID, r.W, r.H) {
-			ui.Text(c, tx.BotsWorkGone()).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).FillWidth().Margin(24, 0, 0, 0)
-		}
+		live.Show(func() bool { return v.ctl.host.HasWorkSession(id) }, func() {
+			ui.Show(func() bool { return size.Get().Width > 1 && size.Get().Height > 1 }, func() {
+				v.ctl.host.RenderWorkSessionTranscript(v.p, id, func() float32 { return size.Get().Width }, func() float32 { return size.Get().Height })
+			})
+		}, func() {
+			ui.Text(v.tx.BotsWorkGone()).Style(s.FontSize(kit.FontBody), s.TextColor(v.p.Muted), s.TextAlign(s.Center), s.Width(s.Fill), s.Margin(24, 0, 0, 0))
+		})
 	})
 }
 
-func (ctl *Controller) renderWorkComposer(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
-	_, _, bottom, _ := c.SafeArea()
+func (v *profile) renderWorkComposer(id string, now func() WorkSession) {
+	c, ctl, p, tx, st := ui.Current(), v.ctl, v.p, v.tx, v.st
+	draft := live.Field(func() *string { return &st.workDraft })
 	send := func() {
-		text := strings.TrimSpace(st.workDraft)
-		if text == "" || e.Offline {
+		text := strings.TrimSpace(draft.Peek())
+		if text == "" || v.away() {
 			return
 		}
-		ctl.host.TouchHapticSelection(c)
-		st.workDraft = ""
-		st.workInput = ui.Handle{}
-		ctl.host.SendWorkSessionMessage(w.ID, text)
-		c.Invalidate()
+		kit.PlayTouchHapticSelection()
+		draft.Set("")
+		ctl.host.SendWorkSessionMessage(id, text)
 	}
 	// It is the pill of the Bot's own chat, with one round button at its end:
 	// Stop while the session works and nothing is written, and Send otherwise.
 	height, font := float32(40), kit.FontBody
-	if kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c) {
+	if kit.UsesTouchControls() || v.phone {
 		height, font = 46, kit.FontHeading
 	}
-	writes := strings.TrimSpace(st.workDraft) != ""
-	ui.Column(c.Key("bot-work-composer")).FillWidth().Shrink(0).Padding(8, pageEdge, max(pageEdge, bottom+8), pageEdge).Children(func() {
-		field := ui.Row(c.Key("bot-work-say-box")).FillWidth().MinWidth(0).Height(height).Radius(height/2).Padding(0, 5, 0, 15).Gap(8).AlignItems(ui.Center).Background(p.SurfaceRaised)
-		if st.workInput.Focused(c) {
-			field.Border(1, p.Accent.Alpha(.6))
-		} else {
-			field.Border(1, p.Border)
-		}
+	pad := s.Dynamic(func() s.Attr { return s.Padding(8, pageEdge, max(pageEdge, c.SafeArea().Get().Bottom+8), pageEdge) })
+	ui.Column().Key("bot-work-composer").Style(s.Width(s.Fill), s.NoShrink(true), pad).Children(func() {
+		field := ui.Row().Key("bot-work-say-box").Style(s.Width(s.Fill), s.MinWidth(0), s.Height(height), s.Radius(height/2), s.Padding(0, 5, 0, 15), s.Gap(8), s.Align(s.Center),
+			s.Background(p.SurfaceRaised), s.BorderWidth(1), s.BorderColor(p.Border))
 		field.Children(func() {
-			in := ui.TextInputBase(c.Key("bot-work-say-"+w.ID), &st.workDraft).Bind(&st.workInput).Grow(1).FillHeight().MinWidth(0).FontSize(font).
-				TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(tx.BotsWorkSayPlaceholder()).Label(tx.BotsWorkSayPlaceholder())
-			in.Disabled(e.Offline)
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape && st.workDraft != "" {
-					st.workDraft = ""
-					c.Invalidate()
+			in := ui.TextInputBase(draft).Placeholder(tx.BotsWorkSayPlaceholder()).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape && draft.Peek() != "" {
+					draft.Set("")
 					return true
 				}
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
@@ -118,35 +109,35 @@ func (ctl *Controller) renderWorkComposer(c *ui.Context, p kit.Palette, tx local
 				}
 				return false
 			})
-			if w.Running && !writes {
-				ctl.roundButton(c, p, "bot-work-stop", tx.BotsWorkStop(), kit.AgentStopIcon, height-10, false).OnClick(func() {
-					ctl.host.TouchHapticSelection(c)
-					ctl.stopWork(tx, e, w)
-				})
-				return
-			}
-			ctl.roundButton(c, p, "bot-work-send", tx.AgentSend(), kit.AgentSendIcon, height-10, writes).Disabled(e.Offline || !writes).OnClick(send)
+			in.Key("bot-work-say-"+id).Label(tx.BotsWorkSayPlaceholder()).Disabled(live.Of(v.away)).
+				Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(font), s.TextColor(p.Text), s.PlaceholderColor(p.Tertiary))
+			field.Style(s.When(in.Focused, s.BorderColor(p.Accent.Alpha(.6))))
+			type end struct{ stop, writes bool }
+			live.From(func() end {
+				writes := strings.TrimSpace(draft.Get()) != ""
+				return end{now().Running && !writes, writes}
+			}, func(at end) {
+				if at.stop {
+					press(roundButton(p, "bot-work-stop", tx.BotsWorkStop(), kit.AgentStopIcon, height-10, false), func() { ctl.stopWork(tx, v.bot(), now()) })
+					return
+				}
+				roundButton(p, "bot-work-send", tx.AgentSend(), kit.AgentSendIcon, height-10, at.writes).Disabled(live.Of(func() bool { return v.away() || !at.writes })).OnClick(send)
+			})
 		})
 	})
 }
 
 // roundButton is the button at the end of a message field, in the accent while
 // there is something to send.
-func (ctl *Controller) roundButton(c *ui.Context, p kit.Palette, key, label string, icon kit.IconRef, side float32, ready bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Size(side, side).Radius(side / 2).Center().Shrink(0).KeepFocus().Label(label).Tooltip(label)
+func roundButton(p kit.Palette, key, label string, icon kit.IconRef, side float32, ready bool) ui.Element {
 	fill, tone := p.Text.Alpha(.09), p.Text
 	if ready {
 		fill, tone = p.Accent, p.AccentOnSolid
 	}
-	switch {
-	case b.Pressed():
-		fill = fill.Mix(p.Text, .16)
-	case kit.TouchHover(c, b):
-		fill = fill.Mix(p.Text, .08)
-	}
-	b.Background(fill)
-	kit.ApplyHoverColorTransition(c, b)
-	kit.ApplyTouchPressScale(c, b, .94, kit.MotionDisabled(ctl.host.Motion(), c))
-	b.Children(func() { icon.StandardView(c, tone) })
-	return b
+	b := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).
+		Style(s.Width(side), s.Height(side), s.Radius(side/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(fill))
+	fills(b, fill.Mix(p.Text, .08), fill.Mix(p.Text, .16))
+	kit.ApplyHoverColorTransition(b)
+	kit.ApplyTouchPressScale(b, .94, false)
+	return b.Children(func() { icon.StandardView(tone) })
 }

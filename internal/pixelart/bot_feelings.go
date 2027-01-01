@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // The expressions of a bot's character: Alma's, with the marks a manga face
@@ -304,12 +304,12 @@ func eyesOf(grid [9]string, rows []int) [2]eyeBox {
 }
 
 // mark is the color of a mark, the same on every character but for its own ink.
-func (k botCellInks) mark(ink markInk, dark bool) ui.Color {
-	pick := func(light, night string) ui.Color {
+func (k botCellInks) mark(ink markInk, dark bool) s.Color {
+	pick := func(light, night string) s.Color {
 		if dark {
-			return ui.Hex(night)
+			return s.Hex(night)
 		}
-		return ui.Hex(light)
+		return s.Hex(light)
 	}
 	switch ink {
 	case inkLight:
@@ -330,7 +330,7 @@ func (k botCellInks) mark(ink markInk, dark bool) ui.Color {
 
 // putArt draws half cells with its top left at x, y. Cells that touch in a row
 // are one rectangle.
-func putArt(art []string, x, y float32, fill ui.Color, put func(x, y, w, h float32, fill ui.Color)) {
+func putArt(art []string, x, y float32, fill s.Color, put func(x, y, w, h float32, fill s.Color)) {
 	for row, line := range art {
 		for col := 0; col < len(line); {
 			if line[col] != '#' {
@@ -348,11 +348,11 @@ func putArt(art []string, x, y float32, fill ui.Color, put func(x, y, w, h float
 }
 
 // drawFeltFace paints eyes, mouth and what runs over the face of a feeling.
-func drawFeltFace(shape string, grid [9]string, eyeRows []int, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill ui.Color)) {
+func drawFeltFace(shape string, grid [9]string, eyeRows []int, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill s.Color)) {
 	f, at := pose.feel, feltShapes[shape]
 	ox, oy := 2+f.x, 3+pose.y
 	eyes := eyesOf(grid, eyeRows)
-	inkAt := func(light bool) ui.Color {
+	inkAt := func(light bool) s.Color {
 		if light {
 			return inks.onLight
 		}
@@ -390,14 +390,14 @@ func drawFeltFace(shape string, grid [9]string, eyeRows []int, pose botPose, ink
 			}
 			putArt(art, mid-.75, center-.75, ink, put)
 		case eyesHearts:
-			heart := ui.Hex("#d3123f")
+			heart := s.Hex("#d3123f")
 			if !dark && !e.light {
-				heart = ui.Hex("#ffd0dc") // the bodies are as deep as the red
+				heart = s.Hex("#ffd0dc") // the bodies are as deep as the red
 			}
 			putArt([]string{"#.#", "###", ".#."}, mid-.75, center-.75, heart, put)
 		case eyesStare:
-			put(mid-.75, center-.75, 1.5, 1.5, ui.Hex("#ffffff"))
-			put(mid-.25, center-.25, .5, .5, ui.Hex("#10131a"))
+			put(mid-.75, center-.75, 1.5, 1.5, s.Hex("#ffffff"))
+			put(mid-.25, center-.25, .5, .5, s.Hex("#10131a"))
 		}
 		out := float32(1) // away from the nose
 		if i == 0 {
@@ -410,9 +410,9 @@ func drawFeltFace(shape string, grid [9]string, eyeRows []int, pose botPose, ink
 			put(mid-.25-low*.5, oy+e.y-1, .75, .5, ink)
 		}
 		if f.blush {
-			blush := ui.Hex("#ffb0c6")
+			blush := s.Hex("#ffb0c6")
 			if dark || e.light {
-				blush = ui.Hex("#ff5c86")
+				blush = s.Hex("#ff5c86")
 			}
 			put(mid-.5+out*.5, bottom+.25, 1, .5, blush.Alpha(.9))
 		}
@@ -426,7 +426,7 @@ func drawFeltFace(shape string, grid [9]string, eyeRows []int, pose botPose, ink
 }
 
 // drawMarks paints what stands around the character.
-func drawMarks(shape string, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill ui.Color)) {
+func drawMarks(shape string, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill s.Color)) {
 	for _, m := range pose.feel.marks {
 		x, y := m.x, m.y
 		if m.ink == inkPaper {

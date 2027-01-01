@@ -20,16 +20,16 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	a.motion = int(kit.MotionSnappy)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.setLanguage("zh-Hans")
-	tx := a.msg()
+	tx := a.tx()
 
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 16)
 	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 
 	dir := os.Getenv("KONG_RENDER_DIR")
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: false})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -72,7 +72,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "02-light-expanded", tt)
 
 	// Blur by tapping chat canvas -> morphs smoothly back to compact resting capsule.
-	tt.ClickAt(200, 140)
+	tt.ClickAt(ui.Point{X: 200, Y: 140})
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
 	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected tapping chat canvas to blur composer")
@@ -90,7 +90,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStop()); !ok {
 		t.Fatal("expected Stop button inside mobile composer while streaming")
@@ -102,8 +102,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 
 	// 4. Scroll up while streaming -> single unified live-streaming Jump-to-Latest pill
 	// appears cleanly with rounded glass + shadow and re-pins to bottom on tap.
-	pv.Creating.PinnedBottom = false
-	pv.Scroll.Y = 0
+	pv.Scroll.ScrollTo(0, 0)
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 
 	jumpBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentJumpToLatest())
@@ -116,9 +115,9 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "04-light-streaming-scrolled-up", tt)
 
 	// Clicking Jump-to-Latest re-pins to bottom smoothly.
-	tt.ClickAt(jumpBtn.Bounds.X+jumpBtn.Bounds.W/2, jumpBtn.Bounds.Y+jumpBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: jumpBtn.Bounds.X + jumpBtn.Bounds.W/2, Y: jumpBtn.Bounds.Y + jumpBtn.Bounds.H/2})
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
-	if !pv.Creating.PinnedBottom {
+	if !pv.Follows() {
 		t.Fatal("expected tapping Jump-to-Latest pill to re-pin bottom")
 	}
 
@@ -140,8 +139,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 		Status:  "running",
 		Lineage: agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: agentproto.LineageKindSubagent},
 	})
-	pv.Creating.PinnedBottom = false
-	pv.Scroll.Y = 0
+	pv.Scroll.ScrollTo(0, 0)
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	saveMobileRenderPNG(t, dir, "06-light-subagent-scrolled-up", tt)
 
@@ -170,12 +168,12 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 			}
 		}
 		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
-		tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: false})
+		tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: false})
 		// Simulate iPhone portrait with software keyboard open (safeBottom >= KeyboardIMEThreshold).
 		tt.SetInsets(59, 0, 336, 0)
 		tt.Frame()
 		tt.Frame()
-		tx := a.msg()
+		tx := a.tx()
 		btnLabel := tx.AgentSend()
 		if running {
 			btnLabel = tx.AgentQueueButton()
@@ -197,9 +195,9 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		// Tap 0.8pt inside the right edge of the send button and hold long enough for 0.92 press scale.
 		x := btn.Bounds.X + btn.Bounds.W - 0.8
 		y := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x, y)
+		tt.FingerDown(ui.Point{X: x, Y: y})
 		advanceAndFrame(tt, 20*time.Millisecond, 5)
-		tt.FingerUp(x, y)
+		tt.FingerUp(ui.Point{X: x, Y: y})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft != "" || len(sv.Items) <= before {
 			t.Fatalf("expected edge tap on send button to submit message (draft=%q items=%d->%d bounds=%+v)", pv.Draft, before, len(sv.Items), btn.Bounds)
@@ -212,12 +210,12 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		before := len(sv.Items)
 		x0 := btn.Bounds.X + btn.Bounds.W/2
 		y0 := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x0, y0)
+		tt.FingerDown(ui.Point{X: x0, Y: y0})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
 		// Drift 10pt upward/right while staying inside the button (crosses MyGo's 8pt touchSlop).
-		tt.FingerMove(x0+3, y0-10)
+		tt.FingerMove(ui.Point{X: x0 + 3, Y: y0 - 10})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
-		tt.FingerUp(x0+3, y0-10)
+		tt.FingerUp(ui.Point{X: x0 + 3, Y: y0 - 10})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft != "" || len(sv.Items) <= before {
 			t.Fatalf("expected 10pt thumb drift inside send button to still submit (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
@@ -230,12 +228,12 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		before := len(sv.Items)
 		x0 := btn.Bounds.X + btn.Bounds.W - 4
 		y0 := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x0, y0)
+		tt.FingerDown(ui.Point{X: x0, Y: y0})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
 		// Roll 8pt right onto the card's right padding (4pt past button edge) before lifting.
-		tt.FingerMove(x0+8, y0+2)
+		tt.FingerMove(ui.Point{X: x0 + 8, Y: y0 + 2})
 		advanceAndFrame(tt, 20*time.Millisecond, 1)
-		tt.FingerUp(x0+8, y0+2)
+		tt.FingerUp(ui.Point{X: x0 + 8, Y: y0 + 2})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft != "" || len(sv.Items) <= before {
 			t.Fatalf("expected slight roll past send button edge to still submit (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
@@ -248,11 +246,11 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		before := len(sv.Items)
 		x0 := btn.Bounds.X + btn.Bounds.W/2
 		y0 := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x0, y0)
+		tt.FingerDown(ui.Point{X: x0, Y: y0})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
-		tt.FingerMove(x0-70, y0-70)
+		tt.FingerMove(ui.Point{X: x0 - 70, Y: y0 - 70})
 		advanceAndFrame(tt, 20*time.Millisecond, 1)
-		tt.FingerUp(x0-70, y0-70)
+		tt.FingerUp(ui.Point{X: x0 - 70, Y: y0 - 70})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft == "" || len(sv.Items) != before {
 			t.Fatalf("expected dragging far away from send button to cancel send (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
@@ -266,9 +264,9 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		// Tap 5pt to the right of the send button inside the card's right padding.
 		x := btn.Bounds.X + btn.Bounds.W + 5
 		y := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x, y)
+		tt.FingerDown(ui.Point{X: x, Y: y})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
-		tt.FingerUp(x, y)
+		tt.FingerUp(ui.Point{X: x, Y: y})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft != "" || len(sv.Items) <= before {
 			t.Fatalf("expected near-miss tap 5pt right of send button to reach send via aimTouch (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
@@ -282,11 +280,11 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		beforeQueue := len(sv.Sched.QueuedTurns)
 		x0 := btn.Bounds.X + btn.Bounds.W/2
 		y0 := btn.Bounds.Y + btn.Bounds.H/2
-		tt.FingerDown(x0, y0)
+		tt.FingerDown(ui.Point{X: x0, Y: y0})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
-		tt.FingerMove(x0+3, y0-10)
+		tt.FingerMove(ui.Point{X: x0 + 3, Y: y0 - 10})
 		advanceAndFrame(tt, 20*time.Millisecond, 2)
-		tt.FingerUp(x0+3, y0-10)
+		tt.FingerUp(ui.Point{X: x0 + 3, Y: y0 - 10})
 		advanceAndFrame(tt, 20*time.Millisecond, 3)
 		if pv.Draft != "" || (len(sv.Items) <= beforeItems && len(sv.Sched.QueuedTurns) <= beforeQueue) {
 			t.Fatalf("expected running queue/steer button to submit after 10pt thumb drift (draft=%q items=%d->%d queue=%d->%d)", pv.Draft, beforeItems, len(sv.Items), beforeQueue, len(sv.Sched.QueuedTurns))

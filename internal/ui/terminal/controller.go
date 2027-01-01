@@ -27,6 +27,8 @@ type Controller struct {
 	sessions map[string]kongproto.SessionInfo
 	views    map[string]*BlockView
 	nextGen  uint64
+	// hidden is whether the window is out of sight.
+	hidden bool
 }
 
 // BlockView holds runtime stream/emulator handles and transient UI state for
@@ -38,7 +40,7 @@ type BlockView struct {
 	attachGen    uint64
 	Term         *PaneTerminal
 	Conn         *kongrpc.StreamConn
-	viewHandle   ui.Handle
+	view         ui.Element
 	Info         kongproto.SessionInfo
 	HasInfo      bool
 	ErrMsg       string
@@ -46,7 +48,7 @@ type BlockView struct {
 	lastBellSeq  uint64
 	PendingFocus bool
 	exitApplied  bool
-	built        bool // in the window's build that runs
+	shown        int // places on the screen it is in
 	Staging      InputFindState
 	chrome       appliedChromeState
 }
@@ -60,14 +62,9 @@ type InputFindState struct {
 	pendingStale     string
 	lastStagedCmd    string
 	lastStagedAt     time.Time
-	focusBind        bool
-	wantShowKB       bool
-	focusRetries     int
 	FindOpen         bool
 	FindQuery        string
-	findHandle       ui.Handle
 	findPendingFocus bool
-	FindStatus       SearchStatus
 }
 
 type appliedChromeState struct {
@@ -125,106 +122,78 @@ func (c *Controller) EnsureView(blockID string) *BlockView {
 	return v
 }
 
-// RequestKeyboardFocus schedules terminal input focus and software keyboard
-// activation so MyGo raises the iOS IME even when focus was previously cleared
-// or the keyboard was hidden by the user.
-func (v *BlockView) RequestKeyboardFocus(c *ui.Context) {
-	if v == nil || c == nil {
-		return
+// RequestKeyboardFocus gives the terminal the keyboard. On a phone that brings
+// up the one on the screen, also where the person put it away while the
+// terminal kept the focus.
+func (v *BlockView) RequestKeyboardFocus() {
+	v.UnreadBell, v.PendingFocus = false, false
+	if c := ui.Current(); !kit.PlatformDesktop && v.view.Focused() && c.SafeArea().Peek().Bottom < kit.KeyboardIMEThreshold {
+		c.Blur()
 	}
-	v.UnreadBell = false
-	v.Staging.focusBind = true
-	v.Staging.wantShowKB = true
-	v.Staging.focusRetries = 0
-	v.viewHandle.Focus(c)
-	c.Invalidate()
+	v.view.Focus()
 }
 
-// StepKeyboardFocus applies any pending focus or follow-up IME activation
-// requested for v during the current build pass.
-func (v *BlockView) StepKeyboardFocus(c *ui.Context) {
-	if v == nil || c == nil {
-		return
-	}
-	if v.PendingFocus {
-		v.PendingFocus = false
-		v.Staging.focusBind = true
-		v.Staging.wantShowKB = true
-		v.Staging.focusRetries = 0
-	}
-	if !v.Staging.wantShowKB {
-		return
-	}
-	v.Staging.focusBind = true
-	v.viewHandle.Focus(c)
-	if v.viewHandle.Focused(c) {
-		v.Staging.wantShowKB = false
-		v.Staging.focusRetries = 0
-		return
-	}
-	v.Staging.focusRetries++
-	if v.Staging.focusRetries > 10 {
-		v.Staging.wantShowKB = false
-		v.Staging.focusRetries = 0
-		return
-	}
-	c.After(16 * time.Millisecond)
-}
-
-// MarkPendingFocus requests keyboard focus on blockID's terminal on next frame.
+// MarkPendingFocus gives blockID's terminal the keyboard with the next frame, or
+// as soon as it is on the screen: one just opened is not drawn yet.
 func (c *Controller) MarkPendingFocus(blockID string, clearBell bool) {
+	v := c.EnsureView(blockID)
 	c.mu.Lock()
-	v := c.views[blockID]
-	if v != nil {
-		if clearBell {
-			v.UnreadBell = false
-		}
-		v.PendingFocus = true
+	defer c.mu.Unlock()
+	if clearBell {
+		v.UnreadBell = false
 	}
-	c.mu.Unlock()
+	v.PendingFocus = true
 }
 
-// NoteInView tells the servers which terminals somebody can see, once the main
-// window is built: those it showed, unless the window itself is out of sight.
+// NoteInView tells the servers which terminals somebody can see: those the
+// window shows, unless it is out of sight itself.
 func (c *Controller) NoteInView(windowHidden bool) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.hidden = windowHidden
 	for _, v := range c.views {
-		if v.Conn != nil {
-			v.Conn.SetInView(v.built && !windowHidden)
-		}
-		v.built = false
+		c.tellInView(v)
 	}
 }
 
-// BlurAllViews drops keyboard focus across every tracked terminal view.
-func (c *Controller) BlurAllViews(ctx *ui.Context) bool {
+// noteShown counts the places on the screen that show v.
+func (c *Controller) noteShown(v *BlockView, by int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v.shown += by
+	c.tellInView(v)
+}
+
+// tellInView tells v's server whether somebody can see it. c.mu is held.
+func (c *Controller) tellInView(v *BlockView) {
+	if v.Conn != nil {
+		v.Conn.SetInView(v.shown > 0 && !c.hidden)
+	}
+}
+
+// BlurAllViews takes the keyboard from the terminal that has it, if one does.
+func (c *Controller) BlurAllViews() bool {
 	if c == nil {
 		return false
 	}
 	changed := false
+	var focused ui.Element
 	c.mu.Lock()
-	views := make([]*BlockView, 0, len(c.views))
 	for _, v := range c.views {
-		if v != nil {
-			if v.Staging.focusBind || v.Staging.wantShowKB || v.PendingFocus {
-				changed = true
-			}
-			v.Staging.focusBind = false
-			v.Staging.wantShowKB = false
-			v.PendingFocus = false
-			views = append(views, v)
+		if v.PendingFocus {
+			v.PendingFocus, changed = false, true
+		}
+		if v.view.Focused() {
+			focused = v.view
 		}
 	}
 	c.mu.Unlock()
-	for _, v := range views {
-		v.viewHandle.CancelFocus(ctx)
-	}
-	if changed && ctx != nil {
-		ctx.Invalidate()
+	if focused.Valid() {
+		ui.Current().Blur()
+		changed = true
 	}
 	return changed
 }
@@ -480,7 +449,7 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 
 	if !c.host.HasControlBackendFor(targetSID) {
 		v.Attaching = false
-		v.ErrMsg = c.host.Msg().RemoteHostNotConnected(c.host.ServerLabel(targetSID))
+		v.ErrMsg = c.host.Tx().RemoteHostNotConnected(c.host.ServerLabel(targetSID))
 		return
 	}
 

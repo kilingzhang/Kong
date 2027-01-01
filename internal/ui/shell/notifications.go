@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -43,22 +42,26 @@ const (
 
 type NotificationRuntime struct {
 	Mu                     sync.Mutex
-	hasToast               atomic.Bool
 	Service                notices.Service
 	ShowSystemNotification func(mygo.NotificationOptions) error
 	RunOnMain              func(func())
 	Events                 map[string]ActivityEvent
 	EventUntil             map[string]time.Time
-	Toast                  *ActivityEvent
-	PreviewPos             int
-	InstanceSeq            uint64
-	Expanded               bool
-	Until                  time.Time
-	HoldRefreshAt          time.Time
-	ShownAt                time.Time
-	PendingReveal          bool
-	Permission, Problem    string
-	PermissionErr          error
+	// Toast is the event that the notice in the window tells, as the notice
+	// InstanceSeq, until Until or as long as the user looks at it (held is its
+	// InstanceSeq then). PreviewPos is the place that it shows the user, or -1.
+	Toast               *ActivityEvent
+	PreviewPos          int
+	InstanceSeq, held   uint64
+	Expanded            bool
+	Until               time.Time
+	Permission, Problem string
+	PermissionErr       error
+}
+
+// dropLocked takes the notice in the window away.
+func (n *NotificationRuntime) dropLocked() {
+	n.Toast, n.PreviewPos, n.Expanded = nil, -1, false
 }
 
 func (ctl *Controller) notificationService() (notices.Service, error) {
@@ -118,7 +121,7 @@ func notificationPermissionDenied(err error) bool {
 		strings.Contains(message, "notifications are not allowed")
 }
 
-func (ctl *Controller) PreviewNotificationSoundWith(c *ui.Context, n *prefs.NotificationPreferences, name string) {
+func (ctl *Controller) PreviewNotificationSoundWith(n *prefs.NotificationPreferences, name string) {
 	if n == nil {
 		n = &ctl.host.Prefs().Notifications
 	}
@@ -129,8 +132,8 @@ func (ctl *Controller) PreviewNotificationSoundWith(c *ui.Context, n *prefs.Noti
 	if err == nil {
 		err = s.Play(name, n.Volume)
 	}
-	if err != nil && c != nil {
-		c.Toast(err.Error())
+	if err != nil {
+		ui.Current().Toast(err.Error())
 	}
 }
 
@@ -178,13 +181,10 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 			cp.Progress = &val
 		}
 		ctl.Notices.Toast = &cp
-		ctl.Notices.hasToast.Store(true)
 		ctl.Notices.PreviewPos = -1
 		if !sameActiveToast {
 			ctl.Notices.InstanceSeq++
 			ctl.Notices.Expanded = e.Message
-			ctl.Notices.ShownAt = time.Time{}
-			ctl.Notices.PendingReveal = true
 		}
 		switch {
 		case e.Persist:
@@ -195,13 +195,8 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 			ctl.Notices.Until = now.Add(noticeTime)
 		}
 	}
-	// The event of a message stays, so its notice needs a push to go away.
-	passes := e.Message && !e.Persist && ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == e.ID
 	count := ctl.notificationDockCountLocked()
 	ctl.Notices.Mu.Unlock()
-	if passes {
-		time.AfterFunc(messageNoticeTime, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
-	}
 	if !deadline.IsZero() {
 		time.AfterFunc(noticeTime, func() {
 			mygo.RunOnMain(func() { ctl.expireActivity(e.ID, deadline) })
@@ -272,12 +267,7 @@ func (ctl *Controller) ClearActivity(id string) {
 	delete(ctl.Notices.Events, id)
 	delete(ctl.Notices.EventUntil, id)
 	if ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == id {
-		ctl.Notices.Toast = nil
-		ctl.Notices.hasToast.Store(false)
-		ctl.Notices.PreviewPos = -1
-		ctl.Notices.Expanded = false
-		ctl.Notices.PendingReveal = false
-		ctl.Notices.ShownAt = time.Time{}
+		ctl.Notices.dropLocked()
 	}
 	n := ctl.notificationDockCountLocked()
 	ctl.Notices.Mu.Unlock()
@@ -333,12 +323,7 @@ func (ctl *Controller) expireActivity(id string, deadline time.Time) {
 	delete(ctl.Notices.Events, id)
 	delete(ctl.Notices.EventUntil, id)
 	if ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == id {
-		ctl.Notices.Toast = nil
-		ctl.Notices.hasToast.Store(false)
-		ctl.Notices.PreviewPos = -1
-		ctl.Notices.Expanded = false
-		ctl.Notices.PendingReveal = false
-		ctl.Notices.ShownAt = time.Time{}
+		ctl.Notices.dropLocked()
 	}
 	count := ctl.notificationDockCountLocked()
 	ctl.Notices.Mu.Unlock()

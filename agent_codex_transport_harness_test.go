@@ -374,7 +374,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if tt.HasText("Agent Session") || !tt.HasText("KR") || !tt.HasText("Kong-Repo") || !tt.HasText("New Session") {
 		t.Fatalf("expected pane header breadcrumb [KR] Kong-Repo / New Session")
 	}
-	if !tt.HasText(a.msg().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
+	if !tt.HasText(a.tx().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
 		t.Fatal("expected clean New Session hero title without legacy project switcher subtitle")
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText("feat/hero-ui") || !tt.HasText("Full access") {
@@ -384,7 +384,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing workspace or project name,
 	// and switching one unbound split pane preserves the other unbound pane's project.
 	origBlkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	tt.SetSize(900, 600)
+	tt.Resize(900, 600)
 	tt.Frame()
 	a.executeShortcut("pane.split.right")
 	tt.Frame()
@@ -416,16 +416,16 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatalf("expected both KR and PD monograms visible after switching right split pane, texts=%v", tt.Texts())
 	}
 	a.wsCtrl().EnsureLayout().CloseBlock(rightID)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	tt.Frame()
 
 	chooseOption := func(label string) {
 		t.Helper()
-		opt, ok := tt.AccessByRole(ui.RoleOption, label)
+		opt, ok := tt.AccessByRole(ui.RoleListItem, label)
 		if !ok {
 			t.Fatalf("missing popup option %q", label)
 		}
-		tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: opt.Bounds.X + opt.Bounds.W/2, Y: opt.Bounds.Y + opt.Bounds.H/2})
 		tt.Frame()
 	}
 
@@ -434,7 +434,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bottom-left Kong-Repo project selector")
 	}
-	tt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: projTrigger.Bounds.X + projTrigger.Bounds.W/2, Y: projTrigger.Bounds.Y + projTrigger.Bounds.H/2})
 	tt.Frame()
 	chooseOption("Plain-Docs")
 	plainTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, "Plain-Docs")
@@ -442,7 +442,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected Plain-Docs monogram, bottom-left selector label, and hidden git branch badge")
 	}
 	// Context menu on bottom-left project selector preserves Copy Path.
-	tt.RightClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
+	tt.RightClickAt(ui.Point{X: plainTrigger.Bounds.X + plainTrigger.Bounds.W/2, Y: plainTrigger.Bounds.Y + plainTrigger.Bounds.H/2})
 	if err := tt.ChooseMenuItem("Copy Path"); err != nil {
 		t.Fatalf("expected Copy Path context menu on bottom-left project selector (menu=%v): %v", tt.Menu(), err)
 	}
@@ -455,7 +455,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	pv.Draft = "keep my draft"
 	tt.Frame()
-	tt.ClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: plainTrigger.Bounds.X + plainTrigger.Bounds.W/2, Y: plainTrigger.Bounds.Y + plainTrigger.Bounds.H/2})
 	tt.Frame()
 	chooseOption("Kong-Repo")
 	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.Draft != "keep my draft" || !tt.HasText("feat/hero-ui") {
@@ -469,11 +469,11 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 
 	pv.Draft = ""
 	tt.Frame()
-	inputBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	inputBounds, ok := tt.Find(a.tx().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatal("missing New Session composer placeholder")
 	}
-	tt.ClickAt(inputBounds.X+16, inputBounds.Y+16)
+	tt.ClickAt(ui.Point{X: inputBounds.X + 16, Y: inputBounds.Y + 16})
 	tt.Type("Inspect layout tokens")
 	tt.Frame()
 
@@ -484,7 +484,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	// Verify press with ReduceMotion / Animation Style Off skips Scale gently and submits.
 	a.motion = int(kit.MotionOff)
 	tt.Frame()
-	tt.ClickAt(sendBtn.Bounds.X+sendBtn.Bounds.W/2, sendBtn.Bounds.Y+sendBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sendBtn.Bounds.X + sendBtn.Bounds.W/2, Y: sendBtn.Bounds.Y + sendBtn.Bounds.H/2})
 
 	select {
 	case <-turnStartedCh:
@@ -495,7 +495,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if !tt.HasText("Inspect layout tokens") {
 		t.Fatal("expected submitted prompt bubble in timeline after auto-create")
 	}
-	if tt.HasText(a.msg().AgentEmptySessionReady()) {
+	if tt.HasText(a.tx().AgentEmptySessionReady()) {
 		t.Fatal("expected New Session hero to transition to timeline after sending")
 	}
 	sessions := harness.svc.Index().Sessions
@@ -523,11 +523,11 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	a.setLanguage("zh-Hans")
-	tt.SetSize(720, 480)
+	tt.Resize(720, 480)
 	tt.Frame()
 
-	fullAccess := a.msg().AgentSandboxFullAccess()
-	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", fullAccess} {
+	fullAccess := a.tx().AgentSandboxFullAccess()
+	for _, want := range []string{a.tx().AgentEmptySessionReady(), "Plain-Docs", fullAccess} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected zh-Hans New Session text %q", want)
 		}
@@ -727,16 +727,16 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	if !ok {
 		t.Fatal("missing model-effort button")
 	}
-	tt.ClickAt(meBtn.Bounds.X+meBtn.Bounds.W/2, meBtn.Bounds.Y+meBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: meBtn.Bounds.X + meBtn.Bounds.W/2, Y: meBtn.Bounds.Y + meBtn.Bounds.H/2})
 	tt.Frame()
-	fastBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentFastMode())
-	if !ok || !fastBtn.Checked {
-		t.Fatalf("expected Fast mode button Checked=true on supported model, ok=%v checked=%v", ok, fastBtn.Checked)
+	fastBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentFastMode())
+	if !ok || !fastBtn.Selected {
+		t.Fatalf("expected Fast mode button Checked=true on supported model, ok=%v checked=%v", ok, fastBtn.Selected)
 	}
 	saveSnap("fast-mode-01-supported-on")
 
 	// Toggle Fast OFF mid-session and send turn -> must explicitly reset with "serviceTier":null.
-	tt.ClickAt(fastBtn.Bounds.X+fastBtn.Bounds.W/2, fastBtn.Bounds.Y+fastBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: fastBtn.Bounds.X + fastBtn.Bounds.W/2, Y: fastBtn.Bounds.Y + fastBtn.Bounds.H/2})
 	tt.Frame()
 	if a.chatCtrl().AgentPaneFastMode(blk, pv) {
 		t.Fatal("expected FastMode=false after toggle click")
@@ -745,9 +745,9 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	tt.Frame()
 
 	sendPrompt := func(text string) {
-		inBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+		inBounds, ok := tt.Find(a.tx().AgentComposerPlaceholder())
 		if ok {
-			tt.ClickAt(inBounds.X+16, inBounds.Y+14)
+			tt.ClickAt(ui.Point{X: inBounds.X + 16, Y: inBounds.Y + 14})
 		}
 		tt.Type(text)
 		tt.Frame()
@@ -766,16 +766,16 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing DeepSeek V4.1 Flash · Medium button, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(meBtn2.Bounds.X+meBtn2.Bounds.W/2, meBtn2.Bounds.Y+meBtn2.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: meBtn2.Bounds.X + meBtn2.Bounds.W/2, Y: meBtn2.Bounds.Y + meBtn2.Bounds.H/2})
 	tt.Frame()
-	fastBtn2, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentFastMode())
+	fastBtn2, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentFastMode())
 	if !ok || fastBtn2.Checked {
 		t.Fatalf("expected Fast mode button Checked=false on unsupported model, ok=%v checked=%v", ok, fastBtn2.Checked)
 	}
 	saveSnap("fast-mode-02-unsupported-disabled")
 
 	// Clicking disabled Fast button must NOT clear the chat's fast mode for supported models.
-	tt.ClickAt(fastBtn2.Bounds.X+fastBtn2.Bounds.W/2, fastBtn2.Bounds.Y+fastBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: fastBtn2.Bounds.X + fastBtn2.Bounds.W/2, Y: fastBtn2.Bounds.Y + fastBtn.Bounds.H/2})
 	tt.Frame()
 	if !a.chatCtrl().AgentPaneFastMode(blk, pv) {
 		t.Fatal("expected clicking disabled Fast button on unsupported model to keep fast mode chosen")

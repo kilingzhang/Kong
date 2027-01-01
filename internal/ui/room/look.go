@@ -3,11 +3,12 @@ package room
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Every member has a character of its own (docs/specs/hive.md 7.2), so the
@@ -44,26 +45,19 @@ func Looks(e *agentchat.RoomEntry) []agentproto.BotAvatar {
 }
 
 // face is a member's character. Only one at the end of the chat moves.
-func (v *view) face(c *ui.Context, m agentproto.RoomMember, size float32) {
-	kit.RenderHiveFace(c, v.faceOf(m), size)
+func (v *view) face(m agentproto.RoomMember, size float32) {
+	live.From(func() kit.BotFace { return v.faceOf(m) }, func(f kit.BotFace) { kit.RenderHiveFace(f, size) })
 }
 
 // faceOf is a member's character at rest.
 func (v *view) faceOf(m agentproto.RoomMember) kit.BotFace {
-	return kit.BotFace{BotAvatar: lookOf(v.e, m.ID), ID: v.e.ID + m.ID, Still: true}
-}
-
-// actingFace is a member's character acting out what it does.
-func (v *view) actingFace(c *ui.Context, m agentproto.RoomMember, size float32, mood pixelart.BotMood, still bool) {
-	face := v.faceOf(m)
-	face.Mood, face.Still = mood, still
-	kit.RenderHiveFace(c, face, size)
+	return kit.BotFace{BotAvatar: lookOf(v.e(), m.ID), ID: v.e().ID + m.ID, Still: true}
 }
 
 // kongFace is Kong's sign, for what no member said.
-func (v *view) kongFace(c *ui.Context, size float32) {
+func (v *view) kongFace(size float32) {
 	p := v.p
-	ui.Box(c).Size(size, size).Radius(kit.BotPictureRadius(size)).Center().Background(p.Text.Alpha(.07)).Children(func() {
-		kit.AgentCollabIcon.View(c, size/2, p.Muted)
+	ui.Box().Style(s.Width(size), s.Height(size), s.Radius(kit.BotPictureRadius(size)), s.Align(s.Center), s.Justify(s.Center), s.Background(p.Text.Alpha(.07))).Children(func() {
+		kit.AgentCollabIcon.View(size/2, p.Muted)
 	})
 }

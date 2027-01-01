@@ -103,7 +103,7 @@ func TestWhatARunUsedIsListed(t *testing.T) {
 	s.hasNot(tx.FlowCostBad())
 	// Leaving the field says the same number again, which is sent once.
 	r := s.canvas()
-	s.ClickAt(r.X+r.W/2, r.Y+30)
+	s.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + 30})
 	s.settle()
 	if calls := a.takeCalls(); len(calls) != 0 {
 		t.Fatalf("leaving the field sent %v", calls)

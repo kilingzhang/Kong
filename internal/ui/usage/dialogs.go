@@ -4,15 +4,63 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
+
+// dialog is one of those over the page.
+type dialog struct {
+	key, title string
+	width      float32
+	open       *bool
+	busy       func() bool // keeps it open
+	look       s.Attr      // of its content, over what all have
+	kit.DialogRoom
+}
+
+func (dl dialog) shut() {
+	if !dl.busy() {
+		*dl.open = false
+	}
+}
+
+// dialog shows one of the dialogs, with fill's parts below each other.
+func (pg page) dialog(dl dialog, fill func(dialog)) {
+	ground, edge := pg.host.PopoverSurface(pg.t, pg.p)
+	live.Else(&dl.busy, false)
+	kit.Dialog(live.Field(func() *bool { return dl.open }), kit.DialogOpts{
+		Key: dl.key + "-dialog", Title: dl.title, Width: dl.width, Radius: 13, Ground: ground, Edge: edge, Shade: 0.45,
+		Shadow: s.BoxShadow{Y: 20, Blur: 56, Color: s.RGBA(0, 0, 0, 0.35)}, Shut: dl.shut,
+	}, func(_ ui.Element, room kit.DialogRoom) {
+		dl.DialogRoom = room
+		ui.Column().Style(s.Width(s.Fill), s.MinHeight(0), s.Shrink(1), s.Padding(18, 20), s.Gap(14), dl.look).Children(func() { fill(dl) })
+	})
+}
+
+// head is the first line of a dialog: what it is about, and the button that
+// closes it.
+func (dl dialog) head(pg page, about func(page)) {
+	size := kit.WorkspaceControlSize(28)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		about(pg)
+		ui.ButtonBase().Key(dl.key+"-close").Style(s.Width(size), s.Height(size), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), kit.Hovered(s.Background(pg.p.Hover))).
+			Label(pg.tx.UsageClose()).Tooltip(pg.tx.UsageClose()).Disabled(dl.busy).OnClick(dl.shut).
+			Children(func() { kit.CloseIcon.StandardView(pg.p.Muted) })
+	})
+}
+
+func (dl dialog) heading(pg page) {
+	ui.Text(dl.title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(pg.p.Text), s.Grow(1), s.MinWidth(0))
+}
 
 func (u *Controller) openUsageModelDialog(provider kongproto.ProviderKind, model string) {
 	u.Dialogs.ActiveModelProvider = provider
@@ -145,357 +193,273 @@ func (u *Controller) rebuildPriceOverrideDraftRows() {
 	u.Dialogs.PriceDialogRows = rows
 }
 
-func (u *Controller) renderUsageModelDialog(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	win kongproto.Window,
-	mergedAll kongproto.MergedUsage,
-) {
-	if !u.Dialogs.ModelDialogOpen {
-		return
+// modelDialog tells about one model alone.
+func (pg page) modelDialog() {
+	u := pg.Controller
+	type answers struct {
+		window   kongproto.Window
+		parts    []kongproto.EnvSummaryInput
+		hidden   []string
+		provider kongproto.ProviderKind
+		model    string
+		cost     bool
 	}
-	var envs []kongproto.EnvSummaryInput
-	for _, sid := range u.usageSelectedHostIDs() {
-		if sum, ok := u.HostData.Summaries[sid]; ok {
-			envs = append(envs, kongproto.EnvSummaryInput{
-				ServerID:    sid,
-				ServerLabel: u.host.ServerLabel(sid),
-				Summary:     sum,
-			})
+	now := func() answers {
+		return answers{
+			window: u.shownWindow(), parts: u.shownSummaries(), hidden: u.host.UsagePrefs().HiddenProviders,
+			provider: u.Dialogs.ActiveModelProvider, model: u.Dialogs.ActiveModelID, cost: u.host.UsagePrefs().Metric != "tokens",
 		}
 	}
-	modelMerged := kongproto.MergeModelSummary(envs, u.Dialogs.ActiveModelProvider, u.Dialogs.ActiveModelID)
-	if len(modelMerged.Models) == 0 {
-		u.Dialogs.ModelDialogOpen = false
-		return
-	}
-	model := modelMerged.Models[0]
-	isCost := u.host.UsagePrefs().Metric != "tokens"
-	chartMetric := "cost"
-	if !isCost || model.IsCostUnknown() {
-		chartMetric = "tokens"
-	}
-
-	var shareText string
-	if isCost && !model.IsCostUnknown() && mergedAll.CostUSD > 0 {
-		shareText = tx.UsageShareOfCost(kongproto.FormatPercent(model.CostUSD / mergedAll.CostUSD))
-	} else if tot := mergedAll.Totals.Total(); tot > 0 {
-		shareText = tx.UsageShareOfTokens(kongproto.FormatPercent(float64(model.Totals.Total()) / float64(tot)))
-	}
-
-	popBg, popBorder := u.host.PopoverSurface(t, p)
-
-	kit.DialogBase(c.Key("usage-model-dialog"), &u.Dialogs.ModelDialogOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 720)
-		panel.Clip().
-			Background(popBg).
-			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		u.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: popBorder, DesktopRadius: 13})
-		if u.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "usage-model-dialog", Sheet: sheet, Open: &u.Dialogs.ModelDialogOpen, BaseAlpha: 0.45, BorderColor: popBorder}) {
-			return
+	live.Sync(func() {
+		if u.Dialogs.ModelDialogOpen && len(kongproto.MergeModelSummary(u.shownSummaries(), u.Dialogs.ActiveModelProvider, u.Dialogs.ActiveModelID).Models) == 0 {
+			u.Dialogs.ModelDialogOpen = false
 		}
-		closeSize := u.host.TouchControlSize(c, 28)
-		btnH := u.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() { u.Dialogs.ModelDialogOpen = false })
-			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
-				// Header
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					usageProviderIcon(model.Provider).StandardView(c, usageProviderSeriesColor(t, p, model.Provider))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, model.Model).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-						sub := kit.ProviderDisplayName(model.Provider)
-						if shareText != "" {
-							sub += " · " + shareText
-						}
-						ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-					})
-					closeBtn := ui.ButtonBase(c.Key("usage-model-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-					if kit.TouchHover(c, closeBtn) {
-						closeBtn.Background(p.Hover)
-					}
-					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-					closeBtn.OnClick(func() { u.Dialogs.ModelDialogOpen = false })
-				})
-
-				ui.Scroll(c.Key("usage-model-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(14).Children(func() {
-						// 4-stat grid
-						ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-							costVal := tx.UsageUnpriced()
-							if !model.IsCostUnknown() {
-								costVal = kongproto.FormatUSD(model.CostUSD)
-							}
-							renderUsageStatCard(c, t, p, sheet, tx.UsageColCost(), costVal)
-							renderUsageStatCard(c, t, p, sheet, tx.UsageColTokens(), kongproto.FormatTokens(model.Totals.Total()))
-							if per1M, ok := model.Per1MTokensUSD(); ok {
-								renderUsageStatCard(c, t, p, sheet, tx.UsageModelPer1M(), kongproto.FormatUSD(per1M))
-							}
-							if hit, ok := model.CacheHitShare(); ok {
-								renderUsageStatCard(c, t, p, sheet, tx.UsageModelCacheHit(), kongproto.FormatPercent(hit))
-							}
-						})
-
-						// Single-model spline chart
-						u.renderUsageProviderChart(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: modelMerged}, usageChartSpec{
-							key: "usage-model-chart", metric: chartMetric, singleSeriesOnly: true,
-						})
-
-						// Share bars
-						if !model.IsCostUnknown() && model.CostUSD > 0 {
-							renderUsageCategoryCostBar(c, t, p, tx, sheet, "model-cost-cat", model.CategoryCost)
-						}
-						if model.Totals.Total() > 0 {
-							renderUsageTokenTypeBar(c, t, p, tx, sheet, "model-tok-cat", model.Totals)
-						}
-						if model.SpeedCost.Fast+model.SpeedCost.Ultrafast > 0 {
-							renderUsageSpeedCostBar(c, t, p, tx, sheet, "model-speed-cat", model.SpeedCost)
-						}
-					})
-				})
-
-				// Footer action when any tokens lack pricing
-				if model.UnpricedTokens > 0 {
-					ui.Row(c).FillWidth().Padding(10, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
-						AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsageModelUnpricedNote(kongproto.FormatTokens(model.UnpricedTokens))).
-							FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
-						kit.SettingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
-							mID := model.Model
-							u.Dialogs.ModelDialogOpen = false
-							u.openUsagePriceOverridesDialog(mID)
-						})
-					})
+	})
+	live.From(func() string { return u.Dialogs.ActiveModelID }, func(name string) {
+		pg.dialog(dialog{key: "usage-model", title: name, width: 720, open: &u.Dialogs.ModelDialogOpen}, func(dl dialog) {
+			pg := pg
+			pg.compact = dl.Sheet
+			live.From(now, func(now answers) {
+				sum := kongproto.MergeModelSummary(now.parts, now.provider, now.model)
+				if len(sum.Models) > 0 {
+					all := kongproto.MergeSummaries(now.parts, u.usageHiddenProvidersSet())
+					pg.modelDialogBody(dl, now.window, sum, all, now.cost)
 				}
 			})
 		})
 	})
 }
 
-func (u *Controller) renderUsagePriceOverridesDialog(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-) {
-	if !u.Dialogs.PriceDialogOpen {
-		return
+func (pg page) modelDialogBody(dl dialog, window kongproto.Window, sum, all kongproto.MergedUsage, cost bool) {
+	u, p, tx, model := pg.Controller, pg.p, pg.tx, sum.Models[0]
+	metric := "cost"
+	if !cost || model.IsCostUnknown() {
+		metric = "tokens"
 	}
-	popBg, popBorder := u.host.PopoverSurface(t, p)
-	compact := u.host.Viewport().UsableW < 640
-
-	kit.DialogBase(c.Key("usage-price-dialog"), &u.Dialogs.PriceDialogOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 860)
-		panel.Clip().
-			Background(popBg).
-			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		u.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: popBorder, DesktopRadius: 13})
-		if u.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "usage-price-dialog", Sheet: sheet && !u.Dialogs.PriceDialogSaving, Open: &u.Dialogs.PriceDialogOpen, OnDismiss: func() {
-			if !u.Dialogs.PriceDialogSaving {
-				u.Dialogs.PriceDialogOpen = false
-			}
-		}, BaseAlpha: 0.45, BorderColor: popBorder}) {
-			return
-		}
-		closeSize := u.host.TouchControlSize(c, 28)
-		btnH := u.host.TouchControlSize(c, 30)
-		rowsMaxH := min(float32(260), max(float32(120), bodyMaxH-84))
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() {
-				if !u.Dialogs.PriceDialogSaving {
-					u.Dialogs.PriceDialogOpen = false
+	about := kit.ProviderDisplayName(model.Provider)
+	if total := all.Totals.Total(); cost && !model.IsCostUnknown() && all.CostUSD > 0 {
+		about += " · " + tx.UsageShareOfCost(kongproto.FormatPercent(model.CostUSD/all.CostUSD))
+	} else if total > 0 {
+		about += " · " + tx.UsageShareOfTokens(kongproto.FormatPercent(float64(model.Totals.Total())/float64(total)))
+	}
+	dl.head(pg, func(page) {
+		usageProviderIcon(model.Provider).StandardView(usageProviderSeriesColor(pg.t, p, model.Provider))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(model.Model).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(about).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+		})
+	})
+	ui.ScrollView().Key("usage-model-body-scroll").Style(s.Width(s.Fill), s.MaxHeight(dl.Height), s.Shrink(1)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10)).Children(func() {
+				price := tx.UsageUnpriced()
+				if !model.IsCostUnknown() {
+					price = kongproto.FormatUSD(model.CostUSD)
+				}
+				pg.stat(tx.UsageColCost(), price)
+				pg.stat(tx.UsageColTokens(), kongproto.FormatTokens(model.Totals.Total()))
+				if rate, ok := model.Per1MTokensUSD(); ok {
+					pg.stat(tx.UsageModelPer1M(), kongproto.FormatUSD(rate))
+				}
+				if hit, ok := model.CacheHitShare(); ok {
+					pg.stat(tx.UsageModelCacheHit(), kongproto.FormatPercent(hit))
 				}
 			})
-			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
-				// Header
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.UsagePriceTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-						ui.Text(c, tx.UsagePriceSubtitle()).FontSize(kit.FontLabel).TextColor(p.Muted)
-					})
-					closeBtn := ui.ButtonBase(c.Key("usage-price-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose()).Disabled(u.Dialogs.PriceDialogSaving)
-					if kit.TouchHover(c, closeBtn) {
-						closeBtn.Background(p.Hover)
+			pg.chart("usage-model-chart", window, sum, metric, true)
+			if !model.IsCostUnknown() && model.CostUSD > 0 {
+				pg.costTypes("model-cost-cat", model.CategoryCost)
+			}
+			if model.Totals.Total() > 0 {
+				pg.tokenTypes("model-tok-cat", model.Totals)
+			}
+			if model.SpeedCost.Fast+model.SpeedCost.Ultrafast > 0 {
+				pg.costSpeeds("model-speed-cat", model.SpeedCost)
+			}
+		})
+	})
+	if model.UnpricedTokens == 0 {
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(10, 0, 0, 0), s.BorderWidth(0.5, 0, 0, 0), s.BorderColor(p.Border), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.NoShrink(true)).Children(func() {
+		ui.Text(tx.UsageModelUnpricedNote(kongproto.FormatTokens(model.UnpricedTokens))).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.Grow(1), s.MinWidth(0))
+		kit.SettingsPrimaryButton("usage-model-set-price", p, tx.UsageSetPrice()).Style(s.MinHeight(kit.WorkspaceControlSize(30))).OnClick(func() {
+			u.Dialogs.ModelDialogOpen = false
+			u.openUsagePriceOverridesDialog(model.Model)
+		})
+	})
+}
+
+// priceDialog has the user say what models cost, or that they are the same as
+// others.
+func (pg page) priceDialog() {
+	u, p, tx := pg.Controller, pg.p, pg.tx
+	data := &u.Dialogs
+	saving := live.Of(func() bool { return data.PriceDialogSaving })
+	pg.dialog(dialog{key: "usage-price", title: tx.UsagePriceTitle(), width: 860, open: &data.PriceDialogOpen, busy: saving}, func(dl dialog) {
+		narrow := func() bool { return u.host.Viewport().UsableW < 640 }
+		dl.head(pg, func(page) {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(dl.title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+				ui.Text(tx.UsagePriceSubtitle()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+			})
+		})
+		live.From(u.host.AllHostIDs, func(ids []string) {
+			if len(ids) > 1 {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Text(tx.UsagePriceApplyTo()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Muted))
+					for _, sid := range ids {
+						pg.priceTarget(sid)
 					}
-					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-					closeBtn.OnClick(func() { u.Dialogs.PriceDialogOpen = false })
 				})
-
-				// Apply-to host chips
-				allHosts := u.host.AllHostIDs()
-				if len(allHosts) > 1 {
-					ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsagePriceApplyTo()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-						for _, sid := range allHosts {
-							conn, _, _ := u.host.HostReady(sid)
-							selected := u.Dialogs.PriceDialogTargets[sid]
-							chip := ui.ButtonBase(c.Key("price-target-"+sid)).MinHeight(u.host.TouchControlSize(c, 24)).Padding(0, 10).Radius(6).
-								Disabled(u.Dialogs.PriceDialogSaving || !conn).Label(u.host.ServerLabel(sid))
-							if selected {
-								chip.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.45))
-							} else {
-								chip.Background(p.SurfaceSubtle).Border(1, p.Border)
-							}
-							fg := p.Text
-							if selected {
-								fg = p.AccentOnContainer
-							} else if !conn {
-								fg = p.Muted
-							}
-							chip.Children(func() {
-								ui.Text(c, u.host.ServerLabel(sid)).FontSize(kit.FontLabel).TextColor(fg).SingleLine()
-							})
-							sidCopy := sid
-							chip.OnClick(func() {
-								u.Dialogs.PriceDialogTargets[sidCopy] = !u.Dialogs.PriceDialogTargets[sidCopy]
-								u.rebuildPriceOverrideDraftRows()
-							})
-						}
-					})
-				}
-
-				if u.Dialogs.PriceDialogErr != "" {
-					ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
-						Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-						ui.Text(c, u.Dialogs.PriceDialogErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable()
-					})
-				}
-
-				// Column headers (desktop)
-				if !compact {
-					ui.Row(c).FillWidth().Padding(0, 4).Gap(6).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsagePriceColModel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(2).MinWidth(0)
-						ui.Text(c, tx.UsagePriceColAlias()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(2).MinWidth(0)
-						ui.Text(c, tx.UsagePriceColInput()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColOutput()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColCacheRead()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColCacheWrite()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
-						ui.Box(c).Width(28)
-					})
-				}
-
-				// Editable rows
-				ui.Scroll(c.Key("usage-price-rows-scroll")).FillWidth().MaxHeight(rowsMaxH).Shrink(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						for i := range u.Dialogs.PriceDialogRows {
-							row := &u.Dialogs.PriceDialogRows[i]
-							u.renderPriceOverrideRow(c, p, tx, i, row, compact)
-						}
+			}
+		})
+		live.From(func() string { return data.PriceDialogErr }, func(wrong string) {
+			if wrong != "" {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.NoShrink(true), s.Background(p.DangerContainer), s.BorderWidth(1), s.BorderColor(p.Danger.Alpha(0.35))).Children(func() {
+					ui.Text(wrong).Style(s.FontSize(kit.FontLabel), s.TextColor(p.DangerOnContainer)).Selectable()
+				})
+			}
+		})
+		live.From(narrow, func(narrow bool) {
+			if !narrow {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4), s.Gap(6), s.NoShrink(true), s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted)).Children(func() {
+					for _, name := range []string{tx.UsagePriceColModel(), tx.UsagePriceColAlias()} {
+						ui.Text(name).Style(s.Grow(2), s.MinWidth(0))
+					}
+					for _, name := range []string{tx.UsagePriceColInput(), tx.UsagePriceColOutput(), tx.UsagePriceColCacheRead(), tx.UsagePriceColCacheWrite()} {
+						ui.Text(name).Style(s.Width(priceFieldW))
+					}
+					ui.Box().Style(s.Width(28))
+				})
+			}
+			ui.ScrollView().Key("usage-price-rows-scroll").Style(s.Width(s.Fill), s.MaxHeight(func() float32 { return min(260, max(120, dl.Height()-84)) }), s.Shrink(1)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					live.Each(func() []PriceDraftRow { return data.PriceDialogRows }, func(r PriceDraftRow) string { return r.Key }, func(key string, _ func() PriceDraftRow) {
+						pg.priceRow(key, narrow)
 					})
 				})
-
-				// Footer buttons
-				ui.Row(c).FillWidth().Padding(8, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
-					AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().Shrink(0).Children(func() {
-					kit.SettingsButton(c, "usage-price-add", p, "+ "+tx.UsagePriceAddRow()).MinHeight(btnH).
-						Disabled(u.Dialogs.PriceDialogSaving).OnClick(func() {
-						u.Dialogs.PriceDialogRowSeq++
-						u.Dialogs.PriceDialogRows = append(u.Dialogs.PriceDialogRows, PriceDraftRow{
-							Key:   fmt.Sprintf("pr-%d", u.Dialogs.PriceDialogRowSeq),
-							Mixed: make(map[string]bool),
-						})
-					})
-					ui.Row(c).Gap(8).Children(func() {
-						kit.SettingsButton(c, "usage-price-cancel", p, tx.UsagePriceCancel()).MinHeight(btnH).
-							Disabled(u.Dialogs.PriceDialogSaving).OnClick(func() {
-							u.Dialogs.PriceDialogOpen = false
-						})
-						kit.SettingsPrimaryButton(c, "usage-price-save", p, tx.UsagePriceSave()).MinHeight(btnH).
-							Disabled(u.Dialogs.PriceDialogSaving).OnClick(func() {
-							u.savePriceOverrideDialog(tx)
-						})
-					})
-				})
+			})
+		})
+		high := s.MinHeight(kit.WorkspaceControlSize(30))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0), s.BorderWidth(0.5, 0, 0, 0), s.BorderColor(p.Border), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Wrap(true), s.NoShrink(true)).Children(func() {
+			kit.SettingsButton("usage-price-add", p, "+ "+tx.UsagePriceAddRow()).Style(high).Disabled(saving).OnClick(func() {
+				data.PriceDialogRowSeq++
+				data.PriceDialogRows = append(data.PriceDialogRows, PriceDraftRow{Key: fmt.Sprintf("pr-%d", data.PriceDialogRowSeq), Mixed: make(map[string]bool)})
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				kit.SettingsButton("usage-price-cancel", p, tx.UsagePriceCancel()).Style(high).Disabled(saving).OnClick(dl.shut)
+				kit.SettingsPrimaryButton("usage-price-save", p, tx.UsagePriceSave()).Style(high).Disabled(saving).OnClick(func() { u.savePriceOverrideDialog(tx) })
 			})
 		})
 	})
 }
 
-func (u *Controller) renderPriceOverrideRow(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	idx int,
-	row *PriceDraftRow,
-	compact bool,
-) {
-	hasAlias := strings.TrimSpace(row.Alias) != ""
-	aliasPlaceholder := "gpt-5.4"
-	if row.Mixed["alias"] {
-		aliasPlaceholder = tx.UsagePriceMixedHint()
-	}
-	ratePlaceholder := func(field, base string) string {
-		if row.Mixed[field] {
-			return tx.UsagePriceMixedHint()
+// priceTarget is a device the prices may go to.
+func (pg page) priceTarget(sid string) {
+	u, p, data := pg.Controller, pg.p, &pg.Dialogs
+	type look struct{ on, there bool }
+	live.From(func() look {
+		conn, _, _ := u.host.HostReady(sid)
+		return look{data.PriceDialogTargets[sid], conn}
+	}, func(now look) {
+		ground, border, ink := p.SurfaceSubtle, p.Border, p.Text
+		if now.on {
+			ground, border, ink = p.AccentContainer, p.Accent.Alpha(0.45), p.AccentOnContainer
+		} else if !now.there {
+			ink = p.Muted
 		}
-		return base
-	}
+		name := u.host.ServerLabel(sid)
+		ui.ButtonBase().Key("price-target-"+sid).Style(s.MinHeight(kit.WorkspaceControlSize(24)), s.Padding(0, 10), s.Radius(6), s.Direction(s.Horizontal), s.Align(s.Center), s.Background(ground), s.BorderWidth(1), s.BorderColor(border)).
+			Label(name).Disabled(live.Of(func() bool { return data.PriceDialogSaving || !now.there })).OnClick(func() {
+			data.PriceDialogTargets[sid] = !data.PriceDialogTargets[sid]
+			u.rebuildPriceOverrideDraftRows()
+		}).Children(func() { ui.Text(name).Style(s.FontSize(kit.FontLabel), s.TextColor(ink), s.SingleLine(true)) })
+	})
+}
 
-	renderDelBtn := func() {
-		delBtn := ui.ButtonBase(c.Key("price-del-"+row.Key)).Size(28, 28).Radius(7).Center().
-			Label(tx.UsagePriceReset()).Tooltip(tx.UsagePriceReset()).Disabled(u.Dialogs.PriceDialogSaving)
-		if kit.TouchHover(c, delBtn) {
-			delBtn.Background(p.Hover)
+// priceFieldW is how wide the field of a price is where all are in one line.
+const priceFieldW = float32(74)
+
+func (pg page) priceRow(key string, narrow bool) {
+	p, tx, data := pg.p, pg.tx, &pg.Dialogs
+	place := func() int {
+		return slices.IndexFunc(data.PriceDialogRows, func(r PriceDraftRow) bool { return r.Key == key })
+	}
+	gone := &PriceDraftRow{} // for the fields while the row goes
+	row := func() *PriceDraftRow {
+		if i := place(); i >= 0 {
+			return &data.PriceDialogRows[i]
 		}
-		delBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-		delBtn.OnClick(func() {
-			u.Dialogs.PriceDialogRows = append(u.Dialogs.PriceDialogRows[:idx], u.Dialogs.PriceDialogRows[idx+1:]...)
-		})
+		return gone
 	}
-
-	if compact {
-		ui.Column(c.Key("row-" + row.Key)).FillWidth().Padding(8).Radius(8).Background(p.SurfaceSubtle).Gap(6).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				kit.SettingsTextField(c, "pm-model-"+row.Key, &row.Model, tx.UsagePriceColModel(), "model-id", 0).Grow(1).MinWidth(0)
-				kit.SettingsTextField(c, "pm-alias-"+row.Key, &row.Alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(1).MinWidth(0).OnChange(func() {
-					delete(row.Mixed, "alias")
-				})
-				renderDelBtn()
-			})
-			if hasAlias {
-				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.Alias))).FontSize(kit.FontLabel).TextColor(p.Muted)
-			} else {
-				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					kit.SettingsTextField(c, "pm-in-"+row.Key, &row.Input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.Mixed, "input") })
-					kit.SettingsTextField(c, "pm-out-"+row.Key, &row.Output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.Mixed, "output") })
-				})
-				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					kit.SettingsTextField(c, "pm-cr-"+row.Key, &row.CacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.Mixed, "cacheRead") })
-					kit.SettingsTextField(c, "pm-cw-"+row.Key, &row.CacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.Mixed, "cacheWrite") })
-				})
+	// name is what row.Mixed calls the field.
+	field := func(id, name string, value func(*PriceDraftRow) *string, label, hint string, width float32, look s.Attr) {
+		kit.SettingsTextField("pm-"+id+"-"+key, live.Field(func() *string { return value(row()) }), label, "", width).
+			Placeholder(live.Of(func() string {
+				if row().Mixed[name] {
+					return tx.UsagePriceMixedHint()
+				}
+				return hint
+			})).
+			OnChange(func() { delete(row().Mixed, name) }).Style(look)
+	}
+	wide := s.Of(s.Grow(1), s.MinWidth(0))
+	if !narrow {
+		wide = s.Of(s.Grow(2), s.MinWidth(0))
+	}
+	names := func() {
+		field("model", "model", func(r *PriceDraftRow) *string { return &r.Model }, tx.UsagePriceColModel(), "model-id", 0, wide)
+		field("alias", "alias", func(r *PriceDraftRow) *string { return &r.Alias }, tx.UsagePriceColAlias(), "gpt-5.4", 0, wide)
+	}
+	reset := func() {
+		ui.ButtonBase().Key("price-del-"+key).Style(s.Width(28), s.Height(28), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), kit.Hovered(s.Background(p.Hover))).
+			Label(tx.UsagePriceReset()).Tooltip(tx.UsagePriceReset()).Disabled(live.Of(func() bool { return data.PriceDialogSaving })).OnClick(func() {
+			if i := place(); i >= 0 {
+				data.PriceDialogRows = slices.Delete(data.PriceDialogRows, i, i+1)
 			}
+		}).Children(func() { kit.CloseIcon.StandardView(p.Muted) })
+	}
+	same := func() bool { return strings.TrimSpace(row().Alias) != "" }
+	counted := live.Of(func() string { return tx.UsagePriceCountedAs(strings.TrimSpace(row().Alias)) })
+	width, price := priceFieldW, s.Of()
+	if narrow {
+		width, price = 0, wide
+	}
+	perToken := func() {
+		field("in", "input", func(r *PriceDraftRow) *string { return &r.Input }, tx.UsagePriceColInput(), "0", width, price)
+		field("out", "output", func(r *PriceDraftRow) *string { return &r.Output }, tx.UsagePriceColOutput(), "0", width, price)
+	}
+	cached := func() {
+		field("cr", "cacheRead", func(r *PriceDraftRow) *string { return &r.CacheRead }, tx.UsagePriceColCacheRead(), tx.UsagePriceInputRateHint(), width, price)
+		field("cw", "cacheWrite", func(r *PriceDraftRow) *string { return &r.CacheWrite }, tx.UsagePriceColCacheWrite(), tx.UsagePriceInputRateHint(), width, price)
+	}
+	if !narrow {
+		ui.Row().Key("row-"+key).Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			names()
+			live.Show(same, func() {
+				ui.Row().Style(s.Width(4*priceFieldW+3*6), s.Height(28), s.Padding(0, 10), s.Radius(7), s.Background(p.SurfaceSubtle), s.Align(s.Center)).Children(func() {
+					ui.Text(counted).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+				})
+			}, func() {
+				perToken()
+				cached()
+			})
+			reset()
 		})
 		return
 	}
-
-	ui.Row(c.Key("row-" + row.Key)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		kit.SettingsTextField(c, "pm-model-"+row.Key, &row.Model, tx.UsagePriceColModel(), "model-id", 0).Grow(2).MinWidth(0)
-		kit.SettingsTextField(c, "pm-alias-"+row.Key, &row.Alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(2).MinWidth(0).OnChange(func() {
-			delete(row.Mixed, "alias")
+	line := s.Of(s.Width(s.Fill), s.Gap(6))
+	ui.Column().Key("row-"+key).Style(line, s.Padding(8), s.Radius(8), s.Background(p.SurfaceSubtle)).Children(func() {
+		ui.Row().Style(line).Children(func() {
+			names()
+			reset()
 		})
-		if hasAlias {
-			ui.Box(c).Width(74*4+18).Height(28).Padding(0, 10).Radius(7).
-				Background(p.SurfaceSubtle).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.Alias))).
-					FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-			})
-		} else {
-			kit.SettingsTextField(c, "pm-in-"+row.Key, &row.Input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 74).
-				OnChange(func() { delete(row.Mixed, "input") })
-			kit.SettingsTextField(c, "pm-out-"+row.Key, &row.Output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 74).
-				OnChange(func() { delete(row.Mixed, "output") })
-			kit.SettingsTextField(c, "pm-cr-"+row.Key, &row.CacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 74).
-				OnChange(func() { delete(row.Mixed, "cacheRead") })
-			kit.SettingsTextField(c, "pm-cw-"+row.Key, &row.CacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 74).
-				OnChange(func() { delete(row.Mixed, "cacheWrite") })
-		}
-		renderDelBtn()
+		live.Show(same, func() {
+			ui.Text(counted).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+		}, func() {
+			ui.Row().Style(line).Children(perToken)
+			ui.Row().Style(line).Children(cached)
+		})
 	})
 }
 

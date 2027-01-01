@@ -198,7 +198,7 @@ func loadRepoPackages(rootDir string) ([]*parsedPkg, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if path != absRoot && skipDirNames[d.Name()] {
+			if path != absRoot && (skipDirNames[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -440,6 +440,7 @@ func evaluate(pkgs []*parsedPkg, pkgFilter map[string]bool) []Violation {
 			checkFileInvariants(pp, pf, &violations)
 			checkTypeScale(pf, &violations)
 			checkRoundDots(pf, &violations)
+			checkFingerDrags(pf, &violations)
 		}
 		if !strings.HasPrefix(pp.relDir, "cmd/") && !strings.HasPrefix(pp.relDir, "script/") {
 			checkPkgDeadSymbols(pp, &violations)

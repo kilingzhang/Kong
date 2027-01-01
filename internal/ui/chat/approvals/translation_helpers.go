@@ -3,67 +3,78 @@ package approvals
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 const translationPluginID = "translation"
 
+// reqTranslationView is how the user reads what an agent asks, and what there is
+// of its translation.
 type reqTranslationView struct {
 	Enabled bool
 	Mode    string
 	Ov      *agentproto.TurnItemOverlay
 }
 
-func (ctrl *Controller) resolveRequestTranslation(sessionID string, req agentproto.PendingRequest, allowTrigger bool) reqTranslationView {
-	ov := req.ExtensionOverlays[translationPluginID]
-	if ctrl == nil || ctrl.host == nil {
-		return reqTranslationView{Ov: ov}
-	}
-	prov, ok := ctrl.host.(requestTranslationProvider)
-	if !ok {
-		return reqTranslationView{Ov: ov}
-	}
-	sid := kit.FirstNonEmptyString(strings.TrimSpace(sessionID), strings.TrimSpace(req.SessionID))
-	enabled, mode := prov.TranslationPrefsForSession(sid)
-	if allowTrigger && enabled && mode != prefs.TranslationModeEnglish && ov == nil && req.ID != "" && sid != "" {
-		prov.RequestPendingRequestTranslation(sid, req, false)
-	}
-	return reqTranslationView{Enabled: enabled, Mode: mode, Ov: ov}
+// reads tells that the user reads requests in their own language.
+func (v reqTranslationView) reads() bool {
+	return v.Enabled && v.Mode != prefs.TranslationModeEnglish
 }
 
-func (ctrl *Controller) resolveAnsweredTranslation(id string, rec AnsweredUserInput) reqTranslationView {
-	ov := rec.ExtensionOverlays[translationPluginID]
-	if ctrl == nil || ctrl.host == nil {
-		return reqTranslationView{Ov: ov}
-	}
-	prov, ok := ctrl.host.(requestTranslationProvider)
-	if !ok {
-		return reqTranslationView{Ov: ov}
-	}
-	enabled, mode := prov.TranslationPrefsForSession(rec.SessionID)
-	if enabled && mode != prefs.TranslationModeEnglish && ov == nil && rec.SessionID != "" && id != "" && len(rec.Questions) > 0 {
-		prov.RequestAnsweredInputTranslation(rec.SessionID, id, rec, false)
-	}
-	return reqTranslationView{Enabled: enabled, Mode: mode, Ov: ov}
+func (ctrl *Controller) translator() requestTranslationProvider {
+	prov, _ := ctrl.host.(requestTranslationProvider)
+	return prov
 }
 
-func bilingualTextPair(v reqTranslationView, orig, translated string) (primary, railZh string) {
-	o := strings.TrimSpace(orig)
-	tr := strings.TrimSpace(translated)
-	if !v.Enabled || v.Mode == prefs.TranslationModeEnglish || tr == "" || v.Ov == nil || v.Ov.Status != "ready" {
-		return o, ""
+func (ctrl *Controller) translationView(sessionID string, ov *agentproto.TurnItemOverlay) reqTranslationView {
+	v := reqTranslationView{Ov: ov}
+	if prov := ctrl.translator(); prov != nil {
+		v.Enabled, v.Mode = prov.TranslationPrefsForSession(sessionID)
 	}
-	if v.Mode == prefs.TranslationModeChinese {
-		return tr, ""
+	return v
+}
+
+func (ctrl *Controller) requestTranslation(sessionID string, req agentproto.PendingRequest) reqTranslationView {
+	return ctrl.translationView(sessionID, req.ExtensionOverlays[translationPluginID])
+}
+
+// askTranslation has req translated, once, where the user reads translations.
+func (ctrl *Controller) askTranslation(sessionID string, req agentproto.PendingRequest) {
+	if v := ctrl.requestTranslation(sessionID, req); v.reads() && v.Ov == nil && req.ID != "" && sessionID != "" {
+		ctrl.translator().RequestPendingRequestTranslation(sessionID, req, false)
 	}
-	if tr == o {
-		return o, ""
+}
+
+func (ctrl *Controller) answeredTranslation(rec AnsweredUserInput) reqTranslationView {
+	return ctrl.translationView(rec.SessionID, rec.ExtensionOverlays[translationPluginID])
+}
+
+// askAnsweredTranslation is askTranslation for what was asked and answered.
+func (ctrl *Controller) askAnsweredTranslation(id string, rec AnsweredUserInput) {
+	if v := ctrl.answeredTranslation(rec); v.reads() && v.Ov == nil && rec.SessionID != "" && id != "" && len(rec.Questions) > 0 {
+		ctrl.translator().RequestAnsweredInputTranslation(rec.SessionID, id, rec, false)
 	}
-	return o, tr
+}
+
+// said is something an agent wrote, as the user reads it: the words, and their
+// translation where both are to be seen.
+type said struct{ Words, Rail string }
+
+func (v reqTranslationView) said(orig, translated string) said {
+	o, tr := strings.TrimSpace(orig), strings.TrimSpace(translated)
+	switch {
+	case !v.reads() || tr == "" || tr == o || v.Ov == nil || v.Ov.Status != "ready":
+		return said{Words: o}
+	case v.Mode == prefs.TranslationModeChinese:
+		return said{Words: tr}
+	}
+	return said{Words: o, Rail: tr}
 }
 
 func findQuestionTranslation(ov *agentproto.TurnItemOverlay, qIdx int, qID string) (agentproto.QuestionTranslation, bool) {
@@ -102,263 +113,207 @@ func findFieldTranslation(ov *agentproto.TurnItemOverlay, fieldIdx int, fieldNam
 	return agentproto.ElicitationFieldTranslation{}, false
 }
 
-func (ctrl *Controller) translatedReasonDisplay(v reqTranslationView, req agentproto.PendingRequest) (primary, railZh string) {
-	tr := ""
+func (v reqTranslationView) reason() string {
+	if v.Ov == nil {
+		return ""
+	}
+	return v.Ov.Reason
+}
+
+// question is the header of question q, the at-th, and the question itself.
+func (v reqTranslationView) question(at int, q agentproto.PendingQuestion) (header, question said) {
+	tr, _ := findQuestionTranslation(v.Ov, at, q.ID)
+	return v.said(q.Header, tr.Header), v.said(q.Question, tr.Question)
+}
+
+// option is an answer to question q, the at-th, and what it means.
+func (v reqTranslationView) option(at int, q agentproto.PendingQuestion, i int) (label, about said) {
+	tr, _ := findQuestionTranslation(v.Ov, at, q.ID)
+	var words agentproto.QuestionOptionTranslation
+	if i < len(tr.Options) {
+		words = tr.Options[i]
+	}
+	return v.said(q.Options[i].Label, words.Label), v.said(q.Options[i].Description, words.Description)
+}
+
+// field is the name of field f of a form, the at-th, and what it is for.
+func (v reqTranslationView) field(at int, f agentproto.ElicitationField) (title, about said) {
+	tr, _ := findFieldTranslation(v.Ov, at, f.Name)
+	return v.said(kit.FirstNonEmptyString(strings.TrimSpace(f.Title), f.Name), tr.Title), v.said(f.Description, tr.Description)
+}
+
+// fieldOption is choice i of field f of a form, the at-th.
+func (v reqTranslationView) fieldOption(at int, f agentproto.ElicitationField, i int) said {
+	tr, _ := findFieldTranslation(v.Ov, at, f.Name)
+	words := ""
+	if i < len(tr.OptionLabels) {
+		words = tr.OptionLabels[i]
+	}
+	return v.said(f.Options[i].Label, words)
+}
+
+// answer is what the user answered to question q, the at-th. sent tells that
+// Rail is the English the agent got rather than a translation.
+func (v reqTranslationView) answer(tx locales.Messages, at int, q agentproto.PendingQuestion, ans string) (_ said, sent bool) {
 	if v.Ov != nil {
-		tr = v.Ov.Reason
-	}
-	return bilingualTextPair(v, req.Reason, tr)
-}
-
-func (ctrl *Controller) translatedQuestionDisplay(v reqTranslationView, qIdx int, q agentproto.PendingQuestion) (headerPrimary, headerRail, qPrimary, qRail string) {
-	qt, ok := findQuestionTranslation(v.Ov, qIdx, q.ID)
-	var trHeader, trQ string
-	if ok {
-		trHeader, trQ = qt.Header, qt.Question
-	}
-	headerPrimary, headerRail = bilingualTextPair(v, q.Header, trHeader)
-	qPrimary, qRail = bilingualTextPair(v, q.Question, trQ)
-	return headerPrimary, headerRail, qPrimary, qRail
-}
-
-func (ctrl *Controller) translatedOptionDisplay(v reqTranslationView, qIdx int, q agentproto.PendingQuestion, optIdx int, opt agentproto.PendingQuestionOption) (labelPrimary, labelRail, descPrimary, descRail string) {
-	qt, ok := findQuestionTranslation(v.Ov, qIdx, q.ID)
-	var trLabel, trDesc string
-	if ok && optIdx >= 0 && optIdx < len(qt.Options) {
-		trLabel = qt.Options[optIdx].Label
-		trDesc = qt.Options[optIdx].Description
-	}
-	labelPrimary, labelRail = bilingualTextPair(v, opt.Label, trLabel)
-	descPrimary, descRail = bilingualTextPair(v, opt.Description, trDesc)
-	return labelPrimary, labelRail, descPrimary, descRail
-}
-
-func (ctrl *Controller) translatedFieldDisplay(v reqTranslationView, fieldIdx int, field agentproto.ElicitationField) (titlePrimary, titleRail, descPrimary, descRail string) {
-	ft, ok := findFieldTranslation(v.Ov, fieldIdx, field.Name)
-	var trTitle, trDesc string
-	if ok {
-		trTitle, trDesc = ft.Title, ft.Description
-	}
-	rawTitle := kit.FirstNonEmptyString(strings.TrimSpace(field.Title), field.Name)
-	titlePrimary, titleRail = bilingualTextPair(v, rawTitle, trTitle)
-	descPrimary, descRail = bilingualTextPair(v, field.Description, trDesc)
-	return titlePrimary, titleRail, descPrimary, descRail
-}
-
-func (ctrl *Controller) translatedFieldOptionDisplay(v reqTranslationView, fieldIdx int, fieldName string, optIdx int, label string) (primary, railZh string) {
-	ft, ok := findFieldTranslation(v.Ov, fieldIdx, fieldName)
-	trLabel := ""
-	if ok && optIdx >= 0 && optIdx < len(ft.OptionLabels) {
-		trLabel = ft.OptionLabels[optIdx]
-	}
-	return bilingualTextPair(v, label, trLabel)
-}
-
-func (ctrl *Controller) resolveAnsweredChipDisplay(v reqTranslationView, tx locales.Messages, qIdx int, q agentproto.PendingQuestion, ans string) (primary, subtext string, subtextIsEnglish bool) {
-	if v.Ov != nil && len(v.Ov.AnswerTranslated) > 0 {
-		translatedList := v.Ov.AnswerTranslated[q.ID]
-		originalList := v.Ov.AnswerOriginals[q.ID]
-		for i, trEN := range translatedList {
-			if trEN == ans && i < len(originalList) && strings.TrimSpace(originalList[i]) != "" {
-				origZh := strings.TrimSpace(originalList[i])
-				if v.Enabled && v.Mode == prefs.TranslationModeEnglish {
-					return ans, "", false
-				}
-				if v.Enabled && v.Mode == prefs.TranslationModeChinese {
-					return origZh, "", false
-				}
-				return origZh, tx.ChatTransEnglishPrefix() + " · " + ans, true
+		wrote := v.Ov.AnswerOriginals[q.ID]
+		for i, tr := range v.Ov.AnswerTranslated[q.ID] {
+			if tr != ans || i >= len(wrote) || strings.TrimSpace(wrote[i]) == "" {
+				continue
 			}
+			own := strings.TrimSpace(wrote[i])
+			switch {
+			case v.Enabled && v.Mode == prefs.TranslationModeEnglish:
+				return said{Words: ans}, false
+			case v.Enabled && v.Mode == prefs.TranslationModeChinese:
+				return said{Words: own}, false
+			}
+			return said{Words: own, Rail: tx.ChatTransEnglishPrefix() + " · " + ans}, true
 		}
 	}
-	for oi, opt := range q.Options {
+	for i, opt := range q.Options {
 		if opt.Label == ans {
-			p, rail, _, _ := ctrl.translatedOptionDisplay(v, qIdx, q, oi, opt)
-			return p, rail, false
+			label, _ := v.option(at, q, i)
+			return label, false
 		}
 	}
-	return ans, "", false
+	return said{Words: ans}, false
 }
 
-type translatedMarkdownBlockOpts struct {
-	Theme        *ui.Theme
-	Palette      kit.Palette
-	Tones        kit.AgentTones
-	BlockID      string
-	Key          string
-	Primary      string
-	RailZh       string
-	// RailGap is the room over the translation.
-	RailGap      float32
-	Style        AgentMarkdownStyle
-	RailStyle    AgentMarkdownStyle
-	PrimaryTone  ui.Color
-	PrimarySize  float32
-	PrimaryWt    int
-	MaxLines     int
-	PrimaryGrow  bool
-	Streaming    bool
+// writer draws what agents wrote in the cards of a pane.
+type writer struct {
+	*Controller
+	p       kit.Palette
+	tones   kit.AgentTones
+	blockID string
 }
 
-func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translatedMarkdownBlockOpts) {
-	col := ui.Column(c.Key(opts.Key))
-	if opts.PrimaryGrow {
-		col.Grow(1).Shrink(1)
-	} else {
-		col.FillWidth()
-	}
-	if opts.RailGap == 0 {
-		opts.RailGap = 2.5
-	}
-	col.MinWidth(0).Children(func() {
-		if strings.TrimSpace(opts.Primary) != "" {
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID:      opts.BlockID,
-				Source:       opts.Primary,
-				Style:        opts.Style,
-				Tone:         opts.PrimaryTone,
-				ToneOverride: opts.PrimaryTone.A > 0,
-				MaxLines:     opts.MaxLines,
-			}); ok {
-				md.FillWidth().MinWidth(0)
-			} else {
-				sz := opts.PrimarySize
-				if sz <= 0 {
-					sz = kit.FontReading
-				}
-				txt := ui.Text(c, cleanAgentLabel(opts.Primary)).FontSize(sz).FillWidth().MinWidth(0)
-				if opts.PrimaryTone.A > 0 {
-					txt.TextColor(opts.PrimaryTone)
-				}
-				if opts.PrimaryWt > 0 {
-					txt.FontWeight(opts.PrimaryWt)
-				}
-				if opts.MaxLines > 0 {
-					txt.MaxLines(opts.MaxLines).Ellipsis("…")
-				}
+func (cd card) writer() writer { return writer{cd.Controller, cd.p, cd.tones, cd.blockID} }
+
+// textLook is how something an agent wrote looks, and its translation.
+type textLook struct {
+	Style, Rail AgentMarkdownStyle
+	// Tone is the color of the words, unset for the one their style has.
+	Tone s.Color
+	// Size and Weight are for a host that renders no Markdown.
+	Size   float32
+	Weight int
+	Lines  int
+	// Over is the room over the translation.
+	Over float32
+}
+
+func (cd card) text(look textLook, what func() said) ui.Element { return cd.writer().text(look, what) }
+func (cd card) rail(look textLook, what func() said)            { cd.writer().rail(look, what) }
+
+// text shows what an agent wrote, with its translation under it.
+func (w writer) text(look textLook, what func() said) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		live.From(func() string { return what().Words }, func(words string) {
+			if words != "" {
+				w.words(look, words)
 			}
-		}
-		ctrl.renderBilingualSubtextRail(c, opts, opts.Key+"-zh")
+		})
+		w.rail(look, what)
 	})
 }
 
-// renderBilingualSubtextRail draws a translation under its original. Build it
-// before there is one as well: it opens softly when it comes, as it moves what
-// a pointer may be about to press.
-func (ctrl *Controller) renderBilingualSubtextRail(c *ui.Context, opts translatedMarkdownBlockOpts, key string) {
-	var content func()
-	if strings.TrimSpace(opts.RailZh) != "" {
-		content = func() {
-			ui.Column(c.Key("rail")).FillWidth().MinWidth(0).Padding(opts.RailGap, 0, 0, 0).Children(func() {
-				ctrl.renderBilingualSubtext(c, opts, key)
-			})
-		}
-	}
-	kit.Reveal(c, key, kit.MotionContextDisabled(c), content)
-}
-
-func (ctrl *Controller) renderBilingualSubtext(c *ui.Context, opts translatedMarkdownBlockOpts, key string) {
-	if prov, ok := ctrl.host.(requestTranslationProvider); ok && opts.Theme != nil {
-		prov.RenderBilingualRailBlock(c, BilingualRailBlockOpts{
-			Theme:      opts.Theme,
-			Palette:    opts.Palette,
-			Secondary:  opts.Tones.Secondary,
-			Tertiary:   opts.Tones.Tertiary,
-			CardBg:     opts.Palette.SurfaceRaised,
-			CardBorder: opts.Tones.CardBorder,
-			BlockID:    opts.BlockID,
-			Key:        key,
-			ZhMarkdown: opts.RailZh,
-			Streaming:  opts.Streaming,
-			Style:      opts.RailStyle,
-		})
+func (w writer) words(look textLook, words string) {
+	if md, ok := w.renderAgentMarkdown(AgentMarkdownOpts{
+		BlockID: w.blockID, Source: words, Style: look.Style, Tone: look.Tone, MaxLines: look.Lines,
+	}); ok {
+		md.Style(s.Width(s.Fill), s.MinWidth(0))
 		return
 	}
-	dark := opts.Theme != nil && opts.Theme.Dark
-	railAlpha := kit.MapBoolFloat(dark, 0.28, 0.24)
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(1.5).Radius(1).Background(opts.Palette.Accent.Alpha(railAlpha)).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID:      opts.BlockID,
-				Source:       opts.RailZh,
-				Style:        opts.RailStyle,
-				Tone:         opts.Tones.Secondary,
-				ToneOverride: true,
-				MaxLines:     opts.MaxLines,
-			}); ok {
-				md.FillWidth().MinWidth(0)
-			} else {
-				txt := ui.Text(c, cleanAgentLabel(opts.RailZh)).FontSize(kit.FontLabel).TextColor(opts.Tones.Secondary).FillWidth().MinWidth(0)
-				if opts.MaxLines > 0 {
-					txt.MaxLines(opts.MaxLines).Ellipsis("…")
-				}
-			}
+	size := look.Size
+	if size <= 0 {
+		size = kit.FontReading
+	}
+	plain := ui.Text(cleanAgentLabel(words)).Style(s.FontSize(size), s.Width(s.Fill), s.MinWidth(0))
+	if look.Tone.A > 0 {
+		plain.Style(s.TextColor(look.Tone))
+	}
+	if look.Weight > 0 {
+		plain.Style(s.FontWeight(s.Weight(look.Weight)))
+	}
+	if look.Lines > 0 {
+		plain.Style(s.MaxLines(look.Lines), s.Ellipsis("…"))
+	}
+}
+
+// rail draws a translation under its original. It has its place before there is
+// one as well: it opens softly when it comes, as it moves what a pointer may be
+// about to press.
+func (w writer) rail(look textLook, what func() said) {
+	over := look.Over
+	if over == 0 {
+		over = 2.5
+	}
+
+	kit.Reveal("rail", kit.MotionContextDisabled(), func() bool { return what().Rail != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(over, 0, 0, 0)).Children(func() {
+			live.From(func() string { return what().Rail }, func(words string) { w.translation(look, words) })
 		})
 	})
 }
 
-type requestTranslationStatusPillOpts struct {
-	Palette   kit.Palette
-	Tones     kit.AgentTones
-	Tx        locales.Messages
-	Key       string
-	View      reqTranslationView
-	OnRetry   func()
-}
-
-func (ctrl *Controller) renderRequestTranslationStatusPill(c *ui.Context, opts requestTranslationStatusPillOpts) {
-	v := opts.View
-	if !v.Enabled || v.Mode == prefs.TranslationModeEnglish || v.Ov == nil {
+func (w writer) translation(look textLook, words string) {
+	if prov := w.translator(); prov != nil {
+		prov.RenderBilingualRailBlock(BilingualRailBlockOpts{
+			Palette: w.p, Secondary: w.tones.Secondary, Tertiary: w.tones.Tertiary,
+			BlockID: w.blockID, Key: "translation", ZhMarkdown: words, Style: look.Rail,
+		})
 		return
 	}
-	switch v.Ov.Status {
-	case "translating":
-		kit.AgentReqPillBadge(c, opts.Palette.SurfaceSubtle, opts.Tones.CardBorder, opts.Tones.Tertiary, opts.Tx.ChatTransTranslating(), false)
-	case "error":
-		btn := ui.ButtonBase(c.Key(opts.Key)).Height(20).Padding(0, 8).Radius(99).Center().
-			Background(opts.Palette.Danger.Alpha(0.10)).Border(0.5, opts.Palette.Danger.Alpha(0.28)).
-			Label(opts.Tx.ChatTransRetry())
-		if btn.Hovered() {
-			btn.Background(opts.Palette.Danger.Alpha(0.18))
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Stretch)).Children(func() {
+		ui.Box().Style(s.Width(1.5), s.Radius(1), s.Background(w.p.Accent.Alpha(kit.MapBoolFloat(kit.IsDark(), 0.28, 0.24))), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			w.words(textLook{Style: look.Rail, Tone: w.tones.Secondary, Size: kit.FontLabel, Lines: look.Lines}, words)
+		})
+	})
+}
+
+// translationState tells that a translation is on its way, or that it failed,
+// with a button to try again.
+func (w writer) translationState(tx locales.Messages, view func() reqTranslationView, again func()) {
+	live.From(func() string {
+		if v := view(); v.reads() && v.Ov != nil {
+			return v.Ov.Status
 		}
-		btn.Children(func() {
-			ui.Text(c, opts.Tx.ChatTransRetry()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(opts.Palette.Danger).SingleLine()
-		})
-		btn.OnClick(func() {
-			if opts.OnRetry != nil {
-				opts.OnRetry()
-			}
-		})
-	}
+		return ""
+	}, func(status string) {
+		switch status {
+		case "translating":
+			kit.AgentReqPillBadge(w.p.SurfaceSubtle, w.tones.CardBorder, w.tones.Tertiary, tx.ChatTransTranslating(), false)
+		case "error":
+			ui.ButtonBase().Label(tx.ChatTransRetry()).OnClick(again).
+				Style(s.Height(20), s.Padding(0, 8), s.Radius(99), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(w.p.Danger.Alpha(0.10)), s.BorderWidth(0.5), s.BorderColor(w.p.Danger.Alpha(0.28)),
+					s.Hover(s.Background(w.p.Danger.Alpha(0.18)))).
+				Children(func() {
+					ui.Text(tx.ChatTransRetry()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(w.p.Danger), s.SingleLine(true))
+				})
+		}
+	})
 }
 
-func (ctrl *Controller) retryOrSkipRequestDecision(
-	c *ui.Context,
-	sessionID string,
-	req agentproto.PendingRequest,
-	draft DraftState,
-	st *DeckState,
-	skipTranslation bool,
-) {
-	if ctrl == nil || ctrl.host == nil || req.ID == "" {
-		return
-	}
-	dec, ok := draft.failedDecisionFor(req.ID)
+func (cd card) translationState() {
+	cd.writer().translationState(cd.tx, cd.view, func() {
+		cd.translator().RequestPendingRequestTranslation(cd.session(), cd.req, true)
+	})
+}
+
+// sendAgain sends an answer whose translation failed once more, or as it is.
+func (cd card) sendAgain(asItIs bool) {
+	draft := cd.draft()
+	d, ok := draft.failedDecisionFor(cd.req.ID)
 	if !ok {
-		dec = agentproto.RequestDecision{
-			Action:             "accept",
-			Answers:            BuildUserInputAnswers(req, draft),
-			HandlerAttribution: "user",
-		}
+		d = agentproto.RequestDecision{Action: "accept", Answers: BuildUserInputAnswers(cd.req, draft)}
 	}
-	dec.SkipTranslation = skipTranslation
-	draft.clearTranslationError(req.ID)
-	if len(dec.Answers) > 0 {
-		ctrl.host.RecordAnsweredUserInput(sessionID, req, dec.Answers, c.Now())
+	d.SkipTranslation = asItIs
+	draft.clearTranslationError(cd.req.ID)
+	if len(d.Answers) > 0 {
+		cd.host.RecordAnsweredUserInput(cd.session(), cd.req, d.Answers, ui.Current().Now())
 	}
-	if st != nil {
-		st.triggerBurst(c, ctrl.host.MotionDisabled(c))
-	}
-	ctrl.host.RespondRequest(sessionID, req.ID, dec)
+	cd.allow(d)
 }

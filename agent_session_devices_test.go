@@ -51,14 +51,14 @@ func newDeviceTrio(t *testing.T) *devicePair {
 		sentSession("sess-out", deviceTestProj, "Sent to the build box", deviceTestThisHostID),
 		sentSession("sess-both", "proj-site", "Laptop files, build box agent", devicesLaptopHostID),
 	)
-	d.tt.SetSize(1280, 800)
+	d.tt.Resize(1280, 800)
 	d.tt.Frame()
 	return d
 }
 
 func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx, here := d.a.msg(), d.a.gwMgr().ServerLabelOrEmpty(localServerID)
+	tx, here := d.a.tx(), d.a.gwMgr().ServerLabelOrEmpty(localServerID)
 	if here == "" {
 		here = tx.DevicePlacementThisDevice()
 	}
@@ -99,7 +99,7 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 // title bar names no device.
 func TestOpenSessionNamesItsComputers(t *testing.T) {
 	d := newDeviceTrio(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	both, laptop := tx.SessionDevicesTooltip("Codex", "build-box", "laptop"), tx.SessionDevicesOn("laptop")
 	// The sidebar with the other sessions takes the first 288 points.
 	shows := func(name string, top, bottom float32) bool {

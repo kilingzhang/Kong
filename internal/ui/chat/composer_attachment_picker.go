@@ -6,13 +6,13 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func (a *Controller) BindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	a.Host.AttachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, a.Host.Msg().AgentAttachFiles(), a.attachItems(blockID))
+func (a *Controller) BindMobileAttachmentPickerSheet(p kit.Palette, btn ui.Element, blockID string) {
+	a.Host.AttachAdaptiveMenuButtonLazy(p, btn, "attach-picker-sheet-"+blockID, a.Host.Tx().AgentAttachFiles(), func() []kit.ActionSheetItem { return a.attachItems(blockID) })
 }
 
 // attachItems are the ways to attach something to a message on a phone.
 func (a *Controller) attachItems(blockID string) []kit.ActionSheetItem {
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	photoIcon, cameraIcon, fileIcon := kit.FileImageIcon, kit.RDCameraIcon, kit.FileDocIcon
 	items := []kit.ActionSheetItem{{
 		Label: tx.AgentAttachPhotos(), Icon: &photoIcon,

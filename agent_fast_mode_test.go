@@ -89,7 +89,7 @@ func TestFastModeStaysInItsChat(t *testing.T) {
 		t.Helper()
 		click(t, tt, "Default Model · Medium")
 		tt.Frame()
-		btn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentFastMode())
+		btn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentFastMode())
 		if !ok {
 			t.Fatalf("missing the fast mode button, texts=%v", tt.Texts())
 		}
@@ -113,10 +113,10 @@ func TestFastModeStaysInItsChat(t *testing.T) {
 
 	open(first)
 	btn := fastButton()
-	if btn.Checked {
+	if btn.Selected {
 		t.Fatal("fast mode is on in a new chat")
 	}
-	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	deadline := time.Now().Add(5 * time.Second)
 	for savedTier(first) != "fast" && time.Now().Before(deadline) {
 		h.pump(a, tt)
@@ -129,7 +129,7 @@ func TestFastModeStaysInItsChat(t *testing.T) {
 	closePopover()
 
 	open(second)
-	if fastButton().Checked {
+	if fastButton().Selected {
 		t.Error("fast mode of one chat shows in another")
 	}
 	saveMobileRenderPNG(t, os.Getenv("KONG_RENDER_DIR"), "fast-mode-other-chat", tt.Tester)
@@ -139,7 +139,7 @@ func TestFastModeStaysInItsChat(t *testing.T) {
 	}
 
 	open(first)
-	if !fastButton().Checked {
+	if !fastButton().Selected {
 		t.Error("the chat lost its fast mode after a look at another one")
 	}
 	saveMobileRenderPNG(t, os.Getenv("KONG_RENDER_DIR"), "fast-mode-own-chat", tt.Tester)
@@ -162,7 +162,7 @@ func TestFastModeStaysInItsChat(t *testing.T) {
 		a.chatCtrl().AgentCreateSession(projectID, "")
 		tt.Frame()
 		tt.Frame()
-		on := fastButton().Checked
+		on := fastButton().Selected
 		closePopover()
 		return on
 	}

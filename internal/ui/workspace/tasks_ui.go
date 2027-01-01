@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
 )
 
@@ -11,22 +13,22 @@ import (
 // TasksHost draws the Tasks side inside the frame.
 type TasksHost interface {
 	// RenderTasksPane draws the page: the list, the board, or one task.
-	RenderTasksPane(c *ui.Context, t *ui.Theme, p kit.Palette, args TasksPaneArgs)
+	RenderTasksPane(args PageArgs)
 	// RenderTaskTab draws a task beside a chat, and RenderLinkTasks what Kong
 	// found of the tasks that chat works on.
-	RenderTaskTab(c *ui.Context, t *ui.Theme, p kit.Palette, args TaskTabArgs)
-	RenderLinkTasks(c *ui.Context, t *ui.Theme, p kit.Palette, args TaskTabArgs)
+	RenderTaskTab(t *ui.Theme, p kit.Palette, args TaskTabArgs)
+	RenderLinkTasks(t *ui.Theme, p kit.Palette, args TaskTabArgs)
 	// RenderTaskChip draws the task of a chat next to its title, where the pane
 	// is wide enough for it.
-	RenderTaskChip(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, paneW, height float32)
+	RenderTaskChip(t *ui.Theme, p kit.Palette, blk *kit.UIBlock, paneW func() float32, height float32)
 	// TaskName is a task's name, "" when it is not known here.
 	TaskName(issueID string) string
 	// MobileRenderTasks draws the phone's Tasks tab, MobileNewTask writes a new
 	// one down, and RenderTaskPhoneBar draws the bar of a task's own screen next
 	// to the back arrow.
-	MobileRenderTasks(c *ui.Context, t *ui.Theme, p kit.Palette, args PhoneTasksArgs)
+	MobileRenderTasks(t *ui.Theme, p kit.Palette, args PhoneTasksArgs)
 	MobileNewTask()
-	RenderTaskPhoneBar(c *ui.Context, t *ui.Theme, p kit.Palette)
+	RenderTaskPhoneBar(t *ui.Theme, p kit.Palette)
 }
 
 // TaskTabArgs describe a Right Panel tab about tasks.
@@ -35,46 +37,10 @@ type TaskTabArgs struct {
 	Place   string
 	IssueID string
 	// ChatSessionID is the chat the panel belongs to, "" for none.
-	ChatSessionID string
-	Width, Height float32
-	Back          ui.Color
-}
-
-// TasksPaneArgs describe the pane of the Tasks page.
-type TasksPaneArgs struct {
-	Width, Height float32
-	// HeaderH is the height of the strip at the top. The window's buttons take
-	// Left and Right of it. Lead draws the button that opens the drawer of a
-	// narrow window, and Tail the one that brings back the Right Panel, each if
-	// the pane has it.
-	HeaderH, Left, Right float32
-	Lead, Tail           func()
+	ChatSessionID func() string
+	W, H          func() float32
 	// Back is the color under the page.
-	Back ui.Color
-}
-
-func (w *Controller) renderTasksLeaf(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock, leafW float32, back ui.Color) {
-	args := TasksPaneArgs{
-		Width: leafW, Height: blk.LeafHandle.Bounds(c).H, HeaderH: max(spec.h, spec.m.PaneHeaderHeight), Back: back,
-	}
-	if spec.availW > 0 {
-		args.Width = spec.availW
-	}
-	if args.Height <= 0 {
-		args.Height = w.host.Viewport().UsableH
-	}
-	args.Left, args.Right, args.Lead = w.paneHeaderRoom(c, spec, blk)
-	args.Tail = w.pagePanelButton(c, spec, blk)
-	w.host.RenderTasksPane(c, spec.t, spec.p, args)
-}
-
-// pagePanelButton draws the button that brings back the Right Panel of a page,
-// nil while there is nothing to bring back.
-func (w *Controller) pagePanelButton(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock) func() {
-	if !w.HasPanelBesidePage(spec.win) || w.panelShowsBesidePage(spec.win) {
-		return nil
-	}
-	return func() { w.renderPanelButton(c, spec.p, blk.ID) }
+	Back func() s.Color
 }
 
 // panelShowsBesidePage reports whether the Right Panel stands next to the page,
@@ -83,41 +49,22 @@ func (w *Controller) panelShowsBesidePage(win *kit.WorkspaceWindow) bool {
 	return w.FindOwnedRightPanelBlock(win, nil) != nil && (!w.host.Viewport().SlideOverInspector || w.IsSlideOverInspectorOpen(win))
 }
 
-func (w *Controller) renderPanelButton(c *ui.Context, p kit.Palette, blockID string) {
-	size := w.TouchControlSize(c, 28)
-	label := w.host.Tx(c).WorkspaceToggleChangesTooltip()
-	btn := ui.ButtonBase(c.Key("tasks-panel")).Size(size, size).Shrink(0).Radius(8).Center().Label(label).Tooltip(label)
-	color := p.Muted
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-		color = p.Text
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(p.Hover)
-		color = p.Text
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-	btn.Children(func() { kit.WSChangesPanelIcon.StandardView(c, color) })
-	btn.OnClick(func() {
-		w.TouchHapticSelection(c)
-		w.ToggleWorkspaceRightPanel(blockID)
-	})
+// barButton is a button of the window's frame, square, with an icon that lights
+// up with it.
+func (d *pen) barButton(key, label string, icon kit.IconRef, size float32, tone s.Color) ui.Element {
+	btn := ui.ButtonBase().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(8), s.TextColor(tone),
+		kit.Hovered(s.Background(d.p.Hover), s.TextColor(d.p.Text)), s.Pressed(s.Background(d.p.Pressed), s.TextColor(d.p.Text))).
+		Label(label).Tooltip(label)
+	kit.ApplyTouchPressScale(btn, 0.92, d.still)
+	return btn.Children(func() { icon.StandardView(s.Color{}) })
 }
 
-// renderTaskTab draws a tab about tasks in the Right Panel.
-func (w *Controller) renderTaskTab(c *ui.Context, rc *rightPanelRenderCtx, s *RightPanelSurface, body ui.Element) {
-	_, back, _, _ := w.host.MainSurfaces(rc.t, rc.p)
-	args := TaskTabArgs{Place: rc.blk.ID + "/" + s.ID, IssueID: s.IssueID, Width: rc.contentPaneW, Height: body.LayoutBounds().H, Back: back}
-	if rc.ownerChat != nil {
-		args.ChatSessionID = rc.ownerChat.SessionID
-	}
-	if args.Height <= 0 {
-		args.Height = w.host.Viewport().UsableH
-	}
-	if s.Kind == RPKindTask {
-		w.host.RenderTaskTab(c, rc.t, rc.p, args)
-	} else {
-		w.host.RenderLinkTasks(c, rc.t, rc.p, args)
-	}
+// renderPanelButton draws the button that brings back the Right Panel of a page.
+func (d *pen) renderPanelButton(blockID string) {
+	d.barButton("tasks-panel", d.tx.WorkspaceToggleChangesTooltip(), kit.WSChangesPanelIcon, kit.WorkspaceControlSize(28), d.p.Muted).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		d.ToggleWorkspaceRightPanel(blockID)
+	})
 }
 
 // CloseLinkTasks closes the tab of Link automatically beside a chat.
@@ -140,8 +87,8 @@ func (w *Controller) CloseLinkTasks(chatBlockID string) {
 }
 
 // chatTabEngine is the agent of the chat a tab shows beside the Tasks page.
-func (w *Controller) chatTabEngine(rc *rightPanelRenderCtx, s *RightPanelSurface) string {
-	if sub := rc.wl.Blocks[s.SubBlockID]; s.Kind == RPKindChat && sub != nil {
+func (w *Controller) chatTabEngine(s *RightPanelSurface) string {
+	if sub := w.EnsureLayout().Blocks[s.SubBlockID]; s.Kind == RPKindChat && sub != nil {
 		if sess, ok := w.host.FindSession(sub.SessionID); ok {
 			return sess.EffectiveEngine()
 		}

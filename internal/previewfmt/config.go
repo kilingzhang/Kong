@@ -38,10 +38,11 @@ type ConfigNode struct {
 	Children  []ConfigNode
 	Sensitive bool
 }
+
 type ConfigUIState struct {
 	Expanded map[string]bool
 	Reveal   bool
-	List     ui.ListState
+	Scroll   *ui.ScrollState
 }
 
 var configSensitiveKey = regexp.MustCompile(`(?i)(secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|cookie|session|dsn|webhook|client[_-]?secret|database[_-]?url|db[_-]?url|redis[_-]?url|mongo[_-]?url|connection[_-]?string)`)
@@ -389,6 +390,7 @@ type EnvEntry struct {
 type EnvUIState struct {
 	Reveal    map[int]bool
 	RevealAll bool
+	Scroll    *ui.ScrollState
 }
 
 func ParseEnv(text string) *EnvData {

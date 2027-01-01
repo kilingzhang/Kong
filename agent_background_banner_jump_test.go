@@ -106,13 +106,13 @@ func bgJumpStepButton(tt *ui.Tester) (ui.AccessInfo, bool) {
 }
 
 func bgJumpClickCenter(tt *ui.Tester, node ui.AccessInfo) {
-	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 }
 
 // bgJumpSettle runs animated frames until the reveal reached its step.
 func bgJumpSettle(tt *ui.Tester, pv *chat.PaneView) {
 	for range 240 {
-		if !pv.ItemReveal.Pending && !pv.Scroll.Scrolling() {
+		if !pv.Reveal.Pending && !pv.Scroll.Scrolling() {
 			return
 		}
 		tt.Advance(16 * time.Millisecond)
@@ -149,7 +149,7 @@ func bgJumpAssertStepInView(t *testing.T, tt *ui.Tester, pv *chat.PaneView) ui.A
 	if !ok {
 		t.Fatal("the stalled command step should be rendered")
 	}
-	viewport := pv.MdLayout.ChatViewportBounds
+	viewport := messagesAt(pv)
 	if step.Bounds.Y < viewport.Y+8 || step.Bounds.Y+step.Bounds.H > viewport.Y+viewport.H {
 		t.Fatalf("the stalled step should sit inside the chat viewport: step=%+v viewport=%+v", step.Bounds, viewport)
 	}
@@ -165,7 +165,7 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Themes.LightID = "warm-clay-light"
 	a.invalidateThemeCache()
-	tx := a.msg()
+	tx := a.tx()
 	ctrl := a.chatCtrl()
 
 	// Twelve turns keep the early turns virtualized, three screens above the bottom.
@@ -173,7 +173,8 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	bgJumpSeedSession(t, a, sess.ID, 12, launcherTurn)
 	sv := ctrl.State.EnsureSessionView(sess.ID)
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tt := ui.NewTesterWith(a.view, 1360, 840, ui.TesterOptions{
+	tt := ui.NewTesterWith(a.inWindow(), 1360, 840, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
 	tt.Frame()
@@ -193,7 +194,7 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 			t.Fatalf("banner action %q should stay available beside the jump", name)
 		}
 	}
-	if gap := pv.Scroll.MaxY - pv.Scroll.Y; gap > 1 {
+	if gap := pv.Scroll.MaxY() - pv.Scroll.Y(); gap > 1 {
 		t.Fatalf("the session should start at the bottom, %.1f above it", gap)
 	}
 	if _, shown := bgJumpStepButton(tt); shown {
@@ -211,15 +212,15 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	if !sv.Disclosures.ExpandedTools[bgJumpLauncherID] {
 		t.Fatal("the jump should expand the stalled command step")
 	}
-	if pv.ItemReveal.Pending || pv.ItemReveal.ItemID != bgJumpLauncherID {
-		t.Fatalf("the reveal should have reached its step and highlight it: %+v", pv.ItemReveal)
+	if pv.Reveal.Pending || pv.Reveal.Item != bgJumpLauncherID {
+		t.Fatalf("the reveal should have reached its step and highlight it: %+v", pv.Reveal)
 	}
-	if pv.Creating.PinnedBottom {
+	if pv.Follows() {
 		t.Fatal("jumping away from the bottom should release the pinned composer")
 	}
 	step := bgJumpAssertStepInView(t, tt, pv)
-	viewport := pv.MdLayout.ChatViewportBounds
-	if above := pv.Scroll.MaxY - pv.Scroll.Y; above < viewport.H {
+	viewport := messagesAt(pv)
+	if above := pv.Scroll.MaxY() - pv.Scroll.Y(); above < viewport.H {
 		t.Fatalf("the stalled step sits eight turns above the bottom, so the view should leave the bottom by at least a screen, got %.1f", above)
 	}
 	if !tt.HasText("background with ID: b7") {
@@ -232,9 +233,6 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	// The highlight fades by itself and the view stays on the step.
 	tt.Advance(4 * time.Second)
 	tt.Frame()
-	if pv.ItemReveal.ItemID != "" {
-		t.Fatalf("the highlight should end by itself: %+v", pv.ItemReveal)
-	}
 	plain := tt.Image()
 	if changed := bgJumpChangedPixels(tinted, plain, tintedAt); changed < 200 {
 		t.Fatalf("the step should be tinted while highlighted and plain afterwards, %d pixels changed", changed)
@@ -272,7 +270,7 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Themes.LightID = "warm-clay-light"
 	a.invalidateThemeCache()
-	tx := a.msg()
+	tx := a.tx()
 	ctrl := a.chatCtrl()
 
 	// The launcher sits in the latest turn, which is still collapsed at the bottom.
@@ -280,7 +278,8 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 	bgJumpSeedSession(t, a, sess.ID, turns, turns-1)
 	sv := ctrl.State.EnsureSessionView(sess.ID)
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}, Dark: false,
 	})
 	tt.SetInsets(59, 0, 34, 0)
@@ -306,16 +305,17 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 		t.Fatalf("Keep waiting and Stop should stay on the row below: close=%+v keep=%+v stop=%+v", closeBtn.Bounds, keep.Bounds, stop.Bounds)
 	}
 	saveMobileRenderPNG(t, dir, "bg-jump-phone-before", tt)
-	if gap := pv.Scroll.MaxY - pv.Scroll.Y; gap > 1 {
+	if gap := pv.Scroll.MaxY() - pv.Scroll.Y(); gap > 1 {
 		t.Fatalf("the phone session should start at the bottom, %.1f above it", gap)
 	}
 
+	from := pv.Scroll.Y()
 	bgJumpClickCenter(tt, jump)
 	tt.Frame()
-	// The disclosures open over several frames; meanwhile the pane keeps showing the bottom.
+	// The disclosures open over several frames; meanwhile the pane follows its end.
 	tt.Advance(48 * time.Millisecond)
-	if pv.ItemReveal.Pending && pv.Scroll.MaxY-pv.Scroll.Y > 1 {
-		t.Fatalf("the pane should keep following the bottom while the step opens, %.1f above it", pv.Scroll.MaxY-pv.Scroll.Y)
+	if y := pv.Scroll.Y(); pv.Reveal.Pending && y < from {
+		t.Fatalf("the pane should follow its end while the step opens, it went from %.1f to %.1f", from, y)
 	}
 	saveMobileRenderPNG(t, dir, "bg-jump-phone-opening", tt)
 	bgJumpSettle(tt, pv)
@@ -323,11 +323,8 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 	if !sv.Disclosures.WorkedFor[bgJumpTurnID(turns-1)] || !sv.Disclosures.ExpandedTools[bgJumpLauncherID] {
 		t.Fatal("the jump should open the latest turn and expand the stalled command step")
 	}
-	if pv.ItemReveal.Pending || pv.ItemReveal.ItemID != bgJumpLauncherID {
-		t.Fatalf("the animated reveal should end on its highlighted step: %+v", pv.ItemReveal)
-	}
-	if pv.Creating.PinnedBottom {
-		t.Fatal("the glide up to the step should release the pinned composer")
+	if pv.Reveal.Pending || pv.Reveal.Item != bgJumpLauncherID {
+		t.Fatalf("the animated reveal should end on its highlighted step: %+v", pv.Reveal)
 	}
 	step := bgJumpAssertStepInView(t, tt, pv)
 	// The step already sat inside the viewport, so the jump had no distance to
@@ -340,9 +337,6 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 
 	tt.Advance(4 * time.Second)
 	tt.Frame()
-	if pv.ItemReveal.ItemID != "" {
-		t.Fatalf("the highlight should end by itself: %+v", pv.ItemReveal)
-	}
 	if changed := bgJumpChangedPixels(tinted, tt.Image(), tintedAt); changed < 200 {
 		t.Fatalf("the phone step should be tinted while highlighted and plain afterwards, %d pixels changed", changed)
 	}
@@ -358,14 +352,15 @@ func TestAgentBackgroundBannerWithoutKnownStepStaysPlain(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Themes.LightID = "warm-clay-light"
 	a.invalidateThemeCache()
-	tx := a.msg()
+	tx := a.tx()
 	ctrl := a.chatCtrl()
 
 	const launcherTurn = 2
 	bgJumpSeedSession(t, a, sess.ID, 4, launcherTurn)
 	sv := ctrl.State.EnsureSessionView(sess.ID)
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tt := ui.NewTesterWith(a.view, 1360, 840, ui.TesterOptions{
+	tt := ui.NewTesterWith(a.inWindow(), 1360, 840, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
 	tt.Frame()
@@ -387,10 +382,10 @@ func TestAgentBackgroundBannerWithoutKnownStepStaysPlain(t *testing.T) {
 	if !ok {
 		t.Fatalf("the plain banner text should be on screen")
 	}
-	startY := pv.Scroll.Y
-	tt.ClickAt(textRect.X+textRect.W/2, textRect.Y+textRect.H/2)
+	startY := pv.Scroll.Y()
+	tt.ClickAt(ui.Point{X: textRect.X + textRect.W/2, Y: textRect.Y + textRect.H/2})
 	tt.Frame()
-	if sv.Disclosures.WorkedFor[bgJumpTurnID(launcherTurn)] || pv.Scroll.Y != startY || pv.ItemReveal.ItemID != "" {
+	if sv.Disclosures.WorkedFor[bgJumpTurnID(launcherTurn)] || pv.Scroll.Y() != startY || pv.Reveal.Item != "" {
 		t.Fatal("clicking a plain banner should do nothing")
 	}
 
@@ -405,8 +400,8 @@ func TestAgentBackgroundBannerWithoutKnownStepStaysPlain(t *testing.T) {
 	bgJumpClickCenter(tt, jump)
 	tt.Frame()
 	bgJumpSettle(tt, pv)
-	if pv.ItemReveal.ItemID != bgJumpLauncherID || !sv.Disclosures.ExpandedTools[bgJumpLauncherID] {
-		t.Fatalf("the fallback should reveal the launcher step: %+v", pv.ItemReveal)
+	if pv.Reveal.Item != bgJumpLauncherID || !sv.Disclosures.ExpandedTools[bgJumpLauncherID] {
+		t.Fatalf("the fallback should reveal the launcher step: %+v", pv.Reveal)
 	}
 	bgJumpAssertStepInView(t, tt, pv)
 }

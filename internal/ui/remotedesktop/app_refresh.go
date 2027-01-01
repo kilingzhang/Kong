@@ -204,7 +204,7 @@ func (r *Controller) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc
 		cur.appStage.appReplaceKnown = known
 		cur.appStage.appReplaceUntil = time.Now().Add(10 * time.Second)
 		if closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
-			tx := r.host.Msg()
+			tx := r.host.Tx()
 			remoteDesktopSetAppNotice(
 				cur,
 				"zoom_left_behind",

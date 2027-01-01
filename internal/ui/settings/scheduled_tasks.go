@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
@@ -71,17 +72,16 @@ type ScheduledTasksState struct {
 	FilterProjectID string // "" = all, otherwise qualified project ID
 	BusyTaskKeys    map[string]bool
 	// rowErr is why the last thing the user did to a task failed, by its key.
-	rowErr                  map[string]string
-	EditorUI                SchedTaskEditorModalState
-	DeleteOpen              bool
-	DeleteServerID          string
-	DeleteTaskID            string
-	DeleteTitle             string
-	RotateOpen              bool
-	RotateServerID          string
-	RotateTaskID            string
-	DelivUI                 SchedTaskDeliveriesModalState
-	RequestedInitialRefresh bool
+	rowErr         map[string]string
+	EditorUI       SchedTaskEditorModalState
+	DeleteOpen     bool
+	DeleteServerID string
+	DeleteTaskID   string
+	DeleteTitle    string
+	RotateOpen     bool
+	RotateServerID string
+	RotateTaskID   string
+	DelivUI        SchedTaskDeliveriesModalState
 	// Computer is the only computer the page shows, empty for all.
 	Computer   string
 	pageScroll ui.ScrollState
@@ -108,6 +108,8 @@ func (st *ScheduledTasksState) clearTransient() {
 
 type SchedTaskEditorModalState struct {
 	EditorOpen bool
+	// opened counts how many times it was, each with a draft of its own.
+	opened int
 	// WaitingFor is the task to open once the list of WaitingOn has it.
 	WaitingFor    string
 	WaitingOn     string
@@ -118,18 +120,19 @@ type SchedTaskEditorModalState struct {
 	EditorErr    string
 	tried        bool
 	goTo         draftPart // where the window goes next
-	EditorScroll ui.ScrollState
+	EditorScroll *ui.ScrollState
 	RunsMore     int // how many times the user asked for more of the runs
 	Draft        ScheduledTaskDraft
 	Picker       kit.ModelPickerUI
 	// checks are the checks of a webhook that are open, by their part.
 	checks map[draftPart]bool
-	title  ui.Ref
 	prompt kit.MarkdownField
 }
 
 type SchedTaskDeliveriesModalState struct {
-	DeliveriesOpen            bool
+	DeliveriesOpen bool
+	// opened counts how many times it was, each for a task.
+	opened                    int
 	DeliveriesServerID        string
 	DeliveriesTaskID          string
 	DeliveriesTaskTitle       string
@@ -152,10 +155,8 @@ type SchedTaskDeliveriesModalState struct {
 	// follow has the list scroll to the open one.
 	deliveryNext           string
 	follow                 bool
-	DeliveriesScroll       ui.ScrollState
-	DeliveriesDetailScroll ui.ScrollState
-	// DeliverySwipe is how far a finger has pulled the open delivery aside.
-	DeliverySwipe ui.Point
+	DeliveriesScroll       *ui.ScrollState
+	DeliveriesDetailScroll *ui.ScrollState
 }
 
 // The kinds of schedules, in the order the editor offers them.
@@ -445,18 +446,18 @@ func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft) {
 	st.EditorUI.Picker.Reset(d.Engine)
 	st.EditorUI.EditorErr, st.EditorUI.tried, st.EditorUI.goTo = "", false, draftElsewhere
 	st.EditorUI.EditorSaving = false
-	st.EditorUI.EditorScroll = ui.ScrollState{}
+	st.EditorUI.EditorScroll = ui.NewScrollState()
 	st.EditorUI.RunsMore = 0
 	st.EditorUI.prompt.Reset()
 	st.EditorUI.checks = nil
 	st.EditorUI.EditorOpen = true
+	st.EditorUI.opened++
 	s.host.EnsureScheduledTaskModelCatalogsAsync(d.modelServer)
-	s.host.InvalidateAllWindows()
 }
 
-func (s *Controller) scheduledTasksOverlays(c *ui.Context, p kit.Palette) {
-	s.scheduledTaskEditorDialog(c, p)
-	s.scheduledTaskDeliveriesDialog(c, p)
-	s.scheduledTaskDeleteConfirmDialog(c, p)
-	s.scheduledTaskRotateConfirmDialog(c, p)
+func (s *Controller) scheduledTasksOverlays(p kit.Palette) {
+	s.scheduledTaskEditorDialog(p)
+	s.scheduledTaskDeliveriesDialog(p)
+	s.scheduledTaskDeleteConfirmDialog(p)
+	s.scheduledTaskRotateConfirmDialog(p)
 }

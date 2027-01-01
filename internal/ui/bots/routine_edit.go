@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -272,7 +274,7 @@ func (ctl *Controller) editRoutine(e agentchat.BotEntry, r agentproto.BotRoutine
 	if st.drafts[r.ID] == nil {
 		st.drafts[r.ID] = editRoutine(r.BotRoutine, time.Now())
 	}
-	*st.place() = ui.ScrollState{}
+	st.toTop()
 }
 
 // closeDraft goes back to the routine as it is saved.
@@ -320,88 +322,87 @@ func (ctl *Controller) saveDraft(tx locales.Messages, e agentchat.BotEntry, st *
 }
 
 // renderRoutineEdit is the page of a routine with everything in fields.
-func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, ed *routineEdit) {
-	off := ed.saving || e.Offline
-	form := ui.Column(c.Key("bot-routine-edit-" + ed.was.ID)).FillWidth().Gap(sectionGap)
-	form.OnShortcut(ui.Cmd, ui.KeyEnter, func() { ctl.saveDraft(tx, e, st, ed) })
-	form.OnShortcut(0, ui.KeyEscape, func() { ctl.leaveDraft(tx, st, ed) })
-	form.Children(func() {
-		pagePart{key: "name", title: tx.BotsFieldName()}.render(c, p, func() {
-			in := routineInput(c, p, "bot-routine-name", &ed.name, tx.BotsFieldName()).MaxLength(agentproto.MaxBotRoutineNameRunes).Disabled(off)
-			if !kit.UsesTouchControls(c) && !kit.IsPhoneWorkspace(c) {
+func (v *profile) renderRoutineEdit(ed *routineEdit) {
+	ctl, p, tx, st := v.ctl, v.p, v.tx, v.st
+	off := live.Of(func() bool { return ed.saving || v.away() })
+	save := func() { ctl.saveDraft(tx, v.bot(), st, ed) }
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, save)
+	ui.Shortcut(0, ui.KeyEscape, func() { ctl.leaveDraft(tx, st, ed) })
+	ui.Column().Key("bot-routine-edit-"+ed.was.ID).Style(s.Width(s.Fill), s.Gap(sectionGap)).Children(func() {
+		pagePart{key: "name", title: tx.BotsFieldName()}.render(p, func() {
+			in := routineInput(p, "bot-routine-name", func() *string { return &ed.name }, tx.BotsFieldName()).MaxLength(agentproto.MaxBotRoutineNameRunes).
+				OnChange(func() { ed.err = "" }).OnSubmit(save)
+			in.Disabled(off)
+			if !kit.UsesTouchControls() && !v.phone {
 				in.AutoFocus()
 			}
-			if in.Changed() {
-				ed.err = ""
-			}
-			if in.Submitted() {
-				ctl.saveDraft(tx, e, st, ed)
-			}
 		})
-		pagePart{key: "when", title: tx.BotsRoutineWhen()}.render(c, p, func() { ctl.renderTriggers(c, p, tx, ed, off) })
-		pagePart{key: "what", title: tx.BotsRoutineInstruction()}.render(c, p, func() {
+		pagePart{key: "when", title: tx.BotsRoutineWhen()}.render(p, func() { ctl.renderTriggers(p, tx, ed, off) })
+		pagePart{key: "what", title: tx.BotsRoutineInstruction()}.render(p, func() {
 			// It grows with the text. The page scrolls, not the field.
-			box := routineFieldBox(ui.Column(c.Key("bot-routine-instruction")), p, ed.write.Focused()).Padding(cardPad)
-			box.Children(func() {
-				if _, changed := ed.write.Render(c, &ed.instruction, kit.MarkdownFieldOpts{
-					Theme: kit.MarkdownThemeOf(ctl.host, c, kit.MarkdownNotes, routineFieldFont(c)), Label: tx.BotsRoutineInstruction(),
-					Hint: tx.BotsRoutineInstructionHint(), HintColor: p.Tertiary, Disabled: off, MinLines: 6,
-				}); changed {
-					ed.err = ""
+			box := ui.Column().Key("bot-routine-instruction").Children(func() {
+				ed.write.Render(live.Field(func() *string { return &ed.instruction }), kit.MarkdownFieldOpts{
+					Theme: kit.MarkdownThemeOf(ctl.host, kit.MarkdownNotes, routineFieldFont()), Label: tx.BotsRoutineInstruction(),
+					Hint: tx.BotsRoutineInstructionHint(), HintColor: p.Tertiary, Disabled: off, MinLines: 6, OnChange: func() { ed.err = "" },
+				})
+			})
+			routineFieldBox(box, p, ed.write.Focused).Style(s.Padding(cardPad)).OnClick(func() {
+				if !off() {
+					ed.write.Focus()
 				}
 			})
-			if !off {
-				box.OnClick(ed.write.Focus)
-			}
 		})
-		pagePart{key: "flow", title: tx.FlowTitle()}.render(c, p, func() {
-			quietCard(c, "bot-routine-flow").Gap(8).Padding(cardPad).Children(func() {
-				ctl.host.RenderFlowField(c, p, FlowField{ServerID: e.ServerID, Flow: ed.flow, Disabled: off, Set: func(f *agentproto.BotRoutineFlow) { ed.flow, ed.err = f, "" }})
+		pagePart{key: "flow", title: tx.FlowTitle()}.render(p, func() {
+			quietCard("bot-routine-flow").Style(s.Gap(8), s.Padding(cardPad)).Children(func() {
+				ctl.host.RenderFlowField(p, FlowField{ServerID: v.last.ServerID, Flow: func() *agentproto.BotRoutineFlow { return ed.flow }, Disabled: off,
+					Set: func(f *agentproto.BotRoutineFlow) { ed.flow, ed.err = f, "" }})
 			})
 		})
 	})
 }
 
 // renderRoutineSave keeps Save and Cancel in reach below the fields.
-func (ctl *Controller) renderRoutineSave(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, ed *routineEdit) {
-	_, _, bottom, _ := c.SafeArea()
-	ui.Column(c.Key("bot-routine-save")).FillWidth().Shrink(0).Gap(10).Padding(pageEdge, pageEdge, max(pageEdge, bottom+8), pageEdge).Children(func() {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(1).Background(p.Border)
-		dialogError(c, p, "bot-routine-err", ed.err)
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+func (v *profile) renderRoutineSave(ed *routineEdit) {
+	c, ctl, p, tx, st := ui.Current(), v.ctl, v.p, v.tx, v.st
+	pad := s.Dynamic(func() s.Attr {
+		return s.Padding(pageEdge, pageEdge, max(pageEdge, c.SafeArea().Get().Bottom+8), pageEdge)
+	})
+	ui.Column().Key("bot-routine-save").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(10), pad).Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(1), s.Background(p.Border))
+		dialogError(p, "bot-routine-err", func() string { return ed.err })
+		live.From(func() bool { return ed.saving }, func(saving bool) {
 			save := tx.BotsSave()
-			if ed.saving {
+			if saving {
 				save = tx.BotsKeySaving()
 			}
-			kit.ChatButton(c, "bot-routine-cancel", tx.BotsCancel(), false).Grow(1).Basis(0).Disabled(ed.saving).
-				OnClick(func() { ctl.leaveDraft(tx, st, ed) })
-			kit.ChatButton(c, "bot-routine-ok", save, true).Grow(1).Basis(0).Disabled(ed.saving || e.Offline).
-				OnClick(func() { ctl.saveDraft(tx, e, st, ed) })
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				half := s.Of(s.Grow(1), s.Basis(0))
+				kit.ChatButton("bot-routine-cancel", tx.BotsCancel(), false).Style(half).Disabled(saving).OnClick(func() { ctl.leaveDraft(tx, st, ed) })
+				kit.ChatButton("bot-routine-ok", save, true).Style(half).Disabled(live.Of(func() bool { return saving || v.away() })).OnClick(func() { ctl.saveDraft(tx, v.bot(), st, ed) })
+			})
 		})
 	})
 }
 
 // routineInput is a field of one line in the editor.
-func routineInput(c *ui.Context, p kit.Palette, key string, value *string, label string) ui.Element {
+func routineInput(p kit.Palette, key string, value func() *string, label string) *ui.TextInputElement {
 	h := float32(34)
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		h = 44
 	}
-	in := ui.TextInputBase(c.Key(key), value).Label(label).FontSize(routineFieldFont(c)).TextColor(p.Text).PlaceholderColor(p.Tertiary)
-	return routineFieldBox(in, p, in.Focused()).Height(h).Padding(0, cardPad)
+	in := ui.TextInputBase(live.Field(value))
+	in.Key(key).Label(label).Style(s.FontSize(routineFieldFont()), s.TextColor(p.Text), s.PlaceholderColor(p.Tertiary), s.Height(h), s.Padding(0, cardPad))
+	routineFieldBox(in.Element, p, in.Focused)
+	return in
 }
 
-func routineFieldFont(c *ui.Context) float32 {
-	if kit.IsPhoneWorkspace(c) {
+func routineFieldFont() float32 {
+	if kit.IsPhoneWorkspace() {
 		return kit.FontHeading
 	}
 	return kit.FontBody
 }
 
-func routineFieldBox(in ui.Element, p kit.Palette, focused bool) ui.Element {
-	in.FillWidth().MinWidth(0).Radius(10).Background(p.SurfaceSubtle)
-	if focused {
-		return in.Border(1, p.Accent.Alpha(.6))
-	}
-	return in.Border(1, p.Border)
+func routineFieldBox(in ui.Element, p kit.Palette, focused func() bool) ui.Element {
+	return in.Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(10), s.Background(p.SurfaceSubtle), s.BorderWidth(1), s.BorderColor(p.Border), s.When(focused, s.BorderColor(p.Accent.Alpha(.6))))
 }

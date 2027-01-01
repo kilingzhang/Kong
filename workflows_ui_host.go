@@ -5,12 +5,14 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	chat "kong/internal/ui/chat"
 	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	workflowsui "kong/internal/ui/workflows"
 	"kong/internal/ui/workspace"
 	"kong/locales"
@@ -35,28 +37,39 @@ func (a *app) workflowsUI() *workflowsui.Controller {
 func (h *chatHost) ShownFlow() string { return h.a.workflowsUI().Place() }
 
 // renderWorkflowDialogs draws the dialogs of Workflows over the app.
-func (a *app) renderWorkflowDialogs(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	a.workflowsUI().RenderDialogs(c, workflowsui.Args{Theme: t, Palette: p, Tx: a.tx(c)})
+func (a *app) renderWorkflowDialogs(t *ui.Theme, p kit.Palette) {
+	a.workflowsUI().RenderDialogs(workflowsui.Args{Theme: t, Palette: p, Tx: a.tx()})
 }
 
 // The Workflow line of a chat (docs/specs/workflows.md 7).
 
 // RenderFlowLine draws the runs that a chat started, or the Bot whose chat it
 // is. A chat that is part of another and one that does a node have none.
-func (h *chatHost) RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32) {
-	if blk != nil && sess.Talk.About != "" {
-		h.renderFlowTalk(c, t, p, blk, sess, width)
-		return
+func (h *chatHost) RenderFlowLine(t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess func() agentproto.Session, width func() float32) {
+	args := workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(), W: width}
+	type line struct {
+		talk, on bool
+		owner    agentproto.FlowOwner
 	}
-	owner, ok := sess.FlowOwner()
-	if !ok || blk == nil {
-		return
-	}
-	if owner.Kind == agentproto.FlowOwnerChat {
-		_, owner.ID = splitServerEntityID(sess.ID)
-	}
-	h.a.workflowsUI().RenderOwner(c, workflowsui.OwnerArgs{
-		Args: workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c), W: width}, Place: "chat:" + blk.ID, Owner: owner, Fixed: true, Compact: true, Fold: true,
+	live.From(func() (at line) {
+		sess := sess()
+		if sess.Talk.About != "" {
+			return line{talk: true}
+		}
+		at.owner, at.on = sess.FlowOwner()
+		if at.owner.Kind == agentproto.FlowOwnerChat {
+			_, at.owner.ID = splitServerEntityID(sess.ID)
+		}
+		return at
+	}, func(at line) {
+		switch {
+		case at.talk:
+			h.renderFlowTalk(args, blk, sess)
+		case at.on:
+			h.a.workflowsUI().RenderOwner(workflowsui.OwnerArgs{
+				Args: args, Place: "chat:" + blk.ID, Owner: at.owner, Fixed: live.Just(true), Compact: live.Just(true), Fold: true,
+			})
+		}
 	})
 }
 
@@ -72,12 +85,15 @@ func (h *issuesUIHost) FlowWord(tx locales.Messages, text string) string {
 }
 
 // RenderWorkflow draws what a task shows of the Workflow it is handed to.
-func (h *issuesUIHost) RenderWorkflow(c *ui.Context, o issuesui.WorkflowOpts) {
-	e := o.Task
-	h.a.workflowsUI().RenderOwner(c, workflowsui.OwnerArgs{
-		Args:  workflowsui.Args{Theme: o.Theme, Palette: o.Palette, Tx: o.Tx, W: o.W, H: o.H},
-		Place: o.Place, Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: e.Home, ID: e.ID, Title: e.Title},
-		Fixed: o.Fixed, Compact: o.Compact,
+func (h *issuesUIHost) RenderWorkflow(o issuesui.WorkflowOpts) {
+	live.From(func() agentproto.FlowOwner {
+		e := o.Task()
+		return agentproto.FlowOwner{Kind: agentproto.FlowOwnerTask, Device: e.Home, ID: e.ID, Title: e.Title}
+	}, func(owner agentproto.FlowOwner) {
+		h.a.workflowsUI().RenderOwner(workflowsui.OwnerArgs{
+			Args:  workflowsui.Args{Theme: o.Theme, Palette: o.Palette, Tx: o.Tx, W: o.W, H: o.H},
+			Place: o.Place, Owner: owner, Fixed: o.Fixed, Compact: o.Compact,
+		})
 	})
 }
 
@@ -88,34 +104,37 @@ func (h *chatHost) ShowWorkflowsPage(place string) {
 	h.a.showSide(kit.WindowKindWorkflows)
 }
 
-func (h *workspaceHost) RenderWorkflowsPane(c *ui.Context, t *ui.Theme, p kit.Palette, a workspace.WorkflowsPaneArgs) {
+func (h *workspaceHost) RenderWorkflowsPane(a workspace.PageArgs) {
 	ws := h.a.wsCtrl()
-	phone := ws.UsesPhoneSessionRoot()
-	list, _, _, _ := kit.MainSurfaces(h.a.material, ws.IsDesktopPlatform(), t, p)
-	h.a.workflowsUI().RenderPage(c, workflowsui.PageArgs{
-		Args:    workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c), W: a.Width, H: a.Height},
-		HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Drag: ws.IsDesktopPlatform(), Surface: list, Back: a.Back, Phone: phone,
+	live.Sync(func() {
+		if ws.UsesPhoneSessionRoot() && !ws.NavA.PhoneOnSessionList && !h.a.workflowsUI().Opened() {
+			// The phone's screen is a run's or a Workflow's, and that is gone.
+			h.a.agentRunOnMain(func() {
+				if !ws.NavA.PhoneOnSessionList && ws.EnsureLayout().InWorkflows() && !h.a.workflowsUI().Opened() {
+					h.a.showSide(kit.WindowKindWorkflows)
+				}
+			})
+		}
 	})
-	if phone && !ws.NavA.PhoneOnSessionList && !h.a.workflowsUI().Opened() {
-		// The phone's screen is a run's or a Workflow's, and that is gone.
-		h.a.agentRunOnMain(func() {
-			if !ws.NavA.PhoneOnSessionList && ws.EnsureLayout().InWorkflows() && !h.a.workflowsUI().Opened() {
-				h.a.showSide(kit.WindowKindWorkflows)
-			}
+	list, _, _, _ := kit.MainSurfaces(h.a.material, ws.IsDesktopPlatform(), a.Theme, a.Palette)
+	live.From(ws.UsesPhoneSessionRoot, func(phone bool) {
+		h.a.workflowsUI().RenderPage(workflowsui.PageArgs{
+			Args:    workflowsui.Args{Theme: a.Theme, Palette: a.Palette, Tx: h.a.tx(), W: a.W, H: a.H},
+			HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Drag: ws.IsDesktopPlatform(), Surface: list, Back: a.Back, Phone: phone,
 		})
-	}
+	})
 }
 
 // MobileRenderWorkflows draws the Workflow page of the phone's Tasks tab.
-func (h *workspaceHost) MobileRenderWorkflows(c *ui.Context, t *ui.Theme, p kit.Palette, a workspace.PhoneTasksArgs) {
-	h.a.askForRunAlerts()
-	h.a.workflowsUI().RenderPhoneTab(c, workflowsui.PhoneArgs{
-		Args: workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c), W: a.Width}, Left: a.Left, Right: a.Right, Bottom: a.Bottom,
+func (h *workspaceHost) MobileRenderWorkflows(t *ui.Theme, p kit.Palette, a workspace.PhoneTasksArgs) {
+	live.Sync(h.a.askForRunAlerts)
+	h.a.workflowsUI().RenderPhoneTab(workflowsui.PhoneArgs{
+		Args: workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(), W: a.Width}, Left: a.Left, Right: a.Right, Bottom: a.Bottom,
 		Scroll: a.Scroll, Refresh: a.Refresh,
 	})
 }
 
-func (h *workspaceHost) MobileStartWorkflow() { h.a.workflowsUI().Compose(h.a.msg()) }
+func (h *workspaceHost) MobileStartWorkflow() { h.a.workflowsUI().Compose(h.a.tx()) }
 
 // A run starts in the message box of a chat, whatever it is started from.
 
@@ -141,7 +160,7 @@ func (h *workflowsUIHost) StartsIn() (string, workflowsui.Project) {
 		return "", workflowsui.Project{}
 	}
 	sid, raw := splitServerEntityID(proj.ID)
-	return normalizeServerID(sid), workflowsui.Project{ID: raw, Name: kit.ProjectDisplayName(h.a.msg(), proj)}
+	return normalizeServerID(sid), workflowsui.Project{ID: raw, Name: kit.ProjectDisplayName(h.a.tx(), proj)}
 }
 
 func (h *workflowsUIHost) Flows() *agentchat.FlowsController { return h.a.flows() }
@@ -201,7 +220,7 @@ func (h *workflowsUIHost) Projects(serverID string) []workflowsui.Project {
 			continue
 		}
 		used[raw] = max(h.a.prefs.Composer.ProjectUsedAt[proj.ID], proj.UpdatedAt)
-		out = append(out, workflowsui.Project{ID: raw, Name: kit.ProjectDisplayName(h.a.msg(), proj)})
+		out = append(out, workflowsui.Project{ID: raw, Name: kit.ProjectDisplayName(h.a.tx(), proj)})
 	}
 	slices.SortStableFunc(out, func(x, y workflowsui.Project) int { return cmp.Compare(used[y.ID], used[x.ID]) })
 	return out
@@ -231,7 +250,7 @@ func (h *workflowsUIHost) ShowSide() {
 func (h *workflowsUIHost) OpenChat(serverID string, ref agentproto.SessionRef) {
 	id := h.nodeChat(serverID, ref)
 	h.a.chatCtrl().AgentReachSession(id, func(agentproto.Session) { h.showChat(id) }, func() {
-		h.QueueToast("info", h.a.msg().FlowSessionGone(), "")
+		h.QueueToast("info", h.a.tx().FlowSessionGone(), "")
 	})
 }
 
@@ -325,11 +344,11 @@ func (h *workflowsUIHost) FormatError(err error) string { return h.a.gwMgr().For
 func (h *workflowsUIHost) LoadAgents(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
 }
-func (h *workflowsUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
-	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, h.a.tx(c), o)
+func (h *workflowsUIHost) RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderModelRuntimeFields(p, h.a.tx(), o)
 }
 func (h *workflowsUIHost) ModelWords(serverID string, a agentproto.FlowAgent) string {
-	return h.a.settingsCtrl().ModelWords(h.a.msg(), normalizeServerID(serverID), a.Agent, a.Model, a.Effort)
+	return h.a.settingsCtrl().ModelWords(h.a.tx(), normalizeServerID(serverID), a.Agent, a.Model, a.Effort)
 }
 func (h *workflowsUIHost) Agents(serverID string) []string {
 	var out []string
@@ -340,11 +359,11 @@ func (h *workflowsUIHost) Agents(serverID string) []string {
 	}
 	return out
 }
-func (h *workflowsUIHost) AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, build)
+func (h *workflowsUIHost) AttachMenu(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, key, title, build)
 }
-func (h *workflowsUIHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
+func (h *workflowsUIHost) AttachContextMenu(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, build)
 }
 
 func (h *workflowsUIHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
@@ -353,18 +372,9 @@ func (h *workflowsUIHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones 
 func (h *workflowsUIHost) Material() int          { return h.a.material }
 func (h *workflowsUIHost) Motion() int            { return h.a.motion }
 func (h *workflowsUIHost) MonoFontFamily() string { return h.a.monoFontFamily() }
-func (h *workflowsUIHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, width float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *workflowsUIHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
-}
-func (h *workflowsUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
 
-func (h *workflowsUIHost) RenderText(c *ui.Context, source string, tone ui.Color) {
-	h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{Source: source, Style: chat.AgentMarkdownChatStyle, Tone: tone, Tx: h.a.tx(c)})
+func (h *workflowsUIHost) RenderText(source string, tone s.Color) {
+	h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{Source: live.Just(source), Style: chat.AgentMarkdownChatStyle, Tone: tone})
 }
 
 func (h *workflowsUIHost) Picture(ref workflowsui.PictureRef) kit.Picture {

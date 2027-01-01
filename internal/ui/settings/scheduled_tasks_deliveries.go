@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -122,12 +123,15 @@ func (st *ScheduledTasksState) DeliveriesFilterActive() bool {
 }
 
 func (st *ScheduledTasksState) resetDeliveriesFilters() {
-	st.DelivUI.DeliveriesFilterOutcome = ""
-	st.DelivUI.DeliveriesFilterMethod = ""
-	st.DelivUI.DeliveriesQuery = ""
-	st.DelivUI.DeliveriesConfirmClear = false
-	st.DelivUI.DeliveriesConfirmDeleteID = ""
-	st.DelivUI.DeliveriesScroll.Y = 0
+	d := &st.DelivUI
+	d.DeliveriesFilterOutcome, d.DeliveriesFilterMethod, d.DeliveriesQuery = "", "", ""
+	d.narrowed()
+}
+
+// narrowed starts at the top of the list again, whose filters changed.
+func (d *SchedTaskDeliveriesModalState) narrowed() {
+	d.DeliveriesConfirmClear, d.DeliveriesConfirmDeleteID = false, ""
+	d.DeliveriesScroll.ScrollTo(0, 0)
 }
 
 func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.ScheduledTaskWebhookDeliverySummary, selected string) []kit.SelectOption {
@@ -286,7 +290,8 @@ func (d *SchedTaskDeliveriesModalState) leaveDelivery() {
 func (s *Controller) openDelivery(id string) {
 	d := &s.SchedTasks.DelivUI
 	d.leaveDelivery()
-	d.DeliveriesConfirmClear, d.DeliveriesDetailScroll, d.SelectedDeliveryID = false, ui.ScrollState{}, id
+	d.DeliveriesConfirmClear, d.SelectedDeliveryID = false, id
+	d.DeliveriesDetailScroll.ScrollTo(0, 0)
 	s.readDelivery()
 }
 
@@ -313,10 +318,10 @@ func (s *Controller) OpenScheduledTaskDeliveries(serverID string, task agentprot
 	d := &s.SchedTasks.DelivUI
 	*d = SchedTaskDeliveriesModalState{
 		DeliveriesOpen: true, DeliveriesServerID: kit.NormalizeServerID(serverID), DeliveriesTaskID: task.ID,
-		DeliveriesTaskTitle: cleanAgentLabel(task.Title), DeliveriesReqSeq: d.DeliveriesReqSeq,
+		DeliveriesTaskTitle: cleanAgentLabel(task.Title), DeliveriesReqSeq: d.DeliveriesReqSeq, opened: d.opened + 1,
+		DeliveriesScroll: ui.NewScrollState(), DeliveriesDetailScroll: ui.NewScrollState(),
 	}
 	s.refreshDeliveriesFromDialog()
-	s.host.InvalidateAllWindows()
 }
 
 // refreshDeliveriesFromDialog reads the list again. What it shows stays until

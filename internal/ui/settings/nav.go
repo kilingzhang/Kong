@@ -5,919 +5,683 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-type navRenderCtx struct {
-	p           kit.Palette
-	m           kit.UIMetrics
-	tx          locales.Messages
-	s           *Controller
-	nav         *StackNavState
-	sidebar     ui.Color
-	contentBg   ui.Color
-	card        ui.Color
-	search      ui.Color
-	selected    ui.Color
-	availBackW  float32
-	navProgress float32
-	swipeX      float32
-	inWindow    bool
-	stacked     bool
+// settingsPageShade is how dark the page is that Settings cover on a phone.
+const settingsPageShade = float32(0.36)
+
+// frame is Settings in one window: the list of settings and the page that is
+// open, side by side, or one in the place of the other where there is no room
+// for both.
+type frame struct {
+	*Controller
+	p  kit.Palette
+	m  kit.UIMetrics
+	tx locales.Messages
+	// over says that they lie over the main window, and not in one of their own.
+	over bool
+
+	sidebar, ground, card, search, selected style.Color
 }
 
-func stackNav(c *ui.Context) *StackNavState {
-	return ui.Local(c.Root(), "settings-stack-nav", func() StackNavState { return StackNavState{} })
+func (s *Controller) frame(p kit.Palette, m kit.UIMetrics, over bool) *frame {
+	f := &frame{Controller: s, p: p, m: m, tx: s.host.Tx(), over: over}
+	f.sidebar, f.ground, f.card, f.search, f.selected, _, _, _ = kit.AppSettingsSurfaces(kit.IsDark(), p)
+	return f
 }
 
-func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked bool) (*StackNavState, float32) {
-	disableMotion := s.host.MotionDisabled(c) || c.Instant()
-	nav := stackNav(c)
-	depth := s.pageDepth()
-	if s.Nav.WasStacked != stacked {
-		*nav = StackNavState{}
-		s.Nav.WasStacked = stacked
-	}
-	if !stacked {
-		*nav = StackNavState{}
-	} else {
-		if !nav.primed {
-			nav.primed = true
-			nav.lastDepth = depth
-		} else if depth != nav.lastDepth {
-			// A page that Back leaves has gone already (goBack).
-			if depth > nav.lastDepth && !disableMotion {
-				if !nav.animating {
-					rootRow.Jump("settings-stack-slide", 0)
+// page is one page of Settings. It goes on showing what it is about while the
+// user is already on another, as it leaves or lies beneath.
+type page struct {
+	*Controller
+	at pageRef
+	// target is the device whose settings these are (resolveTarget).
+	target string
+}
+
+// current reports whether the user is on the page.
+func (s *page) current() bool { return !s.Nav.ShowCategories && s.currentPage() == s.at }
+
+// RenderView shows Settings in a window of their own.
+func (s *Controller) RenderView() {
+	t, p, m := s.host.WindowTheme()
+	f := s.frame(p, m, false)
+	ui.Current().Root().Style(style.Background(f.ground), style.Radius(m.WindowRadius))
+	s.host.RegisterShortcuts()
+	f.sideBySide()
+	s.renderOverlays(p, false)
+	s.host.RenderStandaloneChromeOverlays(t, p)
+}
+
+// RenderInWindow shows Settings over the main window while they are open: as a
+// page of its own on a phone, and as a dialog elsewhere.
+func (s *Controller) RenderInWindow(p kit.Palette) {
+	_, density, _, _, _ := s.host.AppearanceMirrors()
+	m := kit.Metrics(*density == 1)
+	f := s.frame(p, m, true)
+	open := live.Field(func() *bool { return &s.Window.InWindowOpen })
+	if kit.IsPhoneWorkspace() {
+		kit.PageDialog(open, kit.PageOpts{
+			Title: f.tx.SettingsTitle(), Ground: f.ground, Shade: settingsPageShade, Shut: s.closeInWindow,
+			// From a page a swipe goes back to the list.
+			Only: func(_, _ float32) bool { return s.Nav.ShowCategories },
+		}, func(ui.Element) {
+			c := ui.Current()
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), live.Style(func() style.Attr {
+				vp := s.host.Viewport()
+				top := kit.PhoneTopSafeInset(vp, s.host.PlatformDesktop())
+				if s.host.PlatformDesktop() {
+					top = max(top, float32(c.TitleBar().Get().Height))
 				}
-				nav.animating = true
-			} else {
-				nav.animating = false
-			}
-			nav.lastDepth = depth
-		}
+				return style.Padding(top, vp.SafeRight, 0, vp.SafeLeft)
+			})).Children(f.oneByOne)
+		})
+	} else {
+		kit.Dialog(open, kit.DialogOpts{
+			Key: "settings-in-window", Title: f.tx.SettingsTitle(), Width: 900, Radius: m.WindowRadius,
+			Ground: f.ground, Edge: p.Border, Shade: .48, Shut: s.closeInWindow,
+			Shadow: style.BoxShadow{Y: 20, Blur: 52, Color: style.RGBA(0, 0, 0, 0.30)},
+		}, func(panel ui.Element, _ kit.DialogRoom) {
+			panel.Style(style.Height(live.Of(func() float32 {
+				vp := s.host.Viewport()
+				return min(680, max(280, vp.WindowH-vp.SafeTop-vp.SafeBottom-24))
+			})))
+			live.Show(func() bool { return s.host.Viewport().UsableW < 680 }, f.oneByOne, func() {
+				f.overHeader(pageRef{list: true})
+				f.sideBySide()
+			})
+		})
 	}
+	live.Show(open.Get, func() { s.renderOverlays(p, true) })
+}
 
-	var navProgress float32 = 1
-	if stacked && nav.animating {
-		anim := s.host.GestureNavAnim(c)
-		if anim.Duration == 0 {
-			anim.Spring.Precision = 0.002
+// closeInWindow puts away Settings that lie over the main window.
+func (s *Controller) closeInWindow() {
+	s.Window.InWindowOpen = false
+	s.host.CancelShortcutRecording()
+	s.host.MarkVisibleActiveSessionRead()
+}
+
+// didNavigate is what comes after a step to another page.
+func (s *Controller) didNavigate() {
+	s.host.ShortcutSettingsDidNavigate()
+	if !s.Nav.ShowCategories {
+		s.RefreshActiveSettingsTargetData(false)
+	}
+}
+
+func (s *Controller) stepHistory(delta int) {
+	s.moveHistory(delta)
+	s.didNavigate()
+}
+
+// goBack is what the Back button and a swipe do.
+func (s *Controller) goBack() {
+	kit.PlayTouchHapticLight()
+	s.navigateUp()
+	s.didNavigate()
+}
+
+func (f *frame) shortcuts() {
+	ui.Shortcut(ui.Alt, ui.KeyLeft, func() { f.stepHistory(-1) })
+	ui.Shortcut(ui.Alt, ui.KeyRight, func() { f.stepHistory(1) })
+}
+
+// sideBySide shows the list beside the open page.
+func (f *frame) sideBySide() {
+	f.shortcuts()
+	ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+		f.list(false)
+		ui.Box().Style(style.Width(1), style.NoShrink(true), style.Background(f.rule(.08)))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Background(f.ground), style.Overflow(style.Clip)).Children(func() {
+			f.header()
+			ui.DynamicOn(live.Of(f.currentPage), func(at pageRef) { f.page(at, false) })
+			f.problem(f.m.SettingsTitleRowHeight+1, 24)
+		})
+	})
+}
+
+// oneByOne shows the list or the open page, which comes in over it.
+func (f *frame) oneByOne() {
+	f.shortcuts()
+	kit.SwipeLevels[pageRef]{
+		At: func() pageRef {
+			if f.Nav.ShowCategories {
+				return pageRef{list: true}
+			}
+			return f.currentPage()
+		},
+		From: func(at pageRef) (pageRef, bool) {
+			if at.list {
+				return at, false
+			}
+			return f.pageAbove(at), true
+		},
+		Header: f.overHeader,
+		Draw: func(at pageRef) {
+			if at.list {
+				f.list(true)
+			} else {
+				f.page(at, true)
+			}
+		},
+		Back: f.goBack, Foot: live.Just(float32(0)), Ground: f.ground,
+	}.Show()
+	f.problem(f.overHeaderHeight()+8.5, 16)
+}
+
+// rule is the color of a line between two parts, as strong as alpha says.
+func (f *frame) rule(alpha float32) style.Color {
+	if kit.HighContrast() {
+		return f.p.Border
+	}
+	return f.p.Text.Alpha(alpha)
+}
+
+// page shows what is on a page, which scrolls.
+func (f *frame) page(at pageRef, alone bool) {
+	ui.DynamicOn(live.Of(func() string { return f.resolveTarget(at.target) }), func(target string) {
+		room := style.Padding(18, 24, 34, 24)
+		if alone {
+			room = style.Of(style.Padding(18, 16, 0, 16), style.PaddingBottom(live.Of(func() float32 {
+				vp := f.host.Viewport()
+				if vp.KeyboardOpen {
+					return max(34, vp.SafeBottom+20)
+				}
+				return max(34, vp.HWBottom+2)
+			})))
 		}
-		navProgress = rootRow.AnimateTo("settings-stack-slide", 1, anim)
-		if navProgress >= 0.995 || rootRow.Settled("settings-stack-slide") {
-			navProgress = 1
-			nav.animating = false
+		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).TrackScroll(f.scrollOf(at)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), room, style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(680)).Children(func() {
+					(&page{Controller: f.Controller, at: at, target: target}).render(f.p, f.card)
+				})
+			})
+		})
+	})
+}
+
+func (s *page) render(p kit.Palette, card style.Color) {
+	switch s.at.category() {
+	case "general":
+		s.generalSettings(p, card)
+	case "appearance":
+		s.appearanceSettings(p, card)
+	case "bots":
+		s.botsSettings(p, card)
+	case "agents":
+		s.agentsSettings(p, card)
+	case "sessions":
+		s.sessionsSettings(p, card)
+	case "scheduled_tasks":
+		s.scheduledTasksSettings(p, card)
+	case "tools":
+		s.toolsSettings(p, card)
+	case "devices":
+		s.host.RenderDevicesCategory(p, card, s.at.subpage)
+	case "advanced":
+		s.advancedSettings(p, card)
+	}
+}
+
+func (s *Controller) renderOverlays(p kit.Palette, over bool) {
+	s.host.RenderSettingsOverlaysExtra(p, over)
+	s.uninstallConfirmation(p)
+	s.renderThemeEditorDialog(p)
+	if s.schedulesInSettings() {
+		s.scheduledTasksOverlays(p)
+	}
+	s.resetConfirmation(p)
+	s.archiveDeleteConfirmation(p)
+	s.archiveRestoreConfirmation(p)
+	s.importMemoryDialog(p)
+}
+
+// openCategory opens the category at index from the list.
+func (s *Controller) openCategory(index int) {
+	kit.PlayTouchHapticSelection()
+	s.Navigate(index)
+	s.Nav.ShowCategories = false
+	s.didNavigate()
+	if Categories[index].ID == "agents" {
+		if target := s.EffectiveSettingsTarget(); s.host.HasControlBackendFor(target) {
+			s.AutoCheckCLIRuntimesForServerAsync(target)
 		}
 	}
-	return nav, navProgress
+}
+
+// foundCategories are the places in Categories of those the search finds.
+func (s *Controller) foundCategories(tx locales.Messages) []int {
+	var found []int
+	for i, category := range Categories {
+		if s.Matches(category, tx) {
+			found = append(found, i)
+		}
+	}
+	return found
+}
+
+// list is the list of settings, with a search box over it. alone says that it
+// has the whole width, in the place of the pages.
+func (f *frame) list(alone bool) {
+	side := ui.Column().Style(style.Width(SidebarWidth), style.NoShrink(true), style.Background(f.sidebar))
+	room := style.Padding(4, 10, 14, 10)
+	if alone {
+		side = side.Style(style.Width(style.Fill), style.Grow(1), style.NoShrink(false), style.MinHeight(0), style.Background(f.ground))
+		room = style.Of(style.Padding(8, 16, 0, 16), style.PaddingBottom(live.Of(func() float32 {
+			vp := f.host.Viewport()
+			if vp.KeyboardOpen {
+				return max(20, vp.SafeBottom+14)
+			}
+			return max(20, vp.HWBottom)
+		})))
+	}
+	side.Children(func() {
+		f.searchBox(alone)
+		found := live.Memo(func() []int { return f.foundCategories(f.tx) })
+		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).TrackScroll(&f.Nav.ListScroll).Children(func() {
+			rows := ui.Column().Style(style.Width(style.Fill), room, style.Gap(2)).Role(ui.RoleTabList).Label(f.tx.SettingsCategoriesLabel())
+			if alone {
+				rows.Style(style.Gap(live.Of(func() float32 {
+					if f.Nav.Query == "" {
+						return 12
+					}
+					return 2
+				})))
+			}
+			rows.Children(func() {
+				live.Show(func() bool { return len(found()) == 0 }, func() {
+					ui.Text(f.tx.SettingsNoMatches()).Style(style.FontSize(kit.FontLabel), style.TextColor(f.p.Muted), style.Padding(12, 4))
+				})
+				if alone {
+					f.groups(found)
+					return
+				}
+				live.Each(found, func(i int) int { return i }, func(i int, _ func() int) {
+					row := f.category(i, false)
+					if Categories[i].GapBefore {
+						row.Style(style.MarginTop(live.Of(func() float32 {
+							if f.Nav.Query == "" {
+								return 12
+							}
+							return 0
+						})))
+					}
+				})
+			})
+		})
+	})
+}
+
+// groups are the settings that are found, each group of them on a card.
+func (f *frame) groups(found func() []int) {
+	groups := live.Memo(func() [][]int {
+		var groups [][]int
+		for _, i := range found() {
+			if len(groups) == 0 || f.Nav.Query == "" && Categories[i].GapBefore {
+				groups = append(groups, nil)
+			}
+			groups[len(groups)-1] = append(groups[len(groups)-1], i)
+		}
+		return groups
+	})
+	live.Each(groups, func(g []int) int { return g[0] }, func(first int, group func() []int) {
+		ui.Column().Key("settings-cat-grp-"+strconv.Itoa(first)).Style(style.Width(style.Fill), style.Radius(12), style.Overflow(style.Clip),
+			style.Background(f.card), style.BorderWidth(0.5), style.BorderColor(f.p.Border.Alpha(0.65))).Children(func() {
+			live.Each(group, func(i int) int { return i }, func(i int, _ func() int) {
+				live.Show(func() bool { return group()[0] != i }, func() {
+					ui.Box().Style(style.Height(0.5), style.MarginLeft(52), style.Background(f.p.Border.Alpha(0.55)))
+				})
+				f.category(i, true)
+			})
+		})
+	})
 }
 
 type settingsCategoryMatchKey struct{}
 
-type categoryRowArgs struct {
-	sc          *navRenderCtx
-	keySuffix   string
-	interactive bool
-	index       int
-	category    Category
-	rowMinH     float32
-	rowPadX     float32
-	rowRadius   float32
-	iconSz      float32
-}
-
-func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
-	sc, keySuffix, interactive := args.sc, args.keySuffix, args.interactive
-	index, category := args.index, args.category
-	rowMinH, rowPadX, rowRadius, iconSz := args.rowMinH, args.rowPadX, args.rowRadius, args.iconSz
-	p, tx, selected, stacked := sc.p, sc.tx, sc.selected, sc.stacked
-	title := categoryTitle(tx, category.ID)
-	highlighted := s.highlightedCategory() == index
-	isSelected := highlighted && (!stacked || !s.Nav.ShowCategories)
-	useSharedGlide := isSelected && !stacked && interactive
-	row := ui.ButtonBase(c.Key(category.ID+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(highlighted && !stacked).
-		FillWidth().MinHeight(rowMinH).Padding(6, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
-	if isSelected && !useSharedGlide {
-		row.Background(selected)
-	} else if !isSelected && interactive && row.Pressed() {
-		row.Background(p.Pressed)
-	} else if !isSelected && interactive && kit.TouchHover(c, row) {
-		row.Background(p.Hover)
+func (f *frame) category(index int, alone bool) ui.Element {
+	p, category := f.p, Categories[index]
+	title := categoryTitle(f.tx, category.ID)
+	high, side, radius, icon := f.m.SettingsCategoryRow, float32(10), float32(8), float32(22)
+	if alone {
+		side, radius, icon = 14, 0, 26
 	}
-	if interactive {
-		kit.ApplyHoverColorTransition(c, row)
-		kit.ApplyTouchPressScale(c, row, 0.985, s.host.MotionDisabled(c))
+	if alone || kit.UsesTouchControls() {
+		high = max(high, 48)
 	}
-	kit.HoldSelection(c, row, func() {
-		if useSharedGlide {
-			glide := ui.Box(c.Key("settings-cat-glide-" + category.ID + keySuffix)).
-				Absolute().Fill().ZIndex(-1).Radius(rowRadius).Background(selected).IgnoreInput(true)
-			kit.ApplySharedSelectionMatch(c, glide, settingsCategoryMatchKey{})
+	open := live.Of(func() bool { return !alone && f.highlightedCategory() == index })
+	row := ui.ButtonBase().Key(category.ID).Label(title).Role(ui.RoleTab).AccessSelected(open).
+		Style(style.Width(style.Fill), style.MinHeight(high), style.Padding(6, side), style.Radius(radius), style.Gap(12), style.Justify(style.Start),
+			kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed)), kit.Holds(open, style.Background(style.Transparent)))
+	kit.ApplyHoverColorTransition(row)
+	kit.ApplyTouchPressScale(row, 0.985, kit.MotionContextDisabled())
+	weight := style.FontWeight(live.Of(func() style.Weight {
+		if open() {
+			return kit.WeightStrong
 		}
-		categoryIcon(c, category, iconSz)
-		label := ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1)
-		if isSelected {
-			label.FontWeight(kit.WeightStrong)
-		} else if stacked {
-			label.FontWeight(kit.WeightMedium)
-		}
+		return kit.WeightRegular
+	}))
+	if alone {
+		weight = style.FontWeight(kit.WeightMedium)
+	}
+	kit.HoldSelection(row, func() {
+		ui.Show(open, func() {
+			glide := ui.Box().Style(style.Position(style.Absolute), style.Insets(0), style.Radius(radius), style.Background(f.selected)).IgnoreInput(true)
+			kit.ApplySharedSelectionMatch(glide, settingsCategoryMatchKey{})
+		})
+		categoryIcon(category, icon)
+		ui.Text(title).Style(style.FontSize(kit.FontBody), weight, style.TextColor(p.Text), style.SingleLine(true), style.Grow(1))
 		if category.ID == "devices" {
 			// Devices always opens on this device's list.
-			dotColor := p.Muted.Alpha(.45)
-			if s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget() {
-				dotColor = s.deviceDotColor(p, kit.LocalServerID)
-			}
-			kit.RenderStatusDot(c, 6, dotColor)
+			kit.RenderStatusDot(6, live.Of(func() style.Color {
+				if f.host.PlatformDesktop() || f.host.HasIngressGatewayTarget() {
+					return f.deviceDotColor(p, kit.LocalServerID)
+				}
+				return p.Muted.Alpha(.45)
+			}))
 		}
-		if stacked {
-			kit.ForwardIcon.StandardView(c, p.Muted.Alpha(0.7))
+		if alone {
+			kit.ForwardIcon.StandardView(p.Muted.Alpha(0.7))
 		}
 	})
-	if interactive {
-		catID := category.ID
-		idx := index
-		row.OnClick(func() {
-			s.host.TouchHapticSelection(c)
-			s.Navigate(idx)
-			s.Nav.ShowCategories = false
-			s.host.ShortcutSettingsDidNavigate()
-			s.RefreshActiveSettingsTargetData(false)
-			if catID == "agents" {
-				target := s.EffectiveSettingsTarget()
-				if s.host.HasControlBackendFor(target) {
-					s.AutoCheckCLIRuntimesForServerAsync(target)
-				}
-			}
-		})
-	}
+	return row.OnClick(func() { f.openCategory(index) })
 }
 
-func (s *Controller) renderCategorySidebar(c *ui.Context, sc *navRenderCtx, keySuffix string, interactive bool) ui.Element {
-	p, m, tx := sc.p, sc.m, sc.tx
-	sidebar := sc.sidebar
-	inWindow, stacked := sc.inWindow, sc.stacked
-	categoryList := ui.Column(c.Key("settings-sidebar" + keySuffix)).Shrink(0)
-	if stacked {
-		categoryList.FillWidth().Grow(1).Background(sc.contentBg)
-	} else {
-		categoryList.Width(SidebarWidth).Background(sidebar)
-	}
-	if !interactive {
-		categoryList.IgnoreInput(true)
-	}
-	categoryList.Children(func() {
-		s.renderCategorySearchBox(c, sc, interactive)
-		listPadTop, listPadX, listPadBot := float32(4), float32(10), float32(14)
-		rowPadX, rowRadius, iconSz := float32(10), float32(8), float32(22)
-		if stacked {
-			navBot := s.host.Viewport().SafeBottom + 14
-			if !s.host.Viewport().KeyboardOpen {
-				navBot = max(float32(18), s.host.Viewport().HWBottom)
+func (f *frame) searchBox(alone bool) {
+	p, tx := f.p, f.tx
+	top := ui.Box().Style(style.NoShrink(true))
+	switch {
+	case !f.over:
+		top.DragWindow().Style(style.Height(live.Of(func() float32 {
+			if runtime.GOOS != "darwin" && ui.Current().TitleBar().Get().Left == 0 {
+				return 14
 			}
-			listPadTop, listPadX, listPadBot = 8, 16, max(float32(20), navBot)
-			rowPadX, rowRadius, iconSz = 14, 0, 26
+			return 46
+		})))
+	case alone:
+		top.Style(style.Height(12))
+	default:
+		top.Style(style.Height(13))
+	}
+	margin, side, radius, font := style.Margin(2, 12, 8, 12), float32(9), float32(8), kit.FontBody
+	if alone {
+		margin, side, radius = style.Margin(0, 16, 8, 16), 11, 10
+		if kit.UsesTouchControls() {
+			font = kit.FontReading
 		}
-		ui.Scroll(c).Grow(1).MinHeight(0).TrackScroll(&s.Nav.ListScroll).Children(func() {
-			colGap := float32(2)
-			if stacked && s.Nav.Query == "" {
-				colGap = 12
+	}
+	box := ui.Row().Style(style.Height(kit.WorkspaceControlSize(f.m.SettingsSearchHeight)), margin, style.Padding(0, side), style.Gap(6), style.Radius(radius),
+		style.NoShrink(true), style.Background(f.search), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.09)))
+	kit.ApplyHoverColorTransition(box)
+	box.Children(func() {
+		kit.SearchIcon.StandardView(p.Muted)
+		in := ui.TextInputBase(live.Field(func() *string { return &f.Nav.Query })).Placeholder(tx.SettingsSearchPlaceholder()).OnSubmit(func() {
+			if found := f.foundCategories(tx); len(found) > 0 {
+				f.openCategory(found[0])
 			}
-			ui.Column(c).FillWidth().Padding(listPadTop, listPadX, listPadBot, listPadX).Gap(colGap).Role(ui.RoleTabList).Label(tx.SettingsCategoriesLabel()).Children(func() {
-				rowMinH := m.SettingsCategoryRow
-				if (inWindow && stacked) || s.host.UsesTouchUI(c) {
-					rowMinH = max(rowMinH, 48)
-				}
-				type indexedCat struct {
-					idx int
-					cat Category
-				}
-				var matched []indexedCat
-				for index, category := range Categories {
-					if s.Matches(category, tx) {
-						matched = append(matched, indexedCat{idx: index, cat: category})
-					}
-				}
-				if len(matched) == 0 {
-					ui.Text(c, tx.SettingsNoMatches()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(12, 4)
-					return
-				}
-				if stacked {
-					var groups [][]indexedCat
-					for _, item := range matched {
-						if len(groups) == 0 || (s.Nav.Query == "" && item.cat.GapBefore) {
-							groups = append(groups, []indexedCat{item})
-						} else {
-							groups[len(groups)-1] = append(groups[len(groups)-1], item)
-						}
-					}
-					for gi, grp := range groups {
-						grpItems := grp
-						ui.Column(c.Key("settings-cat-grp-"+strconv.Itoa(gi)+keySuffix)).FillWidth().Radius(12).Clip().
-							Background(sc.card).Border(0.5, p.Border.Alpha(0.65)).Children(func() {
-							for ri, item := range grpItems {
-								if ri > 0 {
-									ui.Box(c).Height(0.5).FillWidth().Margin(0, 0, 0, 52).Background(p.Border.Alpha(0.55))
-								}
-								s.renderCategoryRow(c, categoryRowArgs{
-									sc: sc, keySuffix: keySuffix, interactive: interactive,
-									index: item.idx, category: item.cat,
-									rowMinH: rowMinH, rowPadX: rowPadX, rowRadius: rowRadius, iconSz: iconSz,
-								})
-							}
-						})
-					}
-					return
-				}
-				for _, item := range matched {
-					if item.cat.GapBefore && s.Nav.Query == "" {
-						ui.Box(c).Height(10)
-					}
-					s.renderCategoryRow(c, categoryRowArgs{
-						sc: sc, keySuffix: keySuffix, interactive: interactive,
-						index: item.idx, category: item.cat,
-						rowMinH: rowMinH, rowPadX: rowPadX, rowRadius: rowRadius, iconSz: iconSz,
-					})
-				}
+		})
+		in.Label(tx.SettingsSearchPlaceholder()).Style(style.Grow(1), style.MinWidth(0), style.FontSize(font), style.TextColor(p.Text), style.PlaceholderColor(p.Muted))
+		box.Style(kit.Holds(in.Focused, style.BorderColor(p.Accent.Alpha(.55))))
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() { in.Focus() })
+		live.Show(func() bool { return f.Nav.Query != "" }, func() {
+			size := kit.WorkspaceControlSize(18)
+			out := ui.ButtonBase().Label(tx.SettingsClearSearch()).Style(style.Width(size), style.Height(size), style.Radius(9), style.NoShrink(true),
+				kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed)),
+				kit.ComesAndGoes(ui.Animation{Duration: 115 * time.Millisecond, Ease: kit.MotionEaseOut}, 90*time.Millisecond),
+				style.Enter(style.Scale(.8), style.Opacity(0)), style.Exit(style.Scale(.8), style.Opacity(0)))
+			out.Children(func() { kit.CloseIcon.StandardView(p.Muted) })
+			out.OnClick(func() {
+				kit.PlayTouchHapticLight()
+				f.Nav.Query = ""
+				in.Focus()
 			})
 		})
 	})
-	return categoryList
 }
 
-func (s *Controller) renderCategorySearchBox(c *ui.Context, sc *navRenderCtx, interactive bool) {
-	p, m, tx, search := sc.p, sc.m, sc.tx, sc.search
-	inWindow, stacked := sc.inWindow, sc.stacked
-	if inWindow {
-		topGap := float32(13)
-		if stacked {
-			topGap = 12
-		}
-		ui.Box(c).Height(topGap).Shrink(0)
-	} else {
-		topGap := float32(46)
-		if runtime.GOOS != "darwin" && c.TitleBar().Left == 0 {
-			topGap = 14
-		}
-		ui.Box(c).Height(topGap).Shrink(0).DragWindow()
-	}
-	searchMarginTop, searchMarginX, searchPadX, searchRadius := float32(2), float32(12), float32(9), float32(8)
-	searchFontSize := kit.FontBody
-	if stacked {
-		searchMarginTop = 0
-		searchMarginX = 16
-		searchPadX = 11
-		searchRadius = 10
-		if s.host.UsesTouchUI(c) {
-			searchFontSize = kit.FontReading
-		}
-	}
-	searchFocused := interactive && s.Nav.SearchHandle.Focused(c)
-	searchBorder := p.Text.Alpha(.09)
-	if searchFocused {
-		searchBorder = p.Accent.Alpha(.55)
-	}
-	searchRow := ui.Row(c.Key("settings-search-box")).Height(s.host.TouchControlSize(c, m.SettingsSearchHeight)).Margin(searchMarginTop, searchMarginX, 8, searchMarginX).Padding(0, searchPadX).Gap(6).AlignItems(ui.Center).Radius(searchRadius).
-		Background(search).Border(1, searchBorder)
-	kit.ApplyHoverColorTransition(c, searchRow)
-	searchRow.Children(func() {
-		kit.SearchIcon.StandardView(c, p.Muted)
-		if interactive {
-			ui.TextInput(c.Key("settings-search"), &s.Nav.Query).Bind(&s.Nav.SearchHandle).Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).Grow(1).MinWidth(0).
-				Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(searchFontSize).OnSubmit(func() {
-				for i, category := range Categories {
-					if s.Matches(category, tx) {
-						s.host.TouchHapticSelection(c)
-						s.Navigate(i)
-						s.Nav.ShowCategories = false
-						s.host.ShortcutSettingsDidNavigate()
-						s.RefreshActiveSettingsTargetData(false)
-						if category.ID == "agents" {
-							target := s.EffectiveSettingsTarget()
-							if s.host.HasControlBackendFor(target) {
-								s.AutoCheckCLIRuntimesForServerAsync(target)
-							}
-						}
-						break
-					}
-				}
-			})
-		} else {
-			ph := s.Nav.Query
-			phCol := p.Text
-			if ph == "" {
-				ph = tx.SettingsSearchPlaceholder()
-				phCol = p.Muted
+// header is the row over the open page that stands beside the list: where the
+// user is, and the way back and forward.
+func (f *frame) header() {
+	p, tx := f.p, f.tx
+	c := ui.Current()
+	header := ui.Row().Style(style.Width(style.Fill), style.Height(f.m.SettingsTitleRowHeight), style.NoShrink(true), style.Padding(0, 24), style.Gap(12))
+	if !f.over {
+		header.DragWindow().Style(style.PaddingRight(func() float32 {
+			if right := float32(c.TitleBar().Get().Right); right > 0 {
+				return max(24, right+12)
 			}
-			ui.Text(c, ph).FontSize(searchFontSize).TextColor(phCol).SingleLine().Grow(1).MinWidth(0)
-		}
-		if interactive && s.Nav.Query != "" {
-			clearBtn := ui.ButtonBase(c.Key("settings-search-clear")).Size(s.host.TouchControlSize(c, 18), s.host.TouchControlSize(c, 18)).Radius(9).Center().Shrink(0).Label(tx.SettingsClearSearch())
-			if !s.host.MotionDisabled(c) {
-				clearBtn.Transition(ui.ElementTransition{
-					Duration:     115 * time.Millisecond,
-					ExitDuration: 90 * time.Millisecond,
-					Ease:         kit.MotionEaseOut,
-					Enter:        &ui.Motion{Scale: 0.8, Opacity: 0},
-					Exit:         &ui.Motion{Scale: 0.8, Opacity: 0},
-				})
-			}
-			if clearBtn.Pressed() {
-				clearBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, clearBtn) {
-				clearBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, clearBtn, 0.92, s.host.MotionDisabled(c))
-			clearBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-			clearBtn.OnClick(func() {
-				s.host.TouchHapticLight(c)
-				s.Nav.Query = ""
-				s.Nav.SearchHandle.Focus(c)
-			})
-		}
-	})
-}
-
-// renderDetailColumn draws the current page, and where one column shows at a
-// time the page Back goes to in underlay, while the current one moves over
-// it.
-func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underlay ui.Element) {
-	nav := sc.nav
-	width, navProgress := sc.availBackW, sc.navProgress
-
-	contentCol := ui.Column(c.Key("settings-content")).Grow(1).MinWidth(0).ZIndex(2).Background(sc.contentBg)
-	var contentBody ui.Element
-	contentCol.Children(func() {
-		contentBody = ui.Column(c.Key("settings-content-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
-			Background(sc.contentBg).Clip()
-		contentBody.Children(func() {
-			s.renderDetailHeader(c, sc)
-			bodyPadX := s.renderPageBody(c, sc)
-			s.renderFloatingErrorBanner(c, sc, bodyPadX)
-		})
-	})
-	if !sc.stacked {
-		return
-	}
-
-	pushActive := nav.animating && navProgress < 0.995
-	// gone is how much of the page has left to the right, from 0 to 1.
-	gone := max(float32(0), min(1, sc.swipeX/max(1, width)))
-	shade := float32(0.24)
-	if pushed := 1 - navProgress; pushActive && pushed > gone {
-		gone, shade = pushed, 0.22
-	}
-	if gone <= 0.002 {
-		return
-	}
-	contentBody.Cache()
-	contentCol.Translate(gone*width, 0).Shadow(-8, 0, 24, 0, ui.RGBA(0, 0, 0, shade*(1-gone*0.5)))
-	underlay.Children(func() {
-		s.renderPagePeek(c, sc).Fill().Cache().Translate(-width*kit.PageBelowShift*(1-gone), 0)
-		ui.Box(c.Key("settings-stack-underlay-scrim")).Absolute().Fill().ZIndex(1).IgnoreInput(true).
-			Background(ui.RGBA(0, 0, 0, 0.16*(1-gone)))
-	})
-}
-
-// renderPagePeek draws the page Back goes to, as going back will show it.
-func (s *Controller) renderPagePeek(c *ui.Context, sc *navRenderCtx) ui.Element {
-	up := s.pageAbove()
-	if up.list {
-		return s.renderCategorySidebar(c, sc, "-peek", false)
-	}
-	page := s.currentPage()
-	show := func(to pageRef, peeking bool) {
-		s.Nav.Selected, s.Nav.Subpage, s.Scope.TargetServerID, s.Nav.peeking = to.index, to.subpage, to.target, peeking
-	}
-	show(up, true)
-	defer show(page, false)
-	peek := ui.Column(c.Key("settings-page-peek")).IgnoreInput(true).Background(sc.contentBg).Clip()
-	peek.Children(func() { s.renderPageBody(c, sc) })
-	return peek
-}
-
-// renderPageBody draws what scrolls on the current page, and returns the
-// room it leaves at its sides.
-func (s *Controller) renderPageBody(c *ui.Context, sc *navRenderCtx) (padX float32) {
-	catID := Categories[s.Nav.Selected].ID
-	scroller := ui.Scroll(c.Key(s.EffectiveSettingsTarget() + "/" + catID + "/" + s.Nav.Subpage)).Grow(1).MinHeight(0).
-		TrackScroll(s.PageScroll())
-	padX, padBot := float32(24), float32(34)
-	if sc.stacked {
-		padX = 16
-		botPad := s.host.Viewport().SafeBottom + 20
-		if !s.host.Viewport().KeyboardOpen {
-			botPad = max(float32(20), s.host.Viewport().HWBottom+2)
-		}
-		padBot = max(padBot, botPad)
-	}
-	scroller.Children(func() {
-		ui.Column(c).FillWidth().Padding(18, padX, padBot, padX).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(680).Gap(0).Children(func() {
-				s.RenderBody(c, sc.p, sc.card)
-			})
-		})
-	})
-	return padX
-}
-
-func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
-	p, m, tx, card := sc.p, sc.m, sc.tx, sc.card
-	inWindow, stacked := sc.inWindow, sc.stacked
-	if inWindow && stacked {
-		return
-	}
-	hdrPadRight := float32(24)
-	if !inWindow {
-		if barR := float32(c.TitleBar().Right); barR > 0 {
-			hdrPadRight = max(hdrPadRight, barR+12)
-		}
-	}
-	header := ui.Row(c).FillWidth().Height(m.SettingsTitleRowHeight).Shrink(0).Padding(0, hdrPadRight, 0, 24).Gap(12).AlignItems(ui.Center)
-	if !inWindow {
-		header.DragWindow()
+			return 24
+		}))
 	}
 	header.Children(func() {
-		if stacked {
-			kit.SettingsHeaderActionButton(c, "settings-show-categories", p, tx.SettingsCategoriesLabel()).
-				OnClick(func() { s.Nav.ShowCategories = true })
-		} else {
-			history := ui.Row(c).Width(55).Height(26).AlignItems(ui.Center).Radius(7).
-				Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
-			history.Children(func() {
-				disableMotion := s.host.PillMotionDisabled(c)
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.Nav.Position == 0, Action: func() {
-					s.moveHistory(-1)
-					s.host.ShortcutSettingsDidNavigate()
-					s.RefreshActiveSettingsTargetData(false)
-				}, Palette: p, DisableMotion: disableMotion})
-				ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.Nav.Position+1 >= len(s.Nav.History), Action: func() {
-					s.moveHistory(1)
-					s.host.ShortcutSettingsDidNavigate()
-					s.RefreshActiveSettingsTargetData(false)
-				}, Palette: p, DisableMotion: disableMotion})
+		ui.Row().Style(style.Width(55), style.Height(26), style.Radius(7), style.NoShrink(true), style.Background(f.card), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.10))).Children(func() {
+			kit.SettingsHistoryButton(kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Palette: p,
+				Disabled: live.Of(func() bool { return f.Nav.Position == 0 }), Action: func() { f.stepHistory(-1) }})
+			ui.Box().Style(style.Width(1), style.Height(12), style.Background(p.Text.Alpha(.10)))
+			kit.SettingsHistoryButton(kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Palette: p,
+				Disabled: live.Of(func() bool { return f.Nav.Position+1 >= len(f.Nav.History) }), Action: func() { f.stepHistory(1) }})
+		})
+		ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			live.Each(func() []headerCrumb { return f.headerPath(tx, f.currentPage()) }, func(cr headerCrumb) string { return cr.key }, func(_ string, now func() headerCrumb) {
+				live.From(now, f.crumb)
 			})
-		}
-		if crumbs := s.headerPath(c, tx, p); len(crumbs) > 0 {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-				for _, cr := range crumbs {
-					s.renderHeaderCrumb(c, p, cr)
-					kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
-				}
-				ui.Text(c, s.pageTitle(tx)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-			})
-		} else {
-			ui.Text(c, s.pageTitle(tx)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		}
-		ui.Box(c).Grow(1)
-		if Categories[s.Nav.Selected].ID == "general" && s.Nav.Subpage == "shortcuts" {
-			s.host.ShortcutConfigurationMenu(c)
-		}
+			ui.Text(live.Of(func() string { return f.pageTitle(tx, f.currentPage()) })).
+				Style(style.FontSize(kit.FontHeading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true), style.NoShrink(true))
+		})
+		ui.Box().Style(style.Grow(1))
+		live.Show(func() bool { at := f.currentPage(); return at.category() == "general" && at.subpage == "shortcuts" }, f.host.ShortcutConfigurationMenu)
 	})
-	headerRule := p.Text.Alpha(.065)
-	if c.Preferences().HighContrast {
-		headerRule = p.Border
-	}
-	ui.Box(c).Height(1).FillWidth().Shrink(0).Background(headerRule)
+	ui.Box().Style(style.Height(1), style.Width(style.Fill), style.NoShrink(true), style.Background(f.rule(.065)))
 }
 
 // headerCrumb is one step of the path before the page title.
 type headerCrumb struct {
-	key   string
-	title string
-	// dot is the device's status, on a device's crumb.
-	dot  *ui.Color
-	open func()
-	// menu, on a device's crumb, takes the place of open: pressing the
-	// crumb shows it.
-	menu func(m *ui.Menu)
+	key, title string
+	// device is the one a device's step stands for, which shows a menu of the
+	// devices. The others go to a page.
+	device string
+	to     pageRef
 }
 
 // headerPath is the path before the page title: Devices › {device} first
 // when the page is on a device path, then the category and the page above
 // for a subpage.
-func (s *Controller) headerPath(c *ui.Context, tx locales.Messages, p kit.Palette) []headerCrumb {
+func (s *Controller) headerPath(tx locales.Messages, at pageRef) []headerCrumb {
 	var out []headerCrumb
-	if sid, ok := s.shownDevice(); ok {
-		dot := s.deviceDotColor(p, sid)
-		out = append(out,
-			headerCrumb{key: "devices", title: categoryTitle(tx, "devices"), open: func() { s.Navigate(CategoryIndex("devices")) }},
-			headerCrumb{key: "device", title: s.deviceName(tx, sid), dot: &dot, menu: func(m *ui.Menu) { s.deviceCrumbMenu(c, m, tx, p, sid) }},
-		)
+	step := func(key string, to pageRef) {
+		out = append(out, headerCrumb{key: key, title: s.pageTitle(tx, to), to: to})
 	}
-	if s.Nav.Subpage == "" {
+	if device, ok := s.shownDevice(at); ok {
+		step("devices", pageRef{index: CategoryIndex("devices")})
+		out = append(out, headerCrumb{key: "device", title: s.deviceName(tx, device), device: device})
+	}
+	if at.subpage == "" {
 		return out
 	}
-	sel, target := s.Nav.Selected, s.Scope.TargetServerID
-	catID := Categories[sel].ID
-	out = append(out, headerCrumb{key: "parent-" + catID, title: categoryTitle(tx, catID), open: func() { s.navigateTo(sel, "", target) }})
-	if parent := subpageParent(s.Nav.Subpage); parent != "" {
-		out = append(out, headerCrumb{key: "sub-" + parent, title: s.subpageTitle(tx, parent), open: func() { s.navigateTo(sel, parent, target) }})
+	step("parent-"+at.category(), pageRef{index: at.index, target: at.target})
+	if parent := subpageParent(at.subpage); parent != "" {
+		step("sub-"+parent, pageRef{index: at.index, subpage: parent, target: at.target})
 	}
 	return out
 }
 
-func (s *Controller) renderHeaderCrumb(c *ui.Context, p kit.Palette, cr headerCrumb) {
-	btn := ui.ButtonBase(c.Key("settings-breadcrumb-"+cr.key)).Label(cr.title).
-		Height(26).Padding(0, 6).Radius(6).Gap(6).AlignItems(ui.Center).Shrink(0)
-	if cr.dot != nil {
-		btn.Shrink(1).MinWidth(0)
-	}
-	if kit.TouchHover(c, btn) {
-		btn.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, btn)
+func (f *frame) crumb(cr headerCrumb) {
+	p := f.p
+	btn := ui.ButtonBase().Label(cr.title).Style(style.Height(26), style.Padding(0, 6), style.Radius(6), style.Gap(6), style.NoShrink(true), kit.Hovered(style.Background(p.Hover)))
+	kit.ApplyHoverColorTransition(btn)
+	word := style.Of(style.FontSize(kit.FontReading), style.TextColor(p.Muted), style.SingleLine(true))
 	btn.Children(func() {
-		if cr.dot != nil {
-			kit.RenderStatusDot(c, 6, *cr.dot)
+		if cr.device == "" {
+			ui.Text(cr.title).Style(word, style.NoShrink(true))
+			return
 		}
-		t := ui.Text(c, cr.title).FontSize(kit.FontReading).TextColor(p.Muted).SingleLine()
-		if cr.dot != nil {
-			t.MaxWidth(180).Ellipsis("…").Shrink(1).MinWidth(0)
-		} else {
-			t.Shrink(0)
-		}
-		if cr.menu != nil {
-			kit.ChevronUpDown.StandardView(c, p.Muted.Alpha(.7)).Shrink(0)
-		}
+		kit.RenderStatusDot(6, live.Of(func() style.Color { return f.deviceDotColor(p, cr.device) }))
+		ui.Text(cr.title).Style(word, style.MaxWidth(180), style.Shrink(1), style.MinWidth(0))
+		kit.ChevronUpDown.StandardView(p.Muted.Alpha(.7)).Style(style.NoShrink(true))
 	})
-	if cr.menu != nil {
-		_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(c.Theme())
-		btn.PopoverMenuButton(cr.menu, ui.PopoverMenuButtonOptions{
-			At:   ui.AnchorBottomStart,
-			Self: ui.AnchorTopStart,
-			Panel: func(panel ui.Element) {
-				panel.Background(popupColor).Border(1, p.BorderStrong).Radius(10).
-					NoShadow().Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.28))
-			},
+	if cr.device != "" {
+		btn.Style(style.NoShrink(false), style.Shrink(1), style.MinWidth(0)).
+			PopoverMenuButton(func(m *ui.Menu) { f.deviceMenu(m, cr.device) }, kit.SettingsMenuLook(p))
+	} else {
+		btn.OnClick(func() {
+			f.goTo(cr.to)
+			f.didNavigate()
 		})
-		return
 	}
-	open := cr.open
-	btn.OnClick(func() {
-		open()
-		s.host.ShortcutSettingsDidNavigate()
-		s.RefreshActiveSettingsTargetData(false)
-	})
+	kit.ForwardIcon.StandardView(p.Muted.Alpha(.55))
 }
 
-// deviceCrumbMenu fills the menu of the path's device step: the devices to
-// show this page for, and the current one's page.
-func (s *Controller) deviceCrumbMenu(c *ui.Context, m *ui.Menu, tx locales.Messages, p kit.Palette, current string) {
-	for _, dev := range s.host.ReachableDevices(c, tx, p) {
+// deviceMenu fills the menu of the path's device step: the devices to show
+// this page for, and the page of current.
+func (f *frame) deviceMenu(m *ui.Menu, current string) {
+	for _, dev := range f.host.ReachableDevices(f.tx, f.p) {
 		on := dev.ServerID == current
 		// Another device's settings are read from it, so it has to be
 		// online; this device's are always here.
 		offline := !on && !dev.Online && dev.ServerID != kit.LocalServerID
 		item := m.Item(dev.Name).ID(dev.ServerID).Checked(on).Disabled(offline).
 			Trailing(kit.FirstNonEmptyString(dev.Badge, dev.Status)).
-			Content(func(x ui.MenuItemContent) {
-				ui.Row(x.Context).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					kit.RenderStatusDot(x.Context, 6, dev.Dot)
-					ui.Text(x.Context, dev.Name).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			Content(func(ui.MenuItemContent) {
+				ui.Row().Style(style.Gap(8), style.MinWidth(0)).Children(func() {
+					kit.RenderStatusDot(6, dev.Dot)
+					ui.Text(dev.Name).Style(style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				})
 			})
 		if offline {
-			item.Tooltip(tx.DevicesSettingsWhenOnline(dev.Name))
+			item.Tooltip(f.tx.DevicesSettingsWhenOnline(dev.Name))
 		}
-		if item.Chosen() && !on {
-			s.host.TouchHapticSelection(c)
-			s.switchPathDevice(dev.ServerID)
-			s.host.ShortcutSettingsDidNavigate()
-			s.RefreshActiveSettingsTargetData(true)
-		}
+		item.OnClick(func() {
+			if on {
+				return
+			}
+			kit.PlayTouchHapticSelection()
+			f.switchPathDevice(dev.ServerID)
+			f.host.ShortcutSettingsDidNavigate()
+			f.RefreshActiveSettingsTargetData(true)
+		})
 	}
 	m.Separator()
-	if m.Item(tx.ChatDevicePage()).ID("device-page").Chosen() {
-		s.openDevicePage(current)
-		s.host.ShortcutSettingsDidNavigate()
-	}
-}
-
-func (s *Controller) renderFloatingErrorBanner(c *ui.Context, sc *navRenderCtx, bodyPadX float32) {
-	p, m, tx, card := sc.p, sc.m, sc.tx, sc.card
-	inWindow, stacked := sc.inWindow, sc.stacked
-	errText := pathfmt.ShortenHomeInText(s.host.SettingsErrorText(tx))
-	if errText == "" {
-		return
-	}
-	errTop := m.SettingsTitleRowHeight + 1
-	if inWindow && stacked {
-		errTop = 8
-	}
-	ui.Row(c).Absolute().Left(0).Right(0).Top(errTop).ZIndex(30).
-		Justify(ui.Center).Padding(8, bodyPadX).Children(func() {
-		bar := ui.Row(c.Key("settings-error-banner")).FillWidth().MaxWidth(680).Padding(8, 12).Radius(9).Gap(8).
-			AlignItems(ui.Center).Background(card).Border(1, p.Danger.Alpha(.32)).
-			Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.12))
-		if !s.host.MotionDisabled(c) {
-			bar.Transition(ui.ElementTransition{
-				Duration:     175 * time.Millisecond,
-				ExitDuration: 120 * time.Millisecond,
-				Ease:         kit.MotionEaseOut,
-				Enter:        &ui.Motion{Y: -10, Scale: 0.98, Opacity: 0},
-				Exit:         &ui.Motion{Y: -8, Opacity: 0},
-			})
-		}
-		bar.Children(func() {
-			ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
-			dismissSz := s.host.TouchControlSize(c, 20)
-			dismiss := ui.ButtonBase(c.Key("settings-error-dismiss")).Size(dismissSz, dismissSz).Radius(7).Center().Shrink(0).
-				Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
-			if dismiss.Pressed() {
-				dismiss.Background(p.Pressed)
-			} else if kit.TouchHover(c, dismiss) {
-				dismiss.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, dismiss, 0.92, s.host.MotionDisabled(c))
-			dismiss.Children(func() {
-				kit.CloseIcon.StandardView(c, p.Danger)
-			})
-			kit.BindTouchClick(c, dismiss, func() {
-				s.host.TouchHapticLight(c)
-				s.host.ClearSettingsError()
-				s.host.InvalidateAllWindows()
-			})
-		})
+	m.Item(f.tx.ChatDevicePage()).ID("device-page").OnClick(func() {
+		f.openDevicePage(current)
+		f.host.ShortcutSettingsDidNavigate()
 	})
 }
 
-type inWindowHeaderOpts struct {
-	p          kit.Palette
-	tx         locales.Messages
-	vp         kit.ViewportProfile
-	panelW     float32
-	stacked    bool
-	phoneStack bool
+// overHeaderHeight is how high the header is of Settings over the main window.
+func (f *frame) overHeaderHeight() float32 {
+	high := kit.WorkspaceControlSize(44)
+	switch {
+	case kit.IsPhoneWorkspace():
+		return max(high, 54)
+	case kit.UsesTouchControls():
+		return max(high, 52)
+	}
+	return high
 }
 
-// width is how far a swipe takes what it moves.
-func (o inWindowHeaderOpts) width() float32 {
-	if !o.phoneStack && o.panelW > 0 {
-		return o.panelW
+// overHeader is the header of Settings over the main window: the name of what
+// shows beneath, the way back from a page, and Done.
+func (f *frame) overHeader(at pageRef) {
+	p, tx, high := f.p, f.tx, f.overHeaderHeight()
+	left := float32(10)
+	if at.list {
+		left = 16
 	}
-	return max(float32(280), o.vp.UsableW)
-}
-
-// pageSwipe is how far a finger has taken the current page to the right, of
-// the width that takes it away.
-type pageSwipe struct {
-	x, width float32
-}
-
-// backSwipe is a finger's swipe to the right that goes back.
-func (s *Controller) backSwipe(opts inWindowHeaderOpts) kit.BackSwipe {
-	return kit.BackSwipe{Offset: s.host.BackOffset(), Width: opts.width()}
-}
-
-// bindPageSwipe has a swipe on page, which holds the header and the content,
-// go back from the current page. Only the content follows the finger, over
-// the page before (renderDetailColumn), so the caller holds the rest still.
-func (s *Controller) bindPageSwipe(c *ui.Context, page ui.Element, opts inWindowHeaderOpts) pageSwipe {
-	if !opts.stacked || s.Nav.ShowCategories {
-		return pageSwipe{}
-	}
-	width, offset := opts.width(), s.host.BackOffset()
-	drag := s.backSwipe(opts).Options(c)
-	if !s.host.UsesTouchUI(c) {
-		drag.StartBounds = &ui.Rect{} // the Back button alone moves it
-	}
-	page.Draggable(offset, drag)
-	x := page.DragOffset().X
-	if !page.Dragging() && offset.X >= width*0.5 && (!page.Transitioning() || x >= width*0.92) {
-		s.Nav.swipedBack = true
-		c.Invalidate()
-	}
-	return pageSwipe{x: x, width: width}
-}
-
-// finishPageSwipe goes back from the page a swipe took away.
-func (s *Controller) finishPageSwipe(c *ui.Context) {
-	if !s.Nav.swipedBack {
-		return
-	}
-	s.Nav.swipedBack = false
-	*s.host.BackOffset() = ui.Point{}
-	if s.Nav.ShowCategories {
-		return
-	}
-	s.navigateUp()
-	if !s.Nav.ShowCategories {
-		s.host.ShortcutSettingsDidNavigate()
-		s.RefreshActiveSettingsTargetData(false)
-	}
-	if !s.Nav.pressedBack {
-		s.host.TouchHapticLight(c)
-	}
-	s.Nav.pressedBack = false
-}
-
-// goBack is the Back button's press: the page leaves to the right as it does
-// under a finger, over the page before it.
-func (s *Controller) goBack(c *ui.Context, opts inWindowHeaderOpts) {
-	s.host.TouchHapticLight(c)
-	if s.host.MotionDisabled(c) {
-		s.navigateUp()
-		s.host.ShortcutSettingsDidNavigate()
-		return
-	}
-	s.Nav.pressedBack = true
-	s.host.BackOffset().X = opts.width()
-}
-
-// settingsPageShade is how dark the page is that Settings cover on a phone.
-const settingsPageShade = float32(0.36)
-
-func (s *Controller) bindInWindowSwipeDismiss(c *ui.Context, backdrop, panel ui.Element, opts inWindowHeaderOpts) bool {
-	backOffset := s.host.BackOffset()
-	if !opts.stacked || !s.Nav.ShowCategories || !s.host.UsesTouchUI(c) {
-		if !opts.stacked || !s.host.UsesTouchUI(c) {
-			*backOffset = ui.Point{}
-		}
-		return false
-	}
-	swipeW := opts.width()
-	panel.Draggable(backOffset, s.backSwipe(opts).Options(c))
-	dragX := panel.DragOffset().X
-	if !panel.Dragging() && backOffset.X >= swipeW*0.5 &&
-		(!panel.Transitioning() || dragX >= swipeW*0.92) {
-		*backOffset = ui.Point{}
-		s.Window.InWindowOpen = false
-		s.host.CancelShortcutRecording()
-		s.host.MarkVisibleActiveSessionRead()
-		kit.SheetGone(backdrop, panel)
-		s.host.TouchHapticLight(c)
-		c.Invalidate()
-		return true
-	}
-	if dragX > 0.5 {
-		shade, scrimMax := backdrop, float32(0.48)
-		if opts.phoneStack {
-			shade, scrimMax = kit.DialogShade(backdrop), settingsPageShade
-		}
-		shade.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
-		panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
-	}
-	return false
-}
-
-func (s *Controller) renderInWindowHeader(c *ui.Context, opts inWindowHeaderOpts) {
-	p, tx := opts.p, opts.tx
-	headerH := s.host.TouchControlSize(c, 44)
-	if opts.phoneStack {
-		headerH = max(headerH, 54)
-	} else if s.host.UsesTouchUI(c) {
-		headerH = max(headerH, 52)
-	}
-	hdrPadL, hdrPadR := float32(16), float32(16)
-	if opts.stacked && !s.Nav.ShowCategories {
-		hdrPadL = 10
-	}
-	hdr := ui.Row(c.Key("settings-in-window-hdr")).FillWidth().Height(headerH).Shrink(0).
-		Padding(0, hdrPadR, 0, hdrPadL).AlignItems(ui.Center).Gap(8)
-	hdr.Children(func() {
-		if opts.stacked && !s.Nav.ShowCategories {
-			backLabel := tx.SettingsTitle()
-			if parentSub := subpageParent(s.Nav.Subpage); parentSub != "" {
-				backLabel = s.subpageTitle(tx, parentSub)
-			} else if s.Nav.Subpage != "" {
-				backLabel = categoryTitle(tx, Categories[s.Nav.Selected].ID)
-			} else if target, ok := s.pathDevice(); ok {
-				backLabel = s.deviceName(tx, target)
-			}
-			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
-				MinHeight(s.host.TouchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
-			backBtn.Children(func() {
-				pill := ui.Row(c).Height(32).Padding(0, 10, 0, 6).Radius(16).Gap(4).AlignItems(ui.Center)
-				if backBtn.Pressed() {
-					pill.Background(p.Pressed)
-				} else if kit.TouchHover(c, backBtn) {
-					pill.Background(p.Hover)
-				}
-				kit.ApplyInteractivePressScaleTarget(c, backBtn, pill, kit.DesktopPressScaleFromTouch(0.94), 0.94, s.host.MotionDisabled(c))
-				pill.Children(func() {
-					kit.NavBackIcon.StandardView(c, p.Accent)
-					ui.Text(c, backLabel).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
-				})
-			})
-			kit.BindTouchClick(c, backBtn, func() { s.goBack(c, opts) })
-		}
-		titleText := tx.SettingsTitle()
-		// deviceLine names whose settings these are, unless the back button
-		// already does.
-		deviceLine := ""
-		if opts.stacked && !s.Nav.ShowCategories {
-			titleText = s.pageTitle(tx)
-			if target, ok := s.shownDevice(); ok {
-				if _, fromPage := s.pathDevice(); !fromPage || s.Nav.Subpage != "" {
-					deviceLine = s.deviceName(tx, target)
-				}
-			}
-		}
-		if opts.stacked && !s.Nav.ShowCategories {
-			titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
-				Center().TabStop(false).FocusRing(false).Label(titleText)
-			kit.ApplyTouchPressScale(c, titleBtn, 0.97, s.host.MotionDisabled(c))
-			titleBtn.Children(func() {
-				ui.Column(c).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, titleText).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
-						TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
-					if deviceLine != "" {
-						ui.Text(c, deviceLine).FontSize(kit.FontLabel).TextColor(p.Muted).
-							SingleLine().Ellipsis("…").TextAlign(ui.Center)
-					}
-				})
-			})
-			kit.BindTouchClick(c, titleBtn, func() {
-				if target := s.PageScroll(); target.Y > 1 {
-					s.host.TouchHapticLight(c)
-					if s.host.MotionDisabled(c) {
-						target.Y = 0
-					} else {
-						target.ScrollTo(0, 0, s.host.ScrollGlideAnim())
-					}
-					c.Invalidate()
-				}
-			})
+	title := style.Of(style.FontSize(kit.FontTitle), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true))
+	ui.Row().Style(style.Width(style.Fill), style.Height(high), style.NoShrink(true), style.Padding(0, 16, 0, left), style.Gap(8)).Children(func() {
+		if at.list {
+			ui.Text(tx.SettingsTitle()).Style(title, style.Grow(1), style.MinWidth(0))
 		} else {
-			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
-				TextColor(p.Text).SingleLine().Ellipsis("…")
+			f.backButton(at)
+			name := live.Of(func() string { return f.pageTitle(tx, at) })
+			// Names whose settings these are, unless the Back button already does.
+			whose := live.Of(func() string {
+				device, ok := f.shownDevice(at)
+				if _, fromPage := f.pathDevice(at); !ok || fromPage && at.subpage == "" {
+					return ""
+				}
+				return f.deviceName(tx, device)
+			})
+			top := ui.ButtonBase().Label(name).TabStop(false).FocusRing(false).
+				Style(style.Direction(style.Vertical), style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(high))
+			kit.ApplyTouchPressScale(top, 0.97, kit.MotionContextDisabled())
+			top.Children(func() {
+				ui.Text(name).Style(title, style.MaxWidth(style.Percent(100)))
+				live.Show(func() bool { return whose() != "" }, func() {
+					ui.Text(whose).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true), style.MaxWidth(style.Percent(100)))
+				})
+			})
+			kit.BindTouchClick(top, func() {
+				if scroll := f.scrollOf(at); scroll.Y() > 1 {
+					kit.PlayTouchHapticLight()
+					kit.GlideToTop(scroll)
+				}
+			})
 		}
-		kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
-			s.Window.InWindowOpen = false
-			s.host.CancelShortcutRecording()
-			s.host.MarkVisibleActiveSessionRead()
-		})
+		kit.SettingsHeaderActionButton("settings-done", p, tx.SettingsDone()).OnClick(f.closeInWindow)
 	})
+	ui.Box().Style(style.Width(style.Fill), style.Height(0.5), style.NoShrink(true), style.Background(p.Border))
 }
 
-func (s *Controller) RenderInWindow(c *ui.Context, p kit.Palette) {
-	if !s.Window.InWindowOpen {
-		s.Nav.WasStacked = false
-		s.Nav.swipedBack = false
-		return
-	}
-	s.finishPageSwipe(c)
-	tx := s.host.Tx(c)
-	vp := s.host.EnsureViewport(c)
-	phoneStack := vp.PhoneLayout
-	stacked := phoneStack || vp.UsableW < 680
-	_, density, _, _, _ := s.host.AppearanceMirrors()
-	m := kit.Metrics(*density == 1)
-	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-	dialog := kit.DialogBase(c.Key("settings-in-window"), &s.Window.InWindowOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, .48))
-		var panelW, panelH float32
-		if phoneStack {
-			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
-			panel.Fill().Radius(0).Clip().Background(content)
-			kit.PageOver(c, backdrop, panel, settingsPageShade)
-		} else {
-			_, _ = s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 900)
-			panelW = min(float32(900), max(float32(300), vp.UsableW-32))
-			panelH = min(float32(680), max(float32(280), vp.WindowH-vp.SafeTop-vp.SafeBottom-24))
-			panel.Width(panelW).Height(panelH).Radius(m.WindowRadius).Clip().Background(content).
-				Border(1, p.Border).Shadow(0, 20, 52, 0, ui.RGBA(0, 0, 0, 0.30))
-		}
-		hdrOpts := inWindowHeaderOpts{p: p, tx: tx, vp: vp, panelW: panelW, stacked: stacked, phoneStack: phoneStack}
-		if s.bindInWindowSwipeDismiss(c, backdrop, panel, hdrOpts) {
-			return
-		}
-		panel.Children(func() {
-			// Each page is an element of its own, so the one a swipe goes
-			// back to does not take over how far the last one moved.
-			pageKey := "settings-pages"
-			if at := s.currentPage(); stacked && !s.Nav.ShowCategories {
-				pageKey = "settings-page/" + at.target + "/" + Categories[at.index].ID + "/" + at.subpage
+// backButton leads from the page at to the one above, and names that.
+func (f *frame) backButton(at pageRef) {
+	p, tx := f.p, f.tx
+	back := ui.ButtonBase().Key("settings-stack-back").Label(tx.NavBack()).Style(style.MinHeight(kit.WorkspaceControlSize(36)), style.NoShrink(true))
+	over, down := kit.Over(back), kit.Down(back)
+	back.Children(func() {
+		pill := ui.Row().Style(style.Height(32), style.Padding(0, 10, 0, 6), style.Radius(16), style.Gap(4), style.Dynamic(func() style.Attr {
+			switch {
+			case down():
+				return style.Background(p.Pressed)
+			case over():
+				return style.Background(p.Hover)
 			}
-			page := ui.Column(c.Key(pageKey)).Fill()
-			swipe := s.bindPageSwipe(c, page, hdrOpts)
-			page.Children(func() {
-				col := ui.Column(c).Fill().Translate(-swipe.x, 0)
-				if phoneStack {
-					top := kit.PhoneTopSafeInset(vp, s.host.PlatformDesktop())
-					if s.host.PlatformDesktop() {
-						top = max(top, float32(c.TitleBar().Height))
-					}
-					col.Padding(top, vp.SafeRight, 0, vp.SafeLeft)
+			return style.Attr{}
+		}))
+		kit.ApplyInteractivePressScaleTarget(back, pill, kit.DesktopPressScaleFromTouch(0.94), 0.94, kit.MotionContextDisabled())
+		pill.Children(func() {
+			kit.NavBackIcon.StandardView(p.Accent)
+			ui.Text(live.Of(func() string {
+				above := f.pageAbove(at)
+				if device, ok := f.pathDevice(at); ok && at.subpage == "" {
+					return f.deviceName(tx, device)
 				}
-				col.Children(func() {
-					s.renderInWindowHeader(c, hdrOpts)
-					ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-					ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-						s.renderContent(c, p, m, true, stacked, swipe)
-					})
+				return f.pageTitle(tx, above)
+			})).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightMedium), style.TextColor(p.Accent), style.SingleLine(true), style.MaxWidth(110))
+		})
+	})
+	kit.BindTouchClick(back, f.goBack)
+}
+
+// problem says over the page what went wrong with a setting.
+func (f *frame) problem(top, side float32) {
+	p, tx := f.p, f.tx
+	text := live.Of(func() string { return pathfmt.ShortenHomeInText(f.host.SettingsErrorText(tx)) })
+	live.Show(func() bool { return text() != "" }, func() {
+		ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(top), style.ZIndex(30), style.Justify(style.Center), style.Padding(8, side),
+			kit.ComesAndGoes(ui.Animation{Duration: 175 * time.Millisecond, Ease: kit.MotionEaseOut}, 120*time.Millisecond),
+			style.Enter(style.Y(-10), style.Scale(.98), style.Opacity(0)), style.Exit(style.Y(-8), style.Opacity(0))).PassThrough(true).Children(func() {
+			ui.Row().Key("settings-error-banner").Style(style.Width(style.Fill), style.MaxWidth(680), style.Padding(8, 12), style.Radius(9), style.Gap(8),
+				style.Background(f.card), style.BorderWidth(1), style.BorderColor(p.Danger.Alpha(.32)), style.Shadow(style.BoxShadow{Y: 6, Blur: 18, Color: style.RGBA(0, 0, 0, 0.12)})).Children(func() {
+				ui.Text(text).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger), style.Grow(1), style.MinWidth(0)).Selectable()
+				size := kit.WorkspaceControlSize(20)
+				out := ui.ButtonBase().Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss()).Style(style.Width(size), style.Height(size), style.Radius(7), style.NoShrink(true),
+					kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed)))
+				kit.ApplyTouchPressScale(out, 0.92, kit.MotionContextDisabled())
+				out.Children(func() { kit.CloseIcon.StandardView(p.Danger) })
+				kit.BindTouchClick(out, func() {
+					kit.PlayTouchHapticLight()
+					f.host.ClearSettingsError()
 				})
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		s.host.CancelShortcutRecording()
-		s.host.MarkVisibleActiveSessionRead()
-	}
-	s.renderOverlays(c, p)
 }

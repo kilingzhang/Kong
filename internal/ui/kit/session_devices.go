@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
@@ -41,7 +42,7 @@ type SessionDevicesOpts struct {
 	Devices  SessionDevices
 	Dark     bool
 	FontSize float32
-	Color    ui.Color
+	Color    s.Color
 	// NameMaxWidth bounds each name, so that a long one never hides the other.
 	NameMaxWidth float32
 	// TextOffsetY moves the names onto the baseline of the text around them.
@@ -55,13 +56,12 @@ type SessionDevicesOpts struct {
 // agent's logo in its color with the computer it runs on. A session that was
 // sent to another computer than the one with the files adds a second part, a
 // folder with that computer.
-func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevicesOpts) ui.Element {
+func RenderSessionDevices(tx locales.Messages, opts SessionDevicesOpts) ui.Element {
 	d := opts.Devices
 	tip := d.Tooltip(tx)
-	row := ui.Row(c).MinWidth(0).AlignItems(ui.Center).Label(tip).Tooltip(tip)
+	row := ui.Row().Style(s.MinWidth(0), s.Align(s.Center)).Label(tip).Tooltip(tip)
 	name := func(text string, weight int) {
-		ui.Text(c, text).FontSize(opts.FontSize).FontWeight(weight).TextColor(opts.Color).
-			SingleLine().Ellipsis("…").MaxWidth(opts.NameMaxWidth).MinWidth(0).Translate(0, opts.TextOffsetY)
+		ui.Text(text).Style(s.FontSize(opts.FontSize), s.FontWeight(s.Weight(weight)), s.TextColor(opts.Color), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(opts.NameMaxWidth), s.MinWidth(0), s.Y(opts.TextOffsetY))
 	}
 	brand := EngineBrandColor(d.Engine, opts.Dark, opts.Color, true, false)
 	tint := brand.Alpha(0.12)
@@ -70,15 +70,14 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 	}
 	height := max(float32(15), opts.FontSize+2) // grows only with large text
 	part := func() ui.Element {
-		return ui.Row(c).MinWidth(0).Height(height).Padding(0, 6, 0, 5).Gap(3.5).AlignItems(ui.Center)
+		return ui.Row().Style(s.MinWidth(0), s.Height(height), s.Padding(0, 6, 0, 5), s.Gap(3.5), s.Align(s.Center))
 	}
 	return row.Children(func() {
-		ui.Row(c).MinWidth(0).Height(height).Radius(height/2).Clip().AlignItems(ui.Center).
-			Border(0.5, brand.Alpha(0.35)).Children(func() {
-			part().Background(tint).Children(func() {
+		ui.Row().Style(s.MinWidth(0), s.Height(height), s.Radius(height/2), s.Overflow(s.Clip), s.Align(s.Center), s.BorderWidth(0.5), s.BorderColor(brand.Alpha(0.35))).Children(func() {
+			part().Style(s.Background(tint)).Children(func() {
 				EngineBrandIcon(d.Engine).DrawView(
-					c, EngineBrandOpticalSize(d.Engine, opts.FontSize+1), brand, 0, false,
-				).Shrink(0)
+					EngineBrandOpticalSize(d.Engine, opts.FontSize+1), brand, 0, false,
+				).Style(s.NoShrink(true))
 				agent := d.Agent
 				if !d.Sent() {
 					agent = d.Files
@@ -89,7 +88,7 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 				return
 			}
 			part().Children(func() {
-				AgentFolderIcon.DrawView(c, opts.FontSize+1, opts.Color, 0, true).Shrink(0)
+				AgentFolderIcon.DrawView(opts.FontSize+1, opts.Color, 0, true).Style(s.NoShrink(true))
 				name(d.Files, WeightRegular)
 			})
 		})

@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -242,13 +243,22 @@ func (ctl *Controller) FlowBegin(tx locales.Messages, at agentchat.FlowPlace, pi
 	return in, true
 }
 
-// RenderFlowCarry says what comes along with a Workflow of another computer.
-func (ctl *Controller) RenderFlowCarry(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) {
-	if o, ok := ctl.pickOffer(tx, at, pick); ok {
-		if k := ctl.carry(o.runs, at.ServerID); k != nil {
-			ctl.pen(c, t, p, tx).carryField(c, k, at.ServerID)
+// RenderFlowCarry says what comes along with a Workflow of another computer: the
+// one now tells, for a run where it tells.
+func (ctl *Controller) RenderFlowCarry(t *ui.Theme, p kit.Palette, tx locales.Messages, now func() (at agentchat.FlowPlace, pick agentchat.FlowPick)) {
+	live.Sync(func() {
+		at, pick := now()
+		if o, ok := ctl.pickOffer(tx, at, pick); ok {
+			ctl.carry(o.runs, at.ServerID)
 		}
-	}
+	})
+	live.From(func() coming {
+		at, pick := now()
+		if o, ok := ctl.pickOffer(tx, at, pick); ok {
+			return ctl.coming(o.runs, at.ServerID)
+		}
+		return coming{}
+	}, ctl.pen(t, p, tx).carryField)
 }
 
 // FlowBegan takes in a run that a message started.

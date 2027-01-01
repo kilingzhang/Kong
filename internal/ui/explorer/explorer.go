@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"hash/fnv"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -56,7 +57,9 @@ const (
 )
 
 type explorerSearchState struct {
-	focused        bool
+	// focused asks for the keyboard, and show for the selected one in the middle
+	// of the list.
+	focused, show  bool
 	searching      bool
 	truncated      bool
 	usedFallback   bool
@@ -69,31 +72,26 @@ type explorerSearchState struct {
 	timer          *time.Timer
 	cancel         context.CancelFunc
 	entries        []kongrpc.FSSearchEntry
-	selected       int
+	selected       string // its path
 	errText        string
-	handle         ui.Handle
 }
 
 type explorerActionState struct {
-	kind         explorerActionKind
-	targetDir    string
-	targetPath   string
-	targetName   string
-	input        string
-	errText      string
-	submitting   bool
-	targetIsDir  bool
-	focusPending bool
-	inputHandle  ui.Handle
+	kind        explorerActionKind
+	targetDir   string
+	targetPath  string
+	targetName  string
+	input       string
+	errText     string
+	submitting  bool
+	targetIsDir bool
+	// nth tells this action from the one before.
+	nth int
 }
 
 type explorerSplitState struct {
 	treeWidth       float32
-	dragging        bool
 	previewDisabled bool
-	dragBase        float32
-	dragStartX      float32
-	dragLastX       float32
 }
 
 type explorerMenusState struct {
@@ -115,32 +113,40 @@ type explorerCacheMeta struct {
 
 // explorerPane owns directory caches, search, Git state, inline CRUD, and split state for an Explorer pane.
 type explorerPane struct {
-	blockID    string
-	serverID   string
-	elsewhere  string // asked for the root when serverID does not have it, or ""
-	root       string
-	gen        uint64
-	dataRev    uint64
-	folders    map[string]*shownFolder
-	asking     int // folders being asked about
-	selected   int
-	list       ui.ListState
-	searchList ui.ListState
-	refresh    ui.RefreshState
+	blockID   string
+	serverID  string
+	elsewhere string // asked for the root when serverID does not have it, or ""
+	root      string
+	gen       uint64
+	dataRev   uint64
+	folders   map[string]*shownFolder
+	asking    int // folders being asked about
+	// selected is the key of a row, and showSelected asks for it in the middle.
+	selected     string
+	showSelected bool
+	refreshing   bool // since a finger pulled the list down
+	scroll       *ui.ScrollState
 
 	// ahead are the closed folders on screen of which nothing is known.
 	ahead         map[string]bool
 	fetchingAhead bool
+	gathers       bool // while a frame brings more of them
 
-	sortMode          explorerSortMode
-	git               explorerGitState
-	search            explorerSearchState
-	action            explorerActionState
-	split             explorerSplitState
-	menus             explorerMenusState
+	sortMode explorerSortMode
+	git      explorerGitState
+	search   explorerSearchState
+	action   explorerActionState
+	actions  int
+	split    explorerSplitState
+	menus    explorerMenusState
+	// pendingRevealPath is the file to select and show in the middle, once the
+	// tree has it.
 	pendingRevealPath string
-	openTabOnNarrow   string
-	ensureSplitFrames int
+	// openTabOnNarrow is the file to open as a tab where it has no room beside
+	// the tree. ensureSplit asks for that room, and splitAsked is when.
+	openTabOnNarrow string
+	ensureSplit     bool
+	splitAsked      time.Time
 	// previewSelPath is the selected file the split view was last asked to show.
 	previewSelPath string
 	passing        passingSelection
@@ -168,8 +174,8 @@ type explorerRow struct {
 
 func newExplorerPane() *explorerPane {
 	return &explorerPane{
-		folders:  make(map[string]*shownFolder),
-		selected: -1,
+		folders: make(map[string]*shownFolder),
+		scroll:  new(ui.ScrollState),
 		split: explorerSplitState{
 			treeWidth: explorerSplitDefaultTree,
 		},
@@ -207,13 +213,12 @@ func (ep *explorerPane) reset(root string) {
 	ep.asking = 0
 	ep.ahead, ep.fetchingAhead = nil, false
 	ep.cachedRows = nil
-	ep.selected = -1
+	ep.selected = ""
+	ep.scroll = new(ui.ScrollState)
 	ep.previewSelPath = ""
 	ep.pendingRevealPath = ""
 	ep.openTabOnNarrow = ""
-	ep.ensureSplitFrames = 0
-	ep.list = ui.ListState{}
-	ep.searchList = ui.ListState{}
+	ep.ensureSplit, ep.splitAsked = false, time.Time{}
 	ep.search.stop()
 	ep.search = explorerSearchState{}
 	ep.action = explorerActionState{}
@@ -296,7 +301,7 @@ func sortExplorerEntries(entries []explorerEntry, mode explorerSortMode) []explo
 }
 
 func (ex *Controller) explorerRows(blk *BlockRef, ep *explorerPane) []explorerRow {
-	tx := ex.host.Msg()
+	tx := ex.host.Tx()
 	showHidden := blk.ExplorerShowHidden
 	onlyChanged := ep.git.onlyChanged && len(ep.git.files) > 0
 	expLen, expHash := explorerExpandedHash(blk.ExplorerExpanded)
@@ -388,6 +393,14 @@ func (ex *Controller) explorerRows(blk *BlockRef, ep *explorerPane) []explorerRo
 	ep.cachedRows = rows
 	ep.cacheMeta = meta
 	return rows
+}
+
+// openFolders are the folders open in the tree, to change and hand to the host.
+func openFolders(blk *BlockRef) map[string]bool {
+	if blk.ExplorerExpanded == nil {
+		return make(map[string]bool)
+	}
+	return maps.Clone(blk.ExplorerExpanded)
 }
 
 func explorerSortLabel(tx locales.Messages, mode explorerSortMode) string {
@@ -621,9 +634,7 @@ func (ex *Controller) revealPathInExplorer(blockID, targetPath string) {
 	if !ok {
 		return
 	}
-	if blk.ExplorerExpanded == nil {
-		blk.ExplorerExpanded = make(map[string]bool)
-	}
+	blk.ExplorerExpanded = openFolders(&blk)
 	parts := strings.Split(relSlash, "/")
 	cur := explorerCleanPath(root)
 	for i := 0; i < len(parts)-1; i++ {

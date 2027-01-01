@@ -14,7 +14,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/deviceapps"
-	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -61,17 +61,7 @@ func TestDeviceCard(t *testing.T) {
 	if got, want := rowsOf(items), "bot-device-d0 bot-device-d1 bot-device-d2 t2-user"; got != want {
 		t.Fatalf("rows = %s, want %s", got, want)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Column(c).Fill().Padding(20).Gap(14).Background(th.Background).Children(func() {
-			for _, it := range items[:3] {
-				if !ctrl.renderBotTimelineRow(c, botTimelineRowArgs{T: th, P: p, Tones: h.AgentChatTones(th, p), Tx: tx, Session: agentproto.Session{ID: "chat-b1"}, Item: it}) {
-					t.Errorf("%s was not drawn", it.ID)
-				}
-			}
-		})
-	}, 560, 360)
+	tt := ui.NewTester(func() { drawBotRows(ctrl, tx, ctrl.State.EnsureSessionView("chat-b1"), live.Just(items[:3])) }, 560, 360)
 	shot := func(name string) {
 		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 			tt.Advance(time.Second)

@@ -5,13 +5,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -36,7 +37,6 @@ type listState struct {
 	// asked for more of the runs that are over.
 	shut  map[string]bool
 	more  int
-	field ui.Handle
 	model *listModel
 }
 
@@ -88,6 +88,8 @@ type runRow struct {
 	name, project, flow string
 	// task names the task it counts for.
 	task string
+	// under says that it stands under the project it is of.
+	under bool
 }
 
 type flowGroup struct {
@@ -140,7 +142,7 @@ func (d *pen) buildList(key listKey) *listModel {
 			m.under++
 		}
 		used[e.Template] = max(used[e.Template], e.StartedAtMs)
-		r := runRow{e: e, name: d.runName(e), flow: d.templateName(e)}
+		r := runRow{e: e, name: d.runName(e), flow: d.templateName(e), under: key.grouped}
 		title := ""
 		if ref, ok := e.Owner.ForTask(); ok {
 			r.task, title = d.ctl.host.TaskNamed(ref)
@@ -346,10 +348,111 @@ func (ctl *Controller) aboutWords(tx locales.Messages, t agentchat.FlowTemplateE
 	return strings.Join(steps, tx.FlowListSep())
 }
 
+// listLine is a line of the list as it shows: the head of a part, a run, a
+// Workflow, or the way to the runs before them.
+type listLine struct {
+	key     string
+	kind    lineKind
+	head    lineHead
+	run     runRow
+	flow    flowRow
+	earlier string
+}
+
+type lineKind int
+
+const (
+	lineOfHead lineKind = iota
+	lineOfRun
+	lineOfFlow
+	lineOfEarlier
+)
+
+// lineHead heads a part of the list. A project's folds, and so does what counts
+// for every project.
+type lineHead struct {
+	group, word, host string
+	project, folds    bool
+}
+
+// lines are the lines that show, without those of a part that is folded.
+func (d *pen) lines() []listLine {
+	st, m := &d.ctl.list, d.listed()
+	var out []listLine
+	head := func(key, word string, at *placeName) (open bool) {
+		h := lineHead{group: key, word: word, project: at != nil, folds: at != nil || st.flows}
+		if at != nil {
+			h.word, h.host = at.name, at.host
+		}
+		out = append(out, listLine{key: "h:" + key, head: h})
+		return !h.folds || !st.shut[key]
+	}
+	for _, g := range m.runs {
+		if !head(g.key, g.word, g.at) {
+			continue
+		}
+		for _, r := range g.runs {
+			out = append(out, listLine{key: "run-" + r.e.ID, kind: lineOfRun, run: r})
+		}
+	}
+	if m.earlier > 0 {
+		out = append(out, listLine{key: "earlier", kind: lineOfEarlier, earlier: d.tx.FlowListEarlier(m.earlier)})
+	}
+	for _, g := range m.flows {
+		if !head(g.key, d.tx.FlowListAll(), g.at) {
+			continue
+		}
+		for _, r := range g.rows {
+			out = append(out, listLine{key: "tpl-" + r.t.ServerID + "-" + r.t.ID, kind: lineOfFlow, flow: r})
+		}
+	}
+	return out
+}
+
+// rows are the lines of the list, or a word while there is none. How a run and a
+// Workflow look, and what leads to earlier runs, is told by who shows them.
+func (d *pen) rows(run func(now func() runRow), flow func(now func() flowRow), earlier func(word string)) {
+	live.From(d.emptyWord, func(word string) {
+		if word != "" {
+			d.text(word, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(s.Margin(14, 10, 0, 10), s.LineHeight(1.5))
+		}
+	})
+	type line struct {
+		key  string
+		kind lineKind
+	}
+	live.Each(d.lines, func(l listLine) line { return line{l.key, l.kind} }, func(at line, now func() listLine) {
+		switch at.kind {
+		case lineOfHead:
+			live.From(func() lineHead { return now().head }, d.groupHead)
+		case lineOfRun:
+			run(func() runRow { return now().run })
+		case lineOfFlow:
+			flow(func() flowRow { return now().flow })
+		case lineOfEarlier:
+			live.From(func() string { return now().earlier }, earlier)
+		}
+	})
+}
+
+// emptyWord says why the list is empty, "" while it is not.
+func (d *pen) emptyWord() string {
+	st, m := &d.ctl.list, d.listed()
+	switch {
+	case len(m.runs)+len(m.flows) > 0:
+		return ""
+	case d.ctl.flows().Loading():
+		return d.tx.FlowLoading()
+	case st.flows || st.find != "" || st.in != (place{}) || st.of != (shown{}):
+		return d.tx.FlowListNoFind()
+	}
+	return d.tx.FlowListNoRuns()
+}
+
 // list is the column beside the canvas.
-func (d *pen) list(c *ui.Context, a PageArgs) {
-	if a.HeaderH > 0 { // else the bar above has the title
-		head := ui.Row(c.Key("head")).FillWidth().Height(a.HeaderH).Padding(0, 8, 0, a.Left+14).Gap(6).AlignItems(ui.Center).Shrink(0)
+func (d *pen) list(a PageArgs) {
+	ui.Show(func() bool { return a.HeaderH() > 0 }, func() { // else the bar above has the title
+		head := ui.Row().Style(wide, s.Height(a.HeaderH), live.Style(func() s.Attr { return s.Padding(0, 8, 0, a.Left()+14) }), s.Gap(6), middle, stays)
 		if a.Drag {
 			head.DragWindow()
 		}
@@ -357,281 +460,238 @@ func (d *pen) list(c *ui.Context, a PageArgs) {
 			if a.Lead != nil {
 				a.Lead()
 			}
-			kit.WorkflowIcon.DrawView(c, 15, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-			d.line(c, d.tx.FlowTitle(), kit.FontReading, kit.WeightMedium, d.p.Text).Grow(1)
+			kit.WorkflowIcon.DrawView(15, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+			d.line(d.tx.FlowTitle(), kit.FontReading, kit.WeightMedium, d.p.Text).Style(s.Grow(1))
 		})
-		d.rule(c, "head-line")
-	}
-	m := d.listed()
-	ui.Row(c.Key("search")).FillWidth().Padding(8, 8, 0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		d.searchField(c, 28, kit.FontReading)
-		d.filterButton(c, m, 28)
-		d.iconButton(c, "start", kit.AgentSquarePenIcon, 28, 14, d.tx.FlowListStart(), d.tones.Secondary).OnClick(func() { d.ctl.Compose(d.tx) })
+		d.rule()
 	})
-	d.pills(c, m)
-	d.only(c, m)
-	ui.Scroll(c.Key("rows")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("in")).FillWidth().Padding(0, 8, 12, 8).Gap(1).Children(func() { d.rows(c, m) })
+	ui.Row().Style(wide, s.Padding(8, 8, 0, 8), s.Gap(4), middle, stays).Children(func() {
+		d.searchField(28, kit.FontReading)
+		d.filterButton(28)
+		d.iconButton("start", kit.AgentSquarePenIcon, 28, 14, d.tx.FlowListStart(), d.tones.Secondary).OnClick(func() { d.ctl.Compose(d.tx) })
+	})
+	d.pills()
+	d.only()
+	ui.ScrollView().Style(wide, s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(wide, s.Padding(0, 8, 12, 8), s.Gap(1)).Children(func() {
+			d.rows(d.runRow, d.flowRow, func(word string) { d.earlier(word, 28, kit.FontCaption) })
+		})
 	})
 }
 
 // searchField is the field that searches the list.
-func (d *pen) searchField(c *ui.Context, h, size float32) {
+func (d *pen) searchField(h, size float32) {
 	st := &d.ctl.list
-	box := ui.Row(c.Key("box")).Grow(1).Basis(0).MinWidth(0).Height(h).Radius(6).Padding(0, 7).Gap(7).AlignItems(ui.Center)
-	focused := st.field.Focused(c)
-	switch {
-	case focused:
-		box.Background(d.p.Hover).Border(1, d.p.Accent.Alpha(.55))
-	case box.Hovered():
-		box.Background(d.p.Text.Alpha(.075)).Border(.5, d.p.Border.Alpha(.55))
-	default:
-		box.Background(d.p.Text.Alpha(.045)).Border(.5, d.p.Border.Alpha(.55))
-	}
-	box.Children(func() {
-		tone := d.side.Meta
-		if focused {
-			tone = d.p.Text
-		}
-		kit.AgentSearchIcon.StandardView(c, tone).Shrink(0)
-		in := ui.TextInputBase(c.Key("find"), &st.find).Bind(&st.field).Grow(1).FillHeight().MinWidth(0).FontSize(size).FontWeight(kit.WeightMedium).
-			TextColor(d.p.Text).PlaceholderColor(d.side.Meta).Placeholder(d.tx.FlowListSearch()).Label(d.tx.FlowListSearch())
+	find := live.Field(func() *string { return &st.find })
+	box := ui.Row()
+	box.Style(takesRest, s.Height(h), s.Radius(6), s.Padding(0, 7), s.Gap(7), middle, s.Background(d.p.Text.Alpha(.045)), s.BorderWidth(.5), s.BorderColor(d.p.Border.Alpha(.55)),
+		s.When(func() bool { return !box.FocusWithin() }, kit.Hovered(s.Background(d.p.Text.Alpha(.075)))),
+		s.When(box.FocusWithin, s.Background(d.p.Hover), s.BorderWidth(1), s.BorderColor(d.p.Accent.Alpha(.55)))).Children(func() {
+		kit.AgentSearchIcon.StandardView(func() s.Color {
+			if box.FocusWithin() {
+				return d.p.Text
+			}
+			return d.side.Meta
+		}).Style(stays)
+		in := ui.TextInputBase(find).Placeholder(d.tx.FlowListSearch())
 		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEscape || st.find == "" {
+			if k.Key != ui.KeyEscape || find.Peek() == "" {
 				return false
 			}
-			st.find = ""
+			find.Set("")
 			return true
 		})
-		if st.find != "" {
-			d.iconButton(c, "clear", crossIcon, 18, 9, d.tx.FlowListClear(), d.side.Meta).KeepFocus().OnClick(func() { st.find = "" })
-		}
+		in.Label(d.tx.FlowListSearch()).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(d.p.Text), s.PlaceholderColor(d.side.Meta))
+		ui.Show(func() bool { return find.Get() != "" }, func() {
+			d.iconButton("clear", crossIcon, 18, 9, d.tx.FlowListClear(), d.side.Meta).KeepFocus().OnClick(func() { find.Set("") })
+		})
 	})
 }
 
 // filterButton picks the project whose runs and Workflows show.
-func (d *pen) filterButton(c *ui.Context, m *listModel, size float32) {
-	st, tone := &d.ctl.list, d.tones.Secondary
-	if st.in != (place{}) {
-		tone = d.p.Accent
-	}
-	btn := d.iconButton(c, "filter", kit.AgentListFilterIcon, size, 14, d.tx.FlowListFilter(), tone)
-	d.menu(c, btn, "list-filter", d.tx.FlowListFilter(), func() []menuItem {
-		items := []menuItem{{label: d.tx.FlowListAll(), icon: &kit.AgentFolderIcon, on: st.in == (place{}), run: func() { st.in = place{} }}, {line: true}}
-		for _, p := range m.places {
-			items = append(items, menuItem{label: p.name, end: p.host, mono: p.name, on: st.in == p.place, run: func() { st.in = p.place }})
+func (d *pen) filterButton(size float32) {
+	st := &d.ctl.list
+	live.From(func() bool { return st.in != (place{}) }, func(part bool) {
+		tone := d.tones.Secondary
+		if part {
+			tone = d.p.Accent
 		}
-		return items
+		d.menu(d.iconButton("filter", kit.AgentListFilterIcon, size, 14, d.tx.FlowListFilter(), tone), "list-filter", d.tx.FlowListFilter(), func() []menuItem {
+			items := []menuItem{{label: d.tx.FlowListAll(), icon: &kit.AgentFolderIcon, on: st.in == (place{}), run: func() { st.in = place{} }}, {line: true}}
+			for _, p := range d.listed().places {
+				items = append(items, menuItem{label: p.name, end: p.host, mono: p.name, on: st.in == p.place, run: func() { st.in = p.place }})
+			}
+			return items
+		})
 	})
 }
 
 // pills switch between the runs and the Workflows, with what belongs to each
 // at the end.
-func (d *pen) pills(c *ui.Context, m *listModel) {
+func (d *pen) pills() {
 	st := &d.ctl.list
-	pill := func(key, word string, n int, on bool, run func()) {
-		b := ui.ButtonBase(c.Key(key)).Height(kit.TouchReach(c, 22)).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).Shrink(0).KeepFocus().FocusRing(false).Label(word).AccessSelected(on)
-		tone, weight := d.side.Meta, kit.WeightRegular
-		switch {
-		case on:
-			tone, weight = d.p.Text, kit.WeightStrong
-			b.Background(d.p.Text.Alpha(.07))
-		case b.Pressed() || kit.TouchHover(c, b):
-			b.Background(d.p.Text.Alpha(.04))
-		}
-		b.OnClick(run).Children(func() {
-			d.line(c, word, kit.FontLabel, weight, tone)
-			if n > 0 {
-				d.line(c, strconv.Itoa(n), kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum")
+	pill := func(key, word string, flows bool) ui.Element {
+		on := live.Of(func() bool { return st.flows == flows })
+		return ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(22)), s.Padding(0, 8), s.Radius(6), s.Gap(4), middle, stays,
+			s.When(func() bool { return !on() }, lit(s.Background(d.p.Text.Alpha(.04)))), s.When(on, s.Background(d.p.Text.Alpha(.07)))).
+			KeepFocus().FocusRing(false).Label(word).AccessSelected(on).OnClick(func() { st.flows, st.turned = flows, true }).Children(func() {
+			d.line(word, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(s.When(on, s.FontWeight(kit.WeightStrong), s.TextColor(d.p.Text)))
+			if !flows {
+				under := live.Of(func() int { return d.listed().under })
+				ui.Show(func() bool { return under() > 0 }, func() {
+					d.line(func() string { return strconv.Itoa(under()) }, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(digits)
+				})
 			}
 		})
 	}
-	ui.Row(c.Key("pills")).FillWidth().Padding(6, 8, 2, 8).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		pill("runs", d.tx.FlowListRuns(), m.under, !st.flows, func() { st.flows, st.turned = false, true })
-		pill("flows", d.tx.FlowListFlows(), 0, st.flows, func() { st.flows, st.turned = true, true })
-		ui.Spacer(c)
-		if st.flows {
-			d.iconButton(c, "new", kit.NewTabIcon, 24, 12, d.tx.FlowNew(), d.tones.Secondary).OnClick(func() { d.ctl.NewWorkflow(d.tx) })
-			return
-		}
-		label, tone := d.tx.FlowListGroup(), d.tones.Secondary
-		if st.grouped {
-			label, tone = d.tx.FlowListUngroup(), d.p.Accent
-		}
-		d.iconButton(c, "group", kit.AgentFolderIcon, 24, 13, label, tone).OnClick(func() { st.grouped = !st.grouped })
+	ui.Row().Style(wide, s.Padding(6, 8, 2, 8), s.Gap(4), middle, stays).Children(func() {
+		pill("runs", d.tx.FlowListRuns(), false)
+		pill("flows", d.tx.FlowListFlows(), true)
+		ui.Spacer()
+		live.From(func() [2]bool { return [2]bool{st.flows, st.grouped} }, func(now [2]bool) {
+			switch flows, grouped := now[0], now[1]; {
+			case flows:
+				d.iconButton("new", kit.NewTabIcon, 24, 12, d.tx.FlowNew(), d.tones.Secondary).OnClick(func() { d.ctl.NewWorkflow(d.tx) })
+			case grouped:
+				d.iconButton("group", kit.AgentFolderIcon, 24, 13, d.tx.FlowListUngroup(), d.p.Accent).OnClick(func() { st.grouped = false })
+			default:
+				d.iconButton("group", kit.AgentFolderIcon, 24, 13, d.tx.FlowListGroup(), d.tones.Secondary).OnClick(func() { st.grouped = true })
+			}
+		})
 	})
 }
 
 // only says that the list shows a part: one project, or the runs of one
 // Workflow. A press shows all of it again.
-func (d *pen) only(c *ui.Context, m *listModel) {
+func (d *pen) only() {
 	st := &d.ctl.list
 	chip := func(key, name string, run func()) {
 		label := d.tx.FlowListOnly(name)
-		b := ui.ButtonBase(c.Key(key)).Height(kit.TouchReach(c, 22)).Padding(0, 6, 0, 8).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).KeepFocus().FocusRing(false).
-			Label(label + " " + d.tx.FlowListShowAll()).Tooltip(d.tx.FlowListShowAll()).Background(d.p.Accent.Alpha(.12))
-		if b.Pressed() || kit.TouchHover(c, b) {
-			b.Background(d.p.Accent.Alpha(.18))
-		}
-		b.OnClick(run).Children(func() {
-			d.line(c, label, kit.FontCaption, kit.WeightMedium, d.p.AccentOnContainer).Shrink(1).MinWidth(0)
-			crossIcon.DrawView(c, 8, d.p.AccentOnContainer, sfsymbols.Medium, true).Shrink(0)
+		ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(22)), s.Padding(0, 6, 0, 8), s.Radius(6), s.Gap(5), middle, gives, s.Background(d.p.Accent.Alpha(.12)), lit(s.Background(d.p.Accent.Alpha(.18)))).
+			KeepFocus().FocusRing(false).Label(label + " " + d.tx.FlowListShowAll()).Tooltip(d.tx.FlowListShowAll()).OnClick(run).Children(func() {
+			d.line(label, kit.FontCaption, kit.WeightMedium, d.p.AccentOnContainer).Style(gives)
+			crossIcon.DrawView(8, d.p.AccentOnContainer, sfsymbols.Medium, true).Style(stays)
 		})
 	}
-	project := slices.IndexFunc(m.places, func(p placeName) bool { return p.place == st.in })
-	t, flow := d.ctl.flows().Template(st.of.server, st.of.template)
-	flow = flow && !st.flows
-	if project < 0 && !flow {
-		return
+	type part struct {
+		project, flow       bool
+		projectAt, flowName string
 	}
-	ui.Row(c.Key("only")).FillWidth().Padding(2, 8, 2, 8).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if project >= 0 {
-			chip("project", m.places[project].name, func() { st.in = place{} })
+	live.From(func() (now part) {
+		places := d.listed().places
+		if i := slices.IndexFunc(places, func(p placeName) bool { return p.place == st.in }); i >= 0 {
+			now.project, now.projectAt = true, places[i].name
 		}
-		if flow {
-			chip("flow", say(d.tx, t.Name), func() { st.of = shown{} })
+		if t, ok := d.ctl.flows().Template(st.of.server, st.of.template); ok && !st.flows {
+			now.flow, now.flowName = true, say(d.tx, t.Name)
 		}
+		return now
+	}, func(now part) {
+		if !now.project && !now.flow {
+			return
+		}
+		ui.Row().Style(wide, s.Padding(2, 8, 2, 8), s.Gap(4), middle, stays).Children(func() {
+			if now.project {
+				chip("project", now.projectAt, func() { st.in = place{} })
+			}
+			if now.flow {
+				chip("flow", now.flowName, func() { st.of = shown{} })
+			}
+		})
 	})
 }
 
-func (d *pen) rows(c *ui.Context, m *listModel) {
+// groupHead heads a part of the list.
+func (d *pen) groupHead(h lineHead) {
 	st := &d.ctl.list
-	if len(m.runs)+len(m.flows) == 0 {
-		word := d.tx.FlowListNoRuns()
-		switch {
-		case d.ctl.flows().Loading():
-			word = d.tx.FlowLoading()
-		case st.flows || st.find != "" || st.in != (place{}) || st.of != (shown{}):
-			word = d.tx.FlowListNoFind()
-		}
-		d.text(c, word, kit.FontLabel, kit.WeightRegular, d.side.Meta).Margin(14, 10, 0, 10).LineHeight(1.5)
+	if !h.folds {
+		ui.Row().Style(wide, s.Height(24), s.Margin(6, 0, 0, 0), s.Padding(0, 8), middle, stays).Children(func() {
+			d.line(h.word, kit.FontCaption, kit.WeightMedium, d.side.Section).Style(s.Grow(1))
+		})
 		return
 	}
-	for _, g := range m.runs {
-		if !d.groupHead(c, g.key, g.word, g.at) {
-			continue
-		}
-		for _, r := range g.runs {
-			d.runRow(c, r)
-		}
-	}
-	if m.earlier > 0 {
-		word := d.tx.FlowListEarlier(m.earlier)
-		d.row(c, "earlier", word, 28, false, func(bool) {
-			d.line(c, word, kit.FontCaption, kit.WeightRegular, d.side.Meta)
-		}).OnClick(func() { st.more++ })
-	}
-	for _, g := range m.flows {
-		if !d.groupHead(c, g.key, d.tx.FlowListAll(), g.at) {
-			continue
-		}
-		for _, r := range g.rows {
-			d.flowRow(c, r)
-		}
-	}
-	if m.under > 0 && !st.flows {
-		c.After(20 * time.Second) // how long they have gone on
-	}
-}
-
-// groupHead heads a part of the list, and reports whether the part shows: a
-// project's folds, and so does what counts for every project.
-func (d *pen) groupHead(c *ui.Context, key, word string, at *placeName) (open bool) {
-	st := &d.ctl.list
-	if at == nil && !st.flows {
-		ui.Row(c.Key("h:"+key)).FillWidth().Height(24).Margin(6, 0, 0, 0).Padding(0, 8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			d.line(c, word, kit.FontCaption, kit.WeightMedium, d.side.Section).Grow(1)
-		})
-		return true
-	}
-	host := ""
-	if at != nil {
-		word, host = at.name, at.host
-	}
-	shut := st.shut[key]
-	b := ui.ButtonBase(c.Key("h:"+key)).FillWidth().Height(kit.TouchReach(c, 28)).Margin(6, 0, 0, 0).Padding(0, 8).Radius(6).Gap(6).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).KeepFocus().FocusRing(false).Label(word).Expanded(!shut)
-	if b.Pressed() || kit.TouchHover(c, b) {
-		b.Background(d.p.Text.Alpha(.035))
-	}
-	b.OnClick(func() {
+	open := live.Of(func() bool { return !st.shut[h.group] })
+	ui.ButtonBase().Style(wide, s.Height(kit.TouchReach(28)), s.Margin(6, 0, 0, 0), s.Padding(0, 8), s.Radius(6), s.Gap(6), s.Justify(s.Start), middle, stays, lit(s.Background(d.p.Text.Alpha(.035)))).
+		KeepFocus().FocusRing(false).Label(h.word).Expanded(open).OnClick(func() {
 		if st.shut == nil {
 			st.shut = map[string]bool{}
 		}
-		st.shut[key] = !shut
-	})
-	b.Children(func() {
-		if at == nil {
-			ui.Box(c.Key("mark")).Size(15, 15).Center().Shrink(0).Children(func() { kit.AgentFolderIcon.DrawView(c, 13, d.side.Meta, sfsymbols.Medium, true) })
+		st.shut[h.group] = !st.shut[h.group]
+	}).Children(func() {
+		if h.project {
+			kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: h.word, Size: 15, Radius: 4})
 		} else {
-			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: word, Size: 15, Radius: 4})
+			d.mark(15, 15, kit.AgentFolderIcon, 13, d.side.Meta)
 		}
-		d.line(c, word, kit.FontLabel, kit.WeightStrong, d.side.TitleRecede).Shrink(1).MinWidth(0)
-		d.line(c, host, kit.FontCaption, kit.WeightRegular, d.side.Meta).Grow(1).Basis(0).MinWidth(0)
-		turn := float32(90)
-		if shut {
-			turn = 0
-		}
-		kit.RenderDisclosureChevron(c, 16, .78, turn, d.side.Meta)
+		d.line(h.word, kit.FontLabel, kit.WeightStrong, d.side.TitleRecede).Style(gives)
+		d.line(h.host, kit.FontCaption, kit.WeightRegular, d.side.Meta).Style(takesRest)
+		kit.RenderDisclosureChevron(16, .78, 0, d.side.Meta).Style(s.When(open, s.Rotate(90)))
 	})
-	return !shut
 }
 
-// row is a line of the list; the one the page shows stands out. body draws what
-// is in it, and is told whether the pointer is over it.
-func (d *pen) row(c *ui.Context, key, label string, h float32, on bool, body func(over bool)) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).FillWidth().Height(kit.TouchReach(c, h)).Padding(0, 9, 0, 10).Radius(8).Gap(8).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
-		KeepFocus().FocusRing(false).Label(label).AccessSelected(on)
-	over := kit.TouchHover(c, b)
+// row is a line of the list to press. The one the page shows stands out, on, and
+// so does one that is held as if the pointer were on it.
+func (d *pen) row(key string, h float32, on, held func() bool) ui.Element {
+	picked := s.Of(s.Background(d.p.SurfaceRaised), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(23, 25, 38, .08)}))
 	switch {
-	case on && d.th.Dark:
-		b.Background(d.p.Text.Alpha(.10))
-	case on && d.ctl.openMenu == switchMenu: // the list lies on white there
-		b.Background(d.p.Text.Alpha(.06))
-	case on:
-		b.Background(d.p.SurfaceRaised).Shadow(0, 1, 2, 0, ui.RGBA(23, 25, 38, .08))
-	case over:
-		b.Background(d.p.Hover)
+	case d.th.Dark:
+		picked = s.Background(d.p.Text.Alpha(.10))
+	case d.nested: // the list lies on white there
+		picked = s.Background(d.p.Text.Alpha(.06))
 	}
-	return b.Children(func() { body(over) })
+	over := s.Background(d.p.Hover)
+	return ui.ButtonBase().Key(key).Style(wide, s.Height(kit.TouchReach(h)), s.Padding(0, 9, 0, 10), s.Radius(8), s.Gap(8), s.Justify(s.Start), middle, stays,
+		s.When(func() bool { return !on() }, kit.Hovered(over)), s.When(func() bool { return held() && !on() }, over), s.When(on, picked)).
+		KeepFocus().FocusRing(false).AccessSelected(on)
+}
+
+// earlier leads to the runs before those that show.
+func (d *pen) earlier(word string, h, size float32) {
+	d.row("earlier", h, live.Just(false), live.Just(false)).Label(word).OnClick(func() { d.ctl.list.more++ }).Children(func() {
+		d.line(word, size, kit.WeightRegular, d.side.Meta)
+	})
 }
 
 // runRow is a run: what it is for and how long it goes on, then its project,
 // its Workflow, the node it is at, and how far it has come.
-func (d *pen) runRow(c *ui.Context, r runRow) {
-	e, id := r.e, r.e.ID
-	row := d.row(c, "run-"+id, r.name, 44, d.ctl.at.run == id, func(bool) {
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				d.line(c, r.name, kit.FontBody, kit.WeightMedium, d.p.Text).Grow(1).MinWidth(0)
-				d.runTime(c, e, kit.FontCaption)
+func (d *pen) runRow(now func() runRow) {
+	ctl := d.ctl
+	live.From(func() [2]string { return [2]string{now().e.ID, now().name} }, func(at [2]string) {
+		id, name := at[0], at[1]
+		menu := "flow-run-" + id
+		row := d.row("run-"+id, 44, live.Of(func() bool { return ctl.at.run == id }), live.Of(func() bool { return ctl.rightMenu == menu })).
+			Label(name).OnClick(func() { ctl.ShowRun(id) }).Children(func() {
+			ui.Column().Style(takesRest, s.Gap(3)).Children(func() {
+				live.From(now, func(r runRow) {
+					ui.Row().Style(wide, s.Gap(6), middle).Children(func() {
+						d.line(name, kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.Grow(1), s.MinWidth(0))
+						d.runTime(r.e, kit.FontCaption)
+					})
+					ui.Row().Style(wide, s.Gap(5), middle).Children(func() { d.runMeta(r, kit.FontCaption) })
+				})
 			})
-			ui.Row(c.Key("meta")).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() { d.runMeta(c, r, kit.FontCaption) })
 		})
-	}).OnClick(func() { d.ctl.ShowRun(id) })
-	menu := "flow-run-" + id
-	d.rowMenu(c, row, menu, r.name, func() []menuItem { return d.runItems(e) })
-	if d.ctl.rightMenu == menu && d.ctl.at.run != id {
-		row.Background(d.p.Hover) // the row the menu is of
-	}
+		d.rowMenu(row, menu, name, func() []menuItem { return d.runItems(now().e) })
+	})
 }
 
 // runTime says that a run waits for the user, how long it has gone on, or
 // how long ago it ended.
-func (d *pen) runTime(c *ui.Context, e *agentchat.FlowEntry, size float32) {
-	word, tone, weight := d.ago(cmp.Or(e.EndedAtMs, e.UpdatedAtMs)), d.side.Meta, kit.WeightRegular
+func (d *pen) runTime(e *agentchat.FlowEntry, size float32) {
+	word, tone, weight := d.age(cmp.Or(e.EndedAtMs, e.UpdatedAtMs)), d.side.Meta, kit.WeightRegular
 	switch {
 	case e.State == agentproto.FlowWaiting:
-		word, tone, weight = d.tx.FlowListWaits(), d.st.Pending, kit.WeightMedium
+		word, tone, weight = d.tx.FlowListWaits, d.st.Pending, kit.WeightMedium
 	case e.State == agentproto.FlowPaused:
-		word = d.tx.FlowRunPaused()
+		word = d.tx.FlowRunPaused
 	case !e.Over():
-		word, tone, weight = d.ago(e.StartedAtMs), d.st.Running, kit.WeightMedium
+		word, tone, weight = d.age(e.StartedAtMs), d.st.Running, kit.WeightMedium
 	}
-	d.line(c, word, size, weight, tone).FontFeatures("tnum").Shrink(0)
+	d.line(word, size, s.Weight(weight), tone).Style(digits, stays)
 }
 
 // runMeta is the second line of a run.
-func (d *pen) runMeta(c *ui.Context, r runRow, size float32) {
+func (d *pen) runMeta(r runRow, size float32) {
 	var words []string
 	add := func(s string) {
 		if s != "" && s != r.name {
@@ -641,17 +701,17 @@ func (d *pen) runMeta(c *ui.Context, r runRow, size float32) {
 	switch {
 	case r.project == "":
 		add(r.e.Owner.Title)
-	case !d.ctl.list.grouped: // else the row stands under its project
-		d.monogram(c, r.project, 12)
+	case !r.under:
+		d.monogram(r.project, 12)
 		add(r.project)
 	}
 	if r.task != "" {
-		if r.project != "" && !d.ctl.list.grouped {
-			d.line(c, r.project, size, kit.WeightRegular, d.side.Meta).Shrink(1).MinWidth(20)
+		if r.project != "" && !r.under {
+			d.line(r.project, size, kit.WeightRegular, d.side.Meta).Style(s.Shrink(1), s.MinWidth(20))
 			words = nil
 		}
-		kit.TaskIcon.DrawView(c, 10, d.side.Meta, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, r.task, size, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(1).MinWidth(28)
+		kit.TaskIcon.DrawView(10, d.side.Meta, sfsymbols.Medium, true).Style(stays)
+		d.line(r.task, size, kit.WeightRegular, d.side.Meta).Style(digits, s.Shrink(1), s.MinWidth(28))
 	} else {
 		add(r.flow)
 	}
@@ -667,9 +727,9 @@ func (d *pen) runMeta(c *ui.Context, r runRow, size float32) {
 		}
 		add(at)
 	}
-	d.line(c, strings.Join(words, " · "), size, kit.WeightRegular, d.side.Meta).Grow(1).Basis(0).MinWidth(0)
+	d.line(strings.Join(words, " · "), size, kit.WeightRegular, d.side.Meta).Style(takesRest)
 	if !r.e.Over() {
-		kit.FlowSteps(c, d.p, d.st, r.e.Steps)
+		kit.FlowSteps(d.p, d.st, r.e.Steps)
 	}
 }
 
@@ -698,53 +758,68 @@ func (d *pen) runItems(e *agentchat.FlowEntry) []menuItem {
 // flowRow is a Workflow: its name and when it ran last, then what it does. The
 // one the page shows and the one under the pointer have their menu in place of
 // the time.
-func (d *pen) flowRow(c *ui.Context, r flowRow) {
-	ctl, t := d.ctl, r.t
-	sid, id := t.ServerID, t.ID
-	on := ctl.at.template == id && (t.BuiltIn || ctl.at.server == sid)
-	menu := "flow-row:" + sid + ":" + id
-	row := d.row(c, "tpl-"+sid+"-"+id, r.name, 42, on, func(over bool) {
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c.Key("top")).FillWidth().Height(16).Gap(6).AlignItems(ui.Center).Children(func() {
-				d.line(c, r.name, kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
-				d.flowTag(c, r)
-				ui.Spacer(c)
-				if on || over || *d.slot() == menu || ctl.rightMenu == menu {
-					more := d.iconButton(c, "more", moreIcon, 20, 14, d.tx.FlowMore(), d.tones.Secondary).Margin(-2, -3)
-					d.menu(c, more, menu, r.name, func() []menuItem { return d.flowItems(t) })
-				} else if r.used > 0 {
-					d.line(c, d.ago(r.used), kit.FontCaption, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
-				}
+func (d *pen) flowRow(now func() flowRow) {
+	ctl := d.ctl
+	type named struct{ server, template, name string }
+	live.From(func() named { r := now(); return named{r.t.ServerID, r.t.ID, r.name} }, func(at named) {
+		name, menu := at.name, "flow-row:"+at.server+":"+at.template
+		items := func() []menuItem { return d.flowItems(now().t) }
+		on := live.Of(func() bool { return ctl.at.template == at.template && (now().t.BuiltIn || ctl.at.server == at.server) })
+		row := d.row("tpl-"+at.server+"-"+at.template, 42, on, live.Of(func() bool { return ctl.rightMenu == menu })).
+			Label(name).OnClick(func() { ctl.ShowWorkflow(at.server, at.template) })
+		over, opened := kit.Over(row), live.Of(func() bool { return *d.slot() == menu || ctl.rightMenu == menu })
+		row.Children(func() {
+			ui.Column().Style(takesRest, s.Gap(2)).Children(func() {
+				ui.Row().Style(wide, s.Height(16), s.Gap(6), middle).Children(func() {
+					d.line(name, kit.FontBody, kit.WeightMedium, d.p.Text).Style(gives)
+					live.From(now, d.flowTag)
+					ui.Spacer()
+					ui.Show(func() bool { return on() || over() || opened() }, func() {
+						more := d.iconButton("more", moreIcon, 20, 14, d.tx.FlowMore(), d.tones.Secondary).Style(s.Margin(-2, -3))
+						d.menu(more, menu, name, items)
+					}, func() { d.flowUsed(now, kit.FontCaption) })
+				})
+				d.flowAbout(now, kit.FontCaption).Style(s.MinWidth(0))
 			})
-			about, tone := d.aboutNow(r)
-			d.line(c, about, kit.FontCaption, kit.WeightRegular, tone).MinWidth(0)
 		})
-	}).OnClick(func() { ctl.ShowWorkflow(sid, id) })
-	d.rowMenu(c, row, menu, r.name, func() []menuItem { return d.flowItems(t) })
-	if ctl.rightMenu == menu && !on {
-		row.Background(d.p.Hover)
-	}
+		d.rowMenu(row, menu, name, items)
+	})
+}
+
+// flowUsed says when a Workflow ran last.
+func (d *pen) flowUsed(now func() flowRow, size float32) {
+	live.From(func() int64 { return now().used }, func(ms int64) {
+		if ms > 0 {
+			d.line(d.age(ms), size, kit.WeightRegular, d.side.Meta).Style(digits, stays)
+		}
+	})
+}
+
+// flowAbout is the second line of a Workflow: what it does, or what the user
+// changed on its canvas and has not said yet where that counts.
+func (d *pen) flowAbout(now func() flowRow, size float32) ui.Element {
+	changed := live.Of(func() string {
+		t := now().t
+		if b := d.ctl.changedBoard(shown{server: t.ServerID, template: t.ID}); b != nil {
+			return d.tx.FlowPlaceLater(b.ed.what)
+		}
+		return ""
+	})
+	about := live.Of(func() string { return now().about })
+	return d.line(func() string { return cmp.Or(changed(), about()) }, size, kit.WeightRegular, d.side.Meta).
+		Style(s.When(func() bool { return changed() != "" }, s.TextColor(d.st.Pending)))
 }
 
 // flowTag says that a Workflow comes with Kong, or which computer keeps it.
-func (d *pen) flowTag(c *ui.Context, r flowRow) {
+func (d *pen) flowTag(r flowRow) {
 	switch {
 	case r.t.BuiltIn:
-		ui.Row(c.Key("tag")).Padding(1, 5).Radius(4).Background(d.p.Text.Alpha(.055)).Shrink(0).Children(func() {
-			d.line(c, d.tx.FlowListBuiltIn(), kit.FontMicro, kit.WeightMedium, d.side.Meta)
+		ui.Row().Style(s.Padding(1, 5), s.Radius(4), s.Background(d.p.Text.Alpha(.055)), stays).Children(func() {
+			d.line(d.tx.FlowListBuiltIn(), kit.FontMicro, kit.WeightMedium, d.side.Meta)
 		})
 	case r.host != "":
-		d.line(c, r.host, kit.FontCaption, kit.WeightRegular, d.side.Meta).Shrink(1).MinWidth(0)
+		d.line(r.host, kit.FontCaption, kit.WeightRegular, d.side.Meta).Style(gives)
 	}
-}
-
-// aboutNow is the second line of a Workflow: what it does, or what the user
-// changed on its canvas and has not said yet where that counts.
-func (d *pen) aboutNow(r flowRow) (string, ui.Color) {
-	if b := d.ctl.changedBoard(shown{server: r.t.ServerID, template: r.t.ID}); b != nil {
-		return d.tx.FlowPlaceLater(b.ed.what), d.st.Pending
-	}
-	return r.about, d.side.Meta
 }
 
 // runName is what a run is called in the list: what it belongs to, or its
@@ -759,7 +834,7 @@ func runName(tx locales.Messages, e *agentchat.FlowEntry) string {
 }
 
 // runWords say in a line where a run stands.
-func (d *pen) runWords(e *agentchat.FlowEntry) (words string, tone ui.Color) {
+func (d *pen) runWords(e *agentchat.FlowEntry) (words string, tone s.Color) {
 	tx, tone := d.tx, d.side.Meta
 	at := ""
 	if len(e.At) > 0 {
@@ -802,21 +877,21 @@ func (d *pen) templateName(e *agentchat.FlowEntry) string {
 }
 
 // runMark is the small mark of where a run stands.
-func (d *pen) runMark(c *ui.Context, e *agentchat.FlowEntry) {
-	ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
+func (d *pen) runMark(e *agentchat.FlowEntry) {
+	ui.Box().Style(square(16, 16)).Children(func() {
 		switch e.State {
 		case agentproto.FlowWaiting:
-			ui.Image(c, askMark).Size(15, 15).TextColor(d.st.Pending)
+			ui.Image(askMark).Style(s.Width(15), s.Height(15), s.TextColor(d.st.Pending))
 		case agentproto.FlowPaused:
-			ui.Image(c, pauseMark).Size(14, 14).TextColor(d.p.Text.Alpha(.42))
+			ui.Image(pauseMark).Style(s.Width(14), s.Height(14), s.TextColor(d.p.Text.Alpha(.42)))
 		case agentproto.FlowOver:
 			if e.EndedHow == agentproto.FlowStopped {
-				ui.Image(c, endMark).Size(14, 14).TextColor(d.p.Text.Alpha(.42))
+				ui.Image(endMark).Style(s.Width(14), s.Height(14), s.TextColor(d.p.Text.Alpha(.42)))
 				return
 			}
-			ui.Image(c, doneMark).Size(14, 14).TextColor(d.p.Success)
+			ui.Image(doneMark).Style(s.Width(14), s.Height(14), s.TextColor(d.p.Success))
 		default:
-			kit.RenderPixelOrbitSpinner(c, 11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
+			kit.RenderPixelOrbitSpinner(11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
 		}
 	})
 }

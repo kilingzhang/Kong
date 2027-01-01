@@ -206,7 +206,7 @@ func TestBotRoomCardOnAPhone(t *testing.T) {
 	s.a.rooms().HandleServerEvent(localServerID, raw)
 	openDesktopBotChat(s.a, s.gw, s.tt, "", botRoomTurn())
 	s.settle()
-	tx := s.a.msg()
+	tx := s.a.tx()
 	if !s.tt.HasText("Upload timeouts") || !s.tt.HasText(tx.RoomMemberAsksFmt("Mira", "Raise the proxy limit")) {
 		t.Fatalf("the phone shows no room card; texts=%v", s.tt.Texts())
 	}
@@ -391,7 +391,7 @@ func TestAQuestionIsAnsweredInTheChat(t *testing.T) {
 	}
 
 	// The question is still open here, so a plain message answers it too.
-	if box, _ := tt.Access(tx.RoomComposerLabel()); box.Placeholder != tx.RoomReplyingFmt("Mira") {
+	if box, _ := tt.AccessNamed(tx.RoomComposerLabel()); box.Placeholder != tx.RoomReplyingFmt("Mira") {
 		t.Fatal("the composer does not say that a message answers Mira")
 	}
 	if err := tt.Click(tx.RoomComposerLabel()); err != nil {
@@ -419,7 +419,7 @@ func TestAQuestionIsAnsweredInTheChat(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Live too"); ok {
 		t.Error("an answered question still offers its answers")
 	}
-	if box, _ := tt.Access(tx.RoomComposerLabel()); box.Placeholder != tx.RoomComposerPlaceholder() || !tt.HasText("Staging only") {
+	if box, _ := tt.AccessNamed(tx.RoomComposerLabel()); box.Placeholder != tx.RoomComposerPlaceholder() || !tt.HasText("Staging only") {
 		t.Errorf("the answer is not in the chat, or a message still answers Mira; texts=%v", tt.Texts())
 	}
 }

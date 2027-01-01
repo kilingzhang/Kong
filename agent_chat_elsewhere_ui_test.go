@@ -35,7 +35,7 @@ func newChatElsewhere(t *testing.T) (*devicePair, string) {
 	d.livesOnBuildBox(sentSession("sess-away", deviceTestProj, "Works in this Mac's folder", deviceTestThisHostID))
 	id := "@" + deviceTestNodeID + "/sess-away"
 	d.a.chatCtrl().SwitchBlockSession(d.blk, id)
-	d.tt.SetSize(1280, 800)
+	d.tt.Resize(1280, 800)
 	d.tt.Frame()
 	return d, id
 }
@@ -163,12 +163,12 @@ func TestAMessageWaitingForTheFilesSaysWhichComputer(t *testing.T) {
 	}
 	c.SwitchBlockSession(d.blk, "sess-in")
 	c.ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: "sess-in", Type: "queue_updated", QueuedTurns: queue})
-	want := d.a.msg().ChatFilesSlowFmt("laptop")
+	want := d.a.tx().ChatFilesSlowFmt("laptop")
 	for _, size := range []struct {
 		name string
-		w, h int
+		w, h float32
 	}{{"desktop", 1280, 800}, {"narrow", 560, 800}} {
-		d.tt.SetSize(size.w, size.h)
+		d.tt.Resize(size.w, size.h)
 		for range 4 {
 			d.tt.Frame()
 		}
@@ -238,7 +238,7 @@ func TestReplyShowsPicturesOfBothComputers(t *testing.T) {
 			t.Errorf("%q is not shown: %q", name, d.tt.Texts())
 		}
 	}
-	if missing := d.a.msg().FilePreviewNotFoundTitle(); d.tt.HasText(missing) {
+	if missing := d.a.tx().FilePreviewNotFoundTitle(); d.tt.HasText(missing) {
 		t.Errorf("a picture reads %q", missing)
 	}
 }

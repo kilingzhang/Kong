@@ -36,7 +36,7 @@ func newProposalScene(t *testing.T, prop agentproto.SessionProposalMeta) *propos
 			{ID: agentproto.SessionProposalTurnItemID("prop-1"), Kind: agentproto.TurnItemKindSessionProposal, Status: prop.Status, SessionProposal: &prop},
 		},
 	}}})
-	s.tt.SetSize(1180, 820)
+	s.tt.Resize(1180, 820)
 	settleTasks(s.tt.Tester)
 	return s
 }
@@ -53,7 +53,7 @@ func (s *proposalScene) press(name string) {
 	if at == nil {
 		s.Fatalf("nothing to press named %q; texts=%v", name, s.tt.Texts())
 	}
-	s.tt.ClickAt(at.Bounds.X+at.Bounds.W/2, at.Bounds.Y+at.Bounds.H/2)
+	s.tt.ClickAt(ui.Point{X: at.Bounds.X + at.Bounds.W/2, Y: at.Bounds.Y + at.Bounds.H/2})
 	settleTasks(s.tt.Tester)
 }
 
@@ -76,7 +76,7 @@ func (s *proposalScene) started() string {
 // started the person can pick another one, on another computer.
 func TestPickWhoWorksOnASuggestedSession(t *testing.T) {
 	s := newProposalScene(t, agentproto.SessionProposalMeta{UseWorktree: true, BranchName: "fix/worktree-flake", ProjectRoot: "/Users/someone/Kong"})
-	tx := s.a.msg()
+	tx := s.a.tx()
 	s.waits("GPT Shared · Medium")
 	shotTasks(s.tt.Tester, "proposal")
 
@@ -101,7 +101,7 @@ func TestPickWhoWorksOnASuggestedSession(t *testing.T) {
 func TestStartASuggestedSessionAsItIs(t *testing.T) {
 	s := newProposalScene(t, agentproto.SessionProposalMeta{ServerID: "Build-Box", Agent: agentproto.EngineClaude, Model: "opus-remote", ReasoningEffort: "low"})
 	s.waits("build-box · Opus Remote · Low")
-	s.press(s.a.msg().SessionProposalStart())
+	s.press(s.a.tx().SessionProposalStart())
 	if got := s.started(); got != `{"choice":null,"proposal_id":"prop-1"}` {
 		t.Errorf("started with %s", got)
 	}

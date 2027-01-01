@@ -4,33 +4,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 // SessionDragRef identifies a dragged sidebar session card across local and remote hosts.
 type SessionDragRef interface {
 	SidebarDragIdentity() (rawID, serverOrHostID string)
-}
-
-type sidebarRowRole int
-
-const (
-	rowRoleDefault sidebarRowRole = iota
-	rowStandalone
-	rowFamilyParent
-	rowFamilyChild
-)
-
-type sidebarDragFrame struct {
-	isDraggingAny    bool
-	activeSessionID  string
-	sourceRootID     string
-	hoverCollapsedID string
-	listDetachOver   bool
 }
 
 // SidebarGroupMutation describes a validated session folder group or detach update.
@@ -41,8 +22,6 @@ type SidebarGroupMutation struct {
 	TargetID      string
 	UnpinChild    bool
 }
-
-const sidebarSpringExpandDelay = 450 * time.Millisecond
 
 func rawSessionID(sessionID string) string {
 	_, raw := kit.SplitServerEntityID(strings.TrimSpace(sessionID))
@@ -60,15 +39,15 @@ func findSessionByID(sessions []agentproto.Session, id string) (agentproto.Sessi
 
 func buildRawSessionMap(sessions []agentproto.Session) map[string]agentproto.Session {
 	byRaw := make(map[string]agentproto.Session, len(sessions))
-	for _, s := range sessions {
-		raw := rawSessionID(s.ID)
+	for _, sess := range sessions {
+		raw := rawSessionID(sess.ID)
 		if raw == "" {
 			continue
 		}
-		if existing, ok := byRaw[raw]; ok && !existing.IsHiddenChild() && s.IsHiddenChild() {
+		if existing, ok := byRaw[raw]; ok && !existing.IsHiddenChild() && sess.IsHiddenChild() {
 			continue
 		}
-		byRaw[raw] = s
+		byRaw[raw] = sess
 	}
 	return byRaw
 }
@@ -177,7 +156,7 @@ func ResolveSidebarSessionGroupMutation(
 	}, true
 }
 
-func (s *Controller) resolveDragRefSessionID(ref SessionDragRef) string {
+func (ctl *Controller) resolveDragRefSessionID(ref SessionDragRef) string {
 	if ref == nil {
 		return ""
 	}
@@ -186,13 +165,10 @@ func (s *Controller) resolveDragRefSessionID(ref SessionDragRef) string {
 	if rawID == "" {
 		return ""
 	}
-	if id := s.h.ResolveSessionDragTarget(rawID, serverOrHostID); id != "" {
+	if id := ctl.h.ResolveSessionDragTarget(rawID, serverOrHostID); id != "" {
 		return id
 	}
-	if cur := s.shelves.Drag.SessionID; cur != "" && rawSessionID(cur) == rawID {
-		return cur
-	}
-	for _, sess := range s.h.IndexSessions() {
+	for _, sess := range ctl.h.IndexSessions() {
 		if rawSessionID(sess.ID) == rawID {
 			return sess.ID
 		}
@@ -200,13 +176,13 @@ func (s *Controller) resolveDragRefSessionID(ref SessionDragRef) string {
 	return rawID
 }
 
-func (s *Controller) isGroupedChildSession(sessionID string) (rootID string, ok bool) {
+func (ctl *Controller) isGroupedChildSession(sessionID string) (rootID string, ok bool) {
 	if sessionID == "" {
 		return "", false
 	}
-	cache := &s.shelves.SidebarBucketsCache
-	if !cache.Valid || cache.Sig != s.BucketsSignature() {
-		s.FamilyBuckets(time.Now())
+	cache := &ctl.shelves.SidebarBucketsCache
+	if !cache.Valid || cache.Sig != ctl.BucketsSignature() {
+		ctl.FamilyBuckets(time.Now())
 	}
 	for _, bucket := range [][]SessionFamily{
 		cache.WorkingFamilies,
@@ -227,11 +203,11 @@ func (s *Controller) isGroupedChildSession(sessionID string) (rootID string, ok 
 	return "", false
 }
 
-func (s *Controller) canDropSessionIntoFamily(draggedID, targetRootID string) bool {
+func (ctl *Controller) canDropSessionIntoFamily(draggedID, targetRootID string) bool {
 	if draggedID == "" || targetRootID == "" || draggedID == targetRootID {
 		return false
 	}
-	sessions := s.h.IndexSessions()
+	sessions := ctl.h.IndexSessions()
 	child, okChild := findSessionByID(sessions, draggedID)
 	target, okTarget := findSessionByID(sessions, targetRootID)
 	if !okChild || !okTarget || child.IsHiddenChild() || target.IsHiddenChild() {
@@ -240,7 +216,7 @@ func (s *Controller) canDropSessionIntoFamily(draggedID, targetRootID string) bo
 	if (child.SettledAt != nil) != (target.SettledAt != nil) {
 		return false
 	}
-	if curRoot, grouped := s.isGroupedChildSession(draggedID); grouped && curRoot == targetRootID {
+	if curRoot, grouped := ctl.isGroupedChildSession(draggedID); grouped && curRoot == targetRootID {
 		return false
 	}
 	rawChild := rawSessionID(child.ID)
@@ -248,248 +224,15 @@ func (s *Controller) canDropSessionIntoFamily(draggedID, targetRootID string) bo
 	if rawChild == "" || rawTarget == "" || rawChild == rawTarget {
 		return false
 	}
-	return !SidebarGroupCreatesCycle(sessions, s.h.SidebarSessionGroups(), rawChild, rawTarget)
+	return !SidebarGroupCreatesCycle(sessions, ctl.h.SidebarSessionGroups(), rawChild, rawTarget)
 }
 
-func (s *Controller) ensureFamilyExpanded(parentID string) {
+func (ctl *Controller) ensureFamilyExpanded(parentID string) {
 	if parentID == "" {
 		return
 	}
-	if s.shelves.FamilyExpanded == nil {
-		s.shelves.FamilyExpanded = make(map[string]bool)
+	if ctl.shelves.FamilyExpanded == nil {
+		ctl.shelves.FamilyExpanded = make(map[string]bool)
 	}
-	s.shelves.FamilyExpanded[parentID] = true
-}
-
-func (s *Controller) attachFamilyCardDropTarget(
-	c *ui.Context,
-	card ui.Element,
-	fam SessionFamily,
-	cardRadius float32,
-	p kit.Palette,
-	expanded bool,
-	drag *sidebarDragFrame,
-) bool {
-	if s.h.UseTouchUI(c) {
-		return false
-	}
-	if ref, dropped := ui.Drop[SessionDragRef](card); dropped {
-		if dragID := s.resolveDragRefSessionID(ref); s.canDropSessionIntoFamily(dragID, fam.Parent.ID) {
-			s.h.TouchHapticSelection(c)
-			s.ensureFamilyExpanded(fam.Parent.ID)
-			s.h.SetSidebarSessionGroup(dragID, fam.Parent.ID)
-		}
-	}
-	overRef, over := ui.DragOver[SessionDragRef](card)
-	if !over {
-		return false
-	}
-	dragID := s.resolveDragRefSessionID(overRef)
-	if !s.canDropSessionIntoFamily(dragID, fam.Parent.ID) {
-		return false
-	}
-	if !expanded && drag != nil {
-		drag.hoverCollapsedID = fam.Parent.ID
-	}
-	card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		pt.Fill(r, p.Accent.Alpha(0.08), cardRadius)
-		pt.Stroke(r, p.Accent.Alpha(0.80), cardRadius, 1.5)
-	})
-	return true
-}
-
-func (s *Controller) attachStandaloneRowDropTarget(
-	c *ui.Context,
-	row ui.Element,
-	sess agentproto.Session,
-	rowRadius float32,
-	p kit.Palette,
-) bool {
-	if s.h.UseTouchUI(c) {
-		return false
-	}
-	if ref, dropped := ui.Drop[SessionDragRef](row); dropped {
-		if dragID := s.resolveDragRefSessionID(ref); s.canDropSessionIntoFamily(dragID, sess.ID) {
-			s.h.TouchHapticSelection(c)
-			s.ensureFamilyExpanded(sess.ID)
-			s.h.SetSidebarSessionGroup(dragID, sess.ID)
-		}
-	}
-	overRef, over := ui.DragOver[SessionDragRef](row)
-	if !over {
-		return false
-	}
-	dragID := s.resolveDragRefSessionID(overRef)
-	if !s.canDropSessionIntoFamily(dragID, sess.ID) {
-		return false
-	}
-	row.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		pt.Fill(r, p.Accent.Alpha(0.08), rowRadius)
-		pt.Stroke(r, p.Accent.Alpha(0.80), rowRadius, 1.5)
-	})
-	return true
-}
-
-func (s *Controller) renderSidebarStandaloneDropBadge(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	rowH float32,
-) {
-	badgeH := min(float32(20), max(float32(18), rowH-6))
-	bg := s.h.AgentSurfaces(t, p).PopoverBg
-	bg.A = 250
-	bg = bg.Mix(p.Accent, 0.14)
-	bg.A = 250
-	ui.Row(c.Key("sidebar-drop-group-badge")).
-		Absolute().Right(6).Top((rowH-badgeH)/2).Height(badgeH).
-		Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
-		Background(bg).Border(0.75, p.Accent.Alpha(0.55)).
-		IgnoreInput(true).Children(func() {
-		ui.Box(c).Size(12, 12).Center().Scale(0.75, 0.75).Shrink(0).Children(func() {
-			kit.AgentFolderIcon.StandardView(c, p.Accent)
-		})
-		ui.Text(c, tx.SidebarFamilyDropGroupBadge()).
-			FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-			TextColor(p.Accent).SingleLine().Shrink(0)
-	})
-}
-
-func (s *Controller) attachSidebarListDetachTarget(c *ui.Context, listWrap ui.Element, drag *sidebarDragFrame) {
-	if s.h.UseTouchUI(c) {
-		return
-	}
-	if ref, dropped := ui.Drop[SessionDragRef](listWrap); dropped {
-		if dragID := s.resolveDragRefSessionID(ref); dragID != "" {
-			if _, grouped := s.isGroupedChildSession(dragID); grouped {
-				s.h.TouchHapticSelection(c)
-				s.h.SetSidebarSessionGroup(dragID, "")
-			}
-		}
-	}
-	if ref, over := ui.DragOver[SessionDragRef](listWrap); over {
-		if dragID := s.resolveDragRefSessionID(ref); dragID != "" {
-			if _, grouped := s.isGroupedChildSession(dragID); grouped && drag != nil {
-				drag.listDetachOver = true
-			}
-		}
-	}
-}
-
-func (s *Controller) renderSidebarDetachDropZone(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	drag *sidebarDragFrame,
-) {
-	if s.h.UseTouchUI(c) {
-		return
-	}
-	active := drag.sourceRootID != ""
-	releasing := !active && s.shelves.Drag.SourceRootID != ""
-	if !active && !releasing {
-		return
-	}
-	zone := ui.Row(c.Key("sidebar-detach-drop-zone")).
-		Absolute().Left(6).Right(6).Bottom(6).Height(34).Radius(10).
-		Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.Center)
-	if releasing {
-		zone.Opacity(0)
-	}
-	if ref, dropped := ui.Drop[SessionDragRef](zone); dropped {
-		if dragID := s.resolveDragRefSessionID(ref); dragID != "" {
-			if _, grouped := s.isGroupedChildSession(dragID); grouped {
-				s.h.TouchHapticSelection(c)
-				s.h.SetSidebarSessionGroup(dragID, "")
-			}
-		}
-	}
-	pillOver := false
-	if ref, over := ui.DragOver[SessionDragRef](zone); over {
-		if dragID := s.resolveDragRefSessionID(ref); dragID != "" {
-			if _, grouped := s.isGroupedChildSession(dragID); grouped {
-				pillOver = true
-			}
-		}
-	}
-	if releasing {
-		return
-	}
-	highlighted := drag.listDetachOver || pillOver
-	surf := s.h.AgentSurfaces(t, p)
-	bg := surf.PopoverBg
-	bg.A = 248
-	borderCol := surf.PopoverBorder
-	borderW := float32(0.75)
-	tone := kit.AgentSidebarTextTones(t, p).Section
-	label := tx.SidebarFamilyDragOutHint()
-	if highlighted {
-		bg = bg.Mix(p.Accent, 0.14)
-		bg.A = 252
-		borderCol = p.Accent.Alpha(0.85)
-		borderW = 1.5
-		tone = p.Accent
-		label = tx.SidebarFamilyReleaseToRemove()
-	}
-	zone.Background(bg).Border(borderW, borderCol).
-		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18))
-	zone.Children(func() {
-		kit.AgentFolderRemoveIcon.StandardView(c, tone).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-			TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
-	})
-}
-
-func (s *Controller) reconcileSidebarDragState(c *ui.Context, drag *sidebarDragFrame) {
-	if drag == nil {
-		return
-	}
-	wasDragging := s.shelves.Drag.SessionID != ""
-	if drag.activeSessionID == "" {
-		if wasDragging {
-			s.shelves.Drag = SidebarDragState{}
-			c.Invalidate()
-		}
-		return
-	}
-	s.shelves.Drag.SessionID = drag.activeSessionID
-	s.shelves.Drag.SourceRootID = drag.sourceRootID
-	if drag.hoverCollapsedID == "" {
-		s.shelves.Drag.HoverTargetID = ""
-		s.shelves.Drag.HoverSince = time.Time{}
-		return
-	}
-	if s.shelves.Drag.HoverTargetID != drag.hoverCollapsedID {
-		s.shelves.Drag.HoverTargetID = drag.hoverCollapsedID
-		s.shelves.Drag.HoverSince = c.Now()
-		c.After(sidebarSpringExpandDelay)
-		return
-	}
-	elapsed := c.Now().Sub(s.shelves.Drag.HoverSince)
-	if elapsed >= sidebarSpringExpandDelay {
-		s.ensureFamilyExpanded(drag.hoverCollapsedID)
-		s.shelves.Drag.HoverTargetID = ""
-		s.shelves.Drag.HoverSince = time.Time{}
-		c.Invalidate()
-		return
-	}
-	c.After(sidebarSpringExpandDelay - elapsed)
-}
-
-func (s *Controller) trackDraggingRow(row, btn ui.Element, rc *sidebarRowRenderCtx) {
-	if !btn.Dragging() {
-		return
-	}
-	row.Opacity(0.42)
-	if s.shelves.HoverCard.SessionID == rc.sess.ID {
-		s.shelves.HoverCard = SidebarHoverCardState{}
-	}
-	if rc.drag != nil {
-		rc.drag.activeSessionID = rc.sess.ID
-		if rc.rowRole == rowFamilyChild {
-			rc.drag.sourceRootID = rc.familyRootID
-		}
-	}
+	ctl.shelves.FamilyExpanded[parentID] = true
 }

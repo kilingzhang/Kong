@@ -1,63 +1,49 @@
 package chat
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	outboxui "kong/internal/ui/chat/outbox"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-// unsentMessageOpts says how messages that wait to be sent look at the end of
-// a chat: like the ones that are sent, so nothing jumps once they are.
-func (a *Controller) unsentMessageOpts(rc *chatPaneRenderCtx) outboxui.RenderOpts {
-	blk, sess, pv := rc.Blk, rc.Sess, rc.Pv
-	root := a.agentBlockProjectRoot(blk.ID, sess.ID)
-	var speaker func(c *ui.Context, message func())
-	if sess.IsBotChat() {
-		speaker = func(c *ui.Context, message func()) { a.renderBotSpeaker(c, rc, true, true, message) }
-	}
-	return outboxui.RenderOpts{
-		RenderSpeaker:  speaker,
-		Palette:        rc.P,
-		SecondaryColor: rc.Tones.Secondary,
-		Tx:             rc.Tx,
-		BlockID:        blk.ID,
-		SessionID:      sess.ID,
-		RenderMarkdown: func(c *ui.Context, src string, tone ui.Color) ui.Element {
-			return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-				BlockID: blk.ID, ProjectRoot: root, Tx: rc.Tx,
-				Source: src, Style: AgentMarkdownUserStyle, Tone: tone,
-			})
-		},
-		RenderBody: func(c *ui.Context, body ui.Element, item outboxui.Entry) bool {
-			if pv != nil && pv.ScrollAnchor.PinnedTopStageKey == "outbox-"+item.ID {
-				body.Bind(&pv.ScrollAnchor.PinnedTopMsgHandle)
+// unsentMessages says how messages that wait to be sent look at the end of a
+// chat: like the ones that are sent, so nothing jumps once they are.
+func (cp chatPane) unsentMessages() outboxui.RenderOpts {
+	o := outboxui.RenderOpts{
+		Palette: cp.P, SecondaryColor: cp.Tones.Secondary, Tx: cp.Tx, BlockID: cp.Blk.ID, SessionID: cp.sid(),
+		RenderBody: func(body ui.Element, entry outboxui.Entry) bool {
+			draw := func(l look) {
+				userMessage{look: l, Pv: cp.Pv, Sv: cp.Sv, At: cp.AgentMessageLocation(cp.Blk.ID, cp.Root), Item: unsentItem(entry)}.render()
 			}
-			args := agentUserMsgBodyArgs{
-				Tones: rc.Tones, P: rc.P, Tx: rc.Tx, Sv: rc.Sv, Pv: pv,
-				location: a.AgentMessageLocation(blk.ID, root),
-				Item: &AgentRenderItem{
-					ID:          item.ID,
-					UIKey:       "outbox-" + item.ID,
-					Kind:        "user",
-					Text:        item.Prompt,
-					Attachments: item.Attachments,
-					Media:       item.Media,
-					Skills:      item.Skills,
-					Mentions:    item.Mentions,
-				},
-			}
-			if !sess.IsBotChat() {
-				a.renderAgentUserMessageBody(c, body, args)
+			if !cp.Bot {
+				body.Children(func() { draw(cp.look) })
 				return true
 			}
-			kit.PaintUserBubble(c, body)
+			kit.PaintUserBubble(body)
 			body.Children(func() {
-				a.darkScope(c, func(_ *ui.Theme, p kit.Palette, tones kit.AgentTones) {
-					args.P, args.Tones = p, tones
-					a.renderAgentUserMessageBody(c, ui.Box(c).MinWidth(0), args)
-				})
+				cp.inUserBubble(func(l look) { ui.Box().Style(s.MinWidth(0)).Children(func() { draw(l) }) })
 			})
 			return true
 		},
 	}
+	if cp.Bot {
+		o.RenderSpeaker = func(message func()) { cp.botSpeaker(true, live.Just(true), message) }
+	}
+	return o
+}
+
+func unsentItem(entry outboxui.Entry) *AgentRenderItem {
+	return &AgentRenderItem{
+		ID: entry.ID, UIKey: "outbox-" + entry.ID, Kind: "user", Text: entry.Prompt,
+		Attachments: entry.Attachments, Media: entry.Media, Skills: entry.Skills, Mentions: entry.Mentions,
+	}
+}
+
+// inUserBubble draws on the dark of the user's bubble, which it has in both
+// themes.
+func (l look) inUserBubble(draw func(l look)) {
+	kit.InUserBubble(l.Host.ThemePalette(true, kit.Colors(true)), func(*ui.Theme, kit.Palette) { draw(l.lookHere()) })
 }

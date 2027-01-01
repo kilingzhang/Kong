@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const phoneW, phoneH = 393, 852
@@ -22,36 +24,36 @@ func showPhone(t *testing.T, a *fakeApp) *screen {
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: phoneW, h: phoneH}
-	var scroll ui.ScrollState
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
+	scroll := ui.NewScrollState()
+	s.draw(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, func(th *ui.Theme, p kit.Palette) {
 		back := kit.PhonePageCanvas(th.Dark, p)
-		args := Args{Theme: th, Palette: p, Tx: tx, W: phoneW, H: phoneH}
-		ui.Column(c.Key("root")).Fill().Background(back).Children(func() {
-			ui.Row(c.Key("bar")).FillWidth().Height(52).Padding(0, 14).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if ctl.Opened() {
-					ui.ButtonBase(c.Key("back")).Size(36, 36).Center().Label(tx.NavBack()).OnClick(func() { ctl.Show("") }).Children(func() {
-						kit.NavBackIcon.StandardView(c, p.Text)
+		args, side := s.args(th, p), live.Just[float32](14)
+		ui.Column().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(back)).Children(func() {
+			ui.Row().Key("bar").Style(style.Width(style.Fill), style.Height(52), style.Padding(0, 14), style.Gap(10), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				word := func(text string, size float32, tone style.Color) {
+					ui.Text(text).Style(style.FontSize(size), style.FontWeight(kit.WeightStrong), style.TextColor(tone))
+				}
+				live.Show(ctl.Opened, func() {
+					ui.ButtonBase().Key("back").Style(style.Width(36), style.Height(36), style.Align(style.Center), style.Justify(style.Center)).Label(tx.NavBack()).OnClick(func() { ctl.Show("") }).Children(func() {
+						kit.NavBackIcon.StandardView(p.Text)
 					})
-					ui.Text(c, tx.FlowTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-					return
-				}
-				ui.Text(c, tx.IssuesTitle()).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text.Alpha(.34))
-				ui.Text(c, tx.FlowTitle()).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
+					word(tx.FlowTitle(), kit.FontHeading, p.Text)
+				}, func() {
+					word(tx.IssuesTitle(), kit.FontDisplay, p.Text.Alpha(.34))
+					word(tx.FlowTitle(), kit.FontDisplay, p.Text)
+				})
 			})
-			ui.Box(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				if ctl.Opened() {
-					ctl.RenderPage(c, PageArgs{Args: args, Back: back, Phone: true})
-				} else {
-					ctl.RenderPhoneTab(c, PhoneArgs{Args: args, Left: 14, Right: 14, Bottom: 90, Scroll: &scroll})
-				}
+			ui.Box().Key("body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				live.Show(ctl.Opened, func() {
+					none := live.Just[float32](0)
+					ctl.RenderPage(PageArgs{Args: args, HeaderH: none, Left: none, Right: none, Back: live.Just(back), Phone: true})
+				}, func() {
+					ctl.RenderPhoneTab(PhoneArgs{Args: args, Left: side, Right: side, Bottom: live.Just[float32](90), Scroll: scroll})
+				})
 			})
 		})
-		ctl.RenderDialogs(c, args)
-	}, phoneW, phoneH, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
-	a.screen = s
-	s.settle()
+		ctl.RenderDialogs(args)
+	})
 	return s
 }
 
@@ -183,20 +185,20 @@ func TestARunIsFollowedOnThePhone(t *testing.T) {
 	s.press(tx.FlowFit())
 	at := b.view
 	r := s.canvas()
-	s.FingerDown(r.X+300, r.Y+r.H-120)
+	s.FingerDown(ui.Point{X: r.X + 300, Y: r.Y + r.H - 120})
 	s.Frame()
-	s.FingerMove(r.X+180, r.Y+r.H-120)
+	s.FingerMove(ui.Point{X: r.X + 180, Y: r.Y + r.H - 120})
 	s.Frame()
-	s.FingerUp(r.X+180, r.Y+r.H-120)
+	s.FingerUp(ui.Point{X: r.X + 180, Y: r.Y + r.H - 120})
 	s.settle()
 	if b.view.OX >= at.OX || b.sel != "" {
 		t.Fatalf("a finger moved the canvas from %v to %v, and picked %q", at.OX, b.view.OX, b.sel)
 	}
 	s.press(tx.FlowFit())
 	x, y := s.at("build", .5, .25)
-	s.FingerDown(x, y)
+	s.FingerDown(ui.Point{X: x, Y: y})
 	s.Frame()
-	s.FingerUp(x, y)
+	s.FingerUp(ui.Point{X: x, Y: y})
 	s.settle()
 	if b.sel != "build" {
 		t.Fatalf("a tap on a node picked %q", b.sel)
@@ -359,19 +361,19 @@ func TestAWorkflowIsChangedOnThePhone(t *testing.T) {
 	x, y := s.at("build", .5, .5)
 	nx, ny := b().node("build").place()
 	at := b().view
-	s.FingerDown(x, y)
+	s.FingerDown(ui.Point{X: x, Y: y})
 	s.Frame()
-	s.FingerMove(x-60, y)
+	s.FingerMove(ui.Point{X: x - 60, Y: y})
 	s.Frame()
-	s.FingerUp(x-60, y)
+	s.FingerUp(ui.Point{X: x - 60, Y: y})
 	s.settle()
 	if px, py := b().node("build").place(); px != nx || py != ny || b().view.OX >= at.OX {
 		t.Fatalf("a finger on a node moved it from %v,%v to %v,%v, and the view from %v to %v", nx, ny, px, py, at.OX, b().view.OX)
 	}
 	x, y = s.exit("build")
-	s.FingerDown(x-2, y)
+	s.FingerDown(ui.Point{X: x - 2, Y: y})
 	s.Frame()
-	s.FingerUp(x-2, y)
+	s.FingerUp(ui.Point{X: x - 2, Y: y})
 	s.settle()
 	if b().menu != nil || b().sel != "build" {
 		t.Fatalf("a tap on the exit of a node opened the kinds: %v, and picked %q", b().menu != nil, b().sel)

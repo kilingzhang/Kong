@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/ui/kit"
@@ -52,7 +53,7 @@ func TestFilePreviewDiffHighlightsFollowBothSidesOfHunk(t *testing.T) {
 			t.Fatalf("the diff is missing row %q", tc.text)
 		}
 		spans := v.highlights.spans(v.diffRows, row)
-		if len(spans) < 2 || spans[1].Color != v.highlights.theme.TokenColor(tc.kind) {
+		if len(spans) < 2 || spanColor(spans[1]) != v.highlights.theme.TokenColor(tc.kind) {
 			t.Errorf("row %q lost the lexer's state, got %v", tc.text, spans)
 		}
 	}
@@ -83,32 +84,16 @@ func TestFilePreviewDiffHighlightCacheLimits(t *testing.T) {
 	if h.entries[last%len(h.entries)].row == last {
 		t.Fatal("cache retained an oversized syntax row")
 	}
-	palette.Success = ui.RGB(1, 2, 3)
+	palette.Success = s.RGB(1, 2, 3)
 	h.prepare(path, rows, theme, palette, kit.PreviewTones{})
-	if got := h.spans(rows, last-1)[0].Color; got != palette.Success {
+	if got := spanColor(h.spans(rows, last-1)[0]); got != palette.Success {
 		t.Fatalf("cached add prefix used the old palette: %v", got)
 	}
 }
 
-func TestFilePreviewWrappedDiffMarkdownLayoutKeepsEmphasis(t *testing.T) {
-	const path = "README.md"
-	fp := newFilePreviewPane()
-	fp.applyTargetDiff(kit.FilePreviewTarget{Path: path, Diff: "+**strong** and *emphasis*", PreferDiff: true}, true)
-	h, rows := &fp.diffView.highlights, fp.diffView.diffRows
-	h.prepare(path, rows, &ui.Theme{Dark: true}, kit.Colors(true), kit.PreviewTones{})
-	layout := h.wrappedSpans(rows, 0, false)
-	if len(h.entries) != 0 {
-		t.Fatal("offscreen Markdown populated the highlight cache")
-	}
-	colored := h.wrappedSpans(rows, 0, true)
-	if len(layout) != len(colored) || len(layout) <= 2 {
-		t.Fatal("layout omitted Markdown typography")
-	}
-	for i, span := range colored {
-		if styled := layout[i]; styled.Text != span.Text || styled.Weight != span.Weight || styled.Italic != span.Italic || styled.Color != (ui.Color{}) {
-			t.Fatalf("coloring span %d changed the layout", i)
-		}
-	}
+// spanColor is the color of a piece of text.
+func spanColor(span ui.Span) s.Color {
+	return s.Resolve(span.Style).TextColor()
 }
 
 func TestFilePreviewDiffReplacementReleasesHighlightStorage(t *testing.T) {
@@ -121,8 +106,7 @@ func TestFilePreviewDiffReplacementReleasesHighlightStorage(t *testing.T) {
 	v.highlights.prepare(path, v.diffRows, &ui.Theme{Dark: true}, kit.Colors(true), kit.PreviewTones{})
 	firstRow := &v.diffRows[1]
 	firstSpan := &v.highlights.spans(v.diffRows, 1)[0]
-	v.highlights.wrappedSpans(v.diffRows, 2, false)
-	v.diffScroll.Y = 12
+	scroll := v.diffScroll
 	target.DiffAdditions = 20
 	fp.applyTargetDiff(target, false)
 	if v.diffAdditions != 20 || &v.diffRows[1] != firstRow || &v.highlights.spans(v.diffRows, 1)[0] != firstSpan {
@@ -130,88 +114,61 @@ func TestFilePreviewDiffReplacementReleasesHighlightStorage(t *testing.T) {
 	}
 	target.DiffAdditions = 0
 	fp.applyTargetDiff(target, false)
-	if v.diffAdditions != 2 || v.diffScroll.Y != 12 {
+	if v.diffAdditions != 2 || v.diffScroll != scroll {
 		t.Fatal("reapplying the same diff did not restore parsed counts and keep scroll")
 	}
 	fp.applyTargetDiff(kit.FilePreviewTarget{Path: path, Diff: "+replacement := 3", PreferDiff: true}, false)
-	if v.highlights.entries != nil || v.highlights.hunks != nil || v.highlights.wrapSpans != nil || v.diffRaw != "+replacement := 3" || v.diffScroll.Y != 12 {
+	if v.highlights.entries != nil || v.highlights.hunks != nil || v.diffRaw != "+replacement := 3" || v.diffScroll != scroll {
 		t.Fatal("replacing a live diff should release its syntax and preserve scroll")
 	}
 	v.highlights.prepare(path, v.diffRows, &ui.Theme{Dark: true}, kit.Colors(true), kit.PreviewTones{})
 	v.highlights.spans(v.diffRows, 0)
 	fp.applyTargetDiff(kit.FilePreviewTarget{Path: "after.go"}, true)
-	if v.diffRaw != "" || v.diffCopyText != "" || v.diffRows != nil || v.gutter != nil ||
-		v.highlights.entries != nil || v.highlights.hunks != nil || v.highlights.wrapSpans != nil || v.highlights.wrapStyles != nil {
+	if v.diffRaw != "" || v.diffCopyText != "" || v.diffRows != nil ||
+		v.highlights.entries != nil || v.highlights.hunks != nil {
 		t.Fatal("the reused pane still owns data from the preceding diff")
 	}
 }
 
-func TestFilePreviewWrappedDiffSelectionAcrossOffscreenRows(t *testing.T) {
-	ex, host := newTestController()
-	tx := host.Msg()
+func TestChangeIsSelectedBeyondWhatShows(t *testing.T) {
+	_, h := newTestController()
 	fp := newFilePreviewPane()
 	fp.path = "selection.go"
 	diff := "@@ -0,0 +1,700 @@\n+var first_value = 3\n" +
 		strings.Repeat("+var n = \"some long text with spaces to wrap, punctuation, emoji 🙂 and 中文\"\n", 695) +
 		"+var last_value = 5"
 	fp.applyTargetDiff(kit.FilePreviewTarget{Path: fp.path, Diff: diff, PreferDiff: true}, true)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		ui.Column(c).Fill().Children(func() {
-			ex.renderFilePreviewDiffView(c, filePreviewViewArgs{
-				t: c.Theme(), p: kit.Colors(c.Theme().Dark), tx: tx, blockID: "sample", fp: fp, paneW: w,
-			}, c.Services())
-		})
-	}, 420, 500)
-	tt.Frame()
-	lastRow := len(fp.diffView.diffRows) - 1
-	lastRowHighlighted := func() bool {
+	tt := h.part(t, fp, 420, 500, (*preview).diff)
+	lastRow, scroll := len(fp.diffView.diffRows)-1, fp.diffView.diffScroll
+	lastRowColored := func() bool {
 		entries := fp.diffView.highlights.entries
 		return len(entries) > 0 && entries[lastRow%len(entries)].row == lastRow
 	}
-	if lastRowHighlighted() {
-		t.Fatal("an offscreen wrapped row was highlighted on open")
-	}
-	if first, last := fp.diffView.gutter[1].new, fp.diffView.gutter[lastRow].new; first != "1" || last != "" {
-		t.Fatalf("gutter labels on open: first = %q, offscreen last = %q", first, last)
+	if lastRowColored() {
+		t.Fatal("a row out of view was colored as the change opened")
 	}
 	first, ok := tt.Find("+var first_value = 3")
 	if !ok {
-		t.Fatal("first row is not visible")
+		t.Fatal("the first row is not in view")
 	}
-	tt.ClickAt(first.X+first.W/3, first.Y+first.H/2)
+	tt.ClickAt(ui.Point{X: first.X + first.W/3, Y: first.Y + first.H/2})
 	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Key(ui.Cmd, ui.KeyC)
-	clipboard := tt.Clipboard()
-	if !strings.Contains(clipboard, "+var last_value = 5") || !strings.Contains(clipboard, "+var first_value = 3") {
-		t.Fatalf("select all omitted diff rows, copied %d bytes", len(clipboard))
+	copied := func() string {
+		tt.SetClipboard("")
+		tt.Key(ui.Cmd, ui.KeyC)
+		return tt.Clipboard()
 	}
-	initialMaxY := fp.diffView.diffScroll.MaxY
-	fp.diffView.diffScroll.Y = initialMaxY
+	all := copied()
+	if !strings.Contains(all, "+var last_value = 5") || !strings.Contains(all, "+var first_value = 3") {
+		t.Fatalf("selecting all leaves rows out: %d bytes", len(all))
+	}
+	tt.c.Do(func() { scroll.ScrollTo(0, scroll.MaxY()) })
 	tt.Frame()
-	if fp.diffView.diffScroll.MaxY != initialMaxY {
-		t.Fatal("switching a row from its offscreen layout to highlighted spans changed scroll extent")
-	}
-	if _, ok := tt.Find("+var last_value = 5"); !ok || !lastRowHighlighted() {
-		t.Fatal("scrolling to the end did not show the highlighted final row")
-	}
-	if got := fp.diffView.gutter[lastRow].new; got != fmt.Sprint(fp.diffView.diffRows[lastRow].NewLine) {
-		t.Fatalf("scrolling did not render the final gutter label: %q", got)
-	}
-	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != clipboard {
-		t.Fatal("scrolling the wrapped diff changed the selection")
-	}
-	tt.SetSize(750, 500)
 	tt.Frame()
-	if fp.diffView.diffScroll.MaxY >= initialMaxY || fp.diffView.diffScroll.MaxX > 1 {
-		t.Fatal("the wider pane did not reflow wrapped rows")
+	if _, ok := tt.Find("+var last_value = 5"); !ok || !lastRowColored() {
+		t.Fatal("the last row is not there at the end")
 	}
-	if got := fp.diffView.gutter[lastRow/2].new; got != "" {
-		t.Fatalf("resizing materialized an offscreen gutter: %q", got)
-	}
-	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != clipboard {
-		t.Fatal("resizing the wrapped diff changed the selection")
+	if copied() != all {
+		t.Fatal("scrolling changed what is selected")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -22,17 +23,6 @@ type backgroundRunningTestHost struct {
 
 func (h *backgroundRunningTestHost) ScaledDocFont(base float32) float32 { return base }
 
-func (h *backgroundRunningTestHost) AgentProgress(
-	_ ui.Element, _ string, open bool, _ *ui.Context,
-) float32 {
-	if open {
-		return 1
-	}
-	return 0
-}
-
-func (h *backgroundRunningTestHost) UseTouchUI(*ui.Context) bool { return false }
-
 func (h *backgroundRunningTestHost) AgentCardColors(
 	*ui.Theme, kit.Palette, kit.AgentTones,
 ) kit.CardPalette {
@@ -40,8 +30,6 @@ func (h *backgroundRunningTestHost) AgentCardColors(
 }
 
 func (h *backgroundRunningTestHost) ToolCards() *toolcards.Controller { return nil }
-
-func (h *backgroundRunningTestHost) TouchHapticSelection(*ui.Context) {}
 
 func (h *backgroundRunningTestHost) BlockWorkspaceServerID(*kit.UIBlock) string {
 	return gateway.LocalServerID
@@ -94,7 +82,6 @@ func TestAgentBackgroundRunningSummaryCollapsesAndExpands(t *testing.T) {
 		Sessions: []agentproto.Session{{ID: "sess-bg", Status: "running"}},
 	}
 	fake.layout.Blocks["block-bg"] = &kit.UIBlock{ID: "block-bg", SessionID: "sess-bg"}
-	sv := ctrl.State.EnsureSessionView("sess-bg")
 
 	items := make([]*AgentRenderItem, 5)
 	for i := range items {
@@ -108,15 +95,13 @@ func TestAgentBackgroundRunningSummaryCollapsesAndExpands(t *testing.T) {
 	}
 
 	tx := locales.In("en")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentBackgroundRunningSection(c, AgentTimelineTraceCtx{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
-				BlockID: "block-bg", Sv: sv, TraceKey: "turn-bg",
-			}, nil, items, "turn-bg:bg", false)
+	tt := ui.NewTesterWith(func() {
+		cp := testPane(ctrl, fake.layout.Blocks["block-bg"], 390)
+		ui.Column().Style(s.Padding(16)).Children(func() {
+			trace{chatPane: cp, Key: "turn-bg"}.background("turn-bg:bg", func() []*AgentRenderItem { return items }, traceLive)
 		})
 	}, 390, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, Pointer: ui.PointerCoarse}})
+	defer tt.Close()
 	tt.UsePointer(ui.PointerTouch, 0)
 	tt.Frame()
 
@@ -140,8 +125,7 @@ func TestAgentBackgroundRunningSummaryCollapsesAndExpands(t *testing.T) {
 	tt.Frame()
 	saveBackgroundRunningSnapshot(t, tt, "agent-bg-running-expanded.png")
 
-	// Each row contributes an accessible button label and its visible text.
-	wantControls := len(items) * 2
+	wantControls := len(items)
 	if got := countBackgroundTestText(tt, stepLabel); got != wantControls {
 		t.Fatalf("expanded summary rendered %d individual background labels, want %d: %v", got, wantControls, tt.Texts())
 	}

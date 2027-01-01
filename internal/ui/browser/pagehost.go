@@ -236,25 +236,25 @@ func (h *PageHost) state(p *hostedPage, drainPopups bool) kongproto.BrowserHostP
 }
 
 func (h *PageHost) eventsFor(p *hostedPage) PageWindowEvents {
-	live := func() bool { return h.pages[p.id] == p }
+	now := func() bool { return h.pages[p.id] == p }
 	return PageWindowEvents{
 		OnTitle: func(title string) {
-			if live() {
+			if now() {
 				p.title = strings.TrimSpace(title)
 			}
 		},
 		OnNavigated: func() {
-			if live() {
+			if now() {
 				p.loadErr = ""
 			}
 		},
 		OnLoadError: func(description string) {
-			if live() {
+			if now() {
 				p.loadErr = strings.TrimSpace(description)
 			}
 		},
 		OnPopup: func(rawURL string) {
-			if !live() {
+			if !now() {
 				return
 			}
 			if norm, ok := parseWebHTTPURL(rawURL); ok && len(p.popups) < pageHostMaxPopups {
@@ -262,7 +262,7 @@ func (h *PageHost) eventsFor(p *hostedPage) PageWindowEvents {
 			}
 		},
 		OnGone: func(reason string) {
-			if live() {
+			if now() {
 				p.loadErr = strings.TrimSpace(reason)
 			}
 		},

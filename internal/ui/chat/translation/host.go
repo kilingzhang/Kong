@@ -2,14 +2,13 @@ package translation
 
 import (
 	"context"
-	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/ui/kit"
 	"kong/locales"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -47,7 +46,6 @@ type SelectionPopup struct {
 	Translation  string
 	Phrases      []agentproto.TranslationPhrase
 	ErrText      string
-	CopiedUntil  time.Time
 	cancel       context.CancelFunc
 }
 
@@ -94,13 +92,10 @@ type SessionOverlayTarget interface {
 
 // BeforeSendInput describes a candidate outbound prompt check.
 type BeforeSendInput struct {
-	ServerID      string
-	SessionID     string
-	Engine        string
-	Prompt        string
-	IsSteer       bool
-	IsEnqueue     bool
-	SkipTransform bool
+	ServerID  string
+	SessionID string
+	Engine    string
+	Prompt    string
 }
 
 // BeforeSendResult describes the pass-through prompt result on the stateless client.
@@ -110,92 +105,10 @@ type BeforeSendResult struct {
 	ExtraContext string
 }
 
-// SideOrbOpts configures rendering of the floating chat translation orb and popover.
-type SideOrbOpts struct {
-	T              *ui.Theme
-	P              kit.Palette
-	Secondary      ui.Color
-	Tertiary       ui.Color
-	CardBorder     ui.Color
-	Tx             locales.Messages
-	BlockID        string
-	SessionID      string
-	EffEngine      string
-	Pane           *PaneState
-	Draft          string
-	BottomOffset   float32
-	PopoverSolidBg bool
-	HasMessages    bool
-}
-
-// ItemActionOpts configures the button that translates a reply, and how that
-// goes.
-type ItemActionOpts struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Secondary     ui.Color
-	Tx            locales.Messages
-	SessionID     string
-	Engine        string
-	Item          ItemSnapshot
-	DisableMotion bool
-}
-
-// AssistantOverlayOpts configures inline assistant translation loading/error/expressions UI.
-type AssistantOverlayOpts struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Secondary     ui.Color
-	Tertiary      ui.Color
-	CardBg        ui.Color
-	CardBorder    ui.Color
-	Tx            locales.Messages
-	Pane          *PaneState
-	BlockID       string
-	SessionID     string
-	EffEngine     string
-	Item          ItemSnapshot
-	DisableMotion bool
-}
-
-// ExpressionsCardOpts configures the collapsible expressions vocabulary card.
-type ExpressionsCardOpts struct {
-	T          *ui.Theme
-	P          kit.Palette
-	Secondary  ui.Color
-	Tertiary   ui.Color
-	CardBg     ui.Color
-	CardBorder ui.Color
-	Tx         locales.Messages
-	Pane       *PaneState
-	ItemKey    string
-	ServerID   string
-	Phrases    []agentproto.TranslationPhrase
-}
-
-// SelectionPopupWithOpts configures floating selection translation popup rendering.
-type SelectionPopupWithOpts struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Secondary     ui.Color
-	Tertiary      ui.Color
-	CardBg        ui.Color
-	CardBorder    ui.Color
-	PopoverBorder ui.Color
-	Tx            locales.Messages
-	KeyID         string
-	Pop           *SelectionPopup
-	Dismiss       func()
-	Retry         func()
-	DisableMotion bool
-}
-
-// Host provides application services, node config RPC, and UI styling hooks for translation.
+// Host is what translation needs from the app around it.
 type Host interface {
 	TranslationPrefs(serverID string) prefs.TranslationPluginPreferences
 	NodeConfigFor(target string) (kongproto.NodeConfig, bool)
-	StoreNodeConfig(target string, nc kongproto.NodeConfig)
-	PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error))
 	MutateNodeConfigAsync(target string, mutate func(*kongproto.NodeConfig), apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error))
 	FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error))
 
@@ -211,21 +124,12 @@ type Host interface {
 
 	PostHubUIUpdate(fn func())
 	InvalidateAllWindows()
-	InvalidateSettingsViews()
-	Tx(c *ui.Context) locales.Messages
-	Messages() locales.Messages
+	Tx() locales.Messages
 
-	IsDesktopPlatform() bool
 	CompactDockedComposer() bool
-	UseGlassMaterial() bool
 	UseAdaptiveSheetViewport() bool
-	MotionDisabled(c *ui.Context) bool
 	ContentFontSize() float32
 	ProseLineHeight() float32
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, sheet bool, borderColor ui.Color)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, key string, sheet bool, onDismiss func(), borderColor ui.Color) bool
-	TouchHapticLight(c *ui.Context)
 
 	IsSubagentSession(sessionID string) bool
 	ItemTextForTranslation(sessionID, itemID string) string
@@ -237,21 +141,9 @@ type Host interface {
 
 	SubmitOrSteer(blockID, prompt string, steerNow, skipTranslation bool)
 	PromptReferenceSpans(text string) []TextSpan
-	// KeepFollowing has the chat in blockID stay at its end, where it is,
-	// while something in it opens.
-	KeepFollowing(blockID string)
-	TurnFooterActionSize(c *ui.Context) (float32, float32)
-	StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element
 	IsTextSpeakable(text string) bool
 	IsSpeakingText(text string) bool
-	ToggleSpeakText(c *ui.Context, text, lang string)
-}
-
-func mapBoolInt(b bool, tVal, fVal int) int {
-	if b {
-		return tVal
-	}
-	return fVal
+	ToggleSpeakText(text, lang string)
 }
 
 func splitServerEntityID(entityID string) (string, string) {

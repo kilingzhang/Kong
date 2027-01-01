@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,21 +12,19 @@ import (
 // and comes back step by step, follows content that grows, and that content
 // there from the start stands open at once.
 func TestRevealMovesWhatStandsUnderIt(t *testing.T) {
-	tall, still := float32(0), false
-	draw := func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			var content func()
-			if tall > 0 {
-				content = func() { ui.Box(c).Size(20, tall) }
-			}
-			Reveal(c, "people", still, content)
-			ui.ButtonBase(c.Key("under")).Size(20, 20).Label("under")
+	tall, still := ui.NewSignal(float32(0)), false
+	draw := func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			Reveal("people", still, func() bool { return tall.Get() > 0 }, func() {
+				ui.Box().Style(s.Width(20), s.Dynamic(func() s.Attr { return s.Height(tall.Get()) }))
+			})
+			ui.ButtonBase().Key("under").Style(s.Width(20), s.Height(20)).Label("under")
 		})
 	}
 	tt := ui.NewTester(draw, 200, 200)
 	at := func() float32 {
 		t.Helper()
-		info, ok := tt.Access("under")
+		info, ok := tt.AccessNamed("under")
 		if !ok {
 			t.Fatal("what stands under it is gone")
 		}
@@ -50,14 +49,17 @@ func TestRevealMovesWhatStandsUnderIt(t *testing.T) {
 		}
 	}
 	tt.Frame()
-	tall = 60
+	tall.Set(60)
 	goes(60)
-	tall = 100
+	tall.Set(100)
 	goes(100)
-	tall = 0
+	tall.Set(0)
 	goes(0)
 
-	still, tall = true, 60
+	still = true
+	tt = ui.NewTester(draw, 200, 200)
+	tt.Frame()
+	tall.Set(60)
 	tt.Frame()
 	tt.Frame()
 	if y := at(); y != 60 {

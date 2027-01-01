@@ -9,12 +9,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/childproc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 var (
@@ -172,7 +175,7 @@ func (d *Controller) removeOffendingHostKeyAsync(entry *SSHPromptEntry) {
 	}
 	target, khFile := resolveKnownHostsRemovalTarget(entry)
 	if target == "" {
-		entry.ErrText = d.host.Msg().SshPromptErrMissingHostTarget()
+		entry.ErrText = d.host.Tx().SshPromptErrMissingHostTarget()
 		d.SSHPrompts.mu.Unlock()
 		d.host.InvalidateAllWindows()
 		return
@@ -221,210 +224,200 @@ func (d *Controller) removeOffendingHostKeyAsync(entry *SSHPromptEntry) {
 	}()
 }
 
-// RenderSSHPromptOverlay renders the active interactive SSH prompt dialog when queued.
-func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
-	entry := d.SSHPrompts.activeEntry()
-	if entry == nil {
-		return
-	}
-	tx := d.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
+// sshPrompt is a question of ssh, which its dialog asks the user.
+type sshPrompt struct {
+	*Controller
+	p     kit.Palette
+	tx    locales.Messages
+	entry *SSHPromptEntry
+}
 
-	cancelPrompt := func() {
-		entry.DialogOpen = false
-		entry.resolve(sshaskpass.Response{Canceled: true})
-		d.SSHPrompts.removeEntry(entry.id)
-		d.host.InvalidateAllWindows()
-	}
+// RenderSSHPromptOverlay asks what ssh wants to know, one question at a time.
+func (d *Controller) RenderSSHPromptOverlay(p kit.Palette) {
+	live.From(d.SSHPrompts.activeEntry, func(entry *SSHPromptEntry) {
+		if entry != nil {
+			sshPrompt{d, p, d.host.Tx(), entry}.render()
+		}
+	})
+}
 
-	submitValue := func(val string) {
-		entry.DialogOpen = false
-		entry.resolve(sshaskpass.Response{Value: val})
-		d.SSHPrompts.removeEntry(entry.id)
-		d.host.InvalidateAllWindows()
-	}
+func (q sshPrompt) answer(r sshaskpass.Response) {
+	q.entry.DialogOpen = false
+	q.entry.resolve(r)
+	q.SSHPrompts.removeEntry(q.entry.id)
+	q.host.InvalidateAllWindows()
+}
 
+func (q sshPrompt) cancel() { q.answer(sshaskpass.Response{Canceled: true}) }
+
+func (q sshPrompt) submit(value string) { q.answer(sshaskpass.Response{Value: value}) }
+
+func (q sshPrompt) render() {
+	entry, dark := q.entry, kit.Theme().Dark
+	_, _, _, _, _, _, _, ground := kit.SettingsSurfacesFor(kit.Theme())
+	edge := s.Palette.Text.Alpha(kit.MapBoolFloat(dark, .18, .13))
+	if entry.prompt.Kind == sshaskpass.KindHostKeyChanged {
+		edge = q.p.Danger.Alpha(.45)
+	}
 	entry.DialogOpen = true
-	kit.DialogBase(c.Key("ssh-prompt-"+entry.id), &entry.DialogOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderCol := t.Text.Alpha(.13)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderCol = t.Text.Alpha(.18)
+	kit.Dialog(live.Field(func() *bool { return &entry.DialogOpen }), kit.DialogOpts{
+		Key:   "ssh-prompt-" + entry.id,
+		Width: 420, Radius: 12, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+		Ground: ground, Edge: edge, Shade: kit.MapBoolFloat(dark, .58, .30), Shadow: kit.DialogShadow(kit.MapBoolFloat(dark, .54, .26)),
+		Shut: q.cancel,
+	}, func(_ ui.Element, room kit.DialogRoom) {
+		ui.Shortcut(0, ui.KeyEscape, q.cancel)
+		ui.ScrollView().Key("ssh-prompt-scroll-"+entry.id).Style(s.Width(s.Fill), live.Style(func() s.Attr { return s.MaxHeight(room.Height()) }), s.Shrink(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(q.asks)
+		})
+	})
+	live.Sync(func() {
+		if !entry.DialogOpen {
+			q.cancel()
 		}
-		if entry.prompt.Kind == sshaskpass.KindHostKeyChanged {
-			borderCol = p.Danger.Alpha(.45)
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: borderCol, DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "ssh-prompt-" + entry.id, Sheet: sheet, Open: &entry.DialogOpen, OnDismiss: cancelPrompt, BaseAlpha: scrimAlpha, BorderColor: borderCol}) {
+	})
+}
+
+// computer is what the question is about, as the user calls it.
+func (q sshPrompt) computer() string {
+	return kit.FirstNonEmptyString(q.entry.hostLabel, q.entry.prompt.Host)
+}
+
+// asks draws the question by its kind.
+func (q sshPrompt) asks() {
+	tx, asked := q.tx, q.entry.prompt
+	words := pathfmt.ShortenHomeInText(asked.RawPrompt)
+	switch asked.Kind {
+	case sshaskpass.KindHostKeyNew:
+		q.newComputer()
+	case sshaskpass.KindHostKeyChanged:
+		q.changedComputer()
+	case sshaskpass.KindFIDOTouch:
+		if asked.TouchOnly {
+			q.touchKey(words)
 			return
 		}
-		btnH := d.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancelPrompt)
-
-			hostHeader := entry.hostLabel
-			if hostHeader == "" {
-				hostHeader = entry.prompt.Host
-			}
-
-			ui.Scroll(c.Key("ssh-prompt-scroll-" + entry.id)).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(12).Children(func() {
-					switch entry.prompt.Kind {
-					case sshaskpass.KindHostKeyNew:
-						ui.Column(c).Gap(6).Children(func() {
-							ui.Text(c, tx.SshPromptHostKeyNewTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-							target := kit.FirstNonEmptyString(entry.prompt.Host, hostHeader)
-							ui.Text(c, tx.SshPromptHostKeyNewDesc(target)).FontSize(kit.FontBody).TextColor(p.Muted)
-						})
-						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.09)).Gap(4).Children(func() {
-							if entry.prompt.KeyType != "" {
-								ui.Text(c, entry.prompt.KeyType).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted)
-							}
-							fp := kit.FirstNonEmptyString(entry.prompt.Fingerprint, entry.prompt.RawPrompt)
-							ui.Text(c, fp).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Text)
-						})
-						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
-							kit.SettingsPrimaryButton(c, "ssh-prompt-trust-"+entry.id, p, tx.SshPromptTrustConnect()).MinHeight(btnH).
-								OnClick(func() { submitValue("yes") })
-						})
-						c.OnShortcut(0, ui.KeyEnter, func() { submitValue("yes") })
-
-					case sshaskpass.KindHostKeyChanged:
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							kit.StatusErrorIcon.StandardView(c, p.Danger)
-							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Danger)
-						})
-						ui.Text(c, tx.SshPromptHostKeyChangedDesc(kit.FirstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(kit.FontBody).TextColor(p.Text)
-						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Selectable().Children(func() {
-							if entry.prompt.KnownHostsLine != "" {
-								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Text)
-							}
-							if entry.prompt.Fingerprint != "" {
-								ui.Text(c, entry.prompt.Fingerprint).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Muted)
-							}
-						})
-						if entry.ErrText != "" {
-							kit.ServerErrorRow(c, "ssh-prompt-err-"+entry.id, p, tx, entry.ErrText, func() {
-								entry.ErrText = ""
-								d.host.InvalidateAllWindows()
-							})
-						}
-						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
-							kit.SettingsDangerButton(c, "ssh-prompt-remove-kh-"+entry.id, p, tx.SshPromptRemoveOldKey()).
-								MinHeight(btnH).Disabled(entry.removingHostKey).
-								OnClick(func() { d.removeOffendingHostKeyAsync(entry) })
-						})
-
-					case sshaskpass.KindFIDOTouch:
-						if entry.prompt.TouchOnly {
-							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								kit.RenderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, d.host.MotionDisabled(c))
-								ui.Column(c).Grow(1).Gap(4).Children(func() {
-									ui.Text(c, tx.SshPromptTouchKeyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-									desc := tx.SshPromptTouchKeyDesc()
-									if hostHeader != "" {
-										desc = hostHeader + " · " + desc
-									}
-									ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted)
-								})
-							})
-							if entry.prompt.RawPrompt != "" {
-								ui.Text(c, pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)).FontSize(kit.FontLabel).TextColor(p.Muted)
-							}
-							ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-								kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
-							})
-						} else {
-							d.renderSecretPromptBody(c, secretPromptBodyArgs{
-								p: p, entry: entry, title: tx.SshPromptSecurityKeyPINTitle(),
-								subtitle: pathfmt.ShortenHomeInText(entry.prompt.RawPrompt), confirmLabel: tx.SshPromptUnlock(),
-								onSubmit: submitValue, onCancel: cancelPrompt,
-							})
-						}
-
-					case sshaskpass.KindPassphrase:
-						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
-						if entry.prompt.KeyPath != "" {
-							subtitle = tx.SshPromptPassphraseDesc(pathfmt.ShortenHomeInText(entry.prompt.KeyPath))
-						}
-						d.renderSecretPromptBody(c, secretPromptBodyArgs{
-							p: p, entry: entry, title: tx.SshPromptPassphraseTitle(),
-							subtitle: subtitle, confirmLabel: tx.SshPromptUnlock(),
-							onSubmit: submitValue, onCancel: cancelPrompt,
-						})
-
-					case sshaskpass.KindOTP:
-						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
-						if hostHeader != "" && !strings.Contains(subtitle, hostHeader) {
-							subtitle = hostHeader + " — " + subtitle
-						}
-						d.renderSecretPromptBody(c, secretPromptBodyArgs{
-							p: p, entry: entry, title: tx.SshPromptOTPTitle(),
-							subtitle: subtitle, confirmLabel: tx.SshPromptVerify(),
-							onSubmit: submitValue, onCancel: cancelPrompt,
-						})
-
-					default:
-						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
-						if entry.prompt.Host != "" {
-							subtitle = tx.SshPromptPasswordDesc(entry.prompt.Host)
-						}
-						d.renderSecretPromptBody(c, secretPromptBodyArgs{
-							p: p, entry: entry, title: tx.SshPromptPasswordTitle(),
-							subtitle: subtitle, confirmLabel: tx.SshPromptContinue(),
-							onSubmit: submitValue, onCancel: cancelPrompt,
-						})
-					}
-				})
-			})
-		})
-	})
-	if !entry.DialogOpen {
-		cancelPrompt()
+		q.secret(tx.SshPromptSecurityKeyPINTitle(), words, tx.SshPromptUnlock())
+	case sshaskpass.KindPassphrase:
+		if asked.KeyPath != "" {
+			words = tx.SshPromptPassphraseDesc(pathfmt.ShortenHomeInText(asked.KeyPath))
+		}
+		q.secret(tx.SshPromptPassphraseTitle(), words, tx.SshPromptUnlock())
+	case sshaskpass.KindOTP:
+		if name := q.computer(); name != "" && !strings.Contains(words, name) {
+			words = name + " — " + words
+		}
+		q.secret(tx.SshPromptOTPTitle(), words, tx.SshPromptVerify())
+	default:
+		if asked.Host != "" {
+			words = tx.SshPromptPasswordDesc(asked.Host)
+		}
+		q.secret(tx.SshPromptPasswordTitle(), words, tx.SshPromptContinue())
 	}
 }
 
-type secretPromptBodyArgs struct {
-	p            kit.Palette
-	entry        *SSHPromptEntry
-	title        string
-	subtitle     string
-	confirmLabel string
-	onSubmit     func(string)
-	onCancel     func()
+func (q sshPrompt) title(words string, color s.Color) {
+	ui.Text(words).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(color))
 }
 
-func (d *Controller) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
-	p, entry, title, subtitle, confirmLabel, onSubmit, onCancel :=
-		args.p, args.entry, args.title, args.subtitle, args.confirmLabel, args.onSubmit, args.onCancel
-	tx := d.host.Tx(c)
-	ui.Column(c).Gap(5).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(kit.FontBody).TextColor(p.Muted)
+// code is a line to compare letter by letter.
+func (q sshPrompt) code(words string, color s.Color) {
+	ui.Text(words).Style(s.FontSize(kit.FontLabel), live.Style(func() s.Attr { return s.Font(q.host.MonoFontFamily()) }), s.TextColor(color))
+}
+
+// newComputer asks whether a computer that was never met is the right one.
+func (q sshPrompt) newComputer() {
+	p, tx, asked := q.p, q.tx, q.entry.prompt
+	_, _, _, _, _, track, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		q.title(tx.SshPromptHostKeyNewTitle(), p.Text)
+		ui.Text(tx.SshPromptHostKeyNewDesc(kit.FirstNonEmptyString(asked.Host, q.computer()))).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Background(track), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.09)), s.Gap(4)).Children(func() {
+		if asked.KeyType != "" {
+			ui.Text(asked.KeyType).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted))
+		}
+		q.code(kit.FirstNonEmptyString(asked.Fingerprint, asked.RawPrompt), p.Text)
+	})
+	trust := func() { q.submit("yes") }
+	q.buttons(func() {
+		kit.SettingsPrimaryButton("ssh-prompt-trust-"+q.entry.id, p, tx.SshPromptTrustConnect()).Style(s.MinHeight(kit.WorkspaceControlSize(30))).OnClick(trust)
+	})
+	ui.Shortcut(0, ui.KeyEnter, trust)
+}
+
+// changedComputer warns that a known computer shows another key than before.
+func (q sshPrompt) changedComputer() {
+	p, tx, entry := q.p, q.tx, q.entry
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		kit.StatusErrorIcon.StandardView(p.Danger)
+		q.title(tx.SshPromptHostKeyChangedTitle(), p.Danger)
+	})
+	ui.Text(tx.SshPromptHostKeyChangedDesc(kit.FirstNonEmptyString(q.computer(), entry.sshTargetHint))).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text))
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Background(p.Danger.Alpha(.08)), s.BorderWidth(1), s.BorderColor(p.Danger.Alpha(.25)), s.Gap(4)).Selectable().Children(func() {
+		if line := entry.prompt.KnownHostsLine; line != "" {
+			q.code(tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(line)), p.Text)
+		}
+		if mark := entry.prompt.Fingerprint; mark != "" {
+			q.code(mark, p.Muted)
 		}
 	})
-	in := kit.SettingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.InputValue, title, "", 0).
-		FillWidth().AutoFocus().OnSubmit(func() {
-		onSubmit(entry.InputValue)
+	live.From(func() string { return entry.ErrText }, func(why string) {
+		if why != "" {
+			kit.ServerErrorRow("ssh-prompt-err-"+entry.id, p, tx, why, func() {
+				entry.ErrText = ""
+				q.host.InvalidateAllWindows()
+			})
+		}
 	})
-	if entry.prompt.Secret {
-		in.Password()
-	}
-	btnH := d.host.TouchControlSize(c, 30)
-	ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-		kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(onCancel)
-		kit.SettingsPrimaryButton(c, "ssh-prompt-submit-"+entry.id, p, confirmLabel).MinHeight(btnH).OnClick(func() {
-			onSubmit(entry.InputValue)
+	q.buttons(func() {
+		kit.SettingsDangerButton("ssh-prompt-remove-kh-"+entry.id, p, tx.SshPromptRemoveOldKey()).
+			Style(s.MinHeight(kit.WorkspaceControlSize(30))).Disabled(live.Of(func() bool { return entry.removingHostKey })).
+			OnClick(func() { q.removeOffendingHostKeyAsync(entry) })
+	})
+}
+
+// touchKey waits for a touch of the security key.
+func (q sshPrompt) touchKey(words string) {
+	p, tx := q.p, q.tx
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		kit.RenderPixelStateDot(10, p.Accent, p.Accent.Mix(s.Hex("#ffffff"), .3), true, kit.MotionContextDisabled())
+		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+			q.title(tx.SshPromptTouchKeyTitle(), p.Text)
+			says := tx.SshPromptTouchKeyDesc()
+			if name := q.computer(); name != "" {
+				says = name + " · " + says
+			}
+			ui.Text(says).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
 		})
+	})
+	if words != "" {
+		ui.Text(words).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+	}
+	q.buttons(func() {})
+}
+
+// buttons is the row under a question: Cancel, and what goes on.
+func (q sshPrompt) buttons(on func()) {
+	ui.Row().Style(s.Gap(8), s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+		kit.SettingsButton("ssh-prompt-cancel-"+q.entry.id, q.p, q.tx.ServerCancel()).Style(s.MinHeight(kit.WorkspaceControlSize(30))).OnClick(q.cancel)
+		on()
+	})
+}
+
+// secret asks for a password, a code or a PIN.
+func (q sshPrompt) secret(title, words, confirm string) {
+	p, entry := q.p, q.entry
+	ui.Column().Style(s.Gap(5)).Children(func() {
+		q.title(title, p.Text)
+		if words != "" {
+			ui.Text(words).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+		}
+	})
+	send := func() { q.submit(entry.InputValue) }
+	kit.SettingsTextField("ssh-prompt-secret-"+entry.id, live.Field(func() *string { return &entry.InputValue }), title, "", 0).
+		Password(entry.prompt.Secret).OnSubmit(send).Style(s.Width(s.Fill)).AutoFocus()
+	q.buttons(func() {
+		kit.SettingsPrimaryButton("ssh-prompt-submit-"+entry.id, p, confirm).Style(s.MinHeight(kit.WorkspaceControlSize(30))).OnClick(send)
 	})
 }

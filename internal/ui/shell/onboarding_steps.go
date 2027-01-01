@@ -1,394 +1,369 @@
 package shell
 
 import (
-	"strconv"
 	"strings"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-func (ctrl *Controller) renderOnboardingWelcomeStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, disableMotion, compact bool) {
-	t, p := frame.Theme, frame.Palette
-	badgeSize, titleSize, subSize, gap := float32(55), kit.FontFigure, kit.FontHeading, float32(13)
-	if compact {
-		badgeSize, titleSize, subSize, gap = 42, kit.FontFigure, kit.FontReading, 8
-	}
+// onboardingStepTime is how long a step takes to come in.
+const onboardingStepTime = 220 * time.Millisecond
 
-	ui.Column(c.Key("onboard-welcome-body")).FillWidth().MaxWidth(610).AlignItems(ui.Center).Gap(gap).Children(func() {
-		heroBadge := ui.Box(c.Key("onboard-hero-badge")).Size(badgeSize+4, badgeSize+4).Radius(13).Center().
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.28))
-		heroBadge.Draw(func(pt *ui.Painter, r ui.Rect) {
-			primary, _, tertiary := kit.PixelAccents(t.Dark, p)
-			kit.DrawHD2DGlow(pt, r.X+r.W*0.44, r.Y+r.H*0.46, r.W*0.95, primary, kit.MapBoolFloat(t.Dark, 0.30, 0.16))
-			kit.DrawHD2DGlow(pt, r.X+r.W*0.64, r.Y+r.H*0.38, r.W*0.72, tertiary, kit.MapBoolFloat(t.Dark, 0.24, 0.12))
-			motes := [4]struct {
-				dx, dy float32
-				col    ui.Color
-			}{
-				{-6, 6, primary.Alpha(0.85)},
-				{r.W + 3, 4, tertiary.Alpha(0.92)},
-				{r.W + 4, r.H - 9, primary.Alpha(0.75)},
-				{-5, r.H - 6, tertiary.Alpha(0.72)},
-			}
-			for _, m := range motes {
-				pt.Fill(ui.Rect{X: r.X + m.dx, Y: r.Y + m.dy, W: 3, H: 3}, m.col, 0)
-			}
-		})
-		heroBadge.Children(func() {
-			ui.Image(c, ctrl.CurrentAppIconBadge()).Size(badgeSize, badgeSize)
-		})
+func (g *guide) welcomeStep(compact bool) {
+	badge, sub, gap := float32(55), float32(kit.FontHeading), float32(13)
+	if compact {
+		badge, sub, gap = 42, kit.FontReading, 8
+	}
+	ui.Column().Key("onboard-welcome-body").Style(s.Width(s.Fill), s.MaxWidth(610), s.Align(s.Center), s.Gap(gap)).Children(func() {
+		g.badge(badge)
 
 		wordGap := float32(10)
-		if strings.HasPrefix(ctrl.host.EffectiveLocale(c), "zh") {
+		if strings.HasPrefix(g.host.EffectiveLocale(), "zh") {
 			wordGap = 2
 		}
-		heroLabel := tx.OnboardingHeroPrefix() + " " + tx.OnboardingHeroBrand()
-		ui.Row(c.Key("onboard-hero-title")).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(wordGap).
-			Role(ui.RoleHeading).Level(1).Label(heroLabel).Children(func() {
-			ui.Text(c, tx.OnboardingHeroPrefix()).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-			ui.Text(c, tx.OnboardingHeroBrand()).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
+		ui.Row().Key("onboard-hero-title").Style(s.Wrap(true), s.Justify(s.Center), s.Gap(wordGap)).Role(ui.RoleHeading).Level(1).
+			Label(g.tx.OnboardingHeroPrefix() + " " + g.tx.OnboardingHeroBrand()).Children(func() {
+			title := s.Of(s.FontSize(kit.FontFigure), s.FontWeight(kit.WeightStrong), s.SingleLine(true))
+			ui.Text(g.tx.OnboardingHeroPrefix()).Style(title, s.TextColor(g.p.Text))
+			ui.Text(g.tx.OnboardingHeroBrand()).Style(title, s.TextColor(g.p.Accent))
 		})
+		ui.Text(g.tx.OnboardingHeroSubtitle()).Style(s.FontSize(sub), s.TextColor(g.tones.Secondary), s.TextAlign(s.Center))
 
-		ui.Text(c, tx.OnboardingHeroSubtitle()).FontSize(subSize).TextColor(tones.Secondary).TextAlign(ui.Center)
-
-		ui.Row(c.Key("onboard-hero-pills")).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
-			ctrl.renderOnboardingPill(c, p, tones, ctrl.host.SparkIcon(), tx.OnboardingPillParallel())
-			if ctrl.host.IsDesktopPlatform() {
-				ctrl.renderOnboardingPill(c, p, tones, kit.LayerTiled, tx.OnboardingPillSplits())
+		ui.Row().Key("onboard-hero-pills").Style(s.Wrap(true), s.Justify(s.Center), s.Gap(8), s.Padding(2, 0)).Children(func() {
+			g.pill(g.host.SparkIcon(), g.tx.OnboardingPillParallel())
+			if g.desktop {
+				g.pill(kit.LayerTiled, g.tx.OnboardingPillSplits())
 			}
-			ctrl.renderOnboardingPill(c, p, tones, kit.TailnetIcon, tx.OnboardingPillRemote())
+			g.pill(kit.TailnetIcon, g.tx.OnboardingPillRemote())
 		})
-
-		ui.Box(c).Padding(4, 0, 0, 0).Children(func() {
-			ctrl.renderOnboardingPrimaryCTA(c, p, "onboard-cta-start", tx.OnboardingGetStarted(), disableMotion, func() {
-				ctrl.SetOnboardingStep(OnboardStepAppearance, c.Now())
-			})
+		ui.Box().Style(s.PaddingTop(4)).Children(func() {
+			g.mainButton("onboard-cta-start", g.tx.OnboardingGetStarted(), func() { g.goTo(OnboardStepAppearance) })
 		})
 	})
 }
 
-func (ctrl *Controller) renderOnboardingPill(c *ui.Context, p kit.Palette, tones kit.AgentTones, icon kit.IconRef, label string) {
-	pill := ui.Row(c).Height(28).Padding(0, 12).Gap(6).AlignItems(ui.Center)
-	kit.ApplyPillSurface(pill, c, p, 14, false, *ctrl.host.MaterialPtr() == 0)
-	pill.Children(func() {
-		icon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
-	})
-}
-
-func (ctrl *Controller) renderOnboardingCard(c *ui.Context, key string, t *ui.Theme, p kit.Palette, compact bool, body func()) {
-	bg := p.SurfaceRaised.Alpha(0.95)
-	border := p.Border
-	if t.Dark {
-		bg = p.SurfaceRaised.Alpha(0.84)
-		if *ctrl.host.MaterialPtr() == 0 {
-			bg = p.SurfaceRaised.Alpha(0.76)
+// badge is the app's icon with a glow and motes of pixels around it.
+func (g *guide) badge(size float32) {
+	dark := g.frame.Theme.Dark
+	ui.Box().Key("onboard-hero-badge").Style(s.Width(size+4), s.Height(size+4), s.Radius(13), s.Align(s.Center), s.Justify(s.Center),
+		s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, 0.28)})).Draw(func(pt *ui.Painter, r ui.Rect) {
+		primary, _, tertiary := kit.PixelAccents(dark, g.p)
+		kit.DrawHD2DGlow(pt, r.X+r.W*0.44, r.Y+r.H*0.46, r.W*0.95, primary, kit.MapBoolFloat(dark, 0.30, 0.16))
+		kit.DrawHD2DGlow(pt, r.X+r.W*0.64, r.Y+r.H*0.38, r.W*0.72, tertiary, kit.MapBoolFloat(dark, 0.24, 0.12))
+		for _, m := range []struct {
+			dx, dy float32
+			col    s.Color
+		}{
+			{-6, 6, primary.Alpha(0.85)},
+			{r.W + 3, 4, tertiary.Alpha(0.92)},
+			{r.W + 4, r.H - 9, primary.Alpha(0.75)},
+			{-5, r.H - 6, tertiary.Alpha(0.72)},
+		} {
+			pt.Fill(ui.Rect{X: r.X + m.dx, Y: r.Y + m.dy, W: 3, H: 3}, m.col, 0)
 		}
-		border = p.BorderStrong
-	} else if *ctrl.host.MaterialPtr() == 0 {
-		bg = p.SurfaceRaised.Alpha(0.88)
+	}).Children(func() {
+		ui.Image(live.Of(g.CurrentAppIconBadge)).Style(s.Width(size), s.Height(size))
+	})
+}
+
+func (g *guide) pill(icon kit.IconRef, label string) {
+	pill := ui.Row().Style(s.Height(28), s.Padding(0, 12), s.Gap(6))
+	kit.ApplyPillSurface(pill, g.p, 14, nil)
+	pill.Children(func() {
+		icon.StandardView(g.p.Accent).Style(s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(kit.FontLabel), s.TextColor(g.tones.Secondary), s.SingleLine(true))
+	})
+}
+
+func (g *guide) card(key string, compact bool, body func()) {
+	glass := *g.host.MaterialPtr() == 0
+	bg, border := g.p.SurfaceRaised.Alpha(kit.MapBoolFloat(glass, 0.88, 0.95)), g.p.Border
+	if g.frame.Theme.Dark {
+		bg, border = g.p.SurfaceRaised.Alpha(kit.MapBoolFloat(glass, 0.76, 0.84)), g.p.BorderStrong
 	}
 	padY, padX, gap := float32(21), float32(21), float32(13)
 	if compact {
 		padY, padX, gap = 14, 15, 10
 	}
-	card := ui.Column(c.Key(key)).FillWidth().MaxWidth(560).Padding(padY, padX).Radius(13).
-		Gap(gap).Background(bg).Border(0.75, border).
-		Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.22))
-	card.Children(body)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.MaxWidth(560), s.Padding(padY, padX), s.Radius(13), s.Gap(gap),
+		s.Background(bg), s.BorderWidth(0.75), s.BorderColor(border),
+		s.Shadow(s.BoxShadow{Y: 16, Blur: 40, Color: s.RGBA(0, 0, 0, 0.22)})).Children(body)
 }
 
-func (ctrl *Controller) renderOnboardingMotionPicker(c *ui.Context, p kit.Palette, tx locales.Messages, narrowCard, disableMotion bool) {
-	motionPtr := ctrl.host.MotionPtr()
-	motionSegPtr := ctrl.host.MotionSegPtr()
-	if !narrowCard {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(kit.FontBody).TextColor(p.Text)
-			kit.MotionSegmented(c, tx, kit.MotionSegmentedOpts{
-				Key:          "onboard-motion",
-				Label:        tx.InterfaceAnimationStyle(),
-				MinWidth:     336,
-				MotionPtr:    motionPtr,
-				MotionSegPtr: motionSegPtr,
-				OnChange:     ctrl.host.PreferencesChanged,
-			})
-		})
-		return
-	}
-	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(kit.FontBody).TextColor(p.Text)
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			opts := []struct {
-				seg   int
-				label string
-			}{
-				{0, tx.MotionSnappy()},
-				{1, tx.MotionNatural()},
-				{2, tx.MotionOverdrive()},
-				{3, tx.MotionOff()},
-			}
-			*motionSegPtr = kit.MotionToSegmentIndex(kit.MotionMode(*motionPtr))
-			for _, opt := range opts {
-				seg := opt.seg
-				active := *motionSegPtr == seg
-				btn := ui.ButtonBase(c.Key("onboard-motion-choice-"+strconv.Itoa(seg))).
-					MinWidth(130).MinHeight(ctrl.host.TouchControlSize(c, 36)).Grow(1).Padding(0, 12).
-					Radius(9).Center().Label(opt.label).AccessSelected(active)
-				if active {
-					btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.5))
-				} else if btn.Pressed() {
-					btn.Background(p.Pressed).Border(1, p.Border)
-				} else {
-					btn.Background(p.SurfaceSubtle).Border(1, p.Border)
-				}
-				kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
-				txtCol, weight := p.Text, kit.WeightMedium
-				if active {
-					txtCol, weight = p.AccentOnContainer, kit.WeightStrong
-				}
-				btn.Children(func() {
-					ui.Text(c, opt.label).FontSize(kit.FontBody).FontWeight(weight).TextColor(txtCol).SingleLine()
-				})
-				btn.OnClick(func() {
-					ctrl.host.TouchHapticSelection(c)
-					*motionSegPtr = seg
-					*motionPtr = int(kit.SegmentIndexToMotion(seg))
-					ctrl.host.PreferencesChanged()
-				})
-			}
-		})
+// title heads a card. sub may be empty.
+func (g *guide) title(title, sub string) {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Text(title).Role(ui.RoleHeading).Level(1).Style(s.FontSize(kit.FontDisplay), s.FontWeight(kit.WeightStrong), s.TextColor(g.p.Text))
+		if sub != "" {
+			ui.Text(sub).Style(s.FontSize(kit.FontBody), s.TextColor(g.tones.Secondary))
+		}
 	})
 }
 
-func (ctrl *Controller) renderOnboardingAppearanceStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, disableMotion, compact bool) {
-	t, p := frame.Theme, frame.Palette
-	f := &ctrl.host.Prefs().Interface
-	vp := ctrl.host.Viewport()
-	if vp.WindowW == 0 {
-		vp = ctrl.host.UpdateViewportProfile(c)
-	}
-	narrowCard := vp.UsableW < 560
-	// Flatten the scheme previews only when the card is actually short of
-	// room; a compact-but-roomy window (800×600) keeps readable previews.
-	previewH := float32(55)
-	if compact && (narrowCard || vp.UsableH < 560) {
-		previewH = 34
-	}
-	ctrl.renderOnboardingCard(c, "onboard-card-appearance", t, p, compact, func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, tx.OnboardingAppearanceTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Text(c, tx.OnboardingAppearanceSubtitle()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-		})
+func (g *guide) rule() { ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(g.p.Border)) }
 
-		ui.Box(c).Height(1).FillWidth().Background(p.Border)
+// label names what is below it.
+func (g *guide) label(text string, tone s.Color) {
+	ui.Text(text).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(tone))
+}
 
-		ui.Column(c).FillWidth().Gap(7).Children(func() {
-			ui.Text(c, tx.InterfaceColorScheme()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary)
-			ui.Row(c).Gap(10).FillWidth().Children(func() {
-				schemes := []struct{ key, label string }{
-					{"onboard-scheme-0", tx.SchemeAuto()},
-					{"onboard-scheme-1", tx.SchemeLight()},
-					{"onboard-scheme-2", tx.SchemeDark()},
-				}
-				for i, opt := range schemes {
-					idx := i
-					ctrl.host.RenderAppearanceChoice(c, AppearanceChoiceSpec{
-						Palette:       p,
-						Key:           opt.key,
-						Label:         opt.label,
-						SchemeIdx:     idx,
-						Selected:      f.Scheme == idx,
-						PreviewHeight: previewH,
+// buttons is the last row of a card, with the way back at its start.
+func (g *guide) buttons(key string, back int, next func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Justify(s.SpaceBetween)).Children(func() {
+		g.button(key, g.tx.OnboardingBack(), func() { g.goTo(back) })
+		next()
+	})
+}
+
+func (g *guide) appearanceStep(compact bool) {
+	f := &g.host.Prefs().Interface
+	narrow := func() bool { return g.vp().UsableW < 560 }
+	g.card("onboard-card-appearance", compact, func() {
+		g.title(g.tx.OnboardingAppearanceTitle(), g.tx.OnboardingAppearanceSubtitle())
+		g.rule()
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
+			g.label(g.tx.InterfaceColorScheme(), g.tones.Secondary)
+			ui.Row().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
+				for scheme, opt := range []struct{ key, label string }{
+					{"onboard-scheme-0", g.tx.SchemeAuto()},
+					{"onboard-scheme-1", g.tx.SchemeLight()},
+					{"onboard-scheme-2", g.tx.SchemeDark()},
+				} {
+					g.host.RenderAppearanceChoice(AppearanceChoiceSpec{
+						Palette: g.p, Key: opt.key, Label: opt.label, SchemeIdx: scheme,
+						Selected: func() bool { return f.Scheme == scheme },
+						// Flatten the previews only when the card is short of room; a
+						// compact but roomy window (800×600) keeps readable ones.
+						PreviewHeight: func() float32 {
+							if compact && (narrow() || g.vp().UsableH < 560) {
+								return 34
+							}
+							return 55
+						},
 						OnSelect: func() {
-							f.Scheme = idx
-							ctrl.host.PreferencesChanged()
+							f.Scheme = scheme
+							g.host.PreferencesChanged()
 						},
 					})
 				}
 			})
 		})
-
-		if ctrl.host.IsDesktopPlatform() {
-			matRow := ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween)
-			if vp.UsableW < 460 {
-				matRow = ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Start)
-			}
-			matPtr := ctrl.host.MaterialPtr()
-			matRow.Children(func() {
-				ui.Text(c, tx.InterfaceStyle()).FontSize(kit.FontBody).TextColor(p.Text)
-				matSeg := kit.SettingsSegmented(c, c.Key("onboard-material"), kit.MotionMode(*ctrl.host.MotionPtr()), &ctrl.Onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
-					Label(tx.InterfaceStyle()).OnChange(func() {
-					*matPtr = 1 - ctrl.Onboarding.materialSeg
-					ctrl.host.PreferencesChanged()
+		if g.desktop {
+			g.materialPicker()
+		}
+		live.Show(narrow, g.motionButtons, func() {
+			g.choice(g.tx.InterfaceAnimationStyle(), live.Just(false), func() {
+				kit.MotionSegmented(g.tx, kit.MotionSegmentedOpts{
+					Key: "onboard-motion", Label: g.tx.InterfaceAnimationStyle(), MinWidth: live.Just[float32](336),
+					Mode: g.host.MotionPtr, OnChange: g.host.PreferencesChanged,
 				})
-				if vp.UsableW < 460 {
-					matSeg.FillWidth()
-				} else {
-					matSeg.MinWidth(min(196, max(160, vp.UsableW-80)))
+			})
+		})
+		g.rule()
+		g.buttons("onboard-back-1", OnboardStepWelcome, func() {
+			g.mainButton("onboard-next-1", g.tx.OnboardingContinue(), func() { g.goTo(OnboardStepReady) })
+		})
+	})
+}
+
+// choice is a line that names a choice and holds its control, which goes below
+// the name while stacked.
+func (g *guide) choice(name string, stacked func() bool, control func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Justify(s.SpaceBetween),
+		s.When(live.Of(stacked), s.Direction(s.Vertical), s.Gap(6), s.Align(s.Start), s.Justify(s.Start))).Children(func() {
+		ui.Text(name).Style(s.FontSize(kit.FontBody), s.TextColor(g.p.Text))
+		control()
+	})
+}
+
+func (g *guide) materialPicker() {
+	stacked := func() bool { return g.vp().UsableW < 460 }
+	g.choice(g.tx.InterfaceStyle(), stacked, func() {
+		at := live.Copy(func() int { return 1 - *g.host.MaterialPtr() })
+		kit.SettingsSegmented("onboard-material", at, g.tx.MaterialClassic(), g.tx.MaterialGlass()).
+			Label(g.tx.InterfaceStyle()).
+			Style(live.Style(func() s.Attr {
+				if stacked() {
+					return s.Width(s.Fill)
 				}
+				return s.MinWidth(min(196, max(160, g.vp().UsableW-80)))
+			})).
+			OnChange(func() {
+				*g.host.MaterialPtr() = 1 - at.Peek()
+				g.host.PreferencesChanged()
 			})
-		}
-
-		ctrl.renderOnboardingMotionPicker(c, p, tx, narrowCard, disableMotion)
-
-		ui.Box(c).Height(1).FillWidth().Background(p.Border)
-
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-back-1", tx.OnboardingBack(), func() {
-				ctrl.SetOnboardingStep(OnboardStepWelcome, c.Now())
-			})
-			ctrl.renderOnboardingPrimaryCTA(c, p, "onboard-next-1", tx.OnboardingContinue(), disableMotion, func() {
-				ctrl.SetOnboardingStep(OnboardStepReady, c.Now())
-			})
-		})
 	})
 }
 
-func (ctrl *Controller) renderOnboardingMobileReadyStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, usableW float32, disableMotion, compact bool) {
-	t, p := frame.Theme, frame.Palette
-	connectedCount := ctrl.host.MobileReadyStatus().ConnectedCount
-	ctrl.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
-		})
-		// The Connect panel: nearby computers, Scan QR Code, Paste a Link.
-		ui.Column(c.Key("onboard-connect")).FillWidth().Gap(14).Children(func() {
-			ctrl.host.RenderDevicesConnect(c, p)
-		})
-
-		ui.Box(c).Height(1).FillWidth().Background(p.Border)
-
-		ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-back-2", tx.OnboardingBack(), func() {
-				ctrl.SetOnboardingStep(OnboardStepAppearance, c.Now())
-			})
-			if connectedCount == 0 {
-				ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-enter-kong", tx.DevicesConnectSkip(), ctrl.CompleteOnboarding)
-			} else {
-				ctrl.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, ctrl.CompleteOnboarding)
+// motionButtons choose the animation style in a card too narrow for one row.
+func (g *guide) motionButtons() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
+		ui.Text(g.tx.InterfaceAnimationStyle()).Style(s.FontSize(kit.FontBody), s.TextColor(g.p.Text))
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
+			for i, label := range []string{g.tx.MotionSnappy(), g.tx.MotionNatural(), g.tx.MotionOverdrive(), g.tx.MotionOff()} {
+				chosen := live.Of(func() bool { return kit.MotionToSegmentIndex(kit.MotionMode(*g.host.MotionPtr())) == i })
+				btn := ui.ButtonBase().Label(label).AccessSelected(chosen).Style(
+					s.MinWidth(130), s.MinHeight(kit.WorkspaceControlSize(36)), s.Grow(1), s.Padding(0, 12), s.Radius(9),
+					s.Background(g.p.SurfaceSubtle), s.BorderWidth(1), s.BorderColor(g.p.Border), s.Pressed(s.Background(g.p.Pressed)),
+					kit.Holds(chosen, s.Background(g.p.AccentContainer), s.BorderColor(g.p.Accent.Alpha(0.5))))
+				kit.ApplyTouchPressScale(btn, 0.96, g.still)
+				btn.Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(g.p.Text), s.SingleLine(true),
+						s.When(chosen, s.FontWeight(kit.WeightStrong), s.TextColor(g.p.AccentOnContainer)))
+				}).OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					*g.host.MotionPtr() = int(kit.SegmentIndexToMotion(i))
+					g.host.PreferencesChanged()
+				})
 			}
 		})
 	})
 }
 
-func (ctrl *Controller) renderOnboardingDesktopEnvCard(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, disableMotion bool) {
-	env := ctrl.host.ReadyEnvStatus()
-	ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-		Padding(10, 12).Gap(7).Children(func() {
-		ui.Text(c, tx.OnboardingEnvHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
-
-		agentLabel, agentColor := tx.OnboardingCodexChecking(), tones.Tertiary
-		if env.DaemonLoaded {
-			switch env.CodexState {
-			case "missing":
-				agentLabel, agentColor = tx.OnboardingCodexMissing(), p.Warning
-			case "auth_needed":
-				agentLabel, agentColor = tx.OnboardingCodexAuthNeeded(), p.Warning
-			default:
-				agentLabel, agentColor = tx.OnboardingCodexReady(), p.Success
-			}
-		}
-		renderOnboardingStatusRow(c, p, agentColor, agentLabel, !env.DaemonLoaded, disableMotion)
-
-		agyLabel, agyColor := tx.OnboardingAgyOptional(), tones.Tertiary
-		if env.AgyLoaded {
-			switch env.AgyState {
-			case "auth_needed":
-				agyLabel, agyColor = tx.OnboardingAgyAuthNeeded(), p.Info
-			case "ready":
-				agyLabel, agyColor = tx.OnboardingAgyReady(), p.Success
-			}
-		}
-		renderOnboardingStatusRow(c, p, agyColor, agyLabel, false, disableMotion)
-
-		srvLabel, srvColor := tx.OnboardingServerLocal(), p.Info
-		if env.ServerConnected {
-			srvLabel, srvColor = tx.OnboardingServerConnected(), p.Success
-		}
-		renderOnboardingStatusRow(c, p, srvColor, srvLabel, false, disableMotion)
-	})
-}
-
-func (ctrl *Controller) renderOnboardingReadyStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, disableMotion, compact bool) {
-	t, p := frame.Theme, frame.Palette
-	vp := ctrl.host.Viewport()
-	if vp.WindowW == 0 {
-		vp = ctrl.host.UpdateViewportProfile(c)
-	}
-	if !ctrl.host.IsDesktopPlatform() {
-		ctrl.renderOnboardingMobileReadyStep(c, frame, tones, tx, vp.UsableW, disableMotion, compact)
+func (g *guide) readyStep(compact bool) {
+	if !g.desktop {
+		g.phoneReadyStep(compact)
 		return
 	}
-	proj := ctrl.host.ReadyProject(tx)
-	ctrl.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, tx.OnboardingReadyTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Text(c, tx.OnboardingReadySubtitle()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-		})
-
-		ctrl.renderOnboardingDesktopEnvCard(c, p, tones, tx, disableMotion)
-
-		ui.Row(c).FillWidth().Wrap().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Padding(10, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			ctrl.host.FolderIcon().StandardView(c, p.Accent).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.OnboardingProjectHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
-				if proj.Count > 0 {
-					ui.Text(c, proj.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-					if proj.RootPath != "" {
-						ui.Text(c, pathfmt.ShortenHome(proj.RootPath)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-					}
-				} else {
-					ui.Text(c, tx.OnboardingProjectEmpty()).FontSize(kit.FontBody).TextColor(tones.Secondary).SingleLine()
-				}
-			})
-			btnLabel := tx.OnboardingProjectChoose()
-			if proj.Count > 0 {
-				btnLabel = tx.OnboardingProjectAddAnother()
-			}
-			ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-choose-project", btnLabel, func() {
-				ctrl.host.OpenProjectPicker("")
-			})
-		})
-
+	project := live.Memo(func() ReadyProjectSnapshot { return g.host.ReadyProject(g.tx) })
+	g.card("onboard-card-ready", compact, func() {
+		g.title(g.tx.OnboardingReadyTitle(), g.tx.OnboardingReadySubtitle())
+		g.tray(ui.Column().Style(s.PaddingY(10), s.Gap(7)), g.agents)
+		g.tray(ui.Row().Style(s.Wrap(true), s.PaddingY(10), s.Gap(10)), func() { g.project(project) })
 		// Your devices: the Connect panel, or the devices this Mac already
 		// reaches through its account.
-		ui.Column(c.Key("onboard-devices")).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Padding(12).Gap(12).Children(func() {
-			ui.Text(c, tx.DevicesConnectTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
-			ctrl.host.RenderDevicesConnect(c, p)
+		g.tray(ui.Column().Key("onboard-devices").Style(s.PaddingY(12), s.Gap(12)), func() {
+			g.label(g.tx.DevicesConnectTitle(), g.tones.Tertiary)
+			g.host.RenderDevicesConnect(g.p)
 		})
-
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
-			newChatKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("session.new"), kit.PlatformCmdKeyText("⇧⌘N", "Ctrl+Shift+N"))
-			paletteKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("session.switch"), kit.PlatformCmdKeyText("⌘K", "Ctrl+K"))
-			sidebarKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("client.sidebar.toggle"), kit.PlatformCmdKeyText("⌘/", "Ctrl+/"))
-			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-				renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutNewChat(), newChatKey)
-				renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutPalette(), paletteKey)
-				renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutSidebar(), sidebarKey)
+		g.shortcuts()
+		g.rule()
+		g.buttons("onboard-back-2", OnboardStepAppearance, func() {
+			ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.End)).Children(func() {
+				ui.Show(func() bool { return project().Count == 0 }, func() {
+					g.button("onboard-open-project-enter", g.tx.OnboardingOpenProjectAndStart(), g.chooseProjectAndEnterWorkspace)
+				})
+				g.mainButton("onboard-enter-kong", g.tx.OnboardingEnterKong(), g.CompleteOnboarding)
 			})
 		})
+	})
+}
 
-		ui.Box(c).Height(1).FillWidth().Background(p.Border)
+func (g *guide) phoneReadyStep(compact bool) {
+	g.card("onboard-card-ready", compact, func() {
+		g.title(g.tx.DevicesConnectTitle(), "")
+		// The Connect panel: nearby computers, Scan QR Code, Paste a Link.
+		ui.Column().Key("onboard-connect").Style(s.Width(s.Fill), s.Gap(14)).Children(func() { g.host.RenderDevicesConnect(g.p) })
+		g.rule()
+		g.buttons("onboard-back-2", OnboardStepAppearance, func() {
+			live.Show(func() bool { return g.host.MobileReadyStatus().ConnectedCount == 0 }, func() {
+				g.button("onboard-enter-kong", g.tx.DevicesConnectSkip(), g.CompleteOnboarding)
+			}, func() {
+				g.mainButton("onboard-enter-kong", g.tx.OnboardingEnterKong(), g.CompleteOnboarding)
+			})
+		})
+	})
+}
 
-		ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-back-2", tx.OnboardingBack(), func() {
-				ctrl.SetOnboardingStep(OnboardStepAppearance, c.Now())
+// tray gives box, a part of a card, its quiet ground.
+func (g *guide) tray(box ui.Element, body func()) {
+	box.Style(s.Width(s.Fill), s.Radius(10), s.Background(g.p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(g.p.Border), s.PaddingX(12)).
+		Children(body)
+}
+
+// agents says which agents are ready, and whether Kong's server runs.
+func (g *guide) agents() {
+	g.label(g.tx.OnboardingEnvHeading(), g.tones.Tertiary)
+	type line struct {
+		says string
+		tone s.Color
+		busy bool
+	}
+	show := func(of func(env ReadyEnvSnapshot) line) {
+		live.From(func() line { return of(g.host.ReadyEnvStatus()) }, func(l line) {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				kit.RenderPixelStateDot(8, l.tone, l.tone.Mix(s.Hex("#ffffff"), 0.28), l.busy, g.still)
+				ui.Text(l.says).Style(s.FontSize(kit.FontBody), s.TextColor(g.p.Text), s.SingleLine(true), s.Ellipsis("…"))
 			})
-			ui.Row(c).Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				if proj.Count == 0 {
-					ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-open-project-enter", tx.OnboardingOpenProjectAndStart(), ctrl.chooseProjectAndEnterWorkspace)
-				}
-				ctrl.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, ctrl.CompleteOnboarding)
+		})
+	}
+	show(func(env ReadyEnvSnapshot) line {
+		switch {
+		case !env.DaemonLoaded:
+			return line{g.tx.OnboardingCodexChecking(), g.tones.Tertiary, true}
+		case env.CodexState == "missing":
+			return line{says: g.tx.OnboardingCodexMissing(), tone: g.p.Warning}
+		case env.CodexState == "auth_needed":
+			return line{says: g.tx.OnboardingCodexAuthNeeded(), tone: g.p.Warning}
+		}
+		return line{says: g.tx.OnboardingCodexReady(), tone: g.p.Success}
+	})
+	show(func(env ReadyEnvSnapshot) line {
+		switch {
+		case env.AgyLoaded && env.AgyState == "auth_needed":
+			return line{says: g.tx.OnboardingAgyAuthNeeded(), tone: g.p.Info}
+		case env.AgyLoaded && env.AgyState == "ready":
+			return line{says: g.tx.OnboardingAgyReady(), tone: g.p.Success}
+		}
+		return line{says: g.tx.OnboardingAgyOptional(), tone: g.tones.Tertiary}
+	})
+	show(func(env ReadyEnvSnapshot) line {
+		if env.ServerConnected {
+			return line{says: g.tx.OnboardingServerConnected(), tone: g.p.Success}
+		}
+		return line{says: g.tx.OnboardingServerLocal(), tone: g.p.Info}
+	})
+}
+
+// project names the project the user has, and lets them choose one.
+func (g *guide) project(project func() ReadyProjectSnapshot) {
+	has := func() bool { return project().Count > 0 }
+	g.host.FolderIcon().StandardView(g.p.Accent).Style(s.NoShrink(true))
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+		g.label(g.tx.OnboardingProjectHeading(), g.tones.Tertiary)
+		ui.Show(has, func() {
+			ui.Text(func() string { return project().Name }).
+				Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(g.p.Text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Show(func() bool { return project().RootPath != "" }, func() {
+				ui.Text(func() string { return pathfmt.ShortenHome(project().RootPath) }).
+					Style(s.FontSize(kit.FontCaption), s.TextColor(g.tones.Secondary), s.SingleLine(true), s.Ellipsis("…"))
 			})
+		}, func() {
+			ui.Text(g.tx.OnboardingProjectEmpty()).Style(s.FontSize(kit.FontBody), s.TextColor(g.tones.Secondary), s.SingleLine(true))
+		})
+	})
+	g.button("onboard-choose-project", func() string {
+		if has() {
+			return g.tx.OnboardingProjectAddAnother()
+		}
+		return g.tx.OnboardingProjectChoose()
+	}, func() { g.host.OpenProjectPicker("") })
+}
+
+func (g *guide) shortcuts() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		g.label(g.tx.OnboardingShortcutsHeading(), g.tones.Tertiary)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+			for _, chip := range []struct{ label, id, usual string }{
+				{g.tx.OnboardingShortcutNewChat(), "session.new", kit.PlatformCmdKeyText("⇧⌘N", "Ctrl+Shift+N")},
+				{g.tx.OnboardingShortcutPalette(), "session.switch", kit.PlatformCmdKeyText("⌘K", "Ctrl+K")},
+				{g.tx.OnboardingShortcutSidebar(), "client.sidebar.toggle", kit.PlatformCmdKeyText("⌘/", "Ctrl+/")},
+			} {
+				ui.Row().Style(s.Grow(1), s.MinWidth(120), s.Radius(8), s.Background(g.p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(g.p.Border),
+					s.Padding(6, 9), s.Gap(6), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(chip.label).Style(s.FontSize(kit.FontLabel), s.TextColor(g.tones.Secondary), s.SingleLine(true))
+					ui.Box().Style(s.Padding(2, 6), s.Radius(5), s.Background(g.p.Hover), s.BorderWidth(0.5), s.BorderColor(g.p.BorderStrong)).Children(func() {
+						ui.Text(live.Of(func() string { return kit.FirstNonEmptyString(g.host.ShortcutDisplayFor(chip.id), chip.usual) })).
+							Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(g.p.Text), s.SingleLine(true))
+					})
+				})
+			}
 		})
 	})
 }
@@ -407,64 +382,30 @@ func (ctrl *Controller) chooseProjectAndEnterWorkspace() {
 	ctrl.host.OpenProjectPickerWithDone(ctrl.CompleteOnboarding)
 }
 
-func renderOnboardingStatusRow(c *ui.Context, p kit.Palette, dotColor ui.Color, label string, busy, disableMotion bool) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), busy, disableMotion)
-		ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
-	})
-}
-
-func renderOnboardingShortcutChip(c *ui.Context, p kit.Palette, tones kit.AgentTones, label, keys string) {
-	ui.Row(c).Grow(1).MinWidth(120).Radius(8).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-		Padding(6, 9).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
-		ui.Box(c).Padding(2, 6).Radius(5).Background(p.Hover).Border(0.5, p.BorderStrong).Children(func() {
-			ui.Text(c, keys).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		})
-	})
-}
-
-func (ctrl *Controller) renderOnboardingSecondaryBtn(c *ui.Context, p kit.Palette, key, label string, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(ctrl.host.TouchControlSize(c, 32)).Padding(0, 14).Radius(9).Center().Label(label).
-		Border(0.5, p.BorderStrong)
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(p.Hover)
-	} else {
-		btn.Background(p.SurfaceSubtle)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.96, ctrl.host.MotionDisabled(c))
+// button is a quiet button of a card.
+func (g *guide) button[V ui.StringValue](key string, label V, do func()) {
+	btn := ui.ButtonBase().Key(key).Label(label).Style(s.Height(kit.WorkspaceControlSize(32)), s.Padding(0, 14), s.Radius(9),
+		s.BorderWidth(0.5), s.BorderColor(g.p.BorderStrong), s.Background(g.p.SurfaceSubtle),
+		kit.Hovered(s.Background(g.p.Hover)), s.Pressed(s.Background(g.p.Pressed)))
+	kit.ApplyTouchPressScale(btn, 0.96, g.still)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
-	})
-	btn.OnClick(func() {
-		ctrl.host.TouchHapticSelection(c)
-		if onClick != nil {
-			onClick()
-		}
+		ui.Text(label).Style(s.FontSize(kit.FontBody), s.TextColor(g.p.Text), s.SingleLine(true))
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		do()
 	})
 }
 
-func (ctrl *Controller) renderOnboardingPrimaryCTA(c *ui.Context, p kit.Palette, key, label string, disableMotion bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(ctrl.host.TouchControlSize(c, 36)).Padding(0, 20).Radius(10).Center().Gap(7).Label(label)
-	switch {
-	case btn.Pressed():
-		btn.Background(p.Accent.Alpha(0.84))
-	case kit.TouchHover(c, btn):
-		btn.Background(p.Accent.Mix(ui.Hex("#ffffff"), 0.08))
-	default:
-		btn.Background(p.Accent)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
+// mainButton is the button that goes on.
+func (g *guide) mainButton(key, label string, do func()) {
+	btn := ui.ButtonBase().Key(key).Label(label).Style(s.Height(kit.WorkspaceControlSize(36)), s.Padding(0, 20), s.Radius(10), s.Gap(7),
+		s.Background(g.p.Accent), kit.Hovered(s.Background(g.p.Accent.Mix(s.Hex("#ffffff"), 0.08))), s.Pressed(s.Background(g.p.Accent.Alpha(0.84))))
+	kit.ApplyTouchPressScale(btn, 0.96, g.still)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
-		ctrl.host.ForwardIcon().StandardView(c, p.AccentOnSolid).Shrink(0)
-	})
-	btn.OnClick(func() {
-		ctrl.host.TouchHapticMedium(c)
-		if onClick != nil {
-			onClick()
-		}
+		ui.Text(label).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(g.p.AccentOnSolid), s.SingleLine(true))
+		g.host.ForwardIcon().StandardView(g.p.AccentOnSolid).Style(s.NoShrink(true))
+	}).OnClick(func() {
+		kit.PlayTouchHapticMedium()
+		do()
 	})
 }

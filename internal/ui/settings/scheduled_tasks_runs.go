@@ -3,9 +3,12 @@ package settings
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The runs of a schedule. The list of sessions shows the newest one, the others
@@ -16,71 +19,81 @@ const (
 	scheduleRunsPage  = 20
 )
 
+// scheduleRunLine is a run as the editor lists it.
+type scheduleRunLine struct {
+	id, at string
+	// word says what is to be known about it, if anything, and mark is the color
+	// of its dot.
+	word       string
+	tone, mark style.Color
+}
+
 // runs lists what the task being edited ran, the newest first. The runs of a
 // Workflow are on the Workflow's own page.
-func (e *editorPen) runs(c *ui.Context) {
-	s, d, tx := e.s, e.draft, e.tx
-	if d.EditingID == "" || d.Flow != nil {
-		return
-	}
-	limit := scheduleRunsFirst + scheduleRunsPage*e.ed.RunsMore
-	list, total := s.host.ScheduledTaskRuns(d.EditingID, limit)
-	if total == 0 {
-		return
-	}
-	e.field(c, tx.SchedTaskRuns(), func() {
-		ui.Column(c.Key("runs")).AlignSelf(ui.Stretch).Margin(0, -8).Gap(1).Children(func() {
-			for i := range list {
-				e.run(c, &list[i])
-			}
-			if more := total - len(list); more > 0 {
-				label := tx.ShowMoreFmt(min(more, scheduleRunsPage))
-				e.runLine(c, "more", label, func() { e.text(c, label, kit.FontLabel, kit.WeightMedium, e.secondary) }, func() { e.ed.RunsMore++ })
-			}
+func (e *editorPen) runs() {
+	list, total := live.Two(func() ([]scheduleRunLine, int) {
+		if e.draft.EditingID == "" || e.draft.Flow != nil {
+			return nil, 0
+		}
+		sessions, total := e.s.host.ScheduledTaskRuns(e.draft.EditingID, scheduleRunsFirst+scheduleRunsPage*e.ed.RunsMore)
+		lines := make([]scheduleRunLine, len(sessions))
+		for i := range sessions {
+			lines[i] = e.runLine(&sessions[i])
+		}
+		return lines, total
+	})
+	ui.Show(func() bool { return total() > 0 }, func() {
+		e.field(e.tx.SchedTaskRuns(), func() {
+			ui.Column().Style(style.AlignSelf(style.Stretch), style.Margin(0, -8), style.Gap(1)).Children(func() {
+				live.Each(list, func(run scheduleRunLine) string { return run.id }, func(_ string, run func() scheduleRunLine) { live.From(run, e.run) })
+				live.From(func() int { return total() - len(list()) }, func(more int) {
+					if more <= 0 {
+						return
+					}
+					label := e.tx.ShowMoreFmt(min(more, scheduleRunsPage))
+					e.runButton("more", label, func() { e.text(label, kit.FontLabel, kit.WeightMedium, e.secondary) }, func() { e.ed.RunsMore++ })
+				})
+			})
 		})
 	})
 }
 
-func (e *editorPen) run(c *ui.Context, sess *agentproto.Session) {
-	status := agentproto.HelperStatus(sess)
-	at, tone := kit.ChatTime(e.tx, time.UnixMilli(sess.CreatedAt), e.now), e.tertiary
-	word := ""
-	switch {
+func (e *editorPen) runLine(sess *agentproto.Session) scheduleRunLine {
+	run := scheduleRunLine{id: sess.ID, at: kit.ChatTime(e.tx, time.UnixMilli(sess.CreatedAt), e.now()), tone: e.tertiary}
+	switch status := agentproto.HelperStatus(sess); {
 	case sess.PendingCount > 0:
-		word, tone = e.tx.HelperNeedsYou(), e.p.Warning
+		run.word, run.tone = e.tx.HelperNeedsYou(), e.p.Warning
 	case agentproto.IsSubagentActiveStatus(status):
-		word, tone = e.tx.SchedTaskRunStatusRunning(), e.p.Accent
+		run.word, run.tone = e.tx.SchedTaskRunStatusRunning(), e.p.Accent
 	case status == agentproto.SubagentStatusFailed:
-		word, tone = e.tx.HelperFailed(), e.p.Danger
+		run.word, run.tone = e.tx.HelperFailed(), e.p.Danger
 	}
-	e.runLine(c, sess.ID, at, func() {
-		mark := tone
-		if word == "" && sess.HasUnread {
-			mark = e.p.Accent
-		}
-		kit.RenderStatusDot(c, 6, mark)
-		e.text(c, at, kit.FontBody, kit.WeightRegular, e.p.Text).FontFeatures("tnum").Grow(1).MinWidth(0)
-		if word != "" {
-			e.text(c, word, kit.FontCaption, kit.WeightMedium, tone).Shrink(0)
+	run.mark = run.tone
+	if run.word == "" && sess.HasUnread {
+		run.mark = e.p.Accent
+	}
+	return run
+}
+
+func (e *editorPen) run(run scheduleRunLine) {
+	e.runButton(run.id, run.at, func() {
+		kit.RenderStatusDot(6, run.mark)
+		e.text(run.at, kit.FontBody, kit.WeightRegular, e.p.Text).Style(style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0))
+		if run.word != "" {
+			e.text(run.word, kit.FontCaption, kit.WeightMedium, run.tone).Style(style.NoShrink(true))
 		}
 	}, func() {
-		if now, ok := e.s.host.FindSessionAny(sess.ID); ok && now.ArchivedAt == nil {
-			e.s.openScheduledTaskChat(sess.ID)
+		if now, ok := e.s.host.FindSessionAny(run.id); ok && now.ArchivedAt == nil {
+			e.s.openScheduledTaskChat(run.id)
 			return
 		}
 		// An archived run comes back until it settles again.
-		e.s.host.OpenArchivedSession(sess.ID, func() { e.s.openScheduledTaskChat(sess.ID) })
+		e.s.host.OpenArchivedSession(run.id, func() { e.s.openScheduledTaskChat(run.id) })
 	})
 }
 
-func (e *editorPen) runLine(c *ui.Context, key, label string, content, press func()) {
-	btn := ui.ButtonBase(c.Key("run-"+key)).Row().FillWidth().MinWidth(0).Height(e.s.host.TouchControlSize(c, 28)).Padding(0, 8).Radius(7).Gap(8).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	if btn.Pressed() {
-		btn.Background(e.p.Pressed)
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(e.p.Hover)
-	}
-	btn.Children(content)
-	kit.BindTouchClick(c, btn, press)
+func (e *editorPen) runButton(key, label string, content, press func()) {
+	btn := ui.ButtonBase().Key("run-"+key).Label(label).Style(style.Width(style.Fill), style.MinWidth(0), style.Height(kit.WorkspaceControlSize(28)), style.Padding(0, 8), style.Radius(7), style.Gap(8), style.Justify(style.Start),
+		kit.Hovered(style.Background(e.p.Hover)), style.Pressed(style.Background(e.p.Pressed))).Children(content)
+	kit.BindTouchClick(btn, press)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -13,7 +14,7 @@ import (
 )
 
 // pageColor stands for the page, so that a page that moves or shrinks shows.
-var pageColor = ui.RGB(255, 0, 0)
+var pageColor = s.RGB(255, 0, 0)
 
 // livePageSurface is a native view with nothing of its own to draw.
 type livePageSurface struct{}
@@ -24,7 +25,8 @@ func (livePageSurface) NativeView() uintptr { return 0 }
 // its notices for one of this device, which a test window cannot load.
 func renderPanelOverRed(c *Controller, page *PageSurface, dark bool) *ui.Tester {
 	tx := locales.In("en")
-	return ui.NewTesterWith(func(uc *ui.Context) {
+	return ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
 		p.Canvas = pageColor
 		opts := PanelOpts{
@@ -33,10 +35,10 @@ func renderPanelOverRed(c *Controller, page *PageSurface, dark bool) *ui.Tester 
 			Tx: tx, SurfaceID: "rp-page", ServerID: "host:mac", AnchorBlockID: "blk-1",
 		}
 		if page.Remote == nil {
-			c.renderPanelPage(uc, page, opts)
+			c.renderPanelPage(page, opts)
 			return
 		}
-		c.RenderPanel(uc, page, opts)
+		c.RenderPanel(page, opts)
 	}, 640, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
 }
 
@@ -158,7 +160,7 @@ func TestPageProblemLiesOverThePage(t *testing.T) {
 			if !ok {
 				t.Fatal("no way to take the notice away")
 			}
-			tt.ClickAt(close.Bounds.X+close.Bounds.W/2, close.Bounds.Y+close.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: close.Bounds.X + close.Bounds.W/2, Y: close.Bounds.Y + close.Bounds.H/2})
 			tt.Frame()
 			if tt.HasText(problem) {
 				t.Fatal("a dismissed problem still shows")

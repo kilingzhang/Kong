@@ -111,8 +111,8 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	if a.hasActiveAgentTurn() {
 		t.Fatalf("hasActiveAgentTurn = true with only remote sessions %q, %q running; want false", remoteS1, remoteS2)
 	}
-	if got := a.gwMgr().ServerStopDetail(); got != a.msg().ServerStopDetail() {
-		t.Fatalf("serverStopDetail = %q, want idle detail %q", got, a.msg().ServerStopDetail())
+	if got := a.gwMgr().ServerStopDetail(); got != a.tx().ServerStopDetail() {
+		t.Fatalf("serverStopDetail = %q, want idle detail %q", got, a.tx().ServerStopDetail())
 	}
 	if stopCalls != 1 || lastForce {
 		t.Fatalf("expected automatic non-forced restart once local sessions became idle: calls=%d force=%v", stopCalls, lastForce)
@@ -140,8 +140,8 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 	if tt.HasText("0 running session") {
 		t.Fatalf("prompt must not show 0 running sessions when idle, texts=%v", tt.Texts())
 	}
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), a.msg().ServerUpdatePendingDetail()) {
-		t.Fatalf("expected idle pending detail %q, texts=%v", a.msg().ServerUpdatePendingDetail(), tt.Texts())
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), a.tx().ServerUpdatePendingDetail()) {
+		t.Fatalf("expected idle pending detail %q, texts=%v", a.tx().ServerUpdatePendingDetail(), tt.Texts())
 	}
 }
 

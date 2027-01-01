@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -114,10 +115,10 @@ func TestConnectionsMonitorHeaderKeepsRefreshButtonStable(t *testing.T) {
 	fh.locale = "zh-Hans"
 	d := New(fh)
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Box(c).FillWidth().Background(p.Canvas).Children(func() {
-			d.renderConnMonitorHeader(c, p, tx, true, func() {})
+		ui.Box().Style(s.Width(s.Fill), s.Background(p.Canvas)).Children(func() {
+			d.renderConnMonitorHeader(p, tx, true, func() {})
 		})
 	}, 800, 120)
 	tt.Frame()
@@ -125,7 +126,7 @@ func TestConnectionsMonitorHeaderKeepsRefreshButtonStable(t *testing.T) {
 	if !ok {
 		t.Fatalf("idle refresh button missing")
 	}
-	tt.Move(idleRect.X+idleRect.W/2, idleRect.Y+idleRect.H/2)
+	tt.MoveTo(ui.Point{X: idleRect.X + idleRect.W/2, Y: idleRect.Y + idleRect.H/2})
 	tt.Frame()
 	hoverRect, ok := tt.Find(tx.ConnMonitorRefresh())
 	if !ok {
@@ -316,10 +317,10 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := buildController(tc.locale)
 			tx := locales.In(tc.locale)
-			tt := ui.NewTesterWith(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func() {
 				p := kit.Colors(tc.dark)
-				ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-					d.RenderConnectionsMonitorDialog(c, p)
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+					d.RenderConnectionsMonitorDialog(p)
 				})
 			}, 800, 860, ui.TesterOptions{Dark: tc.dark})
 			tt.Frame()

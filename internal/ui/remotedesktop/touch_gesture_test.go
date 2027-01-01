@@ -8,7 +8,6 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
 )
 
 func TestTouchGestureAntiDragScrollOnEarlySlide(t *testing.T) {
@@ -125,9 +124,9 @@ func TestPhoneFingerScrollsAnAppAndLooksAroundTheComputer(t *testing.T) {
 	st.decoder.jpeg = makeMockRemoteMacScreen(640, 360)
 	st.appLib.viewMode = rdViewModeDesktop
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(true))
+	tt := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844)
 	tt.Frame()
 	tt.Frame()
@@ -135,16 +134,16 @@ func TestPhoneFingerScrollsAnAppAndLooksAroundTheComputer(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	slide := func(view ui.Rect, rest time.Duration) rdTouchGesturePhase {
 		t.Helper()
-		touch := func(kind ui.InputKind, y float32, at time.Duration) {
+		touch := func(kind ui.PointerEventKind, y float32, at time.Duration) {
 			t.Helper()
-			if !r.remoteDesktopHandleTouchInput(ui.InputEvent{Kind: kind, Pointer: ui.PointerTouch, X: 195, Y: y, Time: t0.Add(at)}, view) {
+			if !r.remoteDesktopHandleTouchInput(rdPointer{ui.PointerEvent{Kind: kind, Pointer: ui.PointerTouch, X: 195, Y: y}, t0.Add(at)}, view) {
 				t.Fatalf("touch %v was not taken", kind)
 			}
 		}
-		touch(ui.InputPointerDown, 300, 0)
-		touch(ui.InputPointerMove, 330, rest+50*time.Millisecond)
+		touch(ui.PointerPress, 300, 0)
+		touch(ui.PointerMove, 330, rest+50*time.Millisecond)
 		during := st.cursorClip.touch.phase
-		touch(ui.InputPointerUp, 330, rest+100*time.Millisecond)
+		touch(ui.PointerRelease, 330, rest+100*time.Millisecond)
 		if st.cursorClip.touch.phase != rdTouchPhaseIdle {
 			t.Fatalf("touch phase after lift = %v, want idle", st.cursorClip.touch.phase)
 		}

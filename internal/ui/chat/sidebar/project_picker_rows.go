@@ -54,15 +54,15 @@ type recentProjectOrder struct {
 
 // ProjectsByRecentUse returns projects with the ones used last first. Those
 // never used keep their order at the end.
-func (s *Controller) ProjectsByRecentUse(projects []agentproto.Project) []agentproto.Project {
-	noted, newest := s.h.ProjectUsedAt(), int64(0)
+func (ctl *Controller) ProjectsByRecentUse(projects []agentproto.Project) []agentproto.Project {
+	noted, newest := ctl.h.ProjectUsedAt(), int64(0)
 	for _, at := range noted {
 		newest = max(newest, at)
 	}
-	o := &s.recentProjects
-	if idxRev, idxMut := s.h.IndexRevision(), s.h.IndexMutationSeq(); !o.valid || o.idxRev != idxRev || o.idxMut != idxMut || o.newest != newest {
+	o := &ctl.recentProjects
+	if idxRev, idxMut := ctl.h.IndexRevision(), ctl.h.IndexMutationSeq(); !o.valid || o.idxRev != idxRev || o.idxMut != idxMut || o.newest != newest {
 		*o = recentProjectOrder{valid: true, idxRev: idxRev, idxMut: idxMut, newest: newest,
-			used: projectPickerUse(noted, s.h.IndexSessions(), s.h.IndexArchivedSessions())}
+			used: projectPickerUse(noted, ctl.h.IndexSessions(), ctl.h.IndexArchivedSessions())}
 	}
 	out := slices.Clone(projects)
 	slices.SortStableFunc(out, func(a, b agentproto.Project) int {

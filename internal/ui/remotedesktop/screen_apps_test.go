@@ -140,11 +140,11 @@ func TestAScreenAppDocksThroughTheMainApp(t *testing.T) {
 
 	tt := ui.NewTester(r.WindowView, 1240, 780)
 	tt.Frame()
-	btn, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopDockInSidebar())
+	btn, found := tt.AccessByRole(ui.RoleButton, h.Tx().RemoteDesktopDockInSidebar())
 	if !found {
 		t.Fatalf("a screen app should offer the way back to the main window: %v", tt.Texts())
 	}
-	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	if docked != 1 {
 		t.Fatal("it should ask the main app")
 	}

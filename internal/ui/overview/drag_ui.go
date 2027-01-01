@@ -1,7 +1,10 @@
 package overview
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -14,51 +17,45 @@ const (
 	dragStart = float32(5)
 )
 
-func (f *overviewFrame) pointer(c *ui.Context) (x, y float32, ok bool) {
-	x, y, ok = c.Root().PointerPosition()
-	return x, y - f.top, ok
-}
-
-// holdTile follows the press of a tile's title line.
-func (ctrl *Controller) holdTile(c *ui.Context, f *overviewFrame, hdr ui.Element, id string) {
-	btn, down := hdr.PressedButton()
+// holdTile follows a press on the title line of a tile, which moves the tile. A
+// double click gives it the whole wall.
+func (ctrl *Controller) holdTile(f *overviewFrame, id string, ev ui.PointerEvent) {
+	x, y := ev.Window.X, ev.Window.Y-f.top
+	d := &ctrl.tile
 	switch {
-	case down && btn == 0 && ctrl.tile.id == "" && len(f.page) > 1:
-		x, y, ok := f.pointer(c)
-		if !ok {
-			return
+	case ev.Button != 0:
+	case ev.Kind == ui.PointerPress && ev.Clicks == 2:
+		ctrl.ToggleMaximize(id)
+	case ev.Kind == ui.PointerPress:
+		if len(f.page) > 1 && ctrl.MaximizedID == "" {
+			r := f.rects[id]
+			*d = tileDrag{id: id, grabX: x - r.X, grabY: y - r.Y, fromX: x, fromY: y, x: x, y: y}
 		}
-		r := f.rects[id]
-		ctrl.tile = tileDrag{id: id, grabX: x - r.X, grabY: y - r.Y, fromX: x, fromY: y}
-		c.Invalidate()
-	case down && ctrl.tile.id == id:
-		hdr.PressedPointer() // asks for a frame as the pointer moves
-	case !down && ctrl.tile.id == id:
-		if d := ctrl.tile; d.moved && d.edge != 0 {
+	case d.id != id:
+	case ev.Kind == ui.PointerMove:
+		d.x, d.y = x, y
+		ctrl.dragTile(f)
+	default:
+		if ev.Kind == ui.PointerRelease && d.moved && d.edge != 0 {
 			ctrl.wall.root = ctrl.wall.root.stand(id, d.edge > 0)
 			ctrl.keepOwn()
 		}
-		ctrl.tile = tileDrag{}
-		c.Invalidate()
+		*d = tileDrag{}
 	}
 }
 
 // dragTile lets the other tiles make room under the one that is held.
-func (ctrl *Controller) dragTile(c *ui.Context, f *overviewFrame) {
+func (ctrl *Controller) dragTile(f *overviewFrame) {
 	d := &ctrl.tile
-	x, y, ok := f.pointer(c)
-	if d.id == "" || !ok {
-		return
-	}
-	if !d.moved && max(x-d.fromX, d.fromX-x)+max(y-d.fromY, d.fromY-y) < dragStart {
+	if !d.moved && max(d.x-d.fromX, d.fromX-d.x)+max(d.y-d.fromY, d.fromY-d.y) < dragStart {
 		return
 	}
 	d.moved, d.edge = true, 0
 	if len(f.page) > 2 {
 		switch {
-		case x < wallEdge:
+		case d.x < wallEdge:
 			d.edge = -1
-		case x > f.w-wallEdge:
+		case d.x > f.w-wallEdge:
 			d.edge = 1
 		}
 	}
@@ -69,7 +66,7 @@ func (ctrl *Controller) dragTile(c *ui.Context, f *overviewFrame) {
 		// Well inside only, or tiles of different sizes would change places to
 		// and fro under a pointer that rests on their border.
 		inner := wallRect{r.X + r.W*0.18, r.Y + r.H*0.12, r.W * 0.64, r.H * 0.76}
-		if id != d.id && inner.has(x, y) {
+		if id != d.id && inner.has(d.x, d.y) {
 			ctrl.wall.root.swap(d.id, id)
 			ctrl.keepOwn()
 			return
@@ -77,74 +74,70 @@ func (ctrl *Controller) dragTile(c *ui.Context, f *overviewFrame) {
 	}
 }
 
-func (ctrl *Controller) dragSeam(c *ui.Context, f *overviewFrame) {
-	x, y, ok := f.pointer(c)
-	if ctrl.seam == nil || !ok {
-		return
-	}
-	for _, s := range f.seams {
-		if s.Node == ctrl.seam.node && s.I == ctrl.seam.i {
-			s.pull(x-ctrl.seam.grab, y-ctrl.seam.grab)
-			ctrl.keepOwn()
-			return
+// holdSeam follows a press on a seam, which moves it. A double click shares the
+// room evenly again.
+func (ctrl *Controller) holdSeam(f *overviewFrame, at wallSeamAt, ev ui.PointerEvent) {
+	x, y := ev.Window.X, ev.Window.Y-f.top
+	switch {
+	case ev.Button != 0:
+	case ev.Kind == ui.PointerPress && ev.Clicks == 2:
+		for _, k := range at.Node.Kids {
+			k.Share = 1
 		}
+		ctrl.seam = nil
+	case ev.Kind == ui.PointerPress:
+		grab := x - at.Line.X
+		if at.Node.Down {
+			grab = y - at.Line.Y
+		}
+		ctrl.seam = &seamDrag{node: at.Node, i: at.I, grab: grab}
+	case !ctrl.holds(at):
+	case ev.Kind == ui.PointerMove:
+		at.pull(x-ctrl.seam.grab, y-ctrl.seam.grab)
+		ctrl.keepOwn()
+	default:
+		ctrl.seam = nil
 	}
-	ctrl.seam = nil
+}
+
+func (ctrl *Controller) holds(at wallSeamAt) bool {
+	return ctrl.seam != nil && ctrl.seam.node == at.Node && ctrl.seam.i == at.I
 }
 
 // renderSeams draws the grips over the lines between the tiles.
-func (ctrl *Controller) renderSeams(c *ui.Context, f *overviewFrame) {
-	for _, s := range f.seams {
-		l, down := s.Line, s.Node.Down
-		grip := ui.Box(c.Key("session-overview-seam-" + s.Node.Kids[s.I].ids()[0] + map[bool]string{true: "-down"}[down])).
-			Absolute().Role(ui.RoleSplitter).Label(f.style.tx.WorkspacePaneResize())
+func (ctrl *Controller) renderSeams(f *overviewFrame) {
+	accent := f.style.p.Accent
+	live.Each(func() []wallSeamAt { return f.seams }, wallSeamAt.name, func(_ string, at func() wallSeamAt) {
+		down := live.Read(func() bool { return at().Node.Down })
+		cursor, line := s.CursorResizeEW, s.Of(s.Top(0), s.Bottom(0), s.Left(seamGrip/2-1), s.Width(2))
 		if down {
-			grip.Left(l.X).Width(l.W).Top(l.Y - (seamGrip-wallSeam)/2).Height(seamGrip).Cursor(ui.CursorResizeNS)
-		} else {
-			grip.Top(l.Y).Height(l.H).Left(l.X - (seamGrip-wallSeam)/2).Width(seamGrip).Cursor(ui.CursorResizeEW)
+			cursor, line = s.CursorResizeNS, s.Of(s.Left(0), s.Right(0), s.Top(seamGrip/2-1), s.Height(2))
 		}
-		held := ctrl.seam != nil && ctrl.seam.node == s.Node && ctrl.seam.i == s.I
-		btn, pressed := grip.PressedButton()
-		switch {
-		case grip.DoubleClicked():
-			for _, k := range s.Node.Kids {
-				k.Share = 1
-			}
-			ctrl.seam = nil
-			c.Invalidate()
-		case pressed && btn == 0 && held:
-			grip.PressedPointer()
-		case pressed && btn == 0 && ctrl.seam == nil:
-			x, y, _ := f.pointer(c)
-			grab := x - l.X
-			if down {
-				grab = y - l.Y
-			}
-			ctrl.seam = &seamDrag{node: s.Node, i: s.I, grab: grab}
-			c.Invalidate()
-		case held:
-			ctrl.seam = nil
-		}
-		if !held && (ctrl.tile.moved || !grip.Hovered()) {
-			continue
-		}
+		grip := ui.Box().Role(ui.RoleSplitter).Label(f.style.tx.WorkspacePaneResize()).
+			Style(s.Position(s.Absolute), s.ZIndex(overSeams), s.Cursor(cursor), live.Style(func() s.Attr {
+				l := at().Line
+				if down {
+					return wallRect{l.X, l.Y - (seamGrip-wallSeam)/2, l.W, seamGrip}.place()
+				}
+				return wallRect{l.X - (seamGrip-wallSeam)/2, l.Y, seamGrip, l.H}.place()
+			})).
+			DragAxis().OnPointer(func(ev ui.PointerEvent) { ctrl.holdSeam(f, at(), ev) })
+		over := kit.Over(grip)
 		grip.Children(func() {
-			line := ui.Box(c).Absolute().Background(f.style.p.Accent)
-			if down {
-				line.Left(0).Right(0).Top(seamGrip/2 - 1).Height(2)
-			} else {
-				line.Top(0).Bottom(0).Left(seamGrip/2 - 1).Width(2)
-			}
+			live.Show(func() bool { return ctrl.holds(at()) || over() && !ctrl.tile.moved }, func() {
+				ui.Box().Style(s.Position(s.Absolute), line, s.Background(accent))
+			})
 		})
-	}
-	if edge := ctrl.tile.edge; edge != 0 {
-		mark := ui.Box(c.Key("session-overview-edge")).Absolute().Top(0).Bottom(0).
-			Width(wallFocusShare*f.w).IgnoreInput(true).
-			Background(f.style.p.Accent.Alpha(0.10)).Border(1.5, f.style.p.Accent.Alpha(0.7))
-		if edge < 0 {
-			mark.Left(0)
-		} else {
-			mark.Right(0)
+	})
+	live.From(func() int { return ctrl.tile.edge }, func(edge int) {
+		if edge == 0 {
+			return
 		}
-	}
+		side := s.Left(0)
+		if edge > 0 {
+			side = s.Right(0)
+		}
+		ui.Box().Key("session-overview-edge").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), side, live.Style(func() s.Attr { return s.Width(wallFocusShare * f.w) }),
+			s.ZIndex(overSeams), s.Background(accent.Alpha(0.10)), s.BorderWidth(1.5), s.BorderColor(accent.Alpha(0.7))).IgnoreInput(true)
+	})
 }

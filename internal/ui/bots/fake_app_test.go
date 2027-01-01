@@ -15,10 +15,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -56,7 +58,7 @@ type fakeApp struct {
 	workPreview    string
 	workPreviews   []string
 	workSent       []string
-	workTranscript func(c *ui.Context, id string, w, h float32) bool
+	workTranscript func(id string, w, h func() float32)
 	marked         []string
 	toasts         []string
 	asked          int
@@ -192,56 +194,39 @@ func (a *fakeApp) savedRoutine(in agentproto.BotRoutineSaveInput) (r agentproto.
 	return r
 }
 
-func (a *fakeApp) Tx(*ui.Context) locales.Messages                   { return tx }
-func (a *fakeApp) Bots() *agentchat.BotsController                   { return a.bots }
-func (a *fakeApp) Motion() int                                       { return int(kit.MotionOff) }
-func (a *fakeApp) Material() int                                     { return 1 }
-func (a *fakeApp) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
-func (a *fakeApp) ShortcutDisplayFor(string) string                  { return "" }
-func (a *fakeApp) TouchControlSize(_ *ui.Context, v float32) float32 { return v }
-func (a *fakeApp) TouchHapticSelection(*ui.Context)                  {}
-func (a *fakeApp) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, w float32) (bool, float32) {
-	if winW, winH := c.Size(); winW < 600 { // a sheet on the phone
-		backdrop.AlignItems(ui.Center).Justify(ui.End)
-		panel.Width(winW)
-		return true, winH - 160
-	}
-	backdrop.Center()
-	panel.Width(w)
-	return false, 400
-}
-func (a *fakeApp) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, o kit.AdaptiveDialogPanelOpts) {
-	panel.Radius(o.DesktopRadius).Border(1, o.BorderColor).Padding(o.TopPad, o.HorizPad, o.BottomPad, o.HorizPad)
-}
-func (a *fakeApp) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
-}
-func (a *fakeApp) AttachAdaptiveMenuButtonLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+func (a *fakeApp) Tx() locales.Messages             { return tx }
+func (a *fakeApp) Bots() *agentchat.BotsController  { return a.bots }
+func (a *fakeApp) Material() int                    { return 1 }
+func (a *fakeApp) Viewport() kit.ViewportProfile    { return kit.ViewportProfile{} }
+func (a *fakeApp) ShortcutDisplayFor(string) string { return "" }
+func (a *fakeApp) AttachAdaptiveMenuButtonLazy(_ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	a.menus[key] = build
 }
-func (a *fakeApp) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+func (a *fakeApp) AttachAdaptiveContextMenuLazy(_ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	a.menus[key] = build
 }
 func (a *fakeApp) DefaultEngine(string) string { return agentproto.EngineCodex }
 func (a *fakeApp) LoadAgents(string)           {}
-func (a *fakeApp) RenderAgentFields(_ *ui.Context, _ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+func (a *fakeApp) RenderAgentFields(_ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
 	a.agent = o
 }
-func (a *fakeApp) RenderFlowField(c *ui.Context, p kit.Palette, f FlowField) {
+func (a *fakeApp) RenderFlowField(p kit.Palette, f FlowField) {
 	a.flow = f
-	name := "no Workflow"
-	if f.Flow != nil {
-		name = f.Flow.Name
+	name := func() string {
+		if flow := f.Flow(); flow != nil {
+			return "field: " + flow.Name
+		}
+		return "field: no Workflow"
 	}
-	ui.Text(c, "field: "+name).FontSize(kit.FontLabel).TextColor(p.Text)
+	ui.Text(live.Of(name)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Text))
 }
-func (a *fakeApp) RenderFlowTag(c *ui.Context, p kit.Palette, _ string, f agentproto.BotRoutineFlow) {
-	kit.LinkTag(c, "flow-tag", p, kit.WorkflowIcon, f.Name, f.Name)
+func (a *fakeApp) RenderFlowTag(p kit.Palette, _ string, f agentproto.BotRoutineFlow) {
+	kit.LinkTag("flow-tag", p, kit.WorkflowIcon, f.Name, f.Name)
 }
-func (a *fakeApp) FlowRunAt(_ *ui.Context, _ kit.Palette, id string) string { return a.flows[id] }
-func (a *fakeApp) OpenFlowRun(id string)                                    { a.flowOpens = append(a.flowOpens, id) }
-func (a *fakeApp) MonoFontFamily() string                                   { return "Menlo" }
-func (a *fakeApp) UILanguage() string                                       { return "en" }
+func (a *fakeApp) FlowRunAt(_ kit.Palette, id string) string { return a.flows[id] }
+func (a *fakeApp) OpenFlowRun(id string)                     { a.flowOpens = append(a.flowOpens, id) }
+func (a *fakeApp) MonoFontFamily() string                    { return "Menlo" }
+func (a *fakeApp) UILanguage() string                        { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }
@@ -266,11 +251,9 @@ func (a *fakeApp) SetWorkSessionShowInSessions(id string, show bool) {
 		}
 	}
 }
-func (a *fakeApp) RenderWorkSessionTranscript(c *ui.Context, _ kit.Palette, id string, w, h float32) bool {
-	if a.workTranscript == nil {
-		return false
-	}
-	return a.workTranscript(c, id, w, h)
+func (a *fakeApp) HasWorkSession(string) bool { return a.workTranscript != nil }
+func (a *fakeApp) RenderWorkSessionTranscript(_ kit.Palette, id string, w, h func() float32) {
+	a.workTranscript(id, w, h)
 }
 func (a *fakeApp) SetWorkSessionPreview(id string) {
 	a.workPreview = id
@@ -286,19 +269,19 @@ func (a *fakeApp) OpenFile(_, folder, name string) {
 func (a *fakeApp) InMeeting() bool          { return a.meeting }
 func (a *fakeApp) ShownChat() string        { return a.shown }
 func (a *fakeApp) BotNow(string) kit.BotNow { return a.now }
-func (a *fakeApp) RenderMarkdown(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(13).LineHeight(1.5)
+func (a *fakeApp) RenderMarkdown(text func() string) {
+	ui.Text(live.Of(text)).Style(s.FontSize(13), s.LineHeight(1.5))
 }
 func (a *fakeApp) PickPicture(onPick func([]byte))    { onPick(a.picture) }
 func (a *fakeApp) QueueToast(_, title, detail string) { a.toasts = append(a.toasts, title+": "+detail) }
 func (a *fakeApp) SetSessionUnread(id string, on bool) {
 	a.marked = append(a.marked, fmt.Sprint(id, " ", on))
 }
-func (a *fakeApp) AskForAlerts()                       { a.asked++ }
-func (a *fakeApp) AlertsRefused() bool                 { return a.refused }
-func (a *fakeApp) OpenAlertSettings()                  { a.opened = append(a.opened, "alert settings") }
-func (a *fakeApp) FormatError(err error) string        { return err.Error() }
-func (a *fakeApp) renderChat(c *ui.Context, _ float32) { ui.Text(c, "chat "+a.shown) }
+func (a *fakeApp) AskForAlerts()                { a.asked++ }
+func (a *fakeApp) AlertsRefused() bool          { return a.refused }
+func (a *fakeApp) OpenAlertSettings()           { a.opened = append(a.opened, "alert settings") }
+func (a *fakeApp) FormatError(err error) string { return err.Error() }
+func (a *fakeApp) renderChat()                  { ui.Text(live.Of(func() string { return "chat " + a.shown })) }
 func (a *fakeApp) change(change func([]agentproto.BotView)) {
 	a.list.Bots = slices.Clone(a.list.Bots)
 	change(a.list.Bots)
@@ -323,49 +306,56 @@ func bot(id, name string, change func(*agentproto.BotView)) agentproto.BotView {
 
 func primary(v *agentproto.BotView) { v.Primary = true }
 
+// window makes one in which nothing takes time to move.
+func window(w, h float32, view func(p kit.Palette)) *ui.Tester {
+	return ui.NewTesterWith(func() {
+		kit.InLook(func() { kit.SetMotionContext(kit.MotionOff) }, func() { view(kit.Colors(kit.IsDark())) })
+	}, w, h, ui.TesterOptions{Now: time.Now()})
+}
+
+// chat is the Bot's chat that shows.
+func (a *fakeApp) chat() string { return a.shown }
+
 // show draws the Bots side as the Mac has it: the list, the chat or the
 // meeting, the profile, and what lies over them.
 func show(t *testing.T, app *fakeApp, ctl *Controller, chatID string) *ui.Tester {
 	t.Helper()
 	app.shown, app.meeting = chatID, chatID == ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
-			ui.Column(c).Width(270).FillHeight().Padding(12, 8).Background(p.Pane).Children(func() { ctl.RenderSidebar(c, p) })
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				w, _ := c.Size()
-				ctl.RenderPane(c, p, PaneArgs{Chat: app.shown, Width: w - 270, Body: func(width float32) {
-					if app.shown == "" {
-						ctl.RenderMeeting(c, p)
-					} else {
-						app.renderChat(c, width)
-					}
+	tt := window(1080, 960, func(p kit.Palette) {
+		c := ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ui.Column().Style(s.Width(270), s.Height(s.Fill), s.Padding(12, 8), s.Background(p.Pane)).Children(func() { ctl.RenderSidebar(p) })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+				ctl.RenderPane(p, PaneArgs{Chat: app.chat, Width: func() float32 { return c.Size().Get().Width - 270 }, Body: func(func() float32) {
+					live.Show(func() bool { return app.shown == "" }, func() { ctl.RenderMeeting(p) }, app.renderChat)
 				}})
 			})
 		})
-		ctl.RenderOverlays(c, p)
-	}, 1080, 960)
+		ctl.RenderOverlays(p)
+	})
 	frames(tt)
 	return tt
 }
 
 // showPhone draws the phone's Bots tab, or the Bot's chat once one is open.
 func showPhone(app *fakeApp, ctl *Controller) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
-			switch {
-			case app.meeting:
-				ctl.RenderMeeting(c, p)
-			case app.shown != "":
-				ui.Row(c).FillWidth().Height(52).Children(func() { ctl.RenderPhoneHeader(c, p, app.shown) })
-				app.renderChat(c, 375)
-			default:
-				ui.Scroll(c).Fill().Children(func() { ctl.RenderPhoneHome(c, p) })
-			}
+	type place struct{ meeting, chat bool }
+	tt := window(375, 900, func(p kit.Palette) {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ui.DynamicOn(live.Of(func() place { return place{app.meeting, app.shown != ""} }), func(at place) {
+				switch {
+				case at.meeting:
+					ctl.RenderMeeting(p)
+				case at.chat:
+					ui.Row().Style(s.Width(s.Fill), s.Height(52)).Children(func() { ctl.RenderPhoneHeader(p, app.chat) })
+					app.renderChat()
+				default:
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { ctl.RenderPhoneHome(p) })
+				}
+			})
 		})
-		ctl.RenderOverlays(c, p)
-	}, 375, 900)
+		ctl.RenderOverlays(p)
+	})
 	frames(tt)
 	return tt
 }
@@ -375,13 +365,13 @@ func frames(tt *ui.Tester) {
 	tt.Frame()
 }
 
-func click(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func click(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	node, ok := tt.AccessByRole(role, name)
 	if !ok {
 		t.Fatalf("%q is missing, texts=%v", name, tt.Texts())
 	}
-	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 	frames(tt)
 }
 

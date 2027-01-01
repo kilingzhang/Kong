@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func TestScreensaverIdleDurationPresets(t *testing.T) {
@@ -43,8 +45,8 @@ func TestOnboardingStepTransitionsAndWaveEmission(t *testing.T) {
 	}
 
 	ctrl.SetOnboardingStep(OnboardStepAppearance, time.Now())
-	if ctrl.Onboarding.Step != OnboardStepAppearance || ctrl.Onboarding.stepDir != 1 {
-		t.Fatalf("expected step=1 stepDir=1, got step=%d dir=%d", ctrl.Onboarding.Step, ctrl.Onboarding.stepDir)
+	if ctrl.Onboarding.Step != OnboardStepAppearance || ctrl.Onboarding.back {
+		t.Fatalf("step %d, back %v: want the second step, reached going on", ctrl.Onboarding.Step, ctrl.Onboarding.back)
 	}
 	if refreshes < 2 {
 		t.Fatalf("expected RefreshMain on step change, got %d", refreshes)
@@ -55,87 +57,126 @@ func TestOnboardingStepTransitionsAndWaveEmission(t *testing.T) {
 	}
 }
 
+// TestLayoutGuidesSmallestAreaHoverSelection has the pointer over one region
+// that lies in another: the inner one is what the pill at the bottom tells of.
 func TestLayoutGuidesSmallestAreaHoverSelection(t *testing.T) {
 	h := newFakeHost()
 	h.prefs.Developer.LayoutGuides = true
 	ctrl := New(h)
-
-	var outerH, innerH ui.Handle
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ctrl.BeginLayoutGuides()
-		ui.Box(c.Key("root")).Fill().Children(func() {
-			ui.Box(c.Key("outer")).Bind(&outerH).Absolute().Left(20).Top(20).Size(300, 300).Children(func() {
-				ui.Box(c.Key("inner")).Bind(&innerH).Absolute().Left(40).Top(40).Size(120, 80)
-			})
-			ctrl.TrackLayoutGuide("Outer", &outerH)
-			ctrl.TrackLayoutGuide("Inner", &innerH)
-			ctrl.RenderLayoutGuides(c, kit.Palette{
-				Text:           ui.RGB(20, 20, 20),
-				Muted:          ui.RGB(100, 100, 100),
-				SurfaceRaised:  ui.RGB(250, 250, 250),
-				BorderStrong:   ui.RGB(200, 200, 200),
-				PixelSecondary: ui.RGB(99, 102, 241),
+	at := func(key string, x, y, w, h float32) ui.Element {
+		el := ui.Box().Key(key).Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
+		ctrl.TrackLayoutGuide(live.Just(key), el)
+		return el
+	}
+	shown := true
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		live.View(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				at("Outer", 20, 20, 300, 300).Children(func() {
+					live.Show(func() bool { return shown }, func() { at("Inner", 40, 40, 120, 80) })
+				})
+				ctrl.RenderLayoutGuides(kit.Colors(false))
 			})
 		})
-	}, 600, 400, ui.TesterOptions{})
+	}, 600, 400)
+	t.Cleanup(tt.Close)
+	says := func(want string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText(want) {
+			t.Fatalf("the pill says %q, want %q in it", tt.Texts(), want)
+		}
+	}
+	tt.MoveTo(ui.Point{X: 90, Y: 90})
+	says("Inner")
+	says("120 × 80")
+	tt.MoveTo(ui.Point{X: 30, Y: 30})
+	says("Outer")
+	says("300 × 300")
+	c.Do(func() { shown = false })
 	tt.Frame()
-	tt.Move(90, 90)
+	if n := len(ctrl.LayoutGuides.regions); n != 1 {
+		t.Fatalf("%d regions after one of two went, want 1", n)
+	}
+	c.Do(ctrl.ToggleLayoutGuides)
 	tt.Frame()
-
-	if ctrl.LayoutGuides.hover != 1 || ctrl.LayoutGuides.targets[ctrl.LayoutGuides.hover].label != "Inner" {
-		t.Fatalf("expected smallest overlapping guide Inner, got hover=%d targets=%d",
-			ctrl.LayoutGuides.hover, len(ctrl.LayoutGuides.targets))
+	if tt.HasText("300 × 300") {
+		t.Fatal("the guides still show though they are off")
 	}
 }
 
-func TestScreensaverObserveIdlePointerDefersTrackingUntilLeadWindow(t *testing.T) {
+func idleTester(t *testing.T, ctrl *Controller) *ui.Tester {
+	tt := ui.NewTester(func() {
+		live.View(func() {
+			ctrl.FollowIdle()
+			ui.Box().Focusable().Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
+	}, 600, 400)
+	t.Cleanup(tt.Close)
+	return tt
+}
+
+// TestScreensaverStartsOnceIdle has the screensaver wait for five minutes in
+// which nobody touches the window, however they touched it before.
+func TestScreensaverStartsOnceIdle(t *testing.T) {
+	for name, touch := range map[string]func(tt *ui.Tester){
+		"the pointer moves": func(tt *ui.Tester) { tt.MoveTo(ui.Point{X: 120, Y: 140}) },
+		"a key":             func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) },
+		"the wheel":         func(tt *ui.Tester) { tt.Scroll(ui.Point{X: 50, Y: 50}, 0, 20) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost()
+			h.prefs.Interface.ScreensaverIdle = "5m"
+			ctrl := New(h)
+			tt := idleTester(t, ctrl)
+			tt.Advance(4*time.Minute + 45*time.Second)
+			if ctrl.Screensaver.Open {
+				t.Fatal("it came before the five minutes were over")
+			}
+			touch(tt)
+			tt.Advance(4*time.Minute + 45*time.Second)
+			if ctrl.Screensaver.Open {
+				t.Fatal("it came less than five minutes after the window was used")
+			}
+			tt.Advance(20 * time.Second)
+			tt.Frame()
+			if !ctrl.Screensaver.Open {
+				t.Fatal("it did not come after five minutes without use")
+			}
+		})
+	}
+}
+
+// TestScreensaverWaitsForWhatHidesIt counts from the moment on when nothing is
+// in the way of the screensaver any more.
+func TestScreensaverWaitsForWhatHidesIt(t *testing.T) {
 	h := newFakeHost()
-	h.prefs.Interface.ScreensaverIdle = "5m"
+	h.prefs.Interface.ScreensaverIdle = "Off"
 	ctrl := New(h)
-
-	buildFrames := 0
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		buildFrames++
-		root := c.Root()
-		ctrl.ObserveIdlePointerActivity(root, c)
-		ctrl.ArmScreensaverIdleTimer(c)
-		ui.Box(c).Fill()
-	}, 600, 400, ui.TesterOptions{})
-
-	tt.Frame()
-	initialActivity := ctrl.Screensaver.LastActivityAt
-	if initialActivity.IsZero() {
-		t.Fatal("expected LastActivityAt initialized on frame 1")
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		live.View(ctrl.FollowIdle)
+	}, 600, 400)
+	t.Cleanup(tt.Close)
+	open := func(after time.Duration, want bool, why string) {
+		t.Helper()
+		tt.Advance(after)
+		tt.Frame()
+		if ctrl.Screensaver.Open != want {
+			t.Fatalf("screensaver open %v, want %v: %s", ctrl.Screensaver.Open, want, why)
+		}
 	}
-
-	// Advance 2 minutes (still well before the 4m50s check window) and move pointer:
-	// root must NOT call root.PointerPosition(), so lastObsPtrValid stays false
-	// and LastActivityAt is unchanged when ObserveInput is absent.
-	tt.Advance(2 * time.Minute)
-	tt.Move(120, 140)
-	if ctrl.Screensaver.LastActivityAt != initialActivity || ctrl.Screensaver.lastObsPtrValid {
-		t.Fatalf("expected root PointerPosition skipped before 10s check window (last=%v initial=%v obsValid=%v)",
-			ctrl.Screensaver.LastActivityAt, initialActivity, ctrl.Screensaver.lastObsPtrValid)
-	}
-	// Advance past 4m45s (still before the 4m50s lead window) and confirm screensaver stays closed.
-	tt.Advance(2*time.Minute + 45*time.Second)
-	tt.Frame()
-	if ctrl.Screensaver.Open || ctrl.Screensaver.lastObsPtrValid {
-		t.Fatalf("expected screensaver closed and pointer tracking deferred at 4m45s: open=%v obsValid=%v",
-			ctrl.Screensaver.Open, ctrl.Screensaver.lastObsPtrValid)
-	}
-
-	// Now inside the final 10s check window (<10s before 5m from last activity):
-	// advancing to 4m55s since last activity and moving pointer samples root PointerPosition and postpones timeout.
-	lastBeforeCheck := ctrl.Screensaver.LastActivityAt
-	tt.Advance(4*time.Minute + 55*time.Second - tt.Now().Sub(lastBeforeCheck))
-	tt.Move(220, 240)
-	tt.Frame()
-	if !ctrl.Screensaver.LastActivityAt.After(lastBeforeCheck) || !ctrl.Screensaver.lastObsPtrValid {
-		t.Fatalf("expected pointer movement inside lead window to sample PointerPosition and refresh LastActivityAt (before=%v after=%v obsValid=%v)",
-			lastBeforeCheck, ctrl.Screensaver.LastActivityAt, ctrl.Screensaver.lastObsPtrValid)
-	}
-	if ctrl.Screensaver.Open {
-		t.Fatal("expected screensaver postponed after lead-window movement")
+	open(time.Hour, false, "it is off")
+	c.Do(func() { h.prefs.Interface.ScreensaverIdle, h.backgrounded = "5m", true })
+	open(time.Hour, false, "Kong is in the background")
+	c.Do(func() { h.backgrounded = false })
+	open(4*time.Minute, false, "Kong is in front for four minutes")
+	open(2*time.Minute, true, "Kong is in front for six minutes")
+	if n := tt.Timers(); n != 0 {
+		t.Fatalf("%d timers go on while it shows", n)
 	}
 }

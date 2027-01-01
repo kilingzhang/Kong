@@ -5,17 +5,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-func (s *Controller) syncClaudeSettingsForm(previewSID string) (agentproto.ClaudeStatus, bool, *agentchat.ClaudeSettingsFormState, bool, bool, *agentchat.ClaudeStatusQuery) {
-	st, loaded := s.ClaudeStatusForServer(previewSID)
-	form := s.claudeFormForServer(previewSID)
+// followClaude fills the form for Claude with what a device keeps, and asks the
+// device when it has not told yet.
+func (s *Controller) followClaude(sid string) {
+	st, loaded := s.ClaudeStatusForServer(sid)
+	form := s.claudeFormForServer(sid)
 
 	if !form.Inited || !claudeConfigEqual(form.LastSynced, st.Config) {
 		form.Inited = true
@@ -40,26 +44,19 @@ func (s *Controller) syncClaudeSettingsForm(previewSID string) (agentproto.Claud
 		form.EnvText = formatClaudeEnvText(st.Config.Env)
 	}
 
-	hasControlBackend := s.host.HasControlBackendFor(previewSID)
-	query := form.StatusQuery
-	if !query.Matches(s.host.ServerGenFor(previewSID), false) {
-		query = nil
+	if !loaded && s.host.HasControlBackendFor(sid) && !form.StatusQuery.Matches(s.host.ServerGenFor(sid), false) {
+		s.RefreshClaudeStatusForServerAsync(sid, false)
 	}
-	if hasControlBackend && !loaded && query == nil {
-		s.RefreshClaudeStatusForServerAsync(previewSID, false)
-		query = form.StatusQuery
-	}
-	busy := form.Busy || (query != nil && query.Err == nil)
-	return st, loaded, form, hasControlBackend, busy, query
 }
 
-type claudeAccountSectionProps struct {
-	p                 kit.Palette
-	tx                locales.Messages
-	previewSID        string
-	form              *agentchat.ClaudeSettingsFormState
-	busy              bool
-	hasControlBackend bool
+// claudeQueryError is why a device could not tell about Claude when it was
+// first asked.
+func (s *Controller) claudeQueryError(sid string) string {
+	q := s.claudeFormForServer(sid).StatusQuery
+	if _, loaded := s.ClaudeStatusForServer(sid); loaded || !q.Matches(s.host.ServerGenFor(sid), false) || q.Err == nil {
+		return ""
+	}
+	return q.Err.Error()
 }
 
 func claudeInstanceSelectOptions(tx locales.Messages, st agentproto.ClaudeStatus) []kit.SelectOption {
@@ -116,314 +113,229 @@ func claudeAccountStatusSummary(tx locales.Messages, st agentproto.ClaudeStatus,
 	}
 }
 
-func (s *Controller) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccountSectionProps) {
-	p, tx, form := props.p, props.tx, props.form
-	t := c.Theme()
-	kit.SettingsRule(c, p)
-	createInstance := func() {
-		name := strings.TrimSpace(form.NewInstanceName)
-		dir := strings.TrimSpace(form.NewInstanceDir)
-		if name == "" && dir == "" {
+// claudePage is the part of Claude's page about its account.
+type claudePage struct {
+	*page
+	p  kit.Palette
+	tx locales.Messages
+	// stopped says that nothing can be changed at the moment.
+	stopped func() bool
+}
+
+func (s claudePage) status() agentproto.ClaudeStatus {
+	st, _ := s.ClaudeStatusForServer(s.target)
+	return st
+}
+
+func (s claudePage) form() *agentchat.ClaudeSettingsFormState { return s.claudeFormForServer(s.target) }
+
+// field is where the form keeps one of its texts.
+func (s claudePage) field(of func(form *agentchat.ClaudeSettingsFormState) *string) *ui.Signal[string] {
+	return live.Field(func() *string { return of(s.form()) })
+}
+
+// run asks the device to do something with Claude, more being pairs of a name
+// and a value that go along.
+func (s claudePage) run(method string, timeout time.Duration, more ...any) {
+	params := map[string]any{"driver": agentproto.EngineClaude}
+	for i := 0; i+1 < len(more); i += 2 {
+		params[more[i].(string)] = more[i+1]
+	}
+	s.RunClaudeRPCForServer(s.target, method, params, timeout)
+}
+
+func (s *page) claudePage(p kit.Palette) claudePage {
+	live.Sync(func() { s.followClaude(s.target) })
+	return claudePage{page: s, p: p, tx: s.host.Tx(), stopped: live.Of(func() bool {
+		return s.ClaudeLoadingForServer(s.target) || !s.host.HasControlBackendFor(s.target)
+	})}
+}
+
+func (s *page) claudeAccountMainSection(p kit.Palette, card style.Color) {
+	s.claudePage(p).account(card)
+}
+
+func (s claudePage) account(card style.Color) {
+	p, tx := s.p, s.tx
+	chosen := func() string {
+		return kit.FirstNonEmptyString(strings.TrimSpace(s.form().ActiveInstanceID), agentproto.DefaultClaudeInstanceID)
+	}
+	kit.SettingsHeading(p, tx.ClaudeAccountHeading())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.ClaudeAccountProfileTitle(), tx.ClaudeAccountProfileDesc(), func() {
+			ui.Row().Style(style.Gap(6)).Children(func() {
+				id := s.field(func(f *agentchat.ClaudeSettingsFormState) *string { return &f.ActiveInstanceID })
+				kit.SettingsSelect(id, func() []kit.SelectOption { return claudeInstanceSelectOptions(tx, s.status()) }).Key("claude-settings-instance").
+					Style(style.MinWidth(160)).Label(tx.ClaudeAccountProfileTitle()).Disabled(s.stopped).
+					OnChange(func() { s.run("provider.instances.select", 25*time.Second, "id", id.Peek()) })
+				kit.SettingsButton("claude-settings-instance-add", p, tx.ClaudeAccountProfileAddAction()).Disabled(s.stopped).
+					OnClick(func() { s.form().AddingInstance = !s.form().AddingInstance })
+				live.Show(func() bool { return chosen() != agentproto.DefaultClaudeInstanceID }, func() {
+					kit.SettingsButton("claude-settings-instance-remove", p, tx.ClaudeAccountProfileRemoveAction()).Style(style.TextColor(p.Danger)).Disabled(s.stopped).
+						OnClick(func() { s.run("provider.instances.remove", 25*time.Second, "id", chosen()) })
+				})
+			})
+		})
+		live.Show(func() bool { return s.form().AddingInstance }, s.addInstanceRow)
+
+		kit.SettingsRule(p)
+		s.statusRow()
+		live.Show(func() bool { return s.advice() != "" }, func() {
+			kit.SettingsRule(p)
+			ui.Box().Key("claude-settings-advice").Style(style.Width(style.Fill), style.Padding(8, 10), style.Margin(8, 0), style.Radius(8), style.Background(p.WarningContainer),
+				style.BorderWidth(0.5), style.BorderColor(p.Warning.Alpha(0.35))).Children(func() {
+				ui.Text(live.Of(s.advice)).Style(style.FontSize(kit.FontLabel), style.TextColor(p.WarningOnContainer)).Selectable()
+			})
+		})
+		problem := func() string {
+			return pathfmt.ShortenHomeInText(kit.FirstNonEmptyString(s.form().FeedbackErr, s.claudeQueryError(s.target)))
+		}
+		live.Show(func() bool { return problem() != "" }, func() {
+			kit.SettingsRule(p)
+			ui.Text(live.Of(problem)).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger), style.Margin(8, 0)).Selectable()
+		})
+	})
+}
+
+// addInstanceRow asks for the name and the folder of another account.
+func (s claudePage) addInstanceRow() {
+	p, tx := s.p, s.tx
+	name := s.field(func(f *agentchat.ClaudeSettingsFormState) *string { return &f.NewInstanceName })
+	dir := s.field(func(f *agentchat.ClaudeSettingsFormState) *string { return &f.NewInstanceDir })
+	empty := func() bool { return strings.TrimSpace(name.Get()) == "" && strings.TrimSpace(dir.Get()) == "" }
+	create := func() {
+		if empty() {
 			return
 		}
-		form.AddingInstance = false
-		form.NewInstanceName = ""
-		form.NewInstanceDir = ""
-		s.RunClaudeRPCForServer(props.previewSID, "provider.instances.upsert", map[string]any{
-			"driver":   agentproto.EngineClaude,
-			"instance": agentproto.ClaudeAccountInstance{Name: name, ConfigDir: dir},
-		}, 25*time.Second)
+		next := agentproto.ClaudeAccountInstance{Name: strings.TrimSpace(name.Peek()), ConfigDir: strings.TrimSpace(dir.Peek())}
+		form := s.form()
+		form.AddingInstance, form.NewInstanceName, form.NewInstanceDir = false, "", ""
+		s.run("provider.instances.upsert", 25*time.Second, "instance", next)
 	}
-	ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-		nameIn := ui.TextInputBase(c.Key("claude-settings-instance-new-name"), &form.NewInstanceName).
-			Width(180).Height(28).Padding(0, 8).Radius(7).
-			FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
-			Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Placeholder(tx.ClaudeAccountProfileNamePlaceholder()).
-			Label(tx.ClaudeAccountProfileNamePlaceholder())
-		nameIn.OnSubmit(createInstance)
-
-		dirIn := ui.TextInputBase(c.Key("claude-settings-instance-new-dir"), &form.NewInstanceDir).
-			Grow(1).MinWidth(160).Height(28).Padding(0, 8).Radius(7).
-			FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
-			Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Placeholder(tx.ClaudeAccountProfileDirPlaceholder()).
-			Label(tx.ClaudeAccountProfileDirPlaceholder())
-		dirIn.OnSubmit(createInstance)
-
-		createBtn := ui.ButtonBase(c.Key("claude-settings-instance-create")).
-			Height(28).Padding(0, 10).Radius(7).Center().
-			Background(p.Accent).
-			Disabled(props.busy || !props.hasControlBackend || (strings.TrimSpace(form.NewInstanceName) == "" && strings.TrimSpace(form.NewInstanceDir) == "")).
-			Label(tx.ClaudeAccountProfileCreateAction())
-		createBtn.Children(func() {
-			ui.Text(c, tx.ClaudeAccountProfileCreateAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
-		})
-		createBtn.OnClick(createInstance)
-
-		cancelBtn := ui.ButtonBase(c.Key("claude-settings-instance-cancel")).
-			Height(28).Padding(0, 10).Radius(7).Center().
-			Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-			Label(tx.ClaudeAccountProfileCancelAction())
-		cancelBtn.Children(func() {
-			ui.Text(c, tx.ClaudeAccountProfileCancelAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-		})
-		cancelBtn.OnClick(func() {
-			form.AddingInstance = false
-			s.host.InvalidateAllWindows()
-		})
+	kit.SettingsRule(p)
+	ui.Row().Style(style.Padding(8, 0), style.Gap(6)).Children(func() {
+		kit.SettingsTextField("claude-settings-instance-new-name", name, tx.ClaudeAccountProfileNamePlaceholder(), tx.ClaudeAccountProfileNamePlaceholder(), 180).OnSubmit(create)
+		kit.SettingsTextField("claude-settings-instance-new-dir", dir, tx.ClaudeAccountProfileDirPlaceholder(), tx.ClaudeAccountProfileDirPlaceholder(), 0).
+			OnSubmit(create).Style(style.Grow(1), style.MinWidth(160))
+		kit.SettingsPrimaryButton("claude-settings-instance-create", p, tx.ClaudeAccountProfileCreateAction()).
+			Disabled(func() bool { return s.stopped() || empty() }).OnClick(create)
+		kit.SettingsButton("claude-settings-instance-cancel", p, tx.ClaudeAccountProfileCancelAction()).OnClick(func() { s.form().AddingInstance = false })
 	})
 }
 
-func (s *Controller) renderClaudeAccountStatusRow(c *ui.Context, props claudeAccountSectionProps, st agentproto.ClaudeStatus, loaded bool, query *agentchat.ClaudeStatusQuery) {
-	p, tx := props.p, props.tx
-	t := c.Theme()
-	statusSummary := claudeAccountStatusSummary(tx, st, loaded)
-	kit.SettingsRow(c, p, tx.ClaudeAccountStatusTitle(), statusSummary, func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if st.Installed && st.AuthStatus != agentproto.ClaudeAuthStatusAuthenticated {
-				signBtn := ui.ButtonBase(c.Key("claude-settings-signin")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(p.Accent).Disabled(props.busy || !props.hasControlBackend).
-					Label(tx.ClaudeBannerSignInAction())
-				signBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				signBtn.OnClick(func() {
-					s.RunClaudeRPCForServer(props.previewSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
-				})
-			}
-			retryInitial := !loaded && query != nil && query.Err != nil
-			if st.Installed || retryInitial {
-				refBtn := ui.ButtonBase(c.Key("claude-settings-refresh")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-					Disabled(props.busy || !props.hasControlBackend).
-					Label(tx.ClaudeAccountRefreshAction())
-				refBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				refBtn.OnClick(func() {
-					if retryInitial {
-						s.RefreshClaudeStatusForServerAsync(props.previewSID, true)
+// statusRow says which account Claude works with, and signs in and out.
+func (s claudePage) statusRow() {
+	p, tx := s.p, s.tx
+	kit.SettingsRow(p, tx.ClaudeAccountStatusTitle(), func() string {
+		st, loaded := s.ClaudeStatusForServer(s.target)
+		return claudeAccountStatusSummary(tx, st, loaded)
+	}, func() {
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			signedIn := func() bool { return s.status().AuthStatus == agentproto.ClaudeAuthStatusAuthenticated }
+			live.Show(func() bool { return s.status().Installed && !signedIn() }, func() {
+				kit.SettingsPrimaryButton("claude-settings-signin", p, tx.ClaudeBannerSignInAction()).Disabled(s.stopped).
+					OnClick(func() { s.run("provider.auth.login", 20*time.Second) })
+			})
+			live.Show(func() bool { return s.status().Installed || s.claudeQueryError(s.target) != "" }, func() {
+				kit.SettingsButton("claude-settings-refresh", p, tx.ClaudeAccountRefreshAction()).Disabled(s.stopped).OnClick(func() {
+					if s.claudeQueryError(s.target) != "" {
+						s.RefreshClaudeStatusForServerAsync(s.target, true)
 						return
 					}
-					s.RunClaudeRPCForServer(props.previewSID, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "refresh_models": true}, 25*time.Second)
+					s.run("provider.refresh", 25*time.Second, "refresh_models", true)
 				})
-			}
-			if st.Installed && st.AuthStatus == agentproto.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
-				outBtn := ui.ButtonBase(c.Key("claude-settings-signout")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-					Disabled(props.busy || !props.hasControlBackend).
-					Label(tx.ClaudeAccountSignOutAction())
-				outBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
-				})
-				outBtn.OnClick(func() {
-					s.RunClaudeRPCForServer(props.previewSID, "provider.auth.logout", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
-				})
-			}
+			})
+			live.Show(func() bool {
+				st := s.status()
+				return st.Installed && signedIn() && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty")
+			}, func() {
+				kit.SettingsButton("claude-settings-signout", p, tx.ClaudeAccountSignOutAction()).Style(style.TextColor(p.Danger)).Disabled(s.stopped).
+					OnClick(func() { s.run("provider.auth.logout", 20*time.Second) })
+			})
 		})
 	})
 }
 
-func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	t := c.Theme()
-	previewSID := s.SettingsPreviewServerID()
-	st, loaded, form, hasControlBackend, busy, query := s.syncClaudeSettingsForm(previewSID)
-	props := claudeAccountSectionProps{
-		p: p, tx: tx, previewSID: previewSID, form: form,
-		busy: busy, hasControlBackend: hasControlBackend,
+// advice is what Claude asks to be updated for.
+func (s claudePage) advice() string {
+	st := s.status()
+	if msg := strings.TrimSpace(st.VersionUpgradeMessage); msg != "" {
+		return msg
 	}
-	instanceOpts := claudeInstanceSelectOptions(tx, st)
-	activeInstID := strings.TrimSpace(form.ActiveInstanceID)
-	if activeInstID == "" {
-		activeInstID = agentproto.DefaultClaudeInstanceID
+	var names []string
+	for _, model := range st.UpdateRequiredModels {
+		if name := kit.FirstNonEmptyString(strings.TrimSpace(model.Name), model.Slug); name != "" {
+			names = append(names, name)
+		}
 	}
-
-	kit.SettingsHeading(c, p, tx.ClaudeAccountHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.ClaudeAccountProfileTitle(), tx.ClaudeAccountProfileDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsSelect(c.Key("claude-settings-instance"), &form.ActiveInstanceID, instanceOpts).
-					MinWidth(160).Label(tx.ClaudeAccountProfileTitle()).
-					Disabled(busy || !hasControlBackend).
-					OnChange(func() {
-						s.RunClaudeRPCForServer(previewSID, "provider.instances.select", map[string]any{
-							"driver": agentproto.EngineClaude,
-							"id":     form.ActiveInstanceID,
-						}, 25*time.Second)
-					})
-				addBtn := ui.ButtonBase(c.Key("claude-settings-instance-add")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-					Disabled(busy || !hasControlBackend).
-					Label(tx.ClaudeAccountProfileAddAction())
-				addBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountProfileAddAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				addBtn.OnClick(func() {
-					form.AddingInstance = !form.AddingInstance
-					s.host.InvalidateAllWindows()
-				})
-				if activeInstID != agentproto.DefaultClaudeInstanceID {
-					remBtn := ui.ButtonBase(c.Key("claude-settings-instance-remove")).
-						Height(28).Padding(0, 10).Radius(7).Center().
-						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-						Disabled(busy || !hasControlBackend).
-						Label(tx.ClaudeAccountProfileRemoveAction())
-					remBtn.Children(func() {
-						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
-					})
-					remBtn.OnClick(func() {
-						s.RunClaudeRPCForServer(previewSID, "provider.instances.remove", map[string]any{
-							"driver": agentproto.EngineClaude,
-							"id":     activeInstID,
-						}, 25*time.Second)
-					})
-				}
-			})
-		})
-
-		if form.AddingInstance {
-			s.renderClaudeAddInstanceRow(c, props)
-		}
-
-		kit.SettingsRule(c, p)
-		s.renderClaudeAccountStatusRow(c, props, st, loaded, query)
-
-		if msg := strings.TrimSpace(st.VersionUpgradeMessage); msg != "" {
-			kit.SettingsRule(c, p)
-			ui.Row(c.Key("claude-settings-upgrade-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
-				Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
-			})
-		} else if len(st.UpdateRequiredModels) > 0 {
-			names := make([]string, 0, len(st.UpdateRequiredModels))
-			for _, um := range st.UpdateRequiredModels {
-				if lbl := strings.TrimSpace(um.Name); lbl != "" {
-					names = append(names, lbl)
-				} else if um.Slug != "" {
-					names = append(names, um.Slug)
-				}
-			}
-			if len(names) > 0 {
-				kit.SettingsRule(c, p)
-				ui.Row(c.Key("claude-settings-update-models-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
-					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-					ui.Text(c, tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
-				})
-			}
-		}
-
-		feedback := form.FeedbackErr
-		if feedback == "" && query != nil && query.Err != nil && !loaded {
-			feedback = query.Err.Error()
-		}
-		if feedback != "" {
-			kit.SettingsRule(c, p)
-			ui.Row(c).Padding(8, 0).Children(func() {
-				ui.Text(c, pathfmt.ShortenHomeInText(feedback)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-			})
-		}
-	})
+	if len(names) == 0 {
+		return ""
+	}
+	return s.tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))
 }
 
-func (s *Controller) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	previewSID := s.SettingsPreviewServerID()
-	st, _, form, hasControlBackend, busy, _ := s.syncClaudeSettingsForm(previewSID)
-	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
-		s.RunClaudeRPCForServer(previewSID, method, payload, timeout)
-	}
-	saveCfg := func() {
-		next := st.Config
-		next.ConfigDir = strings.TrimSpace(form.ConfigDir)
-		next.IdleCompactionMode = strings.TrimSpace(form.IdleCompactMode)
-		next.LaunchArgs = strings.TrimSpace(form.LaunchArgs)
-		next.CustomModels = parseClaudeCustomModelsText(form.CustomModels)
-		next.Env = parseClaudeEnvText(form.EnvText)
-		if rawWin := strings.TrimSpace(form.AutoCompactStr); rawWin != "" {
-			n, err := strconv.ParseInt(rawWin, 10, 64)
-			if err != nil || n <= 0 {
-				form.FeedbackErr = tx.ClaudeAccountAutoCompactTitle() + ": " + rawWin
-				s.host.QueueToast("error", form.FeedbackErr, "")
-				s.host.InvalidateAllWindows()
-				return
-			}
-			next.AutoCompactWindow = n
-		} else {
-			next.AutoCompactWindow = 0
+func (s *page) claudeAccountAdvancedSection(p kit.Palette, card style.Color) {
+	s.claudePage(p).advanced(card)
+}
+
+// save keeps the form's advanced options on the device.
+func (s claudePage) save() {
+	form, next := s.form(), s.status().Config
+	next.ConfigDir = strings.TrimSpace(form.ConfigDir)
+	next.IdleCompactionMode = strings.TrimSpace(form.IdleCompactMode)
+	next.LaunchArgs = strings.TrimSpace(form.LaunchArgs)
+	next.CustomModels = parseClaudeCustomModelsText(form.CustomModels)
+	next.Env = parseClaudeEnvText(form.EnvText)
+	next.AutoCompactWindow = 0
+	if window := strings.TrimSpace(form.AutoCompactStr); window != "" {
+		n, err := strconv.ParseInt(window, 10, 64)
+		if err != nil || n <= 0 {
+			form.FeedbackErr = s.tx.ClaudeAccountAutoCompactTitle() + ": " + window
+			s.host.QueueToast("error", form.FeedbackErr, "")
+			return
 		}
-		runTargetClaude("provider.configure", map[string]any{
-			"driver": agentproto.EngineClaude,
-			"config": next,
-		}, 25*time.Second, true)
+		next.AutoCompactWindow = n
 	}
+	s.run("provider.configure", 25*time.Second, "config", next)
+}
 
-	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), func() {
-			kit.SettingsTextField(c, "claude-settings-config-dir", &form.ConfigDir,
-				tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirPlaceholder(), 220).
-				OnSubmit(saveCfg)
+func (s claudePage) advanced(card style.Color) {
+	p, tx := s.p, s.tx
+	text := func(key, title, detail, placeholder string, of func(f *agentchat.ClaudeSettingsFormState) *string) {
+		kit.SettingsRow(p, title, detail, func() {
+			kit.SettingsTextField(key, s.field(of), title, placeholder, 220).OnSubmit(s.save)
 		})
-
-		kit.SettingsRule(c, p)
-		idleOpts := []kit.SelectOption{
-			{Value: agentproto.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
-			{Value: agentproto.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
-			{Value: agentproto.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
-			{Value: agentproto.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
-		}
-		kit.SettingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
-			kit.SettingsSelect(c.Key("claude-settings-idle-compact"), &form.IdleCompactMode, idleOpts).
-				Width(220).Label(tx.ClaudeAccountIdleCompactTitle()).
-				Disabled(busy || !hasControlBackend).
-				OnChange(saveCfg)
+		kit.SettingsRule(p)
+	}
+	kit.SettingsHeading(p, tx.SettingsAdvancedOptions())
+	kit.SettingsCard(card, func() {
+		text("claude-settings-config-dir", tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), tx.ClaudeAccountConfigDirPlaceholder(),
+			func(f *agentchat.ClaudeSettingsFormState) *string { return &f.ConfigDir })
+		kit.SettingsRow(p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
+			kit.SettingsSelect(s.field(func(f *agentchat.ClaudeSettingsFormState) *string { return &f.IdleCompactMode }), live.Just([]kit.SelectOption{
+				{Value: agentproto.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
+				{Value: agentproto.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
+				{Value: agentproto.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
+				{Value: agentproto.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
+			})).Key("claude-settings-idle-compact").Style(style.Width(220)).Label(tx.ClaudeAccountIdleCompactTitle()).Disabled(s.stopped).OnChange(s.save)
 		})
-
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), func() {
-			kit.SettingsTextField(c, "claude-settings-auto-compact", &form.AutoCompactStr,
-				tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactPlaceholder(), 220).
-				OnSubmit(saveCfg)
-		})
-
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), func() {
-			kit.SettingsTextField(c, "claude-settings-launch-args", &form.LaunchArgs,
-				tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsPlaceholder(), 220).
-				OnSubmit(saveCfg)
-		})
-
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), func() {
-			kit.SettingsTextField(c, "claude-settings-custom-models", &form.CustomModels,
-				tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsPlaceholder(), 220).
-				OnSubmit(saveCfg)
-		})
-
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), func() {
-			kit.SettingsTextField(c, "claude-settings-env", &form.EnvText,
-				tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvPlaceholder(), 220).
-				OnSubmit(saveCfg)
-		})
-
-		kit.SettingsRule(c, p)
-		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if form.FeedbackErr != "" {
-				ui.Text(c, form.FeedbackErr).FontSize(kit.FontLabel).TextColor(p.Danger).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			} else if form.FeedbackMsg != "" {
-				ui.Text(c, form.FeedbackMsg).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.SettingsRule(p)
+		text("claude-settings-auto-compact", tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), tx.ClaudeAccountAutoCompactPlaceholder(),
+			func(f *agentchat.ClaudeSettingsFormState) *string { return &f.AutoCompactStr })
+		text("claude-settings-launch-args", tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), tx.ClaudeAccountLaunchArgsPlaceholder(),
+			func(f *agentchat.ClaudeSettingsFormState) *string { return &f.LaunchArgs })
+		text("claude-settings-custom-models", tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), tx.ClaudeAccountCustomModelsPlaceholder(),
+			func(f *agentchat.ClaudeSettingsFormState) *string { return &f.CustomModels })
+		text("claude-settings-env", tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), tx.ClaudeAccountEnvPlaceholder(),
+			func(f *agentchat.ClaudeSettingsFormState) *string { return &f.EnvText })
+		saveRow(p, func() (string, style.Color) {
+			if err := s.form().FeedbackErr; err != "" {
+				return err, p.Danger
 			}
-			kit.SettingsPrimaryButton(c, "claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).
-				Disabled(busy || !hasControlBackend).
-				OnClick(saveCfg)
+			return s.form().FeedbackMsg, p.Success
+		}, func() {
+			kit.SettingsPrimaryButton("claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).Disabled(s.stopped).OnClick(s.save)
 		})
-		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineClaude)
+		s.renderAgentRuntimeRestartRow(p, agentproto.EngineClaude)
 	})
 }

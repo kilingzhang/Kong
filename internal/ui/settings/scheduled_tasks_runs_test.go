@@ -75,7 +75,7 @@ func TestAScheduleListsItsRuns(t *testing.T) {
 	}
 	frames(tt)
 	ed := &s.SchedTasks.EditorUI
-	ed.EditorScroll.Y = 10_000
+	ed.EditorScroll.ScrollTo(0, 10_000)
 	frames(tt)
 	when := func(i int) string { return kit.ChatTime(tx, time.UnixMilli(host.taskRuns[i].CreatedAt), now) }
 	for _, want := range []string{tx.SchedTaskRuns(), when(0), when(4), tx.HelperNeedsYou(), tx.HelperFailed(), tx.ShowMoreFmt(20)} {

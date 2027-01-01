@@ -3,9 +3,12 @@ package answerview
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui/answerui"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // gapOf reads a gap or padding attribute: a number in DIPs, or none, xs,
@@ -33,52 +36,38 @@ func gapOf(n *answerui.Node, name string, def float32) float32 {
 
 // alignOf reads align and justify, in Kong's words or the CSS ones agents
 // know (flex-start, space-between).
-func alignOf(s string, def ui.Align) ui.Align {
-	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "flex-") {
+func alignOf(name string, def s.Alignment) s.Alignment {
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "flex-") {
 	case "start", "top", "left":
-		return ui.Start
+		return s.Start
 	case "center", "middle":
-		return ui.Center
+		return s.Center
 	case "end", "bottom", "right":
-		return ui.End
+		return s.End
 	case "stretch":
-		return ui.Stretch
+		return s.Stretch
 	case "between", "space-between":
-		return ui.SpaceBetween
+		return s.SpaceBetween
 	case "around", "space-around", "space-evenly":
-		return ui.SpaceAround
+		return s.SpaceAround
 	}
 	return def
 }
 
-// measured is the width an element had in the last frame, or the estimate
-// for its first.
-func measured(el ui.Element, estimate float32) float32 {
-	if w := el.Bounds().W; w > 1 {
-		return w
-	}
-	return estimate
-}
-
-func drawStack(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int) {
-	col := ui.Column(c.Key(keys.el("-stack"))).FillWidth().MinWidth(0).Gap(gapOf(n, "gap", 10))
-	if a := n.String("align"); a != "" {
-		col.AlignItems(alignOf(a, ui.Stretch))
-	}
-	inner := v.within(measured(col, v.Width))
-	switch a := alignOf(n.String("align"), ui.Start); a {
-	case ui.Center, ui.End:
+func (d part) stack() {
+	inner := d.within(d.Width)
+	switch a := alignOf(d.n.String("align"), s.Start); a {
+	case s.Center, s.End:
 		inner.align = a
 	}
-	col.Children(func() {
-		drawChildren(c, inner, n.Children, keys.State, depth+1)
-	})
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(gapOf(d.n, "gap", 10)), s.Align(alignOf(d.n.String("align"), s.Stretch))).
+		Children(func() { drawChildren(inner, d.children, d.name, d.depth+1) })
 }
 
-// isBlock reports whether a node takes the width it is given, as layout
+// isBlock reports whether a component takes the width it is given, as layout
 // and data components do, rather than sizing to its content.
-func isBlock(n *answerui.Node) bool {
-	switch n.Type {
+func isBlock(kind string) bool {
+	switch kind {
 	case "Stack", "Box", "Grid", "Card", "Metric", "Metrics", "Chart", "Table", "List", "Comparison",
 		"Callout", "Image", "Input", "TextArea", "Slider", "Tabs":
 		return true
@@ -86,196 +75,197 @@ func isBlock(n *answerui.Node) bool {
 	return false
 }
 
-// drawRow lays its children side by side. Blocks among them share the
-// width equally; content sizes to itself; the row wraps when its children
-// do not fit, so a phone stacks what a wide window lines up.
-func drawRow(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int) {
-	allMetrics := len(n.Children) > 0
-	blocks := 0
-	for i := range n.Children {
-		ch := &n.Children[i]
-		if ch.Type != "Metric" {
-			allMetrics = false
+// row lays its children side by side. Blocks among them share the width
+// equally; content sizes to itself; the row wraps when its children do not
+// fit, so a phone stacks what a wide window lines up.
+func (d part) row() {
+	type held struct {
+		blocks  int
+		metrics bool // nothing but them
+	}
+	live.From(func() held {
+		h := held{}
+		all, metrics := d.children(), 0
+		for i := range all {
+			if isBlock(all[i].Type) {
+				h.blocks++
+			}
+			if all[i].Type == "Metric" {
+				metrics++
+			}
 		}
-		if isBlock(ch) {
-			blocks++
+		h.metrics = metrics > 0 && metrics == len(all)
+		return h
+	}, func(h held) {
+		if h.metrics {
+			drawMetricRun(d.View, d.children)
+			return
 		}
-	}
-	if allMetrics {
-		drawMetricRun(c, v, keys, n.Children)
-		return
-	}
-	gap := gapOf(n, "gap", 8)
-	row := ui.Row(c.Key(keys.el("-row"))).FillWidth().MinWidth(0).Gap(gap).
-		AlignItems(alignOf(n.String("align"), ui.Center)).Justify(alignOf(n.String("justify"), v.align))
-	// One block beside content takes the room the content leaves, as a
-	// message beside its avatar; several share the row and wrap.
-	if n.String("wrap") != "false" && blocks != 1 {
-		row.Wrap()
-	}
-	if blocks > 0 {
-		row.AlignItems(alignOf(n.String("align"), ui.Stretch))
-	}
-	width := measured(row, v.Width)
+		gap, align := gapOf(d.n, "gap", 8), s.Center
+		if h.blocks > 0 {
+			align = s.Stretch
+		}
+		// One block beside content takes the room the content leaves, as a
+		// message beside its avatar; several share the row and wrap.
+		wrap := d.n.String("wrap") != "false" && h.blocks != 1
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(gap), s.Wrap(wrap),
+			s.Align(alignOf(d.n.String("align"), align)), s.Justify(alignOf(d.n.String("justify"), d.align))).
+			Children(func() { d.cells(h.blocks, gap) })
+	})
+}
+
+// cells draws what a row holds, blocks of it being blocks.
+func (d part) cells(blocks int, gap float32) {
 	// A block keeps at least this much room before the row wraps it.
-	minBlock := v.fs(170)
-	share := width
-	if blocks > 0 {
-		perRow := max(1, min(blocks, int((width+gap)/(minBlock+gap))))
-		share = (width - gap*float32(perRow-1)) / float32(perRow)
-	}
-	v.inRow = true
-	row.Children(func() {
-		for i := range n.Children {
-			ch := &n.Children[i]
-			state := childState(keys.State, ch, i)
-			chKeys := blockKeys{State: state, Elem: v.KeyPfx + "-" + state}
-			if isBlock(ch) && blocks == 1 {
-				ui.Column(c.Key(chKeys.el("-cell"))).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					drawNode(c, v.within(width), ch, chKeys, depth+1)
-				})
-				continue
-			}
-			if isBlock(ch) {
-				ui.Column(c.Key(chKeys.el("-cell"))).Grow(1).Basis(minBlock).MinWidth(min(minBlock, width)).Children(func() {
-					drawNode(c, v.within(share), ch, chKeys, depth+1)
-				})
-				continue
-			}
-			if ch.Type == "Text" || ch.IsText() {
-				ui.Column(c.Key(chKeys.el("-cell"))).Shrink(1).MinWidth(0).Children(func() {
-					drawNode(c, v.within(width), ch, chKeys, depth+1)
-				})
-				continue
-			}
-			drawNode(c, v.within(width), ch, chKeys, depth+1)
+	least := d.fs(170)
+	// The share of a block is a guess until its cell is laid out.
+	share := func() float32 {
+		w := d.Width()
+		if blocks == 1 {
+			return w
 		}
-	})
-}
-
-func drawGrid(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int) {
-	gap := gapOf(n, "gap", 10)
-	grid := ui.Grid(c.Key(keys.el("-grid"))).FillWidth().MinWidth(0).Gap(gap)
-	width := measured(grid, v.Width)
-	cols := 0
-	if f, ok := n.Number("columns"); ok && f >= 1 {
-		cols = int(min(f, 12))
-		// A fixed count still drops on narrow widths, so cells stay
-		// readable.
-		cols = min(cols, max(1, int((width+gap)/(v.fs(140)+gap))))
-	} else {
-		minW := v.fs(160)
-		if f, ok := n.Number("minWidth"); ok && f > 0 {
-			minW = float32(f)
-		}
-		cols = gridColumns(width, minW, gap, len(n.Children))
+		abreast := max(1, min(blocks, int((w+gap)/(least+gap))))
+		return (w - gap*float32(abreast-1)) / float32(abreast)
 	}
-	cols = max(1, cols)
-	cell := (width - gap*float32(cols-1)) / float32(cols)
-	grid.Columns(cols)
-	grid.Children(func() {
-		for i := range n.Children {
-			ch := &n.Children[i]
-			state := childState(keys.State, ch, i)
-			chKeys := blockKeys{State: state, Elem: v.KeyPfx + "-" + state}
-			ui.Column(c.Key(chKeys.el("-cell"))).MinWidth(0).Children(func() {
-				drawNode(c, v.within(cell), ch, chKeys, depth+1)
+	inner := d.within(d.Width)
+	inner.inRow = true
+	eachChild(d.children, d.name, false, func(ch child, now func() []answerui.Node) {
+		draw := func(v View) { drawNode(v, ch, now, d.depth+1) }
+		switch {
+		case isBlock(ch.kind):
+			room := s.Of(s.Basis(least), s.MinWidth(func() float32 { return min(least, d.Width()) }))
+			if blocks == 1 {
+				room = s.Of(s.Basis(0), s.MinWidth(0))
+			}
+			ui.Column().Style(s.Grow(1), room).Children(func() {
+				cell, v := kit.Space(), inner
+				v.Width = func() float32 {
+					if w := cell().Width; w > 0 {
+						return w
+					}
+					return share()
+				}
+				draw(v)
 			})
+		case ch.kind == "Text" || ch.kind == "":
+			ui.Column().Style(s.Shrink(1), s.MinWidth(0)).Children(func() { draw(inner) })
+		default:
+			draw(inner)
 		}
 	})
 }
 
-// drawBox draws a tile holding its children: a soft fill by default,
-// outlined or tinted by its variant and tone, and pressable with onPress.
-func drawBox(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int) {
-	pad := gapOf(n, "padding", 12)
-	fill := v.P.Text.Alpha(0.035)
-	if v.T != nil && v.T.Dark {
-		fill = v.P.Text.Alpha(0.055)
+func (d part) grid() {
+	gap := gapOf(d.n, "gap", 10)
+	cols := func() int {
+		width := d.Width()
+		if f, ok := d.n.Number("columns"); ok && f >= 1 {
+			// A fixed count still drops on narrow widths, so cells stay
+			// readable.
+			return min(int(min(f, 12)), max(1, int((width+gap)/(d.fs(140)+gap))))
+		}
+		least := d.fs(160)
+		if f, ok := d.n.Number("minWidth"); ok && f > 0 {
+			least = float32(f)
+		}
+		return max(1, gridColumns(width, least, gap, len(d.children())))
 	}
-	border, borderW := v.Tones.CardBorder, float32(0.5)
-	if tone := normalizeTone(n.String("tone")); tone != "neutral" {
-		col := toneColor(v.T, v.P, tone)
+	cell := d.within(func() float32 {
+		n := float32(cols())
+		return (d.Width() - gap*(n-1)) / n
+	})
+	ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(gap), s.Columns(func() s.TrackList { return s.Repeat(cols(), s.Fr(1)) })).Children(func() {
+		eachChild(d.children, d.name, false, func(ch child, now func() []answerui.Node) {
+			ui.Column().Style(s.MinWidth(0)).Children(func() { drawNode(cell, ch, now, d.depth+1) })
+		})
+	})
+}
+
+// tile is the soft fill of a tile on the card.
+func (v View) tile() s.Color {
+	if v.T.Dark {
+		return v.P.Text.Alpha(0.055)
+	}
+	return v.P.Text.Alpha(0.035)
+}
+
+// box draws a tile holding its children: a soft fill by default, outlined or
+// tinted by its variant and tone, and pressable with onPress.
+func (d part) box() {
+	pad := gapOf(d.n, "padding", 12)
+	fill, border, line := d.tile(), d.Tones.CardBorder, float32(0.5)
+	if tone := normalizeTone(d.n.String("tone")); tone != "neutral" {
+		col := d.tone(tone)
 		fill, border = col.Alpha(0.07), col.Alpha(0.3)
 	}
-	switch n.String("variant") {
+	switch d.n.String("variant") {
 	case "outline":
-		fill = ui.Color{}
+		fill = s.Transparent
 	case "plain":
-		fill, borderW = ui.Color{}, 0
+		fill, line = s.Transparent, 0
 	case "selected":
-		fill, border, borderW = v.P.Accent.Alpha(0.07), v.P.Accent.Alpha(0.65), 1
+		fill, border, line = d.P.Accent.Alpha(0.07), d.P.Accent.Alpha(0.65), 1
 	}
 	var box ui.Element
-	if id, ok := n.Handler("onPress"); ok && v.Dispatch != nil {
-		box = ui.ButtonBase(c.Key(keys.el("-box"))).Label(strings.TrimSpace(n.String("label")))
-		switch {
-		case box.Pressed():
-			fill = fill.Over(v.P.Text.Alpha(0.06))
-		case box.Hovered():
-			fill = fill.Over(v.P.Text.Alpha(0.03))
-		}
-		box.OnClick(func() {
-			v.Host.HapticSelection(c)
-			v.Dispatch(id, nil)
+	if _, ok := d.n.Handler("onPress"); ok && d.Dispatch != nil {
+		box = ui.ButtonBase().Label(strings.TrimSpace(d.n.String("label"))).OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			d.dispatch("onPress", nil)
 		})
+		box.Style(s.Direction(s.Vertical), s.Justify(s.Start),
+			kit.Hovered(s.Background(fill.Over(d.P.Text.Alpha(0.03)))), s.Pressed(s.Background(fill.Over(d.P.Text.Alpha(0.06)))))
 	} else {
-		box = ui.Column(c.Key(keys.el("-box")))
+		box = ui.Column()
 	}
-	box.FillWidth().MinWidth(0).Padding(pad).Radius(10).Gap(gapOf(n, "gap", 6)).AlignItems(ui.Stretch).Background(fill)
-	if borderW > 0 {
-		box.Border(borderW, border)
-	}
-	width := measured(box, v.Width) - 2*pad
-	box.Children(func() {
-		drawChildren(c, v.within(width), n.Children, keys.State, depth+1)
-	})
+	box.Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(pad), s.Radius(10), s.Gap(gapOf(d.n, "gap", 6)), s.Align(s.Stretch),
+		s.Background(fill), s.BorderWidth(line), s.BorderColor(border))
+	inner := d.within(func() float32 { return d.Width() - 2*(pad+line) })
+	box.Children(func() { drawChildren(inner, d.children, d.name, d.depth+1) })
 }
 
-func drawSpacer(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	if n.Has("size") {
-		size := gapOf(n, "size", 10)
-		ui.Box(c.Key(keys.el("-sp"))).Size(size, size).Shrink(0)
+func (d part) spacer() {
+	if d.n.Has("size") {
+		size := gapOf(d.n, "size", 10)
+		ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
 		return
 	}
-	ui.Box(c.Key(keys.el("-sp"))).Grow(1).Basis(0).MinWidth(0).MinHeight(1)
+	ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(1))
 }
 
-// drawCard draws a Card as the conversation's other cards look: a framed
-// surface with a header. Full screen it is the viewer's content, so it
-// draws its children without the frame.
-func drawCard(c *ui.Context, v View, n *answerui.Node, keys blockKeys, depth int) {
-	title, subtitle := strings.TrimSpace(n.String("title")), strings.TrimSpace(n.String("subtitle"))
-	if v.Fullscreen {
-		ui.Column(c.Key(keys.el("-card"))).FillWidth().MinWidth(0).Gap(18).Children(func() {
-			drawChildren(c, v, n.Children, keys.State, depth+1)
+// card draws a Card as the conversation's other cards look: a framed surface
+// with a header. Full screen it is the viewer's content, so it draws its
+// children without the frame.
+func (d part) card() {
+	if d.Fullscreen {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(18)).Children(func() {
+			drawChildren(d.View, d.children, d.name, d.depth+1)
 		})
 		return
 	}
-	var onFullscreen func()
-	if v.OnFullscreen != nil {
-		path := keys.State
-		onFullscreen = func() { v.OnFullscreen(path) }
+	title, subtitle := strings.TrimSpace(d.n.String("title")), strings.TrimSpace(d.n.String("subtitle"))
+	var open func()
+	if d.OnFullscreen != nil {
+		open = func() { d.OnFullscreen(d.name) }
 	}
-	card := ui.Column(c.Key(keys.el("-card"))).FillWidth().MinWidth(0).
-		Radius(12).Border(0.5, v.Tones.CardBorder).Background(v.Tones.CardBg).Clip()
-	width := measured(card, v.Width)
-	card.Children(func() {
-		if title != "" || subtitle != "" || onFullscreen != nil {
-			v.Host.CardHeader(c, keys.el("-hdr"), title, subtitle, onFullscreen)
-			ui.Box(c).FillWidth().Height(1).Background(v.Tones.CardBorder)
+	const line = 0.5
+	pad := func() float32 {
+		if d.compact() {
+			return 12
 		}
-		pad := float32(14)
-		if width < compactWidth {
-			pad = 12
+		return 14
+	}
+	inner := d.within(func() float32 { return d.Width() - 2*(pad()+line) })
+	inner.Surface = d.Tones.CardBg.Over(d.Surface)
+	// A long table or list inside shows whole in this card full screen.
+	inner.OnShowAll = open
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(12), s.BorderWidth(line), s.BorderColor(d.Tones.CardBorder),
+		s.Background(d.Tones.CardBg), s.Overflow(s.Clip)).Children(func() {
+		if title != "" || subtitle != "" || open != nil {
+			d.Host.CardHeader(d.key("-hdr"), title, subtitle, open)
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(d.Tones.CardBorder))
 		}
-		body := ui.Column(c.Key(keys.el("-body"))).FillWidth().MinWidth(0).Padding(pad).Gap(14)
-		inner := v.within(width - 2*pad)
-		inner.Surface = v.Tones.CardBg.Over(v.Surface)
-		// A long table or list inside shows whole in this card full screen.
-		inner.OnShowAll = onFullscreen
-		body.Children(func() {
-			drawChildren(c, inner, n.Children, keys.State, depth+1)
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(pad), s.Gap(14)).Children(func() {
+			drawChildren(inner, d.children, d.name, d.depth+1)
 		})
 	})
 }

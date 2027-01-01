@@ -16,6 +16,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -25,17 +26,15 @@ type appCardHost struct {
 	connected []string
 	answers   []string
 	fail      error
-	menu      []kit.ActionSheetItem
+	menu      func() []kit.ActionSheetItem
 }
 
 func (h *appCardHost) ConnectBotApp(_, appID, accountID string) {
 	h.connected = append(h.connected, appID+"/"+accountID)
 }
-func (h *appCardHost) TouchControlSize(_ *ui.Context, v float32) float32 { return v }
-func (h *appCardHost) TouchHapticSelection(*ui.Context)                  {}
-func (h *appCardHost) BlockWorkspaceServerID(*kit.UIBlock) string        { return kit.LocalServerID }
-func (h *appCardHost) OpenBotApp(_, appID string)                        { h.connected = append(h.connected, "open "+appID) }
-func (h *appCardHost) AttachAdaptiveMenuButton(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, items []kit.ActionSheetItem) {
+func (h *appCardHost) BlockWorkspaceServerID(*kit.UIBlock) string { return kit.LocalServerID }
+func (h *appCardHost) OpenBotApp(_, appID string)                 { h.connected = append(h.connected, "open "+appID) }
+func (h *appCardHost) AttachAdaptiveMenuButtonLazy(_ kit.Palette, _ ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
 	h.menu = items
 }
 
@@ -111,7 +110,7 @@ func TestAppCards(t *testing.T) {
 	}
 	items := projectBotTurns([]*AgentRenderItem{connect("c1", "a1"), connect("c2", "a2"), connect("c3", "gone"), draftEvent("t1", "e1", mail), draftEvent("t1", "e2", post)}, "")
 	sv := &SessionView{}
-	tt := ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, tx, sv, items) }, 600, 860)
+	tt := ui.NewTester(func() { drawBotRows(ctrl, tx, sv, live.Just(items)) }, 600, 860)
 	frames := func() { tt.Frame(); tt.Frame() }
 	shot := func(name string) {
 		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
@@ -157,16 +156,16 @@ func TestAppCards(t *testing.T) {
 	if !tt.HasText("Mailbox is full") || !tt.HasText(tx.BotsDraftRetry()) {
 		t.Fatalf("texts = %v", tt.Texts())
 	}
-	h.menu[1].Run()
+	h.menu()[1].Run()
 	frames()
 	if h.answers[1] != `upsert {"id":"b1","drafts_off":true}` || !tt.HasText(tx.BotsDraftChoiceFailed()) {
 		t.Fatalf("answers = %q, texts = %v", h.answers, tt.Texts())
 	}
 	h.fail = nil
-	h.menu[1].Run()
+	h.menu()[1].Run()
 	frames()
-	if !h.menu[1].Checked || h.menu[0].Checked || tt.HasText(tx.BotsDraftChoiceFailed()) {
-		t.Fatalf("menu = %+v", h.menu)
+	if !h.menu()[1].Checked || h.menu()[0].Checked || tt.HasText(tx.BotsDraftChoiceFailed()) {
+		t.Fatalf("menu = %+v", h.menu())
 	}
 	click(tx.BotsDraftDiscard())
 	if h.answers[3] != `drafts.answer {"bot_id":"b1","draft_id":"d1","send":false}` {
@@ -240,12 +239,12 @@ func TestAtNamesAnApp(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 	args.Item = items[0]
-	ui.NewTester(func(c *ui.Context) { ctrl.acceptAgentComposerPopupItem(c, args) }, 400, 400).Frame()
+	ui.NewTester(func() { ctrl.acceptAgentComposerPopupItem(args) }, 400, 400).Frame()
 	if r := args.Pv.TriggerUI.PendingTextReplace; r == nil || *r != (AgentPendingReplace{Start: 4, End: 8, Text: "@Google Drive "}) || len(args.Pv.Mentions) != 0 {
 		t.Fatalf("replace = %+v, mentions = %+v", r, args.Pv.Mentions)
 	}
 	chips := func(blk *kit.UIBlock) (texts []string) {
-		for _, chip := range ctrl.agentComposerTokenChipRanges("ask @Google Drive and @Linear, not @Gmail", agentComposerTokenChipArgs{Blk: blk, Pv: args.Pv}) {
+		for _, chip := range ctrl.tokenChips("ask @Google Drive and @Linear, not @Gmail", composerChipsIn{Blk: blk, Pv: args.Pv}) {
 			texts = append(texts, chip.Text)
 		}
 		return texts

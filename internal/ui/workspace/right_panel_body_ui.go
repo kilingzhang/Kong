@@ -1,104 +1,156 @@
 package workspace
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderCtx) {
-	t, p, m, tx, tones, surf := rc.t, rc.p, rc.m, rc.tx, rc.tones, rc.surf
-	wl, blk, ownerChat, rp := rc.wl, rc.blk, rc.ownerChat, rc.rp
-	sid := rc.sid
-	contentPaneW := rc.contentPaneW
-	fadeContent := rc.flags.fadeContent
-
-	var activeSurf *RightPanelSurface
-	for _, s := range rp.Surfaces {
-		if s.ID == rp.ActiveSurfaceID {
-			activeSurf = s
-			break
-		}
-	}
-	if activeSurf == nil {
-		return
-	}
-	// Only the visible Device tab streams video; pause hidden tabs without closing sessions.
-	w.host.SimDevPauseOtherViews(rp.Surfaces, activeSurf.ID)
-	bodyHost := ui.Column(c.Key("rp-body-" + activeSurf.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
-	bodyHost.Children(func() {
-		switch activeSurf.Kind {
-		case RPKindBrowser:
-			var devPorts []int
-			anchorID := blk.ID
-			if ownerChat != nil {
-				devPorts = w.host.CachedLocalDevServerPorts(ownerChat.ID)
-				anchorID = ownerChat.ID
-			}
-			hostLbl := ""
-			if sid != "" && sid != kit.LocalServerID {
-				hostLbl = kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), w.host.MobileServerLabel(sid))
-			}
-			activeSurf.Page = w.host.BrowserRenderPanel(c, activeSurf.Page, BrowserRenderOpts{
-				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
-				SurfID: activeSurf.ID, ServerID: sid, AnchorBlockID: anchorID, HostLabel: hostLbl,
-				DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(), PaneWidth: contentPaneW,
-				OnSync: func() { w.syncBrowserTitle(activeSurf) },
-			})
-		case RPKindTerminal:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.TerminalRenderBlock(c, t, p, m, subBlk, fadeContent)
-			}
-		case RPKindFiles:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.renderRightPanelFilesSurface(c, rc, subBlk)
-			}
-		case RPKindFile:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.RenderFilePreviewBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
-			}
-		case RPKindDiff:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.GitPanelRenderBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
-			}
-		case RPKindPR:
-			w.renderRightPanelSinglePRSurface(c, rc, activeSurf)
-		case RPKindPRs:
-			w.renderRightPanelLinkedPRsSurface(c, rc)
-		case RPKindDevice:
-			anchorID := blk.ID
-			threadID := ""
-			if ownerChat != nil {
-				anchorID = ownerChat.ID
-				threadID = strings.TrimSpace(ownerChat.SessionID)
-			}
-			w.host.SimDevRenderPanelSurface(c, SimDevPanelSurfaceOpts{
-				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
-				RPID: blk.ID, SurfID: activeSurf.ID, Title: &activeSurf.Title,
-				DevView: &activeSurf.DevView, DevMenus: &activeSurf.DevMenus,
-				ThreadID: threadID, AnchorID: anchorID, ServerID: sid,
-			})
-		case RPKindRemoteDesktop:
-			w.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
-		case RPKindSideChat, RPKindChat:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.renderRightPanelSideChatSurface(c, rc, subBlk)
-			}
-		case RPKindTask, RPKindLinkTasks:
-			w.renderTaskTab(c, rc, activeSurf, bodyHost)
-		case RPKindWire:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				if ownerChat != nil && ownerChat.SessionID != "" && subBlk.OwnerSessionID != ownerChat.SessionID {
-					subBlk.SessionID = ownerChat.SessionID
-					subBlk.OwnerSessionID = ownerChat.SessionID
+// renderTab draws what a tab has.
+func (g *panel) renderTab(it *RightPanelSurface) {
+	body := ui.Column().Key("rp-body-" + it.ID).Style(filled)
+	body.Children(func() {
+		// Only the device in front sends its picture. The others wait, with their
+		// connections open.
+		live.Sync(func() { g.host.SimDevPauseOtherViews(g.rp.Surfaces, it.ID) })
+		sub := func(draw func(sub *kit.UIBlock)) {
+			live.View(func() {
+				if blk := live.Which(func() *kit.UIBlock { return g.EnsureLayout().Blocks[it.SubBlockID] }); blk != nil {
+					draw(blk)
 				}
-				w.host.WireRenderBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
-			}
-		}
-		if activeSurf.Kind != RPKindSideChat && activeSurf.Kind != RPKindChat && activeSurf.Kind != RPKindTask && activeSurf.Kind != RPKindLinkTasks {
-			w.host.RenderPanelSelectionOverlay(c, bodyHost, PanelSelectionOverlayOpts{
-				Theme: t, Pal: p, Tones: tones, Tx: tx, Blk: blk, OwnerChat: ownerChat, SurfaceKey: activeSurf.ID,
 			})
+		}
+		selects := true
+		switch it.Kind {
+		case RPKindBrowser:
+			g.renderBrowser(it)
+		case RPKindTerminal:
+			sub(func(blk *kit.UIBlock) { g.host.TerminalRenderBlock(g.p, blk) })
+		case RPKindFiles:
+			sub(func(blk *kit.UIBlock) { g.host.RenderExplorerBlock(g.t, g.p, g.m, blk.ID, g.width) })
+		case RPKindFile:
+			sub(func(blk *kit.UIBlock) { g.host.RenderFilePreviewBlock(g.t, g.p, g.m, blk.ID, g.width) })
+		case RPKindDiff:
+			sub(func(blk *kit.UIBlock) { g.host.GitPanelRenderBlock(g.t, g.p, blk.ID, g.width) })
+		case RPKindPR:
+			g.renderRequest(it)
+		case RPKindPRs:
+			g.renderRequests()
+		case RPKindDevice:
+			g.renderDevice(it)
+		case RPKindRemoteDesktop:
+			g.renderRemoteDesktop(it)
+		case RPKindSideChat, RPKindChat:
+			sub(g.renderChat)
+			selects = false
+		case RPKindTask, RPKindLinkTasks:
+			g.renderTasks(it)
+			selects = false
+		case RPKindWire:
+			sub(func(blk *kit.UIBlock) {
+				live.Sync(func() {
+					if owner := g.owner(); owner != nil && owner.SessionID != "" && blk.OwnerSessionID != owner.SessionID {
+						blk.SessionID, blk.OwnerSessionID = owner.SessionID, owner.SessionID
+					}
+				})
+				g.host.WireRenderBlock(g.t, g.p, g.m, blk, g.width)
+			})
+		}
+		if selects {
+			live.View(func() {
+				g.host.RenderPanelSelectionOverlay(body, PanelSelectionOverlayOpts{
+					Theme: g.t, Pal: g.p, Tones: g.tones, Tx: g.tx, Blk: g.blk, OwnerChat: live.Which(g.owner), SurfaceKey: it.ID,
+				})
+			})
+		}
+	})
+}
+
+// about is the computer a tab works on, and what new tabs of it open from.
+type about struct{ serverID, anchor, thread string }
+
+func (g *panel) about() about {
+	sid, _, _ := g.folder()
+	out := about{serverID: sid, anchor: g.anchor()}
+	if owner := g.owner(); owner != nil {
+		out.thread = strings.TrimSpace(owner.SessionID)
+	}
+	return out
+}
+
+func (g *panel) renderBrowser(it *RightPanelSurface) {
+	live.From(func() about { a := g.about(); a.thread = ""; return a }, func(a about) {
+		g.host.BrowserRenderPanel(&it.Page, BrowserRenderOpts{
+			Theme: g.t, Pal: g.p, Tones: g.tones, Surf: g.surf, Tx: g.tx, SurfID: it.ID, ServerID: a.serverID, AnchorBlockID: a.anchor,
+			HostLabel: live.Of(func() string {
+				if a.serverID == "" || a.serverID == kit.LocalServerID {
+					return ""
+				}
+				return kit.FirstDisplayHostLabelOr(g.tx.DevicesUnnamed(), g.host.MobileServerLabel(a.serverID))
+			}),
+			DevPorts: live.Of(func() []int {
+				if owner := g.owner(); owner != nil {
+					return g.host.CachedLocalDevServerPorts(owner.ID)
+				}
+				return nil
+			}),
+			MonoFont: live.Of(g.host.MonoFontFamily), PaneWidth: g.width, OnSync: func() { g.syncBrowserTitle(it) },
+		})
+	})
+}
+
+func (g *panel) renderDevice(it *RightPanelSurface) {
+	live.From(g.about, func(a about) {
+		g.host.SimDevRenderPanelSurface(SimDevPanelSurfaceOpts{
+			Theme: g.t, Pal: g.p, Tones: g.tones, Surf: g.surf, Tx: g.tx, RPID: g.blk.ID, SurfID: it.ID, Title: &it.Title,
+			DevView: &it.DevView, DevMenus: &it.DevMenus, ThreadID: a.thread, AnchorID: a.anchor, ServerID: a.serverID,
+		})
+	})
+}
+
+func (g *panel) renderRemoteDesktop(it *RightPanelSurface) {
+	id := g.blk.ID
+	live.View(func() {
+		if g.host.RDRenderEmbeddedSurface(RDEmbeddedSurfaceOpts{
+			Pal: g.p, Tx: g.tx, RPID: id, SurfID: it.ID, ContentPaneW: g.width,
+			SetTitle: func(title string) { it.Title = title },
+			OnClose:  func() { g.CloseRightPanelSurface(id, g.rp, it.ID) },
+		}) {
+			return
+		}
+		// It was disconnected, or shows somewhere else.
+		kit.RenderFilePreviewEmptyCard(g.p, kit.WSRemoteDesktopIcon, g.tx.RpSurfaceRemoteDesktop(), g.tx.RemoteDesktopSessionTooltip(), func() {
+			kit.SettingsPrimaryButton("rp-rd-reopen-"+id, g.p, g.tx.RemoteRetry()).OnClick(func() { g.OpenRightPanelSurface(g.anchor(), RPKindRemoteDesktop, "") })
+		})
+	})
+}
+
+func (g *panel) renderTasks(it *RightPanelSurface) {
+	_, back, _, _ := g.host.MainSurfaces(g.t, g.p)
+	ui.Box().Style(filled).Children(func() {
+		space := kit.Space()
+		args := TaskTabArgs{
+			Place: g.blk.ID + "/" + it.ID, IssueID: it.IssueID, W: g.width, Back: live.Just(back),
+			H: func() float32 {
+				if h := space().Height; h > 0 {
+					return h
+				}
+				return live.Of(func() float32 { return g.host.Viewport().UsableH })()
+			},
+			ChatSessionID: live.Of(func() string {
+				if owner := g.owner(); owner != nil {
+					return owner.SessionID
+				}
+				return ""
+			}),
+		}
+		if it.Kind == RPKindTask {
+			g.host.RenderTaskTab(g.t, g.p, args)
+		} else {
+			g.host.RenderLinkTasks(g.t, g.p, args)
 		}
 	})
 }

@@ -1,447 +1,315 @@
 package workspace
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *leafHeaderCtx, tiledPaneIDs []string, phonePrimaryID string) {
-	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
-	wl, win, blk := hc.wl, hc.win, hc.blk
-	leafW, availW := hc.leafW, hc.availW
-	headerActionTone := hc.headerActionTone
-	isTiled, isSingleInLayer := hc.geo.isTiled, hc.geo.isSingleInLayer
-	showHeaderActions, isCreationPane := hc.vis.showHeaderActions, hc.vis.isCreationPane
-	isRegularAgentChat, wsPopoverOpen := hc.mode.isRegularAgentChat, hc.mode.wsPopoverOpen
-	if isCreationPane {
-		w.host.RenderCreationHeaderActions(c, t, p, m, tx, blk.ID, hc.creationHdr)
+// renderActions draws the buttons at the right of the header. In a narrow window
+// one button opens a menu with them.
+func (h *header) renderActions(row ui.Element) {
+	blk := h.blk
+	if h.creation {
+		live.From(h.creationBar, func(fits kit.CreationHeader) {
+			h.host.RenderCreationHeaderActions(h.t, h.p, h.m, h.tx, blk.ID, fits)
+		})
+		live.Show(func() bool {
+			return blk.SessionID != "" && h.width() >= 320 && h.host.SessionTurnDiffNonEmpty(blk.SessionID)
+		}, h.renderTurnDiff)
 	}
-	if blk.Kind == kit.BlockKindAgentChat && isCreationPane && blk.SessionID != "" && !(showHeaderActions && leafW > 0 && leafW < 280) {
-		if leafW <= 0 || leafW >= 320 {
-			if w.host.SessionTurnDiffNonEmpty(blk.SessionID) {
-				diffLbl := tx.AgentHeaderDiffAction()
-				diffBtn := ui.ButtonBase(c.Key("turn-diff-hdr-"+blk.ID)).
-					Height(22).Padding(0, 9).Radius(11).Gap(4).
-					AlignItems(ui.Center).Justify(ui.Center).Label(diffLbl).Shrink(0)
-				kit.StylePillControl(c, diffBtn, p.Accent, false, kit.MotionDisabled(w.host.Motion(), c), false)
-				diffBtn.Children(func() {
-					kit.DiffIcon.StandardView(c, p.Accent).Shrink(0)
-					ui.Text(c, diffLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-				})
-				diffBtn.OnClick(func() {
-					w.host.OpenTurnDiffPreview(blk.ID, blk.SessionID, tx)
-				})
+	live.Show(func() bool { return h.busy() || h.regular && h.hasPanelOpen() }, func() {
+		gap := live.Of(func() float32 {
+			if h.width() < 280 {
+				return 2
 			}
-		}
-	}
-
-	if !showHeaderActions && !wsPopoverOpen {
-		return
-	}
-	actionGap := float32(6)
-	if leafW > 0 && leafW < 280 {
-		actionGap = 2
-	}
-	if hc.mode.isDockedWBChat {
-		ui.Row(c.Key("wb-dock-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-			if blk.SessionID != "" {
-				kit.LeafAction(c, p, headerActionTone, "wb-promote-sess-"+blk.ID, kit.ExternalOpenIcon, tx.WorkbenchPromoteSessionTooltip(), func() {
-					w.TouchHapticSelection(c)
-					w.PromoteWorkbenchChatToSession(blk.WorkbenchKey)
+			return 6
+		})
+		compact := live.Read(func() bool { return h.NavA.CompactWorkspace })
+		switch {
+		case h.docked:
+			ui.Row().Key("wb-dock-actions-"+blk.ID).Style(s.NoShrink(true), s.Gap(gap)).Children(func() {
+				live.Show(func() bool { return blk.SessionID != "" }, func() {
+					kit.LeafAction(h.p, h.tone, "wb-promote-sess-"+blk.ID, kit.ExternalOpenIcon, h.tx.WorkbenchPromoteSessionTooltip(), func() { h.PromoteWorkbenchChatToSession(blk.WorkbenchKey) })
 				})
-			}
-			kit.LeafAction(c, p, headerActionTone, "wb-hide-ai-"+blk.ID, kit.CloseIcon, tx.WorkbenchHideAIButton(), func() {
-				w.TouchHapticSelection(c)
-				w.HideWorkbenchChat(blk.WorkbenchKey)
+				kit.LeafAction(h.p, h.tone, "wb-hide-ai-"+blk.ID, kit.CloseIcon, h.tx.WorkbenchHideAIButton(), func() { h.HideWorkbenchChat(blk.WorkbenchKey) })
 			})
-		})
-		return
-	}
-	if isRegularAgentChat && !w.NavA.CompactWorkspace {
-		canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1)
-		hdrPaneW := leafW
-		if isTiled {
-			if availW > 0 {
-				hdrPaneW = availW
-			} else {
-				hdrPaneW = w.EstimatedCanvasWidth(c)
-			}
-		}
-		w.host.ThreadDetailsRenderHeaderActions(c, TDHeaderActionsOpts{
-			Theme: t, Pal: p, Tx: tx, Layout: wl, Win: win, Blk: blk,
-			ActionTone: headerActionTone, ActionGap: actionGap, CanClosePane: canClosePane, LeafW: hdrPaneW,
-		})
-		return
-	}
-
-	var overflow []paneOverflowAction
-	addAction := func(color ui.Color, key string, icon kit.IconRef, label string, run func()) {
-		if w.NavA.CompactWorkspace {
-			overflow = append(overflow, paneOverflowAction{label: label, run: run})
-			return
-		}
-		kit.LeafAction(c, p, color, key, icon, label, run)
-	}
-	renderActions := func() {
-		w.renderLeafPaneActionItems(c, hc, &overflow, addAction)
-	}
-	if w.NavA.CompactWorkspace {
-		renderActions()
-		w.renderCompactLeafInspectorPills(c, hc, tiledPaneIDs, phonePrimaryID)
-		if len(overflow) > 0 {
-			size := w.TouchControlSize(c, 28)
-			label := tx.LayoutPaneActions()
-			btn := ui.ButtonBase(c.Key("pane-overflow-"+blk.ID)).Size(size, size).
-				Center().Shrink(0).Radius(8).Label(label).Tooltip(label)
-			if btn.Pressed() {
-				btn.Background(p.Pressed)
-			} else if kit.TouchHover(c, btn) {
-				btn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, btn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-			btn.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, headerActionTone) })
-			capturedOverflow := overflow
-			w.AttachAdaptiveMenuButtonLazy(c, p, btn, "pane-overflow-sheet-"+blk.ID, label, func() []kit.ActionSheetItem {
-				overflowItems := make([]kit.ActionSheetItem, 0, len(capturedOverflow))
-				for _, action := range capturedOverflow {
-					act := action
-					overflowItems = append(overflowItems, kit.ActionSheetItem{
-						Label: act.label,
-						Run: func() {
-							w.TouchHapticSelection(c)
-							act.run()
-						},
+		case compact:
+			h.renderPills()
+			h.renderOverflow()
+		case h.regular:
+			h.host.ThreadDetailsRenderHeaderActions(TDHeaderActionsOpts{
+				Theme: h.t, Pal: h.p, Tx: h.tx, Layout: h.wl, Win: h.win, Blk: blk, ActionTone: h.tone, ActionGap: gap, LeafW: live.Of(h.width), CanClosePane: live.Of(h.canClose),
+			})
+		default:
+			ui.Row().Key("leaf-hdr-actions-"+blk.ID).Style(s.NoShrink(true), s.Gap(gap)).Children(func() {
+				live.Each(func() []paneAction { return h.actions(h.width()) }, func(a paneAction) string { return a.key }, func(_ string, now func() paneAction) {
+					live.From(now, func(a paneAction) {
+						tone := h.tone
+						if a.on {
+							tone = h.p.Accent
+						}
+						kit.LeafAction(h.p, tone, a.key, a.icon, a.label, a.run)
 					})
-				}
-				return overflowItems
+				})
 			})
-			if isRegularAgentChat {
-				w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, btn)
-			}
-		} else if isRegularAgentChat {
-			w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, hdr)
 		}
+	})
+}
+
+// hasPanelOpen reports whether something the header's buttons open is open,
+// which keeps them there without the pointer.
+func (h *header) hasPanelOpen() bool {
+	_, popover, _, _, _ := h.host.ChatPaneUIState(h.blk.ID)
+	return popover || h.host.InterfacePrefs().ThreadDetailsOpen || h.FindOwnedRightPanelBlock(h.win, h.blk) != nil
+}
+
+// renderTurnDiff draws the button that opens what the last turn changed.
+func (h *header) renderTurnDiff() {
+	label := h.tx.AgentHeaderDiffAction()
+	btn := ui.ButtonBase().Key("turn-diff-hdr-"+h.blk.ID).Style(s.Height(22), s.Padding(0, 9), s.Radius(11), s.Gap(4), s.NoShrink(true)).Label(label)
+	kit.StylePillControl(btn, h.p.Accent).Children(func() {
+		kit.DiffIcon.StandardView(h.p.Accent).Style(s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(h.p.Accent), s.SingleLine(true))
+	}).OnClick(func() { h.host.OpenTurnDiffPreview(h.blk.ID, h.blk.SessionID, h.tx) })
+}
+
+// paneAction is a button of the header.
+type paneAction struct {
+	key   string
+	icon  kit.IconRef
+	label string
+	on    bool
+	run   func()
+}
+
+// canClose reports whether the pane may go: the last one of the last window stays.
+func (h *header) canClose() bool {
+	return !(h.tiled && h.alone() && len(h.win.Layers) == 1 && len(h.wl.SessionWindows()) <= 1)
+}
+
+// actions are the buttons that fit in a pane as wide as width.
+func (h *header) actions(width float32) (out []paneAction) {
+	tx, wl, win, blk, alone := h.tx, h.wl, h.win, h.blk, h.alone()
+	add := func(key string, icon kit.IconRef, label string, run func()) {
+		out = append(out, paneAction{key: key + "-" + blk.ID, icon: icon, label: label, run: run})
+	}
+	if blk.Kind == kit.BlockKindGitChanges {
+		add("changes-refresh", kit.RefreshIcon, tx.ExplorerRefresh(), func() { h.host.GitPanelRefreshPane(blk.ID, true) })
+		add("changes-wrap", kit.WrapLinesIcon, tx.FilePreviewToggleWrap(), func() { h.host.GitPanelToggleSoftWrap(blk.ID) })
+		out[len(out)-1].on = h.host.GitPanelSoftWrap(blk.ID)
 	} else {
-		ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(renderActions)
-	}
-}
-
-func (w *Controller) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHeaderCtx, overflowPtr *[]paneOverflowAction) {
-	tx, wl, win, layer, blk := hc.tx, hc.wl, hc.win, hc.layer, hc.blk
-	isTiled, isSingleInLayer := hc.geo.isTiled, hc.geo.isSingleInLayer
-	isRegularAgentChat := hc.mode.isRegularAgentChat
-	type paneAction = paneOverflowAction
-	overflow := *overflowPtr
-	if w.NavA.PhoneWorkspace && isTiled && !isSingleInLayer && layer.Layout != nil {
-		var paneIDs []string
-		kit.CollectLeafBlockIDs(layer.Layout, &paneIDs)
-		for _, pid := range paneIDs {
-			targetID := pid
-			targetBlk := wl.Blocks[targetID]
-			if targetBlk == nil {
-				continue
+		kind := kit.BlockKindAgentChat
+		if blk.Kind == kit.BlockKindTerminal {
+			kind = kit.BlockKindTerminal
+			if width >= 200 {
+				add("term-find", kit.SearchIcon, tx.TerminalActionFind(), func() { h.host.TerminalOpenFind(blk.ID) })
+				add("term-clear", h.host.TerminalClearIcon(), tx.TerminalActionClear(), func() { h.host.TerminalClearBlock(blk.ID, blk.TerminalID) })
 			}
-			lbl := w.BlockTitle(tx, targetBlk)
-			if targetID == blk.ID {
-				lbl = "✓ " + lbl
-			}
-			overflow = append(overflow, paneAction{
-				label: lbl,
-				run: func() {
-					win.FocusedBlockID = targetID
-					if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
-						win.ZoomedBlockID = ""
-					}
-					w.host.RecordWorkspaceNav()
-					c.Services().Invalidate()
-				},
-			})
 		}
-	}
-	if w.NavA.CompactWorkspace {
-		if isRegularAgentChat {
-			if w.host.RDCanQuickOpen(blk.ID) {
-				overflow = append(overflow, paneAction{
-					label: w.host.RDTooltipForBlock(tx, blk.ID),
-					run:   func() { w.host.RDOpenForBlock(blk.ID) },
+		if width >= 240 || alone && width >= 140 {
+			add("split-h", kit.SplitHorizontal, tx.LayoutSplitH(), func() { h.split("horizontal", kind) })
+			add("split-v", kit.SplitVertical, tx.LayoutSplitV(), func() { h.split("vertical", kind) })
+			if kind != kit.BlockKindTerminal && width >= 200 {
+				add("split-term", kit.TerminalIcon, tx.LayoutSplitTerminal(), func() {
+					h.startTerminal(wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct))
+					h.host.RecordWorkspaceNav()
 				})
 			}
-			if blk.SessionID != "" {
-				overflow = append(overflow, paneAction{
-					label: tx.WorkspaceForceRefreshTooltip(),
-					run:   func() { w.host.ForceRefreshSession(blk.SessionID) },
-				})
+			if width >= 200 {
+				add("open-files", kit.ExplorerIcon, tx.LayoutOpenFiles(), func() { h.host.OpenExplorerInWorkspace(blk.ID, "") })
 			}
-			overflow = append(overflow,
-				paneAction{
-					label: tx.WorkspaceMenuTooltip(),
-					run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, blk.ID, "") },
-				},
-				paneAction{
-					label: tx.WorkspaceToggleTerminalTooltip(),
-					run:   func() { w.ToggleWorkspaceTerminalSplit(blk.ID) },
-				},
-				paneAction{
-					label: tx.WorkspaceToggleChangesTooltip(),
-					run:   func() { w.ToggleWorkspaceRightPanel(blk.ID) },
-				},
-			)
+			if h.regular && blk.SessionID != "" && width >= 240 {
+				label := tx.AgentSideChatNew()
+				if reason := h.host.SideChatDisabledReason(tx, blk.ID); reason != "" {
+					label = reason
+				}
+				add("split-sidechat", kit.AgentSideChatIcon, label, func() { h.host.StartSideChat(blk.ID, "") })
+			}
 		}
-		overflow = append(overflow, paneAction{
-			label: tx.PaletteTitle(),
-			run:   func() { w.host.OpenQuickPalette(false) },
-		})
-	}
-
-	*overflowPtr = overflow
-}
-
-func (w *Controller) renderLeafPaneActionItems(
-	c *ui.Context,
-	hc *leafHeaderCtx,
-	overflowPtr *[]paneOverflowAction,
-	addAction func(ui.Color, string, kit.IconRef, string, func()),
-) {
-	p, tx, wl, win, blk := hc.p, hc.tx, hc.wl, hc.win, hc.blk
-	leafW, headerActionTone := hc.leafW, hc.headerActionTone
-	isTiled, isSingleInLayer := hc.geo.isTiled, hc.geo.isSingleInLayer
-	showHeaderActions := hc.vis.showHeaderActions
-	w.appendCompactLeafOverflowActions(c, hc, overflowPtr)
-	if blk.Kind == kit.BlockKindGitChanges && showHeaderActions {
-		addAction(headerActionTone, "changes-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
-			w.host.GitPanelRefreshPane(blk.ID, true)
-		})
-		wrapTone := headerActionTone
-		if w.host.GitPanelSoftWrap(blk.ID) {
-			wrapTone = p.Accent
+		if h.tiled && width >= 280 {
+			add("float", kit.LayerFloating, tx.LayoutAddFloat(), func() { h.FloatBlockToNewLayer(wl, blk) })
 		}
-		addAction(wrapTone, "changes-wrap-"+blk.ID, kit.WrapLinesIcon, tx.FilePreviewToggleWrap(), func() {
-			w.host.GitPanelToggleSoftWrap(blk.ID)
-			c.Services().Invalidate()
-		})
-		zoomLabel := tx.LayoutZoom()
-		zoomGlyph := kit.ZoomIcon
-		if win.ZoomedBlockID == blk.ID {
-			zoomLabel = tx.LayoutUnzoom()
-			zoomGlyph = kit.UnzoomIcon
-		}
-		if (!isSingleInLayer || win.ZoomedBlockID == blk.ID) && (leafW <= 0 || leafW >= 110) {
-			addAction(headerActionTone, "zoom-"+blk.ID, zoomGlyph, zoomLabel, func() {
-				wl.ToggleZoom(blk.ID)
-			})
-		}
-		if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
-			addAction(headerActionTone, "close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
-				wl.CloseBlock(blk.ID)
-				w.host.SyncAgentAttachments()
-				w.host.RecordWorkspaceNav()
-			})
-		}
-		return
-	}
-	if !showHeaderActions {
-		return
-	}
-	splitKind := kit.BlockKindAgentChat
-	if blk.Kind == kit.BlockKindTerminal {
-		splitKind = kit.BlockKindTerminal
-		if leafW <= 0 || leafW >= 200 {
-			addAction(headerActionTone, "term-find-"+blk.ID, kit.SearchIcon, tx.TerminalActionFind(), func() {
-				w.host.TerminalOpenFind(blk.ID)
-			})
-			addAction(headerActionTone, "term-clear-"+blk.ID, w.host.TerminalClearIcon(), tx.TerminalActionClear(), func() {
-				w.host.TerminalClearBlock(blk.ID, blk.TerminalID)
-			})
+		if !alone && width >= 155 {
+			add("swap", kit.SwapIcon, tx.LayoutSwapNext(), func() { wl.SwapWithNext(blk.ID) })
 		}
 	}
-	showSplits := ((isSingleInLayer && (leafW <= 0 || leafW >= 140)) || (!isSingleInLayer && (leafW <= 0 || leafW >= 240)))
-	if showSplits {
-		w.renderLeafSplitActions(hc, splitKind, addAction)
+	if zoomed := win.ZoomedBlockID == blk.ID; (!alone || zoomed) && width >= 110 {
+		label, icon := tx.LayoutZoom(), kit.ZoomIcon
+		if zoomed {
+			label, icon = tx.LayoutUnzoom(), kit.UnzoomIcon
+		}
+		add("zoom", icon, label, func() { wl.ToggleZoom(blk.ID) })
 	}
-	if isTiled && (leafW <= 0 || leafW >= 280) {
-		addAction(headerActionTone, "float-"+blk.ID, kit.LayerFloating, tx.LayoutAddFloat(), func() {
-			w.FloatBlockToNewLayer(wl, blk)
-		})
-	}
-	if !isSingleInLayer && (leafW <= 0 || leafW >= 155) {
-		addAction(headerActionTone, "swap-"+blk.ID, kit.SwapIcon, tx.LayoutSwapNext(), func() {
-			wl.SwapWithNext(blk.ID)
-		})
-	}
-	zoomLabel := tx.LayoutZoom()
-	zoomGlyph := kit.ZoomIcon
-	if win.ZoomedBlockID == blk.ID {
-		zoomLabel = tx.LayoutUnzoom()
-		zoomGlyph = kit.UnzoomIcon
-	}
-	if (!isSingleInLayer || win.ZoomedBlockID == blk.ID) && (leafW <= 0 || leafW >= 110) {
-		addAction(headerActionTone, "zoom-"+blk.ID, zoomGlyph, zoomLabel, func() {
-			wl.ToggleZoom(blk.ID)
-		})
-	}
-	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
-		addAction(headerActionTone, "close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
+	if h.canClose() {
+		add("close", kit.CloseIcon, tx.LayoutClosePane(), func() {
 			if blk.Kind == kit.BlockKindWireInspector {
-				w.host.CloseWireInspectorBlock(blk)
+				h.host.CloseWireInspectorBlock(blk)
 			}
 			wl.CloseBlock(blk.ID)
-			w.host.SyncAgentAttachments()
-			w.host.RecordWorkspaceNav()
+			h.host.SyncAgentAttachments()
+			h.host.RecordWorkspaceNav()
 		})
 	}
+	return out
 }
 
-func (w *Controller) renderLeafSplitActions(
-	hc *leafHeaderCtx,
-	splitKind string,
-	addAction func(ui.Color, string, kit.IconRef, string, func()),
-) {
-	tx, wl, layer, blk := hc.tx, hc.wl, hc.layer, hc.blk
-	leafW, headerActionTone := hc.leafW, hc.headerActionTone
-	isCreationPane, isSideChatPane := hc.vis.isCreationPane, hc.vis.isSideChatPane
-	addAction(headerActionTone, "split-h-"+blk.ID, kit.SplitHorizontal, tx.LayoutSplitH(), func() {
-		newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", splitKind, 50)
-		if newID != "" && splitKind == kit.BlockKindTerminal {
-			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
-			w.host.TerminalMarkPendingFocus(newID, false)
-		}
-		kit.BalanceSplitTree(layer.Layout)
-		w.host.RecordWorkspaceNav()
-	})
-	addAction(headerActionTone, "split-v-"+blk.ID, kit.SplitVertical, tx.LayoutSplitV(), func() {
-		newID := wl.SplitBlockWithPercent(blk.ID, "vertical", splitKind, 50)
-		if newID != "" && splitKind == kit.BlockKindTerminal {
-			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
-			w.host.TerminalMarkPendingFocus(newID, false)
-		}
-		kit.BalanceSplitTree(layer.Layout)
-		w.host.RecordWorkspaceNav()
-	})
-	if blk.Kind != kit.BlockKindTerminal && (leafW <= 0 || leafW >= 200) {
-		addAction(headerActionTone, "split-term-"+blk.ID, kit.TerminalIcon, tx.LayoutSplitTerminal(), func() {
-			newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct)
-			if newID != "" {
-				w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
-				w.host.TerminalMarkPendingFocus(newID, false)
-			}
-			w.host.RecordWorkspaceNav()
-		})
+// split opens another pane of kind beside this one.
+func (h *header) split(direction, kind string) {
+	id := h.wl.SplitBlockWithPercent(h.blk.ID, direction, kind, 50)
+	if kind == kit.BlockKindTerminal {
+		h.startTerminal(id)
 	}
-	if leafW <= 0 || leafW >= 200 {
-		addAction(headerActionTone, "open-files-"+blk.ID, kit.ExplorerIcon, tx.LayoutOpenFiles(), func() {
-			w.host.OpenExplorerInWorkspace(blk.ID, "")
-		})
-	}
-	if blk.Kind == kit.BlockKindAgentChat && !isSideChatPane && !isCreationPane && blk.SessionID != "" && (leafW <= 0 || leafW >= 240) {
-		sideChatTip := tx.AgentSideChatNew()
-		if reason := w.host.SideChatDisabledReason(tx, blk.ID); reason != "" {
-			sideChatTip = reason
-		}
-		addAction(headerActionTone, "split-sidechat-"+blk.ID, kit.AgentSideChatIcon, sideChatTip, func() {
-			w.host.StartSideChat(blk.ID, "")
-		})
-	}
+	kit.BalanceSplitTree(h.layer.Layout)
+	h.host.RecordWorkspaceNav()
 }
 
-func (w *Controller) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHeaderCtx, tiledPaneIDs []string, phonePrimaryID string) {
-	p, tx, win, blk := hc.p, hc.tx, hc.win, hc.blk
-	hdrHeight, headerActionTone := hc.hdrHeight, hc.headerActionTone
-	isTiled := hc.geo.isTiled
-	isRegularAgentChat := hc.mode.isRegularAgentChat
-	if w.NavA.PhoneWorkspace && isTiled && len(tiledPaneIDs) > 1 && blk.ID == phonePrimaryID {
-		var firstSecondary string
-		for _, pid := range tiledPaneIDs {
-			if pid != phonePrimaryID {
-				firstSecondary = pid
-				break
+// startTerminal has the new pane id be a terminal where this one is, "" for none.
+func (h *header) startTerminal(id string) {
+	if id == "" {
+		return
+	}
+	h.host.InitTerminalBlockDefaults(h.wl.Blocks[id], h.blk)
+	h.host.TerminalMarkPendingFocus(id, false)
+}
+
+// menu is what a right click on the header of a chat, or a long press, offers.
+func (h *header) menu() (items []kit.ActionSheetItem) {
+	for _, a := range h.actions(1000) {
+		switch a.key {
+		case "split-sidechat-" + h.blk.ID:
+			if h.host.SideChatDisabledReason(h.tx, h.blk.ID) != "" {
+				continue
 			}
+		case "close-" + h.blk.ID:
+			items = append(items, kit.ActionSheetItem{Label: a.label, Icon: &a.icon, Destructive: true, Run: a.run})
+			continue
 		}
-		if firstSecondary != "" {
-			pillH := min(float32(36), max(float32(28), hdrHeight-8))
-			if w.UseTouchUI(c) {
-				pillH = min(float32(40), max(float32(36), hdrHeight-6))
-			}
-			pillLabel := tx.AgentInspectorCountLabel(len(tiledPaneIDs) - 1)
-			pill := ui.ButtonBase(c.Key("pane-switch-"+firstSecondary)).
-				Height(pillH).Padding(0, 11).Radius(pillH/2).Center().Shrink(0).
-				Background(p.SurfaceSubtle).Border(0.5, p.Border).
-				Label(pillLabel)
-			fg := p.Text
-			if pill.Pressed() {
-				pill.Background(p.Pressed)
-			} else if kit.TouchHover(c, pill) {
-				pill.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, pill, 0.94, kit.MotionDisabled(w.host.Motion(), c))
-			pill.Children(func() {
-				ui.Text(c, pillLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-			})
-			targetID := firstSecondary
-			pill.OnClick(func() {
-				w.TouchHapticSelection(c)
-				win.FocusedBlockID = targetID
-				if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
-					win.ZoomedBlockID = ""
+		items = append(items, kit.ActionSheetItem{Label: a.label, Run: a.run})
+	}
+	return items
+}
+
+// overflow is the menu that has the buttons of a narrow window.
+func (h *header) overflow() (items []kit.ActionSheetItem) {
+	tx, blk := h.tx, h.blk
+	add := func(label string, run func()) {
+		items = append(items, kit.ActionSheetItem{Label: label, Run: run})
+	}
+	if ids, _ := h.among(); h.NavA.PhoneWorkspace {
+		for _, id := range ids {
+			if other := h.wl.Blocks[id]; other != nil {
+				label := h.BlockTitle(tx, other)
+				if id == blk.ID {
+					label = "✓ " + label
 				}
-				w.host.RecordWorkspaceNav()
-				c.Services().Invalidate()
+				add(label, func() { h.goToPane(id) })
+			}
+		}
+	}
+	if h.regular {
+		if h.host.RDCanQuickOpen(blk.ID) {
+			add(h.host.RDTooltipForBlock(tx, blk.ID), func() { h.host.RDOpenForBlock(blk.ID) })
+		}
+		if blk.SessionID != "" {
+			add(tx.WorkspaceForceRefreshTooltip(), func() { h.host.ForceRefreshSession(blk.SessionID) })
+		}
+		add(tx.WorkspaceMenuTooltip(), func() { h.host.ThreadDetailsOpenWorkspacePopover(blk.ID, "") })
+		add(tx.WorkspaceToggleTerminalTooltip(), func() { h.ToggleWorkspaceTerminalSplit(blk.ID) })
+		add(tx.WorkspaceToggleChangesTooltip(), func() { h.ToggleWorkspaceRightPanel(blk.ID) })
+	}
+	add(tx.PaletteTitle(), func() { h.host.OpenQuickPalette(false) })
+	if h.busy() {
+		for _, a := range h.actions(h.width()) {
+			add(a.label, a.run)
+		}
+	}
+	return items
+}
+
+func (h *header) renderOverflow() {
+	label := h.tx.LayoutPaneActions()
+	btn := h.barButton("pane-overflow-"+h.blk.ID, label, kit.IconRef{Symbol: "ellipsis"}, kit.WorkspaceControlSize(28), h.tone)
+	h.AttachAdaptiveMenuButtonLazy(h.p, btn, "pane-overflow-sheet-"+h.blk.ID, label, h.overflow)
+	if h.regular {
+		h.host.ThreadDetailsRenderPopoverSheet(h.t, h.p, h.tx, h.blk, btn)
+	}
+}
+
+// pillHeight is the height of a pill in the header.
+func (h *header) pillHeight() float32 {
+	height := h.barHeight()
+	if h.touch {
+		return min(40, max(36, height-6))
+	}
+	return min(36, max(28, height-8))
+}
+
+// renderPills draws what a narrow window has beside the menu: the way to the
+// other panes, and the remote desktop.
+func (h *header) renderPills() {
+	blk := h.blk
+	count := live.Of(func() string {
+		ids, _ := h.among()
+		return h.tx.AgentInspectorCountLabel(len(ids) - 1)
+	})
+	pill := func(key string, look ...s.Attr) ui.Element {
+		btn := ui.ButtonBase().Key(key).Style(s.Height(live.Of(h.pillHeight)), s.NoShrink(true)).Style(look...).Label(count)
+		kit.ApplyTouchPressScale(btn, 0.94, h.still)
+		return btn.Children(func() {
+			ui.Text(count).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.SingleLine(true))
+		})
+	}
+	type way struct {
+		other  string // the pane the pill goes to on a phone
+		aside  bool   // it has a pane come in at the right
+		remote bool
+	}
+	live.From(func() (to way) {
+		ids, primary := h.among()
+		if first := len(ids) > 1 && blk.ID == primary; first && h.NavA.PhoneWorkspace {
+			if i := slices.IndexFunc(ids, func(id string) bool { return id != primary }); i >= 0 {
+				to.other = ids[i]
+			}
+		} else if first {
+			to.aside = h.host.Viewport().SlideOverInspector && h.win.ZoomedBlockID == ""
+		}
+		to.remote = h.regular && !h.IsDesktopPlatform() && h.host.RDCanQuickOpen(blk.ID)
+		return to
+	}, func(to way) {
+		p := h.p
+		if to.other != "" {
+			pill("pane-switch-"+to.other, s.Padding(0, 11), s.Radius(live.Of(func() float32 { return h.pillHeight() / 2 })), s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(p.Border), s.TextColor(p.Text),
+				kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed))).
+				OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					h.goToPane(to.other)
+				})
+		}
+		if to.aside {
+			open := func() bool { return h.IsSlideOverInspectorOpen(h.win) }
+			pill("inspector-toggle-"+h.win.ID, s.Padding(0, 10), s.Radius(8), s.TextColor(p.Muted),
+				kit.Hovered(s.Background(p.Hover), s.TextColor(p.Text)), s.Pressed(s.Background(p.Pressed), s.TextColor(p.Text)),
+				kit.Holds(open, s.Background(p.SelectedInactive), s.BorderWidth(0.5), s.BorderColor(p.Border), s.TextColor(p.Text))).
+				Tooltip(h.tx.AgentInspectorOpenLabel()).
+				OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					h.SetSlideOverInspectorOpen(h.win, !open())
+				})
+		}
+		if to.remote {
+			on := live.Of(func() bool { return h.host.RDIsActiveForBlock(blk.ID) })
+			tip := live.Of(func() string { return h.host.RDTooltipForBlock(h.tx, blk.ID) })
+			btn := h.barButton("pane-desktop-"+blk.ID, "", kit.WSRemoteDesktopIcon, kit.WorkspaceControlSize(28), h.tone).
+				Style(kit.Holds(on, s.Background(p.AccentContainer), s.TextColor(p.AccentOnContainer))).Label(tip).Tooltip(tip).AccessSelected(on)
+			btn.OnClick(func() {
+				kit.PlayTouchHapticLight()
+				h.host.RDOpenForBlock(blk.ID)
 			})
 		}
-	}
-	if w.host.Viewport().SlideOverInspector && isTiled && len(tiledPaneIDs) > 1 && win.ZoomedBlockID == "" && blk.ID == phonePrimaryID {
-		inspOpen := w.IsSlideOverInspectorOpen(win)
-		inspH := min(float32(36), max(float32(28), hdrHeight-8))
-		if w.UseTouchUI(c) {
-			inspH = min(float32(40), max(float32(36), hdrHeight-6))
-		}
-		inspLabel := tx.AgentInspectorCountLabel(len(tiledPaneIDs) - 1)
-		inspBtn := ui.ButtonBase(c.Key("inspector-toggle-"+win.ID)).
-			Height(inspH).Padding(0, 10).Radius(8).Center().Shrink(0).
-			Label(inspLabel).Tooltip(tx.AgentInspectorOpenLabel())
-		fg := p.Muted
-		if inspOpen {
-			inspBtn.Background(p.SelectedInactive).Border(0.5, p.Border)
-			fg = p.Text
-		} else if inspBtn.Pressed() {
-			inspBtn.Background(p.Pressed)
-			fg = p.Text
-		} else if kit.TouchHover(c, inspBtn) {
-			inspBtn.Background(p.Hover)
-			fg = p.Text
-		}
-		kit.ApplyTouchPressScale(c, inspBtn, 0.94, kit.MotionDisabled(w.host.Motion(), c))
-		inspBtn.Children(func() {
-			ui.Text(c, inspLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-		})
-		inspBtn.OnClick(func() {
-			w.TouchHapticSelection(c)
-			w.SetSlideOverInspectorOpen(win, !w.IsSlideOverInspectorOpen(win))
-			c.Services().Invalidate()
-		})
-	}
-	if isRegularAgentChat && !w.IsDesktopPlatform() && w.host.RDCanQuickOpen(blk.ID) {
-		size := w.TouchControlSize(c, 28)
-		desktopTip := w.host.RDTooltipForBlock(tx, blk.ID)
-		desktopActive := w.host.RDIsActiveForBlock(blk.ID)
-		dBtn := ui.ButtonBase(c.Key("pane-desktop-"+blk.ID)).Size(size, size).
-			Center().Shrink(0).Radius(8).Label(desktopTip).Tooltip(desktopTip).
-			AccessSelected(desktopActive)
-		dTone := headerActionTone
-		if desktopActive {
-			dBtn.Background(p.AccentContainer)
-			dTone = p.AccentOnContainer
-		} else if dBtn.Pressed() {
-			dBtn.Background(p.Pressed)
-			dTone = p.Text
-		} else if kit.TouchHover(c, dBtn) {
-			dBtn.Background(p.Hover)
-			dTone = p.Text
-		}
-		kit.ApplyTouchPressScale(c, dBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-		dBtn.Children(func() { kit.WSRemoteDesktopIcon.StandardView(c, dTone) })
-		dBtn.OnClick(func() {
-			kit.PlayTouchHapticLight(c)
-			w.host.RDOpenForBlock(blk.ID)
-		})
-	}
+	})
 }

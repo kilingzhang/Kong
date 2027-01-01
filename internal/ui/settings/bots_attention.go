@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -21,55 +23,24 @@ const botsAttentionPage = "bots_attention"
 const botSayingsShown = 30
 
 type botAttentionState struct {
-	target   string
-	loaded   bool
-	loading  bool
-	stale    bool // it changed while it was being read
-	busy     int  // changes under way, which a read must not undo
-	err      string
+	botRead
 	view     agentproto.BotAttentionView
 	guidance agentproto.BotGuidance
 	text     string // the guidance as typed
-	write    kit.MarkdownField
+	write    *kit.MarkdownField
 	typed    bool
 	sayings  []agentproto.BotSayingView
 }
 
 func (s *Controller) openBotAttention() {
 	s.Bots.Attention = botAttentionState{}
-	s.navigateTo(s.Nav.Selected, botsAttentionPage, s.botComputerTarget())
-}
-
-func (s *Controller) botAttentionChanged(serverID string) {
-	st := &s.Bots.Attention
-	if st.target != serverID || s.Nav.Subpage != botsAttentionPage {
-		return
-	}
-	if st.stale = st.loading; !st.loading {
-		s.readBotAttention(serverID)
-	}
+	s.goTo(pageRef{index: s.Nav.Selected, subpage: botsAttentionPage, target: s.botComputerTarget()})
 }
 
 // readBotAttention reads the three parts of the page from its computer.
 func (s *Controller) readBotAttention(target string) {
-	st := &s.Bots.Attention
-	st.loading = true
-	b := s.host.Bots()
-	b.AttentionAsync(target, func(view agentproto.BotAttentionView, err error) {
-		if st.target != target {
-			return
-		}
-		st.loading, st.loaded, st.err = false, true, ""
-		if err != nil {
-			st.err = s.host.FormatBotError(err)
-		} else if st.busy == 0 {
-			st.view = view
-		}
-		if st.stale {
-			st.stale = false
-			s.readBotAttention(target)
-		}
-	})
+	st, b := &s.Bots.Attention, s.host.Bots()
+	readBots(s, &st.botRead, target, b.AttentionAsync, func(view agentproto.BotAttentionView) { st.view = view }, s.readBotAttention)
 	b.GuidanceAsync(target, func(g agentproto.BotGuidance, err error) {
 		if st.target != target || err != nil {
 			return
@@ -88,149 +59,119 @@ func (s *Controller) readBotAttention(target string) {
 
 // setBotSense shows a switch at once and takes it back when the computer
 // refuses.
-func (s *Controller) setBotSense(tx locales.Messages, target string, change func(*agentproto.BotSenses)) {
+func (s *page) setBotSense(change func(*agentproto.BotSenses)) {
 	st := &s.Bots.Attention
 	before := st.view.Senses
 	change(&st.view.Senses)
-	st.busy++
-	s.host.Bots().SetSensesAsync(target, st.view.Senses, func(view agentproto.BotAttentionView, err error) {
-		if st.target == target {
-			st.busy--
-			if err != nil {
-				st.view.Senses = before
-			} else if st.busy == 0 {
-				st.view = view
-			}
-		}
-		if err != nil {
-			s.host.QueueToast("error", tx.BotsKnow(), s.host.FormatBotError(err))
+	s.host.Bots().SetSensesAsync(s.target, st.view.Senses, botChange(s.Controller, &st.botRead, s.target, s.host.Tx().BotsKnow(),
+		func() { st.view.Senses = before }, func(view agentproto.BotAttentionView) { st.view = view }))
+}
+
+func (s *page) saveBotGuidance(text string) {
+	st := &s.Bots.Attention
+	done := botChange(s.Controller, &st.botRead, s.target, s.host.Tx().BotsKnowGuidance(), func() {}, func(agentproto.BotGuidance) {})
+	s.host.Bots().SetGuidanceAsync(s.target, text, func(g agentproto.BotGuidance, err error) {
+		if done(g, err); err == nil && st.target == s.target {
+			st.guidance, st.text, st.typed = g, g.Text, false
 		}
 	})
 }
 
-func (s *Controller) saveBotGuidance(tx locales.Messages, target, text string) {
+func (s *page) forgetBotAttention() {
 	st := &s.Bots.Attention
-	st.busy++
-	s.host.Bots().SetGuidanceAsync(target, text, func(g agentproto.BotGuidance, err error) {
-		if st.target == target {
-			st.busy--
-			if err == nil {
-				st.guidance, st.text, st.typed = g, g.Text, false
-			}
-		}
-		if err != nil {
-			s.host.QueueToast("error", tx.BotsKnowGuidance(), s.host.FormatBotError(err))
+	done := botChange(s.Controller, &st.botRead, s.target, s.host.Tx().BotsKnowForget(), func() {}, func(struct{}) {})
+	s.host.Bots().ClearAttentionAsync(s.target, func(err error) {
+		if done(struct{}{}, err); err == nil && st.target == s.target {
+			s.readBotAttention(s.target)
 		}
 	})
 }
 
-func (s *Controller) botAttentionSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	target := s.EffectiveSettingsTarget()
-	st := &s.Bots.Attention
-	if st.target != target {
-		*st = botAttentionState{target: target}
-	}
-	if !st.loaded && !st.loading {
-		s.readBotAttention(target)
-	}
-	kit.SettingsHeading(c, p, tx.BotsKnowNow(), true)
-	if !st.loaded || st.err != "" {
-		s.botPageWaits(c, p, card, st.err, st.loading, func() { s.readBotAttention(target) })
-		return
-	}
-	kit.SettingsCard(c, card, func() {
-		ui.Column(c.Key("bots-situation")).FillWidth().MinWidth(0).Padding(12, 0).Children(func() {
-			kit.MarkdownText(c, st.view.Situation, kit.MarkdownThemeOf(s.host, c, kit.MarkdownNotes, kit.FontBody)).FillWidth()
+func (s *page) botAttentionSettings(p kit.Palette, card style.Color) {
+	tx, st := s.host.Tx(), &s.Bots.Attention
+	live.Sync(func() {
+		if st.target != s.target || st.write == nil {
+			*st = botAttentionState{botRead: botRead{target: s.target}, write: &kit.MarkdownField{}}
+		}
+		if !st.loaded && !st.loading {
+			s.readBotAttention(s.target)
+		}
+	})
+	kit.SettingsHeading(p, tx.BotsKnowNow(), true)
+	s.onceRead(p, card, &st.botRead, s.readBotAttention, func() {
+		kit.SettingsCard(card, func() {
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(12, 0)).Children(func() {
+				live.From(func() string { return st.view.Situation }, func(now string) {
+					kit.MarkdownText(now, kit.MarkdownThemeOf(s.host, kit.MarkdownNotes, kit.FontBody)).Style(style.Width(style.Fill))
+				})
+			})
+		})
+		kit.SettingsFootnote(p, tx.BotsKnowNowNote())
+		s.renderBotSenses(p, card)
+		s.renderBotGuidance(p, card)
+		kit.SettingsHeading(p, tx.BotsKnowSaid(), false)
+		kit.SettingsCard(card, func() {
+			live.Show(func() bool { return len(st.sayings) == 0 }, func() { emptyNote(p, tx.BotsKnowSaidEmpty()) })
+			ruled(p, func() []agentproto.BotSayingView { return st.sayings }, func(say agentproto.BotSayingView) string { return say.ID }, func(_ string, say func() agentproto.BotSayingView) {
+				s.renderBotSaying(p, live.Read(say))
+			})
 		})
 	})
-	kit.SettingsFootnote(c, p, tx.BotsKnowNowNote())
+}
 
-	kit.SettingsHeading(c, p, tx.BotsKnowSenses(), false)
-	kit.SettingsCard(c, card, func() {
-		senses := st.view.Senses
-		for i, row := range []struct {
+// renderBotSenses are the switches for what the bots of the computer may notice.
+func (s *page) renderBotSenses(p kit.Palette, card style.Color) {
+	tx, st := s.host.Tx(), &s.Bots.Attention
+	kit.SettingsHeading(p, tx.BotsKnowSenses(), false)
+	kit.SettingsCard(card, func() {
+		for _, row := range []struct {
 			key, title, note string
-			off              bool
-			set              func(x *agentproto.BotSenses, off bool)
+			off              func(x *agentproto.BotSenses) *bool
 		}{
-			{"front", tx.BotsKnowFront(), tx.BotsKnowFrontNote(), senses.FrontOff, func(x *agentproto.BotSenses, off bool) { x.FrontOff = off }},
-			{"pace", tx.BotsKnowPace(), tx.BotsKnowPaceNote(), senses.PaceOff, func(x *agentproto.BotSenses, off bool) { x.PaceOff = off }},
-			{"outside", tx.BotsKnowOutside(), tx.BotsKnowOutsideNote(), senses.OutsideOff, func(x *agentproto.BotSenses, off bool) { x.OutsideOff = off }},
-			{"acts", tx.BotsKnowActs(), tx.BotsKnowActsNote(), senses.ActsOff, func(x *agentproto.BotSenses, off bool) { x.ActsOff = off }},
-			{"words", tx.BotsKnowWords(), tx.BotsKnowWordsNote(), senses.WordsOff, func(x *agentproto.BotSenses, off bool) { x.WordsOff = off }},
+			{"front", tx.BotsKnowFront(), tx.BotsKnowFrontNote(), func(x *agentproto.BotSenses) *bool { return &x.FrontOff }},
+			{"pace", tx.BotsKnowPace(), tx.BotsKnowPaceNote(), func(x *agentproto.BotSenses) *bool { return &x.PaceOff }},
+			{"outside", tx.BotsKnowOutside(), tx.BotsKnowOutsideNote(), func(x *agentproto.BotSenses) *bool { return &x.OutsideOff }},
+			{"acts", tx.BotsKnowActs(), tx.BotsKnowActsNote(), func(x *agentproto.BotSenses) *bool { return &x.ActsOff }},
+			{"words", tx.BotsKnowWords(), tx.BotsKnowWordsNote(), func(x *agentproto.BotSenses) *bool { return &x.WordsOff }},
 		} {
-			if i > 0 {
-				kit.SettingsRule(c, p)
-			}
-			kit.SettingsRow(c, p, row.title, row.note, func() {
-				on := !row.off
-				kit.SettingsSwitchKeyed(c.Key("bots-sense-"+row.key), &on).Label(row.title).OnChange(func() {
-					off := !on
-					s.setBotSense(tx, target, func(x *agentproto.BotSenses) { row.set(x, off) })
-				})
+			toggleRow(p, "bots-sense-"+row.key, row.title, row.note, func() bool { return !*row.off(&st.view.Senses) }, func(on bool) {
+				s.setBotSense(func(x *agentproto.BotSenses) { *row.off(x) = !on })
 			})
+			kit.SettingsRule(p)
 		}
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.BotsKnowForget(), tx.BotsKnowForgetNote(), func() {
-			kit.SettingsButton(c, "bots-attention-forget", p, tx.BotsWatchForgetYes()).Disabled(st.busy > 0).OnClick(func() {
-				s.host.OpenDeviceConfirmModal(tx.BotsKnowForgetTitle(), tx.BotsKnowForgetAsk(), tx.BotsWatchForgetYes(), func() {
-					st.busy++
-					s.host.Bots().ClearAttentionAsync(target, func(err error) {
-						if st.target == target {
-							st.busy--
-						}
-						if err != nil {
-							s.host.QueueToast("error", tx.BotsKnowForget(), s.host.FormatBotError(err))
-							return
-						}
-						s.readBotAttention(target)
-					})
+		kit.SettingsRow(p, tx.BotsKnowForget(), tx.BotsKnowForgetNote(), func() {
+			kit.SettingsButton("bots-attention-forget", p, tx.BotsWatchForgetYes()).Disabled(live.Of(st.isBusy)).OnClick(func() {
+				s.host.OpenDeviceConfirmModal(tx.BotsKnowForgetTitle(), tx.BotsKnowForgetAsk(), tx.BotsWatchForgetYes(), s.forgetBotAttention)
+			})
+		})
+	})
+}
+
+// renderBotGuidance are the lines every bot of the computer begins with.
+func (s *page) renderBotGuidance(p kit.Palette, card style.Color) {
+	tx, st := s.host.Tx(), &s.Bots.Attention
+	kit.SettingsHeading(p, tx.BotsKnowGuidance(), false)
+	kit.SettingsCard(card, func() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 0), style.Gap(8)).Children(func() {
+			kit.SettingsMarkdownArea("bots-guidance-text", st.write, live.Field(func() *string { return &st.text }), kit.MarkdownFieldOpts{
+				Theme: kit.MarkdownThemeOf(s.host, kit.MarkdownNotes, kit.FontBody), Label: tx.BotsKnowGuidance(), MinLines: 6,
+				OnChange: func() { st.typed = true },
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+				live.Show(func() bool { return st.guidance.Edited }, func() {
+					kit.SettingsButton("bots-guidance-reset", p, tx.BotsKnowGuidanceReset()).Disabled(live.Of(st.isBusy)).OnClick(func() { s.saveBotGuidance("") })
+				})
+				kit.SettingsPrimaryButton("bots-guidance-save", p, tx.BotsKnowGuidanceSave()).Disabled(live.Of(func() bool { return !st.typed || st.isBusy() })).OnClick(func() {
+					s.saveBotGuidance(strings.TrimSpace(st.text))
 				})
 			})
 		})
 	})
-
-	kit.SettingsHeading(c, p, tx.BotsKnowGuidance(), false)
-	kit.SettingsCard(c, card, func() {
-		ui.Column(c.Key("bots-guidance")).FillWidth().MinWidth(0).Padding(10, 0).Gap(8).Children(func() {
-			if kit.SettingsMarkdownArea(c, "bots-guidance-text", &st.write, &st.text, kit.MarkdownFieldOpts{
-				Theme: kit.MarkdownThemeOf(s.host, c, kit.MarkdownNotes, kit.FontBody), Label: tx.BotsKnowGuidance(), MinLines: 6,
-			}) {
-				st.typed = true
-			}
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0)
-				if st.guidance.Edited {
-					kit.SettingsButton(c, "bots-guidance-reset", p, tx.BotsKnowGuidanceReset()).Disabled(st.busy > 0).OnClick(func() {
-						s.saveBotGuidance(tx, target, "")
-					})
-				}
-				kit.SettingsPrimaryButton(c, "bots-guidance-save", p, tx.BotsKnowGuidanceSave()).Disabled(!st.typed || st.busy > 0).OnClick(func() {
-					s.saveBotGuidance(tx, target, strings.TrimSpace(st.text))
-				})
-			})
-		})
-	})
-	kit.SettingsFootnote(c, p, tx.BotsKnowGuidanceNote())
-
-	kit.SettingsHeading(c, p, tx.BotsKnowSaid(), false)
-	kit.SettingsCard(c, card, func() {
-		if len(st.sayings) == 0 {
-			ui.Text(c, tx.BotsKnowSaidEmpty()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
-			return
-		}
-		for i, say := range st.sayings {
-			if i > 0 {
-				kit.SettingsRule(c, p)
-			}
-			s.renderBotSaying(c, p, tx, target, say)
-		}
-	})
+	kit.SettingsFootnote(p, tx.BotsKnowGuidanceNote())
 }
 
 // botSayingState is how a message of a bot stands, and its tone.
-func botSayingState(tx locales.Messages, p kit.Palette, say agentproto.BotSayingView) (string, ui.Color) {
+func botSayingState(tx locales.Messages, p kit.Palette, say agentproto.BotSayingView) (string, style.Color) {
 	switch say.State {
 	case agentproto.BotSayingHeld:
 		return tx.BotsKnowStateHeld(), p.Warning
@@ -263,59 +204,60 @@ func botSayingTaken(tx locales.Messages, taken string) string {
 	return ""
 }
 
+// judgeBotSaying tells the bot what the user made of something it said.
+func (s *page) judgeBotSaying(say agentproto.BotSayingView, taken string) {
+	st := &s.Bots.Attention
+	s.host.Bots().ReactToSayingAsync(s.target, agentproto.BotSayingReactInput{BotID: say.BotID, ID: say.ID, Taken: taken}, func(err error) {
+		if err != nil {
+			s.host.QueueToast("error", s.host.Tx().BotsKnowSaid(), s.host.FormatBotError(err))
+			return
+		}
+		st.sayings = slices.Clone(st.sayings)
+		for i := range st.sayings {
+			if st.sayings[i].ID == say.ID {
+				st.sayings[i].Taken = taken
+			}
+		}
+	})
+}
+
 // renderBotSaying is one thing a bot wanted to say of its own accord: who,
 // how it stands, the words, why, and what the user made of it.
-func (s *Controller) renderBotSaying(c *ui.Context, p kit.Palette, tx locales.Messages, target string, say agentproto.BotSayingView) {
-	st := &s.Bots.Attention
-	name := ""
-	if at := slices.IndexFunc(s.host.Bots().All(), func(e agentchat.BotEntry) bool { return e.ID == say.BotID }); at >= 0 {
-		name = s.host.Bots().All()[at].Name
-	}
+func (s *page) renderBotSaying(p kit.Palette, say agentproto.BotSayingView) {
+	c, tx := ui.Current(), s.host.Tx()
 	state, tone := botSayingState(tx, p, say)
-	ui.Column(c.Key("bots-saying-"+say.ID)).FillWidth().MinWidth(0).Padding(10, 0).Gap(4).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			if name != "" {
-				ui.Text(c, name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Shrink(0)
-			}
-			ui.Text(c, state).FontSize(kit.FontLabel).TextColor(tone).Shrink(0)
-			ui.Box(c).Grow(1).MinWidth(0)
-			ui.Text(c, kit.FormatRelativeAge(tx, c.Now(), say.AtMs)).FontSize(kit.FontLabel).TextColor(p.Tertiary).Shrink(0)
+	small := func(color style.Color) style.Attr {
+		return style.Of(style.FontSize(kit.FontLabel), style.TextColor(color), style.NoShrink(true))
+	}
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 0), style.Gap(4)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
+			kit.SomeText(func() string {
+				e, _ := s.host.Bots().Find(s.target, say.BotID)
+				return e.Name
+			}, small(p.Text), style.FontWeight(kit.WeightStrong))
+			ui.Text(state).Style(small(tone))
+			ui.Box().Style(style.Grow(1), style.MinWidth(0))
+			ui.Text(live.Of(func() string { return kit.FormatRelativeAge(tx, c.Now(), say.AtMs) })).Style(small(p.Tertiary))
 		})
 		if say.Text != "" {
-			ui.Text(c, say.Text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Text).MaxLines(3)
+			ui.Text(say.Text).Style(style.FontSize(kit.FontBody), style.LineHeight(1.45), style.TextColor(p.Text), style.MaxLines(3))
 		}
 		if say.Reason != "" {
-			ui.Text(c, tx.BotsKnowWhy(say.Reason)).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(tx.BotsKnowWhy(say.Reason)).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.4), style.TextColor(p.Muted))
 		}
 		if say.State != agentproto.BotSayingSaid {
 			return
 		}
-		judged := say.Taken == agentproto.BotTakenUseful || say.Taken == agentproto.BotTakenUnneeded
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
 			if taken := botSayingTaken(tx, say.Taken); taken != "" {
-				ui.Text(c, taken).FontSize(kit.FontLabel).TextColor(p.Muted)
+				ui.Text(taken).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 			}
-			ui.Box(c).Grow(1).MinWidth(0)
-			if judged {
+			ui.Box().Style(style.Grow(1), style.MinWidth(0))
+			if say.Taken == agentproto.BotTakenUseful || say.Taken == agentproto.BotTakenUnneeded {
 				return
 			}
-			react := func(taken string) func() {
-				return func() {
-					s.host.Bots().ReactToSayingAsync(target, agentproto.BotSayingReactInput{BotID: say.BotID, ID: say.ID, Taken: taken}, func(err error) {
-						if err != nil {
-							s.host.QueueToast("error", tx.BotsKnowSaid(), s.host.FormatBotError(err))
-							return
-						}
-						for i := range st.sayings {
-							if st.sayings[i].ID == say.ID {
-								st.sayings[i].Taken = taken
-							}
-						}
-					})
-				}
-			}
-			kit.SettingsButton(c, "bots-saying-useful-"+say.ID, p, tx.BotsKnowUseful()).OnClick(react(agentproto.BotTakenUseful))
-			kit.SettingsButton(c, "bots-saying-unneeded-"+say.ID, p, tx.BotsKnowNotNeeded()).OnClick(react(agentproto.BotTakenUnneeded))
+			kit.SettingsButton("bots-saying-useful-"+say.ID, p, tx.BotsKnowUseful()).OnClick(func() { s.judgeBotSaying(say, agentproto.BotTakenUseful) })
+			kit.SettingsButton("bots-saying-unneeded-"+say.ID, p, tx.BotsKnowNotNeeded()).OnClick(func() { s.judgeBotSaying(say, agentproto.BotTakenUnneeded) })
 		})
 	})
 }

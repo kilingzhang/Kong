@@ -40,7 +40,7 @@ func TestCreationChatsHiddenFromSidebarUntilEnabled(t *testing.T) {
 		Sessions: []agentproto.Session{creationSess, normalSess},
 	})
 
-	tt := testpreview.NewTester(t, a.view, 1180, 720)
+	tt := testpreview.NewTester(t, a.inWindow(), 1180, 720)
 	tt.SetDark(false)
 	tt.Frame()
 	if tt.HasText(creationSess.Title) {
@@ -77,7 +77,7 @@ func TestCreationModeSettingsOptIn(t *testing.T) {
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt := testpreview.NewTester(t, a.settingsView, 1100, 650)
 	tt.SetDark(false)
-	tx := a.msg()
+	tx := a.tx()
 	check := func(enabled bool) ui.AccessInfo {
 		t.Helper()
 		tt.Frame()
@@ -92,7 +92,9 @@ func TestCreationModeSettingsOptIn(t *testing.T) {
 		}
 		return sw
 	}
-	clickSwitch := func(sw ui.AccessInfo) { tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2) }
+	clickSwitch := func(sw ui.AccessInfo) {
+		tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	}
 	pickerShowsCreation := func() bool {
 		return slices.ContainsFunc(a.chatCtrl().AgentFilteredProjects(""), agentproto.Project.IsCreation)
 	}

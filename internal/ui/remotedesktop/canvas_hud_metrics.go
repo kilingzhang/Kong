@@ -2,14 +2,17 @@ package remotedesktop
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -42,10 +45,7 @@ func formatRDSessionDuration(connectedAt time.Time) string {
 		d = 0
 	}
 	totalSec := int64(d.Seconds())
-	h := totalSec / 3600
-	m := (totalSec % 3600) / 60
-	s := totalSec % 60
-	return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
+	return fmt.Sprintf("%02d:%02d:%02d", totalSec/3600, totalSec%3600/60, totalSec%60)
 }
 
 func formatRDResolutionTier(w, h int) string {
@@ -82,32 +82,27 @@ func formatRDAdaptiveTarget(lnk rdHUDLinkTelemetry) string {
 }
 
 type rdHUDComputedMetrics struct {
-	topOff      float32
 	duration    string
 	routeLbl    string
-	routeCol    ui.Color
+	routeCol    s.Color
 	codec       string
 	resFull     string
 	resTier     string
 	fps         int
 	fpsText     string
-	fpsCol      ui.Color
+	fpsCol      s.Color
 	rttCompact  string
 	rttExpanded string
-	rttCol      ui.Color
+	rttCol      s.Color
 	frmMs       float64
 	frmCompact  string
 	frmExpanded string
-	frmCol      ui.Color
+	frmCol      s.Color
 	lossCompact string
-	lossCol     ui.Color
+	lossCol     s.Color
 }
 
-func (r *Controller) computeRDHUDMetrics(ch rdChromePalette, st *remoteDesktopState, mobile bool) rdHUDComputedMetrics {
-	topOff := float32(10)
-	if mobile {
-		topOff = 60
-	}
+func (r *Controller) computeRDHUDMetrics(ch rdChromePalette, st *remoteDesktopState) rdHUDComputedMetrics {
 	routeLbl := r.remoteDesktopHUDTransportLabel()
 	routeCol := ch.fgPrimary
 	switch routeLbl {
@@ -195,7 +190,6 @@ func (r *Controller) computeRDHUDMetrics(ch rdChromePalette, st *remoteDesktopSt
 		lossCol = ch.amber
 	}
 	return rdHUDComputedMetrics{
-		topOff:      topOff,
 		duration:    formatRDSessionDuration(st.viewportHUD.streamConnectedAt),
 		routeLbl:    routeLbl,
 		routeCol:    routeCol,
@@ -217,165 +211,178 @@ func (r *Controller) computeRDHUDMetrics(ch rdChromePalette, st *remoteDesktopSt
 	}
 }
 
-func (r *Controller) renderRDCompactHUD(c *ui.Context, ch rdChromePalette, tx locales.Messages, mobile bool) {
-	st := r.remoteDesktopState()
-	m := r.computeRDHUDMetrics(ch, st, mobile)
-	fpsText := m.fpsText
-	if m.fps <= 0 {
-		fpsText = "0 fps"
-	}
-	lines := []struct {
-		text string
-		col  ui.Color
-	}{
-		{m.duration, ch.fgMuted},
-		{m.routeLbl, m.routeCol},
-		{fpsText, m.fpsCol},
-		{formatRDCompactBitrate(st.viewportHUD.bitrateBps), ch.fgPrimary},
-		{m.rttCompact, m.rttCol},
-		{m.frmCompact, m.frmCol},
-		{m.lossCompact, m.lossCol},
-		{m.resTier, ch.fgMuted},
-	}
-	btn := ui.ButtonBase(c.Key("rd-debug-hud")).Column().Absolute().Top(m.topOff).Right(10).Width(136).
-		Padding(8, 10).Gap(2).Radius(10).AlignItems(ui.Start).
-		Background(ui.RGBA(17, 24, 34, 0.86)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
-		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.52)).
-		Label(tx.RemoteDesktopHUDExpandTip()).Tooltip(tx.RemoteDesktopHUDExpandTip())
-	btn.Children(func() {
-		for _, ln := range lines {
-			ui.Text(c, ln.text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ln.col).SingleLine()
-		}
-	})
-	btn.OnClick(func() {
-		st.viewportHUD.hudMode = rdHUDModeExpanded
-		r.host.InvalidateAllWindows()
-	})
+// rdHUDRow is a line of figures.
+type rdHUDRow struct {
+	at          int
+	left, right string
+	lCol, rCol  s.Color
 }
 
-func (r *Controller) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Messages, mobile bool) {
-	st := r.remoteDesktopState()
-	m := r.computeRDHUDMetrics(ch, st, mobile)
-	decodeText := "—"
-	if st.viewportHUD.decodeMs > 0 {
-		decodeText = fmt.Sprintf("%.1f ms", st.viewportHUD.decodeMs)
+func rdHUDRows(rows ...rdHUDRow) []rdHUDRow {
+	for i := range rows {
+		rows[i].at = i
 	}
-	bitrateText := formatRDBitrate(st.viewportHUD.bitrateBps)
-	scaleLbl := tx.RemoteDesktopFitWindow()
-	if st.zoom > 1.01 {
-		pct := strconv.Itoa(int(st.zoom*100 + 0.5))
-		if st.viewportHUD.scaleActual {
-			scaleLbl = "1:1 · " + pct + "%"
-		} else {
-			scaleLbl = pct + "%"
-		}
+	return rows
+}
+
+func (r *Controller) compactHUDRows(ch rdChromePalette, st *remoteDesktopState) []rdHUDRow {
+	m := r.computeRDHUDMetrics(ch, st)
+	if m.fps <= 0 {
+		m.fpsText = "0 fps"
 	}
-	inputLbl, inputCol := tx.RemoteDesktopWatching(), ch.info
-	if st.leaseID != "" {
-		inputLbl, inputCol = tx.RemoteDesktopControlling(), ch.emerald
+	return rdHUDRows(
+		rdHUDRow{left: m.duration, lCol: ch.fgMuted},
+		rdHUDRow{left: m.routeLbl, lCol: m.routeCol},
+		rdHUDRow{left: m.fpsText, lCol: m.fpsCol},
+		rdHUDRow{left: formatRDCompactBitrate(st.viewportHUD.bitrateBps), lCol: ch.fgPrimary},
+		rdHUDRow{left: m.rttCompact, lCol: m.rttCol},
+		rdHUDRow{left: m.frmCompact, lCol: m.frmCol},
+		rdHUDRow{left: m.lossCompact, lCol: m.lossCol},
+		rdHUDRow{left: m.resTier, lCol: ch.fgMuted},
+	)
+}
+
+func (r *Controller) hudRows(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) (head, body []rdHUDRow) {
+	m, v := r.computeRDHUDMetrics(ch, st), &st.viewportHUD
+	head = rdHUDRows(
+		rdHUDRow{left: m.duration, lCol: ch.fgMuted, right: tx.RemoteDesktopHUDCompact() + " ▴", rCol: ch.info},
+		rdHUDRow{left: m.routeLbl, lCol: m.routeCol, right: m.codec, rCol: ch.fgPrimary},
+		rdHUDRow{left: m.resFull, lCol: ch.fgMuted, right: m.fpsText, rCol: m.fpsCol},
+	)
+	figure := func(label, value string, col s.Color) {
+		body = append(body, rdHUDRow{left: label, lCol: ch.fgMuted, right: value, rCol: col})
 	}
-	lnk := st.viewportHUD.link
+	// stage is a part of the figure above it.
+	stage := func(label string, a, b, c float64) {
+		body = append(body, rdHUDRow{left: label, lCol: ch.fgFaint, right: fmt.Sprintf("%.1f / %.1f / %.1f ms", a, b, c), rCol: ch.fgMuted})
+	}
+	lnk := v.link
 	halfRTT := lnk.halfRTTMs
 	if halfRTT <= 0 {
-		if st.viewportHUD.rttUs > 0 {
-			halfRTT = float64(st.viewportHUD.rttUs) / 2000.0
-		} else if st.viewportHUD.rttMs > 0 {
-			halfRTT = float64(st.viewportHUD.rttMs) / 2.0
+		if v.rttUs > 0 {
+			halfRTT = float64(v.rttUs) / 2000.0
+		} else if v.rttMs > 0 {
+			halfRTT = float64(v.rttMs) / 2.0
 		}
 	}
 	decRnd := lnk.decodeRenderMs
-	if decRnd <= 0 && st.viewportHUD.decodeMs > 0 {
-		decRnd = st.viewportHUD.decodeMs
+	if decRnd <= 0 && v.decodeMs > 0 {
+		decRnd = v.decodeMs
 	}
-
-	hud := ui.ButtonBase(c.Key("rd-debug-hud")).Column().Absolute().Top(m.topOff).Right(10).Width(272).
-		Padding(8, 10).Gap(3).Radius(10).AlignItems(ui.Stretch).
-		Background(ui.RGBA(0, 0, 0, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
-		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.52)).
-		Label(tx.RemoteDesktopHUDCollapseTip()).Tooltip(tx.RemoteDesktopHUDCollapseTip())
-	hud.Children(func() {
-		pair := func(left string, leftCol ui.Color, right string, rightCol ui.Color) {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, left).Grow(1).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
-				ui.Text(c, right).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(rightCol).SingleLine()
-			})
+	decode := "—"
+	if v.decodeMs > 0 {
+		decode = fmt.Sprintf("%.1f ms", v.decodeMs)
+	}
+	figure(tx.RemoteDesktopDebugRTT(), m.rttExpanded, m.rttCol)
+	figure(tx.RemoteDesktopDebugDecode(), decode, ch.fgPrimary)
+	figure(tx.RemoteDesktopHUDFrameLatency(), m.frmExpanded, m.frmCol)
+	stage(tx.RemoteDesktopHUDStageSend(), lnk.capDelayMs, lnk.encodeDelayMs, lnk.pacerDelayMs)
+	stage(tx.RemoteDesktopHUDStageRecv(), halfRTT, lnk.assemblyDelayMs, decRnd)
+	figure(tx.RemoteDesktopHUDLoss(), fmt.Sprintf("%.1f%% → %.1f%%", max(0.0, lnk.rawLossPct), max(0.0, lnk.effectiveLossPct)), m.lossCol)
+	figure(tx.RemoteDesktopHUDFEC(), fmt.Sprintf("+%.1f%% · %d/%d", max(0.0, lnk.fecOverheadPct), lnk.fecRecoveredPkts, lnk.nackRecoveredPkts), ch.fgPrimary)
+	figure(tx.RemoteDesktopHUDAdaptive(), formatRDAdaptiveTarget(lnk), ch.fgPrimary)
+	figure(tx.RemoteDesktopDebugBitrate(), formatRDBitrate(v.bitrateBps), ch.fgPrimary)
+	if v.txBytes > 0 || v.rxBytes > 0 {
+		figure(tx.RemoteDesktopDebugTraffic(), "↑ "+kit.FormatBytesIEC(v.txBytes)+" / ↓ "+kit.FormatBytesIEC(v.rxBytes), ch.fgPrimary)
+	}
+	scale := tx.RemoteDesktopFitWindow()
+	if st.zoom > 1.01 {
+		scale = strconv.Itoa(int(st.zoom*100+0.5)) + "%"
+		if v.scaleActual {
+			scale = "1:1 · " + scale
 		}
-		pair(m.duration, ch.fgMuted, tx.RemoteDesktopHUDCompact()+" ▴", ch.info)
-		pair(m.routeLbl, m.routeCol, m.codec, ch.fgPrimary)
-		pair(m.resFull, ch.fgMuted, m.fpsText, m.fpsCol)
-		ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(ui.RGBA(255, 255, 255, 0.12))
-		pair(tx.RemoteDesktopDebugRTT(), ch.fgMuted, m.rttExpanded, m.rttCol)
-		pair(tx.RemoteDesktopDebugDecode(), ch.fgMuted, decodeText, ch.fgPrimary)
-		pair(tx.RemoteDesktopHUDFrameLatency(), ch.fgMuted, m.frmExpanded, m.frmCol)
-		pair(tx.RemoteDesktopHUDStageSend(), ch.fgFaint, fmt.Sprintf("%.1f / %.1f / %.1f ms", lnk.capDelayMs, lnk.encodeDelayMs, lnk.pacerDelayMs), ch.fgMuted)
-		pair(tx.RemoteDesktopHUDStageRecv(), ch.fgFaint, fmt.Sprintf("%.1f / %.1f / %.1f ms", halfRTT, lnk.assemblyDelayMs, decRnd), ch.fgMuted)
-		pair(tx.RemoteDesktopHUDLoss(), ch.fgMuted, fmt.Sprintf("%.1f%% → %.1f%%", max(0.0, lnk.rawLossPct), max(0.0, lnk.effectiveLossPct)), m.lossCol)
-		pair(tx.RemoteDesktopHUDFEC(), ch.fgMuted, fmt.Sprintf("+%.1f%% · %d/%d", max(0.0, lnk.fecOverheadPct), lnk.fecRecoveredPkts, lnk.nackRecoveredPkts), ch.fgPrimary)
-		pair(tx.RemoteDesktopHUDAdaptive(), ch.fgMuted, formatRDAdaptiveTarget(lnk), ch.fgPrimary)
-		pair(tx.RemoteDesktopDebugBitrate(), ch.fgMuted, bitrateText, ch.fgPrimary)
-		if st.viewportHUD.txBytes > 0 || st.viewportHUD.rxBytes > 0 {
-			pair(tx.RemoteDesktopDebugTraffic(), ch.fgMuted,
-				"↑ "+kit.FormatBytesIEC(st.viewportHUD.txBytes)+" / ↓ "+kit.FormatBytesIEC(st.viewportHUD.rxBytes), ch.fgPrimary)
-		}
-		pair(tx.RemoteDesktopDebugScale(), ch.fgMuted, scaleLbl, ch.fgPrimary)
-		pair(tx.RemoteDesktopDebugInput(), ch.fgMuted, inputLbl, inputCol)
-		if st.viewportHUD.frameDecoded > 0 || st.viewportHUD.frameDrops > 0 || st.viewportHUD.stutters > 0 {
-			dropCol := ch.fgPrimary
-			if st.viewportHUD.frameDrops > 0 {
-				dropCol = ch.amber
+	}
+	figure(tx.RemoteDesktopDebugScale(), scale, ch.fgPrimary)
+	if st.leaseID != "" {
+		figure(tx.RemoteDesktopDebugInput(), tx.RemoteDesktopControlling(), ch.emerald)
+	} else {
+		figure(tx.RemoteDesktopDebugInput(), tx.RemoteDesktopWatching(), ch.info)
+	}
+	if v.frameDecoded > 0 || v.frameDrops > 0 || v.stutters > 0 {
+		count := func(label string, n int64, bad s.Color) {
+			if n <= 0 {
+				bad = ch.fgPrimary
 			}
-			stutterCol := ch.fgPrimary
-			if st.viewportHUD.stutters > 0 {
-				stutterCol = ch.danger
-			}
-			pair(tx.RemoteDesktopDebugFrames(), ch.fgMuted, strconv.FormatInt(st.viewportHUD.frameDecoded, 10), ch.fgPrimary)
-			pair(tx.RemoteDesktopDebugDropped(), ch.fgMuted, strconv.FormatInt(st.viewportHUD.frameDrops, 10), dropCol)
-			pair(tx.RemoteDesktopDebugStutters(), ch.fgMuted, strconv.FormatInt(st.viewportHUD.stutters, 10), stutterCol)
+			figure(label, strconv.FormatInt(n, 10), bad)
 		}
-		if len(st.viewportHUD.stutterTimeline) > 0 {
-			renderRDHUDStutterChart(c, ch, st.viewportHUD.stutterTimeline)
-		}
-	})
-	hud.OnClick(func() {
-		st.viewportHUD.hudMode = rdHUDModeCompact
-		r.host.InvalidateAllWindows()
-	})
+		count(tx.RemoteDesktopDebugFrames(), v.frameDecoded, ch.fgPrimary)
+		count(tx.RemoteDesktopDebugDropped(), v.frameDrops, ch.amber)
+		count(tx.RemoteDesktopDebugStutters(), v.stutters, ch.danger)
+	}
+	return head, rdHUDRows(body...)
 }
 
-func renderRDHUDStutterChart(c *ui.Context, ch rdChromePalette, timeline []float64) {
-	ui.Box(c).FillWidth().Height(0.5).Margin(3, 0, 2, 0).Background(ui.RGBA(255, 255, 255, 0.12))
-	const chartH = float32(32)
-	ui.Box(c.Key("rd-stutter-chart")).FillWidth().Height(chartH).Clip().Children(func() {
-		// 50ms stutter threshold hairline at 25% height (50/200ms).
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(chartH * 0.25).Height(0.5).
-			Background(ui.RGBA(248, 113, 113, 0.35))
-		ui.Row(c).Fill().Gap(1.5).AlignItems(ui.End).Children(func() {
-			n := len(timeline)
-			start := 0
-			if n > 40 {
-				start = n - 40
-			}
-			for i := start; i < n; i++ {
-				ms := timeline[i]
-				frac := float32(ms / 200.0)
-				if frac < 0.08 {
-					frac = 0.08
-				}
-				if frac > 1.0 {
-					frac = 1.0
-				}
-				col := ch.info.Alpha(0.85)
-				if ms >= 50.0 {
-					col = ch.danger
-				}
-				ui.Box(c).Grow(1).Height(chartH * frac).Radius(1).Background(col)
-			}
+// rdHUDPanel is the panel of figures in the corner of the picture. A press
+// shows more of them, or less.
+func rdHUDPanel(st *remoteDesktopState, phone bool, tip, next string, look s.Attr) ui.Element {
+	top := float32(10)
+	if phone {
+		top = 60
+	}
+	return ui.ButtonBase().Key("rd-debug-hud").Label(tip).Tooltip(tip).Style(s.Position(s.Absolute), s.Top(top), s.Right(10), s.Direction(s.Vertical), s.Justify(s.Start),
+		s.Padding(8, 10), s.Radius(10), rdRim(s.RGBA(255, 255, 255, 0.14)), s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.52)}),
+		s.FontSize(kit.FontCaption), s.FontFeatures("tnum"), look).
+		OnClick(func() { st.viewportHUD.hudMode = next })
+}
+
+func rdHUDKey(row rdHUDRow) int { return row.at }
+
+func (r *Controller) renderRDCompactHUD(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, phone bool) {
+	look := s.Of(s.Width(136), s.Gap(2), s.Align(s.Start), s.Background(s.RGBA(17, 24, 34, 0.86)), s.FontWeight(kit.WeightMedium))
+	rdHUDPanel(st, phone, tx.RemoteDesktopHUDExpandTip(), rdHUDModeExpanded, look).Children(func() {
+		live.Each(func() []rdHUDRow { return r.compactHUDRows(ch, st) }, rdHUDKey, func(_ int, row func() rdHUDRow) {
+			rdLabel(func() string { return row().left }).Style(s.TextColor(func() s.Color { return row().lCol }))
 		})
 	})
 }
 
-func (r *Controller) remoteDesktopDetailText(tx locales.Messages) string {
-	st := r.remoteDesktopState()
+func (r *Controller) renderRDDebugHUD(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, phone bool) {
+	head, body := live.Two(func() (_, _ []rdHUDRow) { return r.hudRows(ch, tx, st) })
+	faint := s.RGBA(255, 255, 255, 0.12)
+	look := s.Of(s.Width(272), s.Gap(3), s.Align(s.Stretch), s.Background(s.RGBA(0, 0, 0, 0.84)))
+	rdHUDPanel(st, phone, tx.RemoteDesktopHUDCollapseTip(), rdHUDModeCompact, look).Children(func() {
+		line := func(_ int, row func() rdHUDRow) {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				rdLabel(func() string { return row().left }).Style(s.Grow(1), s.TextColor(func() s.Color { return row().lCol }))
+				rdLabel(func() string { return row().right }).Style(s.FontWeight(kit.WeightMedium), s.TextColor(func() s.Color { return row().rCol }))
+			})
+		}
+		live.Each(head, rdHUDKey, line)
+		ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Margin(2, 0), s.Background(faint))
+		live.Each(body, rdHUDKey, line)
+		live.Show(func() bool { return len(st.viewportHUD.stutterTimeline) > 0 }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Margin(3, 0, 2, 0), s.Background(faint))
+			renderRDStutterChart(ch, st)
+		})
+	})
+}
+
+// renderRDStutterChart draws how long the newest pictures were on the screen,
+// up to 200 ms, with a line where it begins to show.
+func renderRDStutterChart(ch rdChromePalette, st *remoteDesktopState) {
+	const most, bars, gap = 200.0, 40, float32(1.5)
+	newest := func() []float64 {
+		all := st.viewportHUD.stutterTimeline
+		return all[max(0, len(all)-bars):]
+	}
+	chart := ui.Box().Key("rd-stutter-chart").Style(s.Width(s.Fill), s.Height(32))
+	chart.Draw(func(pt *ui.Painter, at ui.Rect) {
+		shown := newest()
+		pt.Fill(ui.Rect{X: at.X, Y: at.Y + at.H*.75 - .5, W: at.W, H: .5}, s.RGBA(248, 113, 113, 0.35), 0)
+		w := (at.W - gap*float32(len(shown)-1)) / float32(len(shown))
+		for i, ms := range shown {
+			h, col := at.H*float32(min(1, max(.08, ms/most))), ch.info.Alpha(0.85)
+			if ms >= most/4 {
+				col = ch.danger
+			}
+			pt.Fill(ui.Rect{X: at.X + float32(i)*(w+gap), Y: at.Y + at.H - h, W: w, H: h}, col, 1)
+		}
+	})
+	ui.WatchFunc(live.Of(func() []float64 { return slices.Clone(newest()) }), func(_, _ []float64) { chart.Repaint() }, slices.Equal[[]float64])
+}
+
+// detailText is what stands in the way of control, in the user's words.
+func (st *remoteDesktopState) detailText(tx locales.Messages) string {
 	switch st.detail {
 	case "control_lease_conflict":
 		return tx.RemoteDesktopLeaseConflict()

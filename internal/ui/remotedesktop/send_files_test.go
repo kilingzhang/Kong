@@ -12,7 +12,7 @@ import (
 )
 
 func TestFilesGoIntoTheWindowTheyAreDroppedOn(t *testing.T) {
-	m := newPhoneScene(t, 390, 844, true).h.Msg()
+	m := newPhoneScene(t, 390, 844, true).h.Tx()
 	const computer = "Mac Studio"
 	for name, c := range map[string]struct {
 		drop any
@@ -64,7 +64,7 @@ func TestFilesGoIntoTheWindowTheyAreDroppedOn(t *testing.T) {
 func TestSendingPhotosFromMore(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, true)
 	s.answer("remotehost.file.save_desktop", map[string]string{"path": "/Users/me/Desktop/IMG.jpg"})
-	m := s.h.Msg()
+	m := s.h.Tx()
 	for i := range 2 {
 		photo := filepath.Join(t.TempDir(), "IMG.jpg")
 		if err := os.WriteFile(photo, []byte{byte(i)}, 0o600); err != nil {

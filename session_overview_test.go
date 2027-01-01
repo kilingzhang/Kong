@@ -100,12 +100,12 @@ func TestSessionOverviewShowsAllSessionsWithLiveTranscripts(t *testing.T) {
 		t.Fatal("overview did not open")
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1440, 900)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	previewBlockID := "session-overview:" + runningID
 	previewBlock := a.chatCtrl().SessionOverviewPreviewBlock(previewBlockID)
 	if previewBlock == nil {
@@ -210,22 +210,22 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	)
 	a.ToggleSessionOverview()
 
-	tt := testpreview.NewTester(t, a.view, 1440, 1000)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 1000)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	filterAccessLabel := func(filter overviewui.StatusFilter) string {
 		return tx.OverviewFilter() + ": " + filter.Label(tx)
 	}
-	press := func(role ui.Role, name string) {
+	press := func(role ui.AccessRole, name string) {
 		t.Helper()
 		info, ok := tt.AccessByRole(role, name)
 		if !ok {
 			t.Fatalf("missing %q", name)
 		}
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
 	}
@@ -324,7 +324,7 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	if !ok {
 		t.Fatal("empty filter state has no show-all button")
 	}
-	tt.ClickAt(reset.Bounds.X+reset.Bounds.W/2, reset.Bounds.Y+reset.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: reset.Bounds.X + reset.Bounds.W/2, Y: reset.Bounds.Y + reset.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("Running Alpha") {
 		t.Fatal("show-all did not restore the unfiltered overview")
@@ -336,7 +336,7 @@ func TestSessionOverviewFiltersByStatus(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	zh := a.msg()
+	zh := a.tx()
 	if _, ok := tt.AccessByRole(ui.RoleRegion, zh.OverviewTitle()); !ok || !tt.HasText(zh.OverviewFilterAll()) {
 		t.Fatal("Chinese overview is missing its localized name or filter")
 	}
@@ -360,7 +360,7 @@ func TestSessionOverviewRendersCompleteTranscript(t *testing.T) {
 	sv.ActiveTurnID = "turn-09"
 	a.ToggleSessionOverview()
 
-	tt := testpreview.NewTester(t, a.view, 1440, 1000)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 1000)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -392,7 +392,7 @@ func TestSessionOverviewLongTranscriptShowsNewestEvents(t *testing.T) {
 	sv.ActiveTurnID = "long-turn-29"
 	a.ToggleSessionOverview()
 
-	tt := testpreview.NewTester(t, a.view, 1440, 1000)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 1000)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -441,7 +441,7 @@ func TestSessionOverviewTranscriptScrollsThroughHistory(t *testing.T) {
 	sv.ActiveTurnID = "history-turn-29"
 	a.ToggleSessionOverview()
 
-	tt := testpreview.NewTester(t, a.view, 1440, 1000)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 1000)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -450,7 +450,7 @@ func TestSessionOverviewTranscriptScrollsThroughHistory(t *testing.T) {
 	if !ok {
 		t.Fatal("history transcript card is missing")
 	}
-	tt.Scroll(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2, 0, -2400)
+	tt.Scroll(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2}, 0, -2400)
 	tt.Frame()
 	if !tt.HasText("History event 00") {
 		t.Fatal("scrolling the overview card did not reveal earlier transcript events")
@@ -461,13 +461,13 @@ func TestSessionOverviewTranscriptScrollsThroughHistory(t *testing.T) {
 func TestSessionOverviewClickClosesAndBindsSession(t *testing.T) {
 	a, runningID, _ := overviewTestApp(t)
 	a.ToggleSessionOverview()
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1100, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
 	card := requireButtonByAccessOrText(t, tt, "Running Alpha")
-	tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
@@ -515,7 +515,7 @@ func TestSessionOverviewFadeDrawsAnOpenChatTwice(t *testing.T) {
 			prepare(sv)
 			sv.RebuildItemIndexes()
 			sv.ContentSeq++
-			tt := testpreview.NewTester(t, a.view, 1440, 900)
+			tt := testpreview.NewTester(t, a.inWindow(), 1440, 900)
 			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 			fade := func() {
 				for _, step := range []time.Duration{16, 100, 300} {
@@ -528,7 +528,7 @@ func TestSessionOverviewFadeDrawsAnOpenChatTwice(t *testing.T) {
 			a.ToggleSessionOverview()
 			fade()
 			card := requireButtonByAccessOrText(t, tt, "Running Alpha")
-			tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+			tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 			fade()
 			if a.sessionOverviewOpen() {
 				t.Fatal("clicking a card did not close the overview")
@@ -558,12 +558,12 @@ func TestSessionOverviewKeepsServerUpdatePromptVisible(t *testing.T) {
 		t.Fatal("overview did not open")
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1440, 900)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	if !tt.HasText("Idle Gamma") {
 		t.Fatal("overview is not visible behind the update prompt")
 	}
@@ -577,7 +577,7 @@ func TestSessionOverviewKeepsServerUpdatePromptVisible(t *testing.T) {
 
 func TestSessionOverviewEscapeRestoresComposerFocus(t *testing.T) {
 	a, runningID, _ := overviewTestApp(t)
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1100, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -585,7 +585,7 @@ func TestSessionOverviewEscapeRestoresComposerFocus(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(runningID)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click(a.msg().AgentComposerPlaceholder()); err != nil {
+	if err := tt.Click(a.tx().AgentComposerPlaceholder()); err != nil {
 		t.Fatalf("focus composer: %v", err)
 	}
 	tt.Frame()
@@ -624,7 +624,7 @@ func TestSessionOverviewEscapeRestoresComposerFocus(t *testing.T) {
 
 func TestSessionOverviewCardSelectionRestoresComposerFocus(t *testing.T) {
 	a, runningID, backgroundID := overviewTestApp(t)
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1100, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -632,7 +632,7 @@ func TestSessionOverviewCardSelectionRestoresComposerFocus(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(runningID)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click(a.msg().AgentComposerPlaceholder()); err != nil {
+	if err := tt.Click(a.tx().AgentComposerPlaceholder()); err != nil {
 		t.Fatalf("focus composer: %v", err)
 	}
 	tt.Frame()
@@ -648,7 +648,7 @@ func TestSessionOverviewCardSelectionRestoresComposerFocus(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	card := requireButtonByAccessOrText(t, tt, "Background Beta")
-	tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
@@ -681,7 +681,7 @@ func TestSessionOverviewCardSelectionRestoresComposerFocus(t *testing.T) {
 func TestSessionOverviewKeyboardToggleAndEscape(t *testing.T) {
 	a, _, _ := overviewTestApp(t)
 	a.ToggleSessionOverview()
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1100, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -759,15 +759,15 @@ func TestOverviewRefreshAfter(t *testing.T) {
 // box included, and the wall begins at the top edge.
 func TestSessionOverviewShowsWholeTilesAtEverySize(t *testing.T) {
 	a, _, _ := overviewTestApp(t)
-	tx := a.msg()
+	tx := a.tx()
 	a.ToggleSessionOverview()
-	tt := testpreview.NewTester(t, a.view, 1440, 900)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	for _, size := range [][2]int{{1921, 1071}, {1440, 900}, {1280, 720}, {1100, 760}, {680, 760}} {
-		tt.SetSize(size[0], size[1])
+	for _, size := range [][2]float32{{1921, 1071}, {1440, 900}, {1280, 720}, {1100, 760}, {680, 760}} {
+		tt.Resize(size[0], size[1])
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
-		w, h := float32(size[0]), float32(size[1])
+		w, h := size[0], size[1]
 		top := h
 		for _, title := range []string{"Waiting Delta", "Running Alpha", "Background Beta", "Idle Gamma"} {
 			card, ok := tt.AccessByRole(ui.RoleButton, title)
@@ -792,7 +792,7 @@ func TestSessionOverviewShowsWholeTilesAtEverySize(t *testing.T) {
 				t.Fatalf("%v: %q is cut off: %+v", size, name, line.Bounds)
 			}
 		}
-		saveSnapshot(t, tt, "session-overview-"+strconv.Itoa(size[0]))
+		saveSnapshot(t, tt, "session-overview-"+strconv.Itoa(int(w)))
 	}
 }
 
@@ -851,7 +851,7 @@ func TestSessionOverviewRichWorkingStreams(t *testing.T) {
 	})
 	a.ToggleSessionOverview()
 
-	tt := testpreview.NewTester(t, a.view, 1440, 1000)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 1000)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()

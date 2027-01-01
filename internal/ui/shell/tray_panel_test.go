@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +64,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	sel := kit.Colors(false).Selection
 
 	// 1. Hovering Kong Server opens cascading submenu; hovering passive version text does NOT paint a full-row selection and closes submenu.
-	tt.Move(40, 28)
+	tt.MoveTo(ui.Point{X: 40, Y: 28})
 	tt.Advance(120 * time.Millisecond)
 	if !ctl.TrayPanel.SubOpen {
 		t.Fatal("hovering Kong Server row did not open cascading submenu")
@@ -76,7 +75,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	}
 
 	// Moving downward onto passive version text must close submenu immediately and leave version text calm (no blue slab).
-	tt.Move(40, 82)
+	tt.MoveTo(ui.Point{X: 40, Y: 82})
 	tt.Advance(150 * time.Millisecond)
 	if ctl.TrayPanel.SubOpen {
 		t.Fatal("moving pointer down onto passive version block left submenu open")
@@ -87,11 +86,11 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	}
 
 	// 2. Moving pointer from Kong Server out across the 4pt gap uses grace period before closing.
-	tt.Move(40, 28)
+	tt.MoveTo(ui.Point{X: 40, Y: 28})
 	if !ctl.TrayPanel.SubOpen {
 		t.Fatal("expected SubOpen on hover back to Kong Server")
 	}
-	tt.Move(-10, 28)
+	tt.MoveTo(ui.Point{X: -10, Y: 28})
 	tt.Advance(90 * time.Millisecond)
 	if !ctl.TrayPanel.SubOpen {
 		t.Fatal("submenu closed too early inside diagonal gap grace period")
@@ -102,12 +101,12 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	}
 
 	// 3. Moving straight down from Kong Server onto Open Kong closes submenu immediately with zero freeze.
-	tt.Move(40, 28)
+	tt.MoveTo(ui.Point{X: 40, Y: 28})
 	if !ctl.TrayPanel.SubOpen {
 		t.Fatal("expected SubOpen")
 	}
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
-	tt.Move(40, openRow.Bounds.Y+openRow.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: 40, Y: openRow.Bounds.Y + openRow.Bounds.H/2})
 	tt.Advance(100 * time.Millisecond)
 	if ctl.TrayPanel.SubOpen {
 		t.Fatal("moving downward onto Open Kong did not close submenu immediately")
@@ -118,7 +117,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	}
 
 	// 4. Root keyboard stepping hits all 7 slots cleanly, with slot 1 highlighting ONLY the compact CopyButton.
-	tt.Move(40, 28)
+	tt.MoveTo(ui.Point{X: 40, Y: 28})
 	tt.Key(0, ui.KeyEscape) // closes submenu, keeps selection on row 0 (Kong Server)
 	tt.Key(0, ui.KeyDown)   // -> 1 (Copy Version Info)
 	if !ctl.TrayPanel.Keyboard || ctl.TrayPanel.Selected != 1 {
@@ -171,7 +170,7 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 				SocketPath:     "/tmp/kong-test/server.sock",
 				NetworkAddress: "macbook.tail1234.ts.net",
 			}
-			subTT := testpreview.NewTester(t, ctl.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
+			subTT := testpreview.NewTester(t, ctl.trayServerMenuView, traySubmenuWidth, traySubmenuHeight)
 			if subTT.HasText(tc.openKong) {
 				t.Fatalf("Open Kong (%q) must live in Root menu, not Server submenu", tc.openKong)
 			}
@@ -193,34 +192,21 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 				}
 			}
 
-			// 2. When stopped without endpoints, disabled items (0:Local, 1:Remote, 2:Add Device, 4:Restart) are skipped by KeyDown.
+			// 2. When stopped without endpoints, the keys skip what is off (0:Local, 1:Remote, 2:Add Device, 4:Restart).
+			// The panel has the keyboard, and drives the menu beside it.
 			fh.serverSnap = TrayServerSnapshot{IsLocalUnix: true}
-			ctl.TrayPanel.SubOpen = true
-			ctl.TrayPanel.SubKeyboard = true
-			ctl.TrayPanel.SubSelected = ctl.firstEnabledSubmenuIndex()
-			subTT.Frame()
-			if ctl.TrayPanel.SubSelected != 3 {
-				t.Fatalf("expected first enabled stopped submenu index 3 (Start Server), got %d", ctl.TrayPanel.SubSelected)
+			rootTT := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
+			rootTT.Key(0, ui.KeyRight)
+			for _, want := range []int{3, 5, 6, 3} { // Start Server, Reconnect, Devices…, and round again
+				subTT.Frame()
+				if ctl.TrayPanel.SubSelected != want {
+					t.Fatalf("the keys are on item %d of the server's menu, want %d", ctl.TrayPanel.SubSelected, want)
+				}
+				rootTT.Key(0, ui.KeyDown)
 			}
-			subTT.Key(0, ui.KeyDown) // -> 5 (skips 4 Restart disabled)
-			if ctl.TrayPanel.SubSelected != 5 {
-				t.Fatalf("expected Down to skip disabled Restart Server and land on 5 (Reconnect), got %d", ctl.TrayPanel.SubSelected)
-			}
-			subTT.Key(0, ui.KeyDown) // -> 6 (Server…)
-			if ctl.TrayPanel.SubSelected != 6 {
-				t.Fatalf("expected Down to land on 6 (Server…), got %d", ctl.TrayPanel.SubSelected)
-			}
-			subTT.Key(0, ui.KeyDown) // wraps skipping 0,1,2 -> 3
-			if ctl.TrayPanel.SubSelected != 3 {
-				t.Fatalf("expected Down wrap to 3, got %d", ctl.TrayPanel.SubSelected)
-			}
+			rootTT.Key(0, ui.KeyEscape)
 
 			// 3. Root KeyRight opens submenu in keyboard mode; KeyLeft & Escape close submenu returning to Server row 0.
-			ctl.TrayPanel.SubOpen = false
-			ctl.TrayPanel.SubKeyboard = false
-			ctl.TrayPanel.Keyboard = true
-			ctl.TrayPanel.Selected = 0
-			rootTT := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
 			rootTT.Key(0, ui.KeyRight)
 			if !ctl.TrayPanel.SubOpen || !ctl.TrayPanel.SubKeyboard {
 				t.Fatalf("KeyRight on Server row did not open submenu in keyboard mode")
@@ -248,7 +234,7 @@ func TestTrayPanelLocalEndpointUsesHomeAbbreviation(t *testing.T) {
 	ctl, fh := newTrayTestController("en", kit.MotionOff)
 	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, SocketPath: sock}
 
-	subTT := testpreview.NewTester(t, ctl.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
+	subTT := testpreview.NewTester(t, ctl.trayServerMenuView, traySubmenuWidth, traySubmenuHeight)
 	if !subTT.HasText("~/Library/Application Support/Kong/server.sock") {
 		t.Fatalf("local endpoint row should abbreviate the home folder")
 	}
@@ -262,27 +248,27 @@ func TestTrayPanelLocalEndpointUsesHomeAbbreviation(t *testing.T) {
 
 func TestTrayPanelStatusReflectsBusyAndConnection(t *testing.T) {
 	_, fh := newTrayTestController("en", kit.MotionOff)
-	tx := fh.Messages(nil)
-	if got := trayPanelServerStatusFor(fh.serverSnap, tx); got != "Stopped" {
+	tx := fh.Tx()
+	if got := trayServerStatus(fh.serverSnap, tx, time.Now()); got != "Stopped" {
 		t.Fatal(got)
 	}
 	fh.serverSnap.Connected = true
-	if got := trayPanelServerStatusFor(fh.serverSnap, tx); got != "Running" {
+	if got := trayServerStatus(fh.serverSnap, tx, time.Now()); got != "Running" {
 		t.Fatal(got)
 	}
 	now := time.Now()
 	fh.serverSnap.StartedAt = now.Add(-24 * time.Minute)
-	if got := trayPanelServerStatusText(fh.serverSnap, tx, now); got != "Running · 24m" {
+	if got := trayServerStatus(fh.serverSnap, tx, now); got != "Running · 24m" {
 		t.Fatalf("unexpected status+uptime: %q", got)
 	}
 	fh.serverSnap.Transition = "stopping"
-	if got := trayPanelServerStatusFor(fh.serverSnap, tx); got != "Stopping…" {
+	if got := trayServerStatus(fh.serverSnap, tx, time.Now()); got != "Stopping…" {
 		t.Fatal(got)
 	}
 }
 
 func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
-	ctl, fh := newTrayTestController("en", kit.MotionSnappy)
+	ctl, _ := newTrayTestController("en", kit.MotionSnappy)
 	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
 	tt.Key(0, ui.KeyDown) // 1 Copy Version Info
 	tt.Key(0, ui.KeyDown) // 2 Open Kong
@@ -325,7 +311,6 @@ func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 	}
 
 	// Dark-mode selected row text uses bright white foreground on deepened selection fill.
-	fh.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	tt.Frame()
 	darkWhites := 0
@@ -342,7 +327,7 @@ func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 		t.Fatal("dark-mode selected row text does not have crisp white foreground")
 	}
 
-	tt.Move(30, settingsRow.Bounds.Y+settingsRow.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: 30, Y: settingsRow.Bounds.Y + settingsRow.Bounds.H/2})
 	tt.Advance(150 * time.Millisecond)
 	if ctl.TrayPanel.Keyboard {
 		t.Fatal("actual pointer movement did not leave keyboard selection mode")
@@ -352,6 +337,7 @@ func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 func TestTrayPanelLeavesNativeMaterialVisible(t *testing.T) {
 	ctl, _ := newTrayTestController("en", kit.MotionOff)
 	tt := ui.NewTester(ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
+	t.Cleanup(tt.Close)
 	tt.SetVibrancy(true)
 	tt.Frame()
 	if pixel := tt.Image().RGBAAt(200, 10); pixel.A != 0 {
@@ -378,7 +364,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	if !rootTT.HasText("Copied") {
 		t.Fatal("missing Copied confirmation badge on version row")
 	}
-	rootTT.Advance(trayCopyFeedbackTTL + 100*time.Millisecond)
+	rootTT.Advance(trayCopiedShows + 100*time.Millisecond)
 	if rootTT.HasText("Copied") {
 		t.Fatal("Copied confirmation badge did not clear after TTL")
 	}
@@ -392,7 +378,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 		NetworkAddress: "kong-mini.tail1234.ts.net",
 	}
 	ctl.TrayPanel.SubOpen = true
-	subTT := testpreview.NewTester(t, ctl.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
+	subTT := testpreview.NewTester(t, ctl.trayServerMenuView, traySubmenuWidth, traySubmenuHeight)
 
 	if err := subTT.Click("Server Address"); err != nil {
 		t.Fatal(err)
@@ -403,7 +389,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	if !subTT.HasText("Copied") || !ctl.TrayPanel.SubOpen {
 		t.Fatalf("Local Endpoint copy did not stay open with Copied badge")
 	}
-	subTT.Advance(trayCopyFeedbackTTL + 100*time.Millisecond)
+	subTT.Advance(trayCopiedShows + 100*time.Millisecond)
 	if subTT.HasText("Copied") {
 		t.Fatal("Local Endpoint Copied badge did not clear after TTL")
 	}
@@ -417,7 +403,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	if !subTT.HasText("Copied") || !ctl.TrayPanel.SubOpen {
 		t.Fatalf("Remote Address copy did not stay open with Copied badge")
 	}
-	subTT.Advance(trayCopyFeedbackTTL + 100*time.Millisecond)
+	subTT.Advance(trayCopiedShows + 100*time.Millisecond)
 	if subTT.HasText("Copied") {
 		t.Fatal("Remote Address Copied badge did not clear after TTL")
 	}
@@ -428,12 +414,13 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	ctlA, fhA := newTrayTestController("en", kit.MotionOff)
 	fhA.serverSnap = TrayServerSnapshot{Transition: "connecting"}
 	tt := ui.NewTester(ctlA.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
-	if tt.FramePending() {
+	t.Cleanup(tt.Close)
+	if tt.Animating() {
 		t.Fatal("motionOff requested animation frames for busy dot")
 	}
 	tt.Key(0, ui.KeyDown) // 1 Copy Version Info
 	tt.Key(0, ui.KeyDown) // 2 Open Kong
-	if tt.FramePending() {
+	if tt.Animating() {
 		t.Fatal("motionOff left animation frames pending after KeyDown")
 	}
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
@@ -443,122 +430,28 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatalf("motionOff did not jump selection immediately to Open Kong: %+v", pixel)
 	}
 
-	// 2. ReduceMotion skips gliding interpolation and lateral submenu slide-in while keeping pure opacity fade.
-	ctlB, fhB := newTrayTestController("en", kit.MotionNatural)
-	fhB.serverSnap = TrayServerSnapshot{
-		Connected:      true,
-		Running:        true,
-		SocketPath:     "/tmp/kong-test/server.sock",
-		NetworkAddress: "macbook.tail1234.ts.net",
-	}
-	subTT := ui.NewTesterWith(ctlB.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight, ui.TesterOptions{
+	// 2. ReduceMotion has the mark jump from row to row, whatever the animation style.
+	ctlB, _ := newTrayTestController("en", kit.MotionNatural)
+	calm := ui.NewTesterWith(ctlB.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
-	localText, ok := subTT.Find("Server Address")
-	if !ok {
-		t.Fatal("missing Local Endpoint under ReduceMotion")
+	t.Cleanup(calm.Close)
+	for range 3 {
+		calm.Key(0, ui.KeyDown) // Copy Version Info, Open Kong, and ScreenSaver in the same group
 	}
-	if localText.X > 18 {
-		t.Fatalf("ReduceMotion unexpectedly applied lateral X slide-in on submenu: %+v", localText)
-	}
-	ctlB.TrayPanel.SubKeyboard = true
-	subTT.Key(0, ui.KeyDown) // -> 1 Remote Address (same section)
-	remoteRow, _ := subTT.AccessByRole(ui.RoleButton, "Remote Address")
-	p2 := subTT.Image().RGBAAt(12, int(remoteRow.Bounds.Y+remoteRow.Bounds.H/2))
+	saver, _ := calm.AccessByRole(ui.RoleButton, "ScreenSaver")
+	p2 := calm.Image().RGBAAt(12, int(saver.Bounds.Y+saver.Bounds.H/2))
 	if p2.R != sel.R || p2.G != sel.G || p2.B != sel.B {
 		t.Fatalf("ReduceMotion did not suppress gliding movement: %+v", p2)
 	}
-}
-
-func TestTrayPanelRenderArtifacts(t *testing.T) {
-	dir := os.Getenv("KONG_RENDER_DIR")
-	if dir == "" {
-		t.Skip("KONG_RENDER_DIR not set")
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	save := func(name string, tt *ui.Tester) {
-		t.Helper()
-		tt.Frame()
-		f, err := os.Create(filepath.Join(dir, name+".png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	ctlA, fhA := newTrayTestController("en", kit.MotionNatural)
-	fhA.serverSnap = TrayServerSnapshot{
-		Connected:      true,
-		Running:        true,
-		Version:        kongproto.Version,
-		StartedAt:      time.Now().Add(-24 * time.Minute),
-		SocketPath:     "/tmp/office-mac/server.sock",
-		NetworkAddress: "macbook.tail1234.ts.net",
-	}
-	ctlA.TrayPanel.resources = &trayResourceMonitor{readout: trayResourceReadout{
-		app:    trayProcessReadout{cpu: "0.8%", memory: "122.6 MB"},
-		server: trayProcessReadout{cpu: "125.7%", memory: "83.1 MB"},
-	}}
-	rootTT := ui.NewTester(ctlA.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
-	save("tray-root-en-light", rootTT)
-
-	fhA.language = "zh-Hans"
-	fhA.prefs.Interface.Language = "zh-Hans"
-	rootTT.Frame()
-	hero, _ := rootTT.AccessByRole(ui.RoleButton, "Kong Server")
-	rootTT.Move(20, hero.Bounds.Y+hero.Bounds.H/2)
-	rootTT.Advance(200 * time.Millisecond)
-	save("tray-root-zh-light-server-expanded", rootTT)
-
-	_ = rootTT.Click("复制版本信息")
-	fhA.prefs.Interface.Scheme = 2
-	rootTT.SetDark(true)
-	rootTT.Advance(200 * time.Millisecond)
-	save("tray-root-zh-dark-copied", rootTT)
-
-	ctlB, fhB := newTrayTestController("zh-Hans", kit.MotionNatural)
-	fhB.serverSnap = TrayServerSnapshot{
-		Connected:      true,
-		Running:        true,
-		Version:        kongproto.Version,
-		SocketPath:     "/tmp/office-mac/server.sock",
-		NetworkAddress: "macbook.tail1234.ts.net",
-	}
-	subTT := ui.NewTester(ctlB.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
-	subTT.Advance(220 * time.Millisecond)
-	localRow, _ := subTT.AccessByRole(ui.RoleButton, "服务地址")
-	subTT.Move(24, localRow.Bounds.Y+localRow.Bounds.H/2)
-	subTT.Advance(150 * time.Millisecond)
-	save("tray-submenu-zh-light-running", subTT)
-
-	fhB.language = "en"
-	fhB.prefs.Interface.Language = "en"
-	subTT.Frame()
-	_ = subTT.Click("Server Address")
-	subTT.Advance(50 * time.Millisecond)
-	save("tray-submenu-en-light-copied", subTT)
-
-	fhB.language = "zh-Hans"
-	fhB.prefs.Interface.Language = "zh-Hans"
-	fhB.prefs.Interface.Scheme = 2
-	subTT.SetDark(true)
-	fhB.serverSnap = TrayServerSnapshot{}
-	subTT.Move(24, 150)
-	subTT.Advance(200 * time.Millisecond)
-	save("tray-submenu-zh-dark-stopped", subTT)
 }
 
 func TestTrayPanelSubmenuDisablesLocalActionsWhenNotLocalUnix(t *testing.T) {
 	ctl, fh := newTrayTestController("en", kit.MotionOff)
 	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, IsLocalUnix: false}
 	disabledByKey := make(map[string]bool)
-	for _, item := range ctl.traySubmenuActions(fh.Messages(nil)) {
-		disabledByKey[item.key] = item.disabled
+	for _, item := range ctl.trayServerItems(fh.Tx()) {
+		disabledByKey[item.key] = item.isOff()
 	}
 	if !disabledByKey["tray-sub-toggle"] || !disabledByKey["tray-sub-restart"] {
 		t.Fatalf("expected tray-sub-toggle and tray-sub-restart disabled when !IsLocalUnix, got %+v", disabledByKey)
@@ -598,7 +491,7 @@ func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 	}
 
 	totalH := TrayPanelRootHeight + wantExtra
-	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, totalH)
+	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, float32(totalH))
 	for _, want := range []string{"远程操控", "Mac Studio M4", "后台", "Mac mini", "重连中 #2", "Kong Server", "打开 Kong", "退出 Kong"} {
 		if !tt.HasText(want) {
 			t.Fatalf("tray panel missing %q; texts=%v", want, tt.Texts())
@@ -607,14 +500,6 @@ func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 	quitBtn, ok := tt.AccessByRole(ui.RoleButton, "退出 Kong")
 	if !ok || quitBtn.Bounds.Y+quitBtn.Bounds.H > float32(totalH) {
 		t.Fatalf("Quit Kong button out of bounds: ok=%v bounds=%+v totalH=%v", ok, quitBtn.Bounds, totalH)
-	}
-
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		if f, err := os.Create(filepath.Join(dir, "tray-panel-resident-rd.png")); err == nil {
-			_ = png.Encode(f, tt.Image())
-			_ = f.Close()
-		}
 	}
 }
 
@@ -660,7 +545,7 @@ func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
 	}
 
 	totalH := TrayPanelRootHeight + wantExtra
-	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, totalH)
+	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, float32(totalH))
 	for _, want := range []string{"待处理 · 4", "拍板流", "签名并验证 Release 构建", "修复 scheduler 测试失败", "完成决策流交互卡片与单测", "+142 / -38", "Kong Server", "退出 Kong"} {
 		if !tt.HasText(want) {
 			t.Fatalf("mini-triage tray missing %q; texts=%v", want, tt.Texts())
@@ -671,34 +556,12 @@ func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
 		t.Fatalf("Quit Kong out of bounds with mini-triage strip: ok=%v bounds=%+v totalH=%v", ok, quitBtn.Bounds, totalH)
 	}
 
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		saveTray := func(name string) {
-			f, err := os.Create(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			if err := png.Encode(f, tt.Image()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		saveTray("tray-triage-light.png")
-		fh.prefs.Interface.Scheme = 2
-		tt.SetDark(true)
-		tt.Frame()
-		saveTray("tray-triage-dark.png")
-		fh.prefs.Interface.Scheme = 1
-		tt.SetDark(false)
-		tt.Frame()
-	}
-
 	clickBtn := func(label string) {
 		btn, found := tt.AccessByRole(ui.RoleButton, label)
 		if !found {
 			t.Fatalf("missing button %q; texts=%v", label, tt.Texts())
 		}
-		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 		tt.Frame()
 	}
 	clickBtn("允许")

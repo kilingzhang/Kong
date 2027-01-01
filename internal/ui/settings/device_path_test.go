@@ -52,11 +52,11 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 
 	// The category's crumb keeps the device too. (The sidebar has a row
 	// with the same label, so open the crumb itself.)
-	crumbs := s.headerPath(nil, tx, kit.Colors(false))
+	crumbs := s.headerPath(tx, s.currentPage())
 	if len(crumbs) != 3 || crumbs[2].key != "parent-agents" {
 		t.Fatalf("crumbs = %+v", crumbs)
 	}
-	crumbs[2].open()
+	s.goTo(crumbs[2].to)
 	if s.Nav.Subpage != "" || s.EffectiveSettingsTarget() != "studio" {
 		t.Fatalf("category crumb opened %q for %q", s.Nav.Subpage, s.EffectiveSettingsTarget())
 	}
@@ -97,6 +97,20 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 		{ServerID: "studio", Name: "Studio", Status: "Online", Online: true},
 		{ServerID: "travel", Name: "Travel", Status: "Offline"},
 	}
+	lines := func() (out []ui.AccessInfo) {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleMenuItem || info.Role == ui.RoleMenuItemCheckBox {
+				out = append(out, info)
+			}
+		}
+		return out
+	}
+	offered := func() (names []string) {
+		for _, line := range lines() {
+			names = append(names, line.Name)
+		}
+		return names
+	}
 	choose := func(item string) {
 		t.Helper()
 		tt.Frame()
@@ -107,18 +121,21 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 		if item == "" {
 			return
 		}
-		if err := tt.ChooseMenuItem(item); err != nil {
-			t.Fatalf("choose %q from %q: %v", item, tt.Menu(), err)
+		i := slices.Index(offered(), item)
+		if i < 0 {
+			t.Fatalf("the menu does not offer %q: %q", item, offered())
 		}
+		at := lines()[i].Bounds
+		tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 		tt.Frame()
 	}
 	s.OpenDeviceSettingsForHost("studio", "agents")
 	s.NavigateSubpage("agent_codex")
 	choose("")
-	if want := []string{"Desk", "Studio", "Travel", "-", tx.ChatDevicePage()}; !slices.Equal(tt.Menu(), want) {
-		t.Fatalf("device menu = %q, want %q", tt.Menu(), want)
+	if want := []string{"Desk", "Studio", "Travel", tx.ChatDevicePage()}; !slices.Equal(offered(), want) {
+		t.Fatalf("device menu = %q, want %q", offered(), want)
 	}
-	if err := tt.ChooseMenuItem("Travel"); err == nil {
+	if !lines()[2].Disabled {
 		t.Fatal("an offline device can be chosen")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -190,7 +207,7 @@ func TestAnotherDevicesSettingsOnAPhone(t *testing.T) {
 	device := "title of " + devicePagePrefix + "studio"
 	s.OpenInWindow()
 	s.OpenDeviceSettingsForHost("studio", "agents")
-	tt := ui.NewTester(func(c *ui.Context) { s.RenderInWindow(c, kit.Colors(c.Theme().Dark)) }, 390, 844)
+	tt := ui.NewTester(func() { c := ui.Current(); s.RenderInWindow(kit.Colors(c.Theme().Dark)) }, 390, 844)
 	tt.Frame()
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), device) || !slices.Contains(tt.Texts(), tx.CatAgents()) {

@@ -17,10 +17,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // screenApp is an app whose bot has pages open. Calls run beside the test, as
@@ -172,14 +174,13 @@ func (a *screenApp) changed(change func(*agentproto.BotScreen)) {
 }
 
 // showScreen opens the full view on the screen of the Bot's chat.
-func showScreen(t *testing.T, a *screenApp, ctl *Controller, w, h int) *ui.Tester {
+func showScreen(t *testing.T, a *screenApp, ctl *Controller, w, h float32) *ui.Tester {
 	t.Helper()
 	a.shown = "chat-b1"
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Row(c).FillWidth().Height(HeaderHeight).Children(func() { ctl.renderScreenButton(c, p, "chat-b1") })
-		ctl.RenderOverlays(c, p)
-	}, w, h)
+	tt := window(w, h, func(p kit.Palette) {
+		ui.Row().Style(s.Width(s.Fill), s.Height(HeaderHeight)).Children(func() { ctl.renderScreenButton(p, a.chat) })
+		ctl.RenderOverlays(p)
+	})
 	a.pump(t, tt, "the screens", func() bool { return len(a.bots.Screens("", "b1")) > 0 })
 	ctl.OpenScreen("chat-b1", "chat-b1", false)
 	frames(tt)
@@ -196,7 +197,7 @@ func TestComputerViewWatchAndTakeOver(t *testing.T) {
 	ctl := New(a)
 	tt := showScreen(t, a, ctl, 720, 560)
 	stage := func() ui.Rect {
-		node, ok := tt.Access(tx.BotsComputerStage())
+		node, ok := tt.AccessNamed(tx.BotsComputerStage())
 		if !ok {
 			t.Fatalf("no stage, texts=%v", tt.Texts())
 		}
@@ -210,7 +211,7 @@ func TestComputerViewWatchAndTakeOver(t *testing.T) {
 
 	// While the bot has it, a click goes nowhere.
 	box := stage()
-	tt.ClickAt(box.X+100, box.Y+200)
+	tt.ClickAt(ui.Point{X: box.X + 100, Y: box.Y + 200})
 	a.changed(func(s *agentproto.BotScreen) { s.Ask = "Confirm the sign-in on your phone." })
 	frames(tt)
 	if !hasLabel(tt, "Assistant. Confirm the sign-in on your phone.") || len(a.done()) != 0 {
@@ -234,8 +235,8 @@ func TestComputerViewWatchAndTakeOver(t *testing.T) {
 	tt.Key(0, ui.KeySpace)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Shift, ui.KeyTab)
-	tt.ClickAt(x, y)
-	tt.Wheel(x, y, 0, 30)
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.Wheel(ui.Point{X: x, Y: y}, 0, 30, false, 0)
 	tt.SetClipboard("from here")
 	tt.Key(ui.Cmd, ui.KeyV)
 	a.copied = "from there"
@@ -254,7 +255,7 @@ func TestComputerViewWatchAndTakeOver(t *testing.T) {
 	a.pump(t, tt, "the question", func() bool { return tt.HasText("What is your name?") })
 	shot(tt, "bot-computer-question.png")
 	node, _ := tt.AccessByRole(ui.RoleTextField, tx.BotsComputerAnswer())
-	tt.ClickAt(node.Bounds.X+20, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + 20, Y: node.Bounds.Y + node.Bounds.H/2})
 	tt.Type("Ann")
 	click(t, tt, ui.RoleButton, tx.DialogOK())
 	a.pump(t, tt, "the answer", func() bool { return slices.Contains(a.done(), "answer Ann") })
@@ -276,11 +277,11 @@ func TestComputerViewElsewhere(t *testing.T) {
 		t.Fatalf("texts = %v", tt.Texts())
 	}
 	shot(tt, "bot-computer-elsewhere.png")
-	node, ok := tt.Access(tx.BotsComputerStage())
+	node, ok := tt.AccessNamed(tx.BotsComputerStage())
 	if !ok {
 		t.Fatal("no stage")
 	}
-	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 	tt.Type("x")
 	frames(tt)
 	if did := a.done(); len(did) != 0 {
@@ -302,7 +303,7 @@ func TestComputerViewTabsAndScreens(t *testing.T) {
 	click(t, tt, ui.RoleButton, "pay.example.com")
 	click(t, tt, ui.RoleButton, tx.RpTabClose())
 	node, _ := tt.AccessByRole(ui.RoleTextField, tx.BotsComputerAddress())
-	tt.ClickAt(node.Bounds.X+20, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + 20, Y: node.Bounds.Y + node.Bounds.H/2})
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("example.net")
 	tt.Key(0, ui.KeyEnter)
@@ -325,13 +326,14 @@ func TestComputerViewOnThePhone(t *testing.T) {
 	a.typing = true
 	ctl := New(a)
 	tt := showScreen(t, a, ctl, 375, 700)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
 	a.pump(t, tt, "the picture", func() bool { return len(ctl.bitmaps) == 1 })
 	shot(tt, "bot-computer-phone.png")
-	node, _ := tt.Access(tx.BotsComputerStage())
+	node, _ := tt.AccessNamed(tx.BotsComputerStage())
 	box := node.Bounds
 	x, y := box.X+box.W/2, box.Y+box.H/2
-	tt.FingerDown(x, y)
-	tt.FingerUp(x, y)
+	tt.FingerDown(ui.Point{X: x, Y: y})
+	tt.FingerUp(ui.Point{X: x, Y: y})
 	sg := ctl.screen.stages["chat-b1"]
 	a.pump(t, tt, "the keyboard", func() bool { return sg.keys.open })
 	tt.Type("7")
@@ -340,10 +342,10 @@ func TestComputerViewOnThePhone(t *testing.T) {
 	if got := strings.Join(a.done(), " | "); !strings.HasPrefix(got, "move 640,400 | down left 640,400 | up left 640,400 | key 7 | key Backspace") {
 		t.Fatalf("did = %s", got)
 	}
-	tt.FingerDown(x, y)
-	tt.FingerMove(x, y-30)
-	tt.FingerMove(x, y-60)
-	tt.FingerUp(x, y-60)
+	tt.FingerDown(ui.Point{X: x, Y: y})
+	tt.FingerMove(ui.Point{X: x, Y: y - 30})
+	tt.FingerMove(ui.Point{X: x, Y: y - 60})
+	tt.FingerUp(ui.Point{X: x, Y: y - 60})
 	a.pump(t, tt, "the scrolling", func() bool { return strings.Contains(strings.Join(a.done(), " "), "wheel") })
 }
 
@@ -382,13 +384,12 @@ func TestProfilePreviewsTheScreen(t *testing.T) {
 	ctl := New(a)
 	ctl.SetProfileOpen(true)
 	a.shown = "chat-b1"
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
-			ctl.RenderPane(c, p, PaneArgs{Chat: "chat-b1", Width: 800, Body: func(w float32) { a.renderChat(c, w) }})
+	tt := window(800, 620, func(p kit.Palette) {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ctl.RenderPane(p, PaneArgs{Chat: a.chat, Width: live.Just(float32(800)), Body: func(func() float32) { a.renderChat() }})
 		})
-		ctl.RenderOverlays(c, p)
-	}, 800, 620)
+		ctl.RenderOverlays(p)
+	})
 	frames(tt)
 	if !tt.HasText(tx.BotsScreenNone()) {
 		t.Fatalf("texts = %v", tt.Texts())
@@ -429,6 +430,80 @@ func TestOpenScreenTakesControl(t *testing.T) {
 }
 
 func hasLabel(tt *ui.Tester, label string) bool {
-	_, ok := tt.Access(label)
+	_, ok := tt.AccessNamed(label)
 	return ok
+}
+
+// The full view grows out of the small one and shrinks back into it. Escape
+// leaves it at any time.
+func TestTheScreenGrowsOutOfItsPreview(t *testing.T) {
+	a := newScreenApp(shopScreen())
+	ctl := New(a)
+	ctl.SetProfileOpen(true)
+	a.shown = "chat-b1"
+	tt := ui.NewTesterWith(func() {
+		kit.InLook(nil, func() {
+			p := kit.Colors(kit.IsDark())
+			ctl.RenderPane(p, PaneArgs{Chat: a.chat, Width: live.Just(float32(800)), Body: func(func() float32) { a.renderChat() }})
+			ctl.RenderOverlays(p)
+		})
+	}, 800, 620, ui.TesterOptions{Now: time.Now()})
+	a.pump(t, tt, "the picture", func() bool { return len(ctl.bitmaps) == 1 })
+	tt.Advance(time.Second)
+	small, _ := tt.AccessByRole(ui.RoleButton, tx.BotsComputerOpen())
+	bar := func() (ui.Rect, bool) {
+		node, ok := tt.AccessByRole(ui.RoleButton, tx.BotsScreenClose())
+		return node.Bounds, ok
+	}
+	click(t, tt, ui.RoleButton, tx.BotsComputerOpen())
+	tt.Advance(48 * time.Millisecond)
+	if at, ok := bar(); !ok || at.X < 60 || at.Y < 20 || at.X > small.Bounds.X+small.Bounds.W {
+		t.Fatalf("it begins at %v, %v, and the small one is at %v", at, ok, small.Bounds)
+	}
+	tt.Advance(2 * time.Second)
+	if at, _ := bar(); at.X != 12 {
+		t.Fatalf("it ends at %v", at)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(48 * time.Millisecond)
+	if at, ok := bar(); !ok || at.X <= 12 {
+		t.Fatalf("it does not shrink: %v, %v", at, ok)
+	}
+	tt.Advance(2 * time.Second)
+	if _, ok := bar(); ok || ctl.screen.open {
+		t.Fatalf("it stays: %v", tt.Texts())
+	}
+}
+
+// On a phone a swipe leaves the full view: from anywhere while the user only
+// looks, and from the edge once the finger belongs to the page.
+func TestAPhoneSwipesTheScreenAway(t *testing.T) {
+	a := newScreenApp(shopScreen())
+	ctl := New(a)
+	tt := showScreen(t, a, ctl, 375, 700)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
+	a.pump(t, tt, "the picture", func() bool { return len(ctl.bitmaps) == 1 })
+	swipe := func(from float32) {
+		tt.FingerDown(ui.Point{X: from, Y: 400})
+		for i := range 10 {
+			tt.Advance(16 * time.Millisecond)
+			tt.FingerMove(ui.Point{X: from + 25*float32(i+1), Y: 402})
+		}
+		tt.FingerUp(ui.Point{X: from + 250, Y: 402})
+		tt.Advance(time.Second)
+	}
+	swipe(110)
+	if ctl.screen.open {
+		t.Fatal("a swipe over the picture leaves nothing")
+	}
+	ctl.OpenScreen("chat-b1", "chat-b1", true)
+	a.pump(t, tt, "control", func() bool { _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsComputerHandBack()); return ok })
+	swipe(110)
+	if !ctl.screen.open {
+		t.Fatal("a drag on the user's own page leaves it")
+	}
+	swipe(4)
+	if ctl.screen.open {
+		t.Fatal("a swipe from the edge leaves nothing")
+	}
 }

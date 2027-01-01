@@ -9,6 +9,10 @@ import (
 	"kong/internal/ui/kit"
 	"math"
 
+	"kong/internal/ui/live"
+	"kong/locales"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -87,8 +91,23 @@ type cardLayoutState struct {
 	secFlags        cardSectionFlags
 }
 
+// startCard has the card begin with another chat as it does with a new one.
+func (ctrl *Controller) startCard(sessionID string, st PaneState) {
+	sess, _ := ctrl.host.FindSession(sessionID)
+	l := st.Layout
+	if l.LineageSessionID == sess.ID {
+		return
+	}
+	l.LineageSessionID, st.MenusB.PrevAgentsExpanded = sess.ID, false
+	l.ActiveVisibleCount, l.PrevVisibleCount, l.SideChatsVisibleCount, l.RunsVisibleCount = LineageInitialCount, LineageInitialCount, LineageInitialCount, LineageInitialCount
+	for _, scroll := range []*ui.ScrollState{&l.RunsScroll, &l.ActiveScroll, &l.PrevScroll, &l.SideChatsScroll} {
+		scroll.ScrollTo(scroll.X(), 0)
+	}
+	l.WorkflowExpanded, l.WorkflowPhaseOpen = nil, nil
+}
+
 func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
-	t, p, tx, blk, st, density := args.t, args.p, args.tx, args.blk, args.st, args.density
+	t, p, tx, blk, st, density := args.t, args.p, args.tx, args.blk(), args.st(), args.density()
 	out := cardLayoutState{
 		surf:  ctrl.host.AgentSurfaces(t, p),
 		tones: ctrl.host.AgentChatTones(t, p),
@@ -102,21 +121,6 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	if out.dataFlags.hasSession {
 		out.sv = ctrl.host.SessionViewInfo(out.sess.ID)
 	}
-	if st.Layout.LineageSessionID != out.sess.ID {
-		st.Layout.LineageSessionID = out.sess.ID
-		st.MenusB.PrevAgentsExpanded = false
-		st.Layout.ActiveVisibleCount = LineageInitialCount
-		st.Layout.PrevVisibleCount = LineageInitialCount
-		st.Layout.SideChatsVisibleCount = LineageInitialCount
-		st.Layout.RunsVisibleCount = LineageInitialCount
-		st.Layout.RunsScroll.Y = 0
-		st.Layout.ActiveScroll.Y = 0
-		st.Layout.PrevScroll.Y = 0
-		st.Layout.SideChatsScroll.Y = 0
-		st.Layout.WorkflowExpanded = nil
-		st.Layout.WorkflowPhaseOpen = nil
-	}
-
 	rawRunContext := ctrl.host.IsItemVisible("runContext")
 	rawOpenIn := ctrl.host.IsItemVisible("openIn") && out.dataFlags.hasProj && out.root != "" && canOpenShell
 	rawScripts := ctrl.host.IsItemVisible("scripts") && out.dataFlags.hasProj && out.root != ""
@@ -195,198 +199,227 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	return out
 }
 
-func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
-	t, p, tx, blk, st, density, inSheet := args.t, args.p, args.tx, args.blk, args.st, args.density, args.inSheet
-	layout := ctrl.prepareCardLayout(args)
-	cArgs := ctrlArgs{
-		t: t, p: p, tones: layout.tones, surf: layout.surf, tx: tx, blk: blk, st: st,
-		sid: layout.sid, root: layout.root, proj: layout.proj, hasProj: layout.dataFlags.hasProj,
-		sum: layout.sum, sumLoading: layout.dataFlags.sumLoading, fileScripts: layout.sum.FileScripts,
-	}
-
-	var totalCardH float32
-	var dynamicListsH float32
-	trackDynamic := func(el ui.Element) {
-		el.Draw(func(_ *ui.Painter, r ui.Rect) {
-			dynamicListsH += r.H
+// serviceBadge says how many servers of a pinned chat run.
+func serviceBadge(p kit.Palette, tx locales.Messages, blockID string, running func() int) {
+	live.From(running, func(n int) {
+		ground, ink, words := p.SuccessContainer, p.SuccessOnContainer, fmt.Sprintf("%s · %d", tx.TdItemServers(), n)
+		if n == 0 {
+			ground, ink, words = p.WarningContainer, p.WarningOnContainer, tx.TdServicePinnedTitle()
+		}
+		ui.Row().Key("td-service-badge-"+blockID).Style(s.Width(s.Fill), s.Padding(8, 8, 4, 8)).Children(func() {
+			ui.Row().Style(s.Height(20), s.Padding(0, 8), s.Radius(10), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.Background(ground)).Children(func() {
+				kit.RenderStatusDot(6, ink)
+				ui.Text(words).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(ink), s.SingleLine(true))
+			})
 		})
-	}
-
-	rootCol := ui.Column(c.Key("td-card-sections-" + blk.ID)).FillWidth()
-	rootCol.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		totalCardH = r.H
-		fittingH := max(0, totalCardH-dynamicListsH)
-		if density == DensityFull {
-			if math.Abs(float64(st.Layout.CardCoreFullH-fittingH)) > 1 {
-				st.Layout.CardCoreFullH = fittingH
-			}
-		} else if density == DensityCompact {
-			if math.Abs(float64(st.Layout.CardCoreCompactH-fittingH)) > 1 {
-				st.Layout.CardCoreCompactH = fittingH
-			}
-		}
-	})
-	rootCol.Children(func() {
-		sectionIndex := 0
-		beginSectionWithSep := func(key string, separated bool) ui.Element {
-			if sectionIndex > 0 && separated {
-				ui.Box(c).FillWidth().Height(0.5).Background(layout.surf.PopoverBorder.Alpha(0.6))
-			}
-			sectionIndex++
-			return ui.Column(c.Key(key)).FillWidth().Padding(8, 8, 10, 8).Gap(2)
-		}
-		beginSection := func(key string) ui.Element {
-			return beginSectionWithSep(key, true)
-		}
-
-		if layout.serviceBadge {
-			container := p.SuccessContainer
-			foreground := p.SuccessOnContainer
-			label := fmt.Sprintf("%s · %d", tx.TdItemServers(), layout.sess.ActiveServiceCount)
-			if layout.sess.ActiveServiceCount == 0 {
-				container = p.WarningContainer
-				foreground = p.WarningOnContainer
-				label = tx.TdServicePinnedTitle()
-			}
-			ui.Row(c.Key("td-service-badge-"+blk.ID)).FillWidth().Padding(8, 8, 4, 8).Children(func() {
-				chip := ui.Row(c).Height(20).Padding(0, 8).Radius(10).Gap(5).AlignItems(ui.Center).Shrink(0).Background(container)
-				chip.Children(func() {
-					kit.RenderStatusDot(c, 6, foreground)
-					ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(foreground).SingleLine()
-				})
-			})
-		}
-
-		if !layout.secFlags.anyVisible {
-			sec := beginSection("td-sec-empty-" + blk.ID)
-			sec.Children(func() {
-				chooseBtn := ui.ButtonBase(c.Key("td-choose-vis-" + blk.ID)).FillWidth().Label(tx.TdChooseWhatToShow())
-				ctrl.styleRow(c, chooseBtn, p, layout.surf, st.MenusA.VisibilityMenuOpen, false)
-				chooseBtn.Children(func() {
-					kit.TdSlidersIcon.StandardView(c, layout.tones.Secondary).Shrink(0)
-					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
-					kit.WSChevronDownIcon.StandardView(c, layout.tones.Tertiary).Shrink(0)
-				})
-				chooseBtn.OnClick(func() {
-					next := !st.MenusA.VisibilityMenuOpen
-					st.CloseAllMenus()
-					st.MenusA.VisibilityMenuOpen = next
-				})
-				if st.MenusA.VisibilityMenuOpen || kit.PhoneSheetShown(c, "td-vis-pop-"+blk.ID) {
-					ctrl.renderVisibilityPopover(c, cArgs, chooseBtn)
-				}
-			})
-			return
-		}
-
-		if layout.secFlags.sec1Visible {
-			sec := beginSection("td-sec-workspace-" + blk.ID)
-			sec.Children(func() {
-				if layout.vis.runContext {
-					ctrl.renderRunContextRow(c, cArgs)
-				}
-				if layout.vis.openIn {
-					ctrl.renderOpenInRow(c, cArgs)
-				}
-				if layout.vis.scripts {
-					ctrl.renderScriptsRow(c, cArgs)
-				}
-			})
-		}
-
-		if layout.secFlags.sec2Visible {
-			sec := beginSectionWithSep("td-sec-git-"+blk.ID, density == DensityFull)
-			sec.Children(func() {
-				if layout.vis.branch {
-					ctrl.renderBranchRow(c, cArgs)
-				}
-				if layout.vis.gitActions {
-					ctrl.renderGitActionsRow(c, cArgs)
-				}
-				if layout.vis.diff {
-					ctrl.renderDiffRow(c, cArgs)
-				}
-			})
-		}
-
-		tc := &cardRenderCtx{
-			p: p, tones: layout.tones, surf: layout.surf, tx: tx,
-			blk: blk, st: st, sv: layout.sv, sess: layout.sess, sid: layout.sid,
-			inSheet:      inSheet,
-			beginSection: beginSection,
-			trackDynamic: trackDynamic,
-		}
-		if layout.extraVis.has(cardExtraTasks) {
-			sec := beginSection("td-sec-tasks-" + blk.ID)
-			trackDynamic(sec)
-			sec.Children(func() { ctrl.host.RenderChatTasks(c, t, p, blk.ID, layout.sess, sec.LayoutBounds().W-16) })
-		}
-		if layout.extraVis.has(cardExtraServers) {
-			ctrl.renderServersSection(c, tc, layout.services, layout.servers)
-		}
-		if layout.extraVis.has(cardExtraAutomations) {
-			ctrl.renderAutomationsSection(c, tc, automationsInput{
-				goalState:       layout.goalState,
-				claudeCrons:     layout.claudeCrons,
-				boundSchedTasks: layout.boundSchedTasks,
-			})
-		}
-		if layout.extraVis.has(cardExtraOwner) {
-			ctrl.renderOwnerSection(c, tc, layout.owner, layout.runs, layout.runsTotal)
-		}
-		if layout.extraVis.has(cardExtraHelpers) {
-			ctrl.renderHelpersSection(c, tc, layout.helpers)
-		}
-		if layout.extraVis.has(cardExtraSideChats) {
-			ctrl.renderSideChatsSection(c, tc, layout.sideChats, layout.dataFlags.canCreateChat)
-		}
-		if layout.extraVis.has(cardExtraUsageLimits) || layout.extraVis.has(cardExtraContextWindow) {
-			ctrl.renderUsageAndContextSections(c, tc, layout.extraVis.has(cardExtraUsageLimits), layout.extraVis.has(cardExtraContextWindow))
-		}
 	})
 }
 
-func (ctrl *Controller) renderVisibilityPopover(c *ui.Context, args ctrlArgs, anchor ui.Element) {
-	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
-	kit.AnchoredPopover(c, "td-vis-pop-"+blk.ID, anchor, &st.MenusA.VisibilityMenuOpen, 240, surf, func() {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(4, 8)
-			visRowH := ctrl.host.TouchControlSize(c, 28)
-			for _, spec := range prefs.AllThreadDetailsItemSpecs {
-				itemID := spec.ID
-				vis := ctrl.host.IsItemVisible(itemID)
-				lbl := ItemLabel(tx, itemID)
-				row := ui.ButtonBase(c.Key("td-vis-chk-"+blk.ID+"-"+itemID)).
-					FillWidth().Height(visRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
-					Label(lbl).AccessSelected(vis)
-				if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
-					if vis {
-						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
-					} else {
-						chk.Border(1, surf.PopoverBorder)
-					}
-					ui.Text(c, lbl).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
-				})
-				row.OnClick(func() {
-					ctrl.host.SetItemVisible(itemID, !vis)
-				})
-			}
-			ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
-			resetBtn := ui.ButtonBase(c.Key("td-vis-reset-"+blk.ID)).
-				FillWidth().Height(visRowH).Padding(0, 8).Radius(6).AlignItems(ui.Center).
-				Label(tx.TdResetToDefault()).Disabled(ctrl.host.IsDefaultVisibility())
-			if resetBtn.Hovered() {
-				resetBtn.Background(surf.RowHover)
-			}
-			resetBtn.Children(func() {
-				ui.Text(c, tx.TdResetToDefault()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
+func (ctrl *Controller) renderCardBody(args cardArgs) {
+	live.View(func() {
+		t := args.t
+		p := args.p
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		density := live.Of(args.density)
+		inSheet := args.inSheet
+		live.Sync(func() { ctrl.startCard(blk().SessionID, st) })
+		layout := live.Memo(func() cardLayoutState { return ctrl.prepareCardLayout(args) })
+		cArgs := ctrlArgs{
+			t: t, p: p, tones: live.Read(func() kit.AgentTones { return layout().tones }), surf: live.Read(func() kit.AgentSurfaceSpec { return layout().surf }), tx: tx, blk: blk, st: live.Just(st),
+			sid: live.Read(func() string { return layout().sid }), root: live.Of(func() string { return layout().root }), proj: live.Of(func() agentproto.Project { return layout().proj }), hasProj: live.Of(func() bool { return layout().dataFlags.hasProj }),
+			sum: live.Of(func() kongrpc.FSGitSummaryOutput { return layout().sum }), sumLoading: live.Of(func() bool { return layout().dataFlags.sumLoading }), fileScripts: live.Of(func() []kongrpc.FSFileScriptItem { return layout().sum.FileScripts }),
+		}
+
+		rootCol := ui.Column().Key("td-card-sections-" + blk().ID).Style(s.Width(s.Fill))
+		// The card is as dense as the parts leave room that are always there: its
+		// height without those of the lists that come and go.
+		lists := ui.NewSignal(float32(0))
+		trackDynamic := func(el ui.Element) {
+			h := float32(0)
+			ui.Watch(func() float32 { return el.Size().Get().Height }, func(now, _ float32) {
+				lists.Update(func(all float32) float32 { return all + now - h })
+				h = now
 			})
-			resetBtn.OnClick(func() {
-				ctrl.host.ResetVisibility()
+			ui.OnCleanup(func() { lists.Update(func(all float32) float32 { return all - h }) })
+		}
+		ui.Watch(func() float32 { return max(0, rootCol.Size().Get().Height-lists.Get()) }, func(core, _ float32) {
+			of := &st.Layout.CardCoreFullH
+			switch density() {
+			case DensityFull:
+			case DensityCompact:
+				of = &st.Layout.CardCoreCompactH
+			default:
+				return
+			}
+			if core > 0 && math.Abs(float64(*of-core)) > 1 {
+				*of = core
+				live.Changed()
+			}
+		})
+		rootCol.Children(func() {
+			sectionIndex := 0
+			beginSectionWithSep := func(key string, separated bool) ui.Element {
+				if sectionIndex > 0 && separated {
+					ui.Box().Style(s.Width(s.Fill), s.Height(0.5), live.Style(func() s.Attr { return s.Background(layout().surf.PopoverBorder.Alpha(0.6)) }))
+				}
+				sectionIndex++
+				return ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(8, 8, 10, 8), s.Gap(2))
+			}
+			beginSection := func(key string) ui.Element {
+				return beginSectionWithSep(key, true)
+			}
+
+			live.Show(func() bool { return layout().serviceBadge }, func() {
+				serviceBadge(p, tx, blk().ID, live.Of(func() int { return layout().sess.ActiveServiceCount }))
+			})
+
+			live.Show(func() bool { return !layout().secFlags.anyVisible }, func() {
+				sec := beginSection(live.Read(func() string { return "td-sec-empty-" + blk().ID }))
+				sec.Children(func() {
+					chooseBtn := ui.ButtonBase().Key("td-choose-vis-" + blk().ID).Style(s.Width(s.Fill)).Label(tx.TdChooseWhatToShow())
+					ctrl.styleRow(chooseBtn, p, live.Read(func() kit.AgentSurfaceSpec { return layout().surf }), live.Read(func() bool { return st.MenusA.VisibilityMenuOpen }), false)
+					chooseBtn.Children(func() {
+						kit.TdSlidersIcon.StandardView(live.Of(func() s.Color { return layout().tones.Secondary })).Style(s.NoShrink(true))
+						ui.Text(tx.TdChooseWhatToShow()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1))
+						kit.WSChevronDownIcon.StandardView(live.Of(func() s.Color { return layout().tones.Tertiary })).Style(s.NoShrink(true))
+					})
+					chooseBtn.OnClick(func() {
+						next := !st.MenusA.VisibilityMenuOpen
+						st.CloseAllMenus()
+						st.MenusA.VisibilityMenuOpen = next
+					})
+					ctrl.renderVisibilityPopover(cArgs, chooseBtn)
+				})
+			}, func() {
+
+				if live.Read(func() bool { return layout().secFlags.sec1Visible }) {
+					sec := beginSection(live.Read(func() string { return "td-sec-workspace-" + blk().ID }))
+					sec.Children(func() {
+						live.Show(func() bool { return layout().vis.runContext }, func() {
+							ctrl.renderRunContextRow(cArgs)
+						})
+						live.Show(func() bool { return layout().vis.openIn }, func() {
+							ctrl.renderOpenInRow(cArgs)
+						})
+						live.Show(func() bool { return layout().vis.scripts }, func() {
+							ctrl.renderScriptsRow(cArgs)
+						})
+					})
+				}
+
+				if live.Read(func() bool { return layout().secFlags.sec2Visible }) {
+					sec := beginSectionWithSep(live.Read(func() string { return "td-sec-git-" + blk().ID }), live.Read(func() bool { return density() == DensityFull }))
+					sec.Children(func() {
+						live.Show(func() bool { return layout().vis.branch }, func() {
+							ctrl.renderBranchRow(cArgs)
+						})
+						live.Show(func() bool { return layout().vis.gitActions }, func() {
+							ctrl.renderGitActionsRow(cArgs)
+						})
+						live.Show(func() bool { return layout().vis.diff }, func() {
+							ctrl.renderDiffRow(cArgs)
+						})
+					})
+				}
+
+				tc := &cardRenderCtx{
+					p: p, tones: live.Read(func() kit.AgentTones { return layout().tones }), surf: live.Read(func() kit.AgentSurfaceSpec { return layout().surf }), tx: tx,
+					blk: live.Read(blk), st: live.Read(func() PaneState { return st }), sv: live.Of(func() SessionViewInfo { return layout().sv }), sess: live.Of(func() agentproto.Session { return layout().sess }), sid: live.Read(func() string { return layout().sid }),
+					inSheet:      inSheet,
+					beginSection: beginSection,
+					trackDynamic: trackDynamic,
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraTasks) }) {
+					sec := beginSection(live.Read(func() string { return "td-sec-tasks-" + blk().ID }))
+					trackDynamic(sec)
+					sec.Children(func() {
+						live.View(func() {
+							width := live.Read(func() float32 { return sec.Size().Get().Width - 16 })
+							ctrl.host.RenderChatTasks(t, p, live.Read(func() string { return blk().ID }), live.Read(func() agentproto.Session { return layout().sess }), width)
+						})
+					})
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraServers) }) {
+					ctrl.renderServersSection(tc, live.Read(func() []agentproto.SessionService { return layout().services }), live.Of(func() []LocalDevServerEntry { return layout().servers }))
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraAutomations) }) {
+					ctrl.renderAutomationsSection(tc, live.Of(func() automationsInput {
+						return automationsInput{
+							goalState:       layout().goalState,
+							claudeCrons:     layout().claudeCrons,
+							boundSchedTasks: layout().boundSchedTasks,
+						}
+					}))
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraOwner) }) {
+					ctrl.renderOwnerSection(tc, live.Of(func() OwnerRow { return layout().owner }), live.Of(func() []agentproto.Session { return layout().runs }), live.Of(func() int { return layout().runsTotal }))
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraHelpers) }) {
+					ctrl.renderHelpersSection(tc, live.Of(func() helperGroups { return layout().helpers }))
+				}
+				if live.Read(func() bool { return layout().extraVis.has(cardExtraSideChats) }) {
+					ctrl.renderSideChatsSection(tc, live.Of(func() []agentproto.Session { return layout().sideChats }), live.Of(func() bool { return layout().dataFlags.canCreateChat }))
+				}
+				if live.Read(func() bool {
+					return layout().extraVis.has(cardExtraUsageLimits) || layout().extraVis.has(cardExtraContextWindow)
+				}) {
+					live.View(func() {
+						ctrl.renderUsageAndContextSections(tc, live.Read(func() bool { return layout().extraVis.has(cardExtraUsageLimits) }), live.Read(func() bool { return layout().extraVis.has(cardExtraContextWindow) }))
+					})
+				}
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderVisibilityPopover(args ctrlArgs, anchor ui.Element) {
+	live.View(func() {
+		p := args.p
+		tones := args.tones
+		surf := args.surf
+		tx := args.tx
+		blk := live.Of(args.blk)
+		st := live.Read(args.st)
+		kit.AnchoredPopover(live.Read(func() string { return "td-vis-pop-" + blk().ID }), anchor, live.Field(func() *bool { return &st.MenusA.VisibilityMenuOpen }), 240, surf, func() {
+			live.View(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					ui.Text(tx.TdShowInThreadDetails()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(tones.Tertiary), s.Padding(4, 8))
+					visRowH := kit.WorkspaceControlSize(28)
+					for _, spec := range prefs.AllThreadDetailsItemSpecs {
+						itemID := spec.ID
+						vis := live.Of(func() bool { return ctrl.host.IsItemVisible(itemID) })
+						lbl := live.Of(func() string { return ItemLabel(tx, itemID) })
+						row := ui.ButtonBase().Key("td-vis-chk-"+blk().ID+"-"+itemID).
+							Style(s.Width(s.Fill), s.Height(visRowH), s.Padding(0, 8), s.Radius(6), s.Gap(8), s.Align(s.Center)).
+							Label(lbl).AccessSelected(vis)
+						row.Style(s.Hover(s.Background(surf.RowHover)))
+						row.Children(func() {
+							chk := ui.Box().Style(s.Width(14), s.Height(14), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+							if live.Read(vis) {
+								chk.Style(s.Background(p.Accent)).Children(func() { kit.CheckIcon.StandardView(p.AccentOnSolid) })
+							} else {
+								chk.Style(s.BorderWidth(1), s.BorderColor(surf.PopoverBorder))
+							}
+							ui.Text(lbl).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1))
+						})
+						row.OnClick(func() {
+							ctrl.host.SetItemVisible(itemID, !vis())
+						})
+					}
+					ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Margin(4, 0), s.Background(surf.PopoverBorder))
+					resetBtn := ui.ButtonBase().Key("td-vis-reset-"+blk().ID).
+						Style(s.Width(s.Fill), s.Height(visRowH), s.Padding(0, 8), s.Radius(6), s.Align(s.Center)).
+						Label(tx.TdResetToDefault()).Disabled(live.Of(func() bool { return ctrl.host.IsDefaultVisibility() }))
+					resetBtn.Style(s.Hover(s.Background(surf.RowHover)))
+					resetBtn.Children(func() {
+						ui.Text(tx.TdResetToDefault()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Secondary), s.SingleLine(true))
+					})
+					resetBtn.OnClick(func() {
+						ctrl.host.ResetVisibility()
+					})
+				})
 			})
 		})
 	})

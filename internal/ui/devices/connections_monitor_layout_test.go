@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -39,11 +40,11 @@ func TestConnectionsMonitorCardHeightIgnoresDynamicTechItems(t *testing.T) {
 	withTech.Link.RelayNode = "aps1-1.relay.n0.iroh.link"
 
 	render := func(peer kongrpc.MeshPeerLinkStats) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			p := kit.Colors(false)
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), peer, nil)
-				ui.Text(c, "layout-marker").FontSize(12)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				d.renderConnPeerCard(p, tx, s.Hex("#ffffff"), peer, nil)
+				ui.Text("layout-marker").Style(s.FontSize(12))
 			})
 		}, 620, 260)
 		tt.Frame()
@@ -147,10 +148,10 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 	}
 
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
 		p := kit.Colors(false)
-		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			d.RenderConnectionsMonitorDialog(c, p)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			d.RenderConnectionsMonitorDialog(p)
 		})
 	}, 800, 860, ui.TesterOptions{Dark: false})
 	tt.SetPreferences(ui.Preferences{AlwaysShowScrollbars: true, TextScale: 1})

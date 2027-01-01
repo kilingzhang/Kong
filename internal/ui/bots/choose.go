@@ -1,9 +1,13 @@
 package bots
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -13,7 +17,6 @@ type chooseState struct {
 	picked string // page key of the Bot chosen
 	busy   bool
 	err    string
-	scroll ui.ScrollState
 }
 
 // OpenChooseMain lists the user's other Bots to take the main Bot's place.
@@ -38,67 +41,71 @@ func (ctl *Controller) chooseMain(tx locales.Messages, e agentchat.BotEntry) {
 	})
 }
 
-func (ctl *Controller) renderChoose(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
-	st := &ctl.choose
-	title, desc := tx.BotsPrimaryChooseTitle(), ""
-	if current, ok := ctl.host.Bots().Primary(); ok {
-		title, desc = tx.BotsPrimaryReplaceTitle(), tx.BotsPrimaryReplaceDesc(current.Name)
+// others are the Bots that can become the main one.
+func (ctl *Controller) others() []agentchat.BotEntry {
+	return slices.DeleteFunc(slices.Clone(ctl.host.Bots().All()), func(e agentchat.BotEntry) bool { return e.Primary })
+}
+
+// chosen is the Bot picked among them.
+func (ctl *Controller) chosen() (agentchat.BotEntry, bool) {
+	list := ctl.others()
+	if i := slices.IndexFunc(list, func(e agentchat.BotEntry) bool { return pageKey(e) == ctl.choose.picked }); i >= 0 {
+		return list[i], true
 	}
-	ctl.dialog(c, dialogSpec{key: "bots-choose", open: &st.open, width: 380, close: ctl.closeChoose, body: func(maxH float32) {
-		dialogTitle(c, p, title, desc)
-		dialogError(c, p, "bots-choose-err", st.err)
-		var picked *agentchat.BotEntry
-		ui.Scroll(c.Key("bots-choose-list")).TrackScroll(&st.scroll).MaxHeight(min(maxH, 340)).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Role(ui.RoleRadioGroup).Label(title).Children(func() {
-				for _, e := range ctl.host.Bots().All() {
-					if e.Primary {
-						continue
-					}
-					if st.picked == pageKey(e) {
-						picked = &e
-					}
-					ctl.renderChoice(c, p, tx, e)
-				}
+	return agentchat.BotEntry{}, false
+}
+
+func (ctl *Controller) renderChoose(p kit.Palette, tx locales.Messages) {
+	ctl.dialog(dialogSpec{key: "bots-choose", open: func() *bool { return &ctl.choose.open }, width: 380, close: ctl.closeChoose, body: func(maxH func() float32) {
+		live.From(func() string {
+			current, _ := ctl.host.Bots().Primary()
+			return current.Name
+		}, func(current string) {
+			title, desc := tx.BotsPrimaryChooseTitle(), ""
+			if current != "" {
+				title, desc = tx.BotsPrimaryReplaceTitle(), tx.BotsPrimaryReplaceDesc(current)
+			}
+			dialogTitle(p, title, desc)
+		})
+		dialogError(p, "bots-choose-err", func() string { return ctl.choose.err })
+		ui.ScrollView().Key("bots-choose-list").Style(s.MaxHeight(func() float32 { return min(maxH(), 340) }), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleRadioGroup).Label(tx.BotsPrimaryChooseTitle()).Children(func() {
+				live.Each(ctl.others, pageKey, func(_ string, now func() agentchat.BotEntry) { ctl.renderChoice(p, tx, now) })
 			})
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-choose-back", p, tx.BotsCancel()).Disabled(st.busy).OnClick(ctl.closeChoose),
-				kit.SettingsPrimaryButton(c, "bots-choose-ok", p, tx.BotsConfirm()).Disabled(picked == nil || st.busy).OnClick(func() {
-					if picked != nil {
-						ctl.chooseMain(tx, *picked)
-					}
-				}))
+		dialogButtons(func() (no, yes ui.Element) {
+			no = kit.SettingsButton("bots-choose-back", p, tx.BotsCancel()).Disabled(live.Of(func() bool { return ctl.choose.busy })).OnClick(ctl.closeChoose)
+			yes = kit.SettingsPrimaryButton("bots-choose-ok", p, tx.BotsConfirm()).Disabled(live.Of(func() bool {
+				_, ok := ctl.chosen()
+				return !ok || ctl.choose.busy
+			})).OnClick(func() {
+				if e, ok := ctl.chosen(); ok {
+					ctl.chooseMain(tx, e)
+				}
+			})
+			return no, yes
 		})
 	}})
 }
 
-func (ctl *Controller) renderChoice(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
-	st := &ctl.choose
-	on := st.picked == pageKey(e)
-	row := ui.ButtonBase(c.Key("bots-choose-"+pageKey(e))).FillWidth().MinHeight(ctl.host.TouchControlSize(c, 52)).Radius(11).
-		Padding(6, 10).Gap(11).AlignItems(ui.Center).Role(ui.RoleRadio).Checked(on).Label(e.Name).Disabled(st.busy || e.Offline)
-	switch {
-	case on:
-		row.Background(p.Accent.Alpha(.12)).Border(1, p.Accent.Alpha(.55))
-	case row.Pressed():
-		row.Background(p.Pressed)
-	case kit.TouchHover(c, row):
-		row.Background(p.Hover)
-	}
+func (ctl *Controller) renderChoice(p kit.Palette, tx locales.Messages, now func() agentchat.BotEntry) {
+	e := live.Read(now)
+	on := live.Of(func() bool { return ctl.choose.picked == pageKey(e) })
+	row := ui.ButtonBase().Key("bots-choose-"+pageKey(e)).Style(s.Width(s.Fill), s.MinHeight(kit.WorkspaceControlSize(52)), s.Radius(11),
+		s.Padding(6, 10), s.Gap(11), s.Align(s.Center)).Role(ui.RoleRadio).Checked(on).Label(e.Name).Disabled(live.Of(func() bool { return ctl.choose.busy || e.Offline }))
+	fills(row, p.Hover, p.Pressed).Style(kit.Holds(on, s.Background(p.Accent.Alpha(.12))), s.When(on, s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.55))))
 	row.Children(func() {
-		kit.RenderBotPicture(c, ctl.Face(c, e), 36)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, e.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
+		ctl.ShowFace(now, func(f kit.BotFace) { kit.RenderBotPicture(f, 36) })
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(e.Name).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
 			if sub := nameDetail(tx, e); sub != "" {
-				ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(sub).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
 	})
 	row.OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		st.picked = pageKey(e)
+		kit.PlayTouchHapticSelection()
+		ctl.choose.picked = pageKey(e)
 	})
 }
 

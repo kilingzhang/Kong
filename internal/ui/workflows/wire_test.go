@@ -30,12 +30,12 @@ func (s *screen) exit(id string) (x, y float32) {
 func (s *screen) grab(id string, x, y float32) {
 	s.t.Helper()
 	px, py := s.exit(id)
-	s.Move(px-30, py)
-	s.Move(px, py)
+	s.MoveTo(ui.Point{X: px - 30, Y: py})
+	s.MoveTo(ui.Point{X: px, Y: py})
 	s.settle()
-	s.Press(px, py)
-	s.Move((px+x)/2, (py+y)/2)
-	s.Move(x, y)
+	s.Press(ui.Point{X: px, Y: py}, 0)
+	s.MoveTo(ui.Point{X: (px + x) / 2, Y: (py + y) / 2})
+	s.MoveTo(ui.Point{X: x, Y: y})
 	s.settle()
 }
 
@@ -44,7 +44,7 @@ func (s *screen) pull(from, to string) {
 	s.t.Helper()
 	x, y := s.at(to, .5, .5)
 	s.grab(from, x, y)
-	s.Release(x, y)
+	s.Release(ui.Point{X: x, Y: y})
 	s.settle()
 }
 
@@ -73,8 +73,8 @@ func (s *screen) onWire(w *wire, act string) {
 		at = kit.CanvasAlong(w.shownPts(), .5)
 		x, y = b.view.Screen(at.X, at.Y)
 	}
-	s.Move(r.X+3, r.Y+3)
-	s.Move(r.X+x, r.Y+y)
+	s.MoveTo(ui.Point{X: r.X + 3, Y: r.Y + 3})
+	s.MoveTo(ui.Point{X: r.X + x, Y: r.Y + y})
 	s.settle()
 	if b.ptr.wire != w.ID {
 		s.t.Fatalf("the pointer is on wire %q, want %q", b.ptr.wire, w.ID)
@@ -114,13 +114,13 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	// A press on the exit of a node that leads on to one other: the new node
 	// goes between the two. Nothing leads on from an End, so none is offered.
 	x, y := s.exit("compose")
-	s.Move(x-30, y)
-	s.Move(x, y)
+	s.MoveTo(ui.Point{X: x - 30, Y: y})
+	s.MoveTo(ui.Point{X: x, Y: y})
 	s.settle()
 	if b().ptr.port != "compose" {
 		t.Fatalf("the pointer is on the exit of %q", b().ptr.port)
 	}
-	s.ClickAt(x, y)
+	s.ClickAt(ui.Point{X: x, Y: y})
 	s.settle()
 	if got := s.kinds(); got != "agent check review ask branch script join" {
 		t.Fatalf("between two nodes the menu offers %q", got)
@@ -163,7 +163,7 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 		t.Fatalf("the pulled wire would go into %q, back %v, by %q", dr.snap, dr.back, dr.exit)
 	}
 	s.shot("wire-pulled-back")
-	s.Release(vx, vy)
+	s.Release(ui.Point{X: vx, Y: vy})
 	s.settle()
 	if got := s.kept(); got != changedWired || !strings.Contains(ways(b().drawing), "verify.no>collect") {
 		t.Fatalf("the wire was kept as %q, the ways are %s", got, ways(b().drawing))
@@ -193,7 +193,7 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	sx, sy := s.at("send", .5, 1)
 	s.grab("send", sx+40, sy+150)
 	wx, wy := b().view.World(sx+40-r.X, sy+150-r.Y)
-	s.Release(sx+40, sy+150)
+	s.Release(ui.Point{X: sx + 40, Y: sy + 150})
 	s.settle()
 	if got := s.kinds(); got != "agent check review ask branch script join end" {
 		t.Fatalf("in empty room the menu offers %q", got)
@@ -270,7 +270,7 @@ func TestNodesAreAddedAndWired(t *testing.T) {
 	if b().menu == nil {
 		t.Fatal("the corner opened no menu")
 	}
-	s.ClickAt(r.X+r.W/2, r.Y+40)
+	s.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + 40})
 	s.settle()
 	if calls := a.takeCalls(); b().menu != nil || len(calls) != 0 {
 		t.Fatalf("a press beside the menu left it open, or told the computer %v", calls)
@@ -285,15 +285,15 @@ func TestARunHasNoWiresToPull(t *testing.T) {
 	s := showPage(t, a, 1280, 800)
 	b := s.ctl.board
 	x, y := s.exit("build")
-	s.Move(x-30, y)
-	s.Move(x-2, y)
+	s.MoveTo(ui.Point{X: x - 30, Y: y})
+	s.MoveTo(ui.Point{X: x - 2, Y: y})
 	s.settle()
 	if b.ptr.port != "" {
 		t.Fatal("a node of a run offers its exit")
 	}
-	s.Press(x-2, y)
-	s.Move(x+60, y+80)
-	s.Release(x+60, y+80)
+	s.Press(ui.Point{X: x - 2, Y: y}, 0)
+	s.MoveTo(ui.Point{X: x + 60, Y: y + 80})
+	s.Release(ui.Point{X: x + 60, Y: y + 80})
 	s.settle()
 	if calls := a.takeCalls(); b.menu != nil || len(calls) != 0 {
 		t.Fatalf("pulling at a run told the computer %v", calls)

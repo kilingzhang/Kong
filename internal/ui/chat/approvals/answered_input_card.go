@@ -1,337 +1,269 @@
 package approvals
 
 import (
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-type answeredCardStyle struct {
-	t           *ui.Theme
-	p           kit.Palette
-	tones       kit.AgentTones
-	tx          locales.Messages
-	blockID     string
-	reqID       string
-	rec         AnsweredUserInput
-	transView   reqTranslationView
-	dark        bool
-	monoFont    string
-	qFontSize   float32
-	ansFontSize float32
-	monoSize    float32
-	cardBg      ui.Color
-	headerBg    ui.Color
-	sepCol      ui.Color
-	chipBg      ui.Color
-	chipBorder  ui.Color
-	badgeBg     ui.Color
-	badgeBorder ui.Color
-	mutedChipBg ui.Color
+// answered is what an agent asked and the user answered, as a card in the
+// timeline.
+type answered struct {
+	writer
+	tx   locales.Messages
+	dark bool
+	mono string
+	size float32 // of the questions and the answers
+	rec  AnsweredUserInput
+	view func() reqTranslationView
+	// line is the color between the parts of the card, and faint the ground of
+	// what is no answer.
+	line, faint s.Color
 }
 
-func (ctrl *Controller) buildAnsweredCardStyle(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string) answeredCardStyle {
-	theme := c.Theme()
-	dark := theme != nil && theme.Dark
-	st := answeredCardStyle{
-		t:           theme,
-		p:           p,
-		tones:       tones,
-		tx:          tx,
-		blockID:     blockID,
-		dark:        dark,
-		monoFont:    ctrl.host.MonoFontFamily(),
-		qFontSize:   ctrl.host.ScaledDocFont(kit.FontBody),
-		ansFontSize: ctrl.host.ScaledDocFont(kit.FontBody),
-		monoSize:    ctrl.host.ScaledCardMonoFont(kit.FontLabel),
-		sepCol:      tones.CardBorder.Alpha(0.75),
-	}
-	if dark {
-		st.cardBg = p.SurfaceRaised.Alpha(0.56)
-		st.headerBg = ui.RGBA(255, 255, 255, 0.025)
-		st.chipBg = ui.RGBA(255, 255, 255, 0.065)
-		st.chipBorder = ui.RGBA(255, 255, 255, 0.11)
-		st.badgeBg = p.Accent.Alpha(0.14)
-		st.badgeBorder = p.Accent.Alpha(0.24)
-		st.mutedChipBg = ui.RGBA(255, 255, 255, 0.04)
-	} else {
-		st.cardBg = p.SurfaceRaised.Mix(p.Canvas, 0.58)
-		st.headerBg = p.Text.Alpha(0.024)
-		st.chipBg = p.SurfaceRaised
-		st.chipBorder = p.Text.Alpha(0.11)
-		st.badgeBg = p.Accent.Alpha(0.085)
-		st.badgeBorder = p.Accent.Alpha(0.18)
-		st.mutedChipBg = p.Text.Alpha(0.04)
-	}
-	return st
-}
-
-func answeredRecordHasAnswer(rec AnsweredUserInput) bool {
-	for _, q := range rec.Questions {
-		if q.IsSecret || len(rec.Answers[q.ID]) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func (ctrl *Controller) renderAnsweredInputHeader(c *ui.Context, st answeredCardStyle, id string, count int, hasAnswer bool) {
-	hdr := ui.Row(c.Key("answered-input-hdr-"+id)).FillWidth().
-		Padding(7, 13, 7, 13).Gap(6).AlignItems(ui.Center).
-		Background(st.headerBg).MinWidth(0)
-	hdr.Children(func() {
-		if hasAnswer {
-			kit.AgentMarkReadIcon.StandardView(c, st.tones.Secondary).Shrink(0)
-		} else {
-			kit.InfoIcon.StandardView(c, st.tones.Tertiary).Shrink(0)
-		}
-		ui.Text(c, st.tx.AgentAskedQuestions(count)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-			TextColor(st.tones.Secondary).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-		ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
-			Palette: st.p,
-			Tones:   st.tones,
-			Tx:      st.tx,
-			Key:     "answered-input-trans-" + id,
-			View:    st.transView,
-			OnRetry: func() {
-				if prov, ok := ctrl.host.(requestTranslationProvider); ok && st.rec.SessionID != "" {
-					prov.RequestAnsweredInputTranslation(st.rec.SessionID, id, st.rec, true)
-				}
-			},
-		})
-		if count > 0 && hasAnswer {
-			ui.Box(c).Padding(1.5, 7).Radius(99).Shrink(0).
-				Background(st.badgeBg).Border(0.5, st.badgeBorder).Children(func() {
-				ui.Text(c, st.tx.AgentReqOutcomeAnswered()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-					TextColor(st.p.Accent).SingleLine()
-			})
-		}
-	})
-}
-
-func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCardStyle, qIdx int, q agentproto.PendingQuestion, answers []string) {
-	switch {
-	case q.IsSecret:
-		ui.Row(c).AlignSelf(ui.Start).Padding(5, 10, 5, 8).Radius(8).Gap(6).
-			AlignItems(ui.Center).Background(st.mutedChipBg).Border(0.5, st.tones.CardBorder).Children(func() {
-			ctrl.host.ShieldReadIcon().StandardView(c, st.tones.Secondary).Shrink(0)
-			ui.Text(c, "••••••").Font(st.monoFont).FontSize(st.ansFontSize).TextColor(st.tones.Secondary).SingleLine()
-		})
-	case len(answers) == 0:
-		ui.Row(c).AlignSelf(ui.Start).Padding(4, 9).Radius(8).
-			AlignItems(ui.Center).Background(st.mutedChipBg).Border(0.5, st.tones.CardBorder).Children(func() {
-			ui.Text(c, st.tx.AgentSkipped()).FontSize(st.qFontSize).TextColor(st.tones.Tertiary).SingleLine()
-		})
-	default:
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).Children(func() {
-			for ansIdx, ans := range answers {
-				ansPrimary, ansSub, subIsEN := ctrl.resolveAnsweredChipDisplay(st.transView, st.tx, qIdx, q, ans)
-				chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).Padding(5, 11, 5, 8).Radius(8).Gap(6).
-					AlignItems(ui.Start).Background(st.chipBg).Border(0.5, st.chipBorder)
-				if !st.dark && !kit.UsesTouchControls(c) {
-					chip.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04))
-				}
-				chip.Children(func() {
-					ui.Box(c).Height(18).Center().Shrink(0).Children(func() {
-						kit.AgentCheckIcon.StandardView(c, st.p.Accent)
-					})
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-							BlockID: st.blockID, Source: ansPrimary, Style: AgentMarkdownCardStyle,
-							Tone: st.p.Text, ToneOverride: true, MaxLines: 4,
-						}); ok {
-							md.FillWidth().MinWidth(0)
-						} else {
-							ui.Text(c, ansPrimary).FontSize(st.ansFontSize).FontWeight(kit.WeightMedium).LineHeight(1.4).
-								TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
-						}
-						if ansSub != "" {
-							if subIsEN {
-								ui.Text(c, ansSub).FontSize(kit.FontLabel).LineHeight(1.42).TextColor(st.tones.Tertiary).
-									FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
-							} else {
-								ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-									Theme:     st.t,
-									Palette:   st.p,
-									Tones:     st.tones,
-									BlockID:   st.blockID,
-									Key:       "answered-ans-tr-" + st.reqID + "-" + q.ID + "-" + strconv.Itoa(ansIdx),
-									RailZh:    ansSub,
-									Style:     AgentMarkdownCardStyle,
-									RailStyle: AgentMarkdownCardStyle,
-									MaxLines:  4,
-								})
-							}
-						}
-					})
-				})
-			}
-		})
-		for _, ans := range answers {
-			for _, opt := range q.Options {
-				if opt.Label == ans && strings.TrimSpace(opt.Preview) != "" {
-					ui.Box(c).FillWidth().Padding(6, 10).Margin(2, 0, 0, 0).Radius(8).
-						Background(st.p.SurfaceSubtle).Border(0.5, st.tones.CardBorder).Children(func() {
-						ui.Text(c, strings.TrimSpace(opt.Preview)).Font(st.monoFont).FontSize(st.monoSize).
-							LineHeight(1.42).TextColor(st.tones.Secondary).FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
-					})
-					break
-				}
-			}
-		}
-	}
-}
-
-func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardStyle, id string, idx int, multiQ bool, q agentproto.PendingQuestion, answers []string) {
-	entry := ui.Column(c.Key("answered-input-entry-"+id+"-"+strconv.Itoa(idx))).
-		FillWidth().Padding(10, 13, 11, 13).Gap(8).MinWidth(0)
-	entry.Children(func() {
-		headerPrimary, headerRail, qPrimary, qRail := ctrl.translatedQuestionDisplay(st.transView, idx, q)
-		rawHeader := strings.TrimSpace(q.Header)
-		rawQ := strings.TrimSpace(q.Question)
-		renderQText := func() {
-			if headerPrimary != "" && rawHeader != rawQ {
-				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-					Theme:       st.t,
-					Palette:     st.p,
-					Tones:       st.tones,
-					BlockID:     st.blockID,
-					Key:         "answered-hdr-" + id + "-" + strconv.Itoa(idx),
-					Primary:     headerPrimary,
-					RailZh:      headerRail,
-					Style:       AgentMarkdownPreviewStyle,
-					RailStyle:   AgentMarkdownPreviewStyle,
-					PrimaryTone: st.tones.Tertiary,
-					PrimarySize: 11,
-					PrimaryWt:   600,
-					MaxLines:    2,
-				})
-			}
-			if qPrimary != "" {
-				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-					Theme:       st.t,
-					Palette:     st.p,
-					Tones:       st.tones,
-					BlockID:     st.blockID,
-					Key:         "answered-q-" + id + "-" + strconv.Itoa(idx),
-					Primary:     qPrimary,
-					RailZh:      qRail,
-					Style:       AgentMarkdownCardStyle,
-					RailStyle:   AgentMarkdownCardStyle,
-					PrimaryTone: st.tones.Secondary,
-					PrimarySize: st.qFontSize,
-					MaxLines:    4,
-				})
-			}
-		}
-		if multiQ {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(18, 18).Margin(1, 0, 0, 0).Radius(5).Center().Shrink(0).
-					Background(st.mutedChipBg).Border(0.5, st.tones.CardBorder).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).Font(st.monoFont).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-						TextColor(st.tones.Secondary).SingleLine()
-				})
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(renderQText)
-			})
-			ui.Column(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 26).Gap(6).Children(func() {
-				ctrl.renderAnsweredInputAnswers(c, st, idx, q, answers)
-			})
-		} else {
-			if headerPrimary != "" || qPrimary != "" {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(3).Children(renderQText)
-			}
-			ctrl.renderAnsweredInputAnswers(c, st, idx, q, answers)
-		}
-	})
+// AnsweredInputCardOpts describes one card of RenderAnsweredInputCard.
+type AnsweredInputCardOpts struct {
+	Palette kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	BlockID string
+	ID      string
+	Record  func() AnsweredUserInput
 }
 
 // RenderAnsweredInputCard renders a single resolved user-input Q&A card inline in the timeline.
-func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, id string, rec AnsweredUserInput) {
-	st := ctrl.buildAnsweredCardStyle(c, p, tones, tx, blockID)
-	st.reqID = id
-	st.rec = rec
-	st.transView = ctrl.resolveAnsweredTranslation(id, rec)
-	hasAnswer := answeredRecordHasAnswer(rec)
-	multiQ := len(rec.Questions) > 1
-	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Children(func() {
-		card := ui.Column(c).FillWidth().MinWidth(0).Radius(13).
-			Border(0.5, tones.CardBorder).Background(st.cardBg).Clip()
-		if !kit.UsesTouchControls(c) {
-			if st.dark {
-				card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.05)).
-					Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.16))
-			} else {
-				card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.72)).
-					Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.035))
-			}
+func (ctrl *Controller) RenderAnsweredInputCard(o AnsweredInputCardOpts) {
+	live.Sync(func() { ctrl.askAnsweredTranslation(o.ID, o.Record()) })
+	view := live.Of(func() reqTranslationView { return ctrl.answeredTranslation(o.Record()) })
+	live.From(func() AnsweredUserInput {
+		rec := o.Record()
+		rec.ExtensionOverlays = nil
+		return rec
+	}, func(rec AnsweredUserInput) {
+		a := answered{
+			writer: writer{ctrl, o.Palette, o.Tones, o.BlockID}, tx: o.Tx, dark: kit.IsDark(), mono: ctrl.host.MonoFontFamily(),
+			size: ctrl.host.ScaledDocFont(kit.FontBody), rec: rec, view: view,
+			line: o.Tones.CardBorder.Alpha(0.75), faint: o.Palette.Text.Alpha(0.04),
 		}
-		card.Children(func() {
-			ctrl.renderAnsweredInputHeader(c, st, id, len(rec.Questions), hasAnswer)
-			if len(rec.Questions) > 0 {
-				ui.Box(c).Height(0.5).FillWidth().Background(st.sepCol)
-			}
-			for i, q := range rec.Questions {
-				if i > 0 {
-					ui.Box(c).FillWidth().Padding(0, 13).Children(func() {
-						ui.Box(c).Height(0.5).FillWidth().Background(st.sepCol)
-					})
+		if a.dark {
+			a.faint = s.RGBA(255, 255, 255, 0.04)
+		}
+		a.card(o.ID)
+	})
+}
+
+func (a answered) card(id string) {
+	p := a.p
+	look := s.Of(s.Background(p.SurfaceRaised.Mix(p.Canvas, 0.58)), s.Shadow(
+		s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.72), Inset: true}, s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.035)}))
+	if a.dark {
+		look = s.Of(s.Background(p.SurfaceRaised.Alpha(0.56)), s.Shadow(
+			s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.05), Inset: true}, s.BoxShadow{Y: 1, Blur: 4, Color: s.RGBA(0, 0, 0, 0.16)}))
+	}
+	if kit.UsesTouchControls() {
+		look = s.Of(look, s.Shadow(s.BoxShadow{}))
+	}
+	line := func() { ui.Box().Style(s.Height(0.5), s.Width(s.Fill), s.Background(a.line)) }
+	ui.Column().Key("answered-input-"+id).Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(4, 0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(13), s.BorderWidth(0.5), s.BorderColor(a.tones.CardBorder), look, s.Overflow(s.Clip)).Children(func() {
+			a.head(id)
+			for i, q := range a.rec.Questions {
+				if i == 0 {
+					line()
+				} else {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(0, 13)).Children(line)
 				}
-				ctrl.renderAnsweredInputEntry(c, st, id, i, multiQ, q, rec.Answers[q.ID])
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 13, 11, 13), s.Gap(8), s.MinWidth(0)).Children(func() { a.entry(i, q) })
 			}
 		})
 	})
 }
 
-// RenderAnsweredUserInputs renders answered question cards scoped to turnID (or
-// unscoped records with an empty TurnID when turnID is "") that were not already
-// rendered inline inside a turn segment. Records scoped to another unloaded or
-// truncated turn are skipped so they never stick to the bottom of the timeline.
+// head tells how many questions there were, and whether the user answered.
+func (a answered) head(id string) {
+	n := len(a.rec.Questions)
+	replied := slices.ContainsFunc(a.rec.Questions, func(q agentproto.PendingQuestion) bool { return q.IsSecret || len(a.rec.Answers[q.ID]) > 0 })
+	ground, badge, edge := a.p.Text.Alpha(0.024), a.p.Accent.Alpha(0.085), a.p.Accent.Alpha(0.18)
+	if a.dark {
+		ground, badge, edge = s.RGBA(255, 255, 255, 0.025), a.p.Accent.Alpha(0.14), a.p.Accent.Alpha(0.24)
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(7, 13), s.Gap(6), s.Align(s.Center), s.Background(ground), s.MinWidth(0)).Children(func() {
+		if replied {
+			kit.AgentMarkReadIcon.StandardView(a.tones.Secondary).Style(s.NoShrink(true))
+		} else {
+			kit.InfoIcon.StandardView(a.tones.Tertiary).Style(s.NoShrink(true))
+		}
+		ui.Text(a.tx.AgentAskedQuestions(n)).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(a.tones.Secondary),
+			s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		a.translationState(a.tx, a.view, func() {
+			if a.rec.SessionID != "" {
+				a.translator().RequestAnsweredInputTranslation(a.rec.SessionID, id, a.rec, true)
+			}
+		})
+		if replied {
+			ui.Box().Style(s.Padding(1.5, 7), s.Radius(99), s.NoShrink(true), s.Background(badge), s.BorderWidth(0.5), s.BorderColor(edge)).Children(func() {
+				ui.Text(a.tx.AgentReqOutcomeAnswered()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(a.p.Accent), s.SingleLine(true))
+			})
+		}
+	})
+}
+
+// entry is question q, the at-th, with its answers. Several are numbered.
+func (a answered) entry(at int, q agentproto.PendingQuestion) {
+	question := func() {
+		if title := strings.TrimSpace(q.Header); title != "" && title != strings.TrimSpace(q.Question) {
+			a.text(textLook{Style: AgentMarkdownPreviewStyle, Rail: AgentMarkdownPreviewStyle, Tone: a.tones.Tertiary, Size: 11, Weight: 600, Lines: 2},
+				live.Of(func() said { words, _ := a.view().question(at, q); return words }))
+		}
+		if strings.TrimSpace(q.Question) != "" {
+			a.text(textLook{Style: AgentMarkdownCardStyle, Rail: AgentMarkdownCardStyle, Tone: a.tones.Secondary, Size: a.size, Lines: 4},
+				live.Of(func() said { _, words := a.view().question(at, q); return words }))
+		}
+	}
+	if len(a.rec.Questions) == 1 {
+		if strings.TrimSpace(q.Header+q.Question) != "" {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(3)).Children(question)
+		}
+		a.answers(at, q)
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(s.Width(18), s.Height(18), s.Margin(1, 0, 0, 0), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(a.faint), s.BorderWidth(0.5), s.BorderColor(a.tones.CardBorder)).Children(func() {
+			ui.Text(strconv.Itoa(at+1)).Style(s.Font(a.mono), s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(a.tones.Secondary), s.SingleLine(true))
+		})
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(question)
+	})
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 0, 0, 26), s.Gap(6)).Children(func() { a.answers(at, q) })
+}
+
+func (a answered) answers(at int, q agentproto.PendingQuestion) {
+	quiet := s.Of(s.AlignSelf(s.Start), s.Radius(8), s.Align(s.Center), s.Background(a.faint), s.BorderWidth(0.5), s.BorderColor(a.tones.CardBorder))
+	given := a.rec.Answers[q.ID]
+	switch {
+	case q.IsSecret:
+		ui.Row().Style(quiet, s.Padding(5, 10, 5, 8), s.Gap(6)).Children(func() {
+			kit.AgentShieldReadIcon.StandardView(a.tones.Secondary).Style(s.NoShrink(true))
+			ui.Text("••••••").Style(s.Font(a.mono), s.FontSize(a.size), s.TextColor(a.tones.Secondary), s.SingleLine(true))
+		})
+		return
+	case len(given) == 0:
+		ui.Row().Style(quiet, s.Padding(4, 9)).Children(func() {
+			ui.Text(a.tx.AgentSkipped()).Style(s.FontSize(a.size), s.TextColor(a.tones.Tertiary), s.SingleLine(true))
+		})
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Gap(6)).Children(func() {
+		for _, ans := range given {
+			a.chip(at, q, ans)
+		}
+	})
+	for _, ans := range given {
+		i := slices.IndexFunc(q.Options, func(o agentproto.PendingQuestionOption) bool {
+			return o.Label == ans && strings.TrimSpace(o.Preview) != ""
+		})
+		if i < 0 {
+			continue
+		}
+		ui.Box().Style(s.Width(s.Fill), s.Padding(6, 10), s.Margin(2, 0, 0, 0), s.Radius(8), s.Background(a.p.SurfaceSubtle),
+			s.BorderWidth(0.5), s.BorderColor(a.tones.CardBorder)).Children(func() {
+			ui.Text(strings.TrimSpace(q.Options[i].Preview)).Style(s.Font(a.mono), s.FontSize(a.host.ScaledCardMonoFont(kit.FontLabel)), s.LineHeight(1.42),
+				s.TextColor(a.tones.Secondary), s.Width(s.Fill), s.MinWidth(0), s.MaxLines(4), s.Ellipsis("…"))
+		})
+	}
+}
+
+// chip is one answer the user gave.
+func (a answered) chip(at int, q agentproto.PendingQuestion, ans string) {
+	ground, edge := a.p.SurfaceRaised, a.p.Text.Alpha(0.11)
+	if a.dark {
+		ground, edge = s.RGBA(255, 255, 255, 0.065), s.RGBA(255, 255, 255, 0.11)
+	}
+	box := ui.Row().Style(s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Padding(5, 11, 5, 8), s.Radius(8), s.Gap(6), s.Align(s.Start),
+		s.Background(ground), s.BorderWidth(0.5), s.BorderColor(edge))
+	if !a.dark && !kit.UsesTouchControls() {
+		box.Style(s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.04)}))
+	}
+	type reply struct {
+		said
+		sent bool // Rail is what the agent got
+	}
+	now := live.Of(func() reply {
+		words, sent := a.view().answer(a.tx, at, q, ans)
+		return reply{words, sent}
+	})
+	box.Children(func() {
+		ui.Box().Style(s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() { kit.AgentCheckIcon.StandardView(a.p.Accent) })
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			live.From(func() string { return now().Words }, func(words string) {
+				if md, ok := a.renderAgentMarkdown(AgentMarkdownOpts{BlockID: a.blockID, Source: words, Style: AgentMarkdownCardStyle, Tone: a.p.Text, MaxLines: 4}); ok {
+					md.Style(s.Width(s.Fill), s.MinWidth(0))
+					return
+				}
+				ui.Text(words).Style(s.FontSize(a.size), s.FontWeight(kit.WeightMedium), s.LineHeight(1.4), s.TextColor(a.p.Text),
+					s.Shrink(1), s.MinWidth(0), s.MaxLines(4), s.Ellipsis("…"))
+			})
+			live.Show(func() bool { return now().sent }, func() {
+				ui.Text(func() string { return now().Rail }).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.42), s.TextColor(a.tones.Tertiary),
+					s.Margin(2, 0, 0, 0), s.Width(s.Fill), s.MinWidth(0), s.MaxLines(4), s.Ellipsis("…"))
+			}, func() {
+				a.rail(textLook{Rail: AgentMarkdownCardStyle, Over: 4.5, Lines: 4}, func() said { return now().said })
+			})
+		})
+	})
+}
+
+// AnsweredUserInputsRenderOpts asks for the answered questions that go to
+// TurnID, or to no turn where it is empty, but for those Seen has, which the
+// timeline shows in the turn. Those of a turn that is not loaded, or cut off,
+// do not show, so that they never stick to the end of the timeline.
 type AnsweredUserInputsRenderOpts struct {
 	Palette   kit.Palette
 	Tones     kit.AgentTones
 	Tx        locales.Messages
 	BlockID   string
 	SessionID string
-	Answered  map[string]AnsweredUserInput
 	TurnID    string
-	Seen      map[string]bool
+	Answered  func() map[string]AnsweredUserInput
+	Seen      func(id string) bool
 }
 
-func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, opts AnsweredUserInputsRenderOpts) {
-	p, tones, tx, blockID, answered, turnID, seen := opts.Palette, opts.Tones, opts.Tx, opts.BlockID, opts.Answered, opts.TurnID, opts.Seen
-	if len(answered) == 0 {
-		return
-	}
+// RenderAnsweredUserInputs renders the answered questions o asks for, oldest
+// first.
+func (ctrl *Controller) RenderAnsweredUserInputs(o AnsweredUserInputsRenderOpts) {
 	type record struct {
 		id  string
 		rec AnsweredUserInput
 	}
-	var records []record
-	for id, rec := range answered {
-		if seen[id] {
-			continue
+	live.Each(func() []record {
+		var out []record
+		for id, rec := range o.Answered() {
+			if rec.TurnID != o.TurnID || o.Seen(id) {
+				continue
+			}
+			if rec.SessionID == "" {
+				rec.SessionID = o.SessionID
+			}
+			out = append(out, record{id, rec})
 		}
-		if rec.TurnID != turnID {
-			continue
-		}
-		if rec.SessionID == "" && opts.SessionID != "" {
-			rec.SessionID = opts.SessionID
-		}
-		records = append(records, record{id: id, rec: rec})
-	}
-	if len(records) == 0 {
-		return
-	}
-	sort.Slice(records, func(i, j int) bool {
-		return records[i].rec.At.Before(records[j].rec.At)
+		slices.SortFunc(out, func(a, b record) int {
+			if c := a.rec.At.Compare(b.rec.At); c != 0 {
+				return c
+			}
+			return strings.Compare(a.id, b.id)
+		})
+		return out
+	}, func(r record) string { return r.id }, func(id string, r func() record) {
+		ctrl.RenderAnsweredInputCard(AnsweredInputCardOpts{
+			Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, BlockID: o.BlockID, ID: id,
+			Record: func() AnsweredUserInput { return r().rec },
+		})
 	})
-	for _, item := range records {
-		seen[item.id] = true
-		ctrl.RenderAnsweredInputCard(c, p, tones, tx, blockID, item.id, item.rec)
-	}
 }

@@ -36,7 +36,7 @@ func (a *app) fileSaveItems(f kit.FileToSave) []kit.ActionSheetItem {
 	if !f.Known() {
 		return nil
 	}
-	tx := a.msg()
+	tx := a.tx()
 	item := func(label string, icon kit.IconRef, to saveTo) kit.ActionSheetItem {
 		return kit.ActionSheetItem{Label: label, Icon: &icon, Run: func() { a.saveFile(f, to) }}
 	}
@@ -175,7 +175,7 @@ func (n *saveNotice) progress() {
 	if n.over || n.hushed {
 		return
 	}
-	tx := n.a.msg()
+	tx := n.a.tx()
 	detail := ""
 	if done, size := n.done.Load(), n.size.Load(); size > 0 {
 		detail = tx.SaveFileProgress(kit.FormatByteSize(min(done, size)), kit.FormatByteSize(size))
@@ -191,7 +191,7 @@ func (n *saveNotice) progress() {
 
 func (n *saveNotice) finish(to saveTo, path string, saved bool, err error) {
 	n.over = true
-	tx := n.a.msg()
+	tx := n.a.tx()
 	t := ui.Toast{ID: n.id, Type: "success", Description: n.name}
 	switch {
 	case errors.Is(err, context.Canceled):

@@ -44,7 +44,7 @@ func TestReopenedDraftSideChatKeepsItsAgent(t *testing.T) {
 	sub, rpBlk := openDraftSideChat(t, a, parent, parentBlockID)
 	tt.Frame()
 	pv := a.chatCtrl().State.EnsurePaneView(sub.ID)
-	a.chatCtrl().SelectComposerEngineAndModel(a.msg(), sub, pv, "", agentproto.EngineClaude, "claude-opus-5-5", true)
+	a.chatCtrl().SelectComposerEngineAndModel(a.tx(), sub, pv, "", agentproto.EngineClaude, "claude-opus-5-5", true)
 	pv.Draft = "Keep this"
 	tt.Frame()
 

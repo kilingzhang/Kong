@@ -316,5 +316,5 @@ func (h *settingsHost) TriggerSystemPermission(targetServerID, permID, action st
 func (h *settingsHost) openRemoteMountSettings(ctx context.Context, target string) string {
 	var out kongproto.WSFSOpenSettingsOutput
 	err := h.a.gwMgr().CallServerNode(ctx, target, "wsfs.open_settings", nil, &out)
-	return kit.MountSetupResultText(h.a.msg(), h.a.gwMgr().ServerLabelOrEmpty(target), err, out)
+	return kit.MountSetupResultText(h.a.tx(), h.a.gwMgr().ServerLabelOrEmpty(target), err, out)
 }

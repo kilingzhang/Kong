@@ -1,452 +1,232 @@
 package shell
 
 import (
+	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/internal/ui/textmarks"
 	"kong/locales"
 )
 
-type trayPanelActions struct {
-	openKong              func(ui.Services)
-	toggleScreensaverItem func(ui.Services)
-	checkUpdates          func(ui.Services)
-	openSettings          func(ui.Services)
-	quitApp               func(ui.Services)
-	copyVersions          func(ui.Services)
-}
+const (
+	trayServerKey   = "tray-panel-server"
+	trayVersionsKey = "tray-panel-versions"
+)
 
-type trayPanelFrameCtx struct {
-	t              *ui.Theme
-	p              kit.Palette
-	tx             locales.Messages
-	now            time.Time
-	statusText     string
-	serverVersion  string
-	selBg          ui.Color
-	selFg          ui.Color
-	selMuted       ui.Color
-	dotBase        ui.Color
-	dotHi          ui.Color
-	dividerColor   ui.Color
-	acts           trayPanelActions
-	busy           bool
-	instant        bool
-	reduced        bool
-	moved          bool
-	versionsCopied bool
-}
-
-func (ctl *Controller) trayPanelRootTransition(noSpatial bool) ui.ElementTransition {
-	rootEnterTr := ui.ElementTransition{}
-	motion := *ctl.host.MotionPtr()
-	switch {
-	case noSpatial:
-		rootEnterTr.Duration = -1
-	case motion == int(kit.MotionNatural):
-		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
-		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
-	case motion == int(kit.MotionOverdrive):
-		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
-		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
-	default:
-		rootEnterTr.Duration = 130 * time.Millisecond
-		rootEnterTr.Ease = kit.MotionEaseOut
-		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
+// trayPanelItems are what can be chosen in the panel, from top to bottom.
+func (ctl *Controller) trayPanelItems(tx locales.Messages) []trayItem {
+	words := func(label func() string, shortcut string) func(trayRow) {
+		return func(row trayRow) { trayWords(row, label, shortcut, row.ink) }
 	}
-	return rootEnterTr
-}
-
-func (ctl *Controller) bindTrayPanelShortcuts(c *ui.Context, tx locales.Messages, acts trayPanelActions) {
-	openKong, toggleScreensaverItem, checkUpdates := acts.openKong, acts.toggleScreensaverItem, acts.checkUpdates
-	openSettings, quitApp, copyVersions := acts.openSettings, acts.quitApp, acts.copyVersions
-	c.OnShortcut(0, ui.KeyDown, func() { ctl.trayMoveSelection(1) })
-	c.OnShortcut(0, ui.KeyUp, func() { ctl.trayMoveSelection(-1) })
-	c.OnShortcut(0, ui.KeyRight, func() {
-		if (!ctl.TrayPanel.SubOpen || !ctl.TrayPanel.SubKeyboard) && ctl.TrayPanel.Selected == 0 {
-			ctl.openTraySubmenu(true)
+	screensaver := func() string {
+		if ctl.Screensaver.Open {
+			return tx.TrayExitScreensaver()
 		}
-	})
-	c.OnShortcut(0, ui.KeyLeft, func() {
-		if ctl.TrayPanel.SubOpen {
-			ctl.TrayPanel.Keyboard = true
-			ctl.TrayPanel.Selected = 0
-			ctl.closeTraySubmenu()
-		}
-	})
-	c.OnShortcut(0, ui.KeyBackspace, func() {
-		if ctl.TrayPanel.SubOpen {
-			ctl.TrayPanel.Keyboard = true
-			ctl.TrayPanel.Selected = 0
-			ctl.closeTraySubmenu()
-		}
-	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if ctl.TrayPanel.SubOpen {
-			ctl.TrayPanel.Keyboard = true
-			ctl.TrayPanel.Selected = 0
-			ctl.closeTraySubmenu()
-			return
-		}
-		ctl.CloseTrayPanel()
-	})
-	activateSelected := func() {
-		if ctl.TrayPanel.SubOpen && ctl.TrayPanel.SubKeyboard {
-			subItems := ctl.traySubmenuActions(tx)
-			idx := ctl.TrayPanel.SubSelected
-			if idx >= 0 && idx < len(subItems) && !subItems[idx].disabled {
-				subItems[idx].activate(c.Services())
-			}
-			return
-		}
-		switch ctl.TrayPanel.Selected {
-		case 0:
-			ctl.CloseTrayPanel()
-			ctl.host.ShowDevicesSettings()
-		case 1:
-			copyVersions(c.Services())
-		case 2:
-			openKong(c.Services())
-		case 3:
-			toggleScreensaverItem(c.Services())
-		case 4:
-			checkUpdates(c.Services())
-		case 5:
-			openSettings(c.Services())
-		case 6:
-			quitApp(c.Services())
-		}
+		return tx.MenuScreensaver()
 	}
-	c.OnShortcut(0, ui.KeyEnter, activateSelected)
-	c.OnShortcut(0, ui.KeySpace, activateSelected)
-	if mods, key, ok := ctl.host.ShortcutBindingFor("client.screensaver"); ok {
-		c.OnShortcut(mods, key, func() { toggleScreensaverItem(c.Services()) })
+	update := func() string {
+		if ctl.Updater.Phase == UpdatePhaseReady {
+			return tx.MenuRestartToUpdate()
+		}
+		return tx.MenuCheckUpdates()
 	}
-	c.OnShortcut(ui.Super, ui.KeyComma, func() { openSettings(c.Services()) })
-	c.OnShortcut(ui.Super, ui.KeyQ, func() { quitApp(c.Services()) })
-}
-
-func (ctl *Controller) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []trayMenuItemSpec {
-	tx, statusText := fc.tx, fc.statusText
-	dotBase, dotHi, busy := fc.dotBase, fc.dotHi, fc.busy
-	noSpatial := fc.instant || fc.reduced
-	openKong, toggleScreensaverItem, checkUpdates := fc.acts.openKong, fc.acts.toggleScreensaverItem, fc.acts.checkUpdates
-	openSettings, quitApp := fc.acts.openSettings, fc.acts.quitApp
-	screensaverLabel := tx.MenuScreensaver()
-	if ctl.Screensaver.Open {
-		screensaverLabel = tx.TrayExitScreensaver()
-	}
-	screensaverShortcut := ctl.host.ShortcutDisplayFor("client.screensaver")
-	updateLabel := tx.MenuCheckUpdates()
-	if ctl.Updater.Phase == UpdatePhaseReady {
-		updateLabel = tx.MenuRestartToUpdate()
-	}
-	updateShortcut := ctl.host.ShortcutDisplayFor("client.update.check")
-	motion := *ctl.host.MotionPtr()
-	return []trayMenuItemSpec{
+	return []trayItem{
 		{
-			key:          "tray-panel-server",
-			label:        tx.ServerTitle(),
-			height:       trayHeroRowHeight,
-			dividerAfter: 4,
-			activate: func(ui.Services) {
+			key: trayServerKey, label: live.Just(tx.ServerTitle()), height: trayHeroRowHeight, ends: true,
+			do:   ctl.trayDevices,
+			draw: func(row trayRow) { ctl.trayServerRow(row, tx) },
+		},
+		{key: trayVersionsKey, label: live.Just(tx.ServerCopyVersions()), do: func() {
+			ctl.trayCopy(trayVersionsKey, ctl.VersionClipboardText(tx.ServerNotStarted()))
+		}},
+		{
+			key: "tray-panel-open", label: live.Just(tx.TrayOpenKong()), height: trayActionRowHeight,
+			do: func() {
 				ctl.CloseTrayPanel()
-				ctl.host.ShowDevicesSettings()
+				ctl.host.OpenMainWindow()
 			},
-			render: func(b ui.Element, hovered bool, selAmt, _ float32, fg, muted, _, _ ui.Color) {
-				dot := dotBase.Mix(dotHi, selAmt)
-				dotHalo := dot.Alpha(0.22 + 0.08*selAmt)
-				chevTarget := float32(0)
-				if hovered || ctl.TrayPanel.SubOpen {
-					chevTarget = 1.5
-				}
-				var chevronShift float32
-				if noSpatial {
-					chevronShift = b.Jump("chev-x", chevTarget)
-				} else {
-					chevronShift = b.AnimateTo("chev-x", chevTarget, kit.MotionMicroAnim(kit.MotionMode(motion)))
-				}
-				b.Padding(0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Image(c, ctl.CurrentAppIconBadge()).Size(32, 32)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.ServerTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).SingleLine().TextColor(fg)
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							ctl.trayStatusDot(c, dot, dotHalo, busy)
-							ui.Text(c, statusText).FontSize(kit.FontCaption).SingleLine().TextColor(muted)
-						})
-					})
-					ui.Box(c).Translate(chevronShift, 0).Center().Children(func() {
-						kit.ForwardIcon.StandardView(c, muted)
-					})
-				})
-			},
+			draw: words(live.Just(tx.TrayOpenKong()), ""),
 		},
 		{
-			key:      "tray-panel-open",
-			label:    tx.TrayOpenKong(),
-			height:   trayActionRowHeight,
-			activate: openKong,
-			render: func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-				trayActionContent(c, b, tx.TrayOpenKong(), "", fg, muted)
-			},
+			key: "tray-panel-screensaver", label: screensaver, height: trayActionRowHeight, ends: true,
+			do: ctl.trayScreensaver, draw: words(screensaver, ctl.host.ShortcutDisplayFor("client.screensaver")),
 		},
 		{
-			key:          "tray-panel-screensaver",
-			label:        screensaverLabel,
-			height:       trayActionRowHeight,
-			dividerAfter: 4,
-			activate:     toggleScreensaverItem,
-			render: func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-				trayActionContent(c, b, screensaverLabel, screensaverShortcut, fg, muted)
+			key: "tray-panel-updates", label: update, height: trayActionRowHeight,
+			do: func() {
+				ctl.CloseTrayPanel()
+				ctl.TriggerTrayUpdateAction()
 			},
+			draw: words(update, ctl.host.ShortcutDisplayFor("client.update.check")),
 		},
 		{
-			key:      "tray-panel-updates",
-			label:    updateLabel,
-			height:   trayActionRowHeight,
-			activate: checkUpdates,
-			render: func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-				trayActionContent(c, b, updateLabel, updateShortcut, fg, muted)
-			},
+			key: "tray-panel-settings", label: live.Just(tx.SettingsEllipsis()), height: trayActionRowHeight, ends: true,
+			do: ctl.traySettings, draw: words(live.Just(tx.SettingsEllipsis()), "⌘,"),
 		},
 		{
-			key:          "tray-panel-settings",
-			label:        tx.SettingsEllipsis(),
-			height:       trayActionRowHeight,
-			dividerAfter: 4,
-			activate:     openSettings,
-			render: func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-				trayActionContent(c, b, tx.SettingsEllipsis(), "⌘,", fg, muted)
-			},
-		},
-		{
-			key:      "tray-panel-quit",
-			label:    tx.TrayQuitKong(),
-			height:   trayActionRowHeight,
-			activate: quitApp,
-			render: func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-				trayActionContent(c, b, tx.TrayQuitKong(), "⌘Q", fg, muted)
-			},
+			key: "tray-panel-quit", label: live.Just(tx.TrayQuitKong()), height: trayActionRowHeight,
+			do: ctl.trayQuit, draw: words(live.Just(tx.TrayQuitKong()), "⌘Q"),
 		},
 	}
 }
 
-func (ctl *Controller) renderTrayPanelRootBody(
-	c *ui.Context, rootCol ui.Element, st *traySelectionState,
-	fc *trayPanelFrameCtx, fullSpecs []trayMenuItemSpec,
-) (float32, float32, []float32) {
-	p, tx, serverVersion := fc.p, fc.tx, fc.serverVersion
-	selFg, selMuted, dividerColor := fc.selFg, fc.selMuted, fc.dividerColor
-	instant, reduced, moved := fc.instant, fc.reduced, fc.moved
-	noSpatial := instant || reduced
-	copyVersions := fc.acts.copyVersions
-	rootKeyForPill := [6]int{0, 2, 3, 4, 5, 6}
-	pillForRootKey := func(k int) int {
-		switch k {
-		case 0:
-			return 0
-		case 2:
-			return 1
-		case 3:
-			return 2
-		case 4:
-			return 3
-		case 5:
-			return 4
-		case 6:
-			return 5
-		default:
-			return -1
-		}
-	}
+func (ctl *Controller) trayDevices() {
+	ctl.CloseTrayPanel()
+	ctl.host.ShowDevicesSettings()
+}
 
-	var (
-		selPos   float32
-		selAlpha float32
-		pressAmt = make([]float32, len(fullSpecs))
-		btns     = make([]ui.Element, len(fullSpecs))
-	)
+func (ctl *Controller) trayScreensaver() {
+	ctl.CloseTrayPanel()
+	ctl.ToggleScreensaver()
+}
 
-	rootCol.Children(func() {
-		hovered := make([]bool, len(fullSpecs))
-		pressed := make([]bool, len(fullSpecs))
-		hoveredSlot := -1
+func (ctl *Controller) traySettings() {
+	ctl.CloseTrayPanel()
+	ctl.host.OpenSettingsFromTray()
+}
 
-		// Helper to create one full-row button and wire hover/click/press.
-		makeFullRow := func(slot int) ui.Element {
-			item := fullSpecs[slot]
-			b := ui.ButtonBase(c.Key(item.key)).
-				Bind(&st.handles[slot]).
-				Label(item.label).
-				Height(item.height).
-				FillWidth().
-				Shrink(0).
-				Radius(trayRowRadius)
-			rk := rootKeyForPill[slot]
-			it := item
-			b.OnClick(func() {
-				ctl.TrayPanel.Keyboard = false
-				ctl.TrayPanel.SubKeyboard = false
-				ctl.TrayPanel.Selected = rk
-				it.activate(c.Services())
-			})
-			if b.Hovered() {
-				hovered[slot] = true
-				hoveredSlot = slot
-			}
-			if b.Pressed() {
-				pressed[slot] = true
-			}
-			btns[slot] = b
-			return b
-		}
+func (ctl *Controller) trayQuit() {
+	ctl.CloseTrayPanel()
+	ctl.host.QuitFromTray()
+}
 
-		// Zone 0: Mini-Triage Urgent Strip (only when attention items exist)
-		if ctl.renderTrayTriageSection(c, fc) {
-			ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-		}
-
-		// Zone 1: Kong Server >
-		makeFullRow(0)
-		if hovered[0] && moved {
-			ctl.openTraySubmenu(false)
-		}
-		if hovered[0] && ctl.TrayPanel.SubOpen {
-			ctl.TrayPanel.subCloseAt = time.Time{}
-		}
-		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-
-		// Zone 2: Passive Version Info Metadata Block + Compact Inline CopyButton
-		versionRow := ui.Row(c.Key("tray-version-block")).
-			Height(trayVersionRowHeight).
-			FillWidth().
-			Shrink(0).
-			Padding(0, 9).
-			Gap(8).
-			AlignItems(ui.Center)
-		var copyBtn ui.Element
-		versionRow.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				trayPanelVersionRow(c, p.Text, p.Muted, "Kong", ctl.AppVersion())
-				trayPanelVersionRow(c, p.Text, p.Muted, "Kong Server", serverVersion)
-			})
-			copyBtn = ui.ButtonBase(c.Key("tray-panel-versions")).
-				Label(tx.ServerCopyVersions()).
-				Tooltip(tx.ServerCopyVersions()).
-				Shrink(0).
-				Radius(trayRowRadius).
-				Center().
-				OnClick(func() {
-					ctl.TrayPanel.Keyboard = false
-					ctl.TrayPanel.SubKeyboard = false
-					ctl.TrayPanel.Selected = 1
-					copyVersions(c.Services())
-				})
+// trayServerRow is the server and how it is, the row that opens its menu.
+func (ctl *Controller) trayServerRow(row trayRow, tx locales.Messages) {
+	still, over := kit.MotionContextDisabled(), kit.Over(row.el)
+	now := live.Every(time.Second, nil)
+	points := kit.Moving(func() float32 { return kit.MapBoolFloat(over() || ctl.TrayPanel.SubOpen, 1.5, 0) }, kit.MotionMicroAnim(kit.MotionContextMode()), still)
+	row.el.Style(s.Gap(10))
+	ui.Image(live.Of(ctl.CurrentAppIconBadge)).Style(s.Width(32), s.Height(32))
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+		ui.Text(tx.ServerTitle()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.SingleLine(true), s.TextColor(row.ink))
+		ui.Row().Style(s.Gap(5)).Children(func() {
+			ctl.trayStatusDot(row)
+			ui.Text(live.Of(func() string { return trayServerStatus(ctl.host.TrayServerSnapshot(), tx, now()) })).
+				Style(s.FontSize(kit.FontCaption), s.SingleLine(true), s.TextColor(row.faint))
 		})
-
-		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-		ctl.renderTrayResources(c, fc)
-		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-
-		if ctl.renderTrayRemoteDesktops(c, fc) {
-			ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-		}
-
-		// Zone 3a: Open Kong & Screensaver
-		makeFullRow(1)
-		makeFullRow(2)
-		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-
-		// Zone 3b: Check for Updates… & Settings…
-		makeFullRow(3)
-		makeFullRow(4)
-		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
-
-		// Zone 4: Quit Kong
-		makeFullRow(5)
-
-		// Determine active full-row pill slot (passive version block never gets full-row pill!).
-		activeSlot := -1
-		switch {
-		case ctl.TrayPanel.SubOpen:
-			activeSlot = 0
-		case ctl.TrayPanel.Keyboard:
-			activeSlot = pillForRootKey(ctl.TrayPanel.Selected)
-		case hoveredSlot >= 0:
-			activeSlot = hoveredSlot
-			ctl.TrayPanel.Selected = rootKeyForPill[hoveredSlot]
-		}
-
-		// Check cross-section glide eligibility: only Slots 1 <-> 2 and Slots 3 <-> 4 share a section without dividers.
-		canGlide := func(from, to int) bool {
-			return traySameSection(fullSpecs, from, to)
-		}
-		selPos, selAlpha = ctl.stepTraySelectionAnim(rootCol, st, activeSlot, canGlide, instant, reduced, noSpatial)
-
-		for i, item := range fullSpecs {
-			pressAmt[i] = applyTrayRowPress(btns[i], pressed[i], false, noSpatial)
-			selAmt := trayRowSelAmt(i, selPos, selAlpha, false)
-			fg := p.Text.Mix(selFg, selAmt)
-			muted := p.Muted.Mix(selMuted, selAmt)
-			it := item
-			slot := i
-			btns[slot].Children(func() {
-				it.render(btns[slot], hovered[slot], selAmt, pressAmt[slot], fg, muted, ui.Color{}, ui.Color{})
-			})
-		}
-
-		ctl.renderTrayVersionCopyButton(c, copyBtn, fc)
 	})
-	return selPos, selAlpha, pressAmt
+	ui.Box().Style(s.X(points.Get), s.Align(s.Center), s.Justify(s.Center)).Children(func() { kit.ForwardIcon.StandardView(row.faint) })
 }
 
-func (ctl *Controller) renderTrayVersionCopyButton(c *ui.Context, copyBtn ui.Element, fc *trayPanelFrameCtx) {
-	t, p, tx := fc.t, fc.p, fc.tx
-	selBg, selFg, versionsCopied := fc.selBg, fc.selFg, fc.versionsCopied
-	noSpatial := fc.instant || fc.reduced
-	copyHover := copyBtn.Hovered()
-	copyPressTarget := kit.BoolToFloat(copyBtn.Pressed())
-	var copyPress float32
-	if noSpatial {
-		copyPress = copyBtn.Jump("copy-press", copyPressTarget)
-	} else {
-		anim := kit.MotionPressReleaseAnim(kit.MotionMode(*ctl.host.MotionPtr()))
-		if copyBtn.Pressed() {
-			anim = kit.MotionPressDownAnim(kit.MotionMode(*ctl.host.MotionPtr()))
-		}
-		copyPress = copyBtn.AnimateTo("copy-press", copyPressTarget, anim)
+// trayStatusDot is the light beside the server's name, bright enough to be seen
+// on the mark as well.
+func (ctl *Controller) trayStatusDot(row trayRow) {
+	still := kit.MotionContextDisabled()
+	on, much, plain := s.Hex("#ffffff"), float32(0.30), float32(0.72)
+	if textmarks.ContrastRatio(on, row.mark.bg) < 2.6 {
+		on, much, plain = s.Hex("#000000"), 0.25, 0.58
 	}
-	if copyPress > 0.001 {
-		s := 1 - 0.06*copyPress
-		copyBtn.Scale(s, s)
+	type light struct {
+		color, halo s.Color
+		busy        bool
 	}
-	if !noSpatial {
-		copyBtn.Transition(ui.ElementTransition{Size: true, Colors: true, Duration: 140 * time.Millisecond, Ease: kit.MotionEaseOut})
-	}
-	copyKeyFocused := !ctl.TrayPanel.SubOpen && ctl.TrayPanel.Keyboard && ctl.TrayPanel.Selected == 1
-	if versionsCopied {
-		copyBtn.Height(22).Padding(0, 8).Radius(11).Gap(4).Background(p.Success.Alpha(0.12)).Children(func() {
-			kit.ApplyIconSwapTransition(c, kit.CopiedIcon.StandardView(c, p.Success))
-			ui.Text(c, tx.ServerCopied()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().TextColor(p.Success)
-		})
-	} else {
-		bg := ui.Transparent
-		iconCol := p.Muted
-		switch {
-		case copyKeyFocused:
-			bg = selBg
-			iconCol = selFg
-		case copyHover:
-			if t.Dark {
-				bg = ui.RGBA(255, 255, 255, 0.11)
-			} else {
-				bg = p.Text.Alpha(0.08)
+	ui.Box().Style(s.Width(10), s.Height(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.DynamicOn(live.Of(func() light {
+			snap, chosen := ctl.host.TrayServerSnapshot(), row.chosen()
+			color, marked := row.p.Muted, row.p.Text.Alpha(plain)
+			switch {
+			case snap.Transition != "":
+				color = row.p.Warning
+				marked = color.Mix(on, much)
+			case snap.Connected:
+				color = row.p.Success
+				marked = color.Mix(on, much)
 			}
-			iconCol = p.Text
+			color = color.Mix(marked, chosen)
+			return light{color, color.Alpha(0.22 + 0.08*chosen), snap.Transition != ""}
+		}), func(l light) { kit.RenderPixelStateDot(8, l.color, l.halo, l.busy, still) })
+	})
+}
+
+// trayServerStatus says how the server is: for how long it runs, or why it does
+// not.
+func trayServerStatus(snap TrayServerSnapshot, tx locales.Messages, now time.Time) string {
+	switch {
+	case snap.Transition == "stopping":
+		return tx.ServerStopping()
+	case snap.Transition != "":
+		return tx.SidebarConnecting()
+	case snap.Connected:
+		if !snap.StartedAt.IsZero() && now.After(snap.StartedAt) {
+			return tx.ServerRunning() + " · " + kit.FormatUptimeAt(snap.StartedAt, now)
 		}
-		copyBtn.Size(26, 26).Background(bg).Children(func() {
-			kit.ApplyIconSwapTransition(c, kit.CopyIcon.StandardView(c, iconCol))
+		return tx.ServerRunning()
+	case snap.LastError != "":
+		first, _, _ := strings.Cut(strings.TrimSpace(pathfmt.ShortenHomeInText(snap.LastError)), "\n")
+		return strings.TrimSpace(first)
+	}
+	return tx.ServerStopped()
+}
+
+// renderTrayVersions shows the versions of the app and the server, and the
+// button that copies them.
+func (ctl *Controller) renderTrayVersions(p kit.Palette, tx locales.Messages, it trayItem) {
+	line := func(name string, version func() string) {
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			ui.Text(name).Style(s.Width(70), s.NoShrink(true), s.SingleLine(true), s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+			ui.Text(version).Style(s.FontSize(kit.FontCaption), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.TextColor(p.Text))
 		})
 	}
+	ui.Row().Style(s.Height(trayVersionRowHeight), s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 9), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			line("Kong", live.Just(ctl.AppVersion()))
+			line("Kong Server", live.Of(func() string {
+				if v := ctl.host.TrayServerSnapshot().Version; v != "" {
+					return v
+				}
+				return tx.ServerNotStarted()
+			}))
+		})
+		ctl.trayCopyButton(p, tx, it)
+	})
+}
+
+func (ctl *Controller) trayCopyButton(p kit.Palette, tx locales.Messages, it trayItem) {
+	tp, mark, still := &ctl.TrayPanel, trayMarkColors(kit.IsDark(), p), kit.MotionContextDisabled()
+	hover := p.Text.Alpha(0.08)
+	if kit.IsDark() {
+		hover = s.RGBA(255, 255, 255, 0.11)
+	}
+	copied := live.Of(func() bool { return tp.copied == it.key })
+	chosen := live.Of(func() bool { return !tp.SubOpen && tp.Keyboard && tp.Selected == 1 })
+	btn := ui.ButtonBase().Key(it.key).Label(live.Of(it.label)).Tooltip(live.Of(it.label)).OnClick(it.do)
+	over := kit.Over(btn)
+	btn.Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Dynamic(func() s.Attr {
+		if copied() {
+			return s.Of(s.Height(22), s.Padding(0, 8), s.Radius(11), s.Gap(4), s.Background(p.Success.Alpha(0.12)))
+		}
+		look := s.Of(s.Width(26), s.Height(26), s.Radius(trayRowRadius))
+		switch {
+		case chosen():
+			look = s.Of(look, s.Background(mark.bg))
+		case over():
+			look = s.Of(look, s.Background(hover))
+		}
+		return look
+	}))
+	if !still {
+		btn.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.MotionEaseOut}, Size: true, Colors: true, Radius: true}))
+	}
+	kit.ApplyInteractivePressScale(btn, 0.94, 0.94, still)
+	btn.Children(func() {
+		kit.SwappingIcon(copied, func() {
+			kit.CopyIcon.StandardView(func() s.Color {
+				switch {
+				case chosen():
+					return mark.fg
+				case over():
+					return p.Text
+				}
+				return p.Muted
+			})
+		}, func() { kit.CopiedIcon.StandardView(p.Success) })
+		ui.Show(copied, func() {
+			ui.Text(tx.ServerCopied()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.SingleLine(true), s.TextColor(p.Success))
+		})
+	})
 }

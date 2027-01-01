@@ -1,716 +1,485 @@
 package sidebar
 
 import (
-	"fmt"
+	"cmp"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-type decisionDeckRenderCtx struct {
-	t            *ui.Theme
-	p            kit.Palette
-	tones        kit.AgentTones
-	sideTones    kit.AgentSidebarTones
-	surf         kit.AgentSurfaceSpec
-	statusColors kit.SidebarSessionColors
-	tx           locales.Messages
-	queue        []agentproto.Session
-	curIdx       int
-	sess         agentproto.Session
-	proj         agentproto.Project
-	hasProj      bool
-	prev         SessionPreview
-	touch        bool
+// deck is what the Decision Deck shows while it is open: the chats that wait for
+// the user, and the place of the one it is at.
+type deck struct {
+	queue []agentproto.Session
+	at    int
 }
 
-// RenderDecisionDeckOverlay draws the centered Decision Deck overlay above the main workspace.
-func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	tx := s.h.Tx(c)
-	tones := kit.AgentChatTones(s.h.Material(), t, p)
-	surf := s.h.AgentSurfaces(t, p)
+// deckPen draws the Decision Deck.
+type deckPen struct {
+	*pen
+	tones kit.AgentTones
+}
 
-	kit.DialogBase(c.Key("decision-deck"), &s.palette.DecisionDeck.Open, func(backdrop, panel ui.Element) {
-		touch := s.h.UseTouchUI(c)
-		sheet, sheetMaxH := s.h.ConfigureAdaptiveDialog(c, backdrop, panel, 520)
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.38))
-		if !sheet {
-			vp := s.h.Viewport()
-			backdrop.Justify(ui.Start).
-				Padding(max(float32(60), vp.SafeTop+18), max(float32(16), vp.SafeRight+8), max(float32(16), vp.SafeBottom+8), max(float32(16), vp.SafeLeft+8))
-		}
-		panel.Column().Clip().Background(surf.PopoverBg).Label(tx.DecisionDeckTitle())
-		if !sheet {
-			panel.Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.34))
-		} else {
-			panel.Shadow(0, -4, 20, 0, ui.RGBA(0, 0, 0, 0.24))
-		}
-		s.h.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14,
+// RenderDecisionDeckOverlay draws the Decision Deck over the window while it is
+// open.
+func (ctl *Controller) RenderDecisionDeckOverlay(p kit.Palette) {
+	d := ctl.pen(p)
+	shadow := s.BoxShadow{Y: 16, Blur: 40, Color: s.RGBA(0, 0, 0, .34)}
+	if kit.IsPhoneWorkspace() {
+		shadow = s.BoxShadow{Y: -4, Blur: 20, Color: s.RGBA(0, 0, 0, .24)}
+	}
+	kit.Dialog(live.Field(func() *bool { return &ctl.palette.DecisionDeck.Open }), kit.DialogOpts{
+		Key: "decision-deck", Title: d.tx.DecisionDeckTitle(), Width: 520, Radius: 14, Ground: d.surf.PopoverBg, Edge: d.surf.PopoverBorder,
+		Shade: .38, Shadow: shadow, High: true, Head: 52, Shut: ctl.CloseDecisionDeck,
+	}, func(panel ui.Element, room kit.DialogRoom) {
+		v := &deckPen{pen: d, tones: kit.AgentChatTones(ctl.h.Material(), d.t, p)}
+		live.Sync(func() {
+			ctl.deck.queue = ctl.decisionDeckQueue()
+			ctl.deck.at = ctl.syncDecisionDeckSelection(ctl.deck.queue)
 		})
-
-		if !s.palette.DecisionDeck.Open {
-			kit.ClearPhoneModalUnderlayProgress(c, "dlg:decision-deck")
-			return
-		}
-		if s.h.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: "decision-deck", Sheet: sheet, Open: &s.palette.DecisionDeck.Open, OnDismiss: s.CloseDecisionDeck,
-			BaseAlpha: 0.38, BorderColor: surf.PopoverBorder, DragHeaderHeight: 52, TrackUnderlay: true,
-		}) {
-			return
-		}
-
-		queue := s.decisionDeckQueue()
-		curIdx := s.syncDecisionDeckSelection(queue)
-		dc := decisionDeckRenderCtx{
-			t:            t,
-			p:            p,
-			tones:        tones,
-			sideTones:    kit.AgentSidebarTextTones(t, p),
-			surf:         surf,
-			statusColors: kit.SidebarSessionStatusColors(t.Dark),
-			tx:           tx,
-			queue:        queue,
-			curIdx:       curIdx,
-			touch:        touch,
-		}
-		if curIdx >= 0 && curIdx < len(queue) {
-			dc.sess = queue[curIdx]
-			dc.proj, dc.hasProj = s.h.FindProject(dc.sess.ProjectID)
-			dc.prev = s.h.SessionPreviewInfo(dc.sess.ID)
-		}
-
-		panel.Children(func() {
-			s.renderDecisionDeckHeader(c, dc)
-			ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
-			if len(dc.queue) == 0 {
-				s.renderDecisionDeckAllClear(c, dc)
-				c.OnWindowShortcut(0, ui.KeyEscape, func() { s.CloseDecisionDeck() })
-				return
+		v.head()
+		v.edge()
+		live.Show(func() bool { return len(ctl.deck.queue) == 0 }, v.allClear)
+		live.Each(func() []*agentproto.Session {
+			if at := ctl.deck.at; at >= 0 && at < len(ctl.deck.queue) {
+				return []*agentproto.Session{&ctl.deck.queue[at]}
 			}
-			body := ui.Scroll(c.Key("decision-deck-scroll")).FillWidth().Shrink(1).TrackScroll(&s.palette.DecisionDeck.Scroll)
-			if sheet && sheetMaxH > 0 {
-				body.MaxHeight(sheetMaxH)
-			} else {
-				body.MaxHeight(520)
+			return nil
+		}, func(sess *agentproto.Session) string { return sess.ID }, func(id string, sess func() *agentproto.Session) {
+			card := &deckCard{deckPen: v, id: id, sess: sess, now: live.Memo(func() asked {
+				return asked{id: id, unread: sess().HasUnread, SessionPreview: ctl.h.SessionPreviewInfo(id)}
+			})}
+			most := func() float32 { return 520 }
+			if room.Sheet {
+				most = room.Height
 			}
-			inputFocused := false
-			body.Children(func() {
-				inputFocused = s.renderDecisionDeckCardBody(c, dc)
-			})
-			if !dc.touch {
-				s.renderDecisionDeckShortcutFooter(c, dc)
+			ui.ScrollView().Style(wide, s.Shrink(1), s.MinHeight(0), s.MaxHeight(most)).Children(card.draw)
+			if !d.touch {
+				card.hints()
 			}
-			s.bindDecisionDeckShortcuts(c, dc, inputFocused)
+			card.keys(panel)
 		})
 	})
 }
 
-func (s *Controller) renderDecisionDeckHeader(c *ui.Context, dc decisionDeckRenderCtx) {
-	tx, p, tones, surf := dc.tx, dc.p, dc.tones, dc.surf
-	ui.Row(c.Key("decision-deck-hdr")).FillWidth().Height(46).Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.DecisionDeckTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-		if len(dc.queue) > 0 {
-			ui.Box(c).Padding(2, 7).Radius(99).
-				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-				ui.Text(c, tx.DecisionDeckCounter(dc.curIdx+1, len(dc.queue))).
-					FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-			})
-		}
-		ui.Spacer(c)
-		if len(dc.queue) > 1 {
-			prevBtn := ui.ButtonBase(c.Key("decision-deck-prev")).Size(26, 26).Radius(6).Center().Shrink(0).
-				Label(tx.DecisionDeckPrev()).Tooltip(tx.DecisionDeckPrev())
-			if prevBtn.Pressed() {
-				prevBtn.Background(p.Pressed)
-			} else if prevBtn.Hovered() {
-				prevBtn.Background(p.Hover)
-			}
-			prevBtn.Children(func() {
-				kit.BackIcon.DrawView(c, 12, tones.Secondary, 0, true)
-			})
-			prevBtn.OnClick(func() { s.stepDecisionDeck(dc.queue, -1) })
+func (v *deckPen) edge() {
+	ui.Box().Style(wide, stays, s.Height(.5), s.Background(v.surf.PopoverBorder))
+}
 
-			nextBtn := ui.ButtonBase(c.Key("decision-deck-next")).Size(26, 26).Radius(6).Center().Shrink(0).
-				Label(tx.DecisionDeckNext()).Tooltip(tx.DecisionDeckNext())
-			if nextBtn.Pressed() {
-				nextBtn.Background(p.Pressed)
-			} else if nextBtn.Hovered() {
-				nextBtn.Background(p.Hover)
-			}
-			nextBtn.Children(func() {
-				kit.ForwardIcon.DrawView(c, 12, tones.Secondary, 0, true)
+// box is the ground of a part of a card.
+func (v *deckPen) box(pad ...float32) ui.Element {
+	return ui.Column().Style(wide, s.Padding(pad[0], pad[1:]...), s.Radius(8), s.Background(v.surf.SegmentTrackBg), s.BorderWidth(.5), s.BorderColor(v.surf.PopoverBorder))
+}
+
+func (v *deckPen) head() {
+	ctl, tx := v.ctl, v.tx
+	n := live.Of(func() int { return len(ctl.deck.queue) })
+	icon := func(label string, press func(), draw func(tone s.Color)) {
+		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(
+			s.Width(26), s.Height(26), s.Radius(6), centre, stays, kit.Hovered(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed)),
+		).OnClick(press)
+		btn.Children(func() { draw(v.tones.Secondary) })
+	}
+	ui.Row().Style(wide, s.Height(46), stays, s.Padding(0, 14), s.Gap(8)).Children(func() {
+		v.line(tx.DecisionDeckTitle(), kit.FontReading, kit.WeightStrong, v.p.Text).Style(stays)
+		live.Show(func() bool { return n() > 0 }, func() {
+			ui.Box().Style(s.Padding(2, 7), s.Radius(99), s.Background(v.surf.SegmentTrackBg), s.BorderWidth(.5), s.BorderColor(v.surf.PopoverBorder), stays).Children(func() {
+				v.line(live.Of(func() string { return tx.DecisionDeckCounter(ctl.deck.at+1, len(ctl.deck.queue)) }), kit.FontCaption, kit.WeightMedium, v.tones.Secondary).Style(digits)
 			})
-			nextBtn.OnClick(func() { s.stepDecisionDeck(dc.queue, 1) })
-		}
-		if len(dc.queue) > 0 {
-			openBtn := ui.ButtonBase(c.Key("decision-deck-open-session")).Height(26).Padding(0, 9).Radius(6).Center().Shrink(0).
-				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Label(tx.DecisionDeckOpenSession())
-			if openBtn.Pressed() {
-				openBtn.Background(p.Pressed)
-			} else if openBtn.Hovered() {
-				openBtn.Background(p.Hover)
-			}
-			openBtn.Children(func() {
-				ui.Text(c, tx.DecisionDeckOpenSession()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-			})
-			openBtn.OnClick(func() {
-				s.h.SetCompactSidebarOpen(false)
-				s.h.EnterPhoneThreadView()
-				s.h.BindActivePaneToSession(dc.sess.ID)
-				s.CloseDecisionDeck()
-			})
-		}
-		closeBtn := ui.ButtonBase(c.Key("decision-deck-close")).Size(26, 26).Radius(6).Center().Shrink(0).
-			Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-		if closeBtn.Pressed() {
-			closeBtn.Background(p.Pressed)
-		} else if closeBtn.Hovered() {
-			closeBtn.Background(p.Hover)
-		}
-		closeBtn.Children(func() {
-			kit.CloseIcon.StandardView(c, tones.Secondary)
 		})
-		closeBtn.OnClick(func() { s.CloseDecisionDeck() })
+		ui.Spacer()
+		live.Show(func() bool { return n() > 1 }, func() {
+			icon(tx.DecisionDeckPrev(), func() { ctl.stepDecisionDeck(ctl.deck.queue, -1) }, func(tone s.Color) { kit.BackIcon.DrawView(12, tone, 0, true) })
+			icon(tx.DecisionDeckNext(), func() { ctl.stepDecisionDeck(ctl.deck.queue, 1) }, func(tone s.Color) { kit.ForwardIcon.DrawView(12, tone, 0, true) })
+		})
+		live.Show(func() bool { return n() > 0 }, func() {
+			v.actButton(actSize{high: 26, pad: 9, radius: 6, font: kit.FontLabel}, act{label: tx.DecisionDeckOpenSession(), run: ctl.openFromDeck})
+		})
+		icon(tx.UsageClose(), ctl.CloseDecisionDeck, func(tone s.Color) { kit.CloseIcon.StandardView(tone) })
 	})
 }
 
-func (s *Controller) renderDecisionDeckAllClear(c *ui.Context, dc decisionDeckRenderCtx) {
-	tx, p, tones := dc.tx, dc.p, dc.tones
-	ui.Column(c.Key("decision-deck-empty")).FillWidth().Padding(28, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-		kit.RenderRingMark(c, pixelart.RingDone, 35, dc.statusColors.Completed)
-		ui.Text(c, tx.DecisionDeckAllClear()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		ui.Text(c, tx.DecisionDeckAllClearHint()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-		decisionDeckActionBtn(c, p, deckActionBtnSpec{
-			key: "decision-deck-done", label: tx.DecisionDeckDone(),
-			fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-			run: func() { s.CloseDecisionDeck() },
+// openFromDeck leaves the deck for the chat it is at.
+func (ctl *Controller) openFromDeck() {
+	if id := ctl.palette.DecisionDeck.SelectedID; id != "" {
+		ctl.openChat(id)
+	}
+	ctl.CloseDecisionDeck()
+}
+
+// allClear says that nothing waits for the user.
+func (v *deckPen) allClear() {
+	ui.Column().Style(wide, s.Padding(28, 20), s.Gap(10), middle).Children(func() {
+		kit.RenderRingMark(pixelart.RingDone, 35, v.states.Completed)
+		v.line(v.tx.DecisionDeckAllClear(), kit.FontHeading, kit.WeightStrong, v.p.Text)
+		ui.Text(v.tx.DecisionDeckAllClearHint()).Style(s.FontSize(kit.FontBody), s.TextColor(v.tones.Secondary))
+		v.actButton(deckAct, act{label: v.tx.DecisionDeckDone(), main: true, run: v.ctl.CloseDecisionDeck})
+	})
+}
+
+// deckCard is one of the chats of the deck.
+type deckCard struct {
+	*deckPen
+	id   string
+	sess func() *agentproto.Session
+	now  func() asked
+}
+
+func (v *deckCard) draw() {
+	ui.Column().Style(wide, s.Padding(16, 16, 18), s.Gap(12), s.MinWidth(0)).Children(func() {
+		v.title()
+		v.edge()
+		type part struct {
+			kind  string
+			quick bool
+		}
+		live.From(func() part { a := v.now(); return part{a.StatusKind, a.CanQuickApprove} }, func(is part) {
+			switch is.kind {
+			case "pending":
+				v.waits(is.quick)
+			case "error", "stalled":
+				v.failed()
+			default:
+				v.done()
+			}
 		})
 	})
 }
 
-func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRenderCtx) bool {
-	tx, tones, sess, prev := dc.tx, dc.tones, dc.sess, dc.prev
-	title := s.h.SessionTitleText(sess.Title)
-	if title == "" {
-		title = tx.AgentUntitledSession()
-	}
-	projectName := tx.AgentProjectFolder()
-	if dc.hasProj {
-		projectName = kit.ProjectDisplayName(tx, dc.proj)
-	}
-	projBranch := ""
-	if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" && dc.hasProj && strings.TrimSpace(dc.proj.RootPath) != "" {
-		projBranch, _ = s.h.CachedGitBranchForProject(dc.proj)
-	}
-	checkout := kit.ResolveSessionCheckoutDisplay(sess, projBranch)
-	effEngine := s.effectiveSessionEngine(sess)
-	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
-
-	inputFocused := false
-	ui.Column(c.Key("decision-deck-body-"+sess.ID)).FillWidth().Padding(16, 16, 18, 16).Gap(12).MinWidth(0).Children(func() {
-		ui.Column(c).Gap(5).MinWidth(0).Children(func() {
-			s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
-				Theme: dc.t, Session: sess, Source: title,
-				FontSize: kit.FontHeading, FontWeight: kit.WeightStrong, MaxLines: 2, TextColor: dc.p.Text,
-			}).
-				MinWidth(0)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-				if dc.hasProj {
-					ui.Text(c, projectName).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
+// title tells which chat it is, and where it works with what.
+func (v *deckCard) title() {
+	ctl, tx := v.ctl, v.tx
+	ui.Column().Style(s.Gap(5), s.MinWidth(0)).Children(func() {
+		live.From(func() string { return ctl.sessionTitle(tx, v.sess()) }, func(title string) {
+			ctl.h.RenderSessionTitleMarkdown(SessionTitleMarkdownOpts{
+				Session: *ui.Untrack(v.sess), Source: title, FontSize: kit.FontHeading, FontWeight: kit.WeightStrong, MaxLines: 2, TextColor: v.p.Text,
+			}).Style(s.MinWidth(0))
+		})
+		type facts struct {
+			project, engine, engineLabel string
+			checkout                     kit.SessionCheckoutDisplay
+		}
+		live.From(func() facts {
+			sess := v.sess()
+			proj, known := ctl.h.FindProject(sess.ProjectID)
+			f := facts{checkout: kit.ResolveSessionCheckoutDisplay(*sess, ctl.projectBranch(sess, proj, false)), engine: ctl.effectiveSessionEngine(*sess)}
+			f.engineLabel = ctl.h.EngineDisplayLabel(tx, f.engine)
+			if known {
+				f.project = kit.ProjectDisplayName(tx, proj)
+			}
+			return f
+		}, func(f facts) {
+			ui.Row().Style(s.Gap(6), s.Wrap(true), s.MinWidth(0)).Children(func() {
+				if f.project != "" {
+					v.line(f.project, kit.FontLabel, kit.WeightMedium, v.tones.Secondary)
 				}
-				if checkout.Label != "" || checkout.IsWorktree {
-					kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
-						Dark:       dc.t.Dark,
-						Palette:    dc.p,
-						Display:    checkout,
-						FontSize:   kit.FontLabel,
-						IconSize:   11,
-						PillHeight: 16,
-						LabelColor: tones.Tertiary,
-						Shrink:     2,
-						Tooltip:    kit.SessionCheckoutTooltip(tx, checkout),
+				if f.checkout.Label != "" || f.checkout.IsWorktree {
+					kit.RenderSessionCheckoutTag(kit.SessionCheckoutTagOpts{
+						Dark: v.t.Dark, Palette: v.p, Display: f.checkout, FontSize: kit.FontLabel, IconSize: 11, PillHeight: 16,
+						LabelColor: v.tones.Tertiary, Shrink: 2, Tooltip: kit.SessionCheckoutTooltip(tx, f.checkout),
 					})
 				}
-				kit.EngineBrandIcon(effEngine).DrawView(c, 13, kit.EngineBrandColor(effEngine, dc.t.Dark, tones.Secondary, false, false), 0, false).
-					Shrink(0).Label(engineLabel).Tooltip(engineLabel)
+				kit.EngineBrandIcon(f.engine).DrawView(13, kit.EngineBrandColor(f.engine, v.t.Dark, v.tones.Secondary, false, false), 0, false).
+					Style(stays).Label(f.engineLabel).Tooltip(f.engineLabel)
 			})
 		})
-
-		ui.Box(c).Height(0.5).FillWidth().Background(dc.surf.PopoverBorder)
-
-		switch prev.StatusKind {
-		case "pending":
-			inputFocused = s.renderDecisionDeckPendingSection(c, dc)
-		case "error", "stalled":
-			s.renderDecisionDeckErrorSection(c, dc)
-		default:
-			inputFocused = s.renderDecisionDeckReviewSection(c, dc)
-		}
-	})
-	return inputFocused
-}
-
-func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decisionDeckRenderCtx) bool {
-	t, p, surf, tx, prev, sess := dc.t, dc.p, dc.surf, dc.tx, dc.prev, dc.sess
-	tones, statusColors := dc.tones, dc.statusColors
-	dd := &s.palette.DecisionDeck
-	inputFocused := false
-
-	pendingTitle := kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewPending())
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, pendingTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(statusColors.Pending).SingleLine()
-		if prev.RiskLevel != "" {
-			renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
-		}
-	})
-
-	if prev.Snippet != "" {
-		ui.Box(c.Key("deck-pending-cmd-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
-			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			s.renderSessionPreviewSnippet(c, t, sess, prev, previewSnippetOpts{maxLines: 5, fontSize: kit.FontBody, lineHeight: 1.45}, p.Text)
-		})
-	}
-
-	if prev.CanQuickApprove {
-		ui.Row(c.Key("deck-steer-wrap-"+sess.ID)).FillWidth().Height(34).Padding(0, 10).Radius(8).
-			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInputBase(c.Key("deck-steer-input-"+sess.ID), &dd.SteerDraft).
-				Bind(&dd.SteerHandle).
-				Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(p.Text).
-				PlaceholderColor(tones.Tertiary).
-				Placeholder(tx.DecisionDeckSteerPlaceholder()).
-				Label(tx.DecisionDeckSteerPlaceholder())
-			inputFocused = in.Focused()
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					s.CloseDecisionDeck()
-					return true
-				}
-				if k.Key == ui.KeyEnter && k.Mods == 0 && strings.TrimSpace(k.Text()) != "" {
-					note := strings.TrimSpace(k.Text())
-					k.SetText("")
-					dd.SteerDraft = ""
-					s.h.RespondPendingQuick(QuickRespondRequest{
-						SessionID: sess.ID,
-						RequestID: prev.PendingRequestID,
-						Action:    "decline",
-						SteerNote: note,
-					})
-					return true
-				}
-				return false
-			})
-		})
-
-		denyLabel := tx.DecisionDeckDeny()
-		if strings.TrimSpace(dd.SteerDraft) != "" {
-			denyLabel = tx.DecisionDeckDenySteer()
-		}
-		ui.Row(c.Key("deck-pending-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-allow-" + sess.ID, label: tx.DecisionDeckAllow(),
-				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-				run: func() {
-					s.h.RespondPendingQuick(QuickRespondRequest{
-						SessionID: sess.ID,
-						RequestID: prev.PendingRequestID,
-						Action:    "accept",
-					})
-				},
-			})
-			if prev.CanRememberRule && prev.PendingRulePattern != "" {
-				decisionDeckActionBtn(c, p, deckActionBtnSpec{
-					key:    "deck-allow-remember-" + sess.ID,
-					label:  tx.DecisionDeckAllowRememberPattern(prev.PendingRulePattern),
-					fg:     p.Text,
-					bg:     surf.SegmentTrackBg,
-					border: surf.PopoverBorder,
-					run: func() {
-						s.h.RespondPendingQuick(QuickRespondRequest{
-							SessionID:          sess.ID,
-							RequestID:          prev.PendingRequestID,
-							Action:             "accept",
-							RememberForProject: true,
-							RulePattern:        prev.PendingRulePattern,
-						})
-					},
-				})
-			}
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-deny-" + sess.ID, label: denyLabel,
-				fg: statusColors.Failed, bg: surf.SegmentTrackBg, border: statusColors.Failed.Alpha(0.32),
-				run: func() {
-					note := strings.TrimSpace(dd.SteerDraft)
-					dd.SteerDraft = ""
-					s.h.RespondPendingQuick(QuickRespondRequest{
-						SessionID: sess.ID,
-						RequestID: prev.PendingRequestID,
-						Action:    "decline",
-						SteerNote: note,
-					})
-				},
-			})
-		})
-	} else {
-		ui.Column(c).Gap(8).MinWidth(0).Children(func() {
-			ui.Text(c, tx.DecisionDeckWaitingInputHint()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(tones.Secondary).MinWidth(0)
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-open-answer-" + sess.ID, label: tx.DecisionDeckOpenSession(),
-				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-				run: func() {
-					s.h.BindActivePaneToSession(sess.ID)
-					s.CloseDecisionDeck()
-				},
-			})
-		})
-	}
-
-	if dc.hasProj && len(dc.proj.ApprovalRules) > 0 {
-		s.renderDecisionDeckProjectRulesStrip(c, dc)
-	}
-	return inputFocused
-}
-
-func (s *Controller) renderDecisionDeckProjectRulesStrip(c *ui.Context, dc decisionDeckRenderCtx) {
-	tx, p, surf, tones := dc.tx, dc.p, dc.surf, dc.tones
-	dd := &s.palette.DecisionDeck
-	rules := dc.proj.ApprovalRules
-	ui.Column(c.Key("deck-rules-strip")).FillWidth().Padding(8, 10).Radius(8).
-		Background(surf.SegmentTrackBg.Alpha(0.7)).Border(0.5, surf.PopoverBorder).Gap(6).Children(func() {
-		toggle := ui.ButtonBase(c.Key("deck-rules-toggle")).FillWidth().Height(22).Gap(6).
-			AlignItems(ui.Center).Label(tx.DecisionDeckRulesCount(len(rules)))
-		deg := float32(0)
-		if dd.RulesExpanded {
-			deg = 90
-		}
-		toggle.Children(func() {
-			kit.RenderAgentTraceChevron(c, deg, tones.Secondary)
-			ui.Text(c, tx.DecisionDeckRulesCount(len(rules))).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-				TextColor(tones.Secondary).SingleLine().Grow(1).MinWidth(0)
-		})
-		toggle.OnClick(func() { dd.RulesExpanded = !dd.RulesExpanded })
-
-		if dd.RulesExpanded {
-			for i := range rules {
-				rule := rules[i]
-				ui.Row(c.Key("deck-rule-"+rule.ID)).FillWidth().Padding(4, 6).Radius(6).
-					Gap(8).AlignItems(ui.Center).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-					ui.Text(c, rule.Pattern).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					rev := ui.ButtonBase(c.Key("deck-rule-revoke-"+rule.ID)).Height(20).Padding(0, 7).Radius(5).Center().
-						Label(tx.DecisionDeckRuleRevoke()).Tooltip(tx.DecisionDeckRuleRevoke())
-					if rev.Pressed() {
-						rev.Background(p.Pressed)
-					} else if rev.Hovered() {
-						rev.Background(p.Hover)
-					}
-					rev.Children(func() {
-						ui.Text(c, tx.DecisionDeckRuleRevoke()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-							TextColor(dc.statusColors.Failed).SingleLine()
-					})
-					rev.OnClick(func() {
-						s.h.RemoveProjectApprovalRule(dc.proj.ID, rule.ID)
-					})
-				})
-			}
-		}
 	})
 }
 
-func (s *Controller) renderDecisionDeckErrorSection(c *ui.Context, dc decisionDeckRenderCtx) {
-	p, surf, tx, prev, sess := dc.p, dc.surf, dc.tx, dc.prev, dc.sess
-	tone := dc.statusColors.Pending
-	if prev.StatusKind == "error" {
-		tone = dc.statusColors.Failed
-	}
-	ui.Column(c.Key("deck-diagnosis-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
-		Background(tone.Alpha(0.10)).Border(0.5, tone.Alpha(0.30)).Gap(5).Children(func() {
-		ui.Text(c, kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewFailed())).
-			FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(tone).SingleLine()
-		if prev.Snippet != "" {
-			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: kit.FontBody, lineHeight: 1.45}, p.Text)
-		}
-	})
-
-	if prev.ChangedFiles > 0 || prev.AddedLines > 0 || prev.DeletedLines > 0 || prev.TestStatus != "" {
-		renderTriageDiffTestChips(c, p, dc.sideTones, dc.statusColors, tx, prev)
-	}
-
-	dd := &s.palette.DecisionDeck
-	alts := s.h.AlternateModelsForSession(sess)
-	ui.Row(c.Key("deck-loop-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		if prev.CanRetry {
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-retry-" + sess.ID, label: tx.DecisionDeckRetry(),
-				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-				run: func() {
-					dd.ModelPickerOpen = false
-					s.h.RetrySessionQuick(sess.ID, "", "", "")
-				},
-			})
-			if len(alts) > 0 {
-				decisionDeckActionBtn(c, p, deckActionBtnSpec{
-					key: "deck-switch-model-btn-" + sess.ID, label: tx.DecisionDeckSwitchModelRetry(),
-					fg: p.Text, bg: surf.SegmentTrackBg, border: surf.PopoverBorder,
-					run: func() { dd.ModelPickerOpen = !dd.ModelPickerOpen },
-				})
-			}
-		}
-		if prev.CanSettle {
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-settle-" + sess.ID, label: tx.DecisionDeckSettle(),
-				fg: p.Text, bg: surf.SegmentTrackBg, border: surf.PopoverBorder,
-				run: func() { s.h.SetSessionSettled(sess.ID, true) },
-			})
-		}
-	})
-
-	if dd.ModelPickerOpen && len(alts) > 0 {
-		ui.Column(c.Key("deck-alt-models-"+sess.ID)).FillWidth().Padding(8).Radius(8).
-			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Gap(4).Children(func() {
-			for i := range alts {
-				alt := alts[i]
-				row := ui.ButtonBase(c.Key(fmt.Sprintf("deck-alt-%s-%d", sess.ID, i))).
-					FillWidth().Height(28).Padding(0, 10).Radius(6).AlignItems(ui.Center).
-					Label(alt.Label)
-				if row.Pressed() {
-					row.Background(p.Pressed)
-				} else if row.Hovered() {
-					row.Background(p.Hover)
-				}
-				row.Children(func() {
-					kit.EngineBrandIcon(alt.Engine).StandardView(c, dc.tones.Secondary).Shrink(0)
-					ui.Text(c, alt.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
-						Padding(0, 0, 0, 6).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				})
-				row.OnClick(func() {
-					dd.ModelPickerOpen = false
-					s.h.RetrySessionQuick(sess.ID, alt.Engine, alt.Model, "")
-				})
-			}
+// said shows what the chat asks for or said last.
+func (v *deckCard) said(lines int, high float32) {
+	live.Show(func() bool { return v.now().Snippet != "" }, func() {
+		v.box(10, 12).Children(func() {
+			v.snippet(v.now, snippetSize{lines: lines, font: kit.FontBody, high: high}, func(asked) s.Color { return v.p.Text })
 		})
-	}
-}
-
-func decisionDeckReviewStatus(tx locales.Messages, sess agentproto.Session, prev SessionPreview, statusColors kit.SidebarSessionColors) (string, ui.Color) {
-	isPlanReady := prev.StatusKind == "plan_ready" || (prev.StatusKind == "" && kit.SessionHasPlanReady(sess))
-	statusColor := statusColors.Completed
-	if isPlanReady {
-		statusColor = statusColors.PlanReady
-	}
-	if prev.StatusTitle != "" {
-		return prev.StatusTitle, statusColor
-	}
-	switch {
-	case isPlanReady:
-		return tx.SidebarStatusPlanReady(), statusColor
-	case sess.HasUnread:
-		return tx.SidebarUnreadResult(), statusColor
-	default:
-		return tx.SidebarPreviewLatestReply(), statusColor
-	}
-}
-
-func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionDeckRenderCtx) bool {
-	p, surf, tx, prev, sess := dc.p, dc.surf, dc.tx, dc.prev, dc.sess
-	tones := dc.tones
-	dd := &s.palette.DecisionDeck
-	inputFocused := false
-
-	statusTitle, statusColor := decisionDeckReviewStatus(tx, sess, prev, dc.statusColors)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		kit.RenderStatusDot(c, 6, statusColor)
-		ui.Text(c, statusTitle).
-			FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(statusColor).SingleLine()
-	})
-
-	if prev.ChangedFiles > 0 || prev.AddedLines > 0 || prev.DeletedLines > 0 || prev.TestStatus != "" {
-		renderTriageDiffTestChips(c, p, dc.sideTones, dc.statusColors, tx, prev)
-	}
-	if prev.Snippet != "" {
-		ui.Box(c.Key("deck-review-summary-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
-			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: kit.FontBody, lineHeight: 1.48}, p.Text)
-		})
-	}
-
-	ui.Row(c.Key("deck-reply-bar-" + sess.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Height(34).Padding(0, 10).Radius(8).
-			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInputBase(c.Key("deck-reply-input-"+sess.ID), &dd.ReplyDraft).
-				Bind(&dd.ReplyHandle).
-				Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(p.Text).
-				PlaceholderColor(tones.Tertiary).
-				Placeholder(tx.DecisionDeckReplyPlaceholder()).
-				Label(tx.DecisionDeckReplyPlaceholder())
-			inputFocused = in.Focused()
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					s.CloseDecisionDeck()
-					return true
-				}
-				if k.Key == ui.KeyEnter && k.Mods == 0 && strings.TrimSpace(k.Text()) != "" {
-					prompt := strings.TrimSpace(k.Text())
-					k.SetText("")
-					dd.ReplyDraft = ""
-					s.h.SendQuickReply(sess.ID, prompt)
-					return true
-				}
-				return false
-			})
-		})
-		decisionDeckActionBtn(c, p, deckActionBtnSpec{
-			key: "deck-send-reply-" + sess.ID, label: tx.DecisionDeckSendReply(),
-			fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-			run: func() {
-				prompt := strings.TrimSpace(dd.ReplyDraft)
-				if prompt == "" {
-					return
-				}
-				dd.ReplyDraft = ""
-				s.h.SendQuickReply(sess.ID, prompt)
-			},
-		})
-	})
-
-	ui.Row(c.Key("deck-review-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		if prev.CanSettle {
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-settle-" + sess.ID, label: tx.DecisionDeckSettle(),
-				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-				run: func() { s.h.SetSessionSettled(sess.ID, true) },
-			})
-		}
-		if sess.HasUnread {
-			decisionDeckActionBtn(c, p, deckActionBtnSpec{
-				key: "deck-mark-read-" + sess.ID, label: tx.DecisionDeckMarkRead(),
-				fg: p.Text, bg: surf.SegmentTrackBg, border: surf.PopoverBorder,
-				run: func() { s.h.SetSessionUnread(sess.ID, false) },
-			})
-		}
-	})
-	return inputFocused
-}
-
-func (s *Controller) renderDecisionDeckShortcutFooter(c *ui.Context, dc decisionDeckRenderCtx) {
-	tx, surf, tones := dc.tx, dc.surf, dc.tones
-	prev, sess := dc.prev, dc.sess
-	var hints []string
-	if len(dc.queue) > 1 {
-		hints = append(hints, "←/→ "+tx.DecisionDeckNext())
-	}
-	if prev.StatusKind == "pending" && prev.CanQuickApprove {
-		hints = append(hints, "Y "+tx.DecisionDeckAllow())
-		if prev.CanRememberRule && prev.PendingRulePattern != "" {
-			hints = append(hints, "A "+tx.SidebarHoverAllowRemember())
-		}
-		hints = append(hints, "N "+tx.DecisionDeckDeny())
-	} else if prev.StatusKind == "error" && prev.CanRetry {
-		hints = append(hints, "R "+tx.DecisionDeckRetry())
-	}
-	if prev.CanSettle {
-		hints = append(hints, "E "+tx.DecisionDeckSettle())
-	}
-	if sess.HasUnread && prev.StatusKind != "pending" {
-		hints = append(hints, "S "+tx.DecisionDeckMarkRead())
-	}
-	hints = append(hints, "O "+tx.DecisionDeckOpenSession(), "Esc "+tx.UsageClose())
-
-	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
-	ui.Row(c.Key("decision-deck-footer")).FillWidth().Padding(8, 14).Gap(6).Wrap().
-		AlignItems(ui.Center).Children(func() {
-		for _, hint := range hints {
-			ui.Box(c).Padding(2, 6).Radius(5).
-				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-				ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
-			})
-		}
 	})
 }
 
-func (s *Controller) bindDecisionDeckShortcuts(c *ui.Context, dc decisionDeckRenderCtx, inputFocused bool) {
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { s.CloseDecisionDeck() })
-	if inputFocused {
+// offer is something to do with the chat of a card, and its key. The end of the
+// deck names it with hint.
+type offer struct {
+	key           ui.Key
+	label, hint   string
+	main, refuses bool
+}
+
+func (v *deckCard) offers() (all []offer) {
+	tx, a := v.tx, v.now()
+	waits, broken := a.StatusKind == "pending", a.StatusKind == "error" || a.StatusKind == "stalled"
+	if waits && a.CanQuickApprove {
+		all = append(all, offer{key: ui.KeyY, label: tx.DecisionDeckAllow(), hint: "Y " + tx.DecisionDeckAllow(), main: true})
+		if a.CanRememberRule && a.PendingRulePattern != "" {
+			all = append(all, offer{key: ui.KeyA, label: tx.DecisionDeckAllowRememberPattern(a.PendingRulePattern), hint: "A " + tx.SidebarHoverAllowRemember()})
+		}
+		deny := tx.DecisionDeckDeny()
+		if strings.TrimSpace(v.ctl.palette.DecisionDeck.SteerDraft) != "" {
+			deny = tx.DecisionDeckDenySteer()
+		}
+		all = append(all, offer{key: ui.KeyN, label: deny, hint: "N " + tx.DecisionDeckDeny(), refuses: true})
+	}
+	if broken && a.CanRetry {
+		all = append(all, offer{key: ui.KeyR, label: tx.DecisionDeckRetry(), hint: "R " + tx.DecisionDeckRetry(), main: true})
+	}
+	if a.CanSettle {
+		all = append(all, offer{key: ui.KeyE, label: tx.DecisionDeckSettle(), hint: "E " + tx.DecisionDeckSettle(), main: !broken})
+	}
+	if a.unread && !waits {
+		all = append(all, offer{key: ui.KeyS, label: tx.DecisionDeckMarkRead(), hint: "S " + tx.DecisionDeckMarkRead()})
+	}
+	return all
+}
+
+// take does what the card offers at a key.
+func (v *deckCard) take(key ui.Key) {
+	ctl, dd, a := v.ctl, &v.ctl.palette.DecisionDeck, v.now()
+	if !slices.ContainsFunc(v.offers(), func(o offer) bool { return o.key == key }) {
 		return
 	}
-	dd := &s.palette.DecisionDeck
-	prev, sess := dc.prev, dc.sess
-	c.OnWindowShortcut(0, ui.KeyLeft, func() { s.stepDecisionDeck(dc.queue, -1) })
-	c.OnWindowShortcut(0, ui.KeyK, func() { s.stepDecisionDeck(dc.queue, -1) })
-	c.OnWindowShortcut(0, ui.KeyRight, func() { s.stepDecisionDeck(dc.queue, 1) })
-	c.OnWindowShortcut(0, ui.KeyJ, func() { s.stepDecisionDeck(dc.queue, 1) })
-	c.OnWindowShortcut(0, ui.KeyO, func() {
-		s.h.SetCompactSidebarOpen(false)
-		s.h.EnterPhoneThreadView()
-		s.h.BindActivePaneToSession(sess.ID)
-		s.CloseDecisionDeck()
-	})
-	if prev.StatusKind == "pending" && prev.CanQuickApprove {
-		c.OnWindowShortcut(0, ui.KeyY, func() {
-			s.h.RespondPendingQuick(QuickRespondRequest{
-				SessionID: sess.ID, RequestID: prev.PendingRequestID, Action: "accept",
-			})
+	switch key {
+	case ui.KeyY:
+		ctl.respond(a, "accept", "", "")
+	case ui.KeyA:
+		ctl.respond(a, "accept", a.PendingRulePattern, "")
+	case ui.KeyN:
+		note := strings.TrimSpace(dd.SteerDraft)
+		dd.SteerDraft = ""
+		ctl.respond(a, "decline", "", note)
+	case ui.KeyR:
+		dd.ModelPickerOpen = false
+		ctl.h.RetrySessionQuick(v.id, "", "", "")
+	case ui.KeyE:
+		ctl.h.SetSessionSettled(v.id, true)
+	case ui.KeyS:
+		ctl.h.SetSessionUnread(v.id, false)
+	}
+}
+
+// buttons are those offers that have one of the keys, with more after the first.
+func (v *deckCard) buttons(more func(), keys ...ui.Key) {
+	live.From(func() []offer {
+		return slices.DeleteFunc(v.offers(), func(o offer) bool { return !slices.Contains(keys, o.key) })
+	}, func(all []offer) {
+		if len(all) == 0 {
+			return
+		}
+		ui.Row().Style(wide, s.Gap(8), s.Wrap(true)).Children(func() {
+			for i, o := range all {
+				v.actButton(deckAct, act{label: o.label, main: o.main, refuses: o.refuses, run: func() { v.take(o.key) }})
+				if i == 0 && more != nil {
+					more()
+				}
+			}
 		})
-		if prev.CanRememberRule && prev.PendingRulePattern != "" {
-			c.OnWindowShortcut(0, ui.KeyA, func() {
-				s.h.RespondPendingQuick(QuickRespondRequest{
-					SessionID: sess.ID, RequestID: prev.PendingRequestID, Action: "accept",
-					RememberForProject: true, RulePattern: prev.PendingRulePattern,
+	})
+}
+
+// keys has the keys of the keyboard do what the card offers, and go through the
+// others.
+func (v *deckCard) keys(panel ui.Element) {
+	for _, key := range []ui.Key{ui.KeyY, ui.KeyA, ui.KeyN, ui.KeyR, ui.KeyE, ui.KeyS} {
+		panel.OverlayShortcut(0, key, func() { v.take(key) })
+	}
+	step := func(by int, keys ...ui.Key) {
+		for _, key := range keys {
+			panel.OverlayShortcut(0, key, func() { v.ctl.stepDecisionDeck(v.ctl.deck.queue, by) })
+		}
+	}
+	step(-1, ui.KeyLeft, ui.KeyK)
+	step(1, ui.KeyRight, ui.KeyJ)
+	panel.OverlayShortcut(0, ui.KeyO, v.ctl.openFromDeck)
+}
+
+// hints name the keys at the end of the deck.
+func (v *deckCard) hints() {
+	v.edge()
+	live.From(func() (hints []string) {
+		if len(v.ctl.deck.queue) > 1 {
+			hints = append(hints, "←/→ "+v.tx.DecisionDeckNext())
+		}
+		for _, o := range v.offers() {
+			hints = append(hints, o.hint)
+		}
+		return append(hints, "O "+v.tx.DecisionDeckOpenSession(), "Esc "+v.tx.UsageClose())
+	}, func(hints []string) {
+		ui.Row().Style(wide, stays, s.Padding(8, 14), s.Gap(6), s.Wrap(true)).Children(func() {
+			for _, hint := range hints {
+				v.hint(hint)
+			}
+		})
+	})
+}
+
+// field is a line for the user to write in. send takes what is written.
+func (v *deckCard) field(text func() *string, hint string, send func()) {
+	v.box(0, 10).Style(s.Direction(s.Horizontal), s.Width(s.Auto), takes, s.Height(34), middle).Children(func() {
+		ui.TextInputBase(live.Field(text)).Placeholder(hint).OnSubmit(func() {
+			if strings.TrimSpace(*text()) != "" {
+				send()
+			}
+		}).Label(hint).Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontBody), s.TextColor(v.p.Text), s.PlaceholderColor(v.tones.Tertiary))
+	})
+}
+
+// waits asks for what the chat waits for: whether it may do something, or an
+// answer that is given in the chat.
+func (v *deckCard) waits(quick bool) {
+	type state struct {
+		title, reason string
+		risk          agentproto.ApprovalRiskLevel
+	}
+	live.From(func() state {
+		a := v.now()
+		return state{cmp.Or(a.StatusTitle, v.tx.SidebarPreviewPending()), a.RiskReason, a.RiskLevel}
+	}, func(at state) {
+		ui.Row().Style(wide, s.Gap(8), s.Wrap(true)).Children(func() {
+			v.line(at.title, kit.FontBody, kit.WeightStrong, v.states.Pending)
+			if at.risk != "" {
+				v.riskPill(at.risk, at.reason)
+			}
+		})
+	})
+	v.said(5, 1.45)
+	if quick {
+		ui.Row().Style(wide).Children(func() {
+			v.field(func() *string { return &v.ctl.palette.DecisionDeck.SteerDraft }, v.tx.DecisionDeckSteerPlaceholder(), func() { v.take(ui.KeyN) })
+		})
+		v.buttons(nil, ui.KeyY, ui.KeyA, ui.KeyN)
+	} else {
+		ui.Column().Style(s.Gap(8), s.MinWidth(0), s.Align(s.Start)).Children(func() {
+			ui.Text(v.tx.DecisionDeckWaitingInputHint()).Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(v.tones.Secondary), s.MinWidth(0))
+			v.actButton(deckAct, act{label: v.tx.DecisionDeckOpenSession(), main: true, run: v.ctl.openFromDeck})
+		})
+	}
+	v.rules()
+}
+
+// rules are what the project allows without asking.
+func (v *deckCard) rules() {
+	ctl, dd := v.ctl, &v.ctl.palette.DecisionDeck
+	rules := live.Memo(func() []agentproto.ProjectApprovalRule {
+		proj, _ := ctl.h.FindProject(v.sess().ProjectID)
+		return proj.ApprovalRules
+	})
+	live.Show(func() bool { return len(rules()) > 0 }, func() {
+		open, count := live.Of(func() bool { return dd.RulesExpanded }), live.Of(func() string { return v.tx.DecisionDeckRulesCount(len(rules())) })
+		v.box(8, 10).Style(s.Background(v.surf.SegmentTrackBg.Alpha(.7)), s.Gap(6)).Children(func() {
+			ui.ButtonBase().Label(count).Style(wide, s.Height(22), s.Gap(6), s.Justify(s.Start)).OnClick(func() { dd.RulesExpanded = !dd.RulesExpanded }).Children(func() {
+				kit.RenderAgentTraceChevron(open, v.tones.Secondary)
+				v.line(count, kit.FontLabel, kit.WeightMedium, v.tones.Secondary).Style(takes)
+			})
+			live.Show(open, func() {
+				live.Each(rules, func(r agentproto.ProjectApprovalRule) string { return r.ID }, func(id string, rule func() agentproto.ProjectApprovalRule) {
+					ui.Row().Style(wide, s.Padding(4, 6), s.Radius(6), s.Gap(8), s.Background(v.surf.PopoverBg), s.BorderWidth(.5), s.BorderColor(v.surf.PopoverBorder)).Children(func() {
+						v.line(live.Of(func() string { return rule().Pattern }), kit.FontLabel, kit.WeightRegular, v.p.Text).Style(takes)
+						revoke := v.tx.DecisionDeckRuleRevoke()
+						ui.ButtonBase().Label(revoke).Tooltip(revoke).Style(
+							s.Height(20), s.Padding(0, 7), s.Radius(5), centre, stays, kit.Hovered(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed)),
+						).OnClick(func() { ctl.h.RemoveProjectApprovalRule(v.sess().ProjectID, id) }).Children(func() {
+							v.line(revoke, kit.FontCaption, kit.WeightMedium, v.states.Failed)
+						})
+					})
 				})
 			})
+		})
+	})
+}
+
+// failed says what went wrong, and offers to try again, also with another model.
+func (v *deckCard) failed() {
+	ctl, dd := v.ctl, &v.ctl.palette.DecisionDeck
+	live.From(func() [2]string { a := v.now(); return [2]string{a.StatusKind, a.StatusTitle} }, func(at [2]string) {
+		tone := v.states.Pending
+		if at[0] == "error" {
+			tone = v.states.Failed
 		}
-		c.OnWindowShortcut(0, ui.KeyN, func() {
-			note := strings.TrimSpace(dd.SteerDraft)
-			dd.SteerDraft = ""
-			s.h.RespondPendingQuick(QuickRespondRequest{
-				SessionID: sess.ID, RequestID: prev.PendingRequestID, Action: "decline", SteerNote: note,
+		v.box(10, 12).Style(s.Background(tone.Alpha(.10)), s.BorderColor(tone.Alpha(.30)), s.Gap(5)).Children(func() {
+			v.line(cmp.Or(at[1], v.tx.SidebarPreviewFailed()), kit.FontBody, kit.WeightStrong, tone)
+			v.snippet(v.now, snippetSize{lines: 4, font: kit.FontBody, high: 1.45}, func(asked) s.Color { return v.p.Text })
+		})
+	})
+	v.changes(live.Memo(func() SessionPreview { return v.now().SessionPreview }))
+	models := live.Memo(func() []RetryModelOption {
+		if !v.now().CanRetry {
+			return nil
+		}
+		return ctl.h.AlternateModelsForSession(*v.sess())
+	})
+	v.buttons(func() {
+		live.Show(func() bool { return len(models()) > 0 }, func() {
+			v.actButton(deckAct, act{label: v.tx.DecisionDeckSwitchModelRetry(), run: func() { dd.ModelPickerOpen = !dd.ModelPickerOpen }})
+		})
+	}, ui.KeyR, ui.KeyE)
+	live.Show(func() bool { return dd.ModelPickerOpen && len(models()) > 0 }, func() {
+		v.box(8).Style(s.Gap(4)).Children(func() {
+			live.From(models, func(all []RetryModelOption) {
+				for _, to := range all {
+					ui.ButtonBase().Label(to.Label).Style(
+						wide, s.Height(28), stays, s.Padding(0, 10), s.Radius(6), s.Gap(6), s.Justify(s.Start), kit.Hovered(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed)),
+					).OnClick(func() {
+						dd.ModelPickerOpen = false
+						ctl.h.RetrySessionQuick(v.id, to.Engine, to.Model, "")
+					}).Children(func() {
+						kit.EngineBrandIcon(to.Engine).StandardView(v.tones.Secondary).Style(stays)
+						v.line(to.Label, kit.FontLabel, kit.WeightMedium, v.p.Text).Style(takes)
+					})
+				}
 			})
 		})
+	})
+}
+
+func decisionDeckReviewStatus(tx locales.Messages, sess *agentproto.Session, prev SessionPreview, states kit.SidebarSessionColors) (string, s.Color) {
+	planReady := prev.StatusKind == "plan_ready" || (prev.StatusKind == "" && kit.SessionHasPlanReady(*sess))
+	title, tone := prev.StatusTitle, states.Completed
+	if planReady {
+		tone = states.PlanReady
 	}
-	if prev.StatusKind == "error" && prev.CanRetry {
-		c.OnWindowShortcut(0, ui.KeyR, func() {
-			dd.ModelPickerOpen = false
-			s.h.RetrySessionQuick(sess.ID, "", "", "")
+	switch {
+	case title != "":
+	case planReady:
+		title = tx.SidebarStatusPlanReady()
+	case sess.HasUnread:
+		title = tx.SidebarUnreadResult()
+	default:
+		title = tx.SidebarPreviewLatestReply()
+	}
+	return title, tone
+}
+
+// done shows what the chat did, and takes what it should do next.
+func (v *deckCard) done() {
+	type state struct {
+		title string
+		tone  s.Color
+	}
+	live.From(func() state {
+		title, tone := decisionDeckReviewStatus(v.tx, v.sess(), v.now().SessionPreview, v.states)
+		return state{title, tone}
+	}, func(at state) {
+		ui.Row().Style(wide, s.Gap(8), s.Wrap(true)).Children(func() {
+			kit.RenderStatusDot(6, at.tone)
+			v.line(at.title, kit.FontBody, kit.WeightStrong, at.tone)
 		})
-	}
-	if prev.CanSettle {
-		c.OnWindowShortcut(0, ui.KeyE, func() { s.h.SetSessionSettled(sess.ID, true) })
-	}
-	if sess.HasUnread && prev.StatusKind != "pending" {
-		c.OnWindowShortcut(0, ui.KeyS, func() { s.h.SetSessionUnread(sess.ID, false) })
-	}
-}
-
-type deckActionBtnSpec struct {
-	key    string
-	label  string
-	fg     ui.Color
-	bg     ui.Color
-	border ui.Color
-	run    func()
-}
-
-func decisionDeckActionBtn(c *ui.Context, p kit.Palette, spec deckActionBtnSpec) {
-	btn := ui.ButtonBase(c.Key(spec.key)).Height(30).Padding(0, 12).Radius(7).Center().Shrink(0).
-		Background(spec.bg).Label(spec.label)
-	if spec.border.A > 0 {
-		btn.Border(0.5, spec.border)
-	}
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
-		if spec.bg == p.Accent {
-			btn.Opacity(0.9)
-		} else {
-			btn.Background(p.Hover)
+	})
+	v.changes(live.Memo(func() SessionPreview { return v.now().SessionPreview }))
+	v.said(4, 1.48)
+	draft := func() *string { return &v.ctl.palette.DecisionDeck.ReplyDraft }
+	send := func() {
+		if text := strings.TrimSpace(*draft()); text != "" {
+			*draft() = ""
+			v.ctl.h.SendQuickReply(v.id, text)
 		}
 	}
-	btn.Children(func() {
-		ui.Text(c, spec.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(spec.fg).SingleLine()
+	ui.Row().Style(wide, s.Gap(6)).Children(func() {
+		v.field(draft, v.tx.DecisionDeckReplyPlaceholder(), send)
+		v.actButton(deckAct, act{label: v.tx.DecisionDeckSendReply(), main: true, run: send})
 	})
-	btn.OnClick(spec.run)
+	v.buttons(nil, ui.KeyE, ui.KeyS)
 }

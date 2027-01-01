@@ -13,7 +13,6 @@ type WindowTarget interface {
 	IsDestroyed() bool
 	Close()
 	ToggleFullScreen()
-	Invalidate()
 }
 
 // MenuActionItem describes a command rendered inside the shortcuts configuration popover or bottom sheet.
@@ -27,10 +26,10 @@ type MenuActionItem struct {
 // Host supplies application services, navigation, workspace mutations, and native hooks required by Controller.
 type Host interface {
 	Prefs() *prefs.Preferences
-	Messages() locales.Messages
-	EffectiveLocale(c *ui.Context) string
+	Tx() locales.Messages
+	EffectiveLocale() string
 	PreferencesChanged()
-	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
+	WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics)
 	MainWindow() *mygo.Window
 	IsAuxiliaryWindow(target *mygo.Window) bool
 	IsToolsCategoryActive() bool
@@ -73,9 +72,8 @@ type Host interface {
 	DebugSummaryClipboardText() string
 	ClientStateConfigPath() string
 	ActionBlockedToast(title, body string)
-	BindConfigurationMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []MenuActionItem)
+	BindConfigurationMenuButton(p kit.Palette, btn ui.Element, key, title string, items []MenuActionItem)
 	ContentFontSizeFloat() float64
-	InvalidateAllWindows()
 
 	// Workspace, pane, terminal, and find callbacks
 	TabNew() bool

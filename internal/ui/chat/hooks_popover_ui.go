@@ -1,542 +1,248 @@
 package chat
 
 import (
-	"context"
-	"strconv"
-	"strings"
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type agentHooksRPCRequest struct {
-	serverID      string
-	engine        string
-	rawSessionID  string
-	cwd           string
-	threadID      string
-	method        string
-	targets       []agentproto.HookTrustTarget
-	all           bool
-	toggleKey     string
-	toggleEnabled bool
-	isList        bool
+// hooksCard lists the hooks that run with the agent of a pane, and has the user
+// trust those that came new or changed.
+type hooksCard struct {
+	chatPane
+	now func() hooksNow
 }
 
-func (r agentHooksRPCRequest) targetKey() string {
-	return agentHooksCacheKey(r.serverID, r.engine, r.cwd)
+// hooksNow is what is known of them.
+type hooksNow struct {
+	Hooks []agentproto.HookInfo
+	// Pending are those that wait for the user's trust.
+	Pending                   []agentproto.HookTrustTarget
+	Warnings, Errs            []string
+	Loaded, Loading, Mutating bool
+	Err                       string
 }
 
-func (a *Controller) ensureHooksTargetState(key string, serverGen uint64) *agentchat.HooksTargetState {
-	if a.State.StatCaches.HooksByTarget == nil {
-		a.State.StatCaches.HooksByTarget = make(map[string]*agentchat.HooksTargetState)
-	}
-	st := a.State.StatCaches.HooksByTarget[key]
-	if st == nil {
-		st = &agentchat.HooksTargetState{ServerGen: serverGen}
-		a.State.StatCaches.HooksByTarget[key] = st
-		return st
-	}
-	if st.ServerGen != serverGen {
-		st.ServerGen = serverGen
-		st.Loaded = false
-		st.Loading = false
-		st.Mutating = false
-		st.Err = ""
-		st.Result = agentproto.HooksListResult{}
-	}
-	return st
-}
+func (n hooksNow) busy() bool { return n.Loading || n.Mutating }
 
-func (a *Controller) agentBlockHooksTarget(blk *kit.UIBlock, pv *PaneView) (sid, engine, rawSessionID, cwd, threadID string) {
-	sid = gateway.LocalServerID
-	if blk == nil {
-		return sid, agentproto.EngineCodex, "", "", ""
-	}
-	sid = a.Host.BlockWorkspaceServerID(blk)
-	if proj, ok := a.AgentPaneProject(blk); ok {
-		if psid, _ := kit.SplitServerEntityID(proj.ID); psid != "" {
-			sid = psid
-		}
-		cwd = strings.TrimSpace(proj.RootPath)
-	}
-	sid = pathfmt.NormalizeServerID(sid)
-	engine = a.effectivePaneEngine(blk, pv)
-	if blk.SessionID != "" {
-		// The agent runs where the chat is, which can be another computer than
-		// the one with the project.
-		sid, rawSessionID = kit.SplitServerEntityID(blk.SessionID)
-		sid = pathfmt.NormalizeServerID(sid)
-		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
-			if engine != "" {
-				threadID = strings.TrimSpace(sess.NativeThreadIDForEngine(engine))
+// hooksPopover is the card, which /hooks opens by the message box.
+func (b composer) hooksPopover(anchor ui.Element) {
+	open := func() *bool { return &b.Pv.ReqDeck.HooksPopoverOpen }
+	live.Show(func() bool { return b.paneSupports(b.Blk, b.Pv, b.now.Agent, b.Host.SupportsHooksForServer) }, func() {
+		surf, title := b.surf(), b.Tx.AgentHooksTitle()
+		kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+			Key: "hooks-sheet-" + b.Blk.ID, Open: live.Field(open), Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder,
+			OnOpenSheet: func() { b.Pv.CompFocus.ComposerFocused = false }, Place: sessionPopoverPlace,
+		}, func(panel ui.Element, sheet bool) {
+			if !sheet {
+				b.sessionPopover(panel, 420)
 			}
-			if threadID == "" && (engine == "" || strings.EqualFold(engine, sess.ActiveEngine())) {
-				threadID = strings.TrimSpace(sess.ActiveNativeThreadID())
-			}
-			if wt := strings.TrimSpace(sess.WorktreePath); wt != "" {
-				cwd = wt
-			} else if cwd == "" && sess.ProjectID != "" {
-				if proj, ok := a.AgentFindProject(sess.ProjectID); ok {
-					cwd = strings.TrimSpace(proj.RootPath)
+			d := hooksCard{chatPane: b.chatPane}
+			d.now = live.Memo(d.known)
+			live.Sync(func() {
+				if st := d.target(); !st.Loaded && !st.Loading && st.Err == "" {
+					d.agentRefreshHooksForPane(d.Blk, d.Pv)
 				}
-			}
-		}
-	}
-	return sid, engine, rawSessionID, cwd, threadID
-}
-
-func (a *Controller) agentBlockSupportsHooks(blockID string) bool {
-	if a == nil || a.Host == nil || strings.TrimSpace(blockID) == "" {
-		return false
-	}
-	wl := a.Host.EnsureLayout()
-	if wl == nil {
-		return false
-	}
-	blk := wl.Blocks[blockID]
-	if blk == nil {
-		return false
-	}
-	pv := a.State.Panes[blockID]
-	return a.paneSupports(blk, pv, a.effectivePaneEngine(blk, pv), a.Host.SupportsHooksForServer)
-}
-
-func agentHooksCacheKey(sid, engine, cwd string) string {
-	return pathfmt.NormalizeServerID(sid) + "\x00" + agentproto.NormalizeEngine(engine) + "\x00" + strings.TrimSpace(cwd)
-}
-
-func (a *Controller) AgentOpenHooksPopover(blk *kit.UIBlock, pv *PaneView) {
-	if a == nil || blk == nil || pv == nil {
-		return
-	}
-	pv.ReqDeck.ReviewPopoverOpen = false
-	pv.ReqDeck.ContextPopoverOpen = false
-	pv.ReqDeck.CreationPopoverOpen = false
-	pv.ReqDeck.HooksPopoverOpen = true
-	a.agentRefreshHooksForPane(blk, pv)
-}
-
-// AgentOpenHooksPopoverForBlock opens the composer /hooks popover for blockID.
-func (a *Controller) AgentOpenHooksPopoverForBlock(blockID string) {
-	if a == nil || a.Host == nil || strings.TrimSpace(blockID) == "" {
-		return
-	}
-	wl := a.Host.EnsureLayout()
-	if wl == nil {
-		return
-	}
-	blk := wl.Blocks[blockID]
-	if blk == nil {
-		return
-	}
-	pv := a.State.EnsurePaneView(blockID)
-	a.AgentOpenHooksPopover(blk, pv)
-	a.Host.InvalidateAllWindows()
-}
-
-func (a *Controller) agentRefreshHooksForPane(blk *kit.UIBlock, pv *PaneView) {
-	if a == nil || blk == nil {
-		return
-	}
-	sid, engine, rawSessionID, cwd, threadID := a.agentBlockHooksTarget(blk, pv)
-	a.agentRunHooksRPC(agentHooksRPCRequest{
-		serverID:     sid,
-		engine:       engine,
-		rawSessionID: rawSessionID,
-		cwd:          cwd,
-		threadID:     threadID,
-		method:       "provider.hooks.list",
-		isList:       true,
-	})
-}
-
-func (a *Controller) agentRunHooksRPC(req agentHooksRPCRequest) {
-	if a == nil || a.gwMgr == nil {
-		return
-	}
-	key := req.targetKey()
-	gen := a.gwMgr.ServerGenFor(req.serverID)
-	st := a.ensureHooksTargetState(key, gen)
-	if (req.isList && st.Loading) || (!req.isList && st.Mutating) {
-		return
-	}
-	if req.isList {
-		st.Loading = true
-	} else {
-		st.Mutating = true
-	}
-	st.Err = ""
-	a.Host.InvalidateAllWindows()
-
-	if !a.gwMgr.HasControlBackendFor(req.serverID) {
-		if req.isList {
-			st.Loading = false
-		} else {
-			st.Mutating = false
-		}
-		st.Err = a.Host.Msg().ServerDisconnected()
-		a.Host.InvalidateAllWindows()
-		return
-	}
-
-	payload := map[string]any{
-		"driver":     req.engine,
-		"session_id": req.rawSessionID,
-		"thread_id":  req.threadID,
-	}
-	if cwd := strings.TrimSpace(req.cwd); cwd != "" {
-		payload["cwds"] = []string{cwd}
-	}
-	switch req.method {
-	case "provider.hooks.trust":
-		payload["targets"] = req.targets
-		payload["all"] = req.all
-	case "provider.hooks.set_enabled":
-		payload["key"] = req.toggleKey
-		payload["enabled"] = req.toggleEnabled
-	}
-
-	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var res agentproto.HooksListResult
-		err := a.gwMgr.CallServerNode(ctx, req.serverID, req.method, payload, &res)
-		a.Host.RunOnCodexBinaryMain(func() {
-			if a.gwMgr.ServerGenFor(req.serverID) != gen {
-				return
-			}
-			cur := a.ensureHooksTargetState(key, gen)
-			if req.isList {
-				cur.Loading = false
-			} else {
-				cur.Mutating = false
-			}
-			if err != nil {
-				cur.Err = err.Error()
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			cur.Loaded = true
-			cur.Err = ""
-			cur.Result = res
-			cur.UpdatedAt = time.Now()
-			a.Host.InvalidateAllWindows()
-		})
-	})
-}
-
-func (a *Controller) renderAgentHookCardReviewAction(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, itemKey string,
-) {
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	ui.Row(c.Key("hook-card-actions-"+itemKey)).FillWidth().Padding(2, 0, 0, 0).Justify(ui.Start).Children(func() {
-		btn := ui.ButtonBase(c.Key("hook-card-review-"+itemKey)).Height(24).Padding(0, 9).Radius(7).
-			Gap(5).Center().Shrink(0).Label(tx.AgentHooksReviewAction()).
-			Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32))
-		if btn.Pressed() {
-			btn.Background(p.Accent.Alpha(0.22))
-		} else if kit.TouchHover(c, btn) {
-			btn.Background(p.Accent.Alpha(0.17))
-		}
-		kit.ApplyHoverColorTransition(c, btn)
-		kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
-		btn.Children(func() {
-			kit.AgentShieldFullIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, tx.AgentHooksReviewAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-		})
-		bid := blockID
-		btn.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			a.AgentOpenHooksPopoverForBlock(bid)
-		})
-	})
-}
-
-func (a *Controller) renderAgentHooksPopover(
-	c *ui.Context, args AgentComposerDeckArgs, serverID string, anchor ui.Element,
-) {
-	t, p, tones, tx, pv, blk := args.T, args.P, args.Tones, args.Tx, args.Pv, args.Blk
-	if blk == nil || pv == nil || (!pv.ReqDeck.HooksPopoverOpen && !kit.IsPhoneWorkspace(c)) {
-		return
-	}
-	sid, engine, rawSessionID, cwd, threadID := a.agentBlockHooksTarget(blk, pv)
-	if serverID != "" {
-		sid = pathfmt.NormalizeServerID(serverID)
-	}
-	if args.effEngine != "" {
-		engine = args.effEngine
-	}
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	sheetKey := "hooks-sheet-" + blk.ID
-
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key:         sheetKey,
-		Open:        &pv.ReqDeck.HooksPopoverOpen,
-		Title:       tx.AgentHooksTitle(),
-		SheetBg:     surf.PopoverBg,
-		BorderCol:   surf.PopoverBorder,
-		OnOpenSheet: func() { pv.CompFocus.ComposerFocused = false },
-	}, func(panel ui.Element, sheet bool) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			pv.ReqDeck.HooksPopoverOpen = false
-		})
-		if !sheet {
-			renderSessionActionPopoverFrame(c, t, surf, panel, 420, tx.AgentHooksTitle(), anchor)
-		}
-
-		var gen uint64
-		if a.gwMgr != nil {
-			gen = a.gwMgr.ServerGenFor(sid)
-		}
-		baseReq := agentHooksRPCRequest{
-			serverID:     sid,
-			engine:       engine,
-			rawSessionID: rawSessionID,
-			cwd:          cwd,
-			threadID:     threadID,
-		}
-		st := a.ensureHooksTargetState(agentHooksCacheKey(sid, engine, cwd), gen)
-		if !st.Loaded && !st.Loading && st.Err == "" {
-			listReq := baseReq
-			listReq.method = "provider.hooks.list"
-			listReq.isList = true
-			a.agentRunHooksRPC(listReq)
-		}
-		hooks := agentchat.UniqueHooks(st.Result)
-		pendingTargets := agentchat.PendingTrustTargets(st.Result)
-		warnings, loadErrs := agentchat.UniqueHookWarningsAndErrors(st.Result)
-		busy := st.Loading || st.Mutating
-
-		hctx := hooksPopoverRenderCtx{
-			args:           args,
-			surf:           surf,
-			st:             st,
-			baseReq:        baseReq,
-			hooks:          hooks,
-			pendingTargets: pendingTargets,
-			warnings:       warnings,
-			loadErrs:       loadErrs,
-			busy:           busy,
-			disableMotion:  disableMotion,
-			sheet:          sheet,
-		}
-		a.renderAgentHooksPopoverHeader(c, hctx)
-		a.renderAgentHooksPopoverNotices(c, hctx)
-
-		if st.Loading && len(hooks) == 0 {
-			ui.Row(c.Key("hooks-pop-loading-"+blk.ID)).FillWidth().Padding(10, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
-				ui.Text(c, tx.AgentHooksLoading()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 			})
-			return
-		}
-		if st.Loaded && len(hooks) == 0 && st.Err == "" {
-			ui.Row(c.Key("hooks-pop-empty-"+blk.ID)).FillWidth().Padding(10, 4).Children(func() {
-				ui.Text(c, tx.AgentHooksEmpty()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
-			})
-			return
-		}
-		a.renderAgentHooksPopoverList(c, hctx)
+			d.head()
+			d.troubles()
+			d.list(sheet)
+		})
 	})
 }
 
-type hooksPopoverRenderCtx struct {
-	args           AgentComposerDeckArgs
-	surf           kit.AgentSurfaceSpec
-	st             *agentchat.HooksTargetState
-	baseReq        agentHooksRPCRequest
-	hooks          []agentproto.HookInfo
-	pendingTargets []agentproto.HookTrustTarget
-	warnings       []string
-	loadErrs       []string
-	busy           bool
-	disableMotion  bool
-	sheet          bool
+// target is what is known of the hooks where the agent runs.
+func (d hooksCard) target() *agentchat.HooksTargetState {
+	req := d.request("")
+	return d.ensureHooksTargetState(req.targetKey(), d.gwMgr.ServerGenFor(req.serverID))
 }
 
-func (a *Controller) renderAgentHooksPopoverHeader(c *ui.Context, hctx hooksPopoverRenderCtx) {
-	t, p, tones, tx, blk := hctx.args.T, hctx.args.P, hctx.args.Tones, hctx.args.Tx, hctx.args.Blk
-	surf, st, baseReq, pendingTargets, busy, disableMotion := hctx.surf, hctx.st, hctx.baseReq, hctx.pendingTargets, hctx.busy, hctx.disableMotion
-	ui.Row(c.Key("hooks-pop-hdr-" + blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.AgentShieldFullIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, tx.AgentHooksTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+func (d hooksCard) request(method string) agentHooksRPCRequest {
+	r := agentHooksRPCRequest{method: method}
+	r.serverID, r.engine, r.rawSessionID, r.cwd, r.threadID = d.agentBlockHooksTarget(d.Blk, d.Pv)
+	return r
+}
 
-		refBtn := ui.ButtonBase(c.Key("hooks-pop-refresh-"+blk.ID)).Size(26, 26).Radius(7).Center().Shrink(0).
-			Label(tx.AgentHooksRefresh()).Tooltip(tx.AgentHooksRefresh()).Disabled(busy)
-		if refBtn.Pressed() {
-			refBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, refBtn) {
-			refBtn.Background(surf.RowHover)
+func (d hooksCard) known() hooksNow {
+	st := d.target()
+	n := hooksNow{
+		Hooks: agentchat.UniqueHooks(st.Result), Pending: agentchat.PendingTrustTargets(st.Result),
+		Loaded: st.Loaded, Loading: st.Loading, Mutating: st.Mutating, Err: st.Err,
+	}
+	n.Warnings, n.Errs = agentchat.UniqueHookWarningsAndErrors(st.Result)
+	return n
+}
+
+// trust has the agent run hooks as they are now.
+func (d hooksCard) trust(targets []agentproto.HookTrustTarget, all bool) {
+	kit.PlayTouchHapticSelection()
+	req := d.request("provider.hooks.trust")
+	req.targets, req.all = targets, all
+	d.agentRunHooksRPC(req)
+}
+
+// trustButton trusts what it stands by.
+func (d hooksCard) trustButton(label string, busy, spins bool, trust func()) {
+	kit.AgentReqActionButton(kit.AgentReqButtonOpts{
+		Palette: d.P, Tones: d.Tones, Surface: d.surf(), Label: label, Primary: true, Disabled: busy, OnClick: trust,
+	}).Children(func() {
+		color := d.P.AccentOnSolid
+		if busy {
+			color = d.Tones.Secondary
 		}
-		refBtn.Children(func() {
-			if st.Loading {
-				kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
-			} else {
-				kit.RefreshIcon.StandardView(c, tones.Secondary)
-			}
-		})
-		refBtn.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			req := baseReq
-			req.method = "provider.hooks.list"
-			req.isList = true
-			a.agentRunHooksRPC(req)
-		})
+		if spins {
+			kit.RenderPixelOrbitSpinner(11, d.T.Dark, d.P, kit.MotionContextDisabled())
+		}
+		ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(color), s.SingleLine(true))
+	})
+}
 
-		if len(pendingTargets) > 0 {
-			trustLbl := tx.AgentHooksTrustAll()
-			if st.Mutating {
-				trustLbl = tx.AgentHooksTrusting()
-			}
-			trustBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key:           "hooks-pop-trust-all-" + blk.ID,
-				Label:         trustLbl,
-				Primary:       true,
-				Disabled:      busy,
-				DisableMotion: disableMotion,
-				OnClick: func() {
-					a.Host.TouchHapticSelection(c)
-					req := baseReq
-					req.method = "provider.hooks.trust"
-					req.targets = pendingTargets
-					req.all = true
-					a.agentRunHooksRPC(req)
-				},
-			})
-			trustBtn.Children(func() {
-				fg := p.AccentOnSolid
-				if busy {
-					fg = tones.Secondary
+func (d hooksCard) head() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
+		kit.AgentShieldFullIcon.StandardView(d.P.Accent).Style(s.NoShrink(true))
+		ui.Text(d.Tx.AgentHooksTitle()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(d.P.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		again := ui.ButtonBase().Key("hooks-pop-refresh-"+d.Blk.ID).Label(d.Tx.AgentHooksRefresh()).Tooltip(d.Tx.AgentHooksRefresh()).
+			Disabled(live.Of(func() bool { return d.now().busy() })).
+			Style(s.Width(26), s.Height(26), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				kit.Hovered(s.Background(d.surf().RowHover)), s.Pressed(s.Background(d.P.Pressed)))
+		again.Children(func() {
+			live.Show(func() bool { return d.now().Loading }, func() {
+				kit.RenderPixelOrbitSpinner(12, d.T.Dark, d.P, kit.MotionContextDisabled())
+			}, func() { kit.RefreshIcon.StandardView(d.Tones.Secondary) })
+		})
+		again.OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			d.agentRefreshHooksForPane(d.Blk, d.Pv)
+		})
+		type state struct{ Busy, Trusting bool }
+		live.Show(func() bool { return len(d.now().Pending) > 0 }, func() {
+			live.From(func() state { now := d.now(); return state{now.busy(), now.Mutating} }, func(st state) {
+				label := d.Tx.AgentHooksTrustAll()
+				if st.Trusting {
+					label = d.Tx.AgentHooksTrusting()
 				}
-				if st.Mutating {
-					kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
-				}
-				ui.Text(c, trustLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
+				d.trustButton(label, st.Busy, st.Trusting, func() { d.trust(d.now().Pending, true) })
 			})
+		})
+	})
+}
+
+// troubles are what went wrong: as the hooks were asked for, and in them.
+func (d hooksCard) troubles() {
+	live.Show(func() bool { return d.now().Err != "" }, func() {
+		row := ui.Row().Style(s.Width(s.Fill), s.Padding(6, 9), s.Gap(8), s.NoShrink(true))
+		look := kit.ApplyNoticeSurface(row, kit.NoticeSurfaceOpts{Palette: d.P, CardBorder: d.Tones.CardBorder, BaseBg: d.surf().PopoverBg, Tone: kit.NoticeToneDanger, Radius: 10, Flat: true})
+		kit.ApplyCollapseTransition(row).Children(func() {
+			kit.StatusErrorIcon.StandardView(d.P.Danger).Style(s.NoShrink(true))
+			ui.Text(live.Of(func() string { return pathfmt.ShortenHomeInText(d.now().Err) })).Style(s.FontSize(kit.FontLabel), s.TextColor(look.Text), s.Grow(1), s.MinWidth(0)).Selectable()
+		})
+	})
+	lines := func(of func() []string, color s.Color, ground, edge float32) {
+		ui.For(live.Of(of), func(text string) string { return text }, func(text string) {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(8), s.NoShrink(true), s.Background(color.Alpha(ground)), s.BorderWidth(.5), s.BorderColor(color.Alpha(edge))).Children(func() {
+				ui.Text(pathfmt.ShortenHomeInText(text)).Style(s.FontSize(kit.FontCaption), s.TextColor(color), s.Grow(1), s.MinWidth(0)).Selectable()
+			})
+		})
+	}
+	lines(func() []string { return d.now().Errs }, d.P.Danger, .08, .24)
+	lines(func() []string { return d.now().Warnings }, d.P.Warning, .09, .28)
+}
+
+func (d hooksCard) list(sheet bool) {
+	const nothing, loading, some = 1, 2, 3
+	live.From(func() int {
+		switch now := d.now(); {
+		case len(now.Hooks) > 0:
+			return some
+		case now.Loading:
+			return loading
+		case now.Loaded && now.Err == "":
+			return nothing
+		}
+		return 0
+	}, func(shows int) {
+		said := func(text string) { ui.Text(text).Style(s.FontSize(kit.FontLabel), s.TextColor(d.Tones.Secondary)) }
+		switch shows {
+		case loading:
+			ui.Row().Style(s.Width(s.Fill), s.Padding(10, 4), s.Gap(8)).Children(func() {
+				kit.RenderPixelOrbitSpinner(13, d.T.Dark, d.P, kit.MotionContextDisabled())
+				said(d.Tx.AgentHooksLoading())
+			})
+		case nothing:
+			ui.Row().Style(s.Width(s.Fill), s.Padding(10, 4)).Children(func() { said(d.Tx.AgentHooksEmpty()) })
+		case some:
+			d.hooks(kit.MapBoolFloat(sheet, 420, 320))
 		}
 	})
 }
 
-func (a *Controller) renderAgentHooksPopoverNotices(c *ui.Context, hctx hooksPopoverRenderCtx) {
-	p, tones, surf, blk := hctx.args.P, hctx.args.Tones, hctx.surf, hctx.args.Blk
-	blockID, errText, loadErrs, warnings := blk.ID, hctx.st.Err, hctx.loadErrs, hctx.warnings
-	if msg := strings.TrimSpace(errText); msg != "" {
-		errRow := kit.ApplyCollapseTransition(c, ui.Row(c.Key("hooks-pop-err-"+blockID)).FillWidth().Padding(6, 9).Gap(8).AlignItems(ui.Center))
-		errStyle := kit.ApplyNoticeSurface(errRow, c, kit.NoticeSurfaceOpts{
-			Palette:    p,
-			CardBorder: tones.CardBorder,
-			BaseBg:     surf.PopoverBg,
-			Tone:       kit.NoticeToneDanger,
-			Radius:     10,
-			Flat:       true,
-		})
-		errRow.Children(func() {
-			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontLabel).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
-		})
-	}
-	for idx, msg := range loadErrs {
-		ui.Row(c.Key("hooks-load-err-"+strconv.Itoa(idx))).FillWidth().Padding(5, 8).Radius(8).
-			Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.24)).Gap(6).Children(func() {
-			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontCaption).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
-		})
-	}
-	for idx, warn := range warnings {
-		ui.Row(c.Key("hooks-load-warn-"+strconv.Itoa(idx))).FillWidth().Padding(5, 8).Radius(8).
-			Background(p.Warning.Alpha(0.09)).Border(0.5, p.Warning.Alpha(0.28)).Gap(6).Children(func() {
-			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(kit.FontCaption).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
-		})
-	}
-}
-
-func (a *Controller) renderAgentHooksPopoverList(c *ui.Context, hctx hooksPopoverRenderCtx) {
-	p, tones, tx, blk := hctx.args.P, hctx.args.Tones, hctx.args.Tx, hctx.args.Blk
-	surf, baseReq, hooks, busy, disableMotion, sheet := hctx.surf, hctx.baseReq, hctx.hooks, hctx.busy, hctx.disableMotion, hctx.sheet
-	maxListH := float32(320)
-	if sheet {
-		maxListH = 420
-	}
-	sbStyle := kit.AgentReqScrollbarStyle(tones)
-	scroll := ui.Scroll(c.Key("hooks-pop-list-"+blk.ID)).FillWidth().MaxHeight(maxListH).
-		ScrollbarAxes(false, true).ScrollbarStyle(sbStyle)
-	if len(hooks) > 4 {
-		scroll.KeepScrollbars(!kit.UsesTouchControls(c)).Padding(0, sbStyle.TrackWidth+4, 0, 0)
-	}
+func (d hooksCard) hooks(high float32) {
+	bar, long := kit.AgentReqScrollbarStyle(d.Tones), live.Of(func() bool { return len(d.now().Hooks) > 4 })
+	scroll := ui.ScrollView().Key("hooks-pop-list-"+d.Blk.ID).Style(s.Width(s.Fill), s.MaxHeight(high), s.Shrink(1), s.MinHeight(0)).ScrollbarAxes(false, true).ScrollbarStyle(bar)
+	scroll.Style(s.When(long, s.PaddingRight(bar.TrackWidth+4))).KeepScrollbars(!kit.UsesTouchControls())
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Gap(6).MinWidth(0).Children(func() {
-			for idx, hook := range hooks {
-				h := hook
-				rowKey := strconv.Itoa(idx) + "-" + h.Key
-				needsTrust := agentchat.HookNeedsTrust(h)
-				badgeLbl, badgeFg, badgeBg, badgeBorder := kit.HookTrustBadgeSpec(tx, p, h.TrustStatus)
-				row := ui.Row(c.Key("hook-row-"+rowKey)).FillWidth().Padding(8, 10).Radius(10).Gap(10).
-					AlignItems(ui.Center).MinWidth(0).
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
-				row.Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, h.EventName).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-							kit.AgentReqPillBadge(c, badgeBg, badgeBorder, badgeFg, badgeLbl, false)
-							if !h.Enabled {
-								kit.AgentReqPillBadge(c, p.SurfaceSubtle, p.Border, p.Muted, tx.AgentHooksDisabledBadge(), false)
-							}
-						})
-						if detail := kit.HookDetailLine(tx, hctx.args.ProjectRoot, h); detail != "" {
-							ui.Text(c, detail).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
-						}
-					})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.MinWidth(0)).Children(func() {
+			type row struct {
+				agentproto.HookInfo
+				Busy bool
+			}
+			live.Each(func() []row {
+				now := d.now()
+				rows := make([]row, len(now.Hooks))
+				for i, hook := range now.Hooks {
+					rows[i] = row{hook, now.busy()}
+				}
+				return rows
+			}, func(r row) string {
+				return kit.FirstNonEmptyString(r.Key, r.SourcePath+"\x00"+r.EventName+"\x00"+r.Command)
+			}, func(_ string, at func() row) {
+				live.From(at, func(r row) { d.hook(r.HookInfo, r.Busy) })
+			})
+		})
+	})
+}
 
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						if needsTrust {
-							rowTrustBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-								Palette: p, Tones: tones, Surface: surf,
-								Key:           "hook-trust-" + rowKey,
-								Label:         tx.AgentHooksTrustAction(),
-								Primary:       true,
-								Disabled:      busy,
-								DisableMotion: disableMotion,
-								OnClick: func() {
-									a.Host.TouchHapticSelection(c)
-									req := baseReq
-									req.method = "provider.hooks.trust"
-									req.targets = []agentproto.HookTrustTarget{{Key: h.Key, CurrentHash: h.CurrentHash}}
-									a.agentRunHooksRPC(req)
-								},
-							})
-							rowTrustBtn.Children(func() {
-								fg := p.AccentOnSolid
-								if busy {
-									fg = tones.Secondary
-								}
-								ui.Text(c, tx.AgentHooksTrustAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
-							})
-						}
-						if !h.IsManaged {
-							enabledVal := h.Enabled
-							kit.SettingsSwitchKeyed(c.Key("hook-en-"+rowKey), &enabledVal).
-								Label(tx.AgentHooksEnabledLabel()).
-								Disabled(busy).
-								OnChange(func() {
-									req := baseReq
-									req.method = "provider.hooks.set_enabled"
-									req.toggleKey = h.Key
-									req.toggleEnabled = enabledVal
-									a.agentRunHooksRPC(req)
-								})
-						}
-					})
+// hook is one hook: when it runs, whether it is trusted, and where it comes from.
+func (d hooksCard) hook(h agentproto.HookInfo, busy bool) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(10), s.Gap(10), s.MinWidth(0), s.Background(d.surf().SegmentTrackBg),
+		s.BorderWidth(.5), s.BorderColor(d.surf().PopoverBorder)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+				ui.Text(h.EventName).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(d.P.Text), s.SingleLine(true))
+				label, color, ground, edge := kit.HookTrustBadgeSpec(d.Tx, d.P, h.TrustStatus)
+				kit.AgentReqPillBadge(ground, edge, color, label, false)
+				if !h.Enabled {
+					kit.AgentReqPillBadge(d.P.SurfaceSubtle, d.P.Border, d.P.Muted, d.Tx.AgentHooksDisabledBadge(), false)
+				}
+			})
+			if detail := kit.HookDetailLine(d.Tx, d.Root, h); detail != "" {
+				ui.Text(detail).Style(s.FontSize(kit.FontCaption), s.TextColor(d.Tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill), s.MinWidth(0))
+			}
+		})
+		trust := agentchat.HookNeedsTrust(h)
+		if !trust && h.IsManaged {
+			return
+		}
+		ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+			if trust {
+				d.trustButton(d.Tx.AgentHooksTrustAction(), busy, false, func() {
+					d.trust([]agentproto.HookTrustTarget{{Key: h.Key, CurrentHash: h.CurrentHash}}, false)
 				})
 			}
+			if h.IsManaged {
+				return
+			}
+			on := ui.NewSignal(h.Enabled)
+			kit.SettingsSwitch(on).Label(d.Tx.AgentHooksEnabledLabel()).Disabled(busy).OnChange(func() {
+				req := d.request("provider.hooks.set_enabled")
+				req.toggleKey, req.toggleEnabled = h.Key, on.Peek()
+				d.agentRunHooksRPC(req)
+			})
 		})
 	})
 }

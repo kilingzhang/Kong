@@ -116,11 +116,11 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 	sv2.Hydration.Hydrated = true
 
 	tt := newTester(t, a)
-	tt.SetSize(1180, 760)
+	tt.Resize(1180, 760)
 	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	codexLabel := a.settingsCtrl().EngineDisplayLabel(tx, agentproto.EngineCodex)
 	agyLabel := a.settingsCtrl().EngineDisplayLabel(tx, agentproto.EngineAntigravity)
 	initialModelText := "auto/deepseek-v4.1-flash · " + kit.AgentEffortLabel(tx, "max")
@@ -138,7 +138,7 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 		if !foundRow {
 			t.Fatalf("missing sidebar row %q; texts=%v", s1Title, tt.Texts())
 		}
-		tt.Move(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+		tt.MoveTo(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 		tt.Frame()
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()

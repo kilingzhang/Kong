@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
 )
@@ -272,74 +273,46 @@ type ApprovalTextRenderOpts struct {
 	Text      string
 	Font      string
 	FontSize  float32
-	TextColor ui.Color
+	TextColor s.Color
 }
 
 // RenderApprovalText renders command or approval text while visibly escaping control/BiDi runes.
 func RenderApprovalText(
-	c *ui.Context, p Palette, tones AgentTones, tx locales.Messages, opts ApprovalTextRenderOpts,
+	p Palette, tones AgentTones, tx locales.Messages, opts ApprovalTextRenderOpts,
 ) ui.Element {
 	key, text, font, fontSize, textColor := opts.Key, opts.Text, opts.Font, opts.FontSize, opts.TextColor
 	res := approvalTextParts(text, defaultApprovalTextLimits())
 	if !res.HasUndrawn && res.OmittedRunes == 0 {
-		el := ui.Text(c.Key(key), text).FontSize(fontSize).TextColor(textColor).Grow(1).Shrink(1).MinWidth(0)
+		el := ui.Text(text).Key(key).Style(s.FontSize(fontSize), s.TextColor(textColor), s.Grow(1), s.Shrink(1), s.MinWidth(0))
 		if font != "" {
-			el.Font(font)
+			el.Style(s.Font(font))
 		}
 		return el
 	}
-	buildSpans := func(segs []approvalTextSegment) []ui.Span {
-		spans := make([]ui.Span, 0, len(segs))
-		for _, seg := range segs {
-			if seg.Named {
-				spans = append(spans, ui.Span{
-					Text:            seg.Text,
-					Font:            font,
-					Size:            fontSize,
-					Weight:          WeightStrong,
-					Color:           p.WarningOnContainer,
-					Background:      p.WarningContainer,
-					BorderWidth:     0.75,
-					BorderColor:     p.Warning.Alpha(0.45),
-					Radius:          4,
-					PaddingX:        3,
-					PaddingY:        0.5,
-					NoLetterSpacing: true,
+	words := func(segs []approvalTextSegment) ui.Element {
+		return ui.RichText(func() {
+			for _, seg := range segs {
+				if !seg.Named {
+					ui.Text(seg.Text)
+					continue
+				}
+				ui.Box().Style(s.Background(p.WarningContainer), s.BorderWidth(0.75), s.BorderColor(p.Warning.Alpha(0.45)), s.Radius(4), s.Padding(0.5, 3)).Children(func() {
+					ui.Text(seg.Text).Style(s.FontWeight(s.Weight(WeightStrong)), s.TextColor(p.WarningOnContainer), s.SingleLine(true))
 				})
-				continue
 			}
-			spans = append(spans, ui.Span{
-				Text:  seg.Text,
-				Font:  font,
-				Size:  fontSize,
-				Color: textColor,
-			})
-		}
-		return spans
+		}).Style(s.Font(font), s.FontSize(fontSize), s.TextColor(textColor), s.MinWidth(0))
 	}
 	if res.OmittedRunes == 0 {
-		rt := ui.RichText(c.Key(key), buildSpans(res.Head)...).FontSize(fontSize).Grow(1).Shrink(1).MinWidth(0)
-		if font != "" {
-			rt.Font(font)
-		}
-		return rt
+		return words(res.Head).Key(key).Style(s.Grow(1), s.Shrink(1))
 	}
-	col := ui.Column(c.Key(key)).Grow(1).Shrink(1).MinWidth(0).Gap(5).Children(func() {
-		headRT := ui.RichText(c.Key(key+"-head"), buildSpans(res.Head)...).FontSize(fontSize).FillWidth().MinWidth(0)
-		if font != "" {
-			headRT.Font(font)
-		}
-		ui.Row(c.Key(key+"-omit")).FillWidth().Padding(3, 8).Radius(5).Gap(6).AlignItems(ui.Center).
-			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
-			InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).FontSize(FontCaption).FontWeight(WeightMedium).
-				TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+	col := ui.Column().Key(key).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+		words(res.Head).Key(key + "-head").Style(s.Width(s.Fill))
+		ui.Row().Key(key+"-omit").Style(s.Width(s.Fill), s.Padding(3, 8), s.Radius(5), s.Gap(6), s.Align(s.Center), s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder)).Children(func() {
+			InfoIcon.StandardView(tones.Secondary).Style(s.NoShrink(true))
+			ui.Text(tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).Style(s.FontSize(FontCaption), s.FontWeight(s.Weight(WeightMedium)), s.TextColor(tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 		})
 		if len(res.Tail) > 0 {
-			tailRT := ui.RichText(c.Key(key+"-tail"), buildSpans(res.Tail)...).FontSize(fontSize).FillWidth().MinWidth(0)
-			if font != "" {
-				tailRT.Font(font)
-			}
+			words(res.Tail).Key(key + "-tail").Style(s.Width(s.Fill))
 		}
 	})
 	return col

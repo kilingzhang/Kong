@@ -29,7 +29,7 @@ func newHelperFixture(t *testing.T, sessions ...agentproto.Session) *helperFixtu
 	t.Helper()
 	fx := &helperFixture{
 		host: &testHost{
-			localeTag: "en", motion: int(kit.MotionOff),
+			localeTag:    "en",
 			projects:     []agentproto.Project{{ID: "p", Name: "Kong", RootPath: "/tmp/kong"}},
 			sessions:     sessions,
 			menuBuilders: map[string]func() []kit.ActionSheetItem{},
@@ -42,12 +42,8 @@ func newHelperFixture(t *testing.T, sessions ...agentproto.Session) *helperFixtu
 		}
 	}
 	fx.ctrl = New(fx.host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, fx.shelves, &PaletteState{}, &fx.query)
-	fx.tt = ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			fx.ctrl.RenderBody(c, &ui.Theme{}, p, kit.Metrics(false), 10)
-		})
-	}, 300, 900)
+	fx.tt = window(listed(fx.ctrl), 300, 900)
+	t.Cleanup(fx.tt.Close)
 	fx.tt.Frame()
 	fx.tt.Frame()
 	return fx
@@ -155,10 +151,10 @@ func TestTheCardOfARowWaitsForTheHelpers(t *testing.T) {
 	fx := newHelperFixture(t, owner, helperOf("refunds", 0, "running"), helperOf("refunds", 1, "running"))
 	fx.host.previews = map[string]SessionPreview{"refunds": {StatusKind: "idle", StatusTitle: fx.tx.SidebarUnreadResult(), Snippet: "Started both."}}
 	fx.shelves.WorkingExpanded = true
-	fx.tt.SetSize(900, 900)
+	fx.tt.Resize(900, 900)
 	fx.tt.Frame()
 	row := fx.row(t, "Refunds and export")
-	fx.tt.Move(row.X+20, row.Y+row.H/2)
+	fx.tt.MoveTo(ui.Point{X: row.X + 20, Y: row.Y + row.H/2})
 	fx.tt.Frame()
 	fx.tt.Advance(200 * time.Millisecond)
 	fx.tt.Frame()
@@ -248,8 +244,7 @@ func TestSearchFindsHelpersAfterTheUsersChats(t *testing.T) {
 
 	var entries []PaletteEntry
 	found := func(query string) (ids []string) {
-		tt := ui.NewTester(func(c *ui.Context) { entries = fx.ctrl.QuickPaletteEntries(c, &ui.Theme{}, fx.tx, query) }, 600, 700)
-		tt.Frame()
+		inside(func() { entries = fx.ctrl.QuickPaletteEntries(fx.tx, query) })
 		for _, e := range entries {
 			if e.Kind == PaletteEntrySession {
 				ids = append(ids, e.sess.ID)

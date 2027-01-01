@@ -73,7 +73,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1400, 900)
+	tt.Resize(1400, 900)
 	if os.Getenv("KONG_RENDER_DIR") != "" {
 		tt.SetScale(2)
 	}
@@ -106,7 +106,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	// The header button attaches the whole file.
 	a.explorer().OpenFilePreviewFromBlock(chatID, root, kit.FilePreviewTarget{Path: mainGo})
 	settle()
-	click(t, tt, a.msg().FilePreviewAddFileToChat())
+	click(t, tt, a.tx().FilePreviewAddFileToChat())
 	settle()
 	if got := attached(); len(got) != 1 || got[0].Path != mainGo || got[0].Text != "" || got[0].StartLine != 0 {
 		t.Fatalf("header button attached %+v, draft %q", got, pv.Draft)
@@ -133,12 +133,12 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	}
 	// Drag leftwards from past the end of line 1 into the line numbers.
 	lineY := code.Y + 10
-	tt.Press(code.X+code.W-12, lineY)
-	tt.Move(code.X+2, lineY)
-	tt.Release(code.X+2, lineY)
+	tt.Press(ui.Point{X: code.X + code.W - 12, Y: lineY}, 0)
+	tt.MoveTo(ui.Point{X: code.X + 2, Y: lineY})
+	tt.Release(ui.Point{X: code.X + 2, Y: lineY})
 	settle()
 	saveCitationSnapshot(t, tt, "file-selection")
-	click(t, tt, a.msg().AgentAddToChat())
+	click(t, tt, a.tx().AgentAddToChat())
 	settle()
 	dismissCommentEditor()
 	got := attached()
@@ -154,9 +154,9 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	if !ok {
 		t.Fatalf("file tree row not found: %v", tt.Texts())
 	}
-	tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	tt.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	settle()
-	if err := tt.ChooseMenuItem(a.msg().AgentAddToChat()); err != nil {
+	if err := tt.ChooseMenuItem(a.tx().AgentAddToChat()); err != nil {
 		t.Fatalf("tree menu: %v %v", err, tt.Menu())
 	}
 	settle()
@@ -226,12 +226,12 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	if para.W == 0 {
 		t.Fatalf("rendered paragraph not found: %v", tt.Texts())
 	}
-	tt.Press(para.X+1, para.Y+8)
-	tt.Move(para.X+para.W*0.4, para.Y+8)
-	tt.Release(para.X+para.W*0.4, para.Y+8)
+	tt.Press(ui.Point{X: para.X + 1, Y: para.Y + 8}, 0)
+	tt.MoveTo(ui.Point{X: para.X + para.W*0.4, Y: para.Y + 8})
+	tt.Release(ui.Point{X: para.X + para.W*0.4, Y: para.Y + 8})
 	settle()
 	saveCitationSnapshot(t, tt, "file-markdown")
-	click(t, tt, a.msg().AgentAddToChat())
+	click(t, tt, a.tx().AgentAddToChat())
 	settle()
 	dismissCommentEditor()
 	if got := attached(); len(got) != 1 || got[0].Path != readme || got[0].StartLine != 0 ||
@@ -250,7 +250,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, root, kit.FilePreviewTarget{Path: picture})
 	settle()
-	click(t, tt, a.msg().FilePreviewAddFileToChat())
+	click(t, tt, a.tx().FilePreviewAddFileToChat())
 	settle()
 	dismissCommentEditor()
 	if len(pv.Attachments) != 0 || len(pv.Media) != 0 {
@@ -279,7 +279,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 func TestAgentFileSelectionAddsComment(t *testing.T) {
 	_, a, proj, _, sess, svcGo, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	tt.SetSize(1400, 900)
+	tt.Resize(1400, 900)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -302,12 +302,12 @@ func TestAgentFileSelectionAddsComment(t *testing.T) {
 		t.Fatalf("code editor not found: %v", tt.Texts())
 	}
 	lineY := code.Y + 10
-	tt.Press(code.X+code.W-12, lineY)
-	tt.Move(code.X+2, lineY)
-	tt.Release(code.X+2, lineY)
+	tt.Press(ui.Point{X: code.X + code.W - 12, Y: lineY}, 0)
+	tt.MoveTo(ui.Point{X: code.X + 2, Y: lineY})
+	tt.Release(ui.Point{X: code.X + 2, Y: lineY})
 	settle()
 
-	tx := a.msg()
+	tx := a.tx()
 	addBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAddToChat())
 	if !ok {
 		t.Fatalf("file selection toolbar missing %q: %v", tx.AgentAddToChat(), tt.Texts())
@@ -316,7 +316,7 @@ func TestAgentFileSelectionAddsComment(t *testing.T) {
 		t.Fatalf("file selection toolbar split add and comment into two actions: %v", tt.Texts())
 	}
 	saveCitationSnapshot(t, tt, "file-selection-comment")
-	tt.ClickAt(addBtn.Bounds.X+addBtn.Bounds.W/2, addBtn.Bounds.Y+addBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: addBtn.Bounds.X + addBtn.Bounds.W/2, Y: addBtn.Bounds.Y + addBtn.Bounds.H/2})
 	settle()
 	if pv.Citations.CitationComment == nil {
 		t.Fatal("comment editor did not open for the file selection")
@@ -332,7 +332,7 @@ func TestAgentFileSelectionAddsComment(t *testing.T) {
 	if !ok {
 		t.Fatalf("comment editor missing save button: %v", tt.Texts())
 	}
-	tt.ClickAt(saveBtn.Bounds.X+saveBtn.Bounds.W/2, saveBtn.Bounds.Y+saveBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: saveBtn.Bounds.X + saveBtn.Bounds.W/2, Y: saveBtn.Bounds.Y + saveBtn.Bounds.H/2})
 	settle()
 	matches = citation.Collect(pv.Draft)
 	if len(matches) != 1 || citation.Comment(matches[0].Citation) != "Keep this signature." {
@@ -346,7 +346,7 @@ func TestAgentFileSelectionAddsComment(t *testing.T) {
 		t.Fatalf("file chip does not preview its comment: %v", tt.Texts())
 	}
 	saveCitationSnapshot(t, tt, "file-comment")
-	tt.ClickAt(editBtn.Bounds.X+editBtn.Bounds.W/2, editBtn.Bounds.Y+editBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: editBtn.Bounds.X + editBtn.Bounds.W/2, Y: editBtn.Bounds.Y + editBtn.Bounds.H/2})
 	settle()
 	if pv.Citations.CitationComment == nil || pv.Citations.CitationComment.Draft != "Keep this signature." {
 		t.Fatalf("file chip did not reopen its comment: %+v", pv.Citations.CitationComment)
@@ -357,7 +357,7 @@ func TestAgentFileSelectionAddsComment(t *testing.T) {
 func TestAgentFileSelectionCommentMobileToolbar(t *testing.T) {
 	_, a, proj, _, sess, svcGo, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -379,11 +379,11 @@ func TestAgentFileSelectionCommentMobileToolbar(t *testing.T) {
 		t.Fatalf("code editor not found: %v", tt.Texts())
 	}
 	lineY := code.Y + 10
-	tt.Press(code.X+code.W-12, lineY)
-	tt.Move(code.X+2, lineY)
-	tt.Release(code.X+2, lineY)
+	tt.Press(ui.Point{X: code.X + code.W - 12, Y: lineY}, 0)
+	tt.MoveTo(ui.Point{X: code.X + 2, Y: lineY})
+	tt.Release(ui.Point{X: code.X + 2, Y: lineY})
 	settle()
-	tx := a.msg()
+	tx := a.tx()
 	addBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAddToChat())
 	if !ok {
 		t.Fatalf("mobile file toolbar missing %q: %v", tx.AgentAddToChat(), tt.Texts())
@@ -395,7 +395,7 @@ func TestAgentFileSelectionCommentMobileToolbar(t *testing.T) {
 		t.Fatalf("mobile add action is outside the pane: %+v", addBtn.Bounds)
 	}
 	saveCitationSnapshot(t, tt, "file-comment-mobile")
-	tt.ClickAt(addBtn.Bounds.X+addBtn.Bounds.W/2, addBtn.Bounds.Y+addBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: addBtn.Bounds.X + addBtn.Bounds.W/2, Y: addBtn.Bounds.Y + addBtn.Bounds.H/2})
 	settle()
 	pv := a.chatCtrl().State.EnsurePaneView(chatID)
 	if pv.Citations.CitationComment == nil {

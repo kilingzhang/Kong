@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	"kong/internal/client/hostsys"
@@ -28,7 +29,7 @@ const (
 // AppIconPalette captures the resolved theme colors used to tint the app icon variants.
 type AppIconPalette struct {
 	Dark                                  bool
-	Canvas, Primary, Secondary, Highlight ui.Color
+	Canvas, Primary, Secondary, Highlight s.Color
 }
 
 // AppIconArtwork caches encoded Dock/tray PNG payloads and badge bitmap for one palette.
@@ -101,7 +102,7 @@ func renderThemedAppIcon(palette AppIconPalette) *AppIconArtwork {
 		}
 		red, green, blue := int(source.Pix[offset]), int(source.Pix[offset+1]), int(source.Pix[offset+2])
 		chroma := max(red, green, blue) - min(red, green, blue)
-		original := ui.RGBA(uint8(red), uint8(green), uint8(blue), 1)
+		original := s.RGBA(uint8(red), uint8(green), uint8(blue), 1)
 		recolored := original.Mix(palette.Canvas, .20)
 		if chroma > 36 {
 			accent := palette.Primary
@@ -111,8 +112,8 @@ func renderThemedAppIcon(palette AppIconPalette) *AppIconArtwork {
 				accent = accent.Mix(palette.Secondary, float32(blue-green)/float32(chroma))
 			}
 			tone := float32(red*3+green*6+blue) / 2550
-			accent = accent.Mix(ui.RGBA(255, 255, 255, 1), max(0, tone-.5)*.42)
-			accent = accent.Mix(ui.RGBA(0, 0, 0, 1), max(0, .5-tone)*.42)
+			accent = accent.Mix(s.RGBA(255, 255, 255, 1), max(0, tone-.5)*.42)
+			accent = accent.Mix(s.RGBA(0, 0, 0, 1), max(0, .5-tone)*.42)
 			recolored = recolored.Mix(accent, min(.9, float32(chroma-36)/56))
 		}
 		icon.Pix[offset], icon.Pix[offset+1], icon.Pix[offset+2] = recolored.R, recolored.G, recolored.B
@@ -282,11 +283,11 @@ func (ctl *Controller) UpdateAppIcon() {
 			if hooks != nil && hooks.CreateTray != nil {
 				tray, err = hooks.CreateTray(icon)
 			} else {
-				m := ctl.host.Messages(nil)
+				m := ctl.host.Tx()
 				tray, err = mygo.NewTray(mygo.TrayOptions{ID: "kong", Icon: icon.Tray, ToolTip: m.AppName(), Menu: ctl.TrayMenu()})
 				if err == nil {
 					ctl.AppIcon.Tray = tray
-					ctl.InstallTrayPanel(tray, ctl.TrayPanelView)
+					ctl.InstallTrayPanel(tray)
 				}
 			}
 			if err != nil {

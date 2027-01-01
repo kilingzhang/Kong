@@ -15,18 +15,20 @@ func TestImagePreviewFullResolutionPreservesZoomAndOfflineThumbnail(t *testing.T
 	ctr := New(newFakeHost())
 	thumb := ui.NewBitmap(makeTestRGBA(72, 36))
 	full := ui.NewBitmap(makeTestRGBA(288, 144))
+	var look *pictureLook
 	opts := ImagePreviewOpenOpts{Label: "image.png", Src: thumb, Width: 288, Height: 144, Size: 100}
 	opts.LoadFullRes = func(context.Context) (ui.ImageSource, int64, []byte) {
 		st := &ctr.ImagePreview
 		if !st.Open || st.Src != thumb {
 			t.Fatal("the thumbnail should be shown while the original loads")
 		}
-		st.Zoom, st.Scroll.X, st.Scroll.Y = 2, 16, 24
+		look = st.look
+		look.zoom.Set(2)
 		return full, 300, nil
 	}
 	ctr.OpenImagePreview(opts)
 	st := &ctr.ImagePreview
-	if st.Src != full || st.Width != 288 || st.Height != 144 || st.Size != 300 || st.Zoom != 2 || st.Scroll.X != 16 || st.Scroll.Y != 24 {
+	if st.Src != full || st.Width != 288 || st.Height != 144 || st.Size != 300 || st.look != look || st.Zoom() != 2 {
 		t.Fatalf("the original did not preserve the active zoom and scroll: %+v", st)
 	}
 	ctr.CloseImagePreview()
@@ -35,7 +37,7 @@ func TestImagePreviewFullResolutionPreservesZoomAndOfflineThumbnail(t *testing.T
 	}
 	opts.LoadFullRes = func(context.Context) (ui.ImageSource, int64, []byte) { return nil, 0, nil }
 	ctr.OpenImagePreview(opts)
-	if st.Src != thumb || st.Size != 100 || st.Zoom != 1 {
+	if st.Src != thumb || st.Size != 100 || st.Zoom() != 1 {
 		t.Fatal("an unavailable original should leave the thumbnail open")
 	}
 	ctr.CloseImagePreview()
@@ -78,25 +80,32 @@ func TestImagePreviewCancelsClosedOrReplacedOpening(t *testing.T) {
 	}
 }
 
-func TestImagePreviewGIFKeepsPlaybackDuringUpgrade(t *testing.T) {
-	ctr := New(newFakeHost())
-	t.Cleanup(ctr.CloseImagePreview)
+// movingPicture is a GIF of two frames.
+func movingPicture(t *testing.T, w, h int) []byte {
+	t.Helper()
 	palette := color.Palette{color.Black, color.White}
-	first := image.NewPaletted(image.Rect(0, 0, 40, 20), palette)
+	first := image.NewPaletted(image.Rect(0, 0, w, h), palette)
 	second := image.NewPaletted(first.Rect, palette)
 	second.SetColorIndex(4, 4, 1)
 	var encoded bytes.Buffer
 	if err := gif.EncodeAll(&encoded, &gif.GIF{Image: []*image.Paletted{first, second}, Delay: []int{10, 10}}); err != nil {
 		t.Fatal(err)
 	}
+	return encoded.Bytes()
+}
+
+func TestImagePreviewGIFKeepsPlaybackDuringUpgrade(t *testing.T) {
+	ctr := New(newFakeHost())
+	t.Cleanup(ctr.CloseImagePreview)
+	encoded := movingPicture(t, 40, 20)
 	thumb := ui.NewBitmap(makeTestRGBA(20, 10))
-	full := ui.NewBitmap(first)
+	full := ui.NewBitmap(makeTestRGBA(40, 20))
 	var player *ui.VideoPlayer
 	ctr.OpenImagePreview(ImagePreviewOpenOpts{
-		Src: thumb, GIFData: encoded.Bytes(),
+		Src: thumb, GIFData: encoded,
 		LoadFullRes: func(context.Context) (ui.ImageSource, int64, []byte) {
 			player = ctr.ImagePreview.GIFPlayer
-			return full, int64(encoded.Len()), encoded.Bytes()
+			return full, int64(len(encoded)), encoded
 		},
 	})
 	st := &ctr.ImagePreview

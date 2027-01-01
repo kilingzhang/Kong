@@ -8,10 +8,13 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -95,7 +98,6 @@ func (s *Controller) startAddAIProvider(target string) {
 		AllowMeshBorrow: true,
 	}
 	st.Probe = AIProviderProbeState{TargetID: target}
-	s.host.InvalidateAllWindows()
 }
 
 func (s *Controller) startEditAIProvider(target string, p kongproto.AIProviderConfig) {
@@ -116,7 +118,6 @@ func (s *Controller) startEditAIProvider(target string, p kongproto.AIProviderCo
 		HasAPIKey:       p.HasAPIKey,
 	}
 	st.Probe = AIProviderProbeState{TargetID: target, ProviderID: p.ID}
-	s.host.InvalidateAllWindows()
 }
 
 func (s *Controller) closeAIProviderEditor() {
@@ -126,7 +127,6 @@ func (s *Controller) closeAIProviderEditor() {
 	st.ValidationErr = ""
 	st.Draft = AIProviderDraft{}
 	st.Probe = AIProviderProbeState{}
-	s.host.InvalidateAllWindows()
 }
 
 func firstNonEmptySettings(values ...string) string {
@@ -185,7 +185,6 @@ func (s *Controller) saveAIProviderDraft(target string, tx locales.Messages) {
 	baseURL := strings.TrimSpace(st.Draft.BaseURL)
 	if name == "" || baseURL == "" {
 		st.ValidationErr = tx.AiProvidersValidationRequired()
-		s.host.InvalidateAllWindows()
 		return
 	}
 	proto := firstNonEmptySettings(st.Draft.Protocol, kongproto.AIProtocolOpenAICompatible)
@@ -307,8 +306,6 @@ func (s *Controller) fetchAIProviderModelsAsync(target string) {
 		BaseURL:    strings.TrimSpace(st.Draft.BaseURL),
 		APIKey:     strings.TrimSpace(st.Draft.APIKey),
 	}
-	s.host.InvalidateAllWindows()
-
 	go func() {
 		ctx := context.Background()
 		var out kongrpc.AIProviderModelsOutput
@@ -342,8 +339,6 @@ func (s *Controller) testAIProviderAsync(target string, tx locales.Messages) {
 		Model:      strings.TrimSpace(st.Draft.DefaultModel),
 		APIKey:     strings.TrimSpace(st.Draft.APIKey),
 	}
-	s.host.InvalidateAllWindows()
-
 	go func() {
 		ctx := context.Background()
 		var out kongrpc.AIProviderTestOutput
@@ -370,273 +365,259 @@ func (s *Controller) testAIProviderAsync(target string, tx locales.Messages) {
 	}()
 }
 
-func (s *Controller) aiProvidersSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	target := s.EffectiveSettingsTarget()
-	if s.AIProviders.TargetID != target {
-		s.AIProviders.ClearTransient()
-		s.AIProviders.TargetID = target
-	}
-	nc, _ := s.host.NodeConfigFor(target)
-	online := s.host.HasControlBackendFor(target)
+func (s *page) aiProvidersSubpage(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	st := &s.AIProviders
+	live.Sync(func() {
+		if st.TargetID != s.target {
+			st.ClearTransient()
+			st.TargetID = s.target
+		}
+	})
+	online := live.Of(func() bool { return s.host.HasControlBackendFor(s.target) })
+	ai := live.Memo(func() kongproto.NodeAIConfig { return s.nodeConfig().AI })
 
-	kit.SettingsHeadingRow(c, p, tx.AiProvidersListHeading(), func() {
-		ui.Box(c).Grow(1)
-		kit.SettingsHeaderActionButton(c, "ai-providers-add-btn", p, tx.AiProvidersAddAction()).
-			Disabled(!online).
-			OnClick(func() {
-				s.startAddAIProvider(target)
-			})
+	kit.SettingsHeadingRow(p, tx.AiProvidersListHeading(), func() {
+		ui.Box().Style(style.Grow(1))
+		kit.SettingsHeaderActionButton("ai-providers-add-btn", p, tx.AiProvidersAddAction()).
+			Disabled(func() bool { return !online() }).OnClick(func() { s.startAddAIProvider(s.target) })
 	}, true)
-
-	kit.SettingsCard(c, card, func() {
-		if len(nc.AI.Providers) == 0 {
-			ui.Column(c.Key("ai-providers-empty")).FillWidth().Padding(10, 0).Gap(4).Children(func() {
-				ui.Text(c, tx.AiProvidersEmptyHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-			return
-		}
-		for i, prov := range nc.AI.Providers {
-			if i > 0 {
-				kit.SettingsRule(c, p)
-			}
-			isDefault := nc.AI.DefaultProviderID == prov.ID
-			s.renderAIProviderListRow(c, p, tx, target, prov, isDefault, online)
-		}
+	kit.SettingsCard(card, func() {
+		ruled(p, func() []kongproto.AIProviderConfig { return ai().Providers }, func(prov kongproto.AIProviderConfig) string { return prov.ID }, func(id string, prov func() kongproto.AIProviderConfig) {
+			live.From(func() aiProviderLine {
+				return aiProviderLine{prov(), ai().DefaultProviderID == id, !st.AddingNew && st.SelectedID == id, online()}
+			}, func(l aiProviderLine) { s.aiProviderRow(p, l) })
+		})
+		ui.Show(func() bool { return len(ai().Providers) == 0 }, func() {
+			ui.Text(tx.AiProvidersEmptyHint()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.Padding(10, 0))
+		})
 	})
+	live.Show(func() bool { return st.AddingNew || st.SelectedID != "" }, func() {
+		kit.SettingsCardGap()
+		live.From(func() bool { return st.AddingNew }, func(adding bool) {
+			heading := tx.AiProvidersEditorEditHeading()
+			if adding {
+				heading = tx.AiProvidersEditorNewHeading()
+			}
+			kit.SettingsHeading(p, heading)
+		})
+		kit.SettingsCard(card, func() { s.aiProviderEditor(p, online) })
+	})
+}
 
-	if s.AIProviders.AddingNew || s.AIProviders.SelectedID != "" {
-		kit.SettingsCardGap(c)
-		s.renderAIProviderEditorCard(c, p, tx, card, target, online)
+// aiProviderLine is a model service in the list.
+type aiProviderLine struct {
+	kongproto.AIProviderConfig
+	usual, editing, online bool
+}
+
+func (s *page) aiProviderRow(p kit.Palette, l aiProviderLine) {
+	tx := s.host.Tx()
+	ui.Row().Key("ai-provider-row-"+l.ID).Style(style.Width(style.Fill), style.MinHeight(kit.Metrics(false).SettingsRowHeight), style.Padding(9, 0), style.Gap(12), style.Wrap(true)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(3)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
+				ui.Text(l.Name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
+				kit.SettingsTagBadge(p, tx.AiProvidersProtocolOpenAI())
+				if l.usual {
+					accentTag(p, tx.AiProvidersDefaultBadge())
+				}
+				if !l.Enabled {
+					ui.Text(tx.AiProvidersDisabledBadge()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted), style.SingleLine(true),
+						style.Padding(1, 6), style.Radius(5), style.Background(p.SurfaceSubtle), style.NoShrink(true))
+				}
+				if l.HasAPIKey {
+					kit.SettingsTagBadge(p, tx.AiProvidersAPIKeySaved())
+				}
+			})
+			detail := l.BaseURL
+			if l.DefaultModel != "" {
+				detail += " · " + l.DefaultModel
+			}
+			ui.Text(detail).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true))
+		})
+		ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
+			if !l.usual {
+				kit.SettingsButton("ai-prov-def-"+l.ID, p, tx.AiProvidersSetDefaultAction()).Disabled(!l.online || !l.Enabled).
+					OnClick(func() { s.setDefaultAIProvider(s.target, l.ID) })
+			}
+			if l.editing {
+				kit.SettingsButton("ai-prov-edit-"+l.ID, p, tx.AiProvidersCloseAction()).OnClick(s.closeAIProviderEditor)
+			} else {
+				kit.SettingsButton("ai-prov-edit-"+l.ID, p, tx.AiProvidersEditAction()).OnClick(func() { s.startEditAIProvider(s.target, l.AIProviderConfig) })
+			}
+			kit.SettingsDangerButton("ai-prov-del-"+l.ID, p, tx.AiProvidersDeleteAction()).Disabled(!l.online).
+				OnClick(func() { s.deleteAIProvider(s.target, l.ID) })
+		})
+	})
+}
+
+func (s *page) aiProviderEditor(p kit.Palette, online func() bool) {
+	tx := s.host.Tx()
+	st := &s.AIProviders
+	draft := &st.Draft
+	switched := func(key, label string, value *bool) {
+		kit.SettingsRow(p, label, "", func() { kit.SettingsSwitch(live.Field(func() *bool { return value })).Key(key).Label(label) })
 	}
-}
-
-func (s *Controller) renderAIProviderListRow(c *ui.Context, p kit.Palette, tx locales.Messages, target string, prov kongproto.AIProviderConfig, isDefault, online bool) {
-	editing := !s.AIProviders.AddingNew && s.AIProviders.SelectedID == prov.ID
-	ui.Row(c.Key("ai-provider-row-"+prov.ID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, prov.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				kit.SettingsTagBadge(c, p, tx.AiProvidersProtocolOpenAI())
-				if isDefault {
-					ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.14)).Shrink(0).Children(func() {
-						ui.Text(c, tx.AiProvidersDefaultBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-					})
-				}
-				if !prov.Enabled {
-					ui.Box(c).Padding(1, 6).Radius(5).Background(p.SurfaceSubtle).Shrink(0).Children(func() {
-						ui.Text(c, tx.AiProvidersDisabledBadge()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
-					})
-				}
-				if prov.HasAPIKey {
-					kit.SettingsTagBadge(c, p, tx.AiProvidersAPIKeySaved())
-				}
-			})
-			detail := prov.BaseURL
-			if prov.DefaultModel != "" {
-				detail += " · " + prov.DefaultModel
-			}
-			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if !isDefault {
-				kit.SettingsButton(c, "ai-prov-def-"+prov.ID, p, tx.AiProvidersSetDefaultAction()).
-					Disabled(!online || !prov.Enabled).
-					OnClick(func() { s.setDefaultAIProvider(target, prov.ID) })
-			}
-			editLbl := tx.AiProvidersEditAction()
-			if editing {
-				editLbl = tx.AiProvidersCloseAction()
-			}
-			kit.SettingsButton(c, "ai-prov-edit-"+prov.ID, p, editLbl).
-				OnClick(func() {
-					if editing {
-						s.closeAIProviderEditor()
-					} else {
-						s.startEditAIProvider(target, prov)
-					}
-				})
-			kit.SettingsDangerButton(c, "ai-prov-del-"+prov.ID, p, tx.AiProvidersDeleteAction()).
-				Disabled(!online).
-				OnClick(func() { s.deleteAIProvider(target, prov.ID) })
+	kit.SettingsRow(p, tx.AiProvidersNameLabel(), "", func() {
+		kit.SettingsTextField("ai-prov-edit-name", live.Field(func() *string { return &draft.Name }), tx.AiProvidersNameLabel(), tx.AiProvidersNamePlaceholder(), 240).
+			OnChange(func() { st.ValidationErr = "" })
+	})
+	kit.SettingsRule(p)
+	kit.SettingsRow(p, tx.AiProvidersProtocolLabel(), "", func() {
+		kit.SettingsSelect(live.Field(func() *string { return &draft.Protocol }), func() []kit.SelectOption {
+			return []kit.SelectOption{{Value: kongproto.AIProtocolOpenAICompatible, Label: tx.AiProvidersProtocolOpenAI()}}
+		}).Key("ai-prov-edit-proto").Label(tx.AiProvidersProtocolLabel()).Style(style.MinWidth(200))
+	})
+	kit.SettingsRule(p)
+	switched("ai-prov-edit-enabled", tx.AiProvidersEnabledLabel(), &draft.Enabled)
+	kit.SettingsRule(p)
+	kit.SettingsRow(p, tx.AiProvidersBaseURLLabel(), "", func() {
+		kit.SettingsTextField("ai-prov-edit-baseurl", live.Field(func() *string { return &draft.BaseURL }), tx.AiProvidersBaseURLLabel(), kongproto.DefaultTranslateBaseURL, 260).
+			OnChange(func() { st.ValidationErr, st.Probe.Models, st.Probe.ModelsErr = "", nil, "" })
+	})
+	kit.SettingsRule(p)
+	noAddress := func() bool { return !online() || strings.TrimSpace(draft.BaseURL) == "" }
+	s.aiModelRow(p, "ai-prov-edit-model", tx.AiProvidersModelLabel(), tx.AiProvidersModelPlaceholder(), &draft.DefaultModel, func() {
+		kit.SettingsButton("ai-prov-fetch-models", p, tx.AiProvidersRefreshModelsAction()).
+			Disabled(live.Of(func() bool { return st.Probe.ModelsLoading || noAddress() })).OnClick(func() { s.fetchAIProviderModelsAsync(s.target) })
+	}, func() {
+		live.Show(func() bool { return st.Probe.ModelsErr != "" }, func() {
+			ui.Text(live.Of(func() string { return st.Probe.ModelsErr })).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger)).Selectable()
 		})
 	})
-}
-
-func (s *Controller) renderAIProviderEditorCard(c *ui.Context, p kit.Palette, tx locales.Messages, card ui.Color, target string, online bool) {
-	st := &s.AIProviders
-	heading := tx.AiProvidersEditorEditHeading()
-	if st.AddingNew {
-		heading = tx.AiProvidersEditorNewHeading()
-	}
-	kit.SettingsHeading(c, p, heading)
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.AiProvidersNameLabel(), "", func() {
-			kit.SettingsTextField(c, "ai-prov-edit-name", &st.Draft.Name, tx.AiProvidersNameLabel(), tx.AiProvidersNamePlaceholder(), 240).
-				OnChange(func() { st.ValidationErr = "" })
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AiProvidersProtocolLabel(), "", func() {
-			kit.SettingsSelect(c.Key("ai-prov-edit-proto"), &st.Draft.Protocol, []kit.SelectOption{
-				{Value: kongproto.AIProtocolOpenAICompatible, Label: tx.AiProvidersProtocolOpenAI()},
-			}).Label(tx.AiProvidersProtocolLabel()).MinWidth(200)
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AiProvidersEnabledLabel(), "", func() {
-			kit.SettingsSwitchKeyed(c.Key("ai-prov-edit-enabled"), &st.Draft.Enabled).Label(tx.AiProvidersEnabledLabel())
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AiProvidersBaseURLLabel(), "", func() {
-			kit.SettingsTextField(c, "ai-prov-edit-baseurl", &st.Draft.BaseURL, tx.AiProvidersBaseURLLabel(), kongproto.DefaultTranslateBaseURL, 260).
-				OnChange(func() {
-					st.ValidationErr = ""
-					st.Probe.Models = nil
-					st.Probe.ModelsErr = ""
-				})
-		})
-		kit.SettingsRule(c, p)
-		s.renderAIProviderEditorModelRow(c, p, tx, target, online)
-		kit.SettingsRule(c, p)
-		s.renderAIProviderEditorBackgroundModelRow(c, p, tx)
-		kit.SettingsRule(c, p)
-		s.renderAIProviderEditorKeyRow(c, p, tx)
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AiProvidersAllowMeshBorrowLabel(), "", func() {
-			kit.SettingsSwitchKeyed(c.Key("ai-prov-edit-borrow"), &st.Draft.AllowMeshBorrow).Label(tx.AiProvidersAllowMeshBorrowLabel())
-		})
-		kit.SettingsRule(c, p)
-		s.renderAIProviderEditorActions(c, p, tx, target, online)
+	kit.SettingsRule(p)
+	// Small background tasks use this one. It is picked from the same models.
+	s.aiModelRow(p, "ai-prov-edit-bg-model", tx.AiProvidersBackgroundModelLabel(), tx.AiProvidersBackgroundModelPlaceholder(), &draft.BackgroundModel, nil, func() {
+		ui.Text(tx.AiProvidersBackgroundModelDesc()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 	})
+	kit.SettingsRule(p)
+	secretRow{
+		key: "ai-prov-edit-apikey", label: tx.AiProvidersAPIKeyLabel(), hint: "sk-...", width: 200, value: &draft.APIKey,
+		kept: func() bool { return draft.HasAPIKey && !draft.ClearAPIKey }, off: never,
+		changed: func() {
+			if strings.TrimSpace(draft.APIKey) != "" {
+				draft.ClearAPIKey = false
+			}
+		},
+		clear: func() { draft.ClearAPIKey, draft.APIKey = true, "" },
+	}.show(p, tx)
+	kit.SettingsRule(p)
+	switched("ai-prov-edit-borrow", tx.AiProvidersAllowMeshBorrowLabel(), &draft.AllowMeshBorrow)
+	kit.SettingsRule(p)
+	serviceActions{
+		key: "ai-prov-edit", off: func() bool { return !online() }, noTest: noAddress,
+		testing: func() bool { return st.Probe.TestBusy }, said: func() (string, bool) { return st.Probe.TestMsg, st.Probe.TestOK },
+		problem: func() string { return st.ValidationErr },
+		save:    func() { s.saveAIProviderDraft(s.target, tx) },
+		test:    func() { s.testAIProviderAsync(s.target, tx) },
+		cancel:  s.closeAIProviderEditor,
+	}.show(p, tx)
 }
 
-func (s *Controller) renderAIProviderEditorModelRow(c *ui.Context, p kit.Palette, tx locales.Messages, target string, online bool) {
-	st := &s.AIProviders
-	ui.Column(c.Key("ai-prov-edit-model-sec")).FillWidth().Padding(9, 0).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-			ui.Text(c, tx.AiProvidersModelLabel()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(140)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				kit.SettingsTextField(c, "ai-prov-edit-model", &st.Draft.DefaultModel, tx.AiProvidersModelLabel(), tx.AiProvidersModelPlaceholder(), 200)
-				if len(st.Probe.Models) > 0 {
-					opts := []kit.SelectOption{{Value: "", Label: tx.AiProvidersModelPlaceholder()}}
-					inList := st.Draft.DefaultModel == ""
-					for _, m := range st.Probe.Models {
-						opts = append(opts, kit.SelectOption{Value: m, Label: m})
-						if m == st.Draft.DefaultModel {
-							inList = true
+// aiModelRow is a model to type, or to pick once the service said which it has.
+// beside goes after the field, and below under it.
+func (s *page) aiModelRow(p kit.Palette, key, label, hint string, model *string, beside, below func()) {
+	models := func() []string { return s.AIProviders.Probe.Models }
+	ui.Column().Key(key+"-sec").Style(style.Width(style.Fill), style.Padding(9, 0), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Justify(style.SpaceBetween), style.Wrap(true)).Children(func() {
+			ui.Text(label).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.Grow(1), style.MinWidth(140))
+			ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
+				kit.SettingsTextField(key, live.Field(func() *string { return model }), label, hint, 200)
+				live.Show(func() bool { return len(models()) > 0 }, func() {
+					kit.SettingsSelect(live.Field(func() *string { return model }), func() []kit.SelectOption {
+						names := append([]string{""}, models()...)
+						if !slices.Contains(names, *model) {
+							names = append(names, *model)
 						}
-					}
-					if !inList && st.Draft.DefaultModel != "" {
-						opts = append(opts, kit.SelectOption{Value: st.Draft.DefaultModel, Label: st.Draft.DefaultModel})
-					}
-					selVal := st.Draft.DefaultModel
-					kit.SettingsSelect(c.Key("ai-prov-edit-model-sel"), &selVal, opts).
-						Label(tx.AiProvidersModelLabel()).
-						OnChange(func() { st.Draft.DefaultModel = selVal })
-				}
-				kit.SettingsButton(c, "ai-prov-fetch-models", p, tx.AiProvidersRefreshModelsAction()).
-					Disabled(st.Probe.ModelsLoading || !online || strings.TrimSpace(st.Draft.BaseURL) == "").
-					OnClick(func() { s.fetchAIProviderModelsAsync(target) })
-			})
-		})
-		if st.Probe.ModelsErr != "" {
-			ui.Text(c, st.Probe.ModelsErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-		}
-	})
-}
-
-// renderAIProviderEditorBackgroundModelRow edits the model small background
-// tasks use. It picks from the models fetched for the default model.
-func (s *Controller) renderAIProviderEditorBackgroundModelRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.AIProviders
-	ui.Column(c.Key("ai-prov-edit-bg-model-sec")).FillWidth().Padding(9, 0).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-			ui.Text(c, tx.AiProvidersBackgroundModelLabel()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(140)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				kit.SettingsTextField(c, "ai-prov-edit-bg-model", &st.Draft.BackgroundModel, tx.AiProvidersBackgroundModelLabel(), tx.AiProvidersBackgroundModelPlaceholder(), 200)
-				if len(st.Probe.Models) > 0 {
-					opts := []kit.SelectOption{{Value: "", Label: tx.AiProvidersBackgroundModelPlaceholder()}}
-					inList := st.Draft.BackgroundModel == ""
-					for _, m := range st.Probe.Models {
-						opts = append(opts, kit.SelectOption{Value: m, Label: m})
-						if m == st.Draft.BackgroundModel {
-							inList = true
+						options := make([]kit.SelectOption, len(names))
+						for i, name := range names {
+							options[i] = kit.SelectOption{Value: name, Label: name}
 						}
-					}
-					if !inList && st.Draft.BackgroundModel != "" {
-						opts = append(opts, kit.SelectOption{Value: st.Draft.BackgroundModel, Label: st.Draft.BackgroundModel})
-					}
-					selVal := st.Draft.BackgroundModel
-					kit.SettingsSelect(c.Key("ai-prov-edit-bg-model-sel"), &selVal, opts).
-						Label(tx.AiProvidersBackgroundModelLabel()).
-						OnChange(func() { st.Draft.BackgroundModel = selVal })
+						options[0].Label = hint
+						return options
+					}).Key(key + "-sel").Label(label)
+				})
+				if beside != nil {
+					beside()
 				}
 			})
 		})
-		ui.Text(c, tx.AiProvidersBackgroundModelDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
+		below()
 	})
 }
 
-func (s *Controller) renderAIProviderEditorKeyRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.AIProviders
-	ui.Row(c.Key("ai-prov-edit-key-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Row(c).Grow(1).MinWidth(140).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.AiProvidersAPIKeyLabel()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
-			if st.Draft.HasAPIKey && !st.Draft.ClearAPIKey {
-				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-				})
-			}
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			placeholder := "sk-..."
-			if st.Draft.HasAPIKey && !st.Draft.ClearAPIKey {
-				placeholder = "••••••••"
-			}
-			kit.SettingsTextField(c, "ai-prov-edit-apikey", &st.Draft.APIKey, tx.AiProvidersAPIKeyLabel(), placeholder, 200).
-				Password().
-				OnChange(func() {
-					if strings.TrimSpace(st.Draft.APIKey) != "" {
-						st.Draft.ClearAPIKey = false
-					}
-				})
-			if st.Draft.HasAPIKey && !st.Draft.ClearAPIKey {
-				kit.SettingsButton(c, "ai-prov-edit-key-clear", p, tx.AiProvidersAPIKeyClear()).
-					OnClick(func() {
-						st.Draft.ClearAPIKey = true
-						st.Draft.APIKey = ""
-						s.host.InvalidateAllWindows()
-					})
-			}
-		})
-	})
+func accentTag(p kit.Palette, label string) {
+	ui.Text(label).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.TextColor(p.Accent), style.SingleLine(true),
+		style.Padding(1, 6), style.Radius(5), style.Background(p.Accent.Alpha(.13)), style.NoShrink(true))
 }
 
-func (s *Controller) renderAIProviderEditorActions(c *ui.Context, p kit.Palette, tx locales.Messages, target string, online bool) {
-	st := &s.AIProviders
-	ui.Column(c.Key("ai-prov-edit-actions")).FillWidth().Padding(9, 0, 7, 0).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			kit.SettingsPrimaryButton(c, "ai-prov-edit-save", p, tx.AiProvidersSaveAction()).
-				Disabled(!online).
-				OnClick(func() { s.saveAIProviderDraft(target, tx) })
-			testLabel := tx.AiProvidersTestAction()
-			if st.Probe.TestBusy {
-				testLabel = tx.AiProvidersTestingAction()
-			}
-			kit.SettingsButton(c, "ai-prov-edit-test", p, testLabel).
-				Disabled(st.Probe.TestBusy || !online || strings.TrimSpace(st.Draft.BaseURL) == "").
-				OnClick(func() { s.testAIProviderAsync(target, tx) })
-			kit.SettingsButton(c, "ai-prov-edit-cancel", p, tx.AiProvidersCancelAction()).
-				OnClick(func() { s.closeAIProviderEditor() })
-			if st.Probe.TestMsg != "" && !st.Probe.TestBusy {
-				col := p.Danger
-				if st.Probe.TestOK {
-					col = p.Accent
+// secretRow is a key that a computer keeps without showing it. The field takes
+// another one.
+type secretRow struct {
+	key, label, hint string
+	width            float32
+	value            *string
+	kept, off        func() bool
+	changed, clear   func()
+}
+
+func (r secretRow) show(p kit.Palette, tx locales.Messages) {
+	kept, off := live.Of(r.kept), live.Of(r.off)
+	ui.Row().Key(r.key+"-row").Style(style.Width(style.Fill), style.MinHeight(kit.Metrics(false).SettingsRowHeight), style.Padding(9, 0), style.Gap(12), style.Wrap(true)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(140), style.Gap(6)).Children(func() {
+			ui.Text(r.label).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.SingleLine(true))
+			ui.Show(kept, func() { accentTag(p, tx.AiProvidersAPIKeySaved()) })
+		})
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			field := kit.SettingsTextField(r.key, live.Field(func() *string { return r.value }), r.label, r.hint, r.width).Password(true).Placeholder(func() string {
+				if kept() {
+					return "••••••••"
 				}
-				ui.Text(c, st.Probe.TestMsg).FontSize(kit.FontLabel).TextColor(col).Selectable()
+				return r.hint
+			})
+			if r.changed != nil {
+				field.OnChange(r.changed)
 			}
+			field.Disabled(off)
+			ui.Show(kept, func() {
+				kit.SettingsButton(r.key+"-clear", p, tx.AiProvidersAPIKeyClear()).Disabled(off).OnClick(r.clear)
+			})
 		})
-		if st.ValidationErr != "" {
-			ui.Text(c, st.ValidationErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-		}
+	})
+}
+
+// serviceActions end the form of a service: it is saved or tried, and what came
+// of that is said beside the buttons.
+type serviceActions struct {
+	key                  string
+	off, noTest, testing func() bool
+	said                 func() (text string, ok bool)
+	problem              func() string
+	save, test, cancel   func()
+}
+
+func (a serviceActions) show(p kit.Palette, tx locales.Messages) {
+	testing := live.Of(a.testing)
+	ui.Column().Key(a.key+"-actions").Style(style.Width(style.Fill), style.Padding(9, 0, 7, 0), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+			kit.SettingsPrimaryButton(a.key+"-save", p, tx.AiProvidersSaveAction()).Disabled(live.Of(a.off)).OnClick(a.save)
+			kit.SettingsButton(a.key+"-test", p, func() string {
+				if testing() {
+					return tx.AiProvidersTestingAction()
+				}
+				return tx.AiProvidersTestAction()
+			}).Disabled(live.Of(func() bool { return testing() || a.noTest() })).OnClick(a.test)
+			if a.cancel != nil {
+				kit.SettingsButton(a.key+"-cancel", p, tx.AiProvidersCancelAction()).OnClick(a.cancel)
+			}
+			text, ok := live.Two(a.said)
+			ui.Show(func() bool { return text() != "" && !testing() }, func() {
+				ui.Text(text).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger), style.When(ok, style.TextColor(p.Accent))).Selectable()
+			})
+		})
+		problem := live.Of(a.problem)
+		ui.Show(func() bool { return problem() != "" }, func() {
+			ui.Text(problem).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger)).Selectable()
+		})
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/testrpc"
+	"kong/internal/ui/live"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -349,8 +350,8 @@ func TestFloatingPiPAndReconnectingPillRenderSnapshots(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 
 	// 1. Desktop stage with Reconnecting pill + explicit disconnect icon.
-	ttDesktop := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	ttDesktop := ui.NewTester(func() {
+		r.WindowView()
 	}, 960, 600)
 	ttDesktop.Frame()
 	if !ttDesktop.HasText("正在重连（第 3 次）…") || !ttDesktop.HasText("立即重试") || !ttDesktop.HasText("断开连接") {
@@ -360,11 +361,11 @@ func TestFloatingPiPAndReconnectingPillRenderSnapshots(t *testing.T) {
 
 	// 2. Mini monitor: compact bar, and the reconnecting pill clear of it.
 	r.enterRDMiniMonitor(st)
-	ttPiP := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	ttPiP := ui.NewTester(func() {
+		r.WindowView()
 	}, 400, 225)
 	ttPiP.Frame()
-	for _, want := range []string{"Studio M4", h.Msg().RemoteDesktopMiniMonitorExit(), h.Msg().RemoteDesktopDisconnect(), "正在重连（第 3 次）…"} {
+	for _, want := range []string{"Studio M4", h.Tx().RemoteDesktopMiniMonitorExit(), h.Tx().RemoteDesktopDisconnect(), "正在重连（第 3 次）…"} {
 		if !ttPiP.HasText(want) {
 			t.Fatalf("floating PiP missing %q; texts=%v", want, ttPiP.Texts())
 		}
@@ -624,13 +625,13 @@ func TestRenderEmbeddedSurfacePreservesOSOcclusionAndVisibility(t *testing.T) {
 	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.softKB.modifiers = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.RenderEmbeddedSurface(c, EmbeddedSurfaceOpts{
+	tt := ui.NewTester(func() {
+		r.RenderEmbeddedSurface(EmbeddedSurfaceOpts{
 			Palette:      kit.Colors(true),
-			Tx:           h.Tx(c),
+			Tx:           h.Tx(),
 			RightPanelID: "rp-1",
 			SurfaceID:    "surf-1",
-			ContentPaneW: 520,
+			ContentPaneW: live.Just(float32(520)),
 			OnClose:      func() {},
 			OnPopOut:     func() {},
 		})

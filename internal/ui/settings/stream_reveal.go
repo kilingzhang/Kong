@@ -1,262 +1,170 @@
 package settings
 
 import (
-	"fmt"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+
 	"kong/internal/client/prefs"
 	"kong/internal/streamreveal"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type streamRevealPreviewKey struct{}
+// revealSampleLasts is how long the sample text takes to be written at the
+// calmest animation style.
+const revealSampleLasts = 1350 * time.Millisecond
 
-type streamRevealPreviewState struct {
-	autoPlayed   bool
-	initedMotion bool
-	lastMotion   int
-	seq          int
-	startAt      time.Time
+// revealUnits are the parts text comes in by, in the order they are offered in.
+var revealUnits = []string{prefs.StreamRevealUnitAuto, prefs.StreamRevealUnitLetter, prefs.StreamRevealUnitWord, prefs.StreamRevealUnitPhrase}
+
+// revealSample is a text that shows how replies come in.
+type revealSample struct {
+	// runs counts how often it was written, the last time from at on.
+	runs int
+	at   time.Time
+	// motion is the animation style it knows of.
+	motion int
 }
 
-func (s *Controller) renderStreamRevealSettings(
-	c *ui.Context, p kit.Palette, tx locales.Messages,
-	usableW float32, mMotion *int, onChange func(),
-) {
+func (r *revealSample) play(now time.Time) {
+	r.runs++
+	r.at = now
+}
+
+// renderStreamRevealSettings is how the text of replies comes in, with a sample
+// that plays by itself as the page opens and whenever something of it changes.
+func (s *page) renderStreamRevealSettings(p kit.Palette) {
+	c, tx, st := ui.Current(), s.host.Tx(), &s.reveal
 	f := &s.host.Prefs().Interface
-	curEffect := prefs.NormalizeStreamRevealEffect(f.StreamRevealEffect)
-	curUnit := prefs.NormalizeStreamRevealUnit(f.StreamRevealUnit)
-	disableMotion := s.host.MotionDisabled(c)
-	previewSt := ui.Local(c.Root(), streamRevealPreviewKey{}, func() streamRevealPreviewState {
-		return streamRevealPreviewState{}
-	})
-	triggerPreview := func() {
-		previewSt.seq++
-		previewSt.startAt = c.Now()
-	}
-	if !previewSt.initedMotion {
-		previewSt.initedMotion = true
-		previewSt.lastMotion = *mMotion
-	} else if previewSt.lastMotion != *mMotion {
-		previewSt.lastMotion = *mMotion
-		if !disableMotion {
-			triggerPreview()
+	_, _, _, motion, _ := s.host.AppearanceMirrors()
+	still := kit.MotionContextDisabled()
+	live.Sync(func() {
+		if st.motion == *motion && st.runs > 0 {
+			return
 		}
-	}
-	if !previewSt.autoPlayed && !disableMotion && c != nil && !c.Instant() {
-		previewSt.autoPlayed = true
-		triggerPreview()
+		st.motion = *motion
+		if !still && !c.Instant() {
+			st.play(c.Now())
+		}
+	})
+	choose := func(to *string, value string) {
+		*to = value
+		st.play(c.Now())
+		s.host.PreferencesChanged()
 	}
 
-	kit.SettingsRule(c, p)
-	ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, tx.InterfaceStreamReveal()).FontSize(kit.FontBody).TextColor(p.Text)
-			ui.Text(c, tx.InterfaceStreamRevealDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
+	kit.SettingsRule(p)
+	ui.Column().Style(style.Width(style.Fill), style.Padding(10, 0), style.Gap(8)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+			ui.Text(tx.InterfaceStreamReveal()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+			ui.Text(tx.InterfaceStreamRevealDesc()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 		})
-		s.renderStreamRevealEffectChips(c, p, tx, curEffect, disableMotion, func(next string) {
-			f.StreamRevealEffect = next
-			triggerPreview()
-			onChange()
-		})
+		s.revealEffects(p, func(effect string) { choose(&f.StreamRevealEffect, effect) })
 	})
 
-	kit.SettingsRule(c, p)
-	unitSeg := streamRevealUnitToSegIndex(curUnit)
-	kit.SettingsRow(c, p, tx.InterfaceStreamRevealUnit(), "", func() {
-		seg := kit.SettingsSegmented(
-			c, c.Key("interface-stream-reveal-unit"),
-			kit.MotionMode(*mMotion),
-			&unitSeg,
-			tx.StreamRevealUnitAuto(),
-			tx.StreamRevealUnitLetter(),
-			tx.StreamRevealUnitWord(),
-			tx.StreamRevealUnitPhrase(),
-		).MinWidth(min(290, max(190, usableW-96))).Label(tx.InterfaceStreamRevealUnit())
-		seg.OnChange(func() {
-			f.StreamRevealUnit = segIndexToStreamRevealUnit(unitSeg)
-			triggerPreview()
-			onChange()
-		})
+	kit.SettingsRule(p)
+	kit.SettingsRow(p, tx.InterfaceStreamRevealUnit(), "", func() {
+		segments("interface-stream-reveal-unit", tx.InterfaceStreamRevealUnit(), func() int {
+			return max(0, slices.Index(revealUnits, prefs.NormalizeStreamRevealUnit(f.StreamRevealUnit)))
+		}, func(i int) { choose(&f.StreamRevealUnit, revealUnits[i]) },
+			tx.StreamRevealUnitAuto(), tx.StreamRevealUnitLetter(), tx.StreamRevealUnitWord(), tx.StreamRevealUnitPhrase()).
+			Style(style.MinWidth(s.roomFor(190, 290, 96)))
 	})
 
-	s.renderStreamRevealPreview(c, p, tx, streamRevealPreviewOpts{
-		effect:        curEffect,
-		unit:          curUnit,
-		motion:        *mMotion,
-		disableMotion: disableMotion,
-		state:         previewSt,
-		onReplay:      triggerPreview,
+	off := live.Of(func() bool { return prefs.NormalizeStreamRevealEffect(f.StreamRevealEffect) == prefs.StreamRevealOff })
+	ui.Row().Style(style.Width(style.Fill), style.Margin(0, 0, 8, 0), style.Padding(10, 12), style.Gap(10), style.Radius(10), style.Background(p.SurfaceSubtle), style.BorderWidth(1), style.BorderColor(p.Border)).Children(func() {
+		s.revealText(p)
+		replay := ui.ButtonBase().Key("interface-stream-reveal-replay").Label(tx.StreamRevealReplay()).Disabled(live.Of(func() bool { return still || off() })).
+			Style(style.Height(26), style.Padding(0, 10), style.Radius(7), style.NoShrink(true), style.Background(p.Pane), style.BorderWidth(1), style.BorderColor(p.Border), style.TextColor(p.Text),
+				kit.Hovered(style.Background(p.Hover)), style.Disabled(style.Background(p.Pane), style.TextColor(p.Muted)))
+		replay.Children(func() {
+			ui.Text(tx.StreamRevealReplay()).Style(style.FontSize(kit.FontLabel), style.SingleLine(true))
+		})
+		kit.ApplyTouchPressScale(replay, .96, still)
+		replay.OnClick(func() { st.play(c.Now()) })
 	})
 }
 
-type streamRevealPreviewOpts struct {
-	effect        string
-	unit          string
-	motion        int
-	disableMotion bool
-	state         *streamRevealPreviewState
-	onReplay      func()
-}
-
-func (s *Controller) renderStreamRevealEffectChips(
-	c *ui.Context, p kit.Palette, tx locales.Messages,
-	curEffect string, disableMotion bool, onSelect func(string),
-) {
-	effects := []struct {
-		id    string
-		label string
-	}{
-		{prefs.StreamRevealSoftEdge, tx.StreamRevealSoftEdge()},
-		{prefs.StreamRevealBlurIn, tx.StreamRevealBlurIn()},
-		{prefs.StreamRevealDecode, tx.StreamRevealDecode()},
-		{prefs.StreamRevealPixelTrail, tx.StreamRevealPixelTrail()},
-		{prefs.StreamRevealRise, tx.StreamRevealRise()},
-		{prefs.StreamRevealOff, tx.StreamRevealOff()},
-	}
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-		for _, opt := range effects {
-			opt := opt
-			selected := curEffect == opt.id
-			btn := ui.ButtonBase(c.Key("interface-stream-reveal-"+opt.id)).
-				Height(28).Padding(0, 11).Radius(8).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Label(opt.label).AccessSelected(selected)
-			bg := p.SurfaceSubtle
-			border := p.Border
-			fg := p.Text
-			weight := kit.WeightRegular
-			if selected {
-				bg = p.Accent.Alpha(0.12)
-				border = p.Accent.Alpha(0.55)
-				fg = p.Accent
-				weight = kit.WeightStrong
-			} else if btn.Hovered() {
-				bg = p.Hover
-			}
-			btn.Background(bg).Border(1, border).Children(func() {
-				ui.Text(c, opt.label).FontSize(kit.FontBody).FontWeight(weight).TextColor(fg).SingleLine()
+func (s *page) revealEffects(p kit.Palette, choose func(effect string)) {
+	tx, f := s.host.Tx(), &s.host.Prefs().Interface
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
+		for _, opt := range []struct{ effect, label string }{
+			{prefs.StreamRevealSoftEdge, tx.StreamRevealSoftEdge()},
+			{prefs.StreamRevealBlurIn, tx.StreamRevealBlurIn()},
+			{prefs.StreamRevealDecode, tx.StreamRevealDecode()},
+			{prefs.StreamRevealPixelTrail, tx.StreamRevealPixelTrail()},
+			{prefs.StreamRevealRise, tx.StreamRevealRise()},
+			{prefs.StreamRevealOff, tx.StreamRevealOff()},
+		} {
+			chosen := live.Of(func() bool { return prefs.NormalizeStreamRevealEffect(f.StreamRevealEffect) == opt.effect })
+			btn := ui.ButtonBase().Key("interface-stream-reveal-"+opt.effect).Label(opt.label).AccessSelected(chosen).
+				Style(style.Height(28), style.Padding(0, 11), style.Radius(8), style.BorderWidth(1), style.BorderColor(p.Border), style.Background(p.SurfaceSubtle), style.TextColor(p.Text),
+					kit.Hovered(style.Background(p.Hover)),
+					kit.Holds(chosen, style.Background(p.Accent.Alpha(.12)), style.BorderColor(p.Accent.Alpha(.55)), style.TextColor(p.Accent)))
+			btn.Children(func() {
+				ui.Text(opt.label).Style(style.FontSize(kit.FontBody), style.SingleLine(true), kit.Holds(chosen, style.FontWeight(kit.WeightStrong)))
 			})
-			kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
-			btn.OnClick(func() {
-				onSelect(opt.id)
-			})
+			kit.ApplyTouchPressScale(btn, .96, kit.MotionContextDisabled())
+			btn.OnClick(func() { choose(opt.effect) })
 		}
 	})
 }
 
-func (s *Controller) renderStreamRevealPreview(
-	c *ui.Context, p kit.Palette, tx locales.Messages, opts streamRevealPreviewOpts,
-) {
-	curEffect, curUnit, motionInt, disableMotion, previewSt, onReplay :=
-		opts.effect, opts.unit, opts.motion, opts.disableMotion, opts.state, opts.onReplay
+// revealText is the sample, written anew with every run.
+func (s *page) revealText(p kit.Palette) {
 	f := &s.host.Prefs().Interface
-	dark := false
-	if th := c.Theme(); th != nil {
-		dark = th.Dark
+	type run struct {
+		effect, unit string
+		motion, runs int
 	}
-	scale := kit.StreamRevealMotionScale(kit.MotionMode(motionInt))
-	primary, secondary, tertiary := kit.PixelAccents(dark, p)
-	cfg := streamreveal.Config{
-		Effect:          curEffect,
-		Unit:            curUnit,
-		MotionScale:     scale,
-		DisableMotion:   disableMotion || curEffect == prefs.StreamRevealOff,
-		Dark:            dark,
-		AccentPrimary:   primary,
-		AccentSecondary: secondary,
-		AccentTertiary:  tertiary,
-	}
-
-	fullText := tx.StreamRevealPreviewText()
-	previewSrc := fullText
-	streaming := false
-	if !cfg.DisableMotion && !previewSt.startAt.IsZero() {
-		feedDur := time.Duration(float64(1350*time.Millisecond) / float64(max(scale, 1.0)))
-		elapsed := c.Now().Sub(previewSt.startAt)
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		if elapsed < feedDur {
-			streaming = true
-			progress := 0.08 + 0.92*(elapsed.Seconds()/feedDur.Seconds())
-			previewSrc = streamreveal.PreviewStreamSource(fullText, progress, cfg)
-		}
-	}
-
-	ui.Box(c).FillWidth().Padding(10, 12).Radius(10).Background(p.SurfaceSubtle).Border(1, p.Border).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key(fmt.Sprintf("stream-reveal-preview-%s-%s-%d", curEffect, curUnit, previewSt.seq))).
-				Grow(1).MinWidth(0).Children(func() {
-				if disableMotion && curEffect != prefs.StreamRevealOff {
-					ui.Text(c, tx.StreamRevealDisabledByMotion()).FontSize(kit.FontLabel).TextColor(p.Muted)
-					return
-				}
-				mdOpts := &markdown.Options{
-					Theme: &markdown.Theme{
-						Font:           kit.TextFont(f.FontFamily),
-						CodeFont:       s.host.MonoFontFamily(),
-						FontSize:       kit.FontBody,
-						LineHeight:     1.5,
-						Text:           p.Text,
-						Strong:         p.Text,
-						Code:           p.Text,
-						CodeBackground: p.Text.Alpha(0.08),
-						Link:           p.Accent,
-					},
-				}
-				mdEl := streamreveal.RenderMarkdownWithConfig(c, previewSrc, mdOpts, streaming, cfg)
-				if !cfg.DisableMotion && !previewSt.startAt.IsZero() && (streaming || !streamreveal.Revealed(mdEl)) {
-					c.AnimationFrame()
-				}
-			})
-			replayBtn := ui.ButtonBase(c.Key("interface-stream-reveal-replay")).
-				Height(26).Padding(0, 10).Radius(7).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Label(tx.StreamRevealReplay()).
-				Disabled(disableMotion || curEffect == prefs.StreamRevealOff)
-			bg := p.Pane
-			if replayBtn.Hovered() && !disableMotion && curEffect != prefs.StreamRevealOff {
-				bg = p.Hover
-			}
-			replayBtn.Background(bg).Border(1, p.Border).Children(func() {
-				col := p.Text
-				if disableMotion || curEffect == prefs.StreamRevealOff {
-					col = p.Muted
-				}
-				ui.Text(c, tx.StreamRevealReplay()).FontSize(kit.FontLabel).TextColor(col).SingleLine()
-			})
-			kit.ApplyTouchPressScale(c, replayBtn, 0.96, disableMotion)
-			replayBtn.OnClick(onReplay)
+	_, _, _, motion, _ := s.host.AppearanceMirrors()
+	ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+		ui.DynamicOn(live.Of(func() run {
+			return run{prefs.NormalizeStreamRevealEffect(f.StreamRevealEffect), prefs.NormalizeStreamRevealUnit(f.StreamRevealUnit), *motion, s.reveal.runs}
+		}), func(r run) {
+			s.revealRun(p, r.effect, r.unit, kit.StreamRevealMotionScale(kit.MotionMode(r.motion)))
 		})
-	}).Margin(0, 0, 8, 0)
+	})
 }
 
-func streamRevealUnitToSegIndex(u string) int {
-	switch prefs.NormalizeStreamRevealUnit(u) {
-	case prefs.StreamRevealUnitLetter:
-		return 1
-	case prefs.StreamRevealUnitWord:
-		return 2
-	case prefs.StreamRevealUnitPhrase:
-		return 3
-	default:
-		return 0
+func (s *page) revealRun(p kit.Palette, effect, unit string, scale float32) {
+	tx, still, off := s.host.Tx(), kit.MotionContextDisabled(), effect == prefs.StreamRevealOff
+	if still && !off {
+		ui.Text(tx.StreamRevealDisabledByMotion()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+		return
 	}
-}
-
-func segIndexToStreamRevealUnit(idx int) string {
-	switch idx {
-	case 1:
-		return prefs.StreamRevealUnitLetter
-	case 2:
-		return prefs.StreamRevealUnitWord
-	case 3:
-		return prefs.StreamRevealUnitPhrase
-	default:
-		return prefs.StreamRevealUnitAuto
+	cfg := streamreveal.Config{Effect: effect, Unit: unit, MotionScale: scale, DisableMotion: off, Dark: kit.IsDark()}
+	cfg.AccentPrimary, cfg.AccentSecondary, cfg.AccentTertiary = kit.PixelAccents(cfg.Dark, p)
+	whole := tx.StreamRevealPreviewText()
+	lasts := revealSampleLasts.Seconds() / float64(max(scale, 1))
+	// said is what is written by now, and whether more comes.
+	said := func(now time.Time) (string, bool) {
+		gone := max(0, now.Sub(s.reveal.at).Seconds())
+		if off || s.reveal.runs == 0 || gone >= lasts {
+			return whole, false
+		}
+		return streamreveal.PreviewStreamSource(whole, .08+.92*gone/lasts, cfg), true
 	}
+	text, more := said(ui.Current().Now())
+	src, writing := ui.NewSignal(text), ui.NewSignal(more)
+	if more {
+		ui.OnFrame(func(f ui.Frame) bool {
+			text, more := said(f.Now)
+			src.Set(text)
+			writing.Set(more)
+			return more
+		})
+	}
+	streamreveal.RenderWith(src.Get, writing.Get, streamreveal.Options{
+		Config: func() streamreveal.Config { return cfg },
+		Markdown: &markdown.Options{Theme: &markdown.Theme{
+			Font: kit.TextFont(s.host.Prefs().Interface.FontFamily), CodeFont: s.host.MonoFontFamily(),
+			FontSize: kit.FontBody, LineHeight: 1.5,
+			Text: p.Text, Strong: p.Text, Code: p.Text, CodeBackground: p.Text.Alpha(0.08), Link: p.Accent,
+		}},
+	})
 }

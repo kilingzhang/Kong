@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 )
 
 // openerHost answers the default app request only when the test says so.
@@ -43,14 +43,9 @@ func newOpenerPage(t *testing.T) (*openerHost, *Controller, *ui.Tester) {
 	t.Helper()
 	host := &openerHost{fakeHost: newFakeHost(), answer: make(chan FileAssociationStatus), posts: make(chan func(), 1)}
 	s := New(host)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
-		_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		c.Root().Background(content)
-		ui.Column(c).FillWidth().Padding(18, 22).Children(func() {
-			s.generalDefaultOpenerSubpage(c, p, card)
-		})
-	}, 720, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	s.Navigate(CategoryIndex("general"))
+	s.NavigateSubpage("default_opener")
+	tt := openPageTester(t, host.fakeHost, s, 720, 900, style.Padding(18, 22), ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	s.DefaultOpener.ExtInput = ".MD"
 	tt.Frame()
 	return host, s, tt
@@ -58,7 +53,7 @@ func newOpenerPage(t *testing.T) (*openerHost, *Controller, *ui.Tester) {
 
 func TestDefaultOpenerWaitsForMacOSAndThenShowsKong(t *testing.T) {
 	host, s, tt := newOpenerPage(t)
-	tx := host.Tx(nil)
+	tx := host.Tx()
 	s.setDefaultOpenerFromInput()
 	tt.Frame()
 	if !tt.HasText(tx.DefaultOpenerWaiting()) {
@@ -76,7 +71,7 @@ func TestDefaultOpenerWaitsForMacOSAndThenShowsKong(t *testing.T) {
 
 func TestDefaultOpenerSaysWhichAppStayed(t *testing.T) {
 	host, s, tt := newOpenerPage(t)
-	tx := host.Tx(nil)
+	tx := host.Tx()
 	s.setDefaultOpenerFromInput()
 	host.finish(t, FileAssociationStatus{Extension: "md", DefaultAppName: "Other Editor", CanSetDefault: true})
 	tt.Frame()
@@ -95,14 +90,14 @@ func TestDefaultOpenerAnswerLeavesAnotherLookupAlone(t *testing.T) {
 	if s.DefaultOpener.Current.Extension != "json" || s.DefaultOpener.Notice != defaultOpenerNoticeNone {
 		t.Fatalf("the late answer replaced the newer lookup: %+v", s.DefaultOpener)
 	}
-	if strings.Contains(strings.Join(tt.Texts(), "\n"), host.Tx(nil).DefaultOpenerWaiting()) {
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), host.Tx().DefaultOpenerWaiting()) {
 		t.Fatal("still waiting after the answer")
 	}
 }
 
 func TestDefaultOpenerSubpageInspectAndSet(t *testing.T) {
 	host, s, tt := newOpenerPage(t)
-	tx := host.Tx(nil)
+	tx := host.Tx()
 	s.DefaultOpener.ExtInput = ".xxxx"
 	tt.Frame()
 	if err := tt.Click(tx.DefaultOpenerCheck()); err != nil {

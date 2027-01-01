@@ -346,4 +346,3 @@ func (w *Controller) RebindRestoredPaneOwner(blk, chatBlk *kit.UIBlock) {
 		blk.Companion = true
 	}
 }
-

@@ -24,10 +24,10 @@ func (rt *roomUITest) words(part string) ui.Rect {
 
 // drag selects from one place in the pane to another.
 func (rt *roomUITest) drag(x, y, toX, toY float32) {
-	rt.tt.Press(x, y)
-	rt.tt.Move((x+toX)/2, (y+toY)/2)
-	rt.tt.Move(toX, toY)
-	rt.tt.Release(toX, toY)
+	rt.tt.Press(ui.Point{X: x, Y: y}, 0)
+	rt.tt.MoveTo(ui.Point{X: (x + toX) / 2, Y: (y + toY) / 2})
+	rt.tt.MoveTo(ui.Point{X: toX, Y: toY})
+	rt.tt.Release(ui.Point{X: toX, Y: toY})
 	rt.tt.Frame()
 	rt.tt.Frame()
 }
@@ -42,13 +42,13 @@ func (rt *roomUITest) copied() string {
 // bar presses a button of the bar at the selected text.
 func (rt *roomUITest) bar(name string) {
 	rt.t.Helper()
-	cite, ok := rt.tt.AccessByRole(ui.RoleButton, rt.a.msg().AgentCiteSelection())
+	cite, ok := rt.tt.AccessByRole(ui.RoleButton, rt.a.tx().AgentCiteSelection())
 	if !ok {
 		rt.t.Fatal("no bar at the selected text")
 	}
 	for _, info := range rt.tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == name && info.Bounds.Y == cite.Bounds.Y {
-			rt.tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			rt.tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 			rt.settle()
 			return
 		}
@@ -71,12 +71,12 @@ func TestTheWordsOfAHiveCanBeCopied(t *testing.T) {
 	}
 	rt.snapshot("select-one")
 	rt.tt.SetClipboard("")
-	rt.bar(rt.a.msg().ChatSelectionCopy())
+	rt.bar(rt.a.tx().ChatSelectionCopy())
 	if got := rt.tt.Clipboard(); got != "Got it, plain text. Sums are next." {
 		t.Fatalf("the bar copied %q", got)
 	}
 
-	rt.tt.RightClickAt(one.X+20, one.Y+one.H/2)
+	rt.tt.RightClickAt(ui.Point{X: one.X + 20, Y: one.Y + one.H/2})
 	if menu := rt.tt.Menu(); len(menu) == 0 || menu[0] != "Copy" {
 		t.Errorf("a right click on selected text offers %q", menu)
 	}
@@ -104,13 +104,13 @@ func TestAQuoteGoesIntoTheHivesMessage(t *testing.T) {
 	rt.a.openRoom(roomUITestID)
 	rt.settle()
 	box := rt.composer()
-	rt.tt.ClickAt(box.X+20, box.Y+box.H/2)
+	rt.tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H/2})
 	rt.tt.Type("About this:")
 	rt.settle()
 
 	at := rt.words("Please check the sums")
 	rt.drag(at.X+1, at.Y+at.H/2, at.X+at.W-1, at.Y+at.H/2)
-	rt.bar(rt.a.msg().AgentCiteSelection())
+	rt.bar(rt.a.tx().AgentCiteSelection())
 	if got, want := rt.composed(), "About this:\n\n> Please check the sums with Lyra first.\n\n"; got != want {
 		t.Fatalf("the message is %q, want %q", got, want)
 	}
@@ -156,7 +156,7 @@ func TestTheHivesDetailsCanBeCopied(t *testing.T) {
 	rt.put(rt.workingRoom())
 	rt.a.openRoom(roomUITestID)
 	rt.settle()
-	rt.click(ui.RoleButton, rt.a.msg().RoomDetails())
+	rt.click(ui.RoleButton, rt.a.tx().RoomDetails())
 	rt.settle()
 	var at ui.Rect
 	for _, info := range rt.tt.AccessAll() {
@@ -205,10 +205,10 @@ func TestAPhoneCopiesAMessageOfAHive(t *testing.T) {
 		}
 	}
 	// A right click opens what a long press does.
-	rt.tt.RightClickAt(at.X+20, at.Y+at.H/2)
+	rt.tt.RightClickAt(ui.Point{X: at.X + 20, Y: at.Y + at.H/2})
 	rt.settle()
 	rt.snapshot("select-phone")
-	rt.click(ui.RoleButton, rt.a.msg().AgentCopyMessage())
+	rt.click(ui.RoleButton, rt.a.tx().AgentCopyMessage())
 	if got := rt.tt.Clipboard(); got != "Got it, plain text. Sums are next." {
 		t.Fatalf("copied %q", got)
 	}

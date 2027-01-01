@@ -4,230 +4,161 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func TestWorkspaceResizePhaseLifecycleAndShieldWebView(t *testing.T) {
-	wv := &mygo.WebView{}
-	var active bool
+// While a divider is dragged a shield lies over the pages, which keep their
+// width until the pointer rests.
+func TestADraggedDividerHoldsThePages(t *testing.T) {
+	wv := &ui.TestWebView{}
+	width := ui.NewSignal(float32(500))
+	var window *ui.Context
+	var wrap, page ui.Element
 	var moving bool
-	var lastMove time.Time
-	var parentW float32 = 500
-	var freezeState webViewResizeFreeze
-	var wrapBounds ui.Rect
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		BeginWorkspaceResizeFrame(c)
-		if active {
-			if moving && c.Now().Sub(lastMove) >= ResizePauseSettleDelay {
-				moving = false
-			}
-			SetWorkspaceResizePhase(c, ResizeAxisHorizontal, moving, lastMove)
-		}
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Grow(1).FillHeight()
-			pane := ui.Box(c.Key("wv-host")).Width(parentW).FillHeight().Shrink(0).Clip()
-			pane.Children(func() {
-				wrap := RenderResizeSmoothWebView(c, "wv-smooth", wv, ResizeSmoothWebViewOpts{
-					Radius:     8,
-					Background: ui.RGB(255, 255, 255),
-				})
-				wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
-					wrapBounds = r
-				})
-				freezeState = *ui.Local(wrap, "surf-resize-freeze", func() webViewResizeFreeze {
-					return webViewResizeFreeze{}
+	tt := ui.NewTesterWith(func() {
+		window = ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
+			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Width(width.Get()) }), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+				wrap = RenderResizeSmoothSurface("page", func() bool { return true }, ResizeSmoothWebViewOpts{Radius: 8, Background: s.RGB(255, 255, 255)}, func() ui.Element {
+					page = ui.WebView(wv)
+					return page
 				})
 			})
 		})
-		phase := FinishWorkspaceResizeFrame(c)
-		if phase.Active {
-			ui.Box(c.Key("workspace-resize-shield")).Absolute().Fill().ZIndex(9999).Cursor(phase.Axis.Cursor())
-			if phase.Moving {
-				if rem := ResizePauseSettleDelay - c.Now().Sub(phase.LastMoveAt); rem > 0 {
-					c.After(rem)
-				} else {
-					c.Invalidate()
-				}
-			}
-		}
+		RenderWorkspaceResizeOverlay()
+		ui.Effect(func() { moving = WorkspaceResizeMoving() })
 	}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-
-	tt.Frame()
-	if tt.WebViewAt(650, 300) != wv {
-		t.Fatalf("expected WebView hit at rest, got %v", tt.WebViewAt(650, 300))
+	settle := func() {
+		for range 3 {
+			tt.Frame()
+		}
 	}
-	if freezeState.frozen {
-		t.Fatal("expected WebView unfrozen at rest")
+	settle()
+	if tt.WebViewAt(ui.Point{X: 650, Y: 300}) != wv || page.Bounds().W != 500 || moving {
+		t.Fatalf("at rest the page is %v wide, moving %v", page.Bounds().W, moving)
 	}
-	if tt.FramePending() {
-		t.Fatal("expected zero pending frames at rest")
-	}
-
-	// Start active moving drag and shrink parent container from 500 to 320.
-	active = true
-	moving = true
-	lastMove = tt.Now()
-	parentW = 320
-	tt.Frame()
-	if tt.WebViewAt(750, 300) != nil {
-		t.Fatal("expected active resize shield to block WebView hit-testing during drag")
-	}
-	if !freezeState.frozen || freezeState.frozenW != 500 || wrapBounds.W != 320 {
-		t.Fatalf("expected frozen WebView width=500 while wrapper shrank to 320, got frozen=%v frozenW=%v wrapW=%v",
-			freezeState.frozen, freezeState.frozenW, wrapBounds.W)
+	if tt.FrameRequested() {
+		t.Fatal("frames are asked for at rest")
 	}
 
-	// Advance past ResizePauseSettleDelay while still held: moving must settle.
+	window.Post(func() { SetWorkspaceResizePhase(ResizeAxisHorizontal) })
+	width.Set(320)
+	settle()
+	if tt.WebViewAt(ui.Point{X: 750, Y: 300}) != nil || tt.Cursor() == s.CursorDefault {
+		t.Fatalf("no shield lies over the page while it is dragged, cursor %v", tt.Cursor())
+	}
+	if !moving || page.Bounds().W != 500 || wrap.Bounds().W != 320 {
+		t.Fatalf("moving %v, the page is %v wide in %v", moving, page.Bounds().W, wrap.Bounds().W)
+	}
+
+	// The pointer rests, still down.
 	tt.Advance(ResizePauseSettleDelay + 20*time.Millisecond)
-	tt.Frame()
-	moving = false
-	if freezeState.frozen {
-		t.Fatal("expected WebView freeze to settle after ResizePauseSettleDelay pause")
+	settle()
+	if moving || page.Bounds().W != 320 {
+		t.Fatalf("after a pause it moves %v, the page is %v wide", moving, page.Bounds().W)
+	}
+	if tt.WebViewAt(ui.Point{X: 750, Y: 300}) != nil {
+		t.Fatal("the shield is gone while the pointer is down")
 	}
 
-	// End drag: shield clears, WebView resumes hit-testing at 320 width, 0 idle frames.
-	active = false
-	tt.Frame()
-	if tt.WebViewAt(750, 300) != wv {
-		t.Fatalf("expected WebView hit-testing restored after drag end, got %v", tt.WebViewAt(750, 300))
-	}
-	if tt.FramePending() {
-		t.Fatal("expected zero pending frames after drag release")
+	window.Post(ClearWorkspaceResizePhase)
+	settle()
+	if tt.WebViewAt(ui.Point{X: 750, Y: 300}) != wv || tt.FrameRequested() {
+		t.Fatalf("after the drag the page does not get the pointer, or frames go on: %v", tt.FrameRequested())
 	}
 }
 
-func TestObserveWindowLiveResizeAndSetPointerDragShield(t *testing.T) {
-	wv := &mygo.WebView{}
-	var movingDuringFrame bool
-	var grabDragActive bool
-	var wrapBounds ui.Rect
-	var freezeState webViewResizeFreeze
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		BeginWorkspaceResizeFrame(c)
-		ObserveWindowLiveResize(c)
-		if grabDragActive {
-			SetPointerDragShield(c, ResizeAxisGrab)
-		}
-		ui.Row(c).Fill().Children(func() {
-			wrap := RenderResizeSmoothWebView(c, "win-wv", wv, ResizeSmoothWebViewOpts{
-				Background: ui.RGB(255, 255, 255),
-			}).FillHeight()
-			wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
-				wrapBounds = r
-			})
-			freezeState = *ui.Local(wrap, "surf-resize-freeze", func() webViewResizeFreeze {
-				return webViewResizeFreeze{}
-			})
-		})
-		movingDuringFrame = WorkspaceResizeMoving(c)
-		RenderWorkspaceResizeOverlay(c)
+// The window's edge being dragged holds the pages as a divider does, without a
+// shield. One jump does not.
+func TestTheWindowsEdgeHoldsThePages(t *testing.T) {
+	wv := &ui.TestWebView{}
+	var window *ui.Context
+	var wrap, page ui.Element
+	var moving bool
+	tt := ui.NewTesterWith(func() {
+		window = ui.Current()
+		wrap = RenderResizeSmoothSurface("page", func() bool { return true }, ResizeSmoothWebViewOpts{Background: s.RGB(255, 255, 255)}, func() ui.Element {
+			page = ui.WebView(wv)
+			return page
+		}).Style(s.Height(s.Fill))
+		RenderWorkspaceResizeOverlay()
+		ui.Effect(func() { moving = WorkspaceResizeMoving() })
 	}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-
 	tt.Frame()
-	if movingDuringFrame || freezeState.frozen {
-		t.Fatalf("expected idle window on initial frame: moving=%v frozen=%v", movingDuringFrame, freezeState.frozen)
+	tt.Frame()
+	if moving || page.Bounds().W != 900 {
+		t.Fatalf("at first it moves %v, the page is %v wide", moving, page.Bounds().W)
 	}
-
-	// Single discrete jump with zero dt must reflow immediately without freezing.
-	tt.SetSize(720, 600)
-	if movingDuringFrame || freezeState.frozen || wrapBounds.W != 720 {
-		t.Fatalf("single SetSize jump must not freeze: moving=%v frozen=%v wrapW=%v", movingDuringFrame, freezeState.frozen, wrapBounds.W)
+	tt.Resize(720, 600)
+	tt.Frame()
+	if moving || page.Bounds().W != 720 {
+		t.Fatalf("after one jump it moves %v, the page is %v wide", moving, page.Bounds().W)
 	}
-
-	// Continuous multi-frame resize burst within windowLiveResizeBurstWindow triggers Moving freeze.
-	tt.Advance(16 * time.Millisecond)
-	tt.SetSize(660, 600)
-	if !movingDuringFrame || !freezeState.frozen || freezeState.frozenW != 720 || wrapBounds.W != 660 {
-		t.Fatalf("expected live-resize freeze from 720->660: moving=%v frozen=%v frozenW=%v wrapW=%v",
-			movingDuringFrame, freezeState.frozen, freezeState.frozenW, wrapBounds.W)
+	tt.Resize(660, 600)
+	tt.Frame()
+	if !moving || page.Bounds().W != 720 || wrap.Bounds().W != 660 {
+		t.Fatalf("while the edge is dragged it moves %v, the page is %v wide in %v", moving, page.Bounds().W, wrap.Bounds().W)
 	}
-	// Window-edge resize must NOT block WebView hit-testing with a shield box.
-	if tt.WebViewAt(300, 300) != wv {
-		t.Fatalf("expected window live resize not to mount pointer shield, got WebViewAt=%v", tt.WebViewAt(300, 300))
+	if tt.WebViewAt(ui.Point{X: 300, Y: 300}) != wv {
+		t.Fatal("a shield lies over the page")
 	}
-
-	// Pausing past ResizePauseSettleDelay settles Moving back to false and leaves 0 idle timers.
 	tt.Advance(ResizePauseSettleDelay + 20*time.Millisecond)
 	tt.Frame()
-	if movingDuringFrame || freezeState.frozen || wrapBounds.W != 660 {
-		t.Fatalf("expected live-resize to settle after pause: moving=%v frozen=%v wrapW=%v",
-			movingDuringFrame, freezeState.frozen, wrapBounds.W)
-	}
-	if tt.FramePending() {
-		t.Fatal("expected zero idle pending frames after window resize settles")
+	tt.Frame()
+	if moving || page.Bounds().W != 660 || tt.FrameRequested() {
+		t.Fatalf("after a pause it moves %v, the page is %v wide, frames go on %v", moving, page.Bounds().W, tt.FrameRequested())
 	}
 
-	// SetPointerDragShield mounts shield without setting Moving=true.
-	grabDragActive = true
+	// Something dragged over the pages has the shield, and holds nothing.
+	window.Post(func() { SetPointerDragShield(ResizeAxisGrab) })
 	tt.Frame()
-	tt.Move(300, 300)
-	if movingDuringFrame || freezeState.frozen {
-		t.Fatalf("SetPointerDragShield must not freeze panes: moving=%v frozen=%v", movingDuringFrame, freezeState.frozen)
+	tt.MoveTo(ui.Point{X: 300, Y: 300})
+	if moving || tt.WebViewAt(ui.Point{X: 300, Y: 300}) != nil || tt.Cursor() != s.CursorGrabbing {
+		t.Fatalf("over a drag: moves %v, page %v, cursor %v", moving, tt.WebViewAt(ui.Point{X: 300, Y: 300}), tt.Cursor())
 	}
-	if tt.WebViewAt(300, 300) != nil || tt.Cursor() != ui.CursorGrabbing {
-		t.Fatalf("expected active grab shield over WebView with CursorGrabbing, got wv=%v cursor=%v",
-			tt.WebViewAt(300, 300), tt.Cursor())
-	}
-	grabDragActive = false
+	window.Post(ClearWorkspaceResizePhase)
 	tt.Frame()
-	if tt.WebViewAt(300, 300) != wv || tt.FramePending() {
-		t.Fatalf("expected shield cleared and zero idle frames")
+	tt.Frame()
+	if tt.WebViewAt(ui.Point{X: 300, Y: 300}) != wv || tt.FrameRequested() {
+		t.Fatal("the shield stays, or frames go on")
 	}
 }
 
-func TestBindScrubberDragShieldsWebViewAndTracksVerticalDrift(t *testing.T) {
-	wv := &mygo.WebView{}
-	var gotFrac float64 = -1
-	var seeks int
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		BeginWorkspaceResizeFrame(c)
-		ui.Column(c).Fill().Children(func() {
-			ui.Box(c.Key("top-wv")).Height(200).FillWidth().Children(func() {
-				ui.WebView(c.Key("wv"), wv).Fill()
-			})
-			ui.Row(c.Key("ctrl-bar")).Height(40).FillWidth().Children(func() {
-				scrub := ui.ButtonBase(c.Key("scrub")).Width(400).Height(20).Label("Seek")
-				_ = BindScrubberDrag(c, scrub, true, func(frac float64) {
-					gotFrac = frac
-					seeks++
-				})
+// A scrubber follows the pointer wherever it goes, over a page as well.
+func TestAScrubberFollowsThePointer(t *testing.T) {
+	wv := &ui.TestWebView{}
+	at := -1.0
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Height(200), s.Width(s.Fill)).Children(func() { ui.WebView(wv).Style(s.Width(s.Fill), s.Height(s.Fill)) })
+			ui.Row().Style(s.Height(40), s.Width(s.Fill)).Children(func() {
+				BindScrubberDrag(ui.ButtonBase().Style(s.Width(400), s.Height(20)).Label("Seek"), func() bool { return true }, func(frac float64) { at = frac })
 			})
 		})
-		RenderWorkspaceResizeOverlay(c)
+		RenderWorkspaceResizeOverlay()
 	}, 400, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-
+	over := ui.Point{X: 200, Y: 100}
 	tt.Frame()
-	if tt.WebViewAt(200, 100) != wv {
-		t.Fatalf("expected WebView hit before scrubbing, got %v", tt.WebViewAt(200, 100))
+	if tt.WebViewAt(over) != wv {
+		t.Fatal("the page does not get the pointer")
 	}
-
-	tt.Press(100, 210)
-	if tt.WebViewAt(200, 100) != nil {
-		t.Fatalf("expected drag shield over WebView while scrubbing")
+	tt.Press(ui.Point{X: 100, Y: 210}, 0)
+	tt.Frame()
+	if tt.WebViewAt(over) != nil || at < .24 || at > .26 {
+		t.Fatalf("pressed at a quarter it stands at %v, the page under it is %v", at, tt.WebViewAt(over))
 	}
-	if gotFrac < 0.24 || gotFrac > 0.26 {
-		t.Fatalf("expected initial press frac ~0.25, got %v", gotFrac)
+	if tt.MoveTo(ui.Point{X: 300, Y: 60}); at < .74 || at > .76 {
+		t.Fatalf("far above three quarters it stands at %v", at)
 	}
-
-	// Drift vertically far above into the WebView area (Y=60) and horizontally to X=300:
-	// scrubber must still track X=300 (frac=0.75) instead of aborting on !over.
-	tt.Move(300, 60)
-	if gotFrac < 0.74 || gotFrac > 0.76 {
-		t.Fatalf("expected vertical-drift scrub frac ~0.75 at X=300 Y=60, got %v (seeks=%d)", gotFrac, seeks)
+	if tt.MoveTo(ui.Point{X: 500, Y: 60}); at != 1 {
+		t.Fatalf("past the end it stands at %v", at)
 	}
-
-	// Past right edge clamps to 1.0.
-	tt.Move(500, 60)
-	if gotFrac != 1.0 {
-		t.Fatalf("expected right-overshoot clamp 1.0, got %v", gotFrac)
-	}
-
-	tt.Release(500, 60)
-	if tt.WebViewAt(200, 100) != wv || tt.FramePending() {
-		t.Fatalf("expected WebView restored and zero idle frames after scrub release")
+	tt.Release(ui.Point{X: 500, Y: 60})
+	tt.Frame()
+	tt.Frame()
+	if tt.WebViewAt(over) != wv || tt.FrameRequested() {
+		t.Fatal("after it the page does not get the pointer, or frames go on")
 	}
 }

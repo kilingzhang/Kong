@@ -35,7 +35,7 @@ func TestWorkflowNodeIsGivenToAHive(t *testing.T) {
 		if at == nil {
 			t.Fatalf("nothing to press named %q; texts=%v", name, tt.Texts())
 		}
-		tt.ClickAt(at.Bounds.X+at.Bounds.W/2, at.Bounds.Y+at.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: at.Bounds.X + at.Bounds.W/2, Y: at.Bounds.Y + at.Bounds.H/2})
 		settleTasks(tt)
 	}
 	saved := func(words, has string) {

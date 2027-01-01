@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/live"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,19 +19,55 @@ import (
 )
 
 func newTester(t *testing.T, a *app) *testpreview.Tester {
-	tt := testpreview.NewTester(t, a.view, 1100, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1100, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 	return tt
 }
 
+// newClockTester is a tester of a window whose clock starts now, as chats tell how
+// long ago something was.
+func newClockTester(view func(), w, h float32) *ui.Tester {
+	return ui.NewTesterWith(view, w, h, ui.TesterOptions{Now: time.Now()})
+}
+
+// startsLater is a view for a tester that is empty until start is called and
+// the next frame comes, so a test may say first what the computers answer.
+func startsLater(view func()) (later, start func()) {
+	var c *ui.Context
+	var up *ui.Signal[bool]
+	return func() {
+			c, up = ui.Current(), ui.NewSignal(false)
+			ui.Show(up, view)
+		}, func() {
+			c.Post(func() { up.Set(true) })
+		}
+}
+
+// wordsAt is where the text with part in it stands (findAccessContaining).
+func wordsAt(t *testing.T, tt interface{ AccessAll() []ui.AccessInfo }, part string) ui.Rect {
+	t.Helper()
+	n, ok := smallestWith(tt, part)
+	if !ok || n.Bounds.W == 0 {
+		t.Fatalf("no text with %q", part)
+	}
+	return n.Bounds
+}
+
+// findAccessContaining finds the smallest element that says substr, as what holds
+// a text may be named after it.
 func findAccessContaining(tt *testpreview.Tester, substr string) (ui.AccessInfo, bool) {
+	return smallestWith(tt, substr)
+}
+
+func smallestWith(tt interface{ AccessAll() []ui.AccessInfo }, substr string) (best ui.AccessInfo, found bool) {
+	area := func(n ui.AccessInfo) float32 { return n.Bounds.W * n.Bounds.H }
 	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, substr) {
-			return info, true
+		if strings.Contains(info.Name, substr) && (!found || area(info) > 0 && (area(best) == 0 || area(info) < area(best))) {
+			best, found = info, true
 		}
 	}
-	return ui.AccessInfo{}, false
+	return best, found
 }
 
 func hasAccessContaining(tt *testpreview.Tester, substr string) bool {
@@ -43,7 +80,7 @@ func hasAccessContaining(tt *testpreview.Tester, substr string) bool {
 }
 
 func hasJumpLatest(tt *testpreview.Tester, a *app) bool {
-	_, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentJumpToLatest())
+	_, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentJumpToLatest())
 	return ok
 }
 
@@ -52,6 +89,17 @@ func click(t *testing.T, tt *testpreview.Tester, label string) {
 	if err := tt.Click(label); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// pressLink presses a link by the words it shows, as a text may be wider than
+// the link in it.
+func pressLink(t *testing.T, tt *testpreview.Tester, words string) {
+	t.Helper()
+	link, ok := tt.AccessByRole(ui.RoleLink, words)
+	if !ok {
+		t.Fatalf("no link %q in %q", words, tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: link.Bounds.X + link.Bounds.W/2, Y: link.Bounds.Y + link.Bounds.H/2})
 }
 
 func TestNavigationPreservesState(t *testing.T) {
@@ -133,8 +181,11 @@ func TestSidebarRapidRetarget(t *testing.T) {
 func TestMotionRetargetPositionAndReducedMotion(t *testing.T) {
 	var value, target float32 = 1, 1
 	mode := kit.MotionSnappy
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		value = kit.SidebarProgress(ui.Box(c.Key("motion")), target, mode, c.Preferences().ReduceMotion)
+	tt := testpreview.NewTester(t, func() {
+		ui.DynamicOn(live.Of(func() kit.MotionMode { return mode }), func(mode kit.MotionMode) {
+			at := kit.SidebarProgress(func() bool { return target == 1 }, mode)
+			ui.Watch(at.Get, func(now, _ float32) { value = now })
+		})
 	}, 100, 100)
 	tt.Frame()
 	target = 0
@@ -147,7 +198,7 @@ func TestMotionRetargetPositionAndReducedMotion(t *testing.T) {
 	}
 	target = 1
 	tt.Frame()
-	if value != mid {
+	if value < mid || value > mid+0.35 { // it turns back from where it is, and has moved for a frame
 		t.Fatalf("retarget jumped: %v -> %v", mid, value)
 	}
 	tt.Advance(time.Second)
@@ -178,9 +229,9 @@ func TestSidebarResizeAndKeyboard(t *testing.T) {
 		t.Fatal("missing divider")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Move(x+50, y)
-	tt.Release(x+50, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 50, Y: y})
+	tt.Release(ui.Point{X: x + 50, Y: y})
 	if a.sidebarWidth != kit.Metrics(false).SidebarWidth+50 {
 		t.Fatalf("drag width=%v", a.sidebarWidth)
 	}
@@ -193,17 +244,17 @@ func TestSidebarResizeAndKeyboard(t *testing.T) {
 	}
 	r, _ = tt.Find("Resize Sidebar")
 	x = r.X + r.W/2
-	tt.Press(x, y)
-	tt.Move(x-500, y)
-	tt.Release(x-500, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 500, Y: y})
+	tt.Release(ui.Point{X: x - 500, Y: y})
 	if a.sidebarWidth != 220 {
 		t.Fatalf("minimum width=%v", a.sidebarWidth)
 	}
 	r, _ = tt.Find("Resize Sidebar")
 	x = r.X + r.W/2
-	tt.Press(x, y)
-	tt.Move(x+500, y)
-	tt.Release(x+500, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 500, Y: y})
+	tt.Release(ui.Point{X: x + 500, Y: y})
 	if a.sidebarWidth != 380 {
 		t.Fatalf("maximum width=%v", a.sidebarWidth)
 	}
@@ -215,7 +266,7 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	a.sidebarWidth = 380
 	tt := newTester(t, a)
 
-	tt.SetSize(954, 690)
+	tt.Resize(954, 690)
 	tt.Frame()
 	sideW := a.wsCtrl().EffectiveSidebarWidth(954)
 	if math.Abs(float64(sideW-271.8)) > 0.1 {
@@ -232,16 +283,16 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	// Dragging starts from the width on screen, so the first step is visible
 	// even though the stored preference is already wider than the cap.
 	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
-	tt.Press(x, y)
-	tt.Move(x-40, y)
-	tt.Release(x-40, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 40, Y: y})
+	tt.Release(ui.Point{X: x - 40, Y: y})
 	if a.sidebarWidth != sideW-40 {
 		t.Fatalf("narrow drag width=%v, want %v", a.sidebarWidth, sideW-40)
 	}
 
 	// The stored preference survives: widening the window restores it.
 	a.sidebarWidth = 380
-	tt.SetSize(1400, 800)
+	tt.Resize(1400, 800)
 	tt.Frame()
 	if got := a.wsCtrl().EffectiveSidebarWidth(1400); got != 380 {
 		t.Fatalf("wide sidebar width=%.2f, want 380", got)
@@ -263,7 +314,7 @@ func TestAppearanceFallbackAndNarrowWindow(t *testing.T) {
 		tt.SetDark(dark)
 		tt.SetWindowActive(false)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true, HighContrast: true})
-		tt.SetSize(720, 480)
+		tt.Resize(720, 480)
 		tt.Frame()
 		if tt.HasText("Agent Session") || !tt.HasText("Open a Project") {
 			t.Fatal("expected Open a Project without Agent Session header in narrow window")
@@ -302,7 +353,7 @@ func TestRenderArtifacts(t *testing.T) {
 	}
 	save("light-glass")
 	a.executeShortcut("pane.split.right")
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	save("split-panes")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
@@ -348,7 +399,7 @@ func TestRenderArtifacts(t *testing.T) {
 	tt.SetWindowActive(true)
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
-	tt.SetSize(720, 480)
+	tt.Resize(720, 480)
 	save("narrow")
 	a.collapsed = true
 	tt.Frame()
@@ -431,7 +482,7 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing windowed sidebar header New chat button")
 			}
-			windowedSearchIn, ok := tt.Find(a.msg().SidebarSearchLabel())
+			windowedSearchIn, ok := tt.Find(a.tx().SidebarSearchLabel())
 			if !ok {
 				t.Fatal("missing windowed sidebar Search input")
 			}
@@ -450,7 +501,7 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			if !ok || toggle != windowedExpandedToggle {
 				t.Fatalf("fullscreen expanded toggle must retain trailing sidebar position and height: got %+v, want %+v", toggle, windowedExpandedToggle)
 			}
-			searchIn, ok := tt.Find(a.msg().SidebarSearchLabel())
+			searchIn, ok := tt.Find(a.tx().SidebarSearchLabel())
 			if !ok || searchIn != windowedSearchIn {
 				t.Fatalf("fullscreen sidebar search must keep the windowed offset: got %+v, want %+v", searchIn, windowedSearchIn)
 			}
@@ -519,7 +570,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		a := setupApp(t)
 		a.motion = int(kit.MotionOff)
 		tt := newTester(t, a)
-		m := a.msg()
+		m := a.tx()
 
 		// Expanded left sidebar: toggle aligns vertically with pane header controls,
 		// and the single-row sidebar header keeps Search beside the 28x28 New chat icon button.
@@ -647,8 +698,8 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		}
 		a := setupApp(t)
 		tt := newTester(t, a)
-		tt.SetSize(1040, 520)
-		m := a.msg()
+		tt.Resize(1040, 520)
+		m := a.tx()
 		// A folded sidebar leaves its button beside the one of the column of sides.
 		const collapsedX = 72 + 4 // after the window's own buttons
 
@@ -736,8 +787,4 @@ func (a *app) setSettingsErrorForServer(serverID, msg string) {
 	} else {
 		a.settingsErrServerID = ""
 	}
-}
-
-func (a *app) handleSidebarGesture(ev ui.InputEvent) bool {
-	return a.handleSidebarGestureWithContext(nil, ev)
 }

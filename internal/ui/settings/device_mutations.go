@@ -127,7 +127,7 @@ func (s *Controller) remoteSettingDisconnectRisk(serverID string, cur, next kong
 }
 
 func (s *Controller) confirmRemoteDisconnectAction(serverID, transport string, customDetail string, apply func()) {
-	tx := s.host.Msg()
+	tx := s.host.Tx()
 	devLabel := s.SettingsTargetLabel(tx, serverID)
 	detail := customDetail
 	if detail == "" {
@@ -154,7 +154,7 @@ func (s *Controller) ApplyRemoteServerSettings(serverID string, next kongproto.S
 		}
 	}
 	if gw == nil || !gw.HasControlBackendFor(serverID) {
-		st.LastErr = s.host.Msg().SidebarNotConnected()
+		st.LastErr = s.host.Tx().SidebarNotConnected()
 		st.FormState.LastErrScope = kit.ServerErrScopeServer
 		s.host.InvalidateAllWindows()
 		return

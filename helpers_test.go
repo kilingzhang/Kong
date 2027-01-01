@@ -1,8 +1,8 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 )
 
 func (a *app) agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {

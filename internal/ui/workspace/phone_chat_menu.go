@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -28,7 +29,7 @@ func phoneMenuLayer(win *kit.WorkspaceWindow) *kit.WindowLayer {
 // box, where the thumb is. It is nil where the box does not carry the menu: off
 // the phone, in a Bot's chat and a hive, and on screens without a message box,
 // which have the button in the bar at the top.
-func (w *Controller) PhoneChatMenu(blk *kit.UIBlock) func(c *ui.Context, p kit.Palette, btn ui.Element) {
+func (w *Controller) PhoneChatMenu(blk *kit.UIBlock) func(p kit.Palette, btn ui.Element) {
 	if !w.NavA.PhoneWorkspace || blk == nil || blk.Kind != kit.BlockKindAgentChat || blk.RoomID != "" || blk.SessionID == "" {
 		return nil
 	}
@@ -36,25 +37,25 @@ func (w *Controller) PhoneChatMenu(blk *kit.UIBlock) func(c *ui.Context, p kit.P
 	if !ok || sess.IsBotChat() || sess.IsProviderNativeSubagent() {
 		return nil
 	}
-	return func(c *ui.Context, p kit.Palette, btn ui.Element) {
-		wl := w.EnsureLayout()
-		win := wl.ActiveWindow()
-		if win == nil {
-			return
-		}
-		tx := w.host.Tx(c)
-		title := cleanAgentLabel(citation.PromptDisplayText(sess.Title))
-		if title == "" {
-			title = tx.AgentUntitledSession()
-		}
-		w.AttachAdaptiveMenuButtonLazy(c, p, btn, "phone-chat-menu-"+blk.ID, title, func() []kit.ActionSheetItem {
-			return w.buildPhoneNavOverflowActions(c, tx, wl, win, phoneMenuLayer(win), blk)
-		})
+	return func(p kit.Palette, btn ui.Element) {
+		w.attachMenuButton(p, btn, "phone-chat-menu-"+blk.ID, func() string {
+			sess, _ := w.host.FindSession(blk.SessionID)
+			return cmp.Or(cleanAgentLabel(citation.PromptDisplayText(sess.Title)), w.host.Tx().AgentUntitledSession())
+		}, func() []kit.ActionSheetItem { return w.phoneMenu(blk) })
 	}
 }
 
+// phoneMenu is the menu of the screen in front, whose pane is blk.
+func (w *Controller) phoneMenu(blk *kit.UIBlock) []kit.ActionSheetItem {
+	wl := w.EnsureLayout()
+	win := wl.ActiveWindow()
+	if win == nil {
+		return nil
+	}
+	return w.buildPhoneNavOverflowActions(w.host.Tx(), wl, win, phoneMenuLayer(win), blk)
+}
+
 func (w *Controller) buildPhoneNavOverflowActions(
-	c *ui.Context,
 	tx locales.Messages,
 	wl *kit.WorkspaceLayout,
 	win *kit.WorkspaceWindow,
@@ -119,7 +120,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			items = append(items, kit.ActionSheetItem{
 				Label: tx.WorkspaceMenuTooltip(),
 				Icon:  &tdIc,
-				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, targetBlkID, "") },
+				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(targetBlkID, "") },
 			})
 		}
 		if blk.SessionID != "" {
@@ -142,7 +143,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			}
 			sid := blk.SessionID
 			if hasSess && !turnRunning && !sess.IsBotChat() {
-				threadItems = append(threadItems, w.phoneChatLeaveActions(c, tx, sess)...)
+				threadItems = append(threadItems, w.phoneChatLeaveActions(tx, sess)...)
 			}
 			threadItems = append(threadItems, kit.ActionSheetItem{
 				Label: pinLbl,
@@ -158,14 +159,9 @@ func (w *Controller) buildPhoneNavOverflowActions(
 				Label: tx.AgentRenameSession(),
 				Icon:  &renameIc,
 				Run: func() {
-					rn := ui.Local(c.Root(), phoneNavRenameKey{}, func() phoneNavRenameState { return phoneNavRenameState{} })
-					rn.open = true
-					rn.sessionID = sid
 					// The sheet edits the title the user reads and keeps the
 					// stored value as the unchanged baseline.
-					rn.title = renameTitle
-					rn.origTitle = curTitle
-					rn.needFocus = true
+					w.PhoneShell.rename = phoneRename{open: true, session: sid, title: renameTitle, was: curTitle, focus: true}
 				},
 			})
 			regenLbl := tx.AgentRegenerateTitle()
@@ -187,12 +183,11 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			})
 			if copyID := w.host.SessionCopyID(sid); copyID != "" {
 				copyIc := kit.CopyIcon
-				svcs := c.Services()
 				threadItems = append(threadItems, kit.ActionSheetItem{
 					Label: tx.AgentCopySessionID(),
 					Icon:  &copyIc,
 					Run: func() {
-						svcs.WriteClipboard(copyID)
+						ui.Current().WriteClipboard(copyID)
 						w.host.QueueToast("success", tx.ServerCopied(), "")
 					},
 				})
@@ -221,13 +216,14 @@ func (w *Controller) buildPhoneNavOverflowActions(
 // phoneChatLeaveActions are what is done with a chat that has been read: it is
 // done, or it is kept for later. Both go back to the list, because a chat that
 // stays open counts as read.
-func (w *Controller) phoneChatLeaveActions(c *ui.Context, tx locales.Messages, sess agentproto.Session) []kit.ActionSheetItem {
+func (w *Controller) phoneChatLeaveActions(tx locales.Messages, sess agentproto.Session) []kit.ActionSheetItem {
 	settleIc, unreadIc := kit.AgentSettleCheckIcon, kit.AgentMarkUnreadIcon
 	unread := kit.ActionSheetItem{
 		Label: tx.AgentMarkSessionUnread(), Quick: 4, Short: tx.SessionMenuUnread(), Icon: &unreadIc,
 		Run: func() {
 			w.host.SetSessionUnread(sess.ID, true)
-			w.PopPhoneScreen(c)
+			w.BlurFocusedInputs()
+			w.PopPhoneScreen()
 		},
 	}
 	if sess.SettledAt != nil {
@@ -241,7 +237,8 @@ func (w *Controller) phoneChatLeaveActions(c *ui.Context, tx locales.Messages, s
 		Label: tx.AgentSettleSession(), Quick: 1, Icon: &settleIc,
 		Run: func() {
 			w.host.SetSessionSettled(sess.ID, true)
-			w.PopPhoneScreen(c)
+			w.BlurFocusedInputs()
+			w.PopPhoneScreen()
 		},
 	}, unread}
 }

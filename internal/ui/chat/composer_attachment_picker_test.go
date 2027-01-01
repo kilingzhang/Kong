@@ -15,22 +15,22 @@ type attachmentPickerTestHost struct {
 	camera      bool
 }
 
-func (*attachmentPickerTestHost) Msg() locales.Messages { return locales.In("en") }
+func (*attachmentPickerTestHost) Tx() locales.Messages { return locales.In("en") }
 func (h *attachmentPickerTestHost) AgentPickImages(blockID string, camera bool) {
 	h.pickedBlock, h.camera = blockID, camera
 }
-func (h *attachmentPickerTestHost) AttachAdaptiveMenuButton(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, items []kit.ActionSheetItem) {
-	h.items = items
+func (h *attachmentPickerTestHost) AttachAdaptiveMenuButtonLazy(_ kit.Palette, _ ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
+	h.items = items()
 }
 
 func TestAttachmentSheetRoutesPhotosAndRetainsNativeCapabilities(t *testing.T) {
 	host := &attachmentPickerTestHost{}
 	controller := &Controller{Host: host}
-	ui.NewTester(func(c *ui.Context) {
-		button := ui.Button(c, "Attach")
-		controller.BindMobileAttachmentPickerSheet(c, kit.Colors(false), button, "target-pane")
+	ui.NewTester(func() {
+		button := ui.Button("Attach")
+		controller.BindMobileAttachmentPickerSheet(kit.Colors(false), button, "target-pane")
 	}, 390, 844)
-	tx := host.Msg()
+	tx := host.Tx()
 	photos, files, camera := false, false, false
 	for _, item := range host.items {
 		switch item.Label {

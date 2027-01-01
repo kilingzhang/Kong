@@ -3,8 +3,6 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -214,53 +212,15 @@ func (a *Controller) chatBlockForSessionPrefer(sessionID, preferredBlockID strin
 
 // AgentSwitchConfirmOverlay asks what a newly selected engine or model means for
 // the running turn: switch it now, leave it and switch from the next, or neither.
-func (a *Controller) AgentSwitchConfirmOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	st := &a.State.MediaModals.SwitchConfirm
-	if !st.Open {
-		return
-	}
-	tx := a.Host.Tx(c)
-	tones := a.Host.AgentChatTones(t, p)
-	surf := a.Host.AgentSurfaces(t, p)
-	closeDialog := a.closeAgentSwitchConfirm
-	confirmDialog := func() { a.confirmAgentSwitch(tx, false) }
-	nextTurnDialog := func() { a.confirmAgentSwitch(tx, true) }
-
-	kit.DialogBase(c.Key("agent-switch-confirm"), &st.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-		sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
-		panel.Column().
-			Background(surf.PopoverBg).
-			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
-			Gap(12).Clip()
-		a.Host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14,
-			TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if !st.Open {
-			return
-		}
-		if a.Host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: "agent-switch-confirm", Sheet: sheet, Open: &st.Open,
-			OnDismiss: closeDialog, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder,
-		}) {
-			return
-		}
-		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)
-		btnH := a.Host.TouchControlSize(c, 28)
-		panel.Children(func() {
-			ui.Column(c).Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, tx.AgentSwitchConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.AgentSwitchConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-			})
-			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				kit.SettingsButton(c, "agent-switch-confirm-next-turn", p, tx.AgentSwitchConfirmNextTurn()).
-					MinHeight(btnH).OnClick(nextTurnDialog)
-				kit.SettingsButton(c, "agent-switch-confirm-cancel", p, tx.AgentSwitchConfirmCancel()).
-					MinHeight(btnH).OnClick(closeDialog)
-				kit.SettingsPrimaryButton(c, "agent-switch-confirm-action", p, tx.AgentSwitchConfirmAction()).
-					MinHeight(btnH).OnClick(confirmDialog)
-			})
-		})
+func (a *Controller) AgentSwitchConfirmOverlay() {
+	l := a.lookHere()
+	l.asks(asked{
+		Key: "agent-switch-confirm", Width: 440, Open: func() *bool { return &a.State.MediaModals.SwitchConfirm.Open }, Shut: a.closeAgentSwitchConfirm,
+		Title: l.Tx.AgentSwitchConfirmTitle(), Body: l.Tx.AgentSwitchConfirmBody(),
+		Answers: []answerButton{
+			{Key: "agent-switch-confirm-next-turn", Label: l.Tx.AgentSwitchConfirmNextTurn(), Run: func() { a.confirmAgentSwitch(l.Tx, true) }},
+			{Key: "agent-switch-confirm-cancel", Label: l.Tx.AgentSwitchConfirmCancel(), Run: a.closeAgentSwitchConfirm},
+			{Key: "agent-switch-confirm-action", Label: l.Tx.AgentSwitchConfirmAction(), Main: true, Run: func() { a.confirmAgentSwitch(l.Tx, false) }},
+		},
 	})
 }

@@ -8,14 +8,10 @@ import (
 	"kong/internal/cosmos"
 )
 
-// NewSessionCosmosOpts configures drawing the empty-chat pixel cosmos backdrop.
+// NewSessionCosmosOpts configures the pixel cosmos behind an empty chat.
 type NewSessionCosmosOpts struct {
-	Dark           bool
-	Palette        Palette
 	SeedOverride   uint64
-	Mode           MotionMode
 	MotionDisabled bool
-	Mobile         bool
 	// Paused freezes the live sky while the window is not the active one.
 	Paused bool
 }
@@ -62,21 +58,19 @@ func CosmosPaletteFor(dark bool, p Palette) cosmos.Palette {
 	}
 }
 
-// DrawNewSessionCosmos draws the animated pixel cosmos backdrop for a blank chat pane.
-func DrawNewSessionCosmos(pt *ui.Painter, box ui.Rect, state *cosmos.DirectorState, o NewSessionCosmosOpts) {
+// NewSessionCosmos draws the animated pixel cosmos behind what pane holds.
+func NewSessionCosmos(pane ui.Element, p Palette, state *cosmos.DirectorState, now func() NewSessionCosmosOpts) {
 	speed := 1.08
-	switch o.Mode {
+	switch MotionContextMode() {
 	case MotionNatural:
 		speed = 0.92
 	case MotionOverdrive:
 		speed = 1.24
 	}
-	cosmos.Draw(pt, box, CosmosPaletteFor(o.Dark, o.Palette), state, cosmos.DrawOpts{
-		SeedOverride:   o.SeedOverride,
-		Speed:          speed,
-		MotionDisabled: o.MotionDisabled,
-		Mobile:         o.Mobile,
-		Paused:         o.Paused,
+	still, mobile := look().Still, !PlatformDesktop
+	cosmos.Show(pane, CosmosPaletteFor(IsDark(), p), state, func() cosmos.DrawOpts {
+		o := now()
+		return cosmos.DrawOpts{SeedOverride: o.SeedOverride, Speed: speed, MotionDisabled: still || o.MotionDisabled, Mobile: mobile, Paused: o.Paused}
 	})
 }
 

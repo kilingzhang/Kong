@@ -45,10 +45,8 @@ func (f *fakeHost) RuntimeReady() bool                 { return false }
 func (f *fakeHost) MainWindow() *mygo.Window           { return nil }
 func (f *fakeHost) DesktopPlatform() bool              { return f.desktopPlatform }
 func (f *fakeHost) AutoShowFloatingPreview() bool      { return f.autoShowFloating }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool    { return false }
 func (f *fakeHost) MonoFontFamily() string             { return "monospace" }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages    { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages              { return locales.In("en") }
+func (f *fakeHost) Tx() locales.Messages               { return locales.In("en") }
 func (f *fakeHost) InvalidateAllWindows()              { f.invalidations++ }
 func (f *fakeHost) PostUIUpdate(fn func())             { fn() }
 func (f *fakeHost) HasControlBackendFor(string) bool   { return false }

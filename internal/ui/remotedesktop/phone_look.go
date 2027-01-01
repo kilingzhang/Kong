@@ -3,9 +3,11 @@ package remotedesktop
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/live"
 )
 
 // On an upright phone a computer's whole screen is too small to read, so it is
@@ -210,56 +212,68 @@ func (r *Controller) panPicture(st *remoteDesktopState, view ui.Rect, dx, dy flo
 }
 
 // renderLook draws both pictures from one bitmap.
-func (r *Controller) renderLook(c *ui.Context, st *remoteDesktopState, lay rdLookLayout, bmp *ui.Bitmap) {
-	if lay.whole.H > 0 {
-		ui.Box(c.Key("rd-look-whole")).Absolute().Left(0).Top(0).Size(lay.whole.W, lay.whole.H).Clip().Children(func() {
-			ui.Image(c, bmp).Fill().Fit(ui.FillBox)
-			f := rdLookFrame(lay, max(1, st.zoom), st.softKB.panX, st.softKB.panY, st.decoder.frameW, st.decoder.frameH)
-			ui.Box(c.Key("rd-look-frame")).Absolute().IgnoreInput(true).Left(f.X).Top(f.Y).Size(f.W, f.H).Radius(5).
-				Border(2.5, ui.Hex("#FFFFFF")).Shadow(0, 0, 9, 0, ui.RGBA(0, 0, 0, 0.7))
+func (r *Controller) renderLook(st *remoteDesktopState, layout func() rdLookLayout, bmp *ui.Bitmap) {
+	at := live.Memo(layout)
+	live.Show(func() bool { return at().whole.H > 0 }, func() {
+		frame := live.Memo(func() ui.Rect {
+			return rdLookFrame(at(), max(1, st.zoom), st.softKB.panX, st.softKB.panY, st.decoder.frameW, st.decoder.frameH)
 		})
-	}
-	x, y, w, h := remoteDesktopLetterbox(lay.part.W, lay.part.H, st.decoder.frameW, st.decoder.frameH)
-	zoom := float32(max(1, st.zoom))
-	midX, midY := lay.part.W/2, lay.part.H/2
-	left := (x-midX)*zoom + midX + float32(st.softKB.panX)*lay.part.W
-	top := (y-midY)*zoom + midY + float32(st.softKB.panY)*lay.part.H
-	ui.Box(c.Key("rd-look-part")).Absolute().Left(lay.part.X).Top(lay.part.Y).Size(lay.part.W, lay.part.H).Clip().Children(func() {
-		ui.Image(c, bmp).Absolute().Left(left).Top(top).Width(w * zoom).Height(h * zoom).Fit(ui.FillBox)
+		ui.Box().Key("rd-look-whole").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Overflow(s.Clip), live.Style(func() s.Attr { return rdSize(at().whole.W, at().whole.H) })).Children(func() {
+			ui.Image(bmp).Fit(ui.FillBox).Style(rdFill())
+			ui.Box().Key("rd-look-frame").IgnoreInput(true).Style(s.Position(s.Absolute), live.Style(func() s.Attr {
+				f := frame()
+				return s.Of(s.Left(f.X), s.Top(f.Y), rdSize(f.W, f.H))
+			}), s.Radius(5), s.BorderWidth(2.5), s.BorderColor(rdWhite), s.Shadow(s.BoxShadow{Blur: 9, Color: s.RGBA(0, 0, 0, 0.7)}))
+		})
+	})
+	ui.Box().Key("rd-look-part").Style(s.Position(s.Absolute), s.Overflow(s.Clip), live.Style(func() s.Attr {
+		part := at().part
+		return s.Of(s.Left(part.X), s.Top(part.Y), rdSize(part.W, part.H))
+	})).Children(func() {
+		ui.Image(bmp).Fit(ui.FillBox).Style(s.Position(s.Absolute), live.Style(func() s.Attr {
+			part := at().part
+			x, y, w, h := remoteDesktopLetterbox(part.W, part.H, st.decoder.frameW, st.decoder.frameH)
+			zoom, midX, midY := float32(max(1, st.zoom)), part.W/2, part.H/2
+			return s.Of(s.Left((x-midX)*zoom+midX+float32(st.softKB.panX)*part.W), s.Top((y-midY)*zoom+midY+float32(st.softKB.panY)*part.H), rdSize(w*zoom, h*zoom))
+		}))
 	})
 }
 
-// lookInput takes what the finger does on the whole picture, where a touch
-// picks the part to look at. For the rest it returns the event and the view
-// the part's picture is drawn in.
-func (r *Controller) lookInput(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect) (ui.InputEvent, ui.Rect, bool) {
+// lookPart returns the view in which the picture under a point of the canvas is
+// drawn, and how far down in it the point lies. There is none over the whole
+// picture, which only a finger that picks a part acts on.
+func (r *Controller) lookPart(st *remoteDesktopState, y float32, view ui.Rect) (ui.Rect, float32, bool) {
+	lay, on := r.lookLayout(st, view.W, view.H)
+	switch {
+	case !on:
+		return view, y, true
+	case y < lay.whole.H:
+		return view, y, false
+	}
+	return ui.Rect{W: lay.part.W, H: lay.part.H}, y - lay.part.Y, true
+}
+
+// lookPress takes a press on the whole picture, which picks the part to look
+// at. For any other it returns the press as it is in the part's view.
+func (r *Controller) lookPress(st *remoteDesktopState, ev rdPointer, view ui.Rect) (rdPointer, ui.Rect, bool) {
 	lay, on := r.lookLayout(st, view.W, view.H)
 	if !on {
 		return ev, view, false
 	}
-	if lay.whole.H > 0 {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			st.phone.lookPicking = ev.Y < lay.whole.H
-		case ui.InputPointerMove, ui.InputPointerUp:
-		default:
-			if ev.Y < lay.whole.H {
-				return ev, view, true
-			}
+	if ev.Kind == ui.PointerPress {
+		st.phone.lookPicking = ev.Y < lay.whole.H
+	}
+	if st.phone.lookPicking {
+		if ev.Button != rdNoButton && lay.whole.H > 0 {
+			r.setLook(st, float64(ev.X/lay.whole.W), float64(ev.Y/lay.whole.H), st.zoom)
 		}
-		if st.phone.lookPicking {
-			if ev.Button >= 0 || ev.Kind == ui.InputPointerDown {
-				r.setLook(st, float64(ev.X/lay.whole.W), float64(ev.Y/lay.whole.H), st.zoom)
-				r.host.InvalidateAllWindows()
-			}
-			if ev.Kind == ui.InputPointerUp {
-				st.phone.lookPicking = false
-			}
-			return ev, view, true
+		if ev.Kind != ui.PointerPress && ev.Kind != ui.PointerMove {
+			st.phone.lookPicking = false
 		}
+		return ev, view, true
 	}
 	ev.Y -= lay.part.Y
-	return ev, ui.Rect{X: view.X, Y: view.Y + lay.part.Y, W: lay.part.W, H: lay.part.H}, false
+	return ev, ui.Rect{W: lay.part.W, H: lay.part.H}, false
 }
 
 // rdDisplayTitle names one of a computer's screens.

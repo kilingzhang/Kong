@@ -2,10 +2,14 @@ package settings
 
 import (
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -13,16 +17,17 @@ import (
 // called, when it runs and what it is asked, and beside that where and with
 // what. A window without the room, and a phone, have it all in one column.
 
-// editorPen draws the editor for one frame.
+// editorPen draws the editor.
 type editorPen struct {
 	*schedulePen
 	ed *SchedTaskEditorModalState
 	// draft is what is being written, and bad what is wrong with it once the
 	// user tried to save it.
 	draft *ScheduledTaskDraft
-	bad   draftProblem
-	// off is set while it is being saved.
-	off bool
+	bad   func() draftProblem
+	// off tells while it is being saved.
+	off  func() bool
+	shut func()
 }
 
 const (
@@ -31,10 +36,11 @@ const (
 	editorFoot = 53
 )
 
-func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
+func (s *Controller) scheduledTaskEditorDialog(p kit.Palette) {
 	ed := &s.SchedTasks.EditorUI
-	e := &editorPen{schedulePen: s.windowPen(c, p), ed: ed, draft: &ed.Draft, off: ed.EditorSaving}
-	shut := func() {
+	e := &editorPen{schedulePen: s.schedulePen(p), ed: ed, draft: &ed.Draft}
+	e.off = live.Of(func() bool { return ed.EditorSaving })
+	e.shut = func() {
 		switch {
 		case ed.EditorSaving:
 		case ed.Picker.Open:
@@ -43,48 +49,66 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 			ed.EditorOpen, ed.EditorErr = false, ""
 		}
 	}
-	e.window(c, scheduleWindow{key: "sched-task-editor", open: &ed.EditorOpen, width: 920, height: 640, held: ed.EditorSaving, shut: shut, escape: shut}, func(room windowRoom) {
-		c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-			if !ed.EditorSaving {
-				s.submitScheduledTaskEditor(e.tx)
+	e.window(scheduleWindow{key: "sched-task-editor", open: &ed.EditorOpen, opened: &ed.opened, width: 920, height: 640, shut: e.shut}, func(room windowRoom) {
+		e.now = scheduleClock(func(time.Time) bool { return true }) // the next run comes closer
+		e.bad = live.Memo(func() draftProblem {
+			if !ed.tried {
+				return draftProblem{}
 			}
+			return e.draft.problem(e.tx, e.now())
 		})
-		if ed.tried {
-			e.bad = e.draft.problem(e.tx, e.now)
-			ed.EditorErr, ed.tried = e.bad.text, e.bad.text != ""
-		}
-		if ed.goTo == draftRules || ed.goTo == draftRepeats {
-			e.open(ed.goTo, true)
-		}
-		e.draft.DevicePlacement.SelectHost(e.draft.ServerID)
-		s.syncScheduledTaskModels(e.draft)
+		live.Sync(e.follow)
+		ui.Shortcut(ui.Cmd, ui.KeyEnter, e.save)
 		if room.sheet {
-			e.sheet(c, room, shut)
+			e.sheet(room)
 		} else {
-			e.panel(c, room, shut)
-		}
-		ed.goTo = draftElsewhere
-		if e.off {
-			return
-		}
-		if _, bad := e.draft.schedule(e.tx, e.now); bad.text == "" {
-			c.After(e.now.Truncate(minuteStep).Add(minuteStep).Sub(e.now)) // the next run comes closer
+			e.panel(room)
 		}
 	})
 }
 
-// here says that the window goes to el, which has the part.
-func (e *editorPen) here(part draftPart, el ui.Element) {
-	if e.ed.goTo == part {
-		el.ScrollIntoView()
+// follow keeps the draft fit to be shown, whatever changed it.
+func (e *editorPen) follow() {
+	ed, d := e.ed, e.draft
+	if ed.tried {
+		bad := e.bad()
+		ed.EditorErr, ed.tried = bad.text, bad.text != ""
+	}
+	if ed.goTo == draftRules || ed.goTo == draftRepeats {
+		e.open(ed.goTo, true)
+	}
+	if (ed.EditorSaving || e.bound()) && ed.Picker.Open {
+		ed.Picker.Close()
+	}
+	d.Title = oneLine(d.Title)
+	d.DevicePlacement.SelectHost(d.ServerID)
+	e.s.syncScheduledTaskModels(d)
+}
+
+func (e *editorPen) save() {
+	if !e.ed.EditorSaving {
+		e.s.submitScheduledTaskEditor(e.tx)
 	}
 }
 
-// wrong marks the box of the part that something is wrong with.
+// here has the window go to el, which has the part, once it is asked to.
+func (e *editorPen) here(part draftPart, el ui.Element, arrive func()) {
+	live.Sync(func() {
+		if e.ed.goTo != part {
+			return
+		}
+		e.ed.goTo = draftElsewhere
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		if arrive != nil {
+			arrive()
+		}
+	})
+}
+
+// wrong marks the box of the part while something is wrong with it.
 func (e *editorPen) wrong(part draftPart, box ui.Element) {
-	if part != draftElsewhere && e.bad.part == part {
-		box.Border(1.25, e.p.Danger.Alpha(.7))
-	}
+	width, color := style.BorderWidth(1.25), style.BorderColor(e.p.Danger.Alpha(.7))
+	box.Style(style.When(func() bool { return e.bad().part == part }, width, color, style.Hover(width, color), style.Focused(width, color)))
 }
 
 func (e *editorPen) windowTitle() string {
@@ -96,7 +120,7 @@ func (e *editorPen) windowTitle() string {
 
 func (e *editorPen) saveLabel() string {
 	switch {
-	case e.off:
+	case e.off():
 		return e.tx.SchedTaskSavingAction()
 	case e.draft.EditingID != "":
 		return e.tx.SchedTaskSaveAction()
@@ -104,152 +128,178 @@ func (e *editorPen) saveLabel() string {
 	return e.tx.SchedTaskCreateAction()
 }
 
-func (e *editorPen) panel(c *ui.Context, room windowRoom, shut func()) {
-	wide := room.width >= 760
-	bottom := float32(14)
-	if wide {
-		bottom = 0 // the prompt ends there, and goes on under the line
-	}
-	ui.Row(c.Key("head")).FillWidth().Height(editorHead).Padding(0, 12, 0, 20).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if e.computer(c, false) {
-			kit.WSChevronRightIcon.DrawView(c, 8, e.tertiary, sfsymbols.Bold, true).Shrink(0)
-		}
-		e.text(c, e.windowTitle(), kit.FontBody, kit.WeightStrong, e.p.Text).Grow(1).MinWidth(0)
-		e.iconButton(c, "sched-ed-close", kit.CloseIcon, e.tx.IssueDialogClose()).OnClick(shut)
-	})
-	ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&e.ed.EditorScroll).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().MinHeight(room.height-editorHead-editorFoot-1).Padding(6, 20, bottom, 20).Gap(16).Children(func() {
-				e.name(c)
-				e.when(c)
-				e.prompt(c, !wide)
-				if !wide {
-					e.line(c, "fields-line")
-					e.fields(c)
-				}
-			})
+func (e *editorPen) panel(room windowRoom) {
+	ui.Row().Key("head").Style(style.Width(style.Fill), style.Height(editorHead), style.Padding(0, 12, 0, 20), style.Gap(7), style.NoShrink(true)).Children(func() {
+		live.Show(e.severalComputers, func() {
+			e.computer(false)
+			kit.WSChevronRightIcon.DrawView(8, e.tertiary, sfsymbols.Bold, true).Style(style.NoShrink(true))
 		})
-		if wide {
-			ui.Box(c.Key("side-line")).Width(.5).Background(e.p.Text.Alpha(.10)).Shrink(0)
-			ui.Scroll(c.Key("side")).Width(editorSide).Shrink(0).FillHeight().Background(e.p.Text.Alpha(.02)).Children(func() {
-				ui.Column(c).FillWidth().Padding(12, 16, 16, 16).Gap(10).Children(func() { e.fields(c) })
-			})
-		}
+		e.text(e.windowTitle(), kit.FontBody, kit.WeightStrong, e.p.Text).Style(style.Grow(1), style.MinWidth(0))
+		e.iconButton("sched-ed-close", kit.CloseIcon, e.tx.IssueDialogClose()).OnClick(e.shut)
 	})
-	e.trouble(c, 20)
-	e.line(c, "foot-line")
-	ui.Row(c.Key("foot")).FillWidth().Height(editorFoot).Padding(0, 16, 0, 20).Gap(9).AlignItems(ui.Center).Shrink(0).Children(func() {
-		e.enabled(c)
-		ui.Spacer(c)
-		kit.SettingsButton(c, "sched-ed-cancel", e.p, e.tx.SchedTaskCancelAction()).Height(29).Disabled(e.off).OnClick(shut)
-		kit.SettingsPrimaryButton(c, "sched-ed-save", e.p, e.saveLabel()).Height(29).Tooltip("⌘↵").Disabled(e.off).OnClick(func() { e.s.submitScheduledTaskEditor(e.tx) })
+	ui.Row().Key("body").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+		live.From(func() bool { return room.width() >= 760 }, func(wide bool) {
+			bottom := float32(14)
+			if wide {
+				bottom = 0 // the prompt ends there, and goes on under the line
+			}
+			ui.ScrollView().Key("sched-task-editor-scroll").TrackScroll(e.ed.EditorScroll).Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+				least := func() float32 { return room.height() - editorHead - editorFoot - 1 }
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(least), style.Padding(6, 20, bottom, 20), style.Gap(16)).Children(func() {
+					e.name()
+					e.when()
+					e.prompt(!wide)
+					if !wide {
+						e.line(windowLine)
+						e.fields()
+					}
+				})
+			})
+			if wide {
+				ui.Box().Style(style.Width(.5), style.Background(e.p.Text.Alpha(windowLine)), style.NoShrink(true))
+				ui.ScrollView().Key("side").Style(style.Width(editorSide), style.NoShrink(true), style.Height(style.Fill), style.Background(e.p.Text.Alpha(.02))).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(12, 16, 16, 16), style.Gap(10)).Children(e.fields)
+				})
+			}
+		})
+	})
+	e.trouble(20)
+	e.line(windowLine)
+	ui.Row().Key("foot").Style(style.Width(style.Fill), style.Height(editorFoot), style.Padding(0, 16, 0, 20), style.Gap(9), style.NoShrink(true)).Children(func() {
+		e.enabled()
+		ui.Spacer()
+		kit.SettingsButton("sched-ed-cancel", e.p, e.tx.SchedTaskCancelAction()).Style(style.Height(29)).Disabled(e.off).OnClick(e.shut)
+		kit.SettingsPrimaryButton("sched-ed-save", e.p, e.saveLabel).Style(style.Height(29)).Tooltip("⌘↵").Disabled(e.off).OnClick(e.save)
 	})
 }
 
 // sheet is the same on a phone, with its buttons at the top.
-func (e *editorPen) sheet(c *ui.Context, room windowRoom, shut func()) {
-	ui.Row(c.Key("head")).FillWidth().Height(44).Padding(0, 18).AlignItems(ui.Center).Shrink(0).Children(func() {
-		word := func(key, label string, weight int, tone ui.Color, at ui.Align, fn func()) {
-			ui.ButtonBase(c.Key(key)).Width(72).FillHeight().AlignItems(ui.Center).Justify(at).Shrink(0).KeepFocus().Label(label).Disabled(e.off).
-				Children(func() { e.text(c, label, kit.FontHeading, weight, tone) }).OnClick(fn)
+func (e *editorPen) sheet(room windowRoom) {
+	ui.Row().Key("head").Style(style.Width(style.Fill), style.Height(44), style.Padding(0, 18), style.NoShrink(true)).Children(func() {
+		word := func(key string, label func() string, weight int, tone style.Color, at style.Alignment, run func()) {
+			ui.ButtonBase().Key(key).Style(style.Width(72), style.Height(style.Fill), style.Justify(at), style.NoShrink(true)).KeepFocus().Label(label).Disabled(e.off).
+				Children(func() { e.text(label, kit.FontHeading, weight, tone) }).OnClick(run)
 		}
-		word("sched-ed-cancel", e.tx.SchedTaskCancelAction(), kit.WeightRegular, e.secondary, ui.Start, shut)
-		ui.Row(c.Key("title")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-			e.text(c, e.windowTitle(), kit.FontHeading, kit.WeightStrong, e.p.Text)
+		word("sched-ed-cancel", e.tx.SchedTaskCancelAction, kit.WeightRegular, e.secondary, style.Start, e.shut)
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Center)).Children(func() {
+			e.text(e.windowTitle(), kit.FontHeading, kit.WeightStrong, e.p.Text)
 		})
-		word("sched-ed-save", e.saveLabel(), kit.WeightStrong, e.p.Accent, ui.End, func() { e.s.submitScheduledTaskEditor(e.tx) })
+		word("sched-ed-save", e.saveLabel, kit.WeightStrong, e.p.Accent, style.End, e.save)
 	})
-	e.trouble(c, 18)
-	ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&e.ed.EditorScroll).FillWidth().MaxHeight(room.height + 60).Shrink(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(6, 18, 24, 18).Gap(16).Children(func() {
-			e.computer(c, true)
-			e.name(c)
-			e.when(c)
-			e.line(c, "prompt-line")
-			e.prompt(c, true)
-			e.line(c, "fields-line")
-			e.fields(c)
-			e.line(c, "enabled-line")
-			ui.Row(c.Key("on")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() { e.enabled(c) })
+	e.trouble(18)
+	ui.ScrollView().Key("sched-task-editor-scroll").TrackScroll(e.ed.EditorScroll).Style(style.Width(style.Fill), style.MaxHeight(room.height), style.Shrink(1), style.MinHeight(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(6, 18, 24, 18), style.Gap(16)).Children(func() {
+			live.Show(e.severalComputers, func() { e.computer(true) })
+			e.name()
+			e.when()
+			e.line(windowLine)
+			e.prompt(true)
+			e.line(windowLine)
+			e.fields()
+			e.line(windowLine)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(10)).Children(e.enabled)
 		})
 	})
 }
 
 // trouble says why the draft is not saved, unless its field does.
-func (e *editorPen) trouble(c *ui.Context, side float32) {
-	if e.ed.EditorErr == "" || e.bad.part == draftTitle || e.bad.part == draftWhen || e.bad.part == draftPrompt {
-		return
-	}
-	ui.Row(c.Key("trouble")).FillWidth().Padding(8, side).Gap(8).AlignItems(ui.Center).Shrink(0).Background(e.p.Danger.Alpha(.08)).Children(func() {
-		kit.StatusErrorIcon.DrawView(c, 13, e.p.Danger, sfsymbols.Medium, true).Shrink(0)
-		ui.Text(c, e.ed.EditorErr).FontSize(kit.FontLabel).TextColor(e.p.Danger).Grow(1).MinWidth(0).Selectable()
+func (e *editorPen) trouble(side float32) {
+	why := live.Of(func() string {
+		switch e.bad().part {
+		case draftTitle, draftWhen, draftPrompt:
+			return ""
+		}
+		return e.ed.EditorErr
+	})
+	ui.Show(func() bool { return why() != "" }, func() {
+		ui.Row().Key("trouble").Style(style.Width(style.Fill), style.Padding(8, side), style.Gap(8), style.NoShrink(true), style.Background(e.p.Danger.Alpha(.08))).Children(func() {
+			kit.StatusErrorIcon.DrawView(13, e.p.Danger, sfsymbols.Medium, true).Style(style.NoShrink(true))
+			ui.Text(why).Style(style.FontSize(kit.FontLabel), style.TextColor(e.p.Danger), style.Grow(1), style.MinWidth(0)).Selectable()
+		})
 	})
 }
 
-func (e *editorPen) enabled(c *ui.Context) {
-	touch := kit.UsesTouchControls(c)
+func (e *editorPen) enabled() {
+	touch := kit.UsesTouchControls()
 	about := func() {
-		e.text(c, e.tx.SchedTaskFieldEnabled(), kit.FontBody, kit.WeightMedium, e.p.Text).Shrink(0)
-		e.text(c, e.tx.SchedTaskFieldEnabledDesc(), kit.FontLabel, kit.WeightRegular, e.tertiary).MinWidth(0)
+		e.text(e.tx.SchedTaskFieldEnabled(), kit.FontBody, kit.WeightMedium, e.p.Text).Style(style.NoShrink(true))
+		e.text(e.tx.SchedTaskFieldEnabledDesc(), kit.FontLabel, kit.WeightRegular, e.tertiary).Style(style.MinWidth(0))
 	}
 	if touch {
-		ui.Column(c.Key("enabled")).Grow(1).MinWidth(0).Gap(2).Children(about)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(about)
 	}
-	kit.SettingsSwitchKeyed(c.Key("sched-ed-enabled"), &e.draft.Enabled).Label(e.tx.SchedTaskFieldEnabled()).Disabled(e.off).Shrink(0)
+	e.switchFor("sched-ed-enabled", e.tx.SchedTaskFieldEnabled(), &e.draft.Enabled)
 	if !touch {
 		about()
 	}
 }
 
-// computer names the computer that keeps the task, where there are several. A
-// new task can go to another one. It reports whether there is a name.
-func (e *editorPen) computer(c *ui.Context, row bool) bool {
-	s, sid := e.s, kit.NormalizeServerID(e.draft.ServerID)
-	all := s.host.ScheduledTasksServerIDs()
+// switchFor turns a part of the draft on and off.
+func (e *editorPen) switchFor(key, label string, value *bool) {
+	kit.SettingsSwitch(live.Field(func() *bool { return value })).Key(key).Label(label).Disabled(e.off).Style(style.NoShrink(true))
+}
+
+// computers are those that can keep the task.
+func (e *editorPen) computers() []string {
+	all, sid := e.s.host.ScheduledTasksServerIDs(), kit.NormalizeServerID(e.draft.ServerID)
 	if sid != "" && !slices.Contains(all, sid) {
 		all = append(slices.Clone(all), sid)
 	}
-	if len(all) < 2 {
-		return false
+	return all
+}
+
+func (e *editorPen) severalComputers() bool { return len(e.computers()) > 1 }
+
+// computer names the computer that keeps the task, in a row of its own or in
+// the head of the window. A new task can go to another one.
+func (e *editorPen) computer(row bool) {
+	type keeper struct {
+		name  string
+		fixed bool
 	}
-	name, fixed := s.SettingsTargetLabel(e.tx, sid), e.draft.EditingID != "" || e.off
-	var b ui.Element
-	if fixed {
-		b = ui.Row(c.Key("sched-ed-server-name")).AlignItems(ui.Center)
-	} else {
-		b = ui.ButtonBase(c.Key("sched-ed-server")).AlignItems(ui.Center).Label(e.tx.SchedTaskFieldSavedOn() + ": " + name).KeepFocus().FocusRing(false)
-	}
-	if row {
-		b.FillWidth().Height(44).Padding(0, 12, 0, 14).Radius(12).Gap(10).Background(e.p.Text.Alpha(.04))
-	} else {
-		b.Height(24).Padding(0, 6).Margin(0, 0, 0, -6).Radius(7).Gap(5).MaxWidth(240).Shrink(1).MinWidth(0).Tooltip(e.tx.SchedTaskFieldSavedOn())
-		if !fixed && (b.Pressed() || kit.TouchHover(c, b)) {
-			b.Background(e.p.Hover)
-		}
-	}
-	b.Children(func() {
-		if row {
-			e.text(c, e.tx.SchedTaskFieldSavedOn(), kit.FontHeading, kit.WeightRegular, e.secondary).Shrink(0)
-			ui.Spacer(c)
-			e.text(c, name, kit.FontHeading, kit.WeightMedium, e.p.Text).Shrink(1).MinWidth(0)
+	s := e.s
+	live.From(func() keeper {
+		return keeper{s.SettingsTargetLabel(e.tx, kit.NormalizeServerID(e.draft.ServerID)), e.draft.EditingID != "" || e.off()}
+	}, func(on keeper) {
+		var b ui.Element
+		if on.fixed {
+			b = ui.Row().Key("sched-ed-server-name")
 		} else {
-			kit.WSDeviceIcon.DrawView(c, 13, e.secondary, sfsymbols.Medium, true).Shrink(0)
-			e.text(c, name, kit.FontBody, kit.WeightMedium, e.secondary).Shrink(1).MinWidth(0)
+			b = ui.ButtonBase().Key("sched-ed-server").Label(e.tx.SchedTaskFieldSavedOn() + ": " + on.name).KeepFocus().FocusRing(false)
 		}
-		if !fixed {
-			kit.WSChevronDownIcon.DrawView(c, 8, e.tertiary, sfsymbols.Bold, true).Shrink(0)
+		if row {
+			b.Style(style.Width(style.Fill), style.Height(44), style.Padding(0, 12, 0, 14), style.Radius(12), style.Gap(10), style.Background(e.p.Text.Alpha(.04)))
+		} else {
+			b.Style(style.Height(24), style.Padding(0, 6), style.MarginLeft(-6), style.Radius(7), style.Gap(5), style.MaxWidth(240), style.Shrink(1), style.MinWidth(0)).Tooltip(e.tx.SchedTaskFieldSavedOn())
+			if !on.fixed {
+				b.Style(kit.Hovered(style.Background(e.p.Hover)), style.Pressed(style.Background(e.p.Hover)))
+			}
 		}
-	})
-	if !fixed {
-		s.host.AttachMenuButtonLazy(c, e.p, b, "sched-ed-server-menu", e.tx.SchedTaskFieldSavedOn(), func() []ContextActionItem {
-			items := make([]ContextActionItem, len(all))
-			for i, id := range all {
-				items[i] = ContextActionItem{Label: s.SettingsTargetLabel(e.tx, id), Checked: id == sid, Run: func() { s.keepScheduleOn(id) }}
+		b.Children(func() {
+			if row {
+				e.text(e.tx.SchedTaskFieldSavedOn(), kit.FontHeading, kit.WeightRegular, e.secondary).Style(style.NoShrink(true))
+				ui.Spacer()
+				e.text(on.name, kit.FontHeading, kit.WeightMedium, e.p.Text).Style(style.Shrink(1), style.MinWidth(0))
+			} else {
+				kit.WSDeviceIcon.DrawView(13, e.secondary, sfsymbols.Medium, true).Style(style.NoShrink(true))
+				e.text(on.name, kit.FontBody, kit.WeightMedium, e.secondary).Style(style.Shrink(1), style.MinWidth(0))
+			}
+			if !on.fixed {
+				kit.WSChevronDownIcon.DrawView(8, e.tertiary, sfsymbols.Bold, true).Style(style.NoShrink(true))
+			}
+		})
+		if on.fixed {
+			return
+		}
+		s.host.AttachAdaptiveMenuButtonLazy(e.p, b, "sched-ed-server-menu", e.tx.SchedTaskFieldSavedOn(), func() (items []kit.ActionSheetItem) {
+			for _, id := range e.computers() {
+				items = append(items, kit.ActionSheetItem{
+					Label: s.SettingsTargetLabel(e.tx, id), Checked: id == kit.NormalizeServerID(e.draft.ServerID), Run: func() { s.keepScheduleOn(id) },
+				})
 			}
 			return items
 		})
-	}
-	return true
+	})
 }
 
 // keepScheduleOn has another computer keep the new task. What was picked of the
@@ -269,14 +319,15 @@ func (s *Controller) keepScheduleOn(serverID string) {
 }
 
 // name is the box of the task's name.
-func (e *editorPen) name(c *ui.Context) {
+func (e *editorPen) name() {
 	d := e.draft
-	hint, tone := e.tx.SchedTaskFieldNamePlaceholder(), e.tertiary
-	if e.bad.part == draftTitle {
-		hint, tone = e.bad.text, e.p.Danger
-	}
-	box := ui.TextAreaBase(c.Key("sched-ed-title"), &d.Title).Bind(&e.ed.title).FillWidth().Lines(1, 3).Shrink(0).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
-		TextColor(e.p.Text).Placeholder(hint).PlaceholderColor(tone).Label(e.tx.SchedTaskFieldName()).Disabled(e.off)
+	missing := func() bool { return e.bad().part == draftTitle }
+	box := ui.TextAreaBase(live.Field(func() *string { return &d.Title })).Lines(1, 3).Placeholder(func() string {
+		if missing() {
+			return e.bad().text
+		}
+		return e.tx.SchedTaskFieldNamePlaceholder()
+	})
 	box.OnTextKey(func(k ui.TextKey) bool {
 		// A name is one line; Return goes on to the prompt.
 		if k.Key == ui.KeyEnter && k.Mods == 0 {
@@ -285,14 +336,17 @@ func (e *editorPen) name(c *ui.Context) {
 		}
 		return false
 	})
-	d.Title = oneLine(d.Title)
-	if d.EditingID == "" && !kit.UsesTouchControls(c) {
+	box.Key("sched-ed-title").Label(e.tx.SchedTaskFieldName()).Disabled(e.off).Style(style.Width(style.Fill), style.NoShrink(true), style.FontSize(kit.FontTitle), style.FontWeight(kit.WeightStrong), style.TextColor(e.p.Text),
+		style.PlaceholderColor(func() style.Color {
+			if missing() {
+				return e.p.Danger
+			}
+			return e.tertiary
+		}))
+	if d.EditingID == "" && !kit.UsesTouchControls() {
 		box.AutoFocus()
 	}
-	e.here(draftTitle, box)
-	if e.ed.goTo == draftTitle {
-		e.ed.title.Focus(c)
-	}
+	e.here(draftTitle, box.Element, func() { box.Focus() })
 }
 
 // promptLines is how many lines of the prompt show where it has no room of its
@@ -301,47 +355,39 @@ const promptLines = 14
 
 // prompt is what the agent is asked, formatted as it is written. It takes the
 // room that is left, or as much as its text needs.
-func (e *editorPen) prompt(c *ui.Context, grows bool) {
-	part := ui.Column(c.Key("prompt")).FillWidth().Gap(6)
+func (e *editorPen) prompt(grows bool) {
+	part := ui.Column().Key("prompt").Style(style.Width(style.Fill), style.Gap(6))
 	if !grows {
-		part.Grow(1).Basis(0).MinHeight(170)
+		part.Style(style.Grow(1), style.Basis(0), style.MinHeight(170))
 	}
 	part.Children(func() {
-		e.caption(c, e.tx.SchedTaskFieldPrompt()).Shrink(0)
-		if e.draft.ScheduleModeIdx == scheduleModeWebhook {
-			ui.Text(c, e.tx.SchedTaskWebhookPlaceholderHint()).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(e.tertiary).Shrink(0)
-		}
-		o := kit.MarkdownFieldOpts{Theme: kit.MarkdownThemeOf(e.s.host, c, kit.MarkdownNotes, kit.FontReading), Label: e.tx.SchedTaskFieldPrompt(), Hint: e.tx.SchedTaskFieldPromptPlaceholder(), HintColor: e.tertiary, Disabled: e.off}
-		if e.bad.part == draftPrompt {
-			o.Hint, o.HintColor = e.bad.text, e.p.Danger
+		e.caption(e.tx.SchedTaskFieldPrompt()).Style(style.NoShrink(true))
+		live.Show(func() bool { return e.draft.ScheduleModeIdx == scheduleModeWebhook }, func() {
+			ui.Text(e.tx.SchedTaskWebhookPlaceholderHint()).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.5), style.TextColor(e.tertiary), style.NoShrink(true))
+		})
+		o := kit.MarkdownFieldOpts{
+			Theme: kit.MarkdownThemeOf(e.s.host, kit.MarkdownNotes, kit.FontReading), Label: e.tx.SchedTaskFieldPrompt(), Hint: e.tx.SchedTaskFieldPromptPlaceholder(), HintColor: e.tertiary,
+			Wrong: func() string {
+				if bad := e.bad(); bad.part == draftPrompt {
+					return bad.text
+				}
+				return ""
+			}, WrongColor: e.p.Danger,
+			Disabled: e.off, Fill: !grows,
 		}
 		if grows {
 			o.MinLines, o.MaxLines = 5, promptLines
-		} else {
-			o.Fill = true
 		}
-		if e.ed.goTo == draftPrompt {
-			e.ed.prompt.Focus()
-		}
-		box, _ := e.ed.prompt.Render(c, &e.draft.Prompt, o)
-		e.here(draftPrompt, box)
+		field := &e.ed.prompt
+		e.here(draftPrompt, field.Render(live.Field(func() *string { return &e.draft.Prompt }), o), field.Focus)
 	})
 }
 
-func (e *editorPen) field(c *ui.Context, label string, content func()) {
-	e.s.schedEditorField(c, e.p, label, content)
-}
+func (e *editorPen) field(label string, content func()) { labeledBy(4, e.p, label, content) }
 
 // hint explains a field below it.
-func (e *editorPen) hint(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(kit.FontCaption).LineHeight(1.45).TextColor(e.tertiary)
-}
-
-func (s *Controller) schedEditorField(c *ui.Context, p kit.Palette, label string, content func()) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-		content()
-	})
+func (e *editorPen) hint(text string) {
+	ui.Text(text).Style(style.FontSize(kit.FontCaption), style.LineHeight(1.45), style.TextColor(e.tertiary))
 }
 
 // scheduleModeNames are the kinds of schedules, in the order of the modes.

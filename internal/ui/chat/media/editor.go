@@ -50,11 +50,8 @@ type EditorState struct {
 	cropDragStart    [2]float32
 	cropBeforeDrag   imageeditor.NormRect
 	TextEdit         TextEditState
-	optBarScroll     ui.ScrollState
-	toolBarScroll    ui.ScrollState
 	cancelLoad       func()
 	cancelSave       func()
-	swipe            ui.Point // a finger's swipe back from it
 }
 
 // TextEditState tracks inline text/callout editing and selection inside EditorState.
@@ -71,8 +68,6 @@ type TextEditState struct {
 	calloutTip      [2]float32
 	textPos         [2]float32
 	textDraft       string
-	textInputHandle ui.Handle
-	textWantFocus   bool
 }
 
 func (st *EditorState) nextStepNumber() int {
@@ -205,6 +200,23 @@ func (st *EditorState) rotate90CW() {
 	st.rebuildWorkingImage()
 }
 
+// selected is the text, the number or the callout that is chosen, or nil.
+func (st *EditorState) selected() *imageeditor.Annotation {
+	i := st.TextEdit.selectedTextIdx
+	if i < 0 || i >= len(st.Annotations) || !imageeditor.IsSelectableAnnotationKind(st.Annotations[i].Kind) || st.TextEdit.EditingText {
+		return nil
+	}
+	return &st.Annotations[i]
+}
+
+// restyle gives what is chosen, too, the look that change says.
+func (st *EditorState) restyle(change func(ann *imageeditor.Annotation)) {
+	if st.selected() != nil {
+		st.pushUndo()
+		change(st.selected())
+	}
+}
+
 func (st *EditorState) commitInlineText() {
 	if !st.TextEdit.EditingText {
 		return
@@ -225,7 +237,6 @@ func (st *EditorState) commitInlineText() {
 	st.TextEdit.editingTextIdx = -1
 	st.TextEdit.EditingTextKind = imageeditor.ToolText
 	st.TextEdit.textDraft = ""
-	st.TextEdit.textWantFocus = false
 
 	if idx >= 0 && idx < len(st.Annotations) && (st.Annotations[idx].Kind == imageeditor.ToolText || st.Annotations[idx].Kind == imageeditor.ToolCallout) {
 		if trimmed == "" {
@@ -278,7 +289,6 @@ func (st *EditorState) cancelInlineText() {
 	st.TextEdit.editingTextIdx = -1
 	st.TextEdit.EditingTextKind = imageeditor.ToolText
 	st.TextEdit.textDraft = ""
-	st.TextEdit.textWantFocus = false
 }
 
 func (st *EditorState) deleteSelectedText() bool {

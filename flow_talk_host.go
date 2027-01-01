@@ -1,9 +1,9 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	workflowsui "kong/internal/ui/workflows"
 	"kong/locales"
 )
@@ -61,7 +61,7 @@ func (h *workflowsUIHost) showTalk(t workflowsui.Talk, front bool) {
 		if now, _ := ws.WorkflowTalk(); now != nil {
 			blk = now
 		}
-		cc.State.EnsurePaneView(blk.ID).CompFocus.ComposerHandle.Focus()
+		cc.State.EnsurePaneView(blk.ID).FocusComposer()
 	}
 	h.a.invalidateAllWindows()
 }
@@ -200,13 +200,12 @@ func (h *chatHost) FlowTalkNow(blk *kit.UIBlock, talk agentproto.FlowTalk) agent
 
 // renderFlowTalk draws what a chat about a Workflow or a run is about over its
 // message box, where no canvas stands beside it.
-func (h *chatHost) renderFlowTalk(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32) {
-	if beside, _ := h.a.wsCtrl().WorkflowTalk(); beside == blk {
-		return
-	}
-	h.a.workflowsUI().RenderTalk(c, workflowsui.TalkArgs{
-		Args:     workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c), W: width},
-		ServerID: (&workflowsUIHost{a: h.a}).talkServer(sess), About: sess.Talk,
+func (h *chatHost) renderFlowTalk(args workflowsui.Args, blk *kit.UIBlock, sess func() agentproto.Session) {
+	apart := func() bool { return !h.FlowCanvasBeside(blk) }
+	live.Show(apart, func() {
+		live.From(func() workflowsui.TalkArgs {
+			return workflowsui.TalkArgs{Args: args, ServerID: (&workflowsUIHost{a: h.a}).talkServer(sess()), About: sess().Talk}
+		}, h.a.workflowsUI().RenderTalk)
 	})
 }
 
@@ -215,17 +214,19 @@ func (h *chatHost) FlowTalkName(tx locales.Messages, talk agentproto.FlowTalk) s
 	return h.a.workflowsUI().TalkName(tx, normalizeServerID(h.a.gwMgr().ServerIDForDevice(talk.Home)), talk)
 }
 
-// FlowTries draws how to begin a Workflow under the message box of a chat that
-// makes one, where no empty canvas beside it says so.
-func (h *chatHost) FlowTries(c *ui.Context, p kit.Palette, blk *kit.UIBlock, talk agentproto.FlowTalk) func() {
-	if beside, _ := h.a.wsCtrl().WorkflowTalk(); beside == blk {
-		return nil
-	}
-	return func() {
-		h.a.workflowsUI().RenderTries(c, workflowsui.TriesArgs{
-			Args:     workflowsui.Args{Theme: c.Theme(), Palette: p, Tx: h.a.tx(c)},
-			ServerID: normalizeServerID(h.a.gwMgr().ServerIDForDevice(talk.Home)), Project: talk.Project,
-			Write: func(words string) { h.a.chatCtrl().WriteTalk(blk, "", words) },
-		})
-	}
+// FlowCanvasBeside reports whether the canvas of the Workflow that blk makes
+// stands beside it.
+func (h *chatHost) FlowCanvasBeside(blk *kit.UIBlock) bool {
+	beside, _ := h.a.wsCtrl().WorkflowTalk()
+	return beside == blk
+}
+
+// RenderFlowTries draws how to begin a Workflow under the message box of a chat
+// that makes one.
+func (h *chatHost) RenderFlowTries(p kit.Palette, blk *kit.UIBlock, talk agentproto.FlowTalk) {
+	h.a.workflowsUI().RenderTries(workflowsui.TriesArgs{
+		Args:     workflowsui.Args{Theme: kit.Theme(), Palette: p, Tx: h.a.tx()},
+		ServerID: normalizeServerID(h.a.gwMgr().ServerIDForDevice(talk.Home)), Project: talk.Project,
+		Write: func(words string) { h.a.chatCtrl().WriteTalk(blk, "", words) },
+	})
 }

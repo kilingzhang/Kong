@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"kong/internal/client/prefs"
 	"kong/locales"
 	uiresources "kong/resources/ui"
@@ -36,7 +36,7 @@ func BundledThemes() ([]prefs.AppTheme, error) {
 	return append(defaultBuiltinThemes(), themes...), nil
 }
 
-func setThemeDerivedColor(t *prefs.AppTheme, semantic, css string, fullColor bool, c ui.Color) {
+func setThemeDerivedColor(t *prefs.AppTheme, semantic, css string, fullColor bool, c style.Color) {
 	alpha := float64(c.A) / 255
 	t.Semantic[semantic] = prefs.ThemeColor{
 		ColorSpace: "srgb",
@@ -80,16 +80,16 @@ func defaultBuiltinThemes() []prefs.AppTheme {
 	}
 	RebuildThemeDerivedColors(&light)
 	RegenerateThemePalette(&light)
-	setThemeDerivedColor(&light, "surfaceSubtle", "--super-sidebar", false, ui.Hex("#eef0f7"))
-	setThemeDerivedColor(&light, "surface", "--super-pane", false, ui.Hex("#ebedf6"))
-	setThemeDerivedColor(&light, "surfaceRaised", "--super-raised", false, ui.Hex("#ffffff"))
-	setThemeDerivedColor(&light, "strokeSubtle", "--super-border", false, ui.Hex("#dfe2ee"))
-	setThemeDerivedColor(&light, "stroke", "--super-border-strong", false, ui.Hex("#c6cbde"))
-	setThemeDerivedColor(&light, "contentSecondary", "--super-text-secondary", false, ui.Hex("#555970"))
-	setThemeDerivedColor(&light, "contentTertiary", "--super-text-tertiary", false, ui.Hex("#82879e"))
-	setThemeDerivedColor(&light, "accentContainer", "--super-accent-container", true, ui.Hex("#f8e4de"))
-	setThemeDerivedColor(&light, "accentOnContainer", "--super-accent-on-container", false, ui.Hex("#b84e33"))
-	setThemeDerivedColor(&light, "accentOnSolid", "--super-accent-on-solid", false, ui.Hex("#ffffff"))
+	setThemeDerivedColor(&light, "surfaceSubtle", "--super-sidebar", false, style.Hex("#eef0f7"))
+	setThemeDerivedColor(&light, "surface", "--super-pane", false, style.Hex("#ebedf6"))
+	setThemeDerivedColor(&light, "surfaceRaised", "--super-raised", false, style.Hex("#ffffff"))
+	setThemeDerivedColor(&light, "strokeSubtle", "--super-border", false, style.Hex("#dfe2ee"))
+	setThemeDerivedColor(&light, "stroke", "--super-border-strong", false, style.Hex("#c6cbde"))
+	setThemeDerivedColor(&light, "contentSecondary", "--super-text-secondary", false, style.Hex("#555970"))
+	setThemeDerivedColor(&light, "contentTertiary", "--super-text-tertiary", false, style.Hex("#82879e"))
+	setThemeDerivedColor(&light, "accentContainer", "--super-accent-container", true, style.Hex("#f8e4de"))
+	setThemeDerivedColor(&light, "accentOnContainer", "--super-accent-on-container", false, style.Hex("#b84e33"))
+	setThemeDerivedColor(&light, "accentOnSolid", "--super-accent-on-solid", false, style.Hex("#ffffff"))
 
 	dark := prefs.AppTheme{
 		ID:         "obsidian-dusk",
@@ -114,16 +114,16 @@ func defaultBuiltinThemes() []prefs.AppTheme {
 	}
 	RebuildThemeDerivedColors(&dark)
 	RegenerateThemePalette(&dark)
-	setThemeDerivedColor(&dark, "surfaceSubtle", "--super-sidebar", false, ui.Hex("#161a28"))
-	setThemeDerivedColor(&dark, "surface", "--super-pane", false, ui.Hex("#131724"))
-	setThemeDerivedColor(&dark, "surfaceRaised", "--super-raised", false, ui.Hex("#1c2030"))
-	setThemeDerivedColor(&dark, "strokeSubtle", "--super-border", false, ui.Hex("#24293d"))
-	setThemeDerivedColor(&dark, "stroke", "--super-border-strong", false, ui.Hex("#343b57"))
-	setThemeDerivedColor(&dark, "contentSecondary", "--super-text-secondary", false, ui.Hex("#9ca3bd"))
-	setThemeDerivedColor(&dark, "contentTertiary", "--super-text-tertiary", false, ui.Hex("#6c738f"))
-	setThemeDerivedColor(&dark, "accentContainer", "--super-accent-container", true, ui.Hex("#2b1e26"))
-	setThemeDerivedColor(&dark, "accentOnContainer", "--super-accent-on-container", false, ui.Hex("#f29a80"))
-	setThemeDerivedColor(&dark, "accentOnSolid", "--super-accent-on-solid", false, ui.Hex("#ffffff"))
+	setThemeDerivedColor(&dark, "surfaceSubtle", "--super-sidebar", false, style.Hex("#161a28"))
+	setThemeDerivedColor(&dark, "surface", "--super-pane", false, style.Hex("#131724"))
+	setThemeDerivedColor(&dark, "surfaceRaised", "--super-raised", false, style.Hex("#1c2030"))
+	setThemeDerivedColor(&dark, "strokeSubtle", "--super-border", false, style.Hex("#24293d"))
+	setThemeDerivedColor(&dark, "stroke", "--super-border-strong", false, style.Hex("#343b57"))
+	setThemeDerivedColor(&dark, "contentSecondary", "--super-text-secondary", false, style.Hex("#9ca3bd"))
+	setThemeDerivedColor(&dark, "contentTertiary", "--super-text-tertiary", false, style.Hex("#6c738f"))
+	setThemeDerivedColor(&dark, "accentContainer", "--super-accent-container", true, style.Hex("#2b1e26"))
+	setThemeDerivedColor(&dark, "accentOnContainer", "--super-accent-on-container", false, style.Hex("#f29a80"))
+	setThemeDerivedColor(&dark, "accentOnSolid", "--super-accent-on-solid", false, style.Hex("#ffffff"))
 
 	return []prefs.AppTheme{light, dark}
 }

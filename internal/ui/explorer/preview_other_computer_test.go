@@ -48,7 +48,7 @@ func TestPreviewSaysThatTheComputerIsOff(t *testing.T) {
 	h.usesGateway = true
 	h.blocks["pv"] = BlockRef{ID: "pv", Kind: kit.BlockKindFilePreview}
 	ex.OpenPreviewTarget("pv", kit.FilePreviewTarget{Path: t.TempDir(), ServerID: "laptop"}, "")
-	if got, _ := ex.PreviewSnapshot("pv"); got.KindName != "error" || got.ErrText != h.Msg().RemoteHostNotConnected("laptop") {
+	if got, _ := ex.PreviewSnapshot("pv"); got.KindName != "error" || got.ErrText != h.Tx().RemoteHostNotConnected("laptop") {
 		t.Fatalf("shows %s, %q", got.KindName, got.ErrText)
 	}
 }

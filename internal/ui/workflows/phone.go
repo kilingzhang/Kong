@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The Workflow side on a phone (docs/specs/workflows.md 4.6). The list is the
@@ -22,7 +25,7 @@ type PhoneArgs struct {
 	Args
 	// Left and Right are the room beside the cards, and Bottom what the dock
 	// covers.
-	Left, Right, Bottom float32
+	Left, Right, Bottom func() float32
 	Scroll              *ui.ScrollState
 	// Refresh hangs the pull that refreshes on the list.
 	Refresh func(scroll ui.Element)
@@ -44,54 +47,32 @@ func (ctl *Controller) open(at shown) {
 
 // RenderPhoneTab draws the list of the phone, which has the same two sides as
 // the one beside the canvas.
-func (ctl *Controller) RenderPhoneTab(c *ui.Context, a PhoneArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	d.phone, ctl.phone = true, true
+func (ctl *Controller) RenderPhoneTab(a PhoneArgs) {
+	d := ctl.pen(a.Theme, a.Palette, a.Tx)
+	d.phone, d.clock = true, live.Every(20*time.Second, nil)
 	st := &ctl.list
-	if !st.turned && !ctl.flows().Loading() {
-		st.flows, st.turned = len(ctl.flows().Runs()) == 0, true
-	}
-	m := d.listed()
-	scroll := ui.Scroll(c.Key("flows-scroll")).Absolute().Fill().TrackScroll(a.Scroll).ScrollbarAxes(false, true).Label(d.tx.FlowTitle())
+	live.Sync(func() {
+		if ctl.phone = true; !st.turned && !ctl.flows().Loading() {
+			st.flows, st.turned = len(ctl.flows().Runs()) == 0, true
+		}
+	})
+	scroll := ui.ScrollView()
+	scroll.Style(s.Position(s.Absolute), wide, s.Height(s.Fill)).TrackScroll(a.Scroll).ScrollbarAxes(false, true).Label(d.tx.FlowTitle())
 	if a.Refresh != nil {
 		a.Refresh(scroll)
 	}
 	scroll.Children(func() {
-		ui.Column(c.Key("flows-content")).FillWidth().MinWidth(0).MinHeight(kit.ScrollViewH(c, scroll)).Padding(4, a.Right, a.Bottom, a.Left).Gap(8).Children(func() {
-			ui.Row(c.Key("tools")).FillWidth().Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				d.searchField(c, 38, kit.FontHeading)
-				d.filterButton(c, m, 36)
+		ui.Column().Style(wide, s.MinWidth(0), s.MinHeight(func() float32 { return scroll.Size().Get().Height }), s.Gap(8),
+			live.Style(func() s.Attr { return s.Padding(4, a.Right(), a.Bottom(), a.Left()) })).Children(func() {
+			ui.Row().Style(wide, s.Gap(4), middle, stays).Children(func() {
+				d.searchField(38, kit.FontHeading)
+				d.filterButton(36)
 			})
-			ui.Box(c.Key("sides")).Margin(-8, -8, -4, -8).Shrink(0).Children(func() {
-				d.pills(c, m)
-				d.only(c, m)
+			ui.Box().Style(s.Margin(-8, -8, -4, -8), stays).Children(func() {
+				d.pills()
+				d.only()
 			})
-			if len(m.runs)+len(m.flows) == 0 {
-				d.rows(c, m)
-				return
-			}
-			for _, g := range m.runs {
-				if !d.groupHead(c, g.key, g.word, g.at) {
-					continue
-				}
-				for _, r := range g.runs {
-					d.phoneRun(c, r)
-				}
-			}
-			if m.earlier > 0 {
-				word := d.tx.FlowListEarlier(m.earlier)
-				d.row(c, "earlier", word, 36, false, func(bool) {
-					d.line(c, word, kit.FontLabel, kit.WeightRegular, d.side.Meta)
-				}).OnClick(func() { st.more++ })
-			}
-			for _, g := range m.flows {
-				if !d.groupHead(c, g.key, d.tx.FlowListAll(), g.at) {
-					continue
-				}
-				for _, r := range g.rows {
-					d.phoneFlow(c, r)
-				}
-			}
+			d.rows(d.phoneRun, d.phoneFlow, func(word string) { d.earlier(word, 36, kit.FontLabel) })
 		})
 	})
 }
@@ -99,57 +80,57 @@ func (ctl *Controller) RenderPhoneTab(c *ui.Context, a PhoneArgs) {
 // phoneCard gives something the look of the phone's cards.
 func (d *pen) phoneCard(el ui.Element) ui.Element {
 	bg, border := kit.PhoneCardSurface(d.th.Dark, d.p)
-	el.Radius(kit.PhoneCardRadius).Background(bg).Border(.5, border)
+	el.Style(s.Radius(kit.PhoneCardRadius), s.Background(bg), s.BorderWidth(.5), s.BorderColor(border))
 	kit.ApplyPhoneCardElevation(el, d.th.Dark)
 	return el
 }
 
 // phoneRow is a card of the phone's list that opens something.
-func (d *pen) phoneRow(c *ui.Context, key, label string, minH float32, body func()) ui.Element {
-	card := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(minH).Padding(8, 12).Gap(11).AlignItems(ui.Center).Justify(ui.Start).Shrink(0).FocusRing(false).Label(label)
-	if d.phoneCard(card); card.Pressed() {
-		card.Background(d.p.Pressed)
-	}
-	kit.ApplyTouchPressScale(c, card, .985, d.still)
-	card.Children(body)
-	return card
+func (d *pen) phoneRow(key, label string, minH float32, body func()) ui.Element {
+	card := ui.ButtonBase().Key(key).Style(wide, s.MinHeight(minH), s.Padding(8, 12), s.Gap(11), middle, s.Justify(s.Start), stays).FocusRing(false).Label(label)
+	d.phoneCard(card).Style(s.Pressed(s.Background(d.p.Pressed)))
+	kit.ApplyTouchPressScale(card, .985, d.still)
+	return card.Children(body)
 }
 
 // phoneRun is a run as a card of two lines: its name and how long it goes on;
 // then its project, its Workflow, and where it stands.
-func (d *pen) phoneRun(c *ui.Context, r runRow) {
-	e, id := r.e, r.e.ID
-	card := d.phoneRow(c, "run:"+id, r.name, 58, func() {
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c.Key("top")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				d.line(c, r.name, kit.FontReading, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-				d.runTime(c, e, kit.FontLabel)
+func (d *pen) phoneRun(now func() runRow) {
+	live.From(func() [2]string { return [2]string{now().e.ID, now().name} }, func(at [2]string) {
+		id, name := at[0], at[1]
+		card := d.phoneRow("run:"+id, name, 58, func() {
+			ui.Column().Style(takesRest, s.Gap(3)).Children(func() {
+				live.From(now, func(r runRow) {
+					ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+						d.line(name, kit.FontReading, kit.WeightMedium, d.p.Text).Style(takesRest)
+						d.runTime(r.e, kit.FontLabel)
+					})
+					ui.Row().Style(wide, s.Gap(6), middle).Children(func() { d.runMeta(r, kit.FontLabel) })
+				})
 			})
-			ui.Row(c.Key("meta")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() { d.runMeta(c, r, kit.FontLabel) })
-		})
-	}).OnClick(func() { d.ctl.open(shown{run: id}) })
-	d.rowMenu(c, card, "flow-run-"+id, r.name, func() []menuItem { return d.runItems(e) })
+		}).OnClick(func() { d.ctl.open(shown{run: id}) })
+		d.rowMenu(card, "flow-run-"+id, name, func() []menuItem { return d.runItems(now().e) })
+	})
 }
 
 // phoneFlow is a Workflow as a card: its name and when it ran last, then what
 // it does.
-func (d *pen) phoneFlow(c *ui.Context, r flowRow) {
-	t, sid, id := r.t, r.t.ServerID, r.t.ID
-	card := d.phoneRow(c, "tpl:"+sid+":"+id, r.name, 54, func() {
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				d.line(c, r.name, kit.FontReading, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
-				d.flowTag(c, r)
-				ui.Spacer(c)
-				if r.used > 0 {
-					d.line(c, d.ago(r.used), kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
-				}
+func (d *pen) phoneFlow(now func() flowRow) {
+	type named struct{ server, template, name string }
+	live.From(func() named { r := now(); return named{r.t.ServerID, r.t.ID, r.name} }, func(at named) {
+		card := d.phoneRow("tpl:"+at.server+":"+at.template, at.name, 54, func() {
+			ui.Column().Style(takesRest, s.Gap(3)).Children(func() {
+				ui.Row().Style(wide, s.Gap(6), middle).Children(func() {
+					d.line(at.name, kit.FontReading, kit.WeightMedium, d.p.Text).Style(gives)
+					live.From(now, d.flowTag)
+					ui.Spacer()
+					d.flowUsed(now, kit.FontLabel)
+				})
+				d.flowAbout(now, kit.FontLabel)
 			})
-			about, tone := d.aboutNow(r)
-			d.line(c, about, kit.FontLabel, kit.WeightRegular, tone)
-		})
-	}).OnClick(func() { d.ctl.open(shown{server: sid, template: id}) })
-	d.rowMenu(c, card, "flow-row:"+sid+":"+id, r.name, func() []menuItem { return d.flowItems(t) })
+		}).OnClick(func() { d.ctl.open(shown{server: at.server, template: at.template}) })
+		d.rowMenu(card, "flow-row:"+at.server+":"+at.template, at.name, func() []menuItem { return d.flowItems(now().t) })
+	})
 }
 
 // inOrder are the nodes in the order the work takes: from left to right, and
@@ -167,70 +148,102 @@ func (b *board) inOrder() []*node {
 	return out
 }
 
+// mapped measures and places the nodes where no canvas does: for the small map
+// and the order of a list.
+func (d *pen) mapped(b *board) {
+	rev := -1
+	live.Sync(func() {
+		if rev == b.rev && b.sized && b.placed {
+			return
+		}
+		rev = b.rev
+		if b.loadPicture(d); !b.sized {
+			(&ink{d: d, b: b}).size()
+		}
+		if !b.placed {
+			b.tidy(false)
+		}
+		b.tick(d.ctl.now(), true)
+		b.route()
+	})
+}
+
+// phoneRoom is the width of what stands in a card of the phone.
+func (d *pen) phoneRoom() float32 {
+	c := ui.Current()
+	return live.Read(func() float32 { return c.Size().Get().Width }) - 52
+}
+
 // phoneBody is a run or a Workflow on the phone: the small map, then the
 // nodes. It stands where the canvas does.
-func (d *pen) phoneBody(c *ui.Context, b *board) {
-	if !b.sized || !b.placed {
-		c.Invalidate() // the map measures and places the nodes; the order follows
+func (d *pen) phoneBody(b *board) {
+	d.mapped(b)
+	says := live.Of(func() bool { return b.run == nil && d.ctl.canSay(b) })
+	under := func() float32 {
+		if says() {
+			return 58
+		}
+		return 0
 	}
-	says := b.run == nil && d.ctl.canSay(b)
-	under := float32(0)
-	if says {
-		under = 58
-	}
-	ui.Scroll(c.Key("phone")).Absolute().Left(0).Right(0).Top(0).Bottom(under).ScrollbarAxes(false, true).Label(d.tx.FlowPhoneNodes()).Children(func() {
-		ui.Column(c.Key("in")).FillWidth().MinWidth(0).Padding(12, 14, 32, 14).Gap(10).Children(func() {
-			d.phoneTask(c, b)
-			d.phoneAsks(c, b)
-			d.phoneMap(c, b)
-			d.phonePlace(c, b)
-			d.phoneNews(c, b)
-			if b.made != nil {
-				w, _ := c.Size()
-				d.phoneCard(ui.Column(c.Key("made")).FillWidth().Padding(12, 12).Gap(8).Shrink(0)).Children(func() {
-					d.madeTop(c, b)
-					d.made(c, b, w-52)
-				})
-			}
-			if b.pausedWhy() {
-				d.phoneCard(d.whyPaused(c, b))
-			}
-			d.phoneFits(c, b)
-			d.phoneCost(c, b)
-			order := b.inOrder()
-			// A Workflow that can be changed has a button for one more node,
-			// where that node goes: before the End the work comes to last.
-			before := -1
-			if into := b.lastWay(order); b.ed.can && into != nil {
-				if before = len(order); order[before-1].ID == into.To {
-					before--
-				}
-			}
-			for i, n := range order {
-				if i == before {
-					d.phoneAdd(c, b)
-				}
-				if b.starts() && b.isStart(n.ID) {
-					continue // the button of the strip starts it
-				}
-				d.phoneNode(c, b, n)
-			}
-			if before == len(order) {
-				d.phoneAdd(c, b)
-			}
+	ui.ScrollView().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(under)).ScrollbarAxes(false, true).Label(d.tx.FlowPhoneNodes()).Children(func() {
+		ui.Column().Style(wide, s.MinWidth(0), s.Padding(12, 14, 32, 14), s.Gap(10)).Children(func() {
+			d.board(b, func() { d.phoneCards(b) })
 		})
 	})
-	if says {
+	ui.Show(says, func() {
 		// What is said here is about all of it, as a message at the foot of a
 		// chat is.
-		ui.Column(c.Key("says")).Absolute().Left(0).Right(0).Bottom(0).Padding(8, 14, 14, 14).Gap(7).Background(d.p.Canvas).Children(func() {
-			d.saysHere(c, b, saidAll, d.tx.FlowTalkChange(), agentproto.FlowDraw{For: agentproto.FlowDrawChange})
+		ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(8, 14, 14, 14), s.Gap(7), s.Background(d.p.Canvas)).Children(func() {
+			d.board(b, func() {
+				d.saysHere(b, saidAll, d.tx.FlowTalkChange(), agentproto.FlowDraw{For: agentproto.FlowDrawChange})
+			})
 		})
+	})
+}
+
+// phoneCards are the cards of that screen from the top down.
+func (d *pen) phoneCards(b *board) {
+	d.phoneTask(b)
+	d.phoneAsks(b)
+	d.phoneMap(b)
+	d.phonePlace(b)
+	d.phoneNews(b)
+	if b.made != nil {
+		d.phoneCard(ui.Column().Style(wide, s.Padding(12, 12), s.Gap(8), stays)).Children(func() {
+			d.madeTop(b)
+			d.made(b, d.phoneRoom())
+		})
+	}
+	if b.pausedWhy() {
+		d.phoneCard(d.whyPaused(b))
+	}
+	d.phoneFits(b)
+	d.phoneCost(b)
+	order := b.inOrder()
+	// A Workflow that can be changed has a button for one more node,
+	// where that node goes: before the End the work comes to last.
+	before := -1
+	if into := b.lastWay(order); b.ed.can && into != nil {
+		if before = len(order); order[before-1].ID == into.To {
+			before--
+		}
+	}
+	for i, n := range order {
+		if i == before {
+			d.phoneAdd(b)
+		}
+		if b.starts() && b.isStart(n.ID) {
+			continue // the button of the strip starts it
+		}
+		d.phoneNode(b, n)
+	}
+	if before == len(order) {
+		d.phoneAdd(b)
 	}
 }
 
 // phoneTask is the task that the run counts for, and the way there.
-func (d *pen) phoneTask(c *ui.Context, b *board) {
+func (d *pen) phoneTask(b *board) {
 	if b.entry == nil {
 		return
 	}
@@ -238,36 +251,35 @@ func (d *pen) phoneTask(c *ui.Context, b *board) {
 	if !ok || task.gone {
 		return
 	}
-	d.phoneRow(c, "task", task.open, 42, func() {
-		kit.TaskIcon.DrawView(c, 14, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, task.tip, kit.FontBody, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-		d.line(c, task.name, kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
-		goIcon.DrawView(c, 10, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+	d.phoneRow("task", task.open, 42, func() {
+		kit.TaskIcon.DrawView(14, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		d.line(task.tip, kit.FontBody, kit.WeightMedium, d.p.Text).Style(takesRest)
+		d.line(task.name, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(digits, stays)
+		goIcon.DrawView(10, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
 	}).OnClick(task.show)
 }
 
 // phoneAsks is what the run asks the user, before all else of the run: a node
 // that asks may be the tenth of the list.
-func (d *pen) phoneAsks(c *ui.Context, b *board) {
+func (d *pen) phoneAsks(b *board) {
 	if b.run == nil || !b.asks || !d.ctl.flows().Reachable(b.entry) {
 		return
 	}
-	w, _ := c.Size()
-	d.phoneCard(ui.Column(c.Key("asks")).FillWidth().Padding(12, 12).Gap(8).Shrink(0)).Children(func() {
-		d.line(c, d.asksWords(b), kit.FontLabel, kit.WeightMedium, d.st.Pending.Mix(d.p.Text, .3))
-		d.question(c, b, askPlace{place: "phone", w: w - 52})
+	d.phoneCard(ui.Column().Style(wide, s.Padding(12, 12), s.Gap(8), stays)).Children(func() {
+		d.line(d.asksWords(b), kit.FontLabel, kit.WeightMedium, d.st.Pending.Mix(d.p.Text, .3))
+		d.question(b, askPlace{place: "phone", w: d.phoneRoom()})
 	})
 }
 
 // phonePlace asks on the phone where the change to one of Kong's Workflows
 // counts.
-func (d *pen) phonePlace(c *ui.Context, b *board) {
+func (d *pen) phonePlace(b *board) {
 	if !b.asksPlace() {
 		return
 	}
-	d.phoneCard(ui.Column(c.Key("place")).FillWidth().Padding(12, 12).Gap(10).Shrink(0)).Children(func() {
-		d.text(c, d.tx.FlowPlaceAsk(b.ed.what), kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.4)
-		ui.Row(c.Key("answers")).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() { d.placeButtons(c, b, 34) })
+	d.phoneCard(ui.Column().Style(wide, s.Padding(12, 12), s.Gap(10), stays)).Children(func() {
+		d.text(d.tx.FlowPlaceAsk(b.ed.what), kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.4))
+		ui.Row().Style(wide, s.Gap(8), middle, s.Wrap(true)).Children(func() { d.placeButtons(b, 34) })
 	})
 }
 
@@ -289,35 +301,29 @@ func (b *board) lastWay(order []*node) *agentproto.FlowWire {
 
 // phoneAdd is the button of the list that adds a node at the end of the
 // work.
-func (d *pen) phoneAdd(c *ui.Context, b *board) {
+func (d *pen) phoneAdd(b *board) {
 	tone := d.tones.Secondary
-	btn := ui.ButtonBase(c.Key("add-last")).FillWidth().Height(42).Radius(kit.PhoneCardRadius).Gap(7).Center().Shrink(0).FocusRing(false).Label(d.tx.FlowAddNode()).
-		Border(1, d.p.Text.Alpha(.12))
-	if btn.Pressed() {
-		btn.Background(d.p.Pressed)
-	}
+	btn := ui.ButtonBase().Key("add-last").Style(wide, s.Height(42), s.Radius(kit.PhoneCardRadius), s.Gap(7), centre, stays, s.BorderWidth(1), s.BorderColor(d.p.Text.Alpha(.12)), s.Pressed(s.Background(d.p.Pressed))).FocusRing(false).Label(d.tx.FlowAddNode())
 	btn.OnClick(func() {
 		if into := b.lastWay(b.inOrder()); into != nil {
 			b.menu = &kindMenu{wire: into.ID}
 		}
 	})
 	btn.Children(func() {
-		kit.NewTabIcon.DrawView(c, 12, tone, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, d.tx.FlowAddNode(), kit.FontBody, kit.WeightMedium, tone)
+		kit.NewTabIcon.DrawView(12, tone, sfsymbols.Medium, true).Style(stays)
+		d.line(d.tx.FlowAddNode(), kit.FontBody, kit.WeightMedium, tone)
 	})
 }
 
 // toNodes is the button on a phone's canvas that leads back to the nodes as
 // a list.
-func (d *pen) toNodes(c *ui.Context, b *board) {
-	btn := d.float(ui.ButtonBase(c.Key("to-nodes")).Absolute().Left(14).Top(14).Height(34).Padding(0, 12, 0, 10).Radius(17).Gap(7).AlignItems(ui.Center).FocusRing(false)).Label(d.tx.FlowPhoneNodes())
-	if btn.Pressed() {
-		btn.Background(d.p.SurfaceRaised.Mix(d.p.Text, .06))
-	}
+func (d *pen) toNodes(b *board) {
+	btn := d.float(ui.ButtonBase().Key("to-nodes").Style(s.Position(s.Absolute), s.Left(14), s.Top(14), s.Height(34), s.Padding(0, 12, 0, 10), s.Radius(17), s.Gap(7), middle).FocusRing(false)).Label(d.tx.FlowPhoneNodes())
+	btn.Style(s.Pressed(s.Background(d.p.SurfaceRaised.Mix(d.p.Text, .06))))
 	btn.OnClick(func() { b.full, b.menu, b.card = false, nil, nil })
 	btn.Children(func() {
-		eachIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, d.tx.FlowPhoneNodes(), kit.FontLabel, kit.WeightMedium, d.p.Text)
+		eachIcon.DrawView(13, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		d.line(d.tx.FlowPhoneNodes(), kit.FontLabel, kit.WeightMedium, d.p.Text)
 	})
 }
 
@@ -326,33 +332,23 @@ const phoneMapH = float32(96)
 
 // phoneMap is all of the drawing, small: where each node stands in the run,
 // and the ways between them. A press opens the canvas.
-func (d *pen) phoneMap(c *ui.Context, b *board) {
-	card := ui.ButtonBase(c.Key("map")).FillWidth().Height(phoneMapH).Shrink(0).FocusRing(false).Label(d.tx.FlowPhoneCanvas())
-	if d.phoneCard(card).Clip(); card.Pressed() {
-		card.Background(d.p.Pressed)
-	}
+func (d *pen) phoneMap(b *board) {
+	card := ui.ButtonBase().Key("map").Style(wide, s.Height(phoneMapH), stays).FocusRing(false).Label(d.tx.FlowPhoneCanvas())
+	d.phoneCard(card).Style(s.Overflow(s.Clip), s.Pressed(s.Background(d.p.Pressed)))
 	card.OnClick(func() { b.full, b.fitted = true, false })
 	card.Children(func() {
-		ui.Box(c.Key("ink")).Absolute().Fill().IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) { d.drawMap(p, r, b, false) })
-		ui.Box(c.Key("open")).Absolute().Right(9).Top(9).Size(20, 20).Center().IgnoreInput(true).Children(func() {
-			fitIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true)
+		small := ui.Box().Style(s.Position(s.Absolute), wide, s.Height(s.Fill)).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) { d.drawMap(p, r, b, false) })
+		ui.Watch(live.Of(func() string { return b.sel }), func(_, _ string) { small.Repaint() })
+		ui.Box().Style(s.Position(s.Absolute), s.Right(9), s.Top(9), s.Width(20), s.Height(20), centre).IgnoreInput(true).Children(func() {
+			fitIcon.DrawView(12, d.tones.Tertiary, sfsymbols.Medium, true)
 		})
 	})
 }
 
-// drawMap paints the drawing as it fits into a box. It measures and places
-// the nodes where the canvas has not done so. named writes the name on every
-// node that is large enough to hold it.
+// drawMap paints the drawing as it fits into a box. named writes the name on
+// every node that is large enough to hold it.
 func (d *pen) drawMap(p *ui.Painter, r ui.Rect, b *board, named bool) {
 	k := &ink{d: d, p: p, b: b, r: r, ground: d.ground(), amber: d.st.Pending, mono: d.ctl.host.MonoFontFamily(), z: 1, kz: 1}
-	if !b.sized {
-		k.size()
-	}
-	if !b.placed {
-		b.tidy(false)
-	}
-	b.tick(p.Now(), true)
-	b.route()
 	// As large as the nodes and their ways fit, and no larger than reads as
 	// a map.
 	all := kit.CanvasBounds{}
@@ -420,22 +416,22 @@ func (k *ink) mapName(n *node, box ui.Rect) {
 	}
 	radius := min(6, box.H/2)
 	p.Fill(box, fill, radius)
-	p.Stroke(box, edge, radius, width)
+	p.Border(box, edge, width, radius)
 	size := min(10.5, max(9, box.H*.44))
 	name := k.fit(say(d.tx, n.Name), size, kit.WeightMedium, "", box.W-6)
 	k.centred(box.X+box.W/2, box.Y+(box.H-size*1.24)/2, name, size, kit.WeightMedium, word)
 }
 
 // nodeFace draws who does a node, as its card on the canvas does.
-func (d *pen) nodeFace(c *ui.Context, b *board, n *node, size float32) {
-	box := ui.Box(c.Key("face")).Size(size, size).Shrink(0)
+func (d *pen) nodeFace(b *board, n *node, size float32) {
+	box := ui.Box().Style(s.Width(size), s.Height(size), stays)
 	if smallKind(n.Kind) {
 		ic := kindIcon(n.Kind)
 		if n.Kind == agentproto.FlowNodeStart {
 			ic = playIcon
 		}
-		box.Center().Radius(size / 2).Background(d.p.Text.Alpha(.07)).Children(func() {
-			ic.DrawView(c, size*.42, d.tones.Secondary, sfsymbols.Medium, true)
+		box.Style(centre, s.Radius(size/2), s.Background(d.p.Text.Alpha(.07))).Children(func() {
+			ic.DrawView(size*.42, d.tones.Secondary, sfsymbols.Medium, true)
 		})
 		return
 	}
@@ -446,96 +442,98 @@ func (d *pen) nodeFace(c *ui.Context, b *board, n *node, size float32) {
 	})
 }
 
+// told is a line about a node, and how it looks.
+type told struct {
+	words string
+	tone  s.Color
+}
+
 // phoneWords is the line of a node's card: what it does, what it waits for,
 // or what came of it.
-func (d *pen) phoneWords(b *board, n *node) (string, ui.Color) {
+func (d *pen) phoneWords(b *board, n *node) told {
 	if b.run != nil {
 		switch b.state(n) {
 		case agentproto.FlowNodeRunning:
-			return b.working(d, n), d.p.Text
+			return told{b.working(d, n), d.p.Text}
 		case stateHeld:
-			return d.tx.FlowRunPaused(), d.tones.Secondary
+			return told{d.tx.FlowRunPaused(), d.tones.Secondary}
 		case agentproto.FlowNodeAsking:
 			if n.Kind == agentproto.FlowNodeAsk && n.Work != "" {
-				return plainLine(say(d.tx, n.Work)), d.p.Text
+				return told{plainLine(say(d.tx, n.Work)), d.p.Text}
 			}
 			if w := b.asked(n); w != nil {
-				return kit.FlowWhy(d.tx, w.Text), d.p.Text
+				return told{kit.FlowWhy(d.tx, w.Text), d.p.Text}
 			}
-			return b.waitWords(n, d), d.tones.Secondary
+			return told{b.waitWords(n, d), d.tones.Secondary}
 		case agentproto.FlowNodeIdle:
-			return b.waitWords(n, d), d.tones.Secondary
+			return told{b.waitWords(n, d), d.tones.Secondary}
 		case agentproto.FlowNodeFailed:
-			return b.result(n, d), d.st.Pending.Mix(d.p.Text, .45)
+			return told{b.result(n, d), d.st.Pending.Mix(d.p.Text, .45)}
 		case agentproto.FlowNodeDone, agentproto.FlowNodeKept, agentproto.FlowNodeStale:
-			return b.result(n, d), d.tones.Secondary
+			return told{b.result(n, d), d.tones.Secondary}
 		case agentproto.FlowNodePassed:
-			return d.tx.FlowSkippedHere(), d.tones.Tertiary
+			return told{d.tx.FlowSkippedHere(), d.tones.Tertiary}
 		case agentproto.FlowNodeOff:
-			return d.tx.FlowLeftOut(), d.tones.Tertiary
+			return told{d.tx.FlowLeftOut(), d.tones.Tertiary}
 		}
 	}
 	line, _ := b.does(n, d)
-	return line, d.tones.Secondary
+	return told{line, d.tones.Secondary}
 }
 
 // phoneNode is a node as a card of the list: who does it, its name, where it
 // stands in the run, a line of what it does or what came of it, and the ways
 // back that leave it. What a node asks stands at the top of the screen.
-func (d *pen) phoneNode(c *ui.Context, b *board, n *node) {
+func (d *pen) phoneNode(b *board, n *node) {
 	name, id, asks := say(d.tx, n.Name), n.ID, d.asksHere(b, n)
-	card := ui.Column(c.Key("node:" + id)).FillWidth().Shrink(0)
+	card := ui.Column().Key("node:"+id).Style(wide, stays)
 	if d.phoneCard(card); n.Off && b.run == nil {
-		card.Opacity(.55)
+		card.Style(s.Opacity(.55))
 	}
 	card.Children(func() {
-		open := ui.ButtonBase(c.Key("open")).Column().FillWidth().Padding(10, 12).Gap(7).AlignItems(ui.Stretch).Radius(kit.PhoneCardRadius).FocusRing(false).Label(name)
-		if open.Pressed() {
-			open.Background(d.p.Pressed)
-		}
-		open.OnClick(func() {
-			b.sel = id
-		})
-		open.Children(func() {
-			ui.Row(c.Key("top")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				d.nodeFace(c, b, n, 30)
-				ui.Column(c.Key("names")).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-					d.line(c, name, kit.FontReading, kit.WeightStrong, d.p.Text)
+		ui.ButtonBase().Key("open").Style(s.Direction(s.Vertical), wide, s.Padding(10, 12), s.Gap(7), s.Align(s.Stretch), s.Radius(kit.PhoneCardRadius), s.Pressed(s.Background(d.p.Pressed))).
+			FocusRing(false).Label(name).OnClick(func() { b.sel = id }).Children(func() {
+			ui.Row().Style(wide, s.Gap(10), middle).Children(func() {
+				d.nodeFace(b, n, 30)
+				ui.Column().Style(takesRest, s.Gap(1)).Children(func() {
+					d.line(name, kit.FontReading, kit.WeightStrong, d.p.Text)
 					if who := b.who(n, d); who != "" {
-						d.line(c, who, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+						d.line(who, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
 					}
 				})
 				switch {
 				case len(b.marksOf(id)) > 0:
-					ui.Box(c.Key("flag")).Size(16, 16).Radius(8).Center().Shrink(0).Background(d.p.Danger).Children(func() {
-						d.line(c, "!", kit.FontCaption, kit.WeightStrong, d.p.SurfaceRaised)
+					ui.Box().Style(s.Width(16), s.Height(16), s.Radius(8), centre, stays, s.Background(d.p.Danger)).Children(func() {
+						d.line("!", kit.FontCaption, kit.WeightStrong, d.p.SurfaceRaised)
 					})
 				case b.news.how(id) != "":
-					ui.Box(c.Key("news")).Height(18).Padding(0, 7).Radius(9).Center().Shrink(0).Background(d.p.Accent.Alpha(.14)).Children(func() {
-						d.line(c, b.news.word(d.tx, id), kit.FontCaption, kit.WeightMedium, d.p.AccentOnContainer)
+					ui.Box().Style(s.Height(18), s.Padding(0, 7), s.Radius(9), centre, stays, s.Background(d.p.Accent.Alpha(.14))).Children(func() {
+						d.line(b.news.word(d.tx, id), kit.FontCaption, kit.WeightMedium, d.p.AccentOnContainer)
 					})
 				case b.run != nil && n.visit != nil:
 					word, tone := d.stateWord(b, n, *n.visit)
-					d.line(c, word, kit.FontLabel, kit.WeightMedium, tone).Shrink(0)
+					d.line(word, kit.FontLabel, kit.WeightMedium, tone).Style(stays)
 				}
 			})
 			if smallKind(n.Kind) {
 				return
 			}
-			if words, tone := d.phoneWords(b, n); words != "" && !asks {
-				ui.Row(c.Key("words")).FillWidth().Padding(6, 9).Radius(8).Background(d.p.Text.Alpha(.045)).Children(func() {
-					d.text(c, words, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.4).MaxLines(2).Grow(1).Basis(0).MinWidth(0)
-				})
-			}
+			live.From(func() told { return d.phoneWords(b, n) }, func(now told) {
+				if now.words != "" && !asks {
+					ui.Row().Style(wide, s.Padding(6, 9), s.Radius(8), s.Background(d.p.Text.Alpha(.045))).Children(func() {
+						d.text(now.words, kit.FontLabel, kit.WeightRegular, now.tone).Style(s.LineHeight(1.4), s.MaxLines(2), takesRest)
+					})
+				}
+			})
 			for _, w := range b.drawing.Wires {
 				to := b.node(w.To)
 				if w.From != id || to == nil || !agentproto.FlowExitFails(w.Exit) || asks {
 					continue
 				}
 				tone := d.st.Pending.Mix(d.p.Text, .3)
-				ui.Row(c.Key("way:" + w.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					backIcon.DrawView(c, 11, tone, sfsymbols.Medium, true).Shrink(0)
-					d.line(c, exitName(d.tx, n.FlowNode, w.Exit)+" → "+say(d.tx, to.Name), kit.FontLabel, kit.WeightRegular, tone).Grow(1).Basis(0).MinWidth(0)
+				ui.Row().Key("way:"+w.ID).Style(wide, s.Gap(6), middle).Children(func() {
+					backIcon.DrawView(11, tone, sfsymbols.Medium, true).Style(stays)
+					d.line(exitName(d.tx, n.FlowNode, w.Exit)+" → "+say(d.tx, to.Name), kit.FontLabel, kit.WeightRegular, tone).Style(takesRest)
 				})
 			}
 		})
@@ -553,55 +551,49 @@ func (d *pen) phoneDo(b *board, do func()) {
 
 // nodeSheet is the picked node as a sheet: what its panel on the canvas
 // says, and what can be done with it.
-func (d *pen) nodeSheet(c *ui.Context, b *board) {
-	if b.card != nil {
-		// The card that sends the run back has the screen, and no sheet comes
-		// up when it goes.
-		b.sel = ""
-	}
-	n := b.node(b.sel)
-	open := n != nil
-	shut := func() { b.sel = "" }
-	d.dialog(c, "flow-node", &open, 440, shut, func(maxH float32) {
-		if n == nil {
-			return
-		}
-		// The sheet gives the focus to what it holds first. That is not the
-		// name, which is a field where the Workflow can be changed: its
-		// keyboard would come up over what the node says.
-		d.panelHead(c, b, n).AutoFocus()
-		foot := float32(0)
-		switch {
-		case d.asksHere(b, n):
-			foot = 136
-		case d.takesSaying(b, n):
-			foot = 68
-		}
-		ui.Scroll(c.Key("body")).FillWidth().Shrink(1).MinHeight(0).MaxHeight(max(160, maxH-72-foot)).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(4, 16, 24, 16).Gap(14).Children(func() {
-				d.panelBody(c, b, n)
-				d.phoneTools(c, b, n)
+func (d *pen) nodeSheet(b *board) {
+	d.dialog("flow-node", d.tx.FlowPhoneNodes(), 440, func() bool { return b.node(b.sel) != nil }, func() { b.sel = "" }, func(room func() float32) {
+		ui.DynamicOn(live.Of(func() string { return b.sel }), func(id string) {
+			// The sheet gives the focus to what it holds first. That is not the
+			// name, which is a field where the Workflow can be changed: its
+			// keyboard would come up over what the node says.
+			d.panelHead(b, id).AutoFocus()
+			d.board(b, func() {
+				n := b.node(id)
+				if n == nil {
+					return
+				}
+				foot := float32(0)
+				switch {
+				case d.asksHere(b, n):
+					foot = 136
+				case d.takesSaying(b, n):
+					foot = 68
+				}
+				ui.ScrollView().Style(wide, s.Shrink(1), s.MinHeight(0), s.MaxHeight(live.Of(func() float32 { return max(160, room()-72-foot) }))).Children(func() {
+					ui.Column().Style(wide, s.Padding(4, 16, 24, 16), s.Gap(14)).Children(func() {
+						d.panelBody(b, n)
+						d.phoneTools(b, n)
+					})
+				})
+				d.panelSays(b, n, 14)
 			})
 		})
-		d.panelSays(c, b, n, 14)
 	})
-	if !open && n != nil {
-		shut()
-	}
 }
 
 // phoneTools are what the bar over a node offers on the canvas, as buttons
 // of its sheet, and adding a node behind it.
-func (d *pen) phoneTools(c *ui.Context, b *board, n *node) {
+func (d *pen) phoneTools(b *board, n *node) {
 	tools := b.tools(n)
 	add := b.ed.can && n.Kind != agentproto.FlowNodeEnd
 	if len(tools) == 0 && !add {
 		return
 	}
-	button := func(key string, ic kit.IconRef, word string, tone ui.Color, run func()) {
-		d.ghost(c, key, ic, word, tone).Height(34).Padding(0, 12).Border(.5, d.p.Text.Alpha(.14)).OnClick(run)
+	button := func(key string, ic kit.IconRef, word string, tone s.Color, run func()) {
+		d.ghost(key, ic, word, tone).Style(s.Height(34), s.Padding(0, 12), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.14))).OnClick(run)
 	}
-	ui.Row(c.Key("tools")).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(wide, s.Gap(8), s.Wrap(true), middle).Children(func() {
 		if add {
 			button("add", kit.NewTabIcon, d.tx.FlowPhoneAddAfter(), d.p.Text, func() { d.phoneDo(b, func() { d.askAfter(b, n) }) })
 		}
@@ -620,27 +612,25 @@ func (d *pen) phoneTools(c *ui.Context, b *board, n *node) {
 
 // kindSheet asks what the new node is, as the menu of kinds does on the
 // canvas.
-func (d *pen) kindSheet(c *ui.Context, b *board) {
-	m := b.menu
-	open := m != nil && b.ed.can
-	shut := func() { b.menu = nil }
-	d.dialog(c, "flow-kinds", &open, 420, shut, func(maxH float32) {
-		if m == nil {
-			return
-		}
-		const rowH = float32(44)
-		ui.Column(c.Key("col")).FillWidth().Padding(14, 10, 18, 10).Children(func() {
-			d.line(c, d.tx.FlowAddNode(), kit.FontHeading, kit.WeightStrong, d.p.Text).Margin(0, 6, 8, 6).Shrink(0)
-			// The sentence stays over the kinds, which scroll where the user has
-			// many of their own.
-			d.kindSay(c, b, m, rowH, false)
-			d.kindRule(c, "rule")
-			ui.Scroll(c.Key("list")).FillWidth().MaxHeight(max(200, maxH-130)).Shrink(1).MinHeight(0).Children(func() {
-				ui.Column(c.Key("col")).FillWidth().Children(func() { d.kindList(c, b, m, rowH) })
+func (d *pen) kindSheet(b *board) {
+	const rowH = float32(44)
+	d.dialog("flow-kinds", d.tx.FlowAddNode(), 420, func() bool { return b.menu != nil && b.ed.can }, func() { b.menu = nil }, func(room func() float32) {
+		live.From(func() *kindMenu { return b.menu }, func(m *kindMenu) {
+			if m == nil {
+				return
+			}
+			ui.Column().Style(wide, s.Padding(14, 10, 18, 10)).Children(func() {
+				d.line(d.tx.FlowAddNode(), kit.FontHeading, kit.WeightStrong, d.p.Text).Style(s.Margin(0, 6, 8, 6), stays)
+				// The sentence stays over the kinds, which scroll where the user has
+				// many of their own.
+				d.kindSay(b, m, rowH, false)
+				d.kindRule()
+				ui.ScrollView().Style(wide, s.MaxHeight(live.Of(func() float32 { return max(200, room()-130) })), s.Shrink(1), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(wide).Children(func() {
+						live.View(func() { d.kindList(b, m, rowH) })
+					})
+				})
 			})
 		})
 	})
-	if !open && m != nil {
-		shut()
-	}
 }

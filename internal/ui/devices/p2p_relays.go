@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // PersonalIrohRelaysSnapshot returns the owner's relays and whether the
@@ -326,157 +328,195 @@ func (d *Controller) relayProbeForURL(rawURL string) (p2p.RelayProbeResult, bool
 
 type personalIrohRelayRowOpts struct {
 	KeyPrefix string
-	Connected bool
+	Connected func() bool
 	Relay     kongproto.CustomIrohRelay
 	Disabled  bool
 	ShowSep   bool
 }
 
-func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o personalIrohRelayRowOpts) {
-	tx := d.host.Tx(c)
-	t := c.Theme()
+func (d *Controller) renderPersonalIrohRelayRow(p kit.Palette, o personalIrohRelayRowOpts) {
+	tx := d.host.Tx()
+
 	r := o.Relay
 	keyPrefix, disabled := o.KeyPrefix, o.Disabled
 	if o.ShowSep {
-		ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Text.Alpha(.07)))
 	}
-	host := meshconn.FormatIrohRelayHost(r.URL)
-	title := strings.TrimSpace(r.Name)
-	if title == "" {
-		title = host
-	}
-	isActive := r.Enabled && o.Connected
-	pr, probed := d.relayProbeForURL(r.URL)
-	dotColor := p.Muted.Alpha(.45)
-	rttText := ""
-	rttColor := p.Muted
-	if !r.Enabled {
-		dotColor = p.Muted.Alpha(.30)
-	} else if probed {
-		if pr.Reachable {
-			rttText = fmt.Sprintf("%d ms", pr.RTTMs)
-			switch {
-			case pr.RTTMs < 100:
-				dotColor = p.Success
-				rttColor = p.Success
-			case pr.RTTMs < 250:
-				dotColor = p.Warning
-				rttColor = p.Warning
-			default:
+	host := live.Of(func() string { return meshconn.FormatIrohRelayHost(r.URL) })
+	title := live.Of(func() string {
+		title := strings.TrimSpace(r.Name)
+		if title == "" {
+			title = host()
+		}
+		return title
+	})
+	isActive := live.Of(func() bool { return r.Enabled && o.Connected() })
+	pr, probed := live.Two(func() (p2p.RelayProbeResult, bool) { return d.relayProbeForURL(r.URL) })
+	dotColor := live.Of(func() s.Color {
+		dotColor := p.Muted.Alpha(.45)
+		switch {
+		case !r.Enabled:
+			dotColor = p.Muted.Alpha(.30)
+		case probed():
+			if pr().Reachable {
+				switch {
+				case pr().RTTMs < 100:
+					dotColor = p.Success
+				case pr().RTTMs < 250:
+					dotColor = p.Warning
+				default:
+					dotColor = p.Danger
+				}
+			} else {
 				dotColor = p.Danger
+			}
+		case isActive():
+			dotColor = p.Success
+		}
+		return dotColor
+	})
+	rttText := live.Of(func() string {
+		rttText := ""
+		if !r.Enabled {
+		} else if probed() {
+			if pr().Reachable {
+				rttText = fmt.Sprintf("%d ms", pr().RTTMs)
+			} else {
+				rttText = tx.ServerP2PProbeRelayUnreachable()
+			}
+		}
+		return rttText
+	})
+	rttColor := live.Of(func() s.Color {
+		rttColor := p.Muted
+		if !r.Enabled {
+		} else if probed() {
+			if pr().Reachable {
+				switch {
+				case pr().RTTMs < 100:
+					rttColor = p.Success
+				case pr().RTTMs < 250:
+					rttColor = p.Warning
+				default:
+					rttColor = p.Danger
+				}
+			} else {
 				rttColor = p.Danger
 			}
-		} else {
-			dotColor = p.Danger
-			rttText = tx.ServerP2PProbeRelayUnreachable()
-			rttColor = p.Danger
 		}
-	} else if isActive {
-		dotColor = p.Success
-	}
+		return rttColor
+	})
 
-	ui.Row(c.Key(keyPrefix + "-relay-item-" + r.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.RenderStatusDot(c, 7, dotColor)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-				if isActive {
-					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerP2PDiagConnectedTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
+	ui.Row().Key(keyPrefix+"-relay-item-"+r.ID).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		kit.RenderStatusDot(7, dotColor)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
+				live.Show(isActive, func() {
+					ui.Box().Style(s.Height(16), s.Padding(0, 5), s.Radius(4), s.Background(p.Accent.Alpha(.16)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(tx.ServerP2PDiagConnectedTag()).Style(s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
 					})
-				}
+				})
 				if strings.TrimSpace(r.Token) != "" {
-					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Success.Alpha(.14)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerIrohRelayTokenTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Success).SingleLine()
+					ui.Box().Style(s.Height(16), s.Padding(0, 5), s.Radius(4), s.Background(p.Success.Alpha(.14)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(tx.ServerIrohRelayTokenTag()).Style(s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightStrong), s.TextColor(p.Success), s.SingleLine(true))
 					})
 				}
 				if !r.Enabled {
-					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(t.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerIrohRelayDisabledTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
+					ui.Box().Style(s.Height(16), s.Padding(0, 5), s.Radius(4), s.Background(s.Palette.Text.Alpha(.08)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(tx.ServerIrohRelayDisabledTag()).Style(s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true))
 					})
 				}
 			})
-			ui.Text(c, r.URL).FontSize(kit.FontCaption).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(r.URL).Style(s.FontSize(kit.FontCaption), live.Style(func() s.Attr { return s.Font(d.host.MonoFontFamily()) }), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		if rttText != "" {
-			ui.Text(c, rttText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
-		}
-		kit.SettingsButton(c, keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
-			Height(24).
+		live.Show(func() bool { return rttText() != "" }, func() {
+			ui.Text(rttText).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), live.Style(func() s.Attr { return s.Font(d.host.MonoFontFamily()) }), s.TextColor(rttColor), s.SingleLine(true), s.NoShrink(true))
+		})
+		kit.SettingsButton(keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
+			Style(s.Height(24)).
 			Disabled(disabled).
 			OnClick(func() { d.OpenEditPersonalIrohRelay(r) })
-		kit.SettingsButton(c, keyPrefix+"-relay-del-"+r.ID, p, tx.ServerIrohRelayDelete()).
-			Height(24).
+		kit.SettingsButton(keyPrefix+"-relay-del-"+r.ID, p, tx.ServerIrohRelayDelete()).
+			Style(s.Height(24)).
 			Disabled(disabled).
 			OnClick(func() { d.DeletePersonalIrohRelay(r.ID) })
-		enabledVal := r.Enabled
-		kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-relay-toggle-"+r.ID), &enabledVal).
+		enabledVal := live.Copy(func() bool { return r.Enabled })
+		kit.SettingsSwitch(enabledVal).Key(keyPrefix + "-relay-toggle-" + r.ID).
 			Label(title).
 			Disabled(disabled).
-			OnChange(func() { d.TogglePersonalIrohRelay(r.ID, enabledVal) })
+			OnChange(func() { d.TogglePersonalIrohRelay(r.ID, enabledVal.Get()) })
 	})
 }
 
-func (d *Controller) renderPersonalIrohRelayEditor(c *ui.Context, p kit.Palette, trackColor ui.Color, keyPrefix string, disabled bool) {
-	tx := d.host.Tx(c)
-	ui.Column(c.Key(keyPrefix+"-relay-editor")).FillWidth().Padding(10, 12).Radius(10).
-		Background(trackColor).Border(1, p.Accent.Alpha(.30)).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayNameLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-			kit.SettingsTextField(c, keyPrefix+"-relay-draft-name", &d.P2PDiag.P2PRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
-				Grow(1).MinWidth(0).
-				Disabled(disabled).
-				OnSubmit(d.SavePersonalIrohRelayDraft)
+func (d *Controller) renderPersonalIrohRelayEditor(p kit.Palette, trackColor s.Color, keyPrefix string, disabled func() bool) {
+	tx := d.host.Tx()
+	ui.Column().Key(keyPrefix+"-relay-editor").Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(10), s.Background(trackColor), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.30)), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(tx.ServerIrohRelayNameLabel()).Style(s.Width(64), s.NoShrink(true), s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+			kit.SettingsTextField(keyPrefix+"-relay-draft-name", live.Field(func() *string { return &d.P2PDiag.P2PRelayDraftName }), tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
+				OnSubmit(d.SavePersonalIrohRelayDraft).
+				Style(s.Grow(1), s.MinWidth(0)).
+				Disabled(disabled)
 		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayURLLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-			kit.SettingsTextField(c, keyPrefix+"-relay-draft-url", &d.P2PDiag.P2PRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
-				Grow(1).MinWidth(0).
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(tx.ServerIrohRelayURLLabel()).Style(s.Width(64), s.NoShrink(true), s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+			kit.SettingsTextField(keyPrefix+"-relay-draft-url", live.Field(func() *string { return &d.P2PDiag.P2PRelayDraftURL }), tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
+				OnSubmit(d.SavePersonalIrohRelayDraft).
+				Style(s.Grow(1), s.MinWidth(0)).
 				Disabled(disabled).
 				OnChange(func() {
 					d.P2PDiag.P2PRelayDraftErr = ""
 					d.P2PDiag.P2PRelayTestResult = nil
-				}).
-				OnSubmit(d.SavePersonalIrohRelayDraft)
+				})
 		})
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayTokenLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-			kit.SettingsTextField(c, keyPrefix+"-relay-draft-token", &d.P2PDiag.P2PRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
-				Grow(1).MinWidth(0).
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(tx.ServerIrohRelayTokenLabel()).Style(s.Width(64), s.NoShrink(true), s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true))
+			kit.SettingsTextField(keyPrefix+"-relay-draft-token", live.Field(func() *string { return &d.P2PDiag.P2PRelayDraftToken }), tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
+				OnSubmit(d.SavePersonalIrohRelayDraft).
+				Style(s.Grow(1), s.MinWidth(0)).
 				Disabled(disabled).
 				OnChange(func() {
 					d.P2PDiag.P2PRelayTestResult = nil
-				}).
-				OnSubmit(d.SavePersonalIrohRelayDraft)
+				})
 		})
-		if d.P2PDiag.P2PRelayDraftErr != "" {
-			ui.Text(c, d.P2PDiag.P2PRelayDraftErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-		} else if res := d.P2PDiag.P2PRelayTestResult; res != nil {
-			if res.Reachable {
-				ui.Text(c, tx.ServerIrohRelayTestOKFmt(strconv.FormatInt(res.RTTMs, 10))).FontSize(kit.FontLabel).TextColor(p.Success)
-			} else {
-				reason := res.Error
-				if reason == "" {
-					reason = tx.ServerP2PProbeRelayUnreachable()
+		live.View(func() {
+			if live.Read(func() bool { return d.P2PDiag.P2PRelayDraftErr != "" }) {
+				ui.Text(live.Of(func() string { return d.P2PDiag.P2PRelayDraftErr })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger)).Selectable()
+			} else if res := live.Read(func() *p2p.RelayProbeResult { return d.P2PDiag.P2PRelayTestResult }); res != nil {
+				live.Show(func() bool { return res.Reachable }, func() {
+					ui.Text(live.Of(func() string { return tx.ServerIrohRelayTestOKFmt(strconv.FormatInt(res.RTTMs, 10)) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Success))
+				}, func() {
+					reason := live.Of(func() string {
+						reason := res.Error
+						if reason == "" {
+							reason = tx.ServerP2PProbeRelayUnreachable()
+						}
+						return reason
+					})
+					ui.Text(live.Of(func() string { return tx.ServerIrohRelayTestFailFmt(reason()) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger)).Selectable()
+				})
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			testLbl := live.Of(func() string {
+				if d.P2PDiag.P2PRelayTesting {
+					return tx.ServerIrohRelayTesting()
 				}
-				ui.Text(c, tx.ServerIrohRelayTestFailFmt(reason)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-			}
-		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			testLbl := tx.ServerIrohRelayTest()
-			if d.P2PDiag.P2PRelayTesting {
-				testLbl = tx.ServerIrohRelayTesting()
-			}
-			kit.SettingsButton(c, keyPrefix+"-relay-test", p, testLbl).
-				Height(26).
-				Disabled(disabled || d.P2PDiag.P2PRelayTesting).
-				OnClick(d.TestPersonalIrohRelayDraftAsync)
-			ui.Box(c).Grow(1)
-			kit.SettingsButton(c, keyPrefix+"-relay-cancel", p, tx.ServerIrohRelayCancel()).
-				Height(26).
+				return tx.ServerIrohRelayTest()
+			})
+			live.View(func() {
+				kit.SettingsButton(keyPrefix+"-relay-test", p, live.Read(testLbl)).
+					Style(s.Height(26)).
+					Disabled(live.Of(func() bool { return disabled() || d.P2PDiag.P2PRelayTesting })).
+					OnClick(d.TestPersonalIrohRelayDraftAsync)
+			})
+			ui.Box().Style(s.Grow(1))
+			kit.SettingsButton(keyPrefix+"-relay-cancel", p, tx.ServerIrohRelayCancel()).
+				Style(s.Height(26)).
 				OnClick(d.ClosePersonalIrohRelayEditor)
-			kit.SettingsPrimaryButton(c, keyPrefix+"-relay-save", p, tx.ServerRelaySave()).
-				Height(26).
+			kit.SettingsPrimaryButton(keyPrefix+"-relay-save", p, tx.ServerRelaySave()).
+				Style(s.Height(26)).
 				Disabled(disabled).
 				OnClick(d.SavePersonalIrohRelayDraft)
 		})

@@ -1,7 +1,6 @@
 package streamreveal
 
 import (
-	"cmp"
 	"math"
 	"sort"
 	"strings"
@@ -13,214 +12,263 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-type revealStateKey struct{}
-
-// RevealHostState tracks the reveal lifecycle of one rendered Markdown element.
-type RevealHostState struct {
-	initialized bool
-	still       bool // shows its text at once
-	// tail is set while the end of the text is painted as it comes in
-	// (renderTailBlock, paintCode), rather than built, and code while that is
-	// code.
-	tail, code  bool
-	tracker     Tracker
-	lastCfg     Config
-	wrappedOpts markdown.Options
+// Reply is a Markdown view whose text comes in as it is written.
+type Reply struct {
+	*markdown.ViewElement
+	r *reveal
 }
 
-// AlreadyWritten is the Reveal for a view that opens on a reply still being
-// written: the text it has stands there at once, and only what comes after it
-// types itself in.
-var AlreadyWritten = &markdown.Reveal{Unit: markdown.AtOnce}
+// Revealed reports whether the view shows all of its text, with nothing still
+// coming in. What reads it follows it.
+func (r Reply) Revealed() bool { return r.r.settled.Get() }
 
-// RenderMarkdown renders Markdown text using Kong's active streaming reveal
-// effect from c's root context when streaming (or finishing a streaming tail)
-// and returns an element compatible with Revealed.
-func RenderMarkdown(c *ui.Context, src string, opts *markdown.Options, streaming bool) ui.Element {
-	return RenderMarkdownWithConfig(c, src, opts, streaming, FromContext(c))
+// ComingIn reports whether text is still being written or coming in.
+func (r Reply) ComingIn() bool { return r.r.writing.Get() || !r.r.settled.Get() }
+
+// reveal is how much of a text a view shows, and what of it still moves.
+type reveal struct {
+	c   *ui.Context
+	cfg Config
+	tr  Tracker
+
+	src       string
+	streaming bool
+	// held is what the view has of the text: up to where it is laid out.
+	held     *ui.Signal[string]
+	whole    *ui.Signal[bool] // held is all of it, and written
+	writing  *ui.Signal[bool]
+	settled  *ui.Signal[bool]
+	cancel   func()
+	loop     *ui.FrameLoop
+	stepping bool // a frame to come moves the text on
+	// fresh says the text was not painted since the last step: the frame that
+	// step was in may still be to paint.
+	fresh bool
+	// painted says the end of the text was painted since the last step, code
+	// that it is code.
+	painted, code bool
+	// built counts the steps, for the tests.
+	built int
 }
 
-// RenderMarkdownWithConfig renders Markdown text with an explicit reveal Config.
+// Options are how RenderWith shows a text.
+type Options struct {
+	Markdown *markdown.Options
+	// Written has the text of a view that opens on a reply half written stand
+	// there at once: only what comes after it types itself in.
+	Written bool
+	// Config is how text comes in, that of the app's settings if nil.
+	Config func() Config
+}
+
+// RenderMarkdown shows src as Markdown, its text coming in as the settings
+// say while streaming tells it is being written, and until all of it came in.
+func RenderMarkdown(src func() string, opts *markdown.Options, streaming func() bool) Reply {
+	return RenderWith(src, streaming, Options{Markdown: opts})
+}
+
+// RenderWith is RenderMarkdown with more to say.
 //
-// The view always has the same shape, whether its text is still coming or came
-// long ago: a reply that ends goes on in place, with what its blocks keep, as
-// the cards and tables they drew.
-func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options, streaming bool, cfg Config) ui.Element {
-	if opts == nil {
-		opts = &markdown.Options{}
+// The view is the same whether its text is still coming or came long ago: a
+// reply that ends goes on in place, with what its blocks keep, as the cards
+// and tables they drew.
+func RenderWith(src func() string, streaming func() bool, o Options) Reply {
+	c := ui.Current()
+	cfg := o.Config
+	if cfg == nil {
+		cfg = chosen
 	}
-	cfg = normalizeConfig(cfg, c)
-	if opts.Reveal != nil && opts.Reveal.Fade < 0 {
-		cfg.DisableMotion = true
+	r := &reveal{
+		c: c, held: ui.NewSignal(""), whole: ui.NewSignal(false),
+		writing: ui.NewSignal(false), settled: ui.NewSignal(true),
 	}
-	now := c.Now()
-
-	host := ui.Column(c)
-	st := ui.Local(host, revealStateKey{}, func() RevealHostState { return RevealHostState{initialized: true} })
-	st.lastCfg = cfg
-	if !cfg.enabled() || !streaming && !st.tracker.startedStreaming {
-		st.still = true
-		host.Children(func() {
-			defer noteComingIn(c, streaming)()
-			if streaming {
-				markdown.Stream(c, holdTail(holdOpen(src)), cloneDirectOptions(c, opts))
-			} else {
-				markdown.View(c, src, cloneDirectOptions(c, opts))
-			}
-		})
-		if streaming {
-			// Motion coming back reveals only what comes after this.
-			st.tracker.Show(src, true, now, cfg)
+	opts := &markdown.Options{}
+	if o.Markdown != nil {
+		CopyMarkdownOptions(opts, o.Markdown)
+	}
+	still := opts.Reveal != nil && opts.Reveal.Fade < 0
+	opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+	opts.Text = r.follow
+	type input struct {
+		src       string
+		streaming bool
+		cfg       Config
+	}
+	r.loop = ui.OnFrame(r.frame)
+	first := true
+	ui.Watch(func() input {
+		in := input{src(), streaming(), normalizeConfig(c, cfg())}
+		in.cfg.DisableMotion = in.cfg.DisableMotion || still
+		return in
+	}, func(in, _ input) {
+		r.src, r.streaming, r.cfg = in.src, in.streaming, in.cfg
+		if first && o.Written {
+			r.tr.Show(r.source(), r.streaming, c.Now(), r.cfg)
 		}
-		return host
-	}
-	st.still = false
-	if streaming {
-		src = holdOpen(src)
-	}
-	if opts.Reveal == AlreadyWritten {
-		st.tracker.Show(src, streaming, now, cfg)
-	} else {
-		st.tracker.Advance(src, streaming, now, cfg)
-	}
-
-	wrapped := &st.wrappedOpts
-	CopyMarkdownOptions(wrapped, opts)
-	wrapped.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-
-	shownSrc, whole := src, !streaming
-	if st.tracker.Revealing() {
-		st.tracker.layAhead(st.tail, st.code)
-		shownEnd := min(st.tracker.laidByteEnd(), len(src))
-		shownSrc, whole = src[:shownEnd], !streaming && shownEnd == len(src)
-	}
-	if !whole {
-		shownSrc = holdTail(shownSrc)
-	}
-	if st.tracker.Revealing() {
-		withReveal(wrapped, st, cfg, now, st.tracker.activeByteStart(now, cfg), len(strings.TrimRight(shownSrc, " \t\n")))
-	}
-	st.tail, st.code = false, false
-	host.Children(func() {
-		defer noteComingIn(c, streaming || st.tracker.Revealing())()
-		if whole {
-			markdown.View(c, shownSrc, wrapped)
-		} else {
-			markdown.Stream(c, shownSrc, wrapped)
+		first = false
+		r.step()
+	})
+	ui.OnCleanup(func() {
+		if r.cancel != nil {
+			r.cancel()
 		}
 	})
-	st.tracker.wait = 0
-	if st.tracker.Active() {
-		wait := unpaintedStep
-		if !st.tail {
-			wait = st.tracker.nextBuild(len(shownSrc))
-		}
-		st.tracker.wait = wait
-		c.After(wait)
-		if wait > revealStep {
-			lastBuilt.Store(time.Now().UnixNano())
-		}
+	return Reply{markdown.Stream(r.held, r.whole, opts), r}
+}
+
+// source is the text so far, without what is not decided yet.
+func (r *reveal) source() string {
+	if r.streaming {
+		return holdOpen(r.src)
 	}
-	return host
+	return r.src
+}
+
+// step takes in what arrived, moves the front on and lays out what it reaches
+// next. It runs as the text changes, and as the front needs more laid out.
+func (r *reveal) step() {
+	r.built++
+	r.stepping = false
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	now, src, tr := r.c.Now(), r.source(), &r.tr
+	r.writing.Set(r.streaming)
+	if !r.cfg.enabled() || !r.streaming && !tr.startedStreaming {
+		if r.streaming {
+			// Motion coming back reveals only what comes after this.
+			tr.Show(src, true, now, r.cfg)
+			src = holdTail(src)
+		}
+		tr.settled = true
+		r.show(src, !r.streaming, true)
+		return
+	}
+	tr.Advance(src, r.streaming, now, r.cfg)
+	held, whole := src, !r.streaming
+	if tr.Revealing() {
+		tr.layAhead(r.painted, r.code)
+		end := min(tr.laidByteEnd(), len(src))
+		held, whole = src[:end], !r.streaming && end == len(src)
+	}
+	if !whole {
+		held = holdTail(held)
+	}
+	r.painted, r.code, r.fresh = false, false, true
+	r.show(held, whole, !tr.Revealing())
+	tr.wait = 0
+	if tr.Active() {
+		// Painting the end of the text asks for the next step itself.
+		tr.wait = tr.nextBuild(len(held))
+		r.later(tr.wait)
+	}
+}
+
+func (r *reveal) show(held string, whole, settled bool) {
+	r.held.Set(held)
+	r.whole.Set(whole)
+	r.settled.Set(settled)
+}
+
+// later has the text go on after d, unless painting it has it go on before.
+func (r *reveal) later(d time.Duration) {
+	if d <= revealStep {
+		r.next()
+		return
+	}
+	lastBuilt.Store(time.Now().UnixNano())
+	r.cancel = r.c.After(d, r.step)
+}
+
+// next has the next frame go on with the text. It announces no change of the
+// app's state, as nothing else follows from it.
+func (r *reveal) next() {
+	r.stepping = true
+	r.loop.Start()
+}
+
+// frame runs in the frame after next.
+func (r *reveal) frame(ui.Frame) bool {
+	switch {
+	case !r.stepping:
+	case r.fresh:
+		r.fresh = false
+	case r.painted && r.tr.Active() && !r.tr.needsMore():
+		// What paints the end of the text goes on with it, and asks for more.
+		r.stepping = false
+		r.tr.wait = unpaintedStep
+		r.later(unpaintedStep)
+	default:
+		r.step()
+	}
+	return r.stepping
 }
 
 // lastBuilt is what LastBuilt returns, in nanoseconds since 1970.
 var lastBuilt atomic.Int64
 
-// LastBuilt returns when a window was last built with text that goes on by
-// itself for a while: its end is painted as it comes in, or it is in a row of a
-// table, which comes in whole. More of the text may be taken in a little later.
+// LastBuilt returns when a text last went on by itself for a while: its end is
+// painted as it comes in, or it is in a row of a table, which comes in whole.
+// More of the text may be taken in a little later.
 func LastBuilt() time.Time { return time.Unix(0, lastBuilt.Load()) }
 
-type comingInKey struct{}
-
-// noteComingIn sets what ComingIn reports until the returned func is called.
-func noteComingIn(c *ui.Context, on bool) func() {
-	at := ui.Local(c.Root(), comingInKey{}, func() bool { return false })
-	outer := *at
-	*at = on
-	return func() { *at = outer }
+// follow paints a text of the view as it comes in.
+func (r *reveal) follow(t *markdown.TextView) {
+	t.DrawObject = func(p *ui.Painter, src int, draw func()) {
+		// An icon or a formula comes with the front.
+		if _, _, reached := r.tr.groupForByte(src); r.tr.Active() && math.IsInf(reached, -1) {
+			p.AnimationFrameRate(tailRate)
+			return
+		}
+		draw()
+	}
+	var from []int
+	t.DrawText(func(p *ui.Painter, tp *ui.TextPainting) {
+		tr := &r.tr
+		start, end := t.Range()
+		last := end >= len(strings.TrimRight(r.held.Peek(), " \t\n"))
+		if t.Kind == parser.TableCell || !tr.Active() || end <= tr.activeByteStart(p.Now(), r.cfg) {
+			tp.Paint(nil)
+			if last && tr.Active() {
+				r.painted = false
+				r.next()
+			}
+			return
+		}
+		if start >= tr.laidByteEnd() {
+			return
+		}
+		if last {
+			r.painted, r.code = true, t.Kind == parser.CodeBlock
+		}
+		if tr.paintStep(p.Now(), r.cfg) {
+			r.next()
+		}
+		from = t.Sources(from[:0])
+		if t.Kind == parser.CodeBlock {
+			// Code comes in letter by letter, as a terminal writes it.
+			shown := tr.shownByteEnd()
+			tp.Paint(func(rune int, g *ui.GlyphLook) {
+				if rune < len(from) && from[rune] >= shown {
+					g.Color = hidden
+				}
+			})
+		} else {
+			r.paint(p, tp, from)
+		}
+		if tr.Active() {
+			p.AnimationFrameRate(tailRate)
+		} else {
+			r.next()
+		}
+	})
 }
 
-// ComingIn reports, from within a view's Block, whether the text RenderMarkdown
-// is drawing is still coming in.
-func ComingIn(c *ui.Context) bool {
-	return *ui.Local(c.Root(), comingInKey{}, func() bool { return false })
-}
-
-// withReveal has opts draw the paragraphs and headings that end after from,
-// a byte of the source, as st reveals them. The one that ends at end or after
-// holds the end of the text.
-func withReveal(opts *markdown.Options, st *RevealHostState, cfg Config, now time.Time, from, end int) {
-	block := opts.Block
-	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-		if block != nil && block(c, d, i) {
-			return true
-		}
-		b := d.Block(i)
-		if b.Kind == parser.CodeBlock && b.Open && b.End >= end && opts.Code[b.Language()] == nil {
-			st.code = st.tracker.paintCode(c, opts.Reveal, cfg)
-			st.tail = st.code
-			return false
-		}
-		if b.Kind != parser.Paragraph && b.Kind != parser.Heading || b.End <= from {
-			return false
-		}
-		if b.Kind == parser.Paragraph && blockImagesOrMathOnly(d.Inlines(i), opts.InlineMath != nil) {
-			return false
-		}
-		if !renderRevealBlock(c, d, i, &st.tracker, cfg, now, opts) {
-			return false
-		}
-		st.tail = st.tail || paintsTail(cfg.Effect) && b.End >= end
-		return true
-	}
-}
-
-// View renders finished Markdown as the view itself, without the element
-// around it that RenderMarkdown reveals text in, for a caller that binds to
-// the view's own selection.
-func View(c *ui.Context, src string, opts *markdown.Options) ui.Element {
-	if opts == nil {
-		opts = &markdown.Options{}
-	}
-	return markdown.View(c, src, cloneDirectOptions(c, opts))
-}
-
-type directOptsKey struct{}
-
-func cloneDirectOptions(c *ui.Context, src *markdown.Options) *markdown.Options {
-	if c == nil || !c.Root().Valid() {
-		return &markdown.Options{
-			Theme: src.Theme, Extensions: src.Extensions, LinkMenu: src.LinkMenu, OnLink: src.OnLink,
-			LinkIcon: src.LinkIcon, LinkColor: src.LinkColor, Anchor: src.Anchor, AnchorVersion: src.AnchorVersion,
-			AnchorBlock: src.AnchorBlock, OnTask: src.OnTask, Resolve: src.Resolve, CodeLink: src.CodeLink,
-			FindLinks: src.FindLinks, TextLink: src.TextLink,
-			ColorLiterals: src.ColorLiterals, RichTokens: src.RichTokens, InlineChip: src.InlineChip,
-			OnTokenClick: src.OnTokenClick, TokenPreview: src.TokenPreview, TokenMenu: src.TokenMenu,
-			Preview: src.Preview, LoadImage: src.LoadImage, CodeBlock: src.CodeBlock, Code: src.Code,
-			WrapCode: src.WrapCode, Math: src.Math, InlineMath: src.InlineMath, HTML: src.HTML,
-			Block: src.Block, ShareSelection: src.ShareSelection,
-			Reveal: &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1},
-		}
-	}
-	dst := ui.Local(c.Root(), directOptsKey{}, func() markdown.Options { return markdown.Options{} })
-	CopyMarkdownOptions(dst, src)
-	dst.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-	return dst
-}
-
-// Revealed reports whether a rendered Markdown element (from RenderMarkdown or
-// directly from mygo/ui/markdown) has finished revealing every token and effect.
-func Revealed(el ui.Element) bool {
-	if !el.Valid() {
-		return true
-	}
-	st := ui.Local(el, revealStateKey{}, func() RevealHostState { return RevealHostState{} })
-	if st.initialized {
-		return st.still || !st.tracker.Revealing()
-	}
-	return markdown.Revealed(el)
+// View renders finished Markdown as the view itself, for a caller that binds
+// to the view's own selection.
+func View(src string, opts *markdown.Options) *markdown.ViewElement {
+	return markdown.View(src, opts)
 }
 
 // CopyMarkdownOptions sets what dst shows to what src does. Options cannot be
@@ -231,25 +279,22 @@ func CopyMarkdownOptions(dst, src *markdown.Options) {
 	}
 	dst.Theme = src.Theme
 	dst.Extensions = src.Extensions
-	dst.LinkMenu = src.LinkMenu
+	dst.PreserveLineBreaks = src.PreserveLineBreaks
 	dst.OnLink = src.OnLink
+	dst.LinkMenu = src.LinkMenu
+	dst.Menu = src.Menu
+	dst.Preview = src.Preview
 	dst.LinkIcon = src.LinkIcon
 	dst.LinkColor = src.LinkColor
-	dst.Anchor = src.Anchor
-	dst.AnchorVersion = src.AnchorVersion
-	dst.AnchorBlock = src.AnchorBlock
 	dst.OnTask = src.OnTask
 	dst.Resolve = src.Resolve
 	dst.CodeLink = src.CodeLink
-	dst.FindLinks = src.FindLinks
-	dst.TextLink = src.TextLink
-	dst.ColorLiterals = src.ColorLiterals
-	dst.RichTokens = src.RichTokens
-	dst.InlineChip = src.InlineChip
-	dst.OnTokenClick = src.OnTokenClick
-	dst.TokenPreview = src.TokenPreview
-	dst.TokenMenu = src.TokenMenu
-	dst.Preview = src.Preview
+	dst.Find = src.Find
+	dst.FindCode = src.FindCode
+	dst.FindCodeLine = src.FindCodeLine
+	dst.FindRev = src.FindRev
+	dst.Anchor = src.Anchor
+	dst.AnchorBlock = src.AnchorBlock
 	dst.LoadImage = src.LoadImage
 	dst.CodeBlock = src.CodeBlock
 	dst.Code = src.Code
@@ -258,129 +303,10 @@ func CopyMarkdownOptions(dst, src *markdown.Options) {
 	dst.InlineMath = src.InlineMath
 	dst.HTML = src.HTML
 	dst.Block = src.Block
+	dst.Around = src.Around
 	dst.Reveal = src.Reveal
+	dst.Text = src.Text
 	dst.ShareSelection = src.ShareSelection
-}
-
-func blockImagesOrMathOnly(inlines []parser.Inline, hasInlineMath bool) bool {
-	if len(inlines) == 0 {
-		return false
-	}
-	if hasInlineMath {
-		for _, in := range inlines {
-			if in.Kind == parser.Math {
-				return true
-			}
-		}
-	}
-	hasImage := false
-	for _, in := range inlines {
-		switch in.Kind {
-		case parser.Image:
-			hasImage = true
-		case parser.SoftBreak, parser.LineBreak:
-		default:
-			if strings.TrimSpace(in.Text) != "" || in.Kind == parser.Code || in.Kind == parser.Link || in.Kind == parser.Strong || in.Kind == parser.Emphasis {
-				return false
-			}
-		}
-	}
-	return hasImage
-}
-
-type styledInlineRun struct {
-	Text          string
-	StartByte     int
-	EndByte       int
-	Font          string
-	Size          float32
-	Weight        int
-	Italic        bool
-	Color         ui.Color
-	Background    ui.Color
-	Radius        float32
-	Strikethrough bool
-	// Whole shows the run as one, as code on its background.
-	Whole bool
-	// Object is what is drawn in place of the text, a link's icon or a
-	// formula.
-	Object *markdown.InlineObject
-	// Link says the text is a link's or a code's, which no link found in
-	// the text takes in.
-	Link bool
-}
-
-// resolvedBlockStyle is what the Markdown view draws a paragraph or a heading
-// with.
-type resolvedBlockStyle struct {
-	Font, CodeFont string
-	BaseSize       float32
-	LineHeight     float32
-	InlineCodeSize float32
-	// Weight is that of the text, none for a paragraph's, and Bold that of
-	// strong text.
-	Weight, Bold int
-	LinkWeight   int
-	// BodySize is the size of a paragraph's text, and CodeSize that of code
-	// blocks to it.
-	BodySize, CodeSize float32
-	Text, Strong, Link ui.Color
-	Code, CodeBg       ui.Color
-	Muted              ui.Color
-	// Colored tells text in a color of its own, which strong text keeps.
-	Colored      bool
-	HeadingLevel int
-	RuleColor    ui.Color
-	RulePad      float32
-}
-
-func resolveBlockStyle(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options) resolvedBlockStyle {
-	def := markdown.DefaultTheme(c.Theme())
-	th := def
-	if opts.Theme != nil {
-		th = opts.Theme
-	}
-	size := cmp.Or(th.FontSize, def.FontSize)
-	codeSize := cmp.Or(th.CodeSize, def.CodeSize)
-	out := resolvedBlockStyle{
-		Font:           cmp.Or(th.Font, def.Font),
-		CodeFont:       cmp.Or(th.CodeFont, def.CodeFont),
-		BaseSize:       size,
-		BodySize:       size,
-		LineHeight:     cmp.Or(th.LineHeight, def.LineHeight),
-		CodeSize:       codeSize,
-		InlineCodeSize: cmp.Or(th.InlineCodeSize, codeSize),
-		Bold:           cmp.Or(th.StrongWeight, def.StrongWeight),
-		LinkWeight:     th.LinkWeight,
-		Text:           cmp.Or(th.Text, def.Text),
-		Link:           cmp.Or(th.Link, def.Link),
-		Code:           cmp.Or(th.Code, th.Text, def.Text),
-		CodeBg:         cmp.Or(th.CodeBackground, def.CodeBackground),
-		Muted:          cmp.Or(th.Muted, def.Muted),
-	}
-	out.Strong = cmp.Or(th.Strong, out.Text)
-	b := d.Block(blockIdx)
-	for p := b.Parent; p > 0; p = d.Block(p).Parent {
-		if d.Block(p).Kind == parser.Quote {
-			out.Text, out.Colored = cmp.Or(th.QuoteText, out.Muted), true
-			break
-		}
-	}
-	if b.Kind == parser.Heading && b.Level >= 1 && b.Level <= 6 {
-		h, dh := th.Headings[b.Level-1], def.Headings[b.Level-1]
-		out.HeadingLevel = b.Level
-		out.BaseSize = size * cmp.Or(h.Size, dh.Size)
-		out.Weight = cmp.Or(h.Weight, dh.Weight)
-		own := cmp.Or(th.Text, def.Text)
-		if b.Level == 6 {
-			own = out.Muted
-		}
-		out.Text, out.Colored = cmp.Or(h.Color, own), true
-		if h.Rule {
-			out.RuleColor, out.RulePad = cmp.Or(th.Rule, def.Rule), size*0.3
-		}
-	}
-	return out
 }
 
 // groupForByte returns the group laid out at byteOff, when it was revealed and
@@ -398,40 +324,4 @@ func (tr *Tracker) groupForByte(byteOff int) (revealGroup, time.Time, float64) {
 		idx = n - 1
 	}
 	return tr.groups[idx], tr.revealAt[idx], tr.reached[idx]
-}
-
-func renderRevealBlock(c *ui.Context, d *parser.Document, blockIdx int, tr *Tracker, cfg Config, now time.Time, opts *markdown.Options) bool {
-	bs := resolveBlockStyle(c, d, blockIdx, opts)
-	runs, ok := flattenBlockInlines(d, blockIdx, bs, opts)
-	if !ok || len(runs) == 0 {
-		return false
-	}
-
-	var el ui.Element
-	switch cfg.Effect {
-	case EffectSoftEdge, EffectBlurIn, EffectDecode:
-		el = renderTailBlock(c, bs, runs, tr, cfg)
-	case EffectPixelTrail:
-		el = renderPixelTrailBlock(c, bs, runs, tr, cfg, now)
-	case EffectRise:
-		el = renderRiseBlock(c, bs, runs, tr, cfg, now)
-	default:
-		return false
-	}
-	if !el.Valid() {
-		return false
-	}
-	if !paintsTail(cfg.Effect) {
-		drawObjects(el, runs)
-	}
-	// The font and size are the view's own: a heading's are its text's alone,
-	// which its lines are measured by.
-	el.FillWidth().MinWidth(0)
-	if bs.HeadingLevel > 0 {
-		el.Role(ui.RoleHeading).Level(bs.HeadingLevel)
-		if bs.RuleColor.A > 0 {
-			el.BorderWidth(0, 0, 1, 0).BorderColor(bs.RuleColor).Padding(0, 0, bs.RulePad, 0)
-		}
-	}
-	return true
 }

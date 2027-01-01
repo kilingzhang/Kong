@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
@@ -13,14 +14,14 @@ import (
 	"kong/locales"
 )
 
-// OverlayFrame bundles theme, palette, metrics, and window titlebar geometry
-// passed into onboarding and screensaver overlay renders.
+// OverlayFrame is what onboarding and the screensaver, which cover the window,
+// take from it.
 type OverlayFrame struct {
-	Theme    *ui.Theme
-	Palette  kit.Palette
-	Metrics  kit.UIMetrics
-	BarH     float32
-	TitleBar ui.TitleBar
+	Theme   *ui.Theme
+	Palette kit.Palette
+	// Radius is that of the window's corners, and BarH how high its title bar is.
+	Radius, BarH func() float32
+	TitleBar     func() ui.TitleBar
 }
 
 // ReadyEnvSnapshot describes local coding agent and server readiness for
@@ -60,8 +61,8 @@ type AppearanceChoiceSpec struct {
 	Key           string
 	Label         string
 	SchemeIdx     int
-	Selected      bool
-	PreviewHeight float32
+	Selected      func() bool
+	PreviewHeight func() float32
 	OnSelect      func()
 }
 
@@ -69,28 +70,6 @@ type AppearanceChoiceSpec struct {
 type ProjectRedaction struct {
 	ID       string
 	RootPath string
-}
-
-// AdaptiveDialogPanelOpts configures responsive dialog vs bottom-sheet styling.
-type AdaptiveDialogPanelOpts struct {
-	Sheet         bool
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-}
-
-// AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive dialogs.
-type AdaptiveSheetGestureOpts struct {
-	Key              string
-	Sheet            bool
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	BorderColor      ui.Color
-	DragHeaderHeight float32
-	TrackUnderlay    bool
 }
 
 // FeedbackPreviewRequest carries decoded thumbnail metadata to open lightbox preview.
@@ -105,20 +84,11 @@ type FeedbackPreviewRequest struct {
 	InSettingsWindow bool
 }
 
-// MarkdownRichTokensRequest configures interactive markdown tokens on opts.
-type MarkdownRichTokensRequest struct {
-	Opts        *markdown.Options
-	GetServices func() ui.Services
-	GetTx       func() locales.Messages
-	Dark        bool
-	Palette     kit.Palette
-}
-
 // MarkdownToneColors supplies theme colors for release-notes markdown rendering.
 type MarkdownToneColors struct {
-	Secondary  ui.Color
-	CardBg     ui.Color
-	CardBorder ui.Color
+	Secondary  s.Color
+	CardBg     s.Color
+	CardBorder s.Color
 }
 
 // TrayServerSnapshot summarizes local/remote server connection status and endpoints
@@ -280,26 +250,16 @@ type DiagnosticSessionSummary struct {
 // and diagnostics without cross-feature imports.
 type Host interface {
 	Prefs() *prefs.Preferences
-	Messages(c *ui.Context) locales.Messages
-	EffectiveLocale(c *ui.Context) string
+	Tx() locales.Messages
+	EffectiveLocale() string
 
 	IsDesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, base float32) float32
-	TouchHapticLight(c *ui.Context)
-	TouchHapticMedium(c *ui.Context)
-	TouchHapticSelection(c *ui.Context)
-	GestureNavAnim(c *ui.Context) ui.Animation
-	GestureSheetAnim(c *ui.Context) ui.Animation
 	Viewport() kit.ViewportProfile
-	UpdateViewportProfile(c *ui.Context) kit.ViewportProfile
 	EffectiveSidebarWidth(winW float32) float32
 
 	MaterialPtr() *int
 	MotionPtr() *int
-	MotionSegPtr() *int
-	MotionDisabled(c *ui.Context) bool
-	IsMainSurfaceHidden(c *ui.Context) bool
+	IsMainSurfaceHidden() bool
 	IsBackgrounded() bool
 	MainWindowFullScreen() bool
 	ToggleMainWindowFullScreen()
@@ -326,7 +286,7 @@ type Host interface {
 	RunHubUIUpdate(fn func())
 
 	LanguageSelectOptions(tx locales.Messages) []kit.SelectOption
-	RenderAppearanceChoice(c *ui.Context, spec AppearanceChoiceSpec)
+	RenderAppearanceChoice(spec AppearanceChoiceSpec)
 	ThemePaletteNoPreview(dark bool, base kit.Palette) kit.Palette
 	ReinstallApplicationMenu()
 	ClearAppIconErrors()
@@ -344,11 +304,9 @@ type Host interface {
 	ReadyProject(tx locales.Messages) ReadyProjectSnapshot
 	MobileReadyStatus() MobileReadySnapshot
 
-	OpenMobileQRScanner()
-	JoinWithLink(text string)
 	// RenderDevicesConnect renders the Connect panel (docs/specs/devices.md
 	// 3.4) inline.
-	RenderDevicesConnect(c *ui.Context, p kit.Palette)
+	RenderDevicesConnect(p kit.Palette)
 	OpenProjectPicker(targetBlockID string)
 	AddProjectFromDir(dirPath string)
 	OpenProjectPickerWithDone(onDone func())
@@ -380,17 +338,16 @@ type Host interface {
 	OpenFeedbackImagePreview(req FeedbackPreviewRequest)
 	OpenFeedbackEditor(attID string)
 	HasOpenMediaModal() bool
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, bodyMaxH float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
-	BindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element)
+	BindFeedbackAttachmentPicker(p kit.Palette, btn ui.Element)
 
 	OnPowerResumeCLICheck()
 	IsGeneralUpdateSettingsVisible() bool
 	NavigateToUpdateSettings()
 	HasActiveLocalAgentTurn() bool
 	FlushComposerDraftsNow()
-	ConfigureMarkdownRichTokens(req MarkdownRichTokensRequest)
+	// ConfigureMarkdownRichTokens adds the app's own marks to a view of
+	// Markdown, once the hooks of its owner are set.
+	ConfigureMarkdownRichTokens(opts *markdown.Options)
 	UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) MarkdownToneColors
 	UIFontFamily() string
 	MonoFontFamily() string
@@ -422,7 +379,11 @@ type Host interface {
 	OpenDecisionDeckFromTray()
 
 	ClientDataDirFallback() string
-	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
+	// InWindowLook makes view in a window of its own with the theme, the language
+	// and the animation style of the app, and anew as one of them changes.
+	InWindowLook(view func(p kit.Palette))
+	// RenderAgentMarkdown draws text that an agent wrote, as the chats do.
+	RenderAgentMarkdown(opts AgentMarkdownOpts)
 	EffectiveSettingsTargetIsLocal() bool
 	FakeAgentSessionIDs() []string
 	ResetFakeAgentSessions()

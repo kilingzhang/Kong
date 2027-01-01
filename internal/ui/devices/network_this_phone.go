@@ -4,48 +4,62 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 // renderNetworkThisPhone is Network › This iPhone (docs/specs/devices.md
 // 3.10): the computer the phone goes through, the choice to pin one, and
 // the background keep-alive.
-func (d *Controller) renderNetworkThisPhone(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
-	_, switchErr := d.host.IngressSwitchState()
-	kit.SettingsHeading(c, p, d.thisDeviceBadge(c, tx))
-	kit.SettingsCard(c, card, func() {
-		d.renderGoesThroughRow(c, p, tx)
-		if switchErr != "" {
-			kit.SettingsRule(c, p)
-			kit.ServerErrorRow(c, "goes-through-err", p, tx, switchErr, func() {
-				d.host.ClearIngressSwitchErr()
-				d.host.InvalidateAllWindows()
+func (d *Controller) renderNetworkThisPhone(p kit.Palette, card s.Color, tx locales.Messages) {
+	switchErr := live.Of(func() string {
+		_, switchErr := d.host.IngressSwitchState()
+		return switchErr
+	})
+	live.View(func() {
+		kit.SettingsHeading(p, live.Read(func() string { return d.thisDeviceBadge(tx) }))
+	})
+	kit.SettingsCard(card, func() {
+		live.View(func() {
+			d.renderGoesThroughRow(p, tx)
+			live.Show(func() bool { return switchErr() != "" }, func() {
+				kit.SettingsRule(p)
+				live.View(func() {
+					kit.ServerErrorRow("goes-through-err", p, tx, live.Read(switchErr), func() {
+						d.host.ClearIngressSwitchErr()
+						d.host.InvalidateAllWindows()
+					})
+				})
 			})
-		}
-		kit.SettingsRule(c, p)
-		prefs := d.host.Prefs()
-		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
-		if st := d.host.MobileKeepAliveSnapshot(); st.LastError != "" && prefs.Network.BackgroundKeepAlive {
-			keepAliveDetail = st.LastError
-		}
-		kit.SettingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
-			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &prefs.Network.BackgroundKeepAlive).
-				Label(tx.ServerBackgroundKeepAlive()).
-				OnChange(d.host.PreferencesChanged)
+			kit.SettingsRule(p)
+			prefs := d.host.Prefs()
+			keepAliveDetail := live.Of(func() string {
+				keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
+				if st := d.host.MobileKeepAliveSnapshot(); st.LastError != "" && prefs.Network.BackgroundKeepAlive {
+					keepAliveDetail = st.LastError
+				}
+				return keepAliveDetail
+			})
+			kit.SettingsRow(p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
+				kit.SettingsSwitch(live.Field(func() *bool { return &prefs.Network.BackgroundKeepAlive })).Key("mobile-background-keepalive").
+					Label(tx.ServerBackgroundKeepAlive()).
+					OnChange(d.host.PreferencesChanged)
+			})
 		})
 	})
-	kit.SettingsFootnote(c, p, tx.NetworkGoesThroughNote())
+	kit.SettingsFootnote(p, tx.NetworkGoesThroughNote())
 }
 
 // goesThroughStatus is the computer the phone goes through and how: its
 // name, a dot, and a short status.
 type goesThroughStatus struct {
 	name      string
-	dot       ui.Color
+	dot       s.Color
 	pulsing   bool
 	detail    string
 	connected bool
@@ -80,58 +94,67 @@ func (d *Controller) goesThroughStatus(tx locales.Messages, p kit.Palette) goesT
 // renderGoesThroughRow names the computer the phone goes through, with
 // Automatic or the pinned computer in a pop-up, and Retry while it is out
 // of reach.
-func (d *Controller) renderGoesThroughRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := d.goesThroughStatus(tx, p)
-	opts := []kit.SelectOption{{Value: "", Label: tx.NetworkGoesThroughAutomatic()}}
-	// A pinned computer is the one the phone goes through, which the list
-	// may name by another of its IDs.
-	pinned := d.host.IngressPinnedID()
-	selected, active := "", ""
-	for _, o := range d.host.IngressGatewayCandidates(tx) {
-		opts = append(opts, kit.SelectOption{Value: o.ID, Label: o.Label})
-		if pinned != "" && strings.EqualFold(o.ID, pinned) {
-			selected = o.ID
-		}
-		if o.Active {
-			active = o.ID
-		}
-	}
-	if pinned != "" && selected == "" {
-		selected = active
-	}
-	if pinned != "" && selected == "" {
-		opts = append(opts, kit.SelectOption{Value: pinned, Label: kit.FirstNonEmptyString(st.name, tx.DevicesUnnamed())})
-		selected = pinned
-	}
-	canRetry := !st.connected && !st.pulsing && d.host.HasIngressGatewayTarget()
-	ui.Column(c.Key("goes-through-row")).FillWidth().Padding(10, 0).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.NetworkGoesThrough()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelStateDot(c, 7, st.dot, st.dot.Mix(ui.Hex("#ffffff"), 0.28), st.pulsing, d.host.MotionDisabled(c)).Shrink(0)
-					line := st.detail
-					if st.name != "" {
-						line = st.name + " · " + st.detail
-					}
-					ui.Text(c, line).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+func (d *Controller) renderGoesThroughRow(p kit.Palette, tx locales.Messages) {
+	live.View(func() {
+		st := live.Of(func() goesThroughStatus { return d.goesThroughStatus(tx, p) })
+		// A pinned computer is the one the phone goes through, which the list
+		// may name by another of its IDs.
+		pinned := live.Of(func() string { return d.host.IngressPinnedID() })
+		opts, selected := live.Two(func() ([]kit.SelectOption, string) {
+			opts := []kit.SelectOption{{Value: "", Label: tx.NetworkGoesThroughAutomatic()}}
+			selected, active := "", ""
+			for _, o := range d.host.IngressGatewayCandidates(tx) {
+				opts = append(opts, kit.SelectOption{Value: o.ID, Label: o.Label})
+				if pinned() != "" && strings.EqualFold(o.ID, pinned()) {
+					selected = o.ID
+				}
+				if o.Active {
+					active = o.ID
+				}
+			}
+			if pinned() != "" && selected == "" {
+				selected = active
+			}
+			if pinned() != "" && selected == "" {
+				opts = append(opts, kit.SelectOption{Value: pinned(), Label: kit.FirstNonEmptyString(st().name, tx.DevicesUnnamed())})
+				selected = pinned()
+			}
+			return opts, selected
+		})
+		canRetry := live.Of(func() bool { return !st().connected && !st().pulsing && d.host.HasIngressGatewayTarget() })
+		ui.Column().Key("goes-through-row").Style(s.Width(s.Fill), s.Padding(10, 0), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					ui.Text(tx.NetworkGoesThrough()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true))
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+						live.View(func() {
+							kit.RenderPixelStateDot(7, live.Read(func() s.Color { return st().dot }), live.Read(func() s.Color { return st().dot.Mix(s.Hex("#ffffff"), 0.28) }), live.Read(func() bool { return st().pulsing }), kit.MotionContextDisabled()).Style(s.NoShrink(true))
+						})
+						line := live.Of(func() string {
+							if st().name != "" {
+								return st().name + " · " + st().detail
+							}
+							return st().detail
+						})
+						ui.Text(line).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+					})
+				})
+				choice := live.Read(selected)
+				sel := kit.SettingsSelect(live.Field(func() *string { return &choice }), opts).Key("goes-through-pick").
+					Label(tx.NetworkGoesThrough()).Style(s.MaxWidth(180), s.NoShrink(true))
+				sel.OnChange(func() {
+					kit.PlayTouchHapticSelection()
+					d.host.PinIngressGateway(choice)
+					d.host.InvalidateAllWindows()
 				})
 			})
-			choice := selected
-			sel := kit.SettingsSelect(c.Key("goes-through-pick"), &choice, opts).
-				Label(tx.NetworkGoesThrough()).MaxWidth(180).Shrink(0)
-			sel.OnChange(func() {
-				d.host.TouchHapticSelection(c)
-				d.host.PinIngressGateway(choice)
-				d.host.InvalidateAllWindows()
+			live.Show(canRetry, func() {
+				kit.SettingsButton("goes-through-retry", p, tx.RemoteRetry()).
+					OnClick(func() {
+						kit.PlayTouchHapticSelection()
+						d.host.StartMobileIngress(true)
+					})
 			})
 		})
-		if canRetry {
-			kit.SettingsButton(c, "goes-through-retry", p, tx.RemoteRetry()).
-				OnClick(func() {
-					d.host.TouchHapticSelection(c)
-					d.host.StartMobileIngress(true)
-				})
-		}
 	})
 }

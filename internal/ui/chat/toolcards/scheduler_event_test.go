@@ -5,112 +5,88 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
-func TestSchedulerEventCardRendersMarkdownTitle(t *testing.T) {
+func eventItem(kind, title, detail string) Item {
+	return Item{ID: "event", Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{EventKind: kind, Title: title, Detail: detail}}
+}
+
+func TestEventCardReadsMarkdown(t *testing.T) {
 	const title = "**Ship** `v2` release"
-	for _, tc := range []struct {
-		name      string
-		eventKind string
-		detail    string
-	}{
-		{name: "title only", eventKind: "stall_timeout"},
-		{name: "title with preview", eventKind: agentproto.EventKindProviderSwitch, detail: "Checked **lint** and `tests`"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctrl := NewController(nil)
-			tester := ui.NewTester(func(c *ui.Context) {
-				p := kit.Colors(c.Theme().Dark)
-				opts := &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())}
-				ctrl.RenderSchedulerEventCard(c, SchedulerEventCardArgs{
-					T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p),
-					Tx:            locales.In("en"),
-					BlockID:       "blk-sched-md",
-					ProseMdOpts:   opts,
-					PreviewMdOpts: opts,
-					Item: &Item{
-						ID:   "evt-1",
-						Kind: "scheduler_event",
-						SchedulerEvent: &agentproto.SchedulerEventMeta{
-							EventKind: tc.eventKind,
-							Title:     title,
-							Detail:    tc.detail,
-						},
-					},
-				})
-			}, 680, 160)
-			tester.Frame()
-
-			for _, raw := range []string{title, "**Ship**", "`v2`", "**lint**", "`tests`"} {
-				if tester.HasText(raw) {
-					t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())
-				}
-			}
-			for _, rendered := range []string{"Ship", "v2", "lint", "tests"} {
-				if tc.detail == "" && (rendered == "lint" || rendered == "tests") {
-					continue
-				}
-				if !tester.HasText(rendered) {
-					t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
-				}
-			}
-
-			var headerFound bool
-			for _, info := range tester.AccessAll() {
-				if info.Role != ui.RoleButton {
-					continue
-				}
-				if strings.Contains(info.Name, "**") || strings.Contains(info.Name, "`") {
-					t.Fatalf("accessibility label keeps Markdown markers: %q", info.Name)
-				}
-				if info.Name == "Ship v2 release" {
-					headerFound = true
-				}
-			}
-			if !headerFound {
-				t.Fatalf("missing cleaned header accessibility label; access=%+v", tester.AccessAll())
-			}
-		})
+	for detail, more := range map[string][]string{"": nil, "Checked **lint** and `tests`\nand more": {"lint", "tests"}} {
+		w := showCard(t, eventItem("stall_timeout", title, detail))
+		if detail != "" {
+			w.click("Ship v2 release")
+			w.settle()
+		}
+		showsWords(t, w.Tester, append([]string{"Ship", "v2"}, more...), []string{title, "**", "`"})
+		if _, ok := w.button("Ship v2 release"); ok != (detail != "") {
+			t.Errorf("with the detail %q the title is a button: %v", detail, ok)
+		}
 	}
 }
 
-func TestSchedulerEventProviderSwitchTruncatesLongTransitionPill(t *testing.T) {
-	const longModel = "google-ai-ultra/gemini-4-hydra-very-long-model-name"
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		opts := &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())}
-		ctrl := NewController(nil)
-		ui.Column(c).Width(362).Padding(0, 14).Children(func() {
-			ctrl.RenderSchedulerEventCard(c, SchedulerEventCardArgs{
-				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p),
-				Tx:            locales.In("en"),
-				BlockID:       "blk-sched-switch",
-				ProseMdOpts:   opts,
-				PreviewMdOpts: opts,
-				Item: &Item{
-					ID:   "evt-switch",
-					Kind: "scheduler_event",
-					SchedulerEvent: &agentproto.SchedulerEventMeta{
-						EventKind: agentproto.EventKindProviderSwitch,
-						Title:     "Switched from Antigravity to Pi",
-						ToPhase:   agentproto.EnginePi,
-						ToSlot:    longModel,
-					},
-				},
-			})
-		})
-	}, 390, 120)
-	tester.Frame()
-
-	pill, ok := tester.Find(longModel)
-	if !ok {
-		t.Fatalf("missing transition label; texts=%v", tester.Texts())
+func TestEventCardOpensForTheRestOfItsText(t *testing.T) {
+	w := showCard(t, eventItem("goal_paused", "Paused", "Waiting for a review\nof the second part"))
+	w.shows("Waiting for a review")
+	w.hides("of the second part")
+	w.click("Goal paused")
+	w.settle()
+	w.shows("of the second part")
+	if info, _ := w.button("Goal paused"); !info.Expanded {
+		t.Errorf("the title does not say that it is open: %+v", info)
 	}
-	if pill.X+pill.W > 362-14-10+1 {
-		t.Fatalf("transition label overflowed card right padding: pill=%+v", pill)
+	w.click("Goal paused")
+	w.settle()
+	w.hides("of the second part")
+}
+
+func TestEventCardOfACompletedGoal(t *testing.T) {
+	w := showCard(t, eventItem("goal_completed", "Done", "Summary: All pages load\nEvidence: 12 tests"))
+	w.shows("All pages load")
+	w.hides("Evidence", "12 tests")
+	w.click("Goal completed")
+	w.settle()
+	w.shows("All pages load", "12 tests")
+
+	w.change(func() { w.session.merged = true })
+	w.hides("All pages load")
+}
+
+func TestSuppressedEventHasNoCard(t *testing.T) {
+	w := showCard(t, eventItem("goal_set", "Goal", "Make it fast"))
+	if texts := w.Texts(); len(texts) != 0 {
+		t.Fatalf("a goal that was set shows %q", texts)
+	}
+}
+
+func TestParseGoalCompletedDetail(t *testing.T) {
+	for raw, want := range map[string][2]string{
+		"Summary: a\nEvidence: b": {"a", "b"},
+		" Summary: a\nb\n":        {"a\nb", ""},
+		"Evidence: b":             {"", ""},
+		"Summary: ":               {"", ""},
+	} {
+		summary, evidence, ok := ParseGoalCompletedDetail(raw)
+		if summary != want[0] || evidence != want[1] || ok != (want != [2]string{}) {
+			t.Errorf("%q reads as %q, %q, %v", raw, summary, evidence, ok)
+		}
+	}
+}
+
+func TestLongModelStaysWithinItsCard(t *testing.T) {
+	const model = "google-ai-ultra/gemini-4-hydra-very-long-model-name-that-goes-on-and-on-for-longer-than-any-card-is-wide"
+	item := eventItem(agentproto.EventKindProviderSwitch, "Switched from Antigravity to Pi", "")
+	item.SchedulerEvent.ToPhase, item.SchedulerEvent.ToSlot = agentproto.EnginePi, model
+	w := showCard(t, item)
+	pill := w.place(model)
+	if pill.X+pill.W > 480-10+1 {
+		t.Fatalf("the model ends at %v in a card of 480", pill.X+pill.W)
+	}
+	for _, info := range w.AccessAll() {
+		if info.Role == ui.RoleButton && strings.Contains(info.Name, "Switched") {
+			t.Fatal("an event with nothing to open is a button")
+		}
 	}
 }

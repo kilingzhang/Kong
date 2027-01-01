@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -53,14 +54,8 @@ func (h *fakeOutboxHost) IsTranslationError(error) bool             { return fal
 func (h *fakeOutboxHost) FormatError(err error) string              { return err.Error() }
 func (h *fakeOutboxHost) ContentFontSize() float32                  { return 14 }
 func (h *fakeOutboxHost) ProseLineHeight() float32                  { return 1.4 }
-func (h *fakeOutboxHost) MotionDisabled(*ui.Context) bool           { return true }
-func (h *fakeOutboxHost) TouchControlSize(_ *ui.Context, m float32) float32 {
-	return m
-}
-func (h *fakeOutboxHost) TouchHapticLight(*ui.Context)     {}
-func (h *fakeOutboxHost) TouchHapticSelection(*ui.Context) {}
-func (h *fakeOutboxHost) IsAudioPath(string) bool          { return false }
-func (h *fakeOutboxHost) FileIcon(string) kit.IconRef      { return kit.FileDocIcon }
+func (h *fakeOutboxHost) IsAudioPath(string) bool                   { return false }
+func (h *fakeOutboxHost) FileIcon(string) kit.IconRef               { return kit.FileDocIcon }
 func (h *fakeOutboxHost) OptimisticMediaLabel(trimmed string, _ []agentproto.MediaInput, _ []string) string {
 	return trimmed
 }
@@ -124,9 +119,10 @@ func TestOutboxRenderBodyAndAttachmentDeduplication(t *testing.T) {
 		Attachments: []string{"/tmp/demo.mp4", "/tmp/extra.log"},
 	})
 
-	view := func(c *ui.Context) {
+	view := func() {
+		c := ui.Current()
 		p := kit.Colors(false)
-		ctrl.RenderItems(c, c.Theme(), RenderOpts{
+		renderWaiting(ctrl, c.Theme(), RenderOpts{
 			Palette: p, SecondaryColor: p.Text.Alpha(0.6), Tx: locales.In("en"), BlockID: "b-1", SessionID: "sess-1",
 		})
 	}
@@ -193,17 +189,18 @@ func TestOutboxRenderPromptUsesMarkdownCallback(t *testing.T) {
 	})
 
 	var source string
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
-		ctrl.RenderItems(c, c.Theme(), RenderOpts{
+		renderWaiting(ctrl, c.Theme(), RenderOpts{
 			Palette:        p,
 			SecondaryColor: p.Muted,
 			Tx:             locales.In("en"),
 			BlockID:        "b-1",
 			SessionID:      "sess-1",
-			RenderMarkdown: func(mc *ui.Context, src string, _ ui.Color) ui.Element {
+			RenderMarkdown: func(src string, _ s.Color) ui.Element {
 				source = src
-				return ui.Text(mc.Key("rendered-outbox"), "Bold token and code token")
+				return ui.Text("Bold token and code token").Key("rendered-outbox")
 			},
 		})
 	}, 520, 220)
@@ -423,5 +420,12 @@ func TestLockedOutboxIsReadAgain(t *testing.T) {
 	c.ensureLoaded()
 	if len(c.entries) != 1 || c.entries[0].ID != "e1" {
 		t.Fatalf("the queued message must be back, got %+v", c.entries)
+	}
+}
+
+// renderWaiting draws the messages of a chat that wait to be sent.
+func renderWaiting(ctrl *Controller, t *ui.Theme, o RenderOpts) {
+	for _, entry := range ctrl.EntriesForSession(o.SessionID) {
+		ctrl.RenderItem(t, o, entry.ID)
 	}
 }

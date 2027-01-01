@@ -1,8 +1,10 @@
 package overview
 
 import (
+	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,6 +38,11 @@ type wallRect struct{ X, Y, W, H float32 }
 
 func (r wallRect) has(x, y float32) bool { return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H }
 
+// place puts an element where r is.
+func (r wallRect) place() s.Attr {
+	return s.Of(s.Left(r.X), s.Top(r.Y), s.Width(max(0, r.W)), s.Height(max(0, r.H)))
+}
+
 // wallNode is a tile, or a split of its room among its kids: side by side, or
 // one below the other with Down.
 type wallNode struct {
@@ -52,6 +59,11 @@ type wallSeamAt struct {
 	// Room is what the two kids beside the line share.
 	Room wallRect
 	Line wallRect
+}
+
+// name tells a seam from the others, as long as it lies between the same tiles.
+func (s wallSeamAt) name() string {
+	return fmt.Sprintf("%s %v", s.Node.Kids[s.I].ids()[0], s.Node.Down)
 }
 
 func wallRowsFor(h float32) int {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -13,7 +15,7 @@ const (
 	wallPanelW = float32(252)
 )
 
-func overviewFilterColor(filter StatusFilter, colors kit.SidebarSessionColors, p kit.Palette) ui.Color {
+func overviewFilterColor(filter StatusFilter, colors kit.SidebarSessionColors, p kit.Palette) s.Color {
 	if filter == FilterUnread {
 		return colors.Completed
 	}
@@ -44,17 +46,18 @@ func (f *overviewFrame) pillText(ctrl *Controller) string {
 
 // toCorner puts the pill and its panel into the same corner.
 func (f *overviewFrame) toCorner(el ui.Element) {
-	if f.pillLeft {
-		el.Left(6)
-	} else {
-		el.Right(f.right + 6)
-	}
+	el.Style(live.Style(func() s.Attr {
+		if f.pillLeft {
+			return s.Left(6)
+		}
+		return s.Right(f.right + 6)
+	}))
 }
 
 // pillWidth is the room the title line of the corner tile keeps for the pill.
-func (ctrl *Controller) pillWidth(c *ui.Context, f *overviewFrame) float32 {
+func (ctrl *Controller) pillWidth(f *overviewFrame) float32 {
 	wide := func(text string, weight int) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: kit.FontMicro, Weight: weight})
+		w := ui.ShapeText(text, s.Of(s.FontSize(kit.FontMicro), s.FontWeight(s.Weight(weight))), 0).Width
 		return w
 	}
 	w := 14 + 11 + min(120, wide(f.pillText(ctrl), kit.WeightStrong)) + 5 + wide(fmt.Sprint(f.counts[ctrl.Filter]), kit.WeightMedium) + 5 + 9 + 26
@@ -69,68 +72,76 @@ func (ctrl *Controller) pillWidth(c *ui.Context, f *overviewFrame) float32 {
 
 // renderPill holds everything about the wall as a whole. It lies in the title
 // line of a tile in a corner, so it takes no room from the sessions.
-func (ctrl *Controller) renderPill(c *ui.Context, f *overviewFrame) {
-	args, s := f.args, f.style
-	pill := ui.Row(c.Key("session-overview-pill")).
-		Absolute().Top((wallHeaderH-wallPillH)/2).Height(wallPillH).Radius(7).AlignItems(ui.Center).Clip().
-		Background(s.p.SurfaceRaised).Border(0.5, s.p.BorderStrong)
+func (ctrl *Controller) renderPill(f *overviewFrame) {
+	args, st := f.args, f.style
+	pill := ui.Row().Key("session-overview-pill").
+		Style(s.Position(s.Absolute), s.ZIndex(overTiles), s.Top((wallHeaderH-wallPillH)/2), s.Height(wallPillH), s.Radius(7), s.Align(s.Center), s.Overflow(s.Clip), s.Background(st.p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(st.p.BorderStrong))
 	f.toCorner(pill)
 	part := func(key, label string, act func()) ui.Element {
-		b := ui.ButtonBase(c.Key(key)).Height(wallPillH).Padding(0, 7).Gap(5).
-			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(label).Tooltip(label)
-		if b.Pressed() {
-			b.Background(s.p.Pressed)
-		} else if b.Hovered() {
-			b.Background(s.p.Hover)
-		}
+		b := ui.ButtonBase().Key(key).Style(s.Height(wallPillH), s.Padding(0, 7), s.Gap(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(label).Tooltip(label)
+		b.Style(kit.Hovered(s.Background(st.p.Hover)))
+		b.Style(s.Pressed(s.Background(st.p.Pressed)))
 		b.OnClick(act)
 		return b
 	}
-	text := func(t string, weight int, color ui.Color) {
-		ui.Text(c, t).MaxWidth(120).FontSize(kit.FontMicro).FontWeight(weight).FontFeatures("tnum").TextColor(color).SingleLine()
+	text := func(t string, weight int, color s.Color) {
+		ui.Text(t).Style(s.MaxWidth(120), s.FontSize(kit.FontMicro), s.FontWeight(s.Weight(weight)), s.FontFeatures("tnum"), s.TextColor(color), s.SingleLine(true))
 	}
-	dot := func(color ui.Color) { kit.RenderStatusDot(c, 6, color) }
-	line := func() { ui.Box(c).Width(0.5).Height(wallPillH).Shrink(0).Background(s.p.BorderStrong) }
+	dot := func(color s.Color) { kit.RenderStatusDot(6, color) }
+	line := func() {
+		ui.Box().Style(s.Width(0.5), s.Height(wallPillH), s.NoShrink(true), s.Background(st.p.BorderStrong))
+	}
 	pill.Children(func() {
-		if f.missed > 0 {
-			need := part("session-overview-missed", fmt.Sprintf("%s: %d", s.tx.OverviewWaiting(), f.missed), func() {
+		live.Show(func() bool { return f.missed > 0 }, func() {
+			need := part("session-overview-missed", live.Read(func() string { return fmt.Sprintf("%s: %d", st.tx.OverviewWaiting(), f.missed) }), func() {
 				ctrl.Project = ""
 				ctrl.pick(args, ctrl.missedFilter(f))
 			})
-			need.Background(s.colors.Pending.Alpha(0.16)).Children(func() {
-				dot(s.colors.Pending)
-				text(fmt.Sprint(f.missed), kit.WeightStrong, s.colors.Pending)
+			need.Style(s.Background(st.colors.Pending.Alpha(0.16))).Children(func() {
+				dot(st.colors.Pending)
+				live.View(func() {
+					text(live.Read(func() string { return fmt.Sprint(f.missed) }), kit.WeightStrong, st.colors.Pending)
+				})
 			})
 			line()
-		}
-		menu := part("session-overview-menu", s.tx.OverviewFilter(), func() { ctrl.Panel = !ctrl.Panel })
-		if ctrl.Panel {
-			menu.Background(s.p.Hover)
-		}
-		menu.Children(func() {
-			if ctrl.Filter != FilterAll {
-				dot(overviewFilterColor(ctrl.Filter, s.colors, s.p))
-			}
-			text(f.pillText(ctrl), kit.WeightStrong, s.p.Text)
-			text(fmt.Sprint(f.counts[ctrl.Filter]), kit.WeightMedium, s.tones.Secondary)
-			kit.WSChevronDownIcon.DrawView(c, 9, s.tones.Tertiary, 0, true)
 		})
-		if f.pages > 1 {
-			line()
-			part("session-overview-page-next", s.tx.OverviewNextPage(), func() { ctrl.Page = (ctrl.Page + 1) % f.pages }).Children(func() {
-				text(f.pageText(ctrl), kit.WeightMedium, s.tones.Secondary)
+		menu := part("session-overview-menu", st.tx.OverviewFilter(), func() { ctrl.Panel = !ctrl.Panel })
+		menu.Style(live.Style(func() s.Attr {
+			if ctrl.Panel {
+				return s.Background(st.p.Hover)
+			}
+			return s.Of()
+		}))
+		menu.Children(func() {
+			live.Show(func() bool { return ctrl.Filter != FilterAll }, func() {
+				live.View(func() {
+					dot(live.Read(func() s.Color { return overviewFilterColor(ctrl.Filter, st.colors, st.p) }))
+				})
 			})
-		}
+			live.View(func() {
+				text(live.Read(func() string { return f.pillText(ctrl) }), kit.WeightStrong, st.p.Text)
+				text(live.Read(func() string { return fmt.Sprint(f.counts[ctrl.Filter]) }), kit.WeightMedium, st.tones.Secondary)
+			})
+			kit.WSChevronDownIcon.DrawView(9, st.tones.Tertiary, 0, true)
+		})
+		live.Show(func() bool { return f.pages > 1 }, func() {
+			line()
+			part("session-overview-page-next", st.tx.OverviewNextPage(), func() { ctrl.Page = (ctrl.Page + 1) % f.pages }).Children(func() {
+				live.View(func() {
+					text(live.Read(func() string { return f.pageText(ctrl) }), kit.WeightMedium, st.tones.Secondary)
+				})
+			})
+		})
 		line()
-		part("session-overview-close", s.tx.OverviewClose()+" · Esc", args.OnClose).Width(26).Padding(0).Children(func() {
-			kit.CloseIcon.StandardView(c, s.tones.Secondary)
+		part("session-overview-close", st.tx.OverviewClose()+" · Esc", args.OnClose).Style(s.Width(26), s.Padding(0)).Children(func() {
+			kit.CloseIcon.StandardView(st.tones.Secondary)
 		})
 	})
 }
 
 // missedFilter is the filter that shows the sessions waiting out of view.
 func (ctrl *Controller) missedFilter(f *overviewFrame) StatusFilter {
-	all := filterCounts(f.args.Sessions)
+	all := filterCounts(f.sessions)
 	for _, flt := range []StatusFilter{FilterNeedsYou, FilterStalled, FilterFailed} {
 		if all[flt] > 0 && flt != ctrl.Filter {
 			return flt
@@ -141,79 +152,87 @@ func (ctrl *Controller) missedFilter(f *overviewFrame) StatusFilter {
 
 // renderPanel is the one menu of the wall: which sessions, how they are laid
 // out, and the ones that are not on it.
-func (ctrl *Controller) renderPanel(c *ui.Context, f *overviewFrame) {
-	args, s := f.args, f.style
-	ui.ButtonBase(c.Key("session-overview-panel-backdrop")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		AccessHidden(true).OnClick(func() { ctrl.Panel = false })
-	panel := ui.Column(c.Key("session-overview-panel")).
-		Absolute().Top(f.top+wallHeaderH).Width(min(wallPanelW, f.w-12)).MaxHeight(min(560, f.h-wallHeaderH-12)).
-		Radius(11).Clip().Background(s.p.SurfaceRaised).Border(0.5, s.p.BorderStrong).
-		Shadow(0, 12, 32, 0, s.shadow(0.16, 0.5))
-	f.toCorner(panel)
-	if !args.MotionDisabled {
-		panel.Opacity(panel.AnimateTo("in", 1, ui.Animation{Duration: 130 * time.Millisecond, Ease: kit.MotionEaseOut}))
-	}
-	row := func(key, label, detail string, dot *ui.Color, on bool, act func()) ui.Element {
-		b := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Shrink(0).Padding(0, 9).Radius(7).Gap(8).AlignItems(ui.Center).Label(label)
-		weight := kit.WeightRegular
-		if on {
-			weight = kit.WeightStrong
-			b.Background(s.p.Text.Alpha(0.06))
-		} else if b.Pressed() {
-			b.Background(s.p.Pressed)
-		} else if b.Hovered() {
-			b.Background(s.p.Hover)
+func (ctrl *Controller) renderPanel(f *overviewFrame) {
+	live.View(func() {
+		args, st := f.args, f.style
+		ui.ButtonBase().Key("session-overview-panel-backdrop").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0)).
+			AccessHidden(true).OnClick(func() { ctrl.Panel = false })
+		panel := ui.Column().Key("session-overview-panel").
+			Style(s.Position(s.Absolute), live.Style(func() s.Attr { return s.Top(f.top + wallHeaderH) }), live.Style(func() s.Attr { return s.Width(min(wallPanelW, f.w-12)) }), live.Style(func() s.Attr { return s.MaxHeight(min(560, f.h-wallHeaderH-12)) }), s.Radius(11), s.Overflow(s.Clip), s.Background(st.p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(st.p.BorderStrong), s.Shadow(s.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: st.shadow(0.16, 0.5)}))
+		f.toCorner(panel)
+		if !args.MotionDisabled() {
+			panel.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 130 * time.Millisecond, Ease: kit.MotionEaseOut}, Opacity: true}), s.Enter(s.Opacity(0)))
 		}
-		b.OnClick(act)
-		return b.Children(func() {
-			if dot != nil {
-				kit.RenderStatusDot(c, 6, *dot)
+		row := func(key, label, detail string, dot *s.Color, on bool, act func()) ui.Element {
+			b := ui.ButtonBase().Key(key).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(0, 9), s.Radius(7), s.Gap(8), s.Align(s.Center)).Label(label)
+			weight := kit.WeightRegular
+			if on {
+				weight = kit.WeightStrong
+				b.Style(s.Background(st.p.Text.Alpha(0.06)))
+			} else {
+				b.Style(kit.Hovered(s.Background(st.p.Hover)), s.Pressed(s.Background(st.p.Pressed)))
 			}
-			ui.Text(c, label).Grow(1).Shrink(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(weight).TextColor(s.p.Text).SingleLine()
-			if detail != "" {
-				ui.Text(c, detail).Shrink(0).FontSize(kit.FontMicro).FontFeatures("tnum").TextColor(s.tones.Tertiary).SingleLine()
-			}
-		})
-	}
-	section := func(title string) {
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Margin(5, 8).Background(s.p.Border)
-		if title != "" {
-			ui.Text(c, title).Padding(3, 9).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(s.tones.Tertiary).SingleLine()
+			b.OnClick(act)
+			return b.Children(func() {
+				if dot != nil {
+					kit.RenderStatusDot(6, *dot)
+				}
+				ui.Text(label).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontSize(kit.FontLabel), s.FontWeight(s.Weight(weight)), s.TextColor(st.p.Text), s.SingleLine(true))
+				if detail != "" {
+					ui.Text(detail).Style(s.NoShrink(true), s.FontSize(kit.FontMicro), s.FontFeatures("tnum"), s.TextColor(st.tones.Tertiary), s.SingleLine(true))
+				}
+			})
 		}
-	}
-	panel.Children(func() {
-		ui.Scroll(c.Key("session-overview-panel-scroll")).FillWidth().Shrink(1).MinHeight(0).TrackScroll(&ctrl.PanelScroll).ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Padding(5).Gap(1).Children(func() {
-				ctrl.renderArrange(c, f)
-				for flt := FilterAll; flt <= FilterIdle; flt++ {
-					if f.counts[flt] == 0 && flt != FilterAll && flt != ctrl.Filter {
-						continue
+		section := func(title string) {
+			ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.NoShrink(true), s.Margin(5, 8), s.Background(st.p.Border))
+			if title != "" {
+				ui.Text(title).Style(s.Padding(3, 9), s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightMedium), s.TextColor(st.tones.Tertiary), s.SingleLine(true))
+			}
+		}
+		panel.Children(func() {
+			ui.ScrollView().Key("session-overview-panel-scroll").Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0)).TrackScroll(&ctrl.PanelScroll).ScrollbarAxes(false, true).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(5), s.Gap(1)).Children(func() {
+					ctrl.renderArrange(f)
+					for flt := FilterAll; flt <= FilterIdle; flt++ {
+						if live.Read(func() bool { return f.counts[flt] == 0 && flt != FilterAll && flt != ctrl.Filter }) {
+							continue
+						}
+						var dot *s.Color
+						if flt != FilterAll {
+							color := overviewFilterColor(flt, st.colors, st.p)
+							dot = &color
+						}
+						live.View(func() {
+							row(fmt.Sprintf("session-overview-filter-%d", flt), live.Read(func() string { return flt.Label(st.tx) }), live.Read(func() string { return fmt.Sprint(f.counts[flt]) }), dot,
+								live.Read(func() bool { return ctrl.Filter == flt }), func() { ctrl.pick(args, flt) }).
+								Role(ui.RoleTab).AccessSelected(live.Of(func() bool { return ctrl.Filter == flt })).Label(live.Of(func() string { return st.tx.OverviewFilter() + ": " + flt.Label(st.tx) }))
+						})
 					}
-					var dot *ui.Color
-					if flt != FilterAll {
-						color := overviewFilterColor(flt, s.colors, s.p)
-						dot = &color
-					}
-					row(fmt.Sprintf("session-overview-filter-%d", flt), flt.Label(s.tx), fmt.Sprint(f.counts[flt]), dot,
-						ctrl.Filter == flt, func() { ctrl.pick(args, flt) }).
-						Role(ui.RoleTab).AccessSelected(ctrl.Filter == flt).Label(s.tx.OverviewFilter() + ": " + flt.Label(s.tx))
-				}
-				if projects := overviewProjectCounts(args.Sessions); len(projects) > 1 {
-					section(s.tx.OverviewProjectsHeading())
-					row("session-overview-project-all", s.tx.OverviewAllProjects(), "", nil, ctrl.Project == "", func() { ctrl.SetProject("") })
-					for _, proj := range projects {
-						row("session-overview-project-"+proj.Name, proj.Name, fmt.Sprint(proj.Count), nil, ctrl.Project == proj.Name,
-							func() { ctrl.SetProject(proj.Name) })
-					}
-				}
-				if len(f.rest) > 0 {
-					section(s.tx.OverviewNotShown())
-					for _, card := range f.rest {
-						color := overviewStatusColor(card.StatusKind, s.colors, s.p)
-						row("session-overview-put-"+card.ID, card.Title, "+", &color, false, func() { ctrl.PutUp(card.ID) }).
-							Label(s.tx.OverviewPutUp() + ": " + card.Title)
-					}
-				}
+					live.View(func() {
+						if projects := live.Read(func() []projectCount { return overviewProjectCounts(f.sessions) }); len(projects) > 1 {
+							section(st.tx.OverviewProjectsHeading())
+							live.View(func() {
+								row("session-overview-project-all", st.tx.OverviewAllProjects(), "", nil, live.Read(func() bool { return ctrl.Project == "" }), func() { ctrl.SetProject("") })
+							})
+							for _, proj := range projects {
+								live.View(func() {
+									row("session-overview-project-"+proj.Name, proj.Name, fmt.Sprint(proj.Count), nil, live.Read(func() bool { return ctrl.Project == proj.Name }),
+										func() { ctrl.SetProject(proj.Name) })
+								})
+							}
+						}
+					})
+					live.Show(func() bool { return len(f.rest) > 0 }, func() {
+						section(st.tx.OverviewNotShown())
+						live.View(func() {
+							for _, card := range live.Read(func() []SessionCard { return f.rest }) {
+								color := overviewStatusColor(card.StatusKind, st.colors, st.p)
+								row("session-overview-put-"+card.ID, card.Title, "+", &color, false, func() { ctrl.PutUp(card.ID) }).
+									Label(st.tx.OverviewPutUp() + ": " + card.Title)
+							}
+						})
+					})
+				})
 			})
 		})
 	})
@@ -221,26 +240,32 @@ func (ctrl *Controller) renderPanel(c *ui.Context, f *overviewFrame) {
 
 // renderArrange switches between the two ready layouts. Neither is on once the
 // user moved the tiles; a press on one lays them out again.
-func (ctrl *Controller) renderArrange(c *ui.Context, f *overviewFrame) {
-	if len(f.page) < 3 {
-		return
-	}
-	s := f.style
-	ui.Row(c).FillWidth().Height(28).Shrink(0).Padding(2).Margin(0, 0, 5, 0).Gap(2).Radius(8).Background(s.p.Text.Alpha(0.05)).Children(func() {
-		for i, label := range []string{s.tx.OverviewLayoutAuto(), s.tx.OverviewLayoutFocus()} {
-			arrange := Arrangement(i)
-			on := ctrl.Arrange == arrange && ctrl.own[ctrl.wall.view] == nil
-			b := ui.ButtonBase(c.Key("session-overview-arrange-" + label)).Grow(1).Basis(0).Height(24).Radius(6).Center().
-				Label(label).AccessSelected(on)
-			fg := s.tones.Secondary
-			if on {
-				fg = s.p.Text
-				b.Background(s.p.SurfaceRaised).Shadow(0, 1, 2, 0, s.shadow(0.10, 0.3))
+func (ctrl *Controller) renderArrange(f *overviewFrame) {
+	live.Show(func() bool { return len(f.page) >= 3 }, func() {
+		st := f.style
+		ui.Row().Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(2), s.Margin(0, 0, 5, 0), s.Gap(2), s.Radius(8), s.Background(st.p.Text.Alpha(0.05))).Children(func() {
+			for i, label := range []string{st.tx.OverviewLayoutAuto(), st.tx.OverviewLayoutFocus()} {
+				arrange := Arrangement(i)
+				on := live.Of(func() bool { return ctrl.Arrange == arrange && ctrl.own[ctrl.wall.view] == nil })
+				b := ui.ButtonBase().Key("session-overview-arrange-"+label).Style(s.Grow(1), s.Basis(0), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center)).
+					Label(label).AccessSelected(on)
+				fg := live.Of(func() s.Color {
+					if on() {
+						return st.p.Text
+					}
+					return st.tones.Secondary
+				})
+				b.Style(live.Style(func() s.Attr {
+					if on() {
+						return s.Of(s.Background(st.p.SurfaceRaised), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: st.shadow(0.10, 0.3)}))
+					}
+					return s.Of()
+				}))
+				b.OnClick(func() { ctrl.SetArrange(arrange) })
+				b.Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightMedium), s.TextColor(fg), s.SingleLine(true))
+				})
 			}
-			b.OnClick(func() { ctrl.SetArrange(arrange) })
-			b.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-			})
-		}
+		})
 	})
 }

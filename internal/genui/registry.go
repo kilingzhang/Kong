@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 )
 
 const (
@@ -82,7 +83,7 @@ func NewRegistry() *Registry {
 var Default = NewRegistry()
 
 func init() {
-	_ = mygo.Protocol.HandleFunc(Scheme, Default.ServeHTTP)
+	_ = protocol.HandleFunc(Scheme, Default.ServeHTTP)
 }
 
 // Add starts serving doc and returns its card. The first request of the

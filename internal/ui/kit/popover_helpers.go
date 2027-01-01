@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 // FormatCompactTokenCount formats a token count compactly (e.g., 1.2k, 12k, 1.5M).
@@ -45,15 +47,16 @@ func ParseTokenCount(text string) (int64, bool) {
 	return int64(n), true
 }
 
-// AnchoredPopover presents an adaptive anchored popover on desktop/tablet or a bottom sheet on phones.
-func AnchoredPopover(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, surf AgentSurfaceSpec, build func()) {
-	AnchoredCard{Key: key, Open: open, Width: width, Surface: surf}.Show(c, anchor, build)
+// AnchoredPopover shows a card under anchor while open holds, or on a phone a
+// sheet from the bottom. build fills it each time it opens.
+func AnchoredPopover(key string, anchor ui.Element, open *ui.Signal[bool], width float32, surf AgentSurfaceSpec, build func()) {
+	AnchoredCard{Key: key, Open: open, Width: width, Surface: surf}.Show(anchor, build)
 }
 
 // AnchoredCard is AnchoredPopover with a say in where it goes.
 type AnchoredCard struct {
 	Key     string
-	Open    *bool
+	Open    *ui.Signal[bool]
 	Width   float32
 	Surface AgentSurfaceSpec
 	// Above, when set, has it stand as far over the anchor where there is
@@ -65,29 +68,27 @@ type AnchoredCard struct {
 }
 
 // Show presents the card at anchor.
-func (o AnchoredCard) Show(c *ui.Context, anchor ui.Element, build func()) {
+func (o AnchoredCard) Show(anchor ui.Element, build func()) {
 	key, surf := o.Key, o.Surface
-	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{Key: key, Open: o.Open, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	place := ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 6}
+	if o.End {
+		place.Align = style.End
+	}
+	if o.Above > 0 {
+		place.Side, place.Offset = ui.SideTop, o.Above
+	}
+	PhonePopoverOrSheet(anchor, PhonePopoverSheetOpts{Key: key, Open: o.Open, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, Place: place}, func(panel ui.Element, sheet bool) {
 		if sheet {
-			ui.Scroll(c.Key(key + "-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 0, 8, 0).Gap(4).Children(build)
+			ui.ScrollView().Key(key+"-sheet-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(4, 0, 8, 0), style.Gap(4)).Children(build)
 			})
 			return
 		}
-		panel.Margin(6, 0, 0, 0)
-		if o.End {
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd)
-		}
-		if o.Above > 0 {
-			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, o.Above, 0)
-		}
-		_, winH := c.Size()
-		panel.Width(o.Width).Radius(12).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).Children(func() {
+		panel.Style(style.Width(o.Width), style.Radius(12), style.Background(surf.PopoverBg), style.BorderWidth(1), style.BorderColor(surf.PopoverBorder), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: style.RGBA(0, 0, 0, 0.24)})).Children(func() {
 			// A card that is taller than the window scrolls.
-			ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(max(160, winH-24)).Children(func() {
-				ui.Column(c).FillWidth().Padding(6).Gap(3).Children(build)
+			room := ui.Current().Size()
+			ui.ScrollView().Key(key+"-scroll").Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return max(160, room.Get().Height-24) })).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(6), style.Gap(3)).Children(build)
 			})
 		})
 	})
@@ -95,35 +96,31 @@ func (o AnchoredCard) Show(c *ui.Context, anchor ui.Element, build func()) {
 
 // ThreadDetailsRowOpts configures styling and interaction feedback for thread-details action rows.
 type ThreadDetailsRowOpts struct {
-	Palette       Palette
-	Surface       AgentSurfaceSpec
-	Active        bool
-	Disabled      bool
-	DisableMotion bool
-	MinHeight     float32
-	OnHaptic      func()
+	Palette Palette
+	Surface AgentSurfaceSpec
+	// Active and Disabled, when given, tell while the row is the chosen one
+	// and while it cannot be pressed.
+	Active, Disabled func() bool
+	MinHeight        float32
+	OnHaptic         func()
 }
 
 // StyleThreadDetailsRow applies standard thread-details row sizing, hover/pressed states, and press animation.
-func StyleThreadDetailsRow(c *ui.Context, btn ui.Element, opts ThreadDetailsRowOpts) {
+func StyleThreadDetailsRow(btn ui.Element, opts ThreadDetailsRowOpts) {
 	minH := opts.MinHeight
-	if UsesTouchControls(c) {
+	if UsesTouchControls() {
 		minH = max(minH, 44)
 	}
-	btn.MinHeight(minH).Padding(6, 10).Radius(9).Gap(10).AlignItems(ui.Center)
-	if opts.Disabled {
-		btn.Disabled(true).Opacity(0.48)
-		return
+	btn.Style(style.MinHeight(minH), style.Padding(6, 10), style.Radius(9), style.Gap(10), style.Align(style.Center),
+		style.Hover(style.Background(opts.Surface.RowHover)), style.Pressed(style.Background(opts.Palette.Pressed)), style.Disabled(style.Opacity(0.24)))
+	if opts.Active != nil {
+		btn.Style(Holds(opts.Active, style.Background(opts.Surface.RowSelected)))
 	}
-	if opts.Active {
-		btn.Background(opts.Surface.RowSelected)
-	} else if btn.Pressed() {
-		btn.Background(opts.Palette.Pressed)
-	} else if TouchHover(c, btn) {
-		btn.Background(opts.Surface.RowHover)
+	if opts.Disabled != nil {
+		btn.Disabled(live.Of(opts.Disabled))
 	}
-	ApplyTouchPressScale(c, btn, 0.985, opts.DisableMotion)
-	if btn.Clicked() && opts.OnHaptic != nil {
-		opts.OnHaptic()
+	ApplyTouchPressScale(btn, 0.985, false)
+	if opts.OnHaptic != nil {
+		tapHaptic(btn, opts.OnHaptic)
 	}
 }

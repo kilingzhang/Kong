@@ -3,10 +3,12 @@ package workflows
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The computers of a run (docs/specs/workflows.md 3.3 and 8): a node can be
@@ -116,13 +118,13 @@ func (d *pen) onWord(on string) (word string, away bool) {
 
 // onField has in the card of an agent on which computer it works. There is
 // nothing to pick while the user has one.
-func (d *pen) onField(c *ui.Context, on string, set func(id string)) {
+func (d *pen) onField(on string, set func(id string)) {
 	if on == "" && len(d.ctl.host.Devices()) < 2 {
 		return
 	}
-	kit.RenderWhoPicks(c, d.p, d.tx.RoomStartComputer(), whoPicks(d.onItems(on, set)))
+	kit.RenderWhoPicks(d.p, d.tx.RoomStartComputer(), whoPicks(d.onItems(on, set)))
 	if word, away := d.onWord(on); away {
-		kit.RenderWhoHint(c, d.p, kit.JoinWords(word, d.tx.FlowOnAway()))
+		kit.RenderWhoHint(d.p, kit.JoinWords(word, d.tx.FlowOnAway()))
 	}
 }
 
@@ -160,18 +162,19 @@ func (d *pen) givesTo(b *board, n *node) []Device {
 }
 
 // giveButton offers a node that waits for a computer to the others.
-func (d *pen) giveButton(c *ui.Context, b *board, n *node) {
-	to := d.givesTo(b, n)
-	if len(to) == 0 {
+func (d *pen) giveButton(b *board, n *node) {
+	live.Sync(func() {
+		for _, dev := range d.givesTo(b, n) {
+			d.askAgents(b, n.ID, dev.ServerID)
+		}
+	})
+	if !live.Read(func() bool { return len(d.givesTo(b, n)) > 0 }) {
 		return
 	}
-	btn := d.ghost(c, "give", kit.WSDeviceIcon, d.tx.FlowDoGive(), d.p.Text).Border(.5, d.p.Text.Alpha(.16)).AlignSelf(ui.Start)
-	for _, dev := range to {
-		d.askAgents(b, n.ID, dev.ServerID)
-	}
-	d.menu(c, btn, "flow-give-"+n.ID, d.tx.FlowDoGive(), func() []menuItem {
+	btn := d.ghost("give", kit.WSDeviceIcon, d.tx.FlowDoGive(), d.p.Text).Style(s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16)), s.AlignSelf(s.Start))
+	d.menu(btn, "flow-give-"+n.ID, d.tx.FlowDoGive(), func() []menuItem {
 		var items []menuItem
-		for _, dev := range to {
+		for _, dev := range d.givesTo(b, n) {
 			hint := ""
 			if dev.ServerID == b.home() {
 				hint = d.tx.FlowOnRuns()
@@ -223,6 +226,24 @@ func (ctl *Controller) carry(t agentchat.FlowTemplateEntry, to string) *carried 
 	return k
 }
 
+// coming is a carried Workflow as the message box shows it, and the computer it
+// goes to. It is the zero value where nothing comes along.
+type coming struct {
+	from    shown
+	to      string
+	reading bool
+	err     string
+	tpl     *agentproto.FlowTemplate
+}
+
+func (ctl *Controller) coming(t agentchat.FlowTemplateEntry, to string) coming {
+	k := ctl.carries[shown{server: t.ServerID, template: t.ID}]
+	if k == nil || t.BuiltIn || t.ServerID == to {
+		return coming{}
+	}
+	return coming{from: k.from, to: to, reading: k.reading, err: k.err, tpl: k.tpl}
+}
+
 // into puts the Workflow into the start of a run on another computer.
 func (k *carried) into(in *agentproto.FlowBegin, home string) {
 	in.Template, in.Drawing, in.Version, in.TemplateHome = k.from.template, &k.tpl.Drawing, k.tpl.Version, home
@@ -234,32 +255,32 @@ func (k *carried) into(in *agentproto.FlowBegin, home string) {
 // carryField says that the Workflow comes along from another computer, and
 // what its scripts may use on the one it goes to: the user sees that before
 // the first run there (docs/specs/workflows.md 10).
-func (d *pen) carryField(c *ui.Context, k *carried, to string) {
-	if k == nil {
+func (d *pen) carryField(k coming) {
+	if k == (coming{}) {
 		return
 	}
 	host := d.ctl.host
 	from := host.ServerLabel(k.from.server)
-	ui.Column(c.Key("carry")).FillWidth().Padding(9, 11).Radius(10).Gap(6).Background(d.p.Text.Alpha(.042)).Children(func() {
+	ui.Column().Style(wide, s.Padding(9, 11), s.Radius(10), s.Gap(6), s.Background(d.p.Text.Alpha(.042))).Children(func() {
 		switch {
 		case k.reading:
-			d.text(c, d.tx.FlowCarryReading(from), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.4)
+			d.text(d.tx.FlowCarryReading(from), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.4))
 			return
 		case k.err != "":
-			d.text(c, k.err, kit.FontLabel, kit.WeightRegular, d.p.Danger).LineHeight(1.4)
-			d.ghost(c, "again", againIcon, d.tx.AgentCardTryAgain(), d.p.Text).AlignSelf(ui.Start).OnClick(func() { delete(d.ctl.carries, k.from) })
+			d.text(k.err, kit.FontLabel, kit.WeightRegular, d.p.Danger).Style(s.LineHeight(1.4))
+			d.ghost("again", againIcon, d.tx.AgentCardTryAgain(), d.p.Text).Style(s.AlignSelf(s.Start)).OnClick(func() { delete(d.ctl.carries, k.from) })
 			return
 		}
-		d.text(c, d.tx.FlowCarryFrom(from), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.4)
+		d.text(d.tx.FlowCarryFrom(from), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.4))
 		granted := k.tpl.Drawing.Granted()
 		if len(granted) == 0 {
 			return
 		}
-		d.text(c, d.tx.FlowCarryGrants(host.ServerLabel(to)), kit.FontLabel, kit.WeightMedium, d.p.Text).LineHeight(1.4)
+		d.text(d.tx.FlowCarryGrants(host.ServerLabel(k.to)), kit.FontLabel, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.4))
 		for i, g := range granted {
-			ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(6, 0, 0, 2)
-				d.text(c, d.tx.FlowCarryGrant(say(d.tx, g.Name), kit.FlowGrantList(d.tx, g.Grants)), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
+			ui.Row().Key(i).Style(wide, s.Gap(8), s.Align(s.Start)).Children(func() {
+				kit.RenderStatusDot(6, d.st.Pending).Key("dot").Style(s.Margin(6, 0, 0, 2))
+				d.text(d.tx.FlowCarryGrant(say(d.tx, g.Name), kit.FlowGrantList(d.tx, g.Grants)), kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45), takesRest)
 			})
 		}
 	})

@@ -13,7 +13,6 @@ import (
 	"kong/internal/client/agentchat"
 	mcpappui "kong/internal/ui/chat/mcpapp"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 func mcpAppItem(meta *agentproto.McpAppMeta) *agentchat.RenderItem {
@@ -193,17 +192,17 @@ func TestAgentMcpAppFullscreenOpensViewerAndCloses(t *testing.T) {
 	}
 	surface := &agentMcpAppSurface{a: ctrl, st: st}
 	blk := &kit.UIBlock{ID: "blk-app", SessionID: "sess-app"}
-	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		ctrl.renderAgentCardFullscreenOverlay(c, &chatPaneRenderCtx{T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk})
-	}, 800, 600)
+	tt := ui.NewTester(func() { testPane(ctrl, blk, 800).cardViewer() }, 800, 600)
+	t.Cleanup(tt.Close)
+	ask := func(mode string) string {
+		got := surface.RequestDisplayMode(t.Context(), mode)
+		host.drain()
+		return got
+	}
 	showing := func() bool { return ctrl.cardFullscreenForBlock("blk-app") != nil }
 
 	// The app asking for full screen opens the viewer over the window.
-	if got := surface.RequestDisplayMode(t.Context(), "fullscreen"); got != "fullscreen" {
+	if got := ask("fullscreen"); got != "fullscreen" {
 		t.Fatalf("RequestDisplayMode = %q", got)
 	}
 	tt.Frame()
@@ -222,7 +221,7 @@ func TestAgentMcpAppFullscreenOpensViewerAndCloses(t *testing.T) {
 	}
 
 	// Escape closes it too.
-	surface.RequestDisplayMode(t.Context(), "fullscreen")
+	ask("fullscreen")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -231,16 +230,17 @@ func TestAgentMcpAppFullscreenOpensViewerAndCloses(t *testing.T) {
 	}
 
 	// The app going back inline, or tearing down, closes the viewer.
-	surface.RequestDisplayMode(t.Context(), "fullscreen")
+	ask("fullscreen")
 	tt.Frame()
-	surface.RequestDisplayMode(t.Context(), "inline")
+	ask("inline")
 	tt.Frame()
 	if showing() {
 		t.Fatal("the app going inline should close the viewer")
 	}
-	surface.RequestDisplayMode(t.Context(), "fullscreen")
+	ask("fullscreen")
 	tt.Frame()
 	surface.RequestTeardown()
+	host.drain()
 	tt.Frame()
 	if showing() || st.isFullscreen() {
 		t.Fatal("a teardown in full screen should return the app inline")

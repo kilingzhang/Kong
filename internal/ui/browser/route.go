@@ -40,7 +40,8 @@ type RouteTunnel interface {
 // RouteEngine is the web engine half of a route. Both calls may block and are
 // made off the UI thread.
 type RouteEngine interface {
-	// Session returns the sign-ins kept for nodeID, connecting through the proxy.
+	// Session returns the sign-ins kept for nodeID, connecting through the proxy,
+	// which is the same for a computer as long as the app runs.
 	Session(nodeID, address, username, password string) (*mygo.Session, error)
 	// Rules compiles the content rules of nodeID's pages.
 	Rules(nodeID, rules string) (*mygo.ContentRules, error)
@@ -51,11 +52,10 @@ type WebEngineRoutes struct{}
 
 // Session implements RouteEngine.
 func (WebEngineRoutes) Session(nodeID, address, username, password string) (*mygo.Session, error) {
-	session := mygo.NewSession("kong-computer-" + nodeID)
-	if err := session.SetProxy(&mygo.SessionProxy{Address: address, Username: username, Password: password}); err != nil {
-		return nil, err
-	}
-	return session, nil
+	return mygo.NewSessionWithOptions(mygo.SessionOptions{
+		Name:  "kong-computer-" + nodeID,
+		Proxy: &mygo.SessionProxyConfig{HTTPProxy: "http://" + address, Username: username, Password: password},
+	})
 }
 
 // Rules implements RouteEngine.

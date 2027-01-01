@@ -343,8 +343,8 @@ func (s *Controller) RunClaudeRPCForServer(serverID, method string, payload any,
 			} else {
 				s.ApplyClaudeStatus(sid, st)
 				if method == "provider.configure" {
-					form.FeedbackMsg = s.host.Msg().ClaudeAccountSaveAction()
-					s.host.QueueToast("success", s.host.Msg().ClaudeAccountSaveAction(), "")
+					form.FeedbackMsg = s.host.Tx().ClaudeAccountSaveAction()
+					s.host.QueueToast("success", s.host.Tx().ClaudeAccountSaveAction(), "")
 				}
 			}
 			s.host.InvalidateAllWindows()

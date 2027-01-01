@@ -5,11 +5,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -166,7 +168,7 @@ func (d *Controller) Summary(tx locales.Messages, p kit.Palette, serverID string
 
 // Reachable lists the user's devices that requests can go to, this device
 // first, as the Devices page orders and names them.
-func (d *Controller) Reachable(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
+func (d *Controller) Reachable(tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
 	var out []kit.DeviceSummary
 	for _, item := range d.yourDeviceItems(tx) {
 		if item.server == "" {
@@ -174,7 +176,7 @@ func (d *Controller) Reachable(c *ui.Context, tx locales.Messages, p kit.Palette
 		}
 		summary := d.itemSummary(tx, p, item)
 		if item.self {
-			summary.Badge = d.thisDeviceBadge(c, tx)
+			summary.Badge = d.thisDeviceBadge(tx)
 		}
 		out = append(out, summary)
 	}
@@ -188,7 +190,8 @@ func (d *Controller) itemSummary(tx locales.Messages, p kit.Palette, item device
 
 // thisDeviceBadge is the small badge after this device's own name. No
 // iPhone is as wide as an iPad, either way up.
-func (d *Controller) thisDeviceBadge(c *ui.Context, tx locales.Messages) string {
+func (d *Controller) thisDeviceBadge(tx locales.Messages) string {
+	c := ui.Current()
 	switch {
 	case d.host.IsDesktopPlatform() && runtime.GOOS == "darwin":
 		return tx.DevicesThisBadgeMac()
@@ -197,7 +200,7 @@ func (d *Controller) thisDeviceBadge(c *ui.Context, tx locales.Messages) string 
 	case runtime.GOOS == "android":
 		return tx.DevicesThisBadgePhone()
 	}
-	if w, h := c.Size(); min(w, h) >= 700 {
+	if size := c.Size().Get(); min(size.Width, size.Height) >= 700 {
 		return tx.DeviceThisIpad()
 	}
 	return tx.DeviceThisIphone()
@@ -205,7 +208,7 @@ func (d *Controller) thisDeviceBadge(c *ui.Context, tx locales.Messages) string 
 
 // deviceStatus is a device's plain status (docs/specs/devices.md 3.1).
 type deviceStatus struct {
-	dot     ui.Color
+	dot     s.Color
 	pulsing bool
 	word    string
 	// known is false for a device nothing here dials, such as a phone:
@@ -340,159 +343,181 @@ func (d *Controller) DevicePageTitle(tx locales.Messages, subpage string) string
 
 // renderDeviceList is Your devices: one row per device, this device first,
 // and what every device in the list may do.
-func (d *Controller) renderDeviceList(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, items []deviceItem) {
-	running := d.host.RunningChatsByDevice()
-	kit.SettingsHeadingRow(c, p, tx.DevicesYourDevicesHeading(), func() {
-		ui.Box(c).Grow(1)
-		if !d.host.CanAddDevice() {
-			return
-		}
-		kit.SettingsButton(c, "devices-add-device", p, tx.DevicesAddDevice()).
-			MinHeight(kit.WorkspaceControlSize(c, 28)).
-			OnClick(func() { d.OpenAddDevice("") })
+func (d *Controller) renderDeviceList(p kit.Palette, card s.Color, tx locales.Messages, items []deviceItem) {
+	running := live.Of(func() map[string]int { return d.host.RunningChatsByDevice() })
+	kit.SettingsHeadingRow(p, tx.DevicesYourDevicesHeading(), func() {
+		ui.Box().Style(s.Grow(1))
+		live.Show(func() bool { return d.host.CanAddDevice() }, func() {
+			kit.SettingsButton("devices-add-device", p, tx.DevicesAddDevice()).
+				Style(s.MinHeight(kit.WorkspaceControlSize(28))).
+				OnClick(func() { d.OpenAddDevice("") })
+		})
 	}, true)
-	kit.SettingsCard(c, card, func() {
+	kit.SettingsCard(card, func() {
 		for i, item := range items {
 			if i > 0 {
-				kit.SettingsRule(c, p)
+				kit.SettingsRule(p)
 			}
-			d.renderDeviceListRow(c, p, tx, item, running[item.server])
+			live.View(func() {
+				d.renderDeviceListRow(p, tx, item, live.Read(func() int { return running()[item.server] }))
+			})
 		}
 	})
-	kit.SettingsFootnote(c, p, tx.DevicesListFootnote())
+	kit.SettingsFootnote(p, tx.DevicesListFootnote())
 }
 
 // renderDeviceListRow is one device: its icon, name, status, and how many
 // chats run there. Clicking it opens its page.
-func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locales.Messages, item deviceItem, running int) {
-	st := d.deviceItemStatus(tx, p, item)
-	touch := kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c)
-	minH := float32(44)
-	nameSize := kit.FontBody
-	if touch {
-		minH, nameSize = 54, kit.FontHeading
-	}
-	row := ui.ButtonBase(c.Key("device-row-"+item.id)).Label(item.name).AlignSelf(ui.Stretch).
-		MinHeight(minH-6).Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, row)
-	kit.ApplyTouchPressScale(c, row, 0.985, d.host.MotionDisabled(c))
-	row.Children(func() {
-		kit.PlatformDeviceIcon(item.kind).DrawView(c, 18, p.Muted, 0, true)
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, item.name).FontSize(nameSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			if item.self {
-				deviceBadge(c, p, d.thisDeviceBadge(c, tx))
-			}
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-			if st.known {
-				kit.RenderPixelStateDot(c, 7, st.dot, st.dot.Mix(ui.Hex("#ffffff"), 0.28), st.pulsing, d.host.MotionDisabled(c))
-			}
-			statusCol := p.Muted
-			if st.problem == "refused" || st.problem == "stopped" {
-				statusCol = p.Danger
-			}
-			ui.Text(c, st.word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(statusCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		})
-		if running > 0 && !kit.IsPhoneWorkspace(c) {
-			ui.Text(c, tx.DevicesChatsRunning(running)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0).Width(104).TextAlign(ui.End)
+func (d *Controller) renderDeviceListRow(p kit.Palette, tx locales.Messages, item deviceItem, running int) {
+	live.View(func() {
+		st := live.Read(func() deviceStatus { return d.deviceItemStatus(tx, p, item) })
+		touch := kit.UsesTouchControls() || kit.IsPhoneWorkspace()
+		minH := float32(44)
+		nameSize := kit.FontBody
+		if touch {
+			minH, nameSize = 54, kit.FontHeading
 		}
-		kit.ForwardIcon.StandardView(c, p.Muted)
-	})
-	row.OnClick(func() {
-		d.host.TouchHapticSelection(c)
-		d.host.NavigateSettingsSubpage(DevicePageSubpage(item.id))
+		row := ui.ButtonBase().Key("device-row-"+item.id).Label(item.name).Style(s.AlignSelf(s.Stretch), s.MinHeight(minH-6), s.Margin(3, -10), s.Padding(6, 10), s.Radius(8), s.Gap(10), s.Align(s.Center), s.Justify(s.Start))
+		row.Style(s.Hover(s.Background(p.Hover)))
+		row.Style(s.Pressed(s.Background(p.Pressed)))
+		kit.ApplyHoverColorTransition(row)
+		kit.ApplyTouchPressScale(row, 0.985, kit.MotionContextDisabled())
+		row.Children(func() {
+			kit.PlatformDeviceIcon(item.kind).DrawView(18, p.Muted, 0, true)
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(item.name).Style(s.FontSize(nameSize), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				if item.self {
+					live.View(func() {
+						deviceBadge(p, live.Read(func() string { return d.thisDeviceBadge(tx) }))
+					})
+				}
+			})
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				if st.known {
+					kit.RenderPixelStateDot(7, st.dot, st.dot.Mix(s.Hex("#ffffff"), 0.28), st.pulsing, kit.MotionContextDisabled())
+				}
+				statusCol := p.Muted
+				if st.problem == "refused" || st.problem == "stopped" {
+					statusCol = p.Danger
+				}
+				ui.Text(st.word).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(statusCol), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+			})
+			if running > 0 && !kit.IsPhoneWorkspace() {
+				ui.Text(tx.DevicesChatsRunning(running)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.NoShrink(true), s.Width(104), s.TextAlign(s.End))
+			}
+			kit.ForwardIcon.StandardView(p.Muted)
+		})
+		row.OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			d.host.NavigateSettingsSubpage(DevicePageSubpage(item.id))
+		})
 	})
 }
 
-func deviceBadge(c *ui.Context, p kit.Palette, label string) {
-	ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(p.Accent.Alpha(.14)).Center().Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
+func deviceBadge(p kit.Palette, label string) {
+	ui.Box().Style(s.Height(18), s.Padding(0, 6), s.Radius(5), s.Background(p.Accent.Alpha(.14)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
 	})
 }
 
 // renderDeviceSubpage is a device's page, or its Sharing page.
-func (d *Controller) renderDeviceSubpage(c *ui.Context, p kit.Palette, card ui.Color, id, rest string) {
-	tx := d.host.Tx(c)
-	item, ok := d.deviceItemByID(tx, id)
-	if !ok {
+func (d *Controller) renderDeviceSubpage(p kit.Palette, card s.Color, id, rest string) {
+	tx := d.host.Tx()
+	item, ok := live.Two(func() (deviceItem, bool) { return d.deviceItemByID(tx, id) })
+	live.Show(func() bool { return !ok() }, func() {
 		// It was removed, or a phone went through another computer: the
 		// page has nothing to show any more.
-		kit.SettingsCard(c, card, func() {
-			kit.SettingsRow(c, p, tx.DevicesUnnamed(), tx.RemoteStatusOffline(), nil)
+		kit.SettingsCard(card, func() {
+			kit.SettingsRow(p, tx.DevicesUnnamed(), tx.RemoteStatusOffline(), nil)
 		})
-		return
-	}
-	if rest == deviceSharingPage {
-		if item.self || (!d.host.IsDesktopPlatform() && item.server == localServerID) {
-			d.RenderRemoteHostSettingsSection(c, p, card, true)
-		} else if item.server != "" {
-			d.host.RenderRemoteNodeSharedDesktopSubpage(c, p, card, item.server)
+	}, func() {
+		if rest == deviceSharingPage {
+			live.Show(func() bool { return item().self || (!d.host.IsDesktopPlatform() && item().server == localServerID) }, func() {
+				d.RenderRemoteHostSettingsSection(p, card, true)
+			}, func() {
+				live.Show(func() bool { return item().server != "" }, func() {
+					live.View(func() {
+						d.host.RenderRemoteNodeSharedDesktopSubpage(p, card, live.Read(func() string { return item().server }))
+					})
+				})
+			})
+			return
 		}
-		return
-	}
-	st := d.deviceItemStatus(tx, p, item)
-	d.renderDevicePageHeader(c, p, card, tx, item, st)
-	if item.server != "" {
-		view := d.buildDeviceNodeView(tx, item.server)
-		d.renderDeviceAttributes(c, p, card, tx, view)
-		d.renderDeviceChats(c, p, card, tx, item)
-		d.renderDeviceSettingsLinks(c, p, card, tx, item, item.self || st.online)
-	}
-	d.renderDevicePageFooter(c, p, card, tx, item)
+		st := live.Read(func() deviceStatus { return d.deviceItemStatus(tx, p, item()) })
+		d.renderDevicePageHeader(p, card, tx, item, st)
+		if live.Read(func() bool { return item().server != "" }) {
+			view := live.Read(func() deviceNodeView { return d.buildDeviceNodeView(tx, item().server) })
+			d.renderDeviceAttributes(p, card, tx, view)
+			live.View(func() {
+				d.renderDeviceChats(p, card, tx, live.Read(item))
+				d.renderDeviceSettingsLinks(p, card, tx, live.Read(item), live.Read(func() bool { return item().self || st.online }))
+			})
+		}
+		d.renderDevicePageFooter(p, card, tx, live.Read(item))
+	})
 }
 
 // renderDevicePageHeader is the device's icon, name (renamed in place),
 // status, what to do when something is wrong, and what to do with it.
-func (d *Controller) renderDevicePageHeader(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, item deviceItem, st deviceStatus) {
-	kit.SettingsCard(c, card, func() {
-		ui.Row(c.Key("device-page-header-"+item.id)).FillWidth().Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(40, 40).Radius(10).Background(p.Text.Alpha(.05)).Border(.5, p.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
-				kit.PlatformDeviceIcon(item.kind).DrawView(c, 22, p.Text, 0, true)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				d.renderDeviceName(c, p, tx, item)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if st.known {
-						kit.RenderPixelStateDot(c, 8, st.dot, st.dot.Mix(ui.Hex("#ffffff"), 0.28), st.pulsing, d.host.MotionDisabled(c))
-					}
-					ui.Text(c, st.word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+func (d *Controller) renderDevicePageHeader(p kit.Palette, card s.Color, tx locales.Messages, item func() deviceItem, st deviceStatus) {
+	kit.SettingsCard(card, func() {
+		live.View(func() {
+			ui.Row().Key("device-page-header-"+item().id).Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(40), s.Height(40), s.Radius(10), s.Background(p.Text.Alpha(.05)), s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.08)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+					live.View(func() {
+						kit.PlatformDeviceIcon(live.Read(func() string { return item().kind })).DrawView(22, p.Text, 0, true)
+					})
+				})
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					d.renderDeviceName(p, tx, item)
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						if st.known {
+							kit.RenderPixelStateDot(8, st.dot, st.dot.Mix(s.Hex("#ffffff"), 0.28), st.pulsing, kit.MotionContextDisabled())
+						}
+						ui.Text(st.word).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"))
+					})
 				})
 			})
-		})
-		if sentence := d.deviceProblem(tx, item, st); sentence != "" {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, sentence, "", func() { d.renderDeviceProblemButton(c, p, tx, item, st) })
-		}
-		d.renderLocalUpdateRow(c, p, item)
-		if item.server == "" {
-			return
-		}
-		kit.SettingsRule(c, p)
-		ui.Row(c).FillWidth().Padding(10, 0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			usable := st.online || st.slow
-			kit.SettingsButton(c, "device-new-chat-"+item.id, p, tx.DevicesNewChatHere()).
-				Disabled(!usable).
-				OnClick(func() { d.host.NewChatOnDevice(item.server) })
-			if d.deviceCanOpenDesktop(item) {
-				kit.SettingsButton(c, "device-open-desktop-"+item.id, p, tx.DevicesOpenDesktop()).
-					Disabled(!usable).
-					OnClick(func() {
-						if item.rec == nil {
-							d.host.OpenIngressRemoteDesktop()
-							return
-						}
-						d.host.OpenRemoteDesktopForHost(*item.rec)
+			live.View(func() {
+				if sentence := live.Read(func() string { return d.deviceProblem(tx, item(), st) }); sentence != "" {
+					kit.SettingsRule(p)
+					kit.SettingsRow(p, sentence, "", func() {
+						live.View(func() {
+							d.renderDeviceProblemButton(p, tx, live.Read(item), st)
+						})
 					})
-			}
-			kit.SettingsButton(c, "device-browse-files-"+item.id, p, tx.DevicesBrowseFiles()).
-				Disabled(!usable).
-				OnClick(func() { d.host.OpenDeviceFiles(item.server) })
+				}
+				d.renderLocalUpdateRow(p, live.Read(item))
+			})
+			live.Show(func() bool { return item().server != "" }, func() {
+				kit.SettingsRule(p)
+				ui.Row().Style(s.Width(s.Fill), s.Padding(10, 0), s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+					usable := st.online || st.slow
+					live.View(func() {
+						kit.SettingsButton(live.Read(func() string { return "device-new-chat-" + item().id }), p, tx.DevicesNewChatHere()).
+							Disabled(!usable).
+							OnClick(func() { d.host.NewChatOnDevice(item().server) })
+					})
+					live.Show(func() bool { return d.deviceCanOpenDesktop(item()) }, func() {
+						live.View(func() {
+							kit.SettingsButton(live.Read(func() string { return "device-open-desktop-" + item().id }), p, tx.DevicesOpenDesktop()).
+								Disabled(!usable).
+								OnClick(func() {
+									if item().rec == nil {
+										d.host.OpenIngressRemoteDesktop()
+										return
+									}
+									d.host.OpenRemoteDesktopForHost(*item().rec)
+								})
+						})
+					})
+					live.View(func() {
+						kit.SettingsButton(live.Read(func() string { return "device-browse-files-" + item().id }), p, tx.DevicesBrowseFiles()).
+							Disabled(!usable).
+							OnClick(func() { d.host.OpenDeviceFiles(item().server) })
+					})
+				})
+			})
 		})
 	})
 }

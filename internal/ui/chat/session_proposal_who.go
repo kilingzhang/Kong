@@ -3,10 +3,10 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -33,43 +33,34 @@ func (k *proposalPick) choice() *agentproto.SessionProposalChoice {
 
 // proposalPen draws who a proposed session runs with, on its card.
 type proposalPen struct {
-	a     *Controller
-	p     kit.Palette
-	tx    locales.Messages
-	prop  *agentproto.SessionProposalMeta
-	chat  string // the one that proposes it
-	sid   string // the computer of that chat
-	place kit.DevicePlacementOptions
+	chatPane
+	prop *agentproto.SessionProposalMeta
+	sid  string // the computer of the chat that proposes it
 }
 
 // proposalWho is the line of the agent that a proposed session runs with. While
 // it waits to be started, a press opens the card where the person picks another
 // one. A copy goes on with the agent of its chat, so there is nothing to pick.
-func (a *Controller) proposalWho(c *ui.Context, p kit.Palette, tx locales.Messages, chatID string, prop *agentproto.SessionProposalMeta) *kit.WhoLine {
-	if prop == nil {
-		return nil
-	}
-	sid, _ := kit.SplitServerEntityID(chatID)
-	d := &proposalPen{a: a, p: p, tx: tx, prop: prop, chat: chatID, sid: kit.NormalizeServerID(sid)}
-	pick, kept := a.proposalPicks[prop.ProposalID]
-	if !kept {
+func (cp chatPane) proposalWho(prop *agentproto.SessionProposalMeta) {
+	sid, _ := kit.SplitServerEntityID(cp.sid())
+	d := &proposalPen{chatPane: cp, prop: prop, sid: kit.NormalizeServerID(sid)}
+	pick := cp.proposalPicks[prop.ProposalID]
+	if pick == nil {
 		pick = d.asked()
 	}
-	d.place = a.elsewhereOptions(c, p, tx, d.sid, &pick.place)
-	d.place.Disabled = a.SessionProposalBusyAction(prop) != ""
-	line := d.line(pick)
-	switch {
-	case prop.Status == agentproto.SessionProposalDismissed:
-		line.Faded = true
-	case prop.Status != agentproto.SessionProposalStarted && !prop.IsCopy():
-		line.Card = &kit.WhoCard{Key: "proposal-" + prop.ProposalID, Surface: a.Host.AgentSurfaces(c.Theme(), p), Build: func(func()) {
-			if !kept {
-				a.keepProposalPick(prop.ProposalID, pick)
-			}
-			d.card(c, pick)
-		}}
-	}
-	return &line
+	status := proposalStatus(*prop)
+	live.From(func() kit.WhoLine { return d.line(pick) }, func(line kit.WhoLine) {
+		switch {
+		case status == agentproto.SessionProposalDismissed:
+			line.Faded = true
+		case status != agentproto.SessionProposalStarted && !prop.IsCopy():
+			line.Card = &kit.WhoCard{Key: "proposal-" + prop.ProposalID, Surface: cp.surf(), Build: func(func()) {
+				cp.keepProposalPick(prop.ProposalID, pick)
+				d.card(pick, line)
+			}}
+		}
+		line.Render()
+	})
 }
 
 func (a *Controller) keepProposalPick(proposalID string, pick *proposalPick) {
@@ -79,16 +70,24 @@ func (a *Controller) keepProposalPick(proposalID string, pick *proposalPick) {
 	a.proposalPicks[proposalID] = pick
 }
 
+// places are the devices it can run on.
+func (d *proposalPen) places(pick *proposalPick) kit.DevicePlacementOptions {
+	options := d.elsewhereOptions(d.P, d.Tx, d.sid, &pick.place)
+	options.Surface = d.surf()
+	options.Disabled = d.SessionProposalBusyAction(d.prop) != ""
+	return options
+}
+
 // asked is what the session runs with as it was proposed.
 func (d *proposalPen) asked() *proposalPick {
 	prop := d.prop
-	from := d.chat
+	from := d.chatPane.sid()
 	if source := strings.TrimSpace(prop.SourceSessionID); prop.IsCopy() && source != "" && !strings.EqualFold(source, "self") {
 		from = kit.QualifyServerEntityID(d.sid, source)
 	}
 	pick := &proposalPick{tier: prop.ServiceTier}
 	var own *agentproto.ExecutionProfile
-	if sess, ok := d.a.AgentFindSessionAny(from); ok {
+	if sess, ok := d.AgentFindSessionAny(from); ok {
 		sel := sess.EffectiveUserSelection()
 		own = &sel
 	}
@@ -105,10 +104,10 @@ func (d *proposalPen) asked() *proposalPick {
 // its ID: an agent can also call it by its name.
 func (d *proposalPen) computer() string {
 	at := agentproto.NamedComputer(d.prop.ServerID)
-	if at == "" || at == d.a.gwMgr.DeviceForServer(d.sid) {
+	if at == "" || at == d.gwMgr.DeviceForServer(d.sid) {
 		return ""
 	}
-	for _, card := range d.a.gwMgr.DeviceNodeCards() {
+	for _, card := range d.gwMgr.DeviceNodeCards() {
 		if strings.EqualFold(kit.FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname), at) {
 			return card.HostID
 		}
@@ -118,38 +117,46 @@ func (d *proposalPen) computer() string {
 
 func (d *proposalPen) runsOn(pick *proposalPick) string {
 	if target := pick.place.Target(); target != "" {
-		return d.a.gwMgr.ServerIDForDevice(target)
+		return d.gwMgr.ServerIDForDevice(target)
 	}
 	return d.sid
 }
 
 func (d *proposalPen) line(pick *proposalPick) kit.WhoLine {
 	return kit.WhoLine{
-		Key: "who", Palette: d.p, Bleed: 8, Look: kit.WhoLook{Agent: pick.engine}, Name: kit.EngineName(pick.engine),
-		Runs: kit.JoinWords(kit.DevicePlacementName(d.tx, &pick.place, d.place), d.a.Host.ModelWords(d.tx, d.runsOn(pick), pick.engine, pick.model, pick.effort)),
+		Key: "who", Palette: d.P, Bleed: 8, Look: kit.WhoLook{Agent: pick.engine}, Name: kit.EngineName(pick.engine),
+		Runs: kit.JoinWords(kit.DevicePlacementName(d.Tx, &pick.place, d.places(pick)), d.Host.ModelWords(d.Tx, d.runsOn(pick), pick.engine, pick.model, pick.effort)),
 	}
 }
 
-func (d *proposalPen) card(c *ui.Context, pick *proposalPick) {
-	if at := d.runsOn(pick); at != pick.server {
-		// Another computer has its own agents and models.
-		pick.server = at
-		pick.model, pick.effort, pick.tier = "", "", ""
-		pick.picker.Close()
-	}
-	line := d.line(pick)
-	kit.RenderWhoHead(c, d.p, line.Look, line.Name, d.tx.SessionProposalWhoAbout())
-	d.a.Host.RenderAgentChoice(c, d.p, d.tx, kit.ModelRuntimeFieldsOpts{
-		Key: "proposal-" + d.prop.ProposalID, ServerID: pick.server,
-		Engine: &pick.engine, Model: &pick.model, Effort: &pick.effort, ServiceTier: &pick.tier,
-		Picker: &pick.picker, Disabled: d.place.Disabled,
+func (d *proposalPen) card(pick *proposalPick, line kit.WhoLine) {
+	live.Sync(func() {
+		if at := d.runsOn(pick); at != pick.server {
+			// Another computer has its own agents and models.
+			pick.server = at
+			pick.model, pick.effort, pick.tier = "", "", ""
+			pick.picker.Close()
+			live.Changed()
+		}
 	})
-	kit.RenderDevicePlacementPicks(c, "proposal-place-"+d.prop.ProposalID, d.p, d.tx, &pick.place, d.place)
+	kit.RenderWhoHead(d.P, line.Look, line.Name, d.Tx.SessionProposalWhoAbout())
+	type at struct {
+		server string
+		busy   bool
+	}
+	live.From(func() at { return at{pick.server, d.places(pick).Disabled} }, func(now at) {
+		d.Host.RenderAgentChoice(d.P, d.Tx, kit.ModelRuntimeFieldsOpts{
+			Key: "proposal-" + d.prop.ProposalID, ServerID: now.server,
+			Engine: &pick.engine, Model: &pick.model, Effort: &pick.effort, ServiceTier: &pick.tier,
+			Picker: &pick.picker, Disabled: now.busy,
+		})
+	})
+	kit.RenderDevicePlacementPicks("proposal-place-"+d.prop.ProposalID, d.P, d.Tx, &pick.place, func() kit.DevicePlacementOptions { return d.places(pick) })
 }
 
 // elsewhereOptions are the devices that an agent can run on in place of the
-// one of serverID, for Run on Another Device.
-func (a *Controller) elsewhereOptions(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string, state *kit.DevicePlacementState) kit.DevicePlacementOptions {
+// one of serverID, for Run on Another Device. The caller says what they stand on.
+func (a *Controller) elsewhereOptions(p kit.Palette, tx locales.Messages, serverID string, state *kit.DevicePlacementState) kit.DevicePlacementOptions {
 	desktop := a.Host.IsDesktopPlatform()
 	o := kit.DevicePlacementOptions{
 		Cards: a.gwMgr.DeviceNodeCards, HideLocalDevice: !desktop,
@@ -163,7 +170,6 @@ func (a *Controller) elsewhereOptions(c *ui.Context, p kit.Palette, tx locales.M
 		},
 		OnSetUp:      func(serverID string) { a.requestMountSetup(tx, state, serverID) },
 		OnCheckAgain: a.checkFileAccess,
-		Surface:      a.Host.AgentSurfaces(c.Theme(), p),
 	}
 	if serverID != kit.LocalServerID || !desktop {
 		o.HostLabel = a.deviceName(tx, p, serverID)

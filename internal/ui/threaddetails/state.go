@@ -8,27 +8,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/ui/live"
 )
 
 // BranchState holds workspace popover and branch-picker state for a pane.
 type BranchState struct {
-	WorkspacePopoverOpen     bool
-	WorkspacePopoverOpenedAt time.Time
-	WorkspacePopoverView     string // "", "open_in", "script_form", "branches", "git_menu", "git_action"
-	BranchQuery              string
-	Branches                 []kongrpc.FSGitBranchItem
-	BranchesLoading          bool
-	BranchesErr              string
-	BranchesRoot             string
-	CheckoutBusy             bool
-	BranchHold               string
-	BranchHoldUntil          time.Time
-	ScriptEditID             string
-	ScriptName               string
-	ScriptCmd                string
-	ScriptErr                string
-	ScriptBusy               bool
+	WorkspacePopoverOpen bool
+	WorkspacePopoverView string // "", "open_in", "script_form", "branches", "git_menu", "git_action"
+	BranchQuery          string
+	Branches             []kongrpc.FSGitBranchItem
+	BranchesLoading      bool
+	BranchesErr          string
+	BranchesRoot         string
+	CheckoutBusy         bool
+	BranchHold           string
+	BranchHoldUntil      time.Time
+	ScriptEditID         string
+	ScriptName           string
+	ScriptCmd            string
+	ScriptErr            string
+	ScriptBusy           bool
 }
 
 // CommitState holds workspace git commit and PR form state for a pane.
@@ -75,7 +77,7 @@ type LayoutState struct {
 	CardScroll            ui.ScrollState
 	CommitFilesScroll     ui.ScrollState
 	BranchScroll          ui.ScrollState
-	ChatPaneBounds        ui.Rect
+	ChatPane              ui.Signal[ui.Size] // How much room the chat has, as its pane tells.
 	CardCoreKey           string
 	CardCoreFullH         float32
 	CardCoreCompactH      float32
@@ -190,34 +192,11 @@ type MenuActionItem struct {
 	Run       func()
 }
 
-// AdaptiveDialogPanelOpts configures dialog panel styling for desktop modals and mobile sheets.
-type AdaptiveDialogPanelOpts struct {
-	Sheet         bool
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-}
-
-// AdaptiveSheetGestureArgs configures drag-to-dismiss behavior for adaptive mobile sheets.
-type AdaptiveSheetGestureArgs struct {
-	Key              string
-	Sheet            bool
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	BorderColor      ui.Color
-	DragHeaderHeight float32
-	TrackUnderlay    bool
-}
-
 // BlockRef carries read-only metadata for a workspace block.
 type BlockRef struct {
-	ID         string
-	ProjectID  string
-	SessionID  string
-	LastBounds ui.Rect
+	ID        string
+	ProjectID string
+	SessionID string
 }
 
 // SessionViewInfo exposes session render state needed by thread-details sections.
@@ -227,22 +206,27 @@ type SessionViewInfo struct {
 	TokenUsage      *agentproto.TokenUsageSnapshot
 }
 
-// HeaderActionsArgs configures rendering of chat header workspace actions.
-type HeaderActionsArgs struct {
-	Theme                *ui.Theme
-	Palette              kit.Palette
-	Tx                   locales.Messages
-	Block                BlockRef
-	HeaderActionTone     ui.Color
-	ActionGap            float32
-	CanClosePane         bool
+// HeaderPane is what the buttons of a chat's header show of their pane.
+type HeaderPane struct {
 	TermOpen             bool
 	RightPanelOpen       bool
-	LeafW                float32
 	HiddenRightPanelTabs int
-	OnClosePane          func()
-	ShowUnzoom           bool
-	OnToggleZoom         func()
+	Zoomed               bool
+	CanClose             bool
+}
+
+// HeaderActionsArgs configures the buttons of a chat's header.
+type HeaderActionsArgs struct {
+	Theme            *ui.Theme
+	Palette          kit.Palette
+	Tx               locales.Messages
+	Block            func() BlockRef
+	Pane             func() HeaderPane
+	HeaderActionTone style.Color
+	ActionGap        func() float32
+	LeafW            func() float32
+	OnClosePane      func()
+	OnToggleZoom     func()
 }
 
 // ResidentOverlayArgs configures the resident inline thread-details card and modal layer.
@@ -250,8 +234,8 @@ type ResidentOverlayArgs struct {
 	Theme   *ui.Theme
 	Palette kit.Palette
 	Tx      locales.Messages
-	Block   BlockRef
-	PaneW   float32
+	Block   func() BlockRef
+	PaneW   func() float32
 }
 
 // BranchPickerArgs configures external rendering of the branch picker popover.
@@ -292,27 +276,52 @@ type cardArgs struct {
 	t       *ui.Theme
 	p       kit.Palette
 	tx      locales.Messages
-	blk     BlockRef
-	st      PaneState
-	density Density
+	blk     func() BlockRef
+	st      func() PaneState
+	density func() Density
 	inSheet bool
 }
 
+// ctrlArgs is what the parts of the card know. A part is given what it needs
+// (known), and what it does not need tells nothing.
 type ctrlArgs struct {
 	t           *ui.Theme
 	p           kit.Palette
 	tones       kit.AgentTones
 	surf        kit.AgentSurfaceSpec
 	tx          locales.Messages
-	blk         BlockRef
-	st          PaneState
+	blk         func() BlockRef
+	st          func() PaneState
 	sid         string
-	root        string
-	proj        agentproto.Project
-	hasProj     bool
-	sum         kongrpc.FSGitSummaryOutput
-	sumLoading  bool
-	fileScripts []kongrpc.FSFileScriptItem
+	root        func() string
+	proj        func() agentproto.Project
+	hasProj     func() bool
+	sum         func() kongrpc.FSGitSummaryOutput
+	sumLoading  func() bool
+	fileScripts func() []kongrpc.FSFileScriptItem
+}
+
+// known has the functions that were not given tell nothing.
+func (a ctrlArgs) known() ctrlArgs {
+	if a.root == nil {
+		a.root = live.Just("")
+	}
+	if a.proj == nil {
+		a.proj = live.Just(agentproto.Project{})
+	}
+	if a.hasProj == nil {
+		a.hasProj = live.Just(false)
+	}
+	if a.sum == nil {
+		a.sum = live.Just(kongrpc.FSGitSummaryOutput{})
+	}
+	if a.sumLoading == nil {
+		a.sumLoading = live.Just(false)
+	}
+	if a.fileScripts == nil {
+		a.fileScripts = live.Just([]kongrpc.FSFileScriptItem(nil))
+	}
+	return a
 }
 
 // ProjectScriptIconRef maps a normalized script icon name to its UI glyph reference.

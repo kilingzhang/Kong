@@ -11,10 +11,12 @@ import (
 	"github.com/egoist/mygo/plugins/camera"
 	"github.com/egoist/mygo/plugins/imagepicker"
 	"github.com/egoist/mygo/plugins/permissionflow"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 type mobileQRScannerState struct {
@@ -22,7 +24,6 @@ type mobileQRScannerState struct {
 	loading bool
 	err     string
 	cam     *camera.Camera
-	offCode func()
 }
 
 func ensureMobileCameraPermission(ctx context.Context) (bool, error) {
@@ -71,7 +72,7 @@ func (a *app) openMobileQRScanner() {
 		mygo.RunOnMain(func() {
 			a.subsystems.qrScanner.loading = false
 			if err != nil {
-				a.shell().ActionBlockedToast(a.msg().RemoteScanQR(), err.Error())
+				a.shell().ActionBlockedToast(a.tx().RemoteScanQR(), err.Error())
 				return
 			}
 			if !granted {
@@ -80,31 +81,27 @@ func (a *app) openMobileQRScanner() {
 			if a.win == nil || a.win.IsDestroyed() {
 				return
 			}
-			cam, camErr := camera.New(a.win, camera.Options{ScanCodes: true})
+			cam, camErr := camera.New(a.win, camera.Options{OnCode: func(code camera.Code) {
+				if _, err := kongproto.ParseJoinLink(code.Text); err != nil {
+					return
+				}
+				a.closeMobileQRScanner()
+				a.subsystems.devices.JoinWithLink(code.Text)
+				a.invalidateAllWindows()
+			}})
 			if camErr != nil {
-				a.shell().ActionBlockedToast(a.msg().RemoteScanQR(), camErr.Error())
+				a.shell().ActionBlockedToast(a.tx().RemoteScanQR(), camErr.Error())
 				return
 			}
 			a.closeMobileQRScanner()
 			a.subsystems.qrScanner.cam = cam
 			a.subsystems.qrScanner.open = true
-			a.subsystems.qrScanner.offCode = cam.OnCode(func(code string) {
-				if _, err := kongproto.ParseJoinLink(code); err != nil {
-					return
-				}
-				a.closeMobileQRScanner()
-				a.subsystems.devices.JoinWithLink(code)
-			})
 			a.invalidateAllWindows()
 		})
 	}()
 }
 
 func (a *app) closeMobileQRScanner() {
-	if a.subsystems.qrScanner.offCode != nil {
-		a.subsystems.qrScanner.offCode()
-		a.subsystems.qrScanner.offCode = nil
-	}
 	if a.subsystems.qrScanner.cam != nil {
 		a.subsystems.qrScanner.cam.Destroy()
 		a.subsystems.qrScanner.cam = nil
@@ -113,56 +110,37 @@ func (a *app) closeMobileQRScanner() {
 	a.subsystems.qrScanner.loading = false
 }
 
-func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
-	if !a.subsystems.qrScanner.open {
-		return
-	}
-	tx := a.tx(c)
-	vp := a.viewport
-	if vp.WindowW == 0 {
-		vp = a.wsCtrl().UpdateViewportProfile(c)
-	}
-	_, contentBg, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-	dialog := kit.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.56))
-		sheet, bodyMaxH := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 420)
-		shadowBlur := float32(52)
-		if sheet {
-			shadowBlur = 24
+// renderPlatformQRScanner shows what the camera sees, to scan the code another
+// device shows.
+func (a *app) renderPlatformQRScanner(p kit.Palette) {
+	tx, scanner := a.tx(), &a.subsystems.qrScanner
+	_, ground, _, _, _, _, _, _ := kit.AppSettingsSurfaces(kit.IsDark(), p)
+	kit.Dialog(live.Field(func() *bool { return &scanner.open }), kit.DialogOpts{
+		Key: "mobile-qr-scanner", Title: tx.RemoteScanQR(), Width: 420, Radius: 16, Top: 16, Side: 16, Bottom: 16, Gap: 12,
+		Ground: ground, Edge: p.BorderStrong, Shade: 0.56, Shut: a.closeMobileQRScanner,
+	}, func(panel ui.Element, room kit.DialogRoom) {
+		if !room.Sheet {
+			panel.Style(s.Height(live.Of(func() float32 { return min(max(240, a.viewport.UsableH-32), 480) })))
 		}
-		panel.Column().Clip().Background(contentBg).
-			Shadow(0, 20, shadowBlur, 0, ui.RGBA(0, 0, 0, 0.32)).Gap(12).Label(tx.RemoteScanQR())
-		if !sheet {
-			panel.Height(min(max(240, vp.UsableH-32), 480))
-		}
-		a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: p.BorderStrong, DesktopRadius: 16, TopPad: 16, HorizPad: 16, BottomPad: 16})
-		if a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "mobile-qr-scanner", Sheet: sheet, Open: &a.subsystems.qrScanner.open, OnDismiss: a.closeMobileQRScanner, BaseAlpha: 0.56, BorderColor: p.BorderStrong}) {
-			return
-		}
-		camH := max(float32(180), min(float32(320), bodyMaxH))
-		panel.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				ui.Text(c, tx.RemoteScanQR()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1)
-				kit.SettingsHeaderActionButton(c, "qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
-			})
-			ui.Box(c.Key("qr-camera-frame")).Grow(1).FillWidth().MinHeight(camH).Radius(12).Clip().
-				Background(ui.RGB(0, 0, 0)).Border(1.5, p.Accent.Alpha(0.65)).Children(func() {
-				if a.subsystems.qrScanner.cam != nil {
-					ui.WebView(c, a.subsystems.qrScanner.cam).Fill()
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Text(tx.RemoteScanQR()).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Grow(1))
+			kit.SettingsHeaderActionButton("qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
+		})
+		ui.Box().Key("qr-camera-frame").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(live.Of(func() float32 { return max(180, min(320, room.Height())) })),
+			s.Radius(12), s.Overflow(s.Clip), s.Background(s.RGB(0, 0, 0)), s.BorderWidth(1.5), s.BorderColor(p.Accent.Alpha(0.65))).Children(func() {
+			live.From(func() *camera.Camera { return scanner.cam }, func(cam *camera.Camera) {
+				if cam != nil {
+					ui.WebView(cam).Style(s.Width(s.Fill), s.Height(s.Fill))
 				}
 			})
-			ui.Text(c, tx.RemoteScanQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			services := c.Services()
-			kit.SettingsButton(c, "qr-scan-paste", p, tx.DevicesJoinPasteLink()).FillWidth().MinHeight(44).OnClick(func() {
-				clip := services.ReadClipboard()
-				a.closeMobileQRScanner()
-				a.subsystems.devices.JoinWithLink(clip)
-			})
+		})
+		ui.Text(tx.RemoteScanQRHint()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+		kit.SettingsButton("qr-scan-paste", p, tx.DevicesJoinPasteLink()).Style(s.Width(s.Fill), s.MinHeight(44)).OnClick(func() {
+			link := ui.Current().Clipboard().Text()
+			a.closeMobileQRScanner()
+			a.subsystems.devices.JoinWithLink(link)
 		})
 	})
-	if dialog.Dismissed() {
-		a.closeMobileQRScanner()
-	}
 }
 
 func (a *app) openSettings() {
@@ -172,8 +150,8 @@ func (a *app) openSettings() {
 	a.invalidateAllWindows()
 }
 
-func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
-	a.renderInWindowSettings(c, p)
+func (a *app) renderPlatformSettings(p kit.Palette) {
+	a.settingsCtrl().RenderInWindow(p)
 }
 
 func (*app) openRemoteDesktopWindow(string) bool        { return false }
@@ -182,16 +160,16 @@ func (*app) toggleRemoteDesktopFullScreen()             {}
 func (*app) isRemoteDesktopFullScreen() bool            { return false }
 func (*app) resizeRemoteDesktopWindowToAspect(int, int) {}
 
-func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	a.chatCtrl().BindMobileAttachmentPickerSheet(c, p, btn, blockID)
+func (a *app) bindPlatformAttachmentPicker(p kit.Palette, btn ui.Element, blockID string) {
+	a.chatCtrl().BindMobileAttachmentPickerSheet(p, btn, blockID)
 }
 
-func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
-	a.bindFeedbackAttachmentSheet(c, p, btn)
+func (a *app) bindFeedbackAttachmentPicker(p kit.Palette, btn ui.Element) {
+	a.bindFeedbackAttachmentSheet(p, btn)
 }
 
 func (a *app) feedbackPickImages(camera bool) {
-	a.pickPictures(camera, a.msg().FeedbackAddAttachmentsAction(), func(paths []string) { a.shell().AddFeedbackAttachments(paths...) })
+	a.pickPictures(camera, a.tx().FeedbackAddAttachmentsAction(), func(paths []string) { a.shell().AddFeedbackAttachments(paths...) })
 }
 
 func mobilePhotoLibraryPickerOptions() imagepicker.Options {
@@ -208,7 +186,7 @@ func mobileCameraCaptureOptions() imagepicker.Options {
 }
 
 func (a *app) agentPickImages(blockID string, camera bool) {
-	a.pickPictures(camera, a.msg().AgentAttachFiles(), func(paths []string) { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
+	a.pickPictures(camera, a.tx().AgentAttachFiles(), func(paths []string) { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
 }
 
 // pickPhotos asks for photos and videos from the phone's library.
@@ -227,7 +205,7 @@ func (a *app) pickPictures(camera bool, what string, receive func([]string)) {
 			pcancel()
 			if permErr != nil {
 				a.agentRunOnMain(func() {
-					a.shell().ActionBlockedToast(a.msg().AgentAttachTakePhoto(), permErr.Error())
+					a.shell().ActionBlockedToast(a.tx().AgentAttachTakePhoto(), permErr.Error())
 				})
 				return
 			}

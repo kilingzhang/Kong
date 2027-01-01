@@ -3,17 +3,19 @@ package creation
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/ui/live"
 )
 
 // AgentMarkdownOpts selects shared agent-content Markdown rendering for
 // Creation surfaces that preview agent-authored text.
 type AgentMarkdownOpts struct {
 	BlockID      string
-	Source       string
-	Tone         ui.Color
+	Source       func() string
+	Tone         s.Color
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
@@ -25,18 +27,18 @@ type AgentMarkdownOpts struct {
 // agentMarkdownRenderer is optional so test and alternate hosts keep
 // compiling without implementing the full chat renderer surface.
 type agentMarkdownRenderer interface {
-	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+	RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element
 }
 
-func (u *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
-	if u == nil || u.host == nil || strings.TrimSpace(opts.Source) == "" {
+func (u *Controller) renderAgentMarkdown(opts AgentMarkdownOpts) (ui.Element, bool) {
+	if live.Read(func() bool { return u == nil || u.host == nil || strings.TrimSpace(opts.Source()) == "" }) {
 		return ui.Element{}, false
 	}
 	renderer, ok := u.host.(agentMarkdownRenderer)
 	if !ok {
 		return ui.Element{}, false
 	}
-	return renderer.RenderAgentMarkdown(c, opts), true
+	return renderer.RenderAgentMarkdown(opts), true
 }
 
 // cleanAgentLabel flattens agent-authored text for labels, tooltips, and

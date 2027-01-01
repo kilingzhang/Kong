@@ -100,7 +100,8 @@ func serveFiles(gw *FakeGateway, files map[string]string) {
 }
 
 func newPhoneTester(a *app, width, height float32) *ui.Tester {
-	tt := ui.NewTesterWith(a.view, int(width), int(height), ui.TesterOptions{
+	tt := ui.NewTesterWith(a.inWindow(), width, height, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true,
 	})
 	tt.SetInsets(59, 0, 34, 0)
@@ -111,17 +112,17 @@ func newPhoneTester(a *app, width, height float32) *ui.Tester {
 
 // holdFinger rests a finger on a point until a long press is recognized.
 func holdFinger(tt *ui.Tester, x, y float32) {
-	tt.FingerDown(x, y)
+	tt.FingerDown(ui.Point{X: x, Y: y})
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
-	tt.FingerUp(x, y)
+	tt.FingerUp(ui.Point{X: x, Y: y})
 	for range 4 {
 		tt.Frame()
 	}
 	tt.Advance(400 * time.Millisecond)
 }
 
-func shownNamed(tt *ui.Tester, role ui.Role, name string) (ui.Rect, bool) {
+func shownNamed(tt *ui.Tester, role ui.AccessRole, name string) (ui.Rect, bool) {
 	for range 200 {
 		if node, ok := tt.AccessByRole(role, name); ok && node.Bounds.W > 0 {
 			return node.Bounds, true
@@ -172,7 +173,7 @@ func phoneViewer(t *testing.T, width float32) (*app, *ui.Tester, string, ui.Rect
 func TestPhoneLongPressSavesAPicture(t *testing.T) {
 	got := phoneTakesFiles(t, agreed)
 	a, tt, picture, at := phoneViewer(t, 393)
-	tx := a.msg()
+	tx := a.tx()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "save-viewer", tt)
 	for _, way := range []struct {
 		label, said string
@@ -219,7 +220,7 @@ func TestPhoneLongPressSavesAPicture(t *testing.T) {
 // all fit on a small phone.
 func TestPhoneViewerKeepsItsGestures(t *testing.T) {
 	a, tt, _, at := phoneViewer(t, 320)
-	tx := a.msg()
+	tx := a.tx()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "save-viewer-320", tt)
 	for _, label := range []string{tx.SaveFileDownload(), tx.AgentImagePreviewClose(), tx.AgentImagePreviewZoomIn()} {
 		node, ok := tt.AccessByRole(ui.RoleButton, label)
@@ -228,12 +229,12 @@ func TestPhoneViewerKeepsItsGestures(t *testing.T) {
 		}
 	}
 	x, y := at.X+at.W/2, at.Y+at.H/2
-	tt.FingerDown(x+60, y)
+	tt.FingerDown(ui.Point{X: x + 60, Y: y})
 	for i := range 12 {
-		tt.FingerMove(x+60-float32(i)*18, y)
+		tt.FingerMove(ui.Point{X: x + 60 - float32(i)*18, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.FingerUp(x-140, y)
+	tt.FingerUp(ui.Point{X: x - 140, Y: y})
 	tt.Advance(time.Second)
 	for range 100 {
 		if a.media().ImagePreview.Label == "List" {
@@ -248,10 +249,10 @@ func TestPhoneViewerKeepsItsGestures(t *testing.T) {
 	doubleTap := func(what string, zoomed bool) {
 		t.Helper()
 		// A finger of the tester never makes a double tap.
-		tt.ClickAt(x, y)
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
+		tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 		tt.Advance(time.Second)
-		if zoom := a.media().ImagePreview.Zoom; (zoom > 1) != zoomed {
+		if zoom := a.media().ImagePreview.Zoom(); (zoom > 1) != zoomed {
 			t.Errorf("%s: a double tap left the zoom at %v", what, zoom)
 		}
 	}
@@ -283,7 +284,7 @@ func TestSavingAFileSaysHowItWent(t *testing.T) {
 	phoneTakesFiles(t, func() (bool, error) { return saved, failed })
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	tt := newPhoneTester(a, 393, 852)
-	tx := a.msg()
+	tx := a.tx()
 	file := kit.FileToSave{Name: "a.png", Read: func() ([]byte, error) { return []byte("picture"), nil }}
 	for _, c := range []struct {
 		what   string
@@ -320,7 +321,7 @@ func TestDesktopDownloadsFilesOfOtherComputers(t *testing.T) {
 	saveDownloadsTo(t, downloads)
 	const report = siteRoot + "/report.pdf"
 	d := newComputersWithFiles(t, map[string]map[string]string{devicesLaptopNodeID: {report: "the report"}})
-	tx := d.a.msg()
+	tx := d.a.tx()
 	if items := d.a.otherFileSaveItems(localServerID, "/tmp/here.txt"); items != nil {
 		t.Fatalf("a file of this computer offers %d ways to save it", len(items))
 	}
@@ -372,7 +373,7 @@ func TestPhoneSavesFromEveryFileList(t *testing.T) {
 	files := map[string]string{readme: "# Read me", changed: "package pkg", archive: "PK\x03\x04\x00\x00"}
 	serveFiles(gw, files)
 	tt := newPhoneTester(a, 393, 852)
-	tx := a.msg()
+	tx := a.tx()
 	settle := func() {
 		for range 40 {
 			tt.Frame()
@@ -454,7 +455,7 @@ func TestPhoneLongPressSavesThePanelsPicture(t *testing.T) {
 	path, picture := filepath.Join(proj.RootPath, "home.png"), testPicture(t, 300, 200)
 	serveFiles(gw, map[string]string{path: picture})
 	tt := newPhoneTester(a, 393, 852)
-	tx := a.msg()
+	tx := a.tx()
 	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 	at, ok := shownNamed(tt, ui.RoleButton, "home.png")
 	for range 20 {
@@ -497,7 +498,7 @@ func TestDesktopDownloadsFromTheSidePanel(t *testing.T) {
 		_ = json.Unmarshal(raw, &in)
 		return kongrpc.FSListOutput{Path: in.Path, Entries: []kongrpc.FSEntry{{Name: "main.go", Path: main, Size: 12}}}, nil
 	})
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.open("@" + devicesLaptopNodeID + "/sess-laptop")
 	saved := func(what string, count int) {
 		t.Helper()
@@ -520,7 +521,7 @@ func TestDesktopDownloadsFromTheSidePanel(t *testing.T) {
 	if row.W == 0 {
 		t.Fatalf("no main.go in the tree: %v", d.tt.Texts())
 	}
-	d.tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	d.tt.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	d.frames()
 	if err := d.tt.ChooseMenuItem(tx.SaveFileDownload()); err != nil {
 		t.Fatalf("the tree's menu: %v %v", err, d.tt.Menu())
@@ -529,7 +530,7 @@ func TestDesktopDownloadsFromTheSidePanel(t *testing.T) {
 
 	d.a.explorer().OpenFilePreviewFromBlock(d.blk.ID, siteRoot, kit.FilePreviewTarget{Path: main, ServerID: devicesLaptopNodeID})
 	d.frames()
-	d.tt.SetSize(1600, 900)
+	d.tt.Resize(1600, 900)
 	d.frames()
 	saveSnapshot(t, d.tt, "save-desktop-preview")
 	if err := d.tt.Click(tx.SaveFileDownload()); err != nil {
@@ -565,7 +566,7 @@ func TestDesktopDownloadsFromTheSidePanel(t *testing.T) {
 func TestSavingALargeFileSaysHowFarItIs(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	tt := newPhoneTester(a, 393, 852)
-	tx := a.msg()
+	tx := a.tx()
 	draw := func() {
 		tt.Frame()
 		tt.Frame()

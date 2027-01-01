@@ -35,7 +35,7 @@ func (ctl *Controller) exportDiagnosticsInteractive() {
 	ctl.RecordDiag("diagnostics", "export_requested", nil)
 
 	snap := ctl.host.CaptureDiagnosticAppSnapshot()
-	m := ctl.host.Messages(nil)
+	m := ctl.host.Tx()
 	defaultName := defaultDiagnosticZipName(time.Now())
 	defaultDir, _ := os.UserHomeDir()
 	if defaultDir != "" {
@@ -182,7 +182,6 @@ func (ctl *Controller) clearDiagnosticLogs() int {
 		ctl.SyncDiagnosticsCollection()
 		ctl.RecordDiag("diagnostics", "logs_cleared", map[string]any{"files_removed": removed})
 	}
-	ctl.Diag.logsClearedUntil = time.Now().Add(1400 * time.Millisecond)
 	ctl.host.InvalidateAllWindows()
 	return removed
 }

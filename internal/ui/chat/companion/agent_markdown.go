@@ -3,40 +3,34 @@ package companion
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
-	if ctrl == nil || ctrl.host == nil || strings.TrimSpace(opts.Source) == "" {
-		return ui.Element{}, false
-	}
-	return ctrl.host.RenderAgentMarkdown(c, opts), true
+// agentLine draws one line of text an agent wrote, in tone, with the room its
+// row leaves it.
+func (ctrl *Controller) agentLine(blockID string, source func() string, tone func() s.Color) {
+	ctrl.agentText(AgentMarkdownOpts{BlockID: blockID, Source: source, Preview: true}, tone)
 }
 
-func (ctrl *Controller) renderAgentLine(c *ui.Context, blockID, source string, tone ui.Color) (ui.Element, bool) {
-	el, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-		BlockID: blockID, Source: source, Tone: tone, Preview: true, MaxLines: 1,
-	})
-	if !ok {
-		return el, false
-	}
-	// A one-line label sits inside a row or button that owns the interaction;
-	// the Markdown view must not take the pointer from it.
-	return el.IgnoreInput(true), true
+// agentName is agentLine for a name, in the size of the words beside it.
+func (ctrl *Controller) agentName(blockID string, source func() string, tone func() s.Color, size func() float32) {
+	ctrl.agentText(AgentMarkdownOpts{BlockID: blockID, Source: source, FontSize: size, FontWeight: kit.WeightRegular}, tone)
 }
 
-// renderAgentName draws a name in the size of the words beside it.
-func (ctrl *Controller) renderAgentName(c *ui.Context, blockID, source string, tone ui.Color, size float32) (ui.Element, bool) {
-	el, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true, MaxLines: 1, Title: true, FontSize: size, FontWeight: kit.WeightRegular,
+func (ctrl *Controller) agentText(o AgentMarkdownOpts, tone func() s.Color) {
+	room := s.Of(s.Grow(1), s.Shrink(1), s.MinWidth(0))
+	live.Show(func() bool { return strings.TrimSpace(o.Source()) != "" }, func() {
+		o.Tone, o.MaxLines = live.Read(tone), live.Just(1)
+		// The row or button around the line owns the pointer.
+		ctrl.host.RenderAgentMarkdown(o).IgnoreInput(true).Style(room)
+	}, func() {
+		ui.Box().Style(room)
 	})
-	if !ok {
-		return el, false
-	}
-	return el.IgnoreInput(true), true
 }
 
 func cleanAgentLabel(source string) string {

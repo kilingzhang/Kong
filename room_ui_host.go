@@ -11,7 +11,9 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	chat "kong/internal/ui/chat"
+	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	overviewui "kong/internal/ui/overview"
 	roomui "kong/internal/ui/room"
 	"kong/locales"
@@ -82,27 +84,23 @@ func (h *roomUIHost) Computers(tx locales.Messages, roomServer string) []roomui.
 func (h *roomUIHost) SetUpFileAccess(tx locales.Messages, serverID string, done func(string)) {
 	h.a.chatCtrl().SetUpFileAccess(tx, serverID, done)
 }
-func (h *roomUIHost) RenderMarkdown(c *ui.Context, o roomui.MarkdownOpts) ui.Element {
+func (h *roomUIHost) RenderMarkdown(o roomui.MarkdownOpts) ui.Element {
 	style := chat.AgentMarkdownChatStyle
-	if o.FontSize > 0 && o.FontSize < 14 {
+	if o.FontSize > 0 && o.FontSize < kit.FontReading {
 		style = chat.AgentMarkdownCardStyle
 	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: o.BlockID, Source: o.Source, Style: style, Tone: o.Tone, MaxLines: o.MaxLines, Tx: h.a.tx(c),
+	return ui.Column().Children(func() {
+		h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{BlockID: o.BlockID, Source: o.Source, Style: style, Tone: o.Tone, MaxLines: o.MaxLines})
 	})
 }
 
-func (h *roomUIHost) AttachSelection(c *ui.Context, o roomui.Args, el ui.Element) {
-	h.a.chatCtrl().AttachPanelSelectable(c, o.BlockID, kit.TextSelectionSource{Kind: "hive"}, el)
+func (h *roomUIHost) AttachSelection(o roomui.Args, el ui.Element) {
+	h.a.chatCtrl().AttachPanelSelectable(o.BlockID, kit.TextSelectionSource{Kind: "hive"}, el)
 }
 
-func (h *roomUIHost) RenderSelectionBar(c *ui.Context, o roomui.Args, pane ui.Element, quote func(string)) {
-	blk := h.a.wsCtrl().EnsureLayout().Blocks[o.BlockID]
-	if blk == nil {
-		return
-	}
-	h.a.chatCtrl().RenderPanelSelectionOverlay(c, pane, chat.PanelSelectionOverlayArgs{
-		T: o.Theme, P: o.Palette, Tones: h.a.agentChatTones(o.Theme, o.Palette), Tx: o.Tx, Blk: blk, SurfaceKey: o.RoomKey, Quote: quote,
+func (h *roomUIHost) RenderSelectionBar(o roomui.Args, pane ui.Element, quote func(string)) {
+	h.a.chatCtrl().RenderPanelSelectionOverlay(pane, chat.PanelSelectionOverlayArgs{
+		Blk: h.a.wsCtrl().EnsureLayout().Blocks[o.BlockID], Surface: live.Just(o.RoomKey), Quote: quote,
 	})
 }
 
@@ -167,29 +165,17 @@ func (h *roomUIHost) DarkPalette() kit.Palette {
 }
 func (h *roomUIHost) Motion() int   { return h.a.motion }
 func (h *roomUIHost) Material() int { return h.a.material }
-func (h *roomUIHost) TouchControlSize(c *ui.Context, d float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, d)
+func (h *roomUIHost) AttachMenu(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, key, title, build)
 }
-func (h *roomUIHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *roomUIHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
-}
-func (h *roomUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
-func (h *roomUIHost) AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, build)
-}
-func (h *roomUIHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
+func (h *roomUIHost) AttachContextMenu(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, build)
 }
 func (h *roomUIHost) LoadAgents(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
 }
-func (h *roomUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
-	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, h.a.tx(c), o)
+func (h *roomUIHost) RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderModelRuntimeFields(p, h.a.tx(), o)
 }
 func (h *roomUIHost) DefaultEngine(serverID string) string {
 	return h.a.chatCtrl().DefaultEngineForServer(normalizeServerID(serverID))
@@ -209,8 +195,8 @@ func (h *roomUIHost) HasModel(serverID, engine, model string) (bool, bool) {
 }
 
 // RenderGoal draws the goal of the chat a hive lives in.
-func (h *roomUIHost) RenderGoal(c *ui.Context, blockID, sessionID string) {
-	h.a.chatCtrl().RenderRoomGoal(c, blockID, sessionID)
+func (h *roomUIHost) RenderGoal(blockID, sessionID string) {
+	h.a.chatCtrl().RenderRoomGoal(blockID, sessionID)
 }
 
 // RunGoalCommand runs a /goal typed in a hive on that chat.
@@ -220,12 +206,15 @@ func (h *roomUIHost) RunGoalCommand(blockID, sessionID, text string) bool {
 
 // RenderChatTasks draws the tasks of the chat a hive lives in, apart from the
 // hive's own list.
-func (h *roomUIHost) RenderChatTasks(c *ui.Context, args roomui.Args, sessionID string, width float32) {
-	if sess, ok := h.FindSession(sessionID); ok {
-		at := (&issuesUIHost{a: h.a}).chatArgs(c, args.Theme, args.Palette, sess)
-		at.Place, at.Block, at.W, at.Head = "room:"+args.BlockID, args.BlockID, width, args.Tx.IssueOfHive()
-		h.a.issuesUI().RenderChatTasks(c, at)
-	}
+func (h *roomUIHost) RenderChatTasks(args roomui.Args, sessionID string, width float32) {
+	now := func() (agentproto.Session, bool) { return h.FindSession(sessionID) }
+	live.Show(func() bool { _, ok := now(); return ok }, func() {
+		place := "room:" + args.BlockID
+		h.a.issuesUI().RenderChatTasks(issuesui.ChatArgs{
+			Args: issuesui.Args{Theme: args.Theme, Palette: args.Palette, Tx: args.Tx, W: live.Just(width)}, Place: place, Block: args.BlockID, Head: args.Tx.IssueOfHive(),
+			Now: func() issuesui.Chat { sess, _ := now(); return (&issuesUIHost{a: h.a}).chat(sess) },
+		})
+	})
 }
 
 // HiveStart is the hive being put together in a chat's message box.
@@ -233,8 +222,8 @@ func (h *chatHost) HiveStart() chat.HiveStart { return h.a.roomUI() }
 func (h *chatHost) OpenRoom(roomKey string)   { h.a.openRoom(roomKey) }
 
 // RenderRoomMemberLine names the room a session is a member of.
-func (h *chatHost) RenderRoomMemberLine(c *ui.Context, o chat.RoomMemberLineOpts) {
-	h.a.roomUI().RenderMemberLine(c, roomui.MemberLineArgs{
+func (h *chatHost) RenderRoomMemberLine(o chat.RoomMemberLineOpts) {
+	h.a.roomUI().RenderMemberLine(roomui.MemberLineArgs{
 		Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, BlockID: o.BlockID, SessionID: o.SessionID,
 	})
 }
@@ -246,34 +235,44 @@ func (h *chatHost) RoomMemberName(sessionID string) string {
 }
 
 // RenderRoomWakeRow shows who woke a room member and why.
-func (h *chatHost) RenderRoomWakeRow(c *ui.Context, o chat.RoomWakeRowOpts) {
-	h.a.roomUI().RenderWakeRow(c, roomui.WakeRowArgs{
-		Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, Dark: o.Dark, SessionID: o.SessionID,
+func (h *chatHost) RenderRoomWakeRow(o chat.RoomWakeRowOpts) {
+	h.a.roomUI().RenderWakeRow(roomui.WakeRowArgs{
+		Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, SessionID: o.SessionID,
 		Key: o.Key, Detail: o.Detail, Time: o.Time, AtMs: o.AtMs, Plain: o.Plain,
 	})
 }
 
 // RenderBotRoomCard draws a room a bot opened as a card in its chat.
-func (h *chatHost) RenderBotRoomCard(c *ui.Context, o chat.BotRoomCardOpts) {
-	h.a.roomUI().RenderBotCard(c, roomui.BotCardArgs{
-		Theme: o.Theme, Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, RoomKey: o.RoomKey, Title: o.Title, FontSize: o.FontSize, Fade: o.Fade,
+func (h *chatHost) RenderBotRoomCard(o chat.BotRoomCardOpts) {
+	h.a.roomUI().RenderBotCard(roomui.BotCardArgs{
+		Theme: o.Theme, Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, RoomKey: o.RoomKey, Title: o.Title, FontSize: live.Just(o.FontSize), Fade: o.Fade,
 	})
 }
 
 // RenderRoomPane draws a room in a chat block.
-func (h *chatHost) RenderRoomPane(c *ui.Context, o chat.RoomPaneOpts) {
-	args := roomui.Args{
-		Theme: o.Theme, Palette: o.Palette, Tx: o.Tx,
-		BlockID: o.Block.ID, RoomKey: o.Block.RoomID, PaneW: o.PaneW, Phone: kit.IsPhoneWorkspace(c),
+func (h *chatHost) RenderRoomPane(o chat.RoomPaneOpts) {
+	type shown struct {
+		room string
+		// bot says that the hive shows in place of a Bot's chat, which it goes
+		// back to.
+		bot bool
 	}
-	// A Bot's room shows in place of the Bot's chat, which it goes back to.
-	if blk := o.Block; blk == h.a.wsCtrl().EnsureLayout().BotChatBlock() {
-		args.Back = func() {
-			blk.RoomID = ""
-			h.a.invalidateAllWindows()
+	blk := o.Block
+	live.From(func() shown {
+		return shown{blk.RoomID, blk == h.a.wsCtrl().EnsureLayout().BotChatBlock()}
+	}, func(at shown) {
+		args := roomui.Args{
+			Theme: o.Theme, Palette: o.Palette, Tx: o.Tx,
+			BlockID: blk.ID, RoomKey: at.room, PaneW: o.PaneW, Phone: kit.IsPhoneWorkspace(),
 		}
-	}
-	h.a.roomUI().Render(c, args)
+		if at.bot {
+			args.Back = func() {
+				blk.RoomID = ""
+				h.a.invalidateAllWindows()
+			}
+		}
+		h.a.roomUI().Render(args)
+	})
 }
 
 // roomBusy reports whether any member of a room has a turn going, and since

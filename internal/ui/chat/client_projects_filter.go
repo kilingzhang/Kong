@@ -32,7 +32,7 @@ func (a *Controller) AgentOpenProjectPickerWithDone(targetBlockID string, onPick
 		})
 		return
 	}
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	defaultPath := ""
 	if p, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok {
 		defaultPath = p.RootPath
@@ -428,12 +428,7 @@ func (a *Controller) ToggleActiveOrSelectedPin() bool {
 			return true
 		}
 	}
-	if a.State.SidebarShelves.HoveredProjectID != "" {
-		if _, ok := a.AgentFindProject(a.State.SidebarShelves.HoveredProjectID); ok {
-			a.AgentToggleProjectPin(a.State.SidebarShelves.HoveredProjectID)
-			return true
-		}
-	}
+
 	win := a.Host.EnsureLayout().ActiveWindow()
 	if win == nil {
 		return false
@@ -531,7 +526,6 @@ func (a *Controller) AgentClearMachineFilter() {
 	clear(a.State.SidebarSearch.MachineFilterIDs)
 	a.State.SidebarShelves.SidebarRecentSessionID = ""
 	a.State.SidebarSearch.SearchHighlightIdx = 0
-	a.State.SidebarSearch.SearchShown = ""
 }
 
 func (a *Controller) AgentToggleMachineFilter(serverID string) {
@@ -552,7 +546,6 @@ func (a *Controller) AgentToggleMachineFilter(serverID string) {
 	a.State.SidebarShelves.SidebarRecentSessionID = ""
 	a.agentPruneOutOfScopeProjects()
 	a.State.SidebarSearch.SearchHighlightIdx = 0
-	a.State.SidebarSearch.SearchShown = ""
 	if added {
 		if norm := pathfmt.NormalizeServerID(serverID); norm != gateway.LocalServerID {
 			a.EnsureModelCatalogsForServerAsync(norm)
@@ -572,7 +565,6 @@ func (a *Controller) AgentClearSidebarFilters() {
 	a.AgentClearProjectFilter()
 	a.AgentClearMachineFilter()
 	a.State.SidebarSearch.SearchHighlightIdx = 0
-	a.State.SidebarSearch.SearchShown = ""
 }
 
 func (a *Controller) AgentToggleProjectFilter(projectID string) {
@@ -670,7 +662,7 @@ func (a *Controller) AgentFilteredProjects(query string) []agentproto.Project {
 			strings.Contains(strings.ToLower(proj.RootPath), q) {
 			return true
 		}
-		return strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Msg(), proj)), q)
+		return strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Tx(), proj)), q)
 	}
 	var out []agentproto.Project
 	hasLocalCreation := false
@@ -707,7 +699,7 @@ func (a *Controller) AgentSessionMatchesQuery(sess agentproto.Session, proj agen
 		strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q) ||
 		strings.Contains(strings.ToLower(proj.Name), q) ||
 		strings.Contains(strings.ToLower(kit.RemotePathBase(proj.RootPath)), q) ||
-		strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Msg(), proj)), q) {
+		strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Tx(), proj)), q) {
 		return true
 	}
 	if sv := a.State.Sessions[sess.ID]; sv != nil {
@@ -731,7 +723,6 @@ func (a *Controller) FocusSidebarSearch() bool {
 		a.Host.ToggleSidebar()
 	}
 	a.State.SidebarSearch.SearchPendingFocus = true
-	a.State.SidebarSearch.SearchHandle.Focus()
 	a.Host.InvalidateAllWindows()
 	return true
 }

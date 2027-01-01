@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
 )
@@ -14,16 +15,16 @@ var easeOut = ui.CubicBezier(0.23, 1, 0.32, 1)
 
 // Palette carries the resolved theme accent and semantic colors needed by pixel sprites and HD-2D surfaces.
 type Palette struct {
-	Primary       ui.Color
-	Secondary     ui.Color
-	Tertiary      ui.Color
-	Warning       ui.Color
-	Danger        ui.Color
-	Success       ui.Color
-	Text          ui.Color
-	BorderStrong  ui.Color
-	Canvas        ui.Color
-	SurfaceSubtle ui.Color
+	Primary       style.Color
+	Secondary     style.Color
+	Tertiary      style.Color
+	Warning       style.Color
+	Danger        style.Color
+	Success       style.Color
+	Text          style.Color
+	BorderStrong  style.Color
+	Canvas        style.Color
+	SurfaceSubtle style.Color
 }
 
 func clamp01(v float32) float32 {
@@ -43,15 +44,16 @@ func mapBoolFloat(cond bool, whenTrue, whenFalse float32) float32 {
 	return whenFalse
 }
 
-func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunning, disableMotion bool) ui.Element {
+// RenderKongMark is Kong's mark, a ring with a star, which twinkles while running
+// holds, if given.
+func RenderKongMark(size float32, dark bool, p Palette, running func() bool, disableMotion bool) ui.Element {
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	gold := primary.Mix(p.Warning, 0.45)
 	if !dark {
 		gold = primary.Mix(p.Warning, 0.35)
 	}
-	spec := tertiary.Mix(ui.RGB(245, 252, 255), 0.55)
+	spec := tertiary.Mix(style.RGB(245, 252, 255), 0.55)
 
-	animate := anyRunning && !disableMotion && !c.WindowHidden()
 	grid := [7]string{
 		"..AA..S",
 		".G...CS",
@@ -62,10 +64,11 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 		"..VAA..",
 	}
 
-	el := ui.Box(c).Size(size, size).Shrink(0)
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	animate := moving(el, func() bool { return running != nil && !disableMotion && running() })
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		pulse := false
-		if animate {
+		if animate() {
 			const interval = 260 * time.Millisecond
 			pulse = loopAt(pt, 2*interval, interval) >= interval
 		}
@@ -74,7 +77,7 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 		off := (cell - px) * 0.5
 		for row := 0; row < 7; row++ {
 			for col := 0; col < 7; col++ {
-				var colr ui.Color
+				var colr style.Color
 				switch grid[row][col] {
 				case 'A':
 					colr = primary
@@ -90,7 +93,7 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 				case 'C':
 					colr = spec
 					if pulse {
-						colr = ui.RGB(255, 255, 255)
+						colr = style.RGB(255, 255, 255)
 					}
 				default:
 					continue
@@ -104,12 +107,16 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 			}
 		}
 	})
+	if running != nil {
+		ui.Watch(animate, func(_, _ bool) { el.Repaint() })
+	}
 	return el
 }
 
-func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+func RenderOrbitSpinner(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	c := ui.Current()
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	core := tertiary.Mix(ui.RGB(255, 255, 255), 0.35)
+	core := tertiary.Mix(style.RGB(255, 255, 255), 0.35)
 	if !dark {
 		core = tertiary
 	}
@@ -119,11 +126,11 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 		{2, 4}, {1, 3}, {0, 2}, {1, 1},
 	}
 
-	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
-	el := ui.Box(c).Size(size, size).Shrink(0)
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	animate := moving(el, func() bool { return !disableMotion && !c.Instant() })
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		step := 0
-		if animate {
+		if animate() {
 			interval := 75 * time.Millisecond
 			if onPhone {
 				interval = 100 * time.Millisecond
@@ -133,7 +140,7 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 		cell := r.W / 5
 		px := max(float32(1.4), cell*0.86)
 		off := (cell - px) * 0.5
-		fillCell := func(gx, gy int, col ui.Color) {
+		fillCell := func(gx, gy int, col style.Color) {
 			pt.Fill(ui.Rect{
 				X: r.X + float32(gx)*cell + off,
 				Y: r.Y + float32(gy)*cell + off,
@@ -167,7 +174,7 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 	return el
 }
 
-func RenderPlanetBadge(c *ui.Context, size float32, p Palette) ui.Element {
+func RenderPlanetBadge(size float32, p Palette) ui.Element {
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	grid := [9]string{
 		".......S.",
@@ -180,14 +187,14 @@ func RenderPlanetBadge(c *ui.Context, size float32, p Palette) ui.Element {
 		"VV.......",
 		".......A.",
 	}
-	el := ui.Box(c).Size(size, size).Shrink(0)
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cell := r.W / 9
 		px := max(float32(1.1), cell*0.86)
 		off := (cell - px) * 0.5
 		for row := 0; row < 9; row++ {
 			for col := 0; col < 9; col++ {
-				var colr ui.Color
+				var colr style.Color
 				switch grid[row][col] {
 				case 'A':
 					colr = primary.Alpha(0.88)
@@ -210,12 +217,12 @@ func RenderPlanetBadge(c *ui.Context, size float32, p Palette) ui.Element {
 	return el
 }
 
-func RenderStatusGlyph(c *ui.Context, status string, size float32, overrideCol ui.Color, dark bool, p Palette, disableMotion bool) ui.Element {
+func RenderStatusGlyph(status string, size float32, overrideCol style.Color, dark bool, p Palette, disableMotion bool) ui.Element {
 	if status == "working" || status == "loading" {
-		return RenderOrbitSpinner(c, size, dark, p, disableMotion)
+		return RenderOrbitSpinner(size, dark, p, disableMotion)
 	}
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	var mainCol, accentCol ui.Color
+	var mainCol, accentCol style.Color
 	var grid [7]string
 	switch status {
 	case "error", "danger":
@@ -294,14 +301,14 @@ func RenderStatusGlyph(c *ui.Context, status string, size float32, overrideCol u
 	if overrideCol.A > 0 {
 		mainCol = overrideCol
 	}
-	el := ui.Box(c).Size(size, size).Shrink(0)
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cell := r.W / 7
 		px := max(float32(1.2), cell*0.86)
 		off := (cell - px) * 0.5
 		for row := 0; row < 7; row++ {
 			for col := 0; col < 7; col++ {
-				var colr ui.Color
+				var colr style.Color
 				switch grid[row][col] {
 				case 'A':
 					colr = mainCol
@@ -322,16 +329,9 @@ func RenderStatusGlyph(c *ui.Context, status string, size float32, overrideCol u
 	return el
 }
 
-func RenderProgressRing(c *ui.Context, key string, size, pct float32, accent ui.Color, disableMotion bool) ui.Element {
-	pct = max(0, min(100, pct))
-	box := ui.Box(c.Key(key)).Size(size, size).Shrink(0)
-	var shown float32
-	if disableMotion {
-		shown = box.Jump("pct", pct)
-	} else {
-		shown = box.AnimateTo("pct", pct, ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut})
-	}
-	frac := clamp01(shown / 100)
+func RenderProgressRing(key string, size float32, pct func() float32, accent style.Color, disableMotion bool) ui.Element {
+	box := ui.Box().Key(key).Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	shown := glide(box, func() float32 { return clamp01(pct() / 100) }, 200*time.Millisecond, disableMotion)
 	ringCells := [12][2]int{
 		{1, 0}, {2, 0}, {3, 0},
 		{3, 1}, {3, 2}, {3, 3},
@@ -339,6 +339,7 @@ func RenderProgressRing(c *ui.Context, key string, size, pct float32, accent ui.
 		{0, 2}, {0, 1}, {0, 0},
 	}
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		frac := shown.Peek()
 		cell := r.W / 4
 		px := max(float32(1.4), cell*0.80)
 		off := (cell - px) * 0.5
@@ -371,19 +372,19 @@ func RenderProgressRing(c *ui.Context, key string, size, pct float32, accent ui.
 	return box
 }
 
-func RenderStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disableMotion bool) ui.Element {
-	animate := busy && !disableMotion && !c.WindowHidden()
-	el := ui.Box(c).Size(size, size).Shrink(0)
+func RenderStateDot(size float32, base, hi style.Color, busy, disableMotion bool) ui.Element {
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	animate := moving(el, func() bool { return busy && !disableMotion })
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		pulseOn := false
-		if animate {
+		if animate() {
 			const interval = 240 * time.Millisecond
 			pulseOn = loopAt(pt, 2*interval, interval) >= interval
 		}
 		cell := r.W / 3
 		px := max(float32(1.4), cell*0.86)
 		off := (cell - px) * 0.5
-		fillCell := func(gx, gy int, col ui.Color) {
+		fillCell := func(gx, gy int, col style.Color) {
 			pt.Fill(ui.Rect{
 				X: r.X + float32(gx)*cell + off,
 				Y: r.Y + float32(gy)*cell + off,
@@ -407,7 +408,7 @@ func RenderStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disabl
 		fillCell(1, 2, base)
 		fillCell(0, 1, base)
 		if pulseOn {
-			fillCell(1, 1, center.Mix(ui.RGB(255, 255, 255), 0.35))
+			fillCell(1, 1, center.Mix(style.RGB(255, 255, 255), 0.35))
 		} else {
 			fillCell(1, 1, center)
 		}
@@ -415,7 +416,7 @@ func RenderStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disabl
 	return el
 }
 
-func DrawCornerBrackets(pt *ui.Painter, r ui.Rect, arm float32, thick float32, col ui.Color) {
+func DrawCornerBrackets(pt *ui.Painter, r ui.Rect, arm float32, thick float32, col style.Color) {
 	rx := float32(math.Round(float64(r.X)))
 	ry := float32(math.Round(float64(r.Y)))
 	rx2 := float32(math.Round(float64(r.X + r.W)))
@@ -430,7 +431,7 @@ func DrawCornerBrackets(pt *ui.Painter, r ui.Rect, arm float32, thick float32, c
 	pt.Fill(ui.Rect{X: rx2 - thick, Y: ry2 - arm, W: thick, H: arm}, col, 0)
 }
 
-func RenderChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
+func RenderChoiceBackdrop(dark bool, p Palette) ui.Element {
 	bg := p.Canvas.Mix(p.SurfaceSubtle, 0.65)
 	gridCol := p.Text.Alpha(0.045)
 	if dark {
@@ -441,7 +442,7 @@ func RenderChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
 
 	type pixelDot struct {
 		fx, fy, sz, alpha float32
-		col               ui.Color
+		col               style.Color
 	}
 	dots := []pixelDot{
 		{0.14, 0.22, 4, 0.80, primary},
@@ -461,7 +462,7 @@ func RenderChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
 		{0.46, 0.85, 2.5, 0.60, primary},
 	}
 
-	el := ui.Box(c).Fill()
+	el := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		pt.Fill(r, bg, 0)
 		step := float32(10)
@@ -480,7 +481,7 @@ func RenderChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
 	return el
 }
 
-func RenderPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
+func RenderPendingBeacon(size float32, col style.Color) ui.Element {
 	n := 7
 	var grid []string
 	if size <= 11 {
@@ -503,7 +504,7 @@ func RenderPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
 			"...P...",
 		}
 	}
-	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true)).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		px := float32(math.Floor(float64(r.W) / float64(n)))
 		if px < 1 {
@@ -525,7 +526,7 @@ func RenderPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
 	return el
 }
 
-func DrawTrayBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Color, hdrH, rightReserve float32, dark bool, p Palette) {
+func DrawTrayBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg style.Color, hdrH, rightReserve float32, dark bool, p Palette) {
 	if cardRect.W < 24 || cardRect.H < 12 {
 		return
 	}
@@ -570,7 +571,7 @@ func DrawTrayBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Col
 			latRGB := p.Text
 			if dark {
 				latAlpha = 0.028
-				latRGB = ui.RGB(255, 255, 255)
+				latRGB = style.RGB(255, 255, 255)
 			}
 			latStartX := float32(math.Round(float64(cardRect.X + cardRect.W*0.42)))
 			latEndX := cardRect.X + cardRect.W - clearRight + 4
@@ -592,7 +593,7 @@ func DrawTrayBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Col
 
 			type star struct {
 				dxFromRightClear, yOffset, sz, aLight, aDark float32
-				col                                          ui.Color
+				col                                          style.Color
 				cross                                        bool
 			}
 			anchorRight := cardRect.X + cardRect.W - clearRight

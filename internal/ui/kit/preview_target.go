@@ -682,7 +682,7 @@ func FitMediaBoxSize(naturalW, naturalH, maxW, maxH float32) (float32, float32) 
 func AppEditorTheme(t *ui.Theme, p Palette) *editor.Theme {
 	def := editor.DefaultTheme(t)
 	ct := *def
-	ct.Background = ui.Color{R: 1, G: 1, B: 1, A: 0}
+	ct.Transparent = true
 	ct.Text = p.Text
 	ct.LineNumber = p.Tertiary
 	ct.ActiveLineNumber = p.Text

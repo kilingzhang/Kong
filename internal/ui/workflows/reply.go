@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -327,7 +327,7 @@ func (d *pen) means(b *board, r *reply, all []meaning) (m meaning, known bool) {
 			m.says = d.tx.FlowSaysPassedOn()
 			return m, true
 		}
-		if all[0].to != "" {
+		if len(all) > 0 && all[0].to != "" {
 			return all[0], true
 		}
 		// Words that nobody read are never a yes: the user picks.
@@ -351,14 +351,14 @@ func (ctl *Controller) models(first string) []string {
 
 // read has the words read once the user stopped writing, or at once after
 // Return.
-func (d *pen) read(c *ui.Context, b *board, r *reply, all []meaning) {
+func (d *pen) read(b *board, r *reply, all []meaning) {
 	if r.busy {
 		return
 	}
 	if _, known := d.means(b, r, all); known {
 		return
 	}
-	d.ctl.have(c, d.now, &r.reading, d.ctl.models(b.home()), func() agentproto.FlowChoose {
+	d.ctl.have(d.ctl.now(), &r.reading, d.ctl.models(b.home()), func() agentproto.FlowChoose {
 		in := agentproto.FlowChoose{For: agentproto.FlowChooseAnswer, About: b.askText()}
 		for _, m := range all {
 			in.Options = append(in.Options, agentproto.FlowChoice{Key: m.key, Name: m.name, About: m.about})
@@ -368,15 +368,14 @@ func (d *pen) read(c *ui.Context, b *board, r *reply, all []meaning) {
 }
 
 // have has words read on one of the computers, when they stand still or were
-// sent, and nobody read them yet. of names what they can mean.
-func (ctl *Controller) have(c *ui.Context, now time.Time, r *reading, models []string, of func() agentproto.FlowChoose) {
+// sent, and nobody read them yet. of names what they can mean. What follows the
+// words as they are written calls it: it looks at them again in time.
+func (ctl *Controller) have(now time.Time, r *reading, models []string, of func() agentproto.FlowChoose) {
 	if r.text == "" || r.now == r.text || r.read == r.text || r.unread == r.text || !ctl.flows().CanChoose(models) {
 		return
 	}
 	if wait := readAfter - now.Sub(r.since); wait > 0 && !r.sent {
-		if c != nil {
-			c.After(wait)
-		}
+		live.Again(wait)
 		return
 	}
 	in := of()
@@ -426,7 +425,7 @@ func (d *pen) settle(b *board, r *reply, all []meaning) (m meaning, ok bool) {
 	}
 	if m, ok = d.means(b, r, all); !ok {
 		r.sent = true
-		d.read(nil, b, r, all)
+		d.read(b, r, all)
 		if m, ok = d.means(b, r, all); !ok {
 			r.sent = r.now != ""
 			return m, false
@@ -460,7 +459,7 @@ func (d *pen) give(b *board, r *reply, in agentproto.FlowAct) {
 	d.actThen(b, in, func(ok bool) {
 		if r.busy = false; ok {
 			r.own.text = ""
-			r.write("", d.now)
+			r.write("", d.ctl.now())
 		}
 	})
 }
@@ -491,20 +490,17 @@ func chatPlace(pane string) string { return "chat:" + pane }
 
 // FlowAsk says which question of a run the next message of a chat answers. It
 // takes what stands in the message box, so that the question can say what
-// sending it does.
-func (ctl *Controller) FlowAsk(c *ui.Context, tx locales.Messages, pane, chatID, text string) (agentchat.FlowAsk, bool) {
+// sending it does: the chat asks as that changes, in a live.Sync.
+func (ctl *Controller) FlowAsk(tx locales.Messages, pane, chatID, text string) (agentchat.FlowAsk, bool) {
 	b := ctl.asksIn(tx, chatID)
 	if b == nil {
 		return agentchat.FlowAsk{}, false
 	}
-	d := &pen{ctl: ctl, tx: tx, now: ctl.now()}
+	d := &pen{ctl: ctl, tx: tx}
 	r := ctl.questionOf(b).reply(chatPlace(pane))
-	changed := r.write(text, d.now)
+	r.write(text, ctl.now())
 	all := d.meanings(b, true)
-	d.read(c, b, r, all)
-	if changed {
-		c.Invalidate() // the question was drawn before the words were known
-	}
+	d.read(b, r, all)
 	_, known := d.means(b, r, all)
 	return agentchat.FlowAsk{Run: b.key.run, Placeholder: d.sayHint(b), Go: r.sent && known}, true
 }
@@ -519,9 +515,9 @@ func (ctl *Controller) FlowReply(tx locales.Messages, pane, run, text string) ag
 	if b == nil || !b.asks {
 		return agentchat.FlowReply{ToChat: true}
 	}
-	d := &pen{ctl: ctl, tx: tx, now: ctl.now()}
+	d := &pen{ctl: ctl, tx: tx}
 	r := ctl.questionOf(b).reply(chatPlace(pane))
-	r.write(text, d.now)
+	r.write(text, ctl.now())
 	all := d.meanings(b, true)
 	if len(all) == 0 || r.text == "" {
 		return agentchat.FlowReply{ToChat: true}

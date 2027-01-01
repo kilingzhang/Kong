@@ -26,7 +26,7 @@ type agentSlashCommand struct {
 	takesArgument bool
 	// opensSurface leaves focus with the popover run opens.
 	opensSurface bool
-	run          func(a *Controller, c *ui.Context, args AgentComposerTriggerArgs)
+	run          func(a *Controller, args AgentComposerTriggerArgs)
 }
 
 // agentSlashScope is what the chat a command would run in allows.
@@ -62,7 +62,7 @@ func init() {
 			offered: func(s agentSlashScope) bool {
 				return s.hasSession && s.supports(s.a.Host.SupportsManualCompactionForServer)
 			},
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				engine := a.effectivePaneEngine(args.Blk, args.Pv)
 				if args.Blk.SessionID != "" && a.paneSupports(args.Blk, args.Pv, engine, a.Host.SupportsManualCompactionForServer) {
 					a.agentCompactSession(args.Blk.SessionID)
@@ -73,14 +73,14 @@ func init() {
 			id:      agentSlashNew,
 			desc:    locales.Messages.AgentSlashNewDesc,
 			offered: func(s agentSlashScope) bool { return !s.botChat },
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				a.AgentCreateSession(args.Proj.ID, args.Blk.ID)
 			},
 		},
 		{
 			id:   agentSlashClear,
 			desc: locales.Messages.AgentSlashClearDesc,
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				args.Pv.ClearDraftAll()
 				args.Pv.ComposerSelProject = ""
 				a.ClearPersistedComposerDraftForPane(args.Blk, args.Pv)
@@ -93,10 +93,10 @@ func init() {
 				return s.hasSession && !s.botChat && s.supports(s.a.Host.SupportsNativeReviewForServer)
 			},
 			opensSurface: true,
-			run: func(a *Controller, c *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				engine := a.effectivePaneEngine(args.Blk, args.Pv)
 				if args.Blk.SessionID != "" && a.paneSupports(args.Blk, args.Pv, engine, a.Host.SupportsNativeReviewForServer) {
-					a.AgentOpenReviewPopover(args.Pv, c.Now())
+					a.AgentOpenReviewPopover(args.Pv, ui.Current().Now())
 				}
 			},
 		},
@@ -106,7 +106,7 @@ func init() {
 			keywords:     "hooks",
 			offered:      func(s agentSlashScope) bool { return s.supports(s.a.Host.SupportsHooksForServer) },
 			opensSurface: true,
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				engine := a.effectivePaneEngine(args.Blk, args.Pv)
 				if a.paneSupports(args.Blk, args.Pv, engine, a.Host.SupportsHooksForServer) {
 					a.AgentOpenHooksPopover(args.Blk, args.Pv)
@@ -117,7 +117,7 @@ func init() {
 			id:      AgentSlashFork,
 			desc:    locales.Messages.AgentSlashForkDesc,
 			offered: func(s agentSlashScope) bool { return s.hasSession && !s.botChat && !s.hiddenChild },
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				if args.Blk.SessionID != "" {
 					a.AgentForkSession(args.Blk.SessionID, "")
 				}
@@ -133,7 +133,7 @@ func init() {
 			id:      AgentSlashRollback,
 			desc:    locales.Messages.AgentSlashRollbackDesc,
 			offered: func(s agentSlashScope) bool { return s.hasSession && !s.botChat },
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				a.agentExecuteSlashRollback(args.Blk)
 			},
 		},
@@ -162,7 +162,7 @@ func init() {
 			keywords:     "flow loop nodes",
 			offered:      func(s agentSlashScope) bool { return s.workflow },
 			opensSurface: true,
-			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+			run: func(a *Controller, args AgentComposerTriggerArgs) {
 				a.useWorkflowCommand(args.Blk, args.Pv)
 			},
 		},
@@ -192,18 +192,18 @@ func agentSlashPartner(before string) (AgentSlashCmdID, bool) {
 }
 
 // acceptBuiltinSlashCommand does what choosing cmd in the popup does.
-func (a *Controller) acceptBuiltinSlashCommand(c *ui.Context, cmd agentSlashCommand, args AgentComposerTriggerArgs) {
+func (a *Controller) acceptBuiltinSlashCommand(cmd agentSlashCommand, args AgentComposerTriggerArgs) {
 	if cmd.takesArgument {
 		args.Pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 			Start: args.Trig.Start,
 			End:   args.Trig.End,
 			Text:  "/" + string(cmd.id) + " ",
 		}
-		args.Pv.CompFocus.ComposerHandle.Focus(c)
+		args.Pv.FocusComposer()
 	} else {
 		args.Pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 	}
 	if cmd.run != nil {
-		cmd.run(a, c, args)
+		cmd.run(a, args)
 	}
 }

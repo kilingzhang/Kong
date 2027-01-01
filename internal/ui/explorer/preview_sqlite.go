@@ -6,12 +6,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/previewfmt"
-	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/previewfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 type (
@@ -23,180 +24,140 @@ func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
 	return previewfmt.LoadSQLite(ctx, path)
 }
 
-type sqlitePreviewViewArgs struct {
-	t       *ui.Theme
-	p       kit.Palette
-	tx      locales.Messages
-	blockID string
-	path    string
-	data    *sqlitePreviewData
-	state   *sqliteUIState
-}
-
-func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewViewArgs) {
-	p, tx, blockID, data, state :=
-		args.p, args.tx, args.blockID, args.data, args.state
-	if data != nil && data.Err != "" {
-		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() {
-			ui.Text(c, pathfmt.ShortenHomeInText(data.Err)).TextColor(p.Danger).FontSize(kit.FontLabel).Selectable()
-		})
-		return
-	}
-	if data == nil || len(data.Tables) == 0 {
-		ex.renderEmptyCard(c, p, tx, kit.FileTableIcon, tx.FilePreviewSQLiteEmpty(), "", nil)
-		return
-	}
-	if state == nil {
-		return
-	}
-	if state.Selected < 0 || state.Selected >= len(data.Tables) {
-		state.Selected = 0
-	}
-	services := c.Services()
-	ui.Column(c.Key("sqlite-" + blockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).Children(func() {
-			ui.Text(c, tx.FilePreviewSQLiteTables()).TextColor(p.Text).FontSize(kit.FontLabel)
-			ui.Box(c).Grow(1)
-			ui.Text(c, tx.FilePreviewSQLiteReadOnly()).TextColor(p.Muted).FontSize(kit.FontCaption)
-		})
-		ui.Row(c).FillWidth().Wrap().Padding(4, 12).Gap(4).Children(func() {
-			for i, table := range data.Tables {
-				b := ui.ButtonBase(c.Key("sqlite-table-"+blockID+"-"+strconv.Itoa(i))).Padding(4, 8).Radius(6).Label(table.Name)
-				if state.Selected == i {
-					b.Background(p.AccentContainer)
-				} else {
-					b.Background(p.SurfaceSubtle)
-				}
-				b.Children(func() { ui.Text(c, table.Name).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine() })
-				b.OnClick(func() { state.Selected = i; state.Scroll = ui.ScrollState{}; services.Invalidate() })
-			}
-		})
-		table := data.Tables[state.Selected]
-		ui.Column(c).FillWidth().Padding(4, 12).Gap(5).Shrink(0).Children(func() {
-			ui.Text(c, tx.FilePreviewSQLiteSchema()).FontSize(kit.FontCaption).TextColor(p.Muted)
-			ui.Text(c, table.Schema).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(p.Muted).
-				Background(p.SurfaceSubtle).Padding(8).FillWidth().MinWidth(0)
-			ui.Text(c, tx.FilePreviewSQLiteRows(table.RowCount)).FontSize(kit.FontCaption).TextColor(p.Muted)
-			if table.Err != "" {
-				ui.Text(c, pathfmt.ShortenHomeInText(table.Err)).TextColor(p.Danger).Background(p.Danger.Alpha(0.08)).Padding(8).Selectable()
-			}
-		})
-		if table.Err != "" {
+// sqlite shows the tables of a database, and of the one picked how it is made
+// and its first rows.
+func (d *preview) sqlite() {
+	p, tx, rv := d.p, d.tx, &d.fp.richView
+	live.View(func() {
+		data, state := live.Which(func() *sqlitePreviewData { return rv.sqliteData }), &rv.sqliteUI
+		switch {
+		case data != nil && data.Err != "":
+			ui.Text(pathfmt.ShortenHomeInText(data.Err)).Key("sqlite-error-"+d.id).Selectable().Style(s.Width(s.Fill), s.Padding(12), s.FontSize(kit.FontLabel), s.TextColor(p.Danger),
+				s.Background(p.Danger.Alpha(0.08)), s.BorderWidth(0.5), s.BorderColor(p.Danger.Alpha(0.3)))
+			return
+		case data == nil || len(data.Tables) == 0:
+			kit.RenderFilePreviewEmptyCard(p, kit.FileTableIcon, tx.FilePreviewSQLiteEmpty(), "", nil)
 			return
 		}
-		type sqliteColCacheKey struct{ blockID string }
-		type sqliteColCache struct {
-			data    *sqlitePreviewData
-			sel     int
-			cols    int
-			rows    int
-			rowH    float32
-			widths  []float32
-			numeric []bool
-		}
-		colCache := ui.Local(c.Root(), sqliteColCacheKey{blockID: blockID}, func() sqliteColCache {
-			return sqliteColCache{}
-		})
-		if colCache.data != data || colCache.sel != state.Selected || colCache.cols != len(table.Columns) || colCache.rows != len(table.Rows) {
-			widths := make([]float32, len(table.Columns))
-			numeric := make([]bool, len(table.Columns))
-			for i, name := range table.Columns {
-				n := utf8.RuneCountInString(name)
-				num, total := 0, 0
-				for _, row := range table.Rows {
-					if i < len(row) {
-						value := previewfmt.SQLiteDisplay(row[i])
-						n = max(n, utf8.RuneCountInString(value))
-						if strings.TrimSpace(value) != "" {
-							total++
-							if _, err := strconv.ParseFloat(value, 64); err == nil {
-								num++
-							}
-						}
-					}
-				}
-				widths[i] = min(float32(max(n, 6))*7+16, 320)
-				numeric[i] = total > 0 && num*10 >= total*9
-			}
-			colCache.data = data
-			colCache.sel = state.Selected
-			colCache.cols = len(table.Columns)
-			colCache.rows = len(table.Rows)
-			colCache.widths = widths
-			colCache.numeric = numeric
-		}
-		widths := colCache.widths
-		numeric := colCache.numeric
-		renderRow := func(values []string, header bool, index int) ui.Element {
-			row := ui.Row(c).MinWidthPercent(100).Gap(0)
-			if header {
-				row.Background(p.SurfaceSubtle)
-			} else if index%2 == 1 {
-				row.Background(p.SurfaceSubtle.Alpha(0.3))
-			}
-			row.Children(func() {
-				for i, value := range values {
-					if i >= len(widths) {
-						break
-					}
-					if i > 0 {
-						ui.Box(c).Width(0.5).Shrink(0).Background(p.Border.Alpha(0.55))
-					}
-					cell := ui.Text(c, previewfmt.SQLiteDisplay(value)).Width(widths[i]).Shrink(0).Padding(5, 8).
-						Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontLabel)).SingleLine().Ellipsis("…")
-					if header {
-						cell.FontWeight(kit.WeightStrong).TextColor(p.Muted)
-					} else {
-						cell.TextColor(p.Text)
-						if numeric[i] {
-							cell.TextAlign(ui.End).FontFeatures("tnum")
-						}
-					}
+		selected := func() int { return pick(state.Selected >= 0 && state.Selected < len(data.Tables), state.Selected, 0) }
+		ui.Column().Key("sqlite-"+d.id).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.NoShrink(true)).Children(func() {
+				ui.Text(tx.FilePreviewSQLiteTables()).Style(s.TextColor(p.Text), s.FontSize(kit.FontLabel))
+				ui.Box().Style(s.Grow(1))
+				ui.Text(tx.FilePreviewSQLiteReadOnly()).Style(s.TextColor(p.Muted), s.FontSize(kit.FontCaption))
+			})
+			ui.Row().Style(s.Wrap(true), s.Padding(4, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
+				for i, table := range data.Tables {
+					d.pickChip("sqlite-table-"+strconv.Itoa(i)+"-", table.Name, func() bool { return selected() == i }, func() {
+						state.Selected, state.Scroll = i, new(ui.ScrollState)
+					}).Children(func() { line(table.Name, kit.FontCaption, s.TextColor(p.Text)) })
 				}
 			})
-			return row
-		}
-		sc := ui.ScrollBoth(c.Key("sqlite-scroll-" + blockID + "-" + strconv.Itoa(state.Selected))).FillWidth().Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
-		scViewH := kit.ScrollViewH(c, sc)
-		rowH := colCache.rowH
-		if rowH < 20 {
-			rowH = max(float32(25), ex.host.ScaledCardMonoFont(kit.FontLabel)*1.4+10)
-		}
-		sc.Children(func() {
-			kit.FillScrollViewWidth(ui.Column(c), sc).Padding(8, 12).Children(func() {
-				tableBox := ui.Column(c).FillWidth().MinWidth(0).Radius(8).Clip().Border(0.5, p.Border)
-				tableBox.Children(func() {
-					renderRow(table.Columns, true, 0)
-					ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-					firstRow, lastRow := 0, len(table.Rows)
-					var topPadH, botPadH float32
-					if len(table.Rows) > 40 {
-						var active bool
-						firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 34, rowH, 0, len(table.Rows), max(float32(220), scViewH*0.5))
-						if active && firstRow == lastRow && topPadH > 0 {
-							ui.Box(c.Key("sqlite-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-							return
-						}
-					}
-					if topPadH > 0 {
-						ui.Box(c.Key("sqlite-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-					}
-					measured := false
-					for i := firstRow; i < lastRow; i++ {
-						rEl := renderRow(table.Rows[i], false, i)
-						if !measured {
-							if h := rEl.LayoutBounds().H; h >= 20 && h <= 64 {
-								colCache.rowH = h
-								measured = true
-							}
-						}
-					}
-					if botPadH > 0 {
-						ui.Box(c.Key("sqlite-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
-					}
-				})
-			})
+			live.From(selected, func(i int) { d.sqliteTable(&data.Tables[i], state.Scroll) })
 		})
-		kit.BackSwipeSideways(c, "sqlite-back-"+blockID, &state.Scroll)
+	})
+}
+
+// pickChip is a button of a row of which one is picked.
+func (d *preview) pickChip(key, name string, on func() bool, choose func()) ui.Element {
+	on = live.Of(on)
+	return ui.ButtonBase().Key(key+d.id).Label(name).AccessSelected(on).OnClick(choose).
+		Style(s.Padding(4, 8), s.Radius(6), s.Gap(4), s.Background(d.p.SurfaceSubtle), kit.Holds(on, s.Background(d.p.AccentContainer)))
+}
+
+func (d *preview) sqliteTable(table *previewfmt.SQLiteTable, scroll *ui.ScrollState) {
+	p, tx := d.p, d.tx
+	ui.Column().Style(s.Padding(4, 12), s.Gap(5), s.NoShrink(true)).Children(func() {
+		ui.Text(tx.FilePreviewSQLiteSchema()).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+		ui.Text(table.Schema).Style(d.code(kit.FontCaption), s.TextColor(p.Muted), s.Background(p.SurfaceSubtle), s.Padding(8), s.MinWidth(0))
+		ui.Text(tx.FilePreviewSQLiteRows(table.RowCount)).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+		if table.Err != "" {
+			ui.Text(pathfmt.ShortenHomeInText(table.Err)).Selectable().Style(s.TextColor(p.Danger), s.Background(p.Danger.Alpha(0.08)), s.Padding(8))
+		}
+	})
+	if table.Err != "" {
+		return
+	}
+	columns := sqliteColumns(table)
+	width := float32(2 * sqliteMargin)
+	for i, col := range columns {
+		width += col.width + pick[float32](i > 0, 0.5, 0)
+	}
+	// The names of the columns are the row above the first.
+	rows := make([]int, len(table.Rows)+1)
+	for i := range rows {
+		rows[i] = i - 1
+	}
+	ui.Box().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) { d.sqliteRow(table, columns, i) }).
+			EstimatedRowHeight(d.ex.host.ScaledCardMonoFont(kit.FontLabel)*1.4+10).RowWidth(width).
+			Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Padding(8, 0))
+		list.Key("sqlite-scroll-" + d.id).TrackScroll(scroll)
+		kit.BackSwipeSideways(scroll)
+	})
+}
+
+const sqliteMargin = 12
+
+type sqliteColumn struct {
+	width   float32
+	numeric bool
+}
+
+// sqliteColumns are as wide as their longest value, up to a point.
+func sqliteColumns(table *previewfmt.SQLiteTable) []sqliteColumn {
+	columns := make([]sqliteColumn, len(table.Columns))
+	for i, name := range table.Columns {
+		longest, numbers, filled := utf8.RuneCountInString(name), 0, 0
+		for _, row := range table.Rows {
+			if i >= len(row) {
+				continue
+			}
+			value := previewfmt.SQLiteDisplay(row[i])
+			longest = max(longest, utf8.RuneCountInString(value))
+			if strings.TrimSpace(value) == "" {
+				continue
+			}
+			filled++
+			if _, err := strconv.ParseFloat(value, 64); err == nil {
+				numbers++
+			}
+		}
+		columns[i] = sqliteColumn{min(float32(max(longest, 6))*7+16, 320), filled > 0 && numbers*10 >= filled*9}
+	}
+	return columns
+}
+
+// sqliteRow draws row i in its part of the frame around the table, or the names
+// of the columns for the one before the first.
+func (d *preview) sqliteRow(table *previewfmt.SQLiteTable, columns []sqliteColumn, i int) {
+	p, head, last := d.p, i < 0, i == len(table.Rows)-1
+	values, bg := table.Columns, p.SurfaceSubtle
+	if !head {
+		values, bg = table.Rows[i], s.Transparent
+		if i%2 == 1 {
+			bg = p.SurfaceSubtle.Alpha(0.3)
+		}
+	}
+	top, bottom := pick[float32](head, 8, 0), pick[float32](last, 8, 0)
+	ui.Box().Style(s.Width(s.Fill), s.Padding(0, sqliteMargin)).Children(func() {
+		ui.Row().Style(s.Align(s.Stretch), s.Overflow(s.Clip), s.Background(bg), s.BorderColor(p.Border), s.Radius(top, top, bottom, bottom),
+			s.BorderWidth(pick[float32](head, 0.5, 0), 0.5, pick[float32](head || last, 0.5, 0), 0.5)).Children(func() {
+			for j, value := range values {
+				if j >= len(columns) {
+					break
+				}
+				if j > 0 {
+					ui.Box().Style(s.Width(0.5), s.NoShrink(true), s.Background(p.Border.Alpha(0.55)))
+				}
+				cell := line(previewfmt.SQLiteDisplay(value), 0, d.code(kit.FontLabel), s.Width(columns[j].width), s.NoShrink(true), s.Padding(5, 8), s.TextColor(p.Text))
+				switch {
+				case head:
+					cell.Style(s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted))
+				case columns[j].numeric:
+					cell.Style(s.TextAlign(s.End), s.FontFeatures("tnum"))
+				}
+			}
+		})
 	})
 }

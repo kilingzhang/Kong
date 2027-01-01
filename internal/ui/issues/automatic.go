@@ -5,11 +5,13 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -66,9 +68,9 @@ func (st *autoState) card(id int) *autoCard {
 	return nil
 }
 
-func (st *autoState) add(s agentproto.IssueStretch) *autoCard {
+func (st *autoState) add(part agentproto.IssueStretch) *autoCard {
 	st.lastID++
-	cd := &autoCard{id: st.lastID, IssueStretch: s, fresh: s.Issue.ID == "" && s.Issue.Title != ""}
+	cd := &autoCard{id: st.lastID, IssueStretch: part, fresh: part.Issue.ID == "" && part.Issue.Title != ""}
 	st.cards = append(st.cards, cd)
 	slices.SortStableFunc(st.cards, func(a, b *autoCard) int { return a.From - b.From })
 	return cd
@@ -130,21 +132,21 @@ func (st *autoState) accepted(now *agentproto.IssueBinding) agentproto.IssueAcce
 	in := agentproto.IssueAcceptInput{Home: st.home}
 	later := st.laterChoice(now)
 	for _, cd := range st.cards {
-		s := cd.IssueStretch
-		s.Span, s.Chats = st.got.Span(s.From, s.To), nil
-		s.Issue.Title = strings.TrimSpace(s.Issue.Title)
-		s.Linked = cd.linked()
+		part := cd.IssueStretch
+		part.Span, part.Chats = st.got.Span(part.From, part.To), nil
+		part.Issue.Title = strings.TrimSpace(part.Issue.Title)
+		part.Linked = cd.linked()
 		if cd.worksOn() {
-			for _, l := range st.got.LinksIn(s.Span) {
+			for _, l := range st.got.LinksIn(part.Span) {
 				switch off := st.off[l.Key()]; {
 				case l.Kind == agentproto.ResourceSession && !off:
-					s.Chats = append(s.Chats, l.Resource)
+					part.Chats = append(part.Chats, l.Resource)
 				case l.Kind == agentproto.ResourceCommit && off && !slices.Contains(in.Except, l.ID):
 					in.Except = append(in.Except, l.ID)
 				}
 			}
 		}
-		if in.Stretches = append(in.Stretches, s); cd.id == later {
+		if in.Stretches = append(in.Stretches, part); cd.id == later {
 			in.Later = len(in.Stretches)
 		}
 	}
@@ -187,8 +189,8 @@ func (ctl *Controller) readChat(sessionID string) {
 			return
 		}
 		st.got = &got
-		for _, s := range got.Stretches {
-			st.add(s)
+		for _, part := range got.Stretches {
+			st.add(part)
 		}
 	})
 }
@@ -213,8 +215,8 @@ func (ctl *Controller) acceptAutomatic(tx locales.Messages, sess agentproto.Sess
 		}
 		st.undo = &undo
 		made := slices.Clone(undo.Made)
-		for _, s := range in.Stretches {
-			ref := s.Issue
+		for _, part := range in.Stretches {
+			ref := part.Issue
 			if ref.ID == "" {
 				i := slices.IndexFunc(made, func(m agentproto.IssueRef) bool { return m.Title == ref.Title })
 				if i < 0 {
@@ -245,105 +247,135 @@ func (ctl *Controller) undoAutomatic(sessionID string) {
 	})
 }
 
+// found is what Kong found for a chat while it is drawn.
+type found struct {
+	*pen
+	a  ChatArgs
+	id string
+	st *autoState
+}
+
 // RenderAutomatic draws what Kong found for a chat, as a tab beside it.
-func (ctl *Controller) RenderAutomatic(c *ui.Context, a ChatArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	st := ctl.auto(a.Session.ID)
-	ui.Column(c.Key("issue-auto-" + a.Session.ID)).Fill().MinHeight(0).Label(d.tx.IssueLinkAutomatically()).Children(func() {
-		switch {
-		case st.undo != nil:
-			d.autoDone(c, &a, st)
-		case st.got != nil:
-			d.autoCards(c, &a, st)
-		default:
-			d.autoStart(c, &a, st)
-		}
+func (ctl *Controller) RenderAutomatic(a ChatArgs) {
+	d := ctl.pen(a.Args)
+	type tab struct {
+		id string
+		st *autoState
+		// done says that it was linked, and asked that Kong made its proposal.
+		done, asked bool
+	}
+	live.From(func() tab {
+		id := a.Now().Session.ID
+		st := ctl.auto(id)
+		return tab{id, st, st.undo != nil, st.got != nil}
+	}, func(now tab) {
+		f := found{d, a, now.id, now.st}
+		ui.Column().Key("issue-auto-"+now.id).Style(wide, s.Height(s.Fill), s.MinHeight(0)).Label(d.tx.IssueLinkAutomatically()).Children(func() {
+			switch {
+			case now.done:
+				f.done()
+			case now.asked:
+				f.cards()
+			default:
+				f.start()
+			}
+		})
 	})
 }
 
-// autoStart is the tab while there is no proposal: before the user asks for
-// one, while Kong reads, and when that failed.
-func (d *pen) autoStart(c *ui.Context, a *ChatArgs, st *autoState) {
-	tx := d.tx
-	ui.Column(c.Key("start")).FillWidth().Grow(1).Padding(0, 28, 60, 28).Gap(10).Center().Children(func() {
-		ui.Box(c.Key("mark")).Size(28, 28).Center().Children(func() {
-			if st.reading {
-				kit.RenderPixelOrbitSpinner(c, 20, d.th.Dark, d.p, d.still)
+// start is the tab while there is no proposal: before the user asks for one,
+// while Kong reads, and when that failed.
+func (f found) start() {
+	tx, st, host := f.tx, f.st, f.ctl.host
+	type standing struct {
+		reading, failed, noModel bool
+		fault                    string
+	}
+	home := func() string { return host.ChatLink(f.a.Now().Session).Device }
+	read := func() { f.ctl.readChat(f.id) }
+	ui.Column().Style(wide, s.Grow(1), s.Padding(0, 28, 60, 28), s.Gap(10), centre).Children(func() {
+		live.From(func() standing {
+			if st.reading || st.err == nil {
+				return standing{reading: st.reading}
+			}
+			at := standing{failed: true, noModel: agentchat.NoModel(st.err), fault: host.FormatError(st.err)}
+			if at.noModel {
+				at.fault = tx.IssueAutoNoModel(host.DeviceLabel(home()))
+			}
+			return at
+		}, func(at standing) {
+			ui.Box().Style(square(28)).Children(func() {
+				if at.reading {
+					kit.RenderPixelOrbitSpinner(20, f.th.Dark, f.p, f.still)
+					return
+				}
+				kit.AgentSparkIcon.DrawView(22, f.p.Accent, sfsymbols.Medium, true)
+			})
+			head, text := tx.IssueLinkAutomatically(), tx.IssueAutoText()
+			switch {
+			case at.reading:
+				head, text = tx.IssueAutoReading(), tx.IssueAutoReadingText()
+			case at.failed:
+				head, text = tx.IssueAutoFailed(), at.fault
+			}
+			f.text(head, kit.FontHeading, kit.WeightStrong, f.p.Text).Style(s.TextAlign(s.Center), s.MarginTop(4))
+			f.text(text, kit.FontBody, kit.WeightRegular, f.tones.Secondary).Style(s.LineHeight(1.5), s.TextAlign(s.Center), s.MaxWidth(320))
+			if at.reading {
 				return
 			}
-			kit.AgentSparkIcon.DrawView(c, 22, d.p.Accent, sfsymbols.Medium, true)
-		})
-		head, text := tx.IssueLinkAutomatically(), tx.IssueAutoText()
-		switch {
-		case st.reading:
-			head, text = tx.IssueAutoReading(), tx.IssueAutoReadingText()
-		case st.err != nil:
-			head, text = tx.IssueAutoFailed(), d.ctl.host.FormatError(st.err)
-			if agentchat.NoModel(st.err) {
-				text = tx.IssueAutoNoModel(d.ctl.host.DeviceLabel(d.ctl.host.ChatLink(a.Session).Device))
-			}
-		}
-		d.text(c, head, kit.FontHeading, kit.WeightStrong, d.p.Text).TextAlign(ui.Center).Margin(4, 0, 0, 0)
-		d.text(c, text, kit.FontBody, kit.WeightRegular, d.tones.Secondary).LineHeight(1.5).TextAlign(ui.Center).MaxWidth(320)
-		if st.reading {
-			return
-		}
-		read := func() { d.ctl.readChat(a.Session.ID) }
-		ui.Row(c.Key("go")).Gap(8).Margin(8, 0, 0, 0).Children(func() {
-			switch {
-			case st.err == nil:
-				d.accent(c, "read", tx.IssueAutoRead(), "", false, true).OnClick(read)
-			case agentchat.NoModel(st.err):
-				d.quiet(c, "again", tx.IssueReadAgain()).OnClick(read)
-				d.accent(c, "provider", tx.IssueSetUpModel(), "", false, true).OnClick(func() { d.ctl.host.OpenProviders(d.ctl.host.ChatLink(a.Session).Device) })
-			default:
-				d.accent(c, "again", tx.IssueReadAgain(), "", false, true).OnClick(read)
-			}
+			ui.Row().Style(s.Gap(8), s.MarginTop(8)).Children(func() {
+				switch {
+				case !at.failed:
+					f.accent("read", tx.IssueAutoRead(), "", nil, nil).OnClick(read)
+				case at.noModel:
+					f.quiet("again", tx.IssueReadAgain()).OnClick(read)
+					f.accent("provider", tx.IssueSetUpModel(), "", nil, nil).OnClick(func() { host.OpenProviders(home()) })
+				default:
+					f.accent("again", tx.IssueReadAgain(), "", nil, nil).OnClick(read)
+				}
+			})
 		})
 	})
 }
 
-// autoCards is the proposal, for the user to change and to accept.
-func (d *pen) autoCards(c *ui.Context, a *ChatArgs, st *autoState) {
-	p, tx := d.p, d.tx
-	ui.Scroll(c.Key("cards")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("col")).FillWidth().Padding(18, 16, 18, 16).Gap(12).Children(func() {
-			ui.Column(c.Key("head")).FillWidth().Gap(4).Children(func() {
-				ui.Row(c.Key("title")).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.AgentSparkIcon.DrawView(c, 14, p.Accent, sfsymbols.Medium, true).Shrink(0)
-					d.line(c, tx.IssueAutoHead(), kit.FontHeading, kit.WeightStrong, p.Text)
+// cards is the proposal, for the user to change and to accept.
+func (f found) cards() {
+	p, tx, st := f.p, f.tx, f.st
+	ui.ScrollView().Key("cards").Style(wide, s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(wide, s.Padding(18, 16, 18, 16), s.Gap(12)).Children(func() {
+			ui.Column().Style(wide, s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Gap(8), middle).Children(func() {
+					kit.AgentSparkIcon.DrawView(14, p.Accent, sfsymbols.Medium, true).Style(stays)
+					f.line(tx.IssueAutoHead(), kit.FontHeading, kit.WeightStrong, p.Text)
 				})
-				d.text(c, tx.IssueAutoWasRead(len(st.got.Turns), st.got.Files, len(st.got.Commits)), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.5)
+				f.text(tx.IssueAutoWasRead(len(st.got.Turns), st.got.Files, len(st.got.Commits)), kit.FontLabel, kit.WeightRegular, f.tones.Secondary).Style(s.LineHeight(1.5))
 			})
 			if len(st.got.Silent) > 0 {
-				var names []string
-				for _, id := range st.got.Silent {
-					names = append(names, d.ctl.host.DeviceLabel(id))
-				}
-				d.text(c, tx.IssueAutoSilent(strings.Join(names, tx.IssueListComma())), kit.FontLabel, kit.WeightRegular, d.p.Warning).LineHeight(1.5)
+				f.text(live.Of(func() string {
+					var names []string
+					for _, id := range st.got.Silent {
+						names = append(names, f.ctl.host.DeviceLabel(id))
+					}
+					return tx.IssueAutoSilent(strings.Join(names, tx.IssueListComma()))
+				}), kit.FontLabel, kit.WeightRegular, p.Warning).Style(s.LineHeight(1.5))
 			}
-			if len(st.got.Stretches) == 0 && len(st.cards) == 0 {
-				d.text(c, tx.IssueAutoNothing(), kit.FontBody, kit.WeightRegular, p.Text).LineHeight(1.5).Margin(4, 0)
-			}
-			for _, cd := range st.cards {
-				d.autoCard(c, a, st, cd)
-			}
-			add := ui.ButtonBase(c.Key("add")).Height(d.reach(28)).Padding(0, 8).Radius(8).Gap(8).AlignItems(ui.Center).Shrink(0).AlignSelf(ui.Start).KeepFocus().Label(tx.IssueAutoAdd())
-			if kit.TouchHover(c, add) {
-				add.Background(p.Hover)
-			}
-			add.Children(func() {
-				kit.NewTabIcon.StandardView(c, d.tones.Secondary)
-				d.line(c, tx.IssueAutoAdd(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+			live.Show(func() bool { return len(st.got.Stretches) == 0 && len(st.cards) == 0 }, func() {
+				f.text(tx.IssueAutoNothing(), kit.FontBody, kit.WeightRegular, p.Text).Style(s.LineHeight(1.5), s.Margin(4, 0))
+			})
+			live.Each(func() []*autoCard { return st.cards }, func(cd *autoCard) int { return cd.id }, func(_ int, now func() *autoCard) { f.card(ui.Untrack(now)) })
+			label := tx.IssueAutoAdd()
+			ui.ButtonBase().Key("add").Style(s.Height(kit.TouchReach(28)), s.Padding(0, 8), s.Radius(8), s.Gap(8), middle, stays, s.AlignSelf(s.Start), kit.Hovered(s.Background(p.Hover))).KeepFocus().Label(label).Children(func() {
+				kit.NewTabIcon.StandardView(f.tones.Secondary)
+				f.line(label, kit.FontLabel, kit.WeightMedium, f.tones.Secondary)
 			}).OnClick(func() {
 				from, to := st.freeTurns()
 				cd := st.add(agentproto.IssueStretch{From: from, To: to, Relation: agentproto.RelationWorksOn})
 				cd.byHand = true
-				d.ctl.openMenu(d.autoKey(a, cd, "task"))
+				f.ctl.openMenu(f.key(cd, "task"))
 			})
 		})
 	})
-	d.autoFoot(c, a, st)
+	f.foot()
 }
 
 // freeTurns are the first turns in a row that no card has, or all of them.
@@ -369,37 +401,49 @@ func (st *autoState) freeTurns() (from, to int) {
 	return from, n
 }
 
-func (d *pen) autoKey(a *ChatArgs, cd *autoCard, what string) string {
-	return "auto:" + a.Session.ID + ":" + itoa(int64(cd.id)) + ":" + what
+// key names a menu of a card.
+func (f found) key(cd *autoCard, what string) string {
+	return "auto:" + f.id + ":" + itoa(int64(cd.id)) + ":" + what
 }
 
 // choice is a button that shows a choice and opens the others.
-func (d *pen) choice(c *ui.Context, key, menu, label string, body func()) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(30)).Padding(0, 9).Radius(8).Gap(7).AlignItems(ui.Center).MinWidth(0).KeepFocus().Role(ui.RolePopUpButton).Label(label).
-		Background(d.p.Text.Alpha(.05))
-	if b.Pressed() || kit.TouchHover(c, b) || d.ctl.menu(menu).open {
-		b.Background(d.p.Text.Alpha(.085))
-	}
-	return b.Children(func() {
+func (d *pen) choice[L ui.StringValue](key string, label L, o picker, body func()) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(30)), s.Padding(0, 9), s.Radius(8), s.Gap(7), middle, s.MinWidth(0), s.Background(d.p.Text.Alpha(.05)), lit(s.Background(d.p.Text.Alpha(.085))),
+		kit.Holds(func() bool { return d.ctl.menuOpen(o.key) }, s.Background(d.p.Text.Alpha(.085)))).KeepFocus().Role(ui.RolePopUpButton).Label(label)
+	b.Children(func() {
 		body()
-		kit.WSChevronDownIcon.StandardView(c, d.tones.Tertiary).Shrink(0)
-	}).OnClick(func() { d.ctl.openMenu(menu) })
+		kit.WSChevronDownIcon.StandardView(d.tones.Tertiary).Style(stays)
+	})
+	d.opener(b, o)
+	return b
 }
 
 // taskWords shows a task in a choice: its name, and its title in quiet text.
-func (d *pen) taskWords(c *ui.Context, ref agentproto.IssueRef, fresh bool) {
-	kit.TaskIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-	if ref.ID == "" {
-		word, tone := d.tx.IssuesNew(), d.p.Text
-		if !fresh {
-			word, tone = d.tx.IssueAutoChoose(), d.tones.Tertiary
-		}
-		d.line(c, word, kit.FontLabel, kit.WeightMedium, tone).Grow(1)
-		return
+// fresh says that it is a new one.
+func (d *pen) taskWords(of func() (ref agentproto.IssueRef, fresh bool)) {
+	type words struct {
+		name, title string
+		fresh       bool
 	}
-	ct := chatTask{ref: ref, t: d.ctl.look.byID[ref.ID]}
-	d.line(c, d.refName(ct), kit.FontLabel, kit.WeightMedium, d.p.Text).FontFeatures("tnum").Shrink(0)
-	d.line(c, d.refTitle(ct), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
+	live.From(func() words {
+		ref, fresh := of()
+		if ref.ID == "" {
+			return words{fresh: fresh}
+		}
+		ct := d.ctl.refTask(d.tx, ref)
+		return words{name: d.refName(ct), title: d.refTitle(ct)}
+	}, func(w words) {
+		kit.TaskIcon.DrawView(12, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+		switch {
+		case w.name != "":
+			d.line(w.name, kit.FontLabel, kit.WeightMedium, d.p.Text).Style(digits, stays)
+			d.line(w.title, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.Grow(1), gives)
+		case w.fresh:
+			d.line(d.tx.IssuesNew(), kit.FontLabel, kit.WeightMedium, d.p.Text).Style(s.Grow(1))
+		default:
+			d.line(d.tx.IssueAutoChoose(), kit.FontLabel, kit.WeightMedium, d.tones.Tertiary).Style(s.Grow(1))
+		}
+	})
 }
 
 func (d *pen) turnsWord(from, to int) string {
@@ -409,121 +453,125 @@ func (d *pen) turnsWord(from, to int) string {
 	return d.tx.IssueAutoTurns(from, to)
 }
 
-func (d *pen) autoCard(c *ui.Context, a *ChatArgs, st *autoState, cd *autoCard) {
-	p, tx, ctl := d.p, d.tx, d.ctl
-	ctl.tasks(tx)
-	ui.Column(c.Key(cd.id)).FillWidth().Radius(14).Padding(10, 10, 12, 12).Gap(8).Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			d.turnsChoice(c, a, st, cd)
-			d.line(c, cd.Name, kit.FontBody, kit.WeightStrong, p.Text).Grow(1).Shrink(1).MinWidth(0)
-			switch {
-			case cd.byHand:
-			case cd.linked():
-				d.tag(c, "sure", tx.IssueAutoLinked())
-			case cd.Sure:
-				d.tint(c, "sure", tx.IssueAutoSure(), p.Success)
-			default:
-				d.tint(c, "sure", tx.IssueAutoUnsure(), p.Warning)
+func (f found) card(cd *autoCard) {
+	p, tx, st := f.p, f.tx, f.st
+	ui.Column().Style(wide, s.Radius(14), s.Padding(10, 10, 12, 12), s.Gap(8), s.Background(p.SurfaceRaised), s.BorderWidth(1), s.BorderColor(p.Border)).Children(func() {
+		ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+			f.turns(cd)
+			f.line(cd.Name, kit.FontBody, kit.WeightStrong, p.Text).Style(s.Grow(1), gives)
+			if !cd.byHand {
+				live.From(cd.linked, func(linked bool) {
+					switch {
+					case linked:
+						f.tag(tx.IssueAutoLinked())
+					case cd.Sure:
+						f.tint(tx.IssueAutoSure(), p.Success)
+					default:
+						f.tint(tx.IssueAutoUnsure(), p.Warning)
+					}
+				})
 			}
-			d.iconButton(c, "drop", crossIcon, 24, 12, tx.IssueAutoDrop(), d.tones.Secondary).OnClick(func() {
-				st.cards = slices.DeleteFunc(st.cards, func(o *autoCard) bool { return o == cd })
+			f.iconButton("drop", crossIcon, 24, 12, tx.IssueAutoDrop(), f.tones.Secondary).OnClick(func() {
+				st.cards = slices.DeleteFunc(slices.Clone(st.cards), func(o *autoCard) bool { return o == cd })
 			})
 		})
-		ui.Row(c.Key("what")).FillWidth().Gap(6).Children(func() {
-			menu := d.autoKey(a, cd, "task")
-			b := d.choice(c, "task", menu, tx.IssueKindTask(), func() { d.taskWords(c, cd.Issue, cd.fresh) }).Grow(1).Basis(0)
-			d.picker(c, b, d.autoTaskPicker(c, menu, a, cd))
-			menu = d.autoKey(a, cd, "relation")
-			word := relationLabel(tx, cd.Relation)
-			b = d.choice(c, "relation", menu, tx.IssueRelation()+": "+word, func() { d.line(c, word, kit.FontLabel, kit.WeightMedium, p.Text) }).Shrink(0)
-			d.picker(c, b, picker{key: menu, title: tx.IssueRelation(), width: 200, end: true, items: func(string) []item {
+		ui.Row().Style(wide, s.Gap(6)).Children(func() {
+			f.choice("task", tx.IssueKindTask(), f.taskPicker(cd), func() {
+				f.taskWords(func() (agentproto.IssueRef, bool) { return cd.Issue, cd.fresh })
+			}).Style(s.Grow(1), s.Basis(0))
+			relation := live.Of(func() string { return relationLabel(tx, cd.Relation) })
+			f.choice("relation", func() string { return tx.IssueRelation() + ": " + relation() }, picker{key: f.key(cd, "relation"), title: tx.IssueRelation(), width: 200, end: true, items: func(string) []item {
 				var out []item
 				for _, r := range relationsOf(agentproto.ResourceSession) {
 					out = append(out, item{label: relationLabel(tx, r), check: r == cd.Relation, do: func() { cd.Relation, cd.changed = r, true }})
 				}
 				return out
-			}})
+			}}, func() { f.line(relation, kit.FontLabel, kit.WeightMedium, p.Text) }).Style(stays)
 		})
-		if cd.Issue.ID == "" && cd.fresh {
-			ui.TextInputBase(c.Key("title"), &cd.Issue.Title).FillWidth().Height(d.reach(30)).Padding(0, 10).Radius(8).FontSize(kit.FontBody).TextColor(p.Text).
-				Border(1, p.Text.Alpha(.12)).Placeholder(tx.IssueTitleHint()).PlaceholderColor(d.tones.Tertiary).Label(tx.IssueTitle())
+		live.Show(func() bool { return cd.Issue.ID == "" && cd.fresh }, func() {
+			ui.TextInputBase(live.Field(func() *string { return &cd.Issue.Title })).Placeholder(tx.IssueTitleHint()).Key("title").
+				Style(wide, s.Height(kit.TouchReach(30)), s.Padding(0, 10), s.Radius(8), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.12)), s.PlaceholderColor(f.tones.Tertiary)).
+				Label(tx.IssueTitle())
+		})
+		quiet := func(words string, tone s.Color) ui.Element {
+			return f.text(words, kit.FontLabel, kit.WeightRegular, tone).Style(s.LineHeight(1.5))
 		}
 		if cd.Why != "" {
-			d.text(c, cd.Why, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.5)
+			quiet(cd.Why, f.tones.Secondary)
 		}
 		if cd.Said != nil && cd.Said.Text != "" {
-			d.text(c, tx.IssueAutoSaid(cd.Said.Text), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.5).MaxLines(2)
+			quiet(tx.IssueAutoSaid(cd.Said.Text), f.tones.Tertiary).Style(s.MaxLines(2))
 		}
-		if o := st.clash(cd); o != nil {
-			d.text(c, tx.IssueAutoClash(d.turnsWord(max(o.From, cd.From), min(o.To, cd.To))), kit.FontLabel, kit.WeightRegular, p.Danger).LineHeight(1.5)
-		}
-		if !cd.worksOn() {
-			return
-		}
-		for _, l := range st.got.LinksIn(st.got.Span(cd.From, cd.To)) {
-			if cd.linked() && l.Kind == agentproto.ResourceCommit {
-				continue
+		live.From(func() string {
+			if o := st.clash(cd); o != nil {
+				return tx.IssueAutoClash(f.turnsWord(max(o.From, cd.From), min(o.To, cd.To)))
 			}
-			d.autoLink(c, st, l)
-		}
+			return ""
+		}, func(clash string) {
+			if clash != "" {
+				quiet(clash, p.Danger)
+			}
+		})
+		live.Each(func() []agentproto.ResourceLink {
+			if !cd.worksOn() {
+				return nil
+			}
+			return slices.DeleteFunc(slices.Clone(st.got.LinksIn(st.got.Span(cd.From, cd.To))), func(l agentproto.ResourceLink) bool {
+				return cd.linked() && l.Kind == agentproto.ResourceCommit
+			})
+		}, func(l agentproto.ResourceLink) string { return l.Key() }, func(_ string, now func() agentproto.ResourceLink) { f.link(live.Read(now)) })
 	})
 }
 
-// autoLink is a commit or a chat that comes with a stretch.
-func (d *pen) autoLink(c *ui.Context, st *autoState, l agentproto.ResourceLink) {
-	p, tx := d.p, d.tx
-	key := l.Key()
-	on := !st.off[key]
-	title, _ := d.linkWords(l, true)
-	row := ui.ButtonBase(c.Key("link-" + key)).FillWidth().Height(d.reach(24)).Gap(9).Justify(ui.Start).AlignItems(ui.Center).KeepFocus().FocusRing(false).
-		Role(ui.RoleCheckBox).Label(title).Checked(on)
-	row.Children(func() {
-		d.checkbox(c, "box", on)
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { linkIcon(l.Kind).DrawView(c, 13, d.tones.Tertiary, sfsymbols.Medium, true) })
-		tone := p.Text
-		if !on {
-			tone = d.tones.Tertiary
-		}
-		d.line(c, title, kit.FontLabel, kit.WeightRegular, tone).Grow(1).Shrink(1).MinWidth(0)
+// link is a commit or a chat that comes with a stretch.
+func (f found) link(l agentproto.ResourceLink) {
+	tx, key := f.tx, l.Key()
+	on := live.Of(func() bool { return !f.st.off[key] })
+	title := live.Of(func() string { title, _ := f.linkWords(l, true); return title })
+	ui.ButtonBase().Key("link-"+key).Style(wide, s.Height(kit.TouchReach(24)), s.Gap(9), s.Justify(s.Start), middle).KeepFocus().FocusRing(false).
+		Role(ui.RoleCheckBox).Label(title).Checked(on).Children(func() {
+		live.From(on, f.checkbox)
+		ui.Box().Style(square(16)).Children(func() { linkIcon(l.Kind).DrawView(13, f.tones.Tertiary, sfsymbols.Medium, true) })
+		f.line(title, kit.FontLabel, kit.WeightRegular, func() s.Color {
+			if on() {
+				return f.p.Text
+			}
+			return f.tones.Tertiary
+		}).Style(s.Grow(1), gives)
 		if len(l.ChangedSince) > 0 {
-			d.line(c, tx.IssueChangedSince(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
+			f.line(tx.IssueChangedSince(), kit.FontCaption, kit.WeightRegular, f.tones.Tertiary).Style(stays)
 		} else {
-			d.line(c, tx.IssueAutoCertain(), kit.FontCaption, kit.WeightMedium, p.Success).Shrink(0)
+			f.line(tx.IssueAutoCertain(), kit.FontCaption, kit.WeightMedium, f.p.Success).Style(stays)
 		}
-	})
-	row.OnClick(func() { st.off[key] = on })
+	}).OnClick(func() { f.st.off[key] = !f.st.off[key] })
 }
 
 // tint is a label in a colour.
-func (d *pen) tint(c *ui.Context, key any, label string, col ui.Color) {
-	ui.Box(c.Key(key)).Height(20).Padding(0, 7).Radius(6).Center().Shrink(0).Background(col.Alpha(.12)).Children(func() {
-		d.line(c, label, kit.FontCaption, kit.WeightMedium, col)
+func (d *pen) tint(label string, col s.Color) {
+	ui.Box().Style(s.Height(20), s.Padding(0, 7), s.Radius(6), centre, stays, s.Background(col.Alpha(.12))).Children(func() {
+		d.line(label, kit.FontCaption, kit.WeightMedium, col)
 	})
 }
 
-// turnsChoice shows the turns of a card. They are changed by their first and
-// their last one.
-func (d *pen) turnsChoice(c *ui.Context, a *ChatArgs, st *autoState, cd *autoCard) {
-	tx := d.tx
-	menu, word := d.autoKey(a, cd, "turns"), d.turnsWord(cd.From, cd.To)
-	b := ui.ButtonBase(c.Key("turns")).Height(d.reach(22)).Padding(0, 5).Margin(0, 0, 0, -5).Radius(6).AlignItems(ui.Center).Shrink(0).KeepFocus().
-		Role(ui.RolePopUpButton).Label(word).Tooltip(tx.IssueAutoTurnsHint())
-	if b.Pressed() || kit.TouchHover(c, b) || d.ctl.menu(menu).open {
-		b.Background(d.p.Text.Alpha(.06))
-	}
-	b.Children(func() { d.line(c, word, kit.FontCaption, kit.WeightMedium, d.tones.Tertiary).FontFeatures("tnum") })
-	b.OnClick(func() { d.ctl.openMenu(menu) })
+// turns shows the turns of a card. They are changed by their first and their
+// last one.
+func (f found) turns(cd *autoCard) {
+	tx, menu := f.tx, f.key(cd, "turns")
+	word := live.Of(func() string { return f.turnsWord(cd.From, cd.To) })
+	b := ui.ButtonBase().Key("turns").Style(s.Height(kit.TouchReach(22)), s.Padding(0, 5), s.MarginLeft(-5), s.Radius(6), middle, stays, lit(s.Background(f.p.Text.Alpha(.06))),
+		kit.Holds(func() bool { return f.ctl.menuOpen(menu) }, s.Background(f.p.Text.Alpha(.06)))).KeepFocus().Role(ui.RolePopUpButton).Label(word).Tooltip(tx.IssueAutoTurnsHint())
+	b.Children(func() { f.line(word, kit.FontCaption, kit.WeightMedium, f.tones.Tertiary).Style(digits) })
 	turns := func(now int, off func(int) bool, pick func(int)) func() []item {
 		return func() []item {
 			var out []item
-			for i, t := range st.got.Turns {
+			for i, t := range f.st.got.Turns {
 				n := i + 1
 				out = append(out, item{label: itoa(int64(n)) + "  " + t.Text, check: n == now, off: off(n), do: func() { pick(n); cd.changed = true }})
 			}
 			return out
 		}
 	}
-	d.picker(c, b, picker{key: menu, title: word, width: 220, items: func(string) []item {
+	f.opener(b, picker{key: menu, title: tx.IssueAutoTurnsHint(), width: 220, items: func(string) []item {
 		return []item{
 			{label: tx.IssueAutoFrom(cd.From), subWidth: 300, sub: turns(cd.From, func(n int) bool { return n > cd.To }, func(n int) { cd.From = n })},
 			{label: tx.IssueAutoTo(cd.To), subWidth: 300, sub: turns(cd.To, func(n int) bool { return n < cd.From }, func(n int) { cd.To = n })},
@@ -531,25 +579,25 @@ func (d *pen) turnsChoice(c *ui.Context, a *ChatArgs, st *autoState, cd *autoCar
 	}})
 }
 
-// autoTaskPicker chooses the task of a card.
-func (d *pen) autoTaskPicker(c *ui.Context, key string, a *ChatArgs, cd *autoCard) picker {
-	tx := d.tx
+// taskPicker chooses the task of a card.
+func (f found) taskPicker(cd *autoCard) picker {
+	tx := f.tx
 	write := func(title string) {
 		if title == "" {
 			title = cd.Name
 		}
 		if title == "" {
-			title = a.Session.Title
+			title = f.a.Now().Session.Title
 		}
 		cd.Issue, cd.fresh, cd.changed = agentproto.IssueRef{Title: title}, true, true
 	}
-	return picker{key: key, title: tx.IssueTakeUp(), width: 350, field: tx.IssueTakeUpHint(), enter: write, items: func(find string) []item {
+	return picker{key: f.key(cd, "task"), title: tx.IssueTakeUp(), width: 350, field: tx.IssueTakeUpHint(), enter: write, items: func(find string) []item {
 		take := func(t *task) { cd.Issue, cd.fresh, cd.changed = t.Ref(), false, true }
 		but := func(t *task) bool { return t.ID == cd.Issue.ID }
-		in := d.ctl.sameProject(tx, a.Project)
-		found := d.taskItems(c, find, 8, func(t *task) bool { return but(t) || find == "" && !in(t) }, take)
+		in := f.ctl.sameProject(tx, f.a.Now().Project)
+		found := f.taskItems(find, 8, func(t *task) bool { return but(t) || find == "" && !in(t) }, take)
 		if len(found) == 0 && find == "" {
-			found = d.taskItems(c, "", 8, but, take)
+			found = f.taskItems("", 8, but, take)
 		}
 		label := tx.IssuesNew()
 		if find != "" {
@@ -558,76 +606,68 @@ func (d *pen) autoTaskPicker(c *ui.Context, key string, a *ChatArgs, cd *autoCar
 		if len(found) > 0 {
 			found = append(found, item{line: true})
 		}
-		return append(found, item{mark: func() { kit.NewTabIcon.StandardView(c, d.tones.Secondary) }, label: label, do: func() { write(find) }})
+		return append(found, item{mark: func() { kit.NewTabIcon.StandardView(f.tones.Secondary) }, label: label, do: func() { write(find) }})
 	}}
 }
 
-// autoFoot says what the turns to come are for, and has the answer to the
-// proposal.
-func (d *pen) autoFoot(c *ui.Context, a *ChatArgs, st *autoState) {
-	p, tx, ctl := d.p, d.tx, d.ctl
-	d.rule(c, "foot-line")
-	ui.Column(c.Key("foot")).FillWidth().Padding(12, 16, 16, 16).Gap(10).Shrink(0).Children(func() {
-		if len(st.cards) > 0 {
-			d.laterRow(c, a, st)
-		}
-		if slices.ContainsFunc(st.cards, func(cd *autoCard) bool { return cd.Issue.ID == "" && cd.chosen() }) {
-			home := st.home
-			if home == "" {
-				home = ctl.host.ChatLink(a.Session).Device
-			}
-			menu := "auto:" + a.Session.ID + ":home"
-			ui.Row(c.Key("home")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				d.line(c, tx.IssueAutoHome(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
-				b := d.choice(c, "home", menu, tx.IssueAutoHome(), func() {
-					computerIcon.DrawView(c, 13, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-					d.line(c, ctl.host.DeviceLabel(home), kit.FontLabel, kit.WeightMedium, p.Text).Grow(1)
-				}).Grow(1).Basis(0)
-				d.picker(c, b, picker{key: menu, title: tx.IssueAutoHome(), width: 240, end: true, items: func(string) []item {
-					return d.homeItems(c, home, func(host string) { st.home = host })
-				}})
+// foot says what the turns to come are for, and has the answer to the proposal.
+func (f found) foot() {
+	tx, ctl, st := f.tx, f.ctl, f.st
+	some := live.Of(func() bool { return len(st.cards) > 0 })
+	f.rule()
+	ui.Column().Style(wide, s.Padding(12, 16, 16, 16), s.Gap(10), stays).Children(func() {
+		live.Show(some, f.later)
+		live.Show(func() bool {
+			return slices.ContainsFunc(st.cards, func(cd *autoCard) bool { return cd.Issue.ID == "" && cd.chosen() })
+		}, f.newHome)
+		f.fault(func() string { return st.fault })
+		ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+			f.line(tx.IssueAutoWhole(), kit.FontCaption, kit.WeightRegular, f.tones.Tertiary).Style(s.Grow(1), gives)
+			live.From(some, func(some bool) {
+				no := tx.IssueReject()
+				if !some {
+					no = tx.IssueDialogClose()
+				}
+				f.quiet("reject", no).OnClick(func() { ctl.dropAutomatic(f.id) })
+				if some {
+					f.accent("accept", tx.IssueAutoAccept(), "", func() bool { return st.saving }, st.ready).OnClick(func() { ctl.acceptAutomatic(tx, f.a.Now().Session) })
+				}
 			})
-		}
-		if st.fault != "" {
-			d.text(c, st.fault, kit.FontLabel, kit.WeightRegular, p.Danger).LineHeight(1.5).Selectable()
-		}
-		ui.Row(c.Key("answer")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			d.line(c, tx.IssueAutoWhole(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Grow(1).Shrink(1).MinWidth(0)
-			no := tx.IssueReject()
-			if len(st.cards) == 0 {
-				no = tx.IssueDialogClose()
-			}
-			d.quiet(c, "reject", no).OnClick(func() { ctl.dropAutomatic(a.Session.ID) })
-			if len(st.cards) > 0 {
-				d.accent(c, "accept", tx.IssueAutoAccept(), "", st.saving, st.ready()).OnClick(func() { ctl.acceptAutomatic(tx, a.Session) })
-			}
 		})
 	})
 }
 
-// laterRow chooses the task of the turns to come.
-func (d *pen) laterRow(c *ui.Context, a *ChatArgs, st *autoState) {
-	tx := d.tx
-	now := a.Session.Issue
-	at := st.laterChoice(now)
+// newHome chooses the computer that keeps the new tasks: the chat's own at
+// first.
+func (f found) newHome() {
+	st, host, label := f.st, f.ctl.host, f.tx.IssueAutoHome()
+	home := func() string {
+		if st.home != "" {
+			return st.home
+		}
+		return host.ChatLink(f.a.Now().Session).Device
+	}
+	ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+		f.line(label, kit.FontLabel, kit.WeightRegular, f.tones.Secondary).Style(stays)
+		f.choice("home", label, picker{key: "auto:" + f.id + ":home", title: label, width: 240, end: true, items: func(string) []item {
+			return f.homeItems(home(), func(host string) { st.home = host })
+		}}, func() {
+			computerIcon.DrawView(13, f.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+			f.line(live.Of(func() string { return host.DeviceLabel(home()) }), kit.FontLabel, kit.WeightMedium, f.p.Text).Style(s.Grow(1))
+		}).Style(s.Grow(1), s.Basis(0))
+	})
+}
+
+// later chooses the task of the turns to come.
+func (f found) later() {
+	st, label := f.st, f.tx.IssueAutoLater()
 	set := func(id int) func() { return func() { st.later, st.laterSet = id, true } }
-	menu := "auto:" + a.Session.ID + ":later"
-	ui.Row(c.Key("later")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		d.line(c, tx.IssueAutoLater(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Shrink(0)
-		b := d.choice(c, "later", menu, tx.IssueAutoLater(), func() {
-			switch cd := st.card(at); {
-			case at == laterNow:
-				d.taskWords(c, now.IssueRef, false)
-			case cd != nil && cd.Issue.ID == "" && cd.chosen():
-				kit.TaskIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-				d.line(c, cd.Issue.Title, kit.FontLabel, kit.WeightMedium, d.p.Text).Grow(1).Shrink(1).MinWidth(0)
-			case cd != nil:
-				d.taskWords(c, cd.Issue, cd.fresh)
-			default:
-				d.line(c, tx.IssueNone(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Grow(1)
-			}
-		}).Grow(1).Basis(0)
-		d.picker(c, b, picker{key: menu, title: tx.IssueAutoLater(), width: 320, end: true, items: func(string) []item {
+	works := func() *agentproto.IssueBinding { return f.a.Now().Session.Issue }
+	ui.Row().Style(wide, s.Gap(8), middle).Children(func() {
+		f.line(label, kit.FontLabel, kit.WeightRegular, f.tones.Secondary).Style(stays)
+		f.choice("later", label, picker{key: "auto:" + f.id + ":later", title: label, width: 320, end: true, items: func(string) []item {
+			now := works()
+			at := st.laterChoice(now)
 			var out []item
 			var seen []agentproto.IssueRef
 			add := func(id int, ref agentproto.IssueRef) {
@@ -637,8 +677,8 @@ func (d *pen) laterRow(c *ui.Context, a *ChatArgs, st *autoState) {
 				seen = append(seen, ref)
 				it := item{label: ref.Title, check: id == at, do: set(id)}
 				if ref.ID != "" {
-					ct := chatTask{ref: ref, t: d.ctl.look.byID[ref.ID]}
-					it.label, it.hint = d.refTitle(ct), d.refName(ct)
+					ct := f.ctl.refTask(f.tx, ref)
+					it.label, it.hint = f.refTitle(ct), f.refName(ct)
 				}
 				out = append(out, it)
 			}
@@ -653,42 +693,82 @@ func (d *pen) laterRow(c *ui.Context, a *ChatArgs, st *autoState) {
 			if now != nil {
 				add(laterNow, now.IssueRef)
 			}
-			return append(out, item{label: tx.IssueNone(), check: at == laterNone, do: set(laterNone)})
-		}})
+			return append(out, item{label: f.tx.IssueNone(), check: at == laterNone, do: set(laterNone)})
+		}}, func() {
+			// title is that of a new task, and some says that there is one at all.
+			type words struct {
+				some  bool
+				title string
+			}
+			ref := func() (ref agentproto.IssueRef, fresh, some bool) {
+				now := works()
+				at := st.laterChoice(now)
+				if at == laterNow {
+					return now.IssueRef, false, true
+				}
+				if cd := st.card(at); cd != nil {
+					return cd.Issue, cd.fresh, true
+				}
+				return ref, false, false
+			}
+			live.From(func() words {
+				at, _, some := ref()
+				if at.ID != "" || strings.TrimSpace(at.Title) == "" {
+					at.Title = ""
+				}
+				return words{some, at.Title}
+			}, func(w words) {
+				switch {
+				case !w.some:
+					f.line(f.tx.IssueNone(), kit.FontLabel, kit.WeightMedium, f.tones.Secondary).Style(s.Grow(1))
+				case w.title != "":
+					kit.TaskIcon.DrawView(12, f.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+					f.line(w.title, kit.FontLabel, kit.WeightMedium, f.p.Text).Style(s.Grow(1), gives)
+				default:
+					f.taskWords(func() (agentproto.IssueRef, bool) { ref, fresh, _ := ref(); return ref, fresh })
+				}
+			})
+		}).Style(s.Grow(1), s.Basis(0))
 	})
 }
 
-// autoDone is what was linked, with the one step that takes it back.
-func (d *pen) autoDone(c *ui.Context, a *ChatArgs, st *autoState) {
-	p, tx, ctl := d.p, d.tx, d.ctl
-	ctl.tasks(tx)
-	ui.Column(c.Key("done")).FillWidth().Grow(1).MinHeight(0).Padding(18, 16).Gap(6).Children(func() {
-		ui.Row(c.Key("title")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
-			mark{kind: pixelart.RingDone}.draw(c, 16, p.Success)
-			d.line(c, tx.IssueAutoDone(), kit.FontHeading, kit.WeightStrong, p.Text)
+// done is what was linked, with the one step that takes it back.
+func (f found) done() {
+	tx, ctl, st := f.tx, f.ctl, f.st
+	type row struct {
+		id, title, name string
+		known           bool
+		ring            ring
+	}
+	ui.Column().Style(wide, s.Grow(1), s.MinHeight(0), s.Padding(18, 16), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Gap(8), middle, s.MarginBottom(6)).Children(func() {
+			mark{kind: pixelart.RingDone}.draw(16, f.p.Success)
+			f.line(tx.IssueAutoDone(), kit.FontHeading, kit.WeightStrong, f.p.Text)
 		})
-		for _, ref := range st.linked {
-			ct := chatTask{ref: ref, t: ctl.look.byID[ref.ID]}
-			title := d.refTitle(ct)
-			row := ui.ButtonBase(c.Key(ref.ID)).FillWidth().Height(d.reach(34)).Padding(0, 10).Radius(8).Gap(9).Justify(ui.Start).AlignItems(ui.Center).FocusRing(false).Label(title)
-			if row.Pressed() || kit.TouchHover(c, row) {
-				row.Background(p.Text.Alpha(.04))
-			}
-			row.Children(func() {
+		live.Each(func() []row {
+			out := make([]row, len(st.linked))
+			for i, ref := range st.linked {
+				ct := ctl.refTask(tx, ref)
+				out[i] = row{id: ref.ID, title: f.refTitle(ct), name: f.refName(ct), known: ct.t != nil}
 				if ct.t != nil {
-					d.ring(c, "ring", ct.t, 16)
+					out[i].ring = ctl.ringOf(ct.t)
 				}
-				d.line(c, title, kit.FontBody, kit.WeightMedium, p.Text).Grow(1).Shrink(1).MinWidth(0)
-				d.line(c, d.refName(ct), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
-			}).OnClick(func() { ctl.host.OpenBeside(a.Session.ID, ref.ID) })
-		}
-		if st.fault != "" {
-			d.text(c, st.fault, kit.FontLabel, kit.WeightRegular, p.Danger).LineHeight(1.5).Selectable()
-		}
-		ui.Row(c.Key("answer")).Gap(8).Margin(10, 0, 0, 0).Children(func() {
-			undo := d.quiet(c, "undo", tx.IssueAutoUndo())
-			undo.Disabled(st.saving).OnClick(func() { ctl.undoAutomatic(a.Session.ID) })
-			d.quiet(c, "close", tx.IssueDialogClose()).OnClick(func() { ctl.dropAutomatic(a.Session.ID) })
+			}
+			return out
+		}, func(r row) string { return r.id }, func(id string, now func() row) {
+			r := live.Read(now)
+			ui.ButtonBase().Key(id).Style(wide, s.Height(kit.TouchReach(34)), s.Padding(0, 10), s.Radius(8), s.Gap(9), s.Justify(s.Start), middle, lit(s.Background(f.p.Text.Alpha(.04)))).FocusRing(false).Label(r.title).Children(func() {
+				if r.known {
+					f.ring(r.ring, 16)
+				}
+				f.line(r.title, kit.FontBody, kit.WeightMedium, f.p.Text).Style(s.Grow(1), gives)
+				f.line(r.name, kit.FontLabel, kit.WeightRegular, f.tones.Tertiary).Style(digits, stays)
+			}).OnClick(func() { ctl.host.OpenBeside(f.id, id) })
+		})
+		f.fault(func() string { return st.fault })
+		ui.Row().Style(s.Gap(8), s.MarginTop(10)).Children(func() {
+			f.quiet("undo", tx.IssueAutoUndo()).Disabled(live.Of(func() bool { return st.saving })).OnClick(func() { ctl.undoAutomatic(f.id) })
+			f.quiet("close", tx.IssueDialogClose()).OnClick(func() { ctl.dropAutomatic(f.id) })
 		})
 	})
 }

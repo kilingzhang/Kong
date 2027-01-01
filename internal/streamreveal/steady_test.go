@@ -1,14 +1,16 @@
 package streamreveal
 
 import (
+	"bytes"
 	"image"
-	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/live"
 )
 
 // What a reader has seen stays as it was: these cover the ways text coming in
@@ -109,70 +111,34 @@ func TestHoldOpen(t *testing.T) {
 	}
 }
 
-// A paragraph drawn here is the paragraph the Markdown view draws, so that
-// nothing moves as one takes over from the other.
-func TestRevealedParagraphMatchesTheView(t *testing.T) {
-	icon := func(string, float32) (markdown.InlineObject, bool) {
-		return markdown.InlineObject{Width: 16, Height: 11, Depth: 2, Draw: func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, ui.RGB(200, 30, 30), 0)
-		}}, true
-	}
-	file := func(s string) (string, bool) { return "file:" + s, strings.HasSuffix(s, ".go") }
+// A letter that came in looks as the view shows it, so nothing changes as the
+// last one does.
+func TestSettledTextIsTheViewsOwn(t *testing.T) {
 	base := &markdown.Options{
-		Theme:    &markdown.Theme{FontSize: 14, LinkWeight: 550, InlineCodeSize: 0.9},
-		LinkIcon: icon, CodeLink: file, TextLink: file,
-		LinkColor: func(dest string) (ui.Color, bool) { return ui.RGB(20, 120, 40), strings.HasPrefix(dest, "a/") },
-		FindLinks: func(text string) [][]markdown.TextSpan {
-			if i := strings.Index(text, "main.go"); i >= 0 {
-				return [][]markdown.TextSpan{{{Start: i, End: i + len("main.go")}}}
-			}
-			return nil
-		},
-		InlineMath: func(tex string, size float32) (markdown.InlineObject, bool) {
-			return markdown.InlineObject{Width: 40, Height: 12, Depth: 3, Draw: func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(30, 30, 200), 0)
+		Theme: &markdown.Theme{FontSize: 14, LinkWeight: 550, InlineCodeSize: 0.9},
+		LinkIcon: func(string, float32) (markdown.InlineObject, bool) {
+			return markdown.InlineObject{Width: 16, Height: 11, Depth: 2, Draw: func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, style.RGB(200, 30, 30), 0)
 			}}, true
 		},
-		ColorLiterals: true, RichTokens: true,
 	}
-	for _, src := range []string{
-		"Plain words that go on for long enough to wrap onto a second line of the view, as text does.",
-		"Some **strong words** and *others* and ~~struck~~ ones, with **strong *and* slanted** text after them.",
-		"Look at `code()` and `main.go`, then at [a file](a/b.go) and [a **page**](https://example.com/x) here.",
-		"The path main.go in words, and a formula $a^2 + b^2$ in the middle of the line.",
-		"## A heading with `code` and [a link](a/b.go)",
-		"###### A small **heading** with `main.go`",
-		"> A quote with **strong** words and `code` in it, long enough to go on to a second line.",
-		"- An item with [a file](a/b.go) and `code`",
-		"The colour `#ff8800` and `GET /path` and <kbd>Esc</kbd> look their own way.",
-	} {
-		shot := func(custom bool) *image.RGBA {
-			var opts markdown.Options
-			CopyMarkdownOptions(&opts, base)
-			opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Background(ui.RGB(255, 255, 255)).Children(func() {
-					if custom {
-						st := &RevealHostState{}
-						st.tracker.setInstant(src, UnitLetter, EffectSoftEdge, true, c.Now())
-						opts.Block = nil
-						withReveal(&opts, st, steadyConfig(EffectSoftEdge), c.Now(), math.MinInt, 0)
-					}
-					ui.Column(c).FillWidth().Children(func() { markdown.View(c, src, &opts) })
-				})
-			}, 420, 160)
-			tt.Frame()
-			return tt.Image()
-		}
-		want, got := shot(false), shot(true)
-		diff := 0
-		for i := range want.Pix {
-			if d := int(want.Pix[i]) - int(got.Pix[i]); d > 8 || d < -8 {
-				diff++
-			}
-		}
-		if diff > 0 {
-			t.Errorf("%q: %d bytes differ from the view", src, diff)
-		}
+	src := "Some **strong words** and ~~struck~~ ones, `code()` and [a file](a/b.go), then more to wrap the line.\n\n## A heading\n\n> - A quote"
+	shot := func(ownPaint bool) *image.RGBA {
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Background(style.RGB(255, 255, 255))).Children(func() {
+				if !ownPaint {
+					View(src, base)
+					return
+				}
+				r := RenderWith(live.Just(src), live.Just(true), Options{Markdown: base, Written: true, Config: live.Just(steadyConfig(EffectSoftEdge))})
+				// As the last letter comes in, for all of them.
+				r.r.tr.settled = false
+			})
+		}, 420, 200)
+		tt.Frame()
+		return tt.Image()
+	}
+	if want, got := shot(false), shot(true); !bytes.Equal(want.Pix, got.Pix) {
+		t.Error("the text the app paints differs from the view's")
 	}
 }

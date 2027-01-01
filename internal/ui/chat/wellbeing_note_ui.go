@@ -1,15 +1,15 @@
 package chat
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// AgentWellbeingNoteText returns the localized wellbeing helpline note that accompanies a
-// presented answer, or "" when the answer carries none.
 func AgentWellbeingNoteText(tx locales.Messages, item *AgentRenderItem) string {
 	if item == nil {
 		return ""
@@ -23,24 +23,15 @@ func AgentWellbeingNoteText(tx locales.Messages, item *AgentRenderItem) string {
 	return ""
 }
 
-// renderAgentWellbeingNote draws the helpline note under an answer the provider presents
+// wellbeingNote draws the helpline note under an answer the provider presents
 // with a wellbeing annotation.
-func (a *Controller) renderAgentWellbeingNote(
-	c *ui.Context,
-	p kit.Palette,
-	tones kit.AgentTones,
-	tx locales.Messages,
-	itemKey string,
-	item *AgentRenderItem,
-) {
-	text := AgentWellbeingNoteText(tx, item)
-	if text == "" {
-		return
-	}
-	fontSize := a.Host.ScaledDocFont(kit.FontCaption)
-	ui.Box(c.Key("msg-wellbeing-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 10).
-		Radius(8).Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder).
-		Children(func() {
-			ui.Text(c, text).FontSize(fontSize).LineHeight(1.45).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+func (l look) wellbeingNote(item *AgentRenderItem) {
+	live.From(func() string { return AgentWellbeingNoteText(l.Tx, item) }, func(text string) {
+		if text == "" {
+			return
+		}
+		ui.Box().Style(s.MinWidth(0), s.Padding(8, 10), s.Radius(8), s.Background(l.Tones.CardBg.Alpha(0.45)), s.BorderWidth(0.5), s.BorderColor(l.Tones.CardBorder)).Children(func() {
+			ui.Text(text).Style(s.FontSize(l.Host.ScaledDocFont(kit.FontCaption)), s.LineHeight(1.45), s.TextColor(l.Tones.Secondary), s.MinWidth(0))
 		})
+	})
 }

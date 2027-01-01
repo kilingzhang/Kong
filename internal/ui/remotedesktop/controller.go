@@ -4,18 +4,21 @@ package remotedesktop
 import (
 	"context"
 	"errors"
+	"image"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
-	"net"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 // Controller owns the interactive Remote Desktop stage, transport lifecycle, and input state.
@@ -33,9 +36,10 @@ type Controller struct {
 	idle     remoteDesktopState
 	nextGen  uint64
 	mini     rdMiniWindow
-	// phoneShown is set while the phone's own screen for a computer is drawn,
-	// which hides the clock.
-	phoneShown, clockHidden bool
+	// cardAt is how far the user moved the small card of a phone.
+	cardAt *ui.Signal[ui.Point]
+	// clockHidden is set while the phone's own screen for a computer shows.
+	clockHidden bool
 	// openRelay, when set, replaces the trip to Kong on the Mac in tests.
 	openRelay func(ctx context.Context, rec kongproto.HostRecord) (net.Conn, error)
 }
@@ -45,6 +49,7 @@ func New(host Host) *Controller {
 	return &Controller{
 		host:     host,
 		sessions: make(map[string]*remoteDesktopState),
+		cardAt:   ui.NewSignal(ui.Point{}),
 		mini: rdMiniWindow{workArea: func(r mygo.Rectangle) mygo.Rectangle {
 			return mygo.Screen.DisplayMatching(r).WorkArea
 		}},
@@ -95,9 +100,7 @@ type remoteDesktopFrame struct {
 	data      []byte
 	keyframe  bool
 	pts       int64
-	bitmap    *ui.Bitmap
-	bitmapW   int
-	bitmapH   int
+	picture   *image.RGBA
 }
 
 type remoteDesktopState struct {
@@ -215,8 +218,11 @@ func closeKongClientAsync(client *kongrpc.Client) {
 }
 
 func (st *remoteDesktopState) reset() {
-	gen := st.gen + 1
-	*st = remoteDesktopState{gen: gen}
+	// A view may still be scrolled by these.
+	running, all := st.appStage.appRunningScroll, st.appStage.appAllScroll
+	*st = remoteDesktopState{gen: st.gen + 1}
+	st.appStage.appRunningScroll, st.appStage.appAllScroll = running, all
+	st.appStage.toTop()
 }
 
 func (st *remoteDesktopState) setParked(mode rdParkMode) {
@@ -412,12 +418,27 @@ func (r *Controller) remoteDesktopApply(gen uint64, fn func(*remoteDesktopState)
 	})
 }
 
+// remoteDesktopApplyPicture is remoteDesktopApply for what comes with every
+// picture: the rest of the window only looks again when more than the pixels
+// changed.
+func (r *Controller) remoteDesktopApplyPicture(gen uint64, fn func(*remoteDesktopState)) {
+	r.host.PostHubUIUpdate(func() {
+		st := r.sessionByGen(gen)
+		if st == nil || !st.open || st.gen != gen {
+			return
+		}
+		before := st.pictureLook()
+		fn(st)
+		if st.pictureLook() == before {
+			return
+		}
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
+	})
+}
+
 func (r *Controller) invalidateRemoteDesktopWindow() {
 	if r.host.DeferInvalidate() {
-		return
-	}
-	if w := r.remoteDesktopWindow(); w != nil && !w.IsDestroyed() {
-		w.Invalidate()
 		return
 	}
 	r.host.InvalidateAllWindows()
@@ -438,104 +459,6 @@ func (r *Controller) remoteDesktopWindow() *mygo.Window {
 		return sw
 	}
 	return nil
-}
-
-func (r *Controller) enabledRemoteHosts() []kongproto.HostRecord {
-	var out []kongproto.HostRecord
-	seenID := make(map[string]bool)
-	seenHostID := make(map[string]bool)
-	records := r.host.RemoteHostsSnapshot()
-	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
-		if lbl := remoteDesktopRecordDisplayLabel(ingress); lbl == "" {
-			for _, rec := range records {
-				idMatch := ingress.ID != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), strings.TrimSpace(rec.ID))
-				hostMatch := ingress.HostID != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), strings.TrimSpace(rec.HostID))
-				if idMatch || hostMatch {
-					var cardLabel, cardHostname string
-					if rec.Card != nil {
-						cardLabel = rec.Card.Label
-						cardHostname = rec.Card.Capabilities.Hostname
-					}
-					if lbl := kit.FirstDisplayHostLabel(rec.Label, cardLabel, cardHostname); lbl != "" {
-						ingress.Label = lbl
-						break
-					}
-				}
-			}
-		}
-		out = append(out, ingress)
-		if id := strings.ToLower(strings.TrimSpace(ingress.ID)); id != "" {
-			seenID[id] = true
-		}
-		if hid := strings.ToLower(strings.TrimSpace(ingress.HostID)); hid != "" {
-			seenHostID[hid] = true
-		}
-	}
-	for _, rec := range records {
-		if rec.Disabled {
-			continue
-		}
-		if id := strings.ToLower(strings.TrimSpace(rec.ID)); id != "" && seenID[id] {
-			continue
-		}
-		if hid := strings.ToLower(strings.TrimSpace(rec.HostID)); hid != "" && seenHostID[hid] {
-			continue
-		}
-		out = append(out, r.enrichRemoteDesktopHostRecord(rec))
-	}
-	return out
-}
-
-func (r *Controller) sessionRemoteDesktopHost(blockID string) (kongproto.HostRecord, bool) {
-	if r == nil || blockID == "" {
-		return kongproto.HostRecord{}, false
-	}
-	sid := kit.NormalizeServerID(r.host.BlockServerID(blockID))
-	if sid == "" || sid == kit.LocalServerID {
-		return r.mobileIngressRemoteDesktopHost()
-	}
-	for _, rec := range r.host.RemoteHostsSnapshot() {
-		if rec.Disabled {
-			continue
-		}
-		if rec.ID == sid || rec.HostID == sid {
-			return r.enrichRemoteDesktopHostRecord(rec), true
-		}
-	}
-	return kongproto.HostRecord{}, false
-}
-
-func (r *Controller) canQuickOpenRemoteDesktop(blockID string) bool {
-	if _, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		return true
-	}
-	return len(r.enabledRemoteHosts()) > 0
-}
-
-func (r *Controller) isRemoteDesktopActiveForBlock(blockID string) bool {
-	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		if _, a := r.screenAppFor(rec); a != nil {
-			return true
-		}
-	}
-	st := r.remoteDesktopState()
-	if !st.open {
-		return false
-	}
-	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		return st.recordID == rec.ID || (rec.HostID != "" && st.hostID == rec.HostID)
-	}
-	return true
-}
-
-func (r *Controller) remoteDesktopTooltipForBlock(tx locales.Messages, blockID string) string {
-	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		lbl := remoteDesktopRecordDisplayLabel(rec)
-		if lbl != "" {
-			return tx.RemoteDesktopSessionHostTooltip(lbl)
-		}
-	}
-	return tx.RemoteDesktopSessionTooltip()
 }
 
 func (r *Controller) isEmbeddedRemoteDesktop() bool {
@@ -572,147 +495,9 @@ func (r *Controller) detachEmbeddedRemoteDesktopTab(rpID, surfID string) {
 	r.host.DetachEmbeddedTab(rpID, surfID)
 }
 
-func (r *Controller) remoteDesktopWorkspaceAnchorBlockID() string {
-	if r == nil {
-		return ""
-	}
-	return r.host.WorkspaceAnchorBlockID()
-}
-
-func (r *Controller) openRemoteDesktopForBlock(blockID string) {
-	anchorID := blockID
-	if anchorID == "" {
-		anchorID = r.remoteDesktopWorkspaceAnchorBlockID()
-	}
-	if r.screenInOwnWindow() {
-		// Opening again from the main window shows that window; a host picked
-		// by hand switches it.
-		if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-			if st, _ := r.findSessionForRecord(rec); st != nil && r.isActiveSession(st) {
-				r.restoreSessionVisibility(st)
-				return
-			}
-			r.openRemoteDesktopHostInWindow(rec, false)
-			return
-		}
-		if len(r.enabledRemoteHosts()) < 2 {
-			r.restoreSessionVisibility(r.remoteDesktopState())
-			return
-		}
-	}
-	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		r.openComputer(rec, anchorID)
-		return
-	}
-	hosts := r.enabledRemoteHosts()
-	switch len(hosts) {
-	case 0:
-		r.host.OpenSettingsCategory("devices")
-	case 1:
-		r.openComputer(hosts[0], anchorID)
-	default:
-		r.openHostPicker(anchorID, false)
-	}
-}
-
-// openComputer shows rec's screen where it is, or else where it belongs: its
-// own app, or the side panel of anchorID.
-func (r *Controller) openComputer(rec kongproto.HostRecord, anchorID string) {
-	if _, a := r.screenAppFor(rec); a != nil {
-		a.app.Show()
-		return
-	}
-	if r.host.IsDesktopPlatform() && anchorID != "" && !r.opensInOwnApp(rec) {
-		r.openRemoteDesktopHostEmbedded(rec, anchorID)
-		return
-	}
-	r.openRemoteDesktopHostInWindow(rec, false)
-}
-
-func (r *Controller) openRemoteDesktopHost(rec kongproto.HostRecord) {
-	if _, a := r.screenAppFor(rec); a != nil {
-		a.app.Show()
-		return
-	}
-	if r.host.IsDesktopPlatform() && !r.screenInOwnWindow() && !r.opensInOwnApp(rec) {
-		if anchorID := r.remoteDesktopWorkspaceAnchorBlockID(); anchorID != "" {
-			r.host.CloseInWindowSettings()
-			r.openRemoteDesktopHostEmbedded(rec, anchorID)
-			if mw := r.host.MainWindow(); mw != nil && !mw.IsDestroyed() {
-				mw.Show()
-				mw.Focus()
-			}
-			return
-		}
-	}
-	sw := r.host.SettingsWindow()
-	inSettings := sw != nil && !sw.IsDestroyed() && sw.IsVisible()
-	r.openRemoteDesktopHostInWindow(rec, inSettings)
-}
-
-func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anchorBlockID string) string {
-	title := remoteDesktopRecordDisplayLabel(rec)
-	if title == "" {
-		title = r.host.Msg().RpSurfaceRemoteDesktop()
-	}
-	rpID, surfID, ok := r.host.EnsureEmbeddedTab(anchorBlockID, title)
-	if !ok {
-		r.openRemoteDesktopHostInWindow(rec, false)
-		return ""
-	}
-	if key, a := r.screenAppFor(rec); a != nil {
-		r.setAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
-		r.apps.away = key
-		a.app.Show()
-		return surfID
-	}
-	if r.screenInOwnWindow() && !r.host.ScreenAppsAvailable() {
-		r.setAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
-		r.openRemoteDesktopHostInWindow(rec, false)
-		return surfID
-	}
-	r.takeAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
-	if existing, existKey, ok := r.reusePoolMatch(rec); ok {
-		prevRP := existing.connMeta.embeddedRPBlockID
-		prevSurf := existing.connMeta.embeddedSurfaceID
-		if prevRP != "" && prevRP != rpID && prevSurf != "" {
-			r.detachEmbeddedRemoteDesktopTab(prevRP, prevSurf)
-		}
-		if existing.appLib.miniMonitor.active {
-			r.mini.beforeClose()
-			r.exitRDFloatingPiPStateOnly(existing)
-		}
-		existing.connMeta.sessionKey = existKey
-		existing.connMeta.embeddedRPBlockID = rpID
-		existing.connMeta.embeddedSurfaceID = surfID
-		existing.connMeta.pickerTargetBlockID = ""
-		existing.pickerOpen = false
-		existing.setParked(rdParkNone)
-		if existing.phase == remoteDesktopConnecting || existing.phase == remoteDesktopStreaming || existing.phase == remoteDesktopReady {
-			r.host.CloseDedicatedWindow()
-			r.bindRemoteDesktopLifecycle()
-			r.applySessionResidencyTier(existing)
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
-			return surfID
-		}
-	}
-
-	r.host.CloseDedicatedWindow()
-	r.startRemoteDesktopHostSession(rec, false, rpID, surfID, false)
-	return surfID
-}
-
-func (r *Controller) openRemoteDesktopHostInWindow(rec kongproto.HostRecord, inSettings bool) {
-	if r.openScreenApp(rec) {
-		return
-	}
-	r.startRemoteDesktopHostSession(rec, inSettings, "", "", true)
-}
-
 // WindowTitle returns the localized OS window title for the active Remote Desktop session.
 func (r *Controller) WindowTitle() string {
-	title := r.host.Msg().RemoteDesktopTitle()
+	title := r.host.Tx().RemoteDesktopTitle()
 	if st := r.remoteDesktopState(); r != nil {
 		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
 			title = label + " — " + title
@@ -721,67 +506,137 @@ func (r *Controller) WindowTitle() string {
 	return title
 }
 
-// WindowView renders the dedicated native OS window for Remote Desktop.
-func (r *Controller) WindowView(c *ui.Context) { r.remoteDesktopWindowView(c) }
-
-// RenderGlobalOverlays syncs native interaction and renders modal/picker dialogs when not in a dedicated window.
-func (r *Controller) RenderGlobalOverlays(c *ui.Context, p kit.Palette, bothOpen, inSettingsWindow bool) {
-	st := r.remoteDesktopState()
-	r.phoneShown = false
-	defer func() {
-		// The screen of a computer has its own controls where the clock is.
-		if r.phoneShown != r.clockHidden {
-			r.clockHidden = r.phoneShown
-			r.host.SetStatusBarHidden(r.phoneShown)
-		}
-	}()
-	hasDedicatedWin := r.host.HasDedicatedWindow()
-	isEmbedded := st.connMeta.embeddedRPBlockID != ""
-	if !inSettingsWindow && st.open && isEmbedded {
-		r.syncRemoteDesktopNativeInteraction()
-	}
-	renderDesktopHere := !bothOpen || (st.connMeta.openInSettings == inSettingsWindow)
-	if renderDesktopHere {
-		r.remoteDesktopHostPickerDialog(c, p)
-		if !hasDedicatedWin && !isEmbedded && !st.residency.parkedInBackground {
-			if st.open && st.appLib.miniMonitor.active && (!r.host.IsDesktopPlatform() || r.host.PhoneWorkspace()) {
-				r.RenderMobileInThreadPiPOverlay(c, p)
-			} else {
-				r.remoteDesktopDialog(c, p)
-			}
-		}
-	}
+// WindowView shows the computer in its own window.
+func (r *Controller) WindowView() {
+	r.eachScreen(func(st *remoteDesktopState) bool { return st.open }, func(st *remoteDesktopState) {
+		r.renderRDDesktop(rdDesktopStageArgs{tx: r.host.Tx(), st: st, nativeWindow: true, closePanel: func() { r.closeRemoteDesktop(true) }})
+	})
 }
 
-// RenderEmbeddedSurface renders the active Remote Desktop stream when bound to the given Right Panel tab.
-func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOpts) bool {
-	st := r.remoteDesktopState()
-	services := c.Services()
-	st.cursorClip.readClipboard = services.ReadClipboard
-	st.cursorClip.writeClipboard = services.WriteClipboard
-	if r.isAwayTab(opts.RightPanelID, opts.SurfaceID) {
-		if label, _ := r.awayScreen(); opts.SetTitle != nil && label != "" {
-			opts.SetTitle(label)
+// eachScreen shows the computer the user is on while shows holds. Another
+// computer's screen is made anew, so that nothing of this one stays on it.
+func (r *Controller) eachScreen(shows func(st *remoteDesktopState) bool, screen func(st *remoteDesktopState)) {
+	c := ui.Current()
+	ui.DynamicOn(live.Of(func() *remoteDesktopState {
+		if st := r.remoteDesktopState(); shows(st) {
+			return st
 		}
-		r.renderRDAwayTab(c, opts)
-		return true
+		return nil
+	}), func(st *remoteDesktopState) {
+		if st == nil {
+			return
+		}
+		live.Sync(func() {
+			st.syncTelemetryFlags()
+			bindRemoteDesktopClipboardServices(st, c)
+		})
+		live.View(func() { screen(st) })
+	})
+}
+
+// coversWindow reports whether the computer's screen, once open, lies over this
+// window: it has no window and no panel of its own, and was not put away.
+func (r *Controller) coversWindow() bool {
+	st := r.remoteDesktopState()
+	return !r.host.HasDedicatedWindow() && st.connMeta.embeddedRPBlockID == "" && !st.residency.parkedInBackground
+}
+
+// floatsInChat reports whether st is a small picture over the chats.
+func (r *Controller) floatsInChat(st *remoteDesktopState) bool {
+	return st.appLib.miniMonitor.active && (!r.host.IsDesktopPlatform() || r.host.PhoneWorkspace())
+}
+
+// RenderGlobalOverlays shows what lies over a window of Kong: the picker, and a
+// computer that has no place of its own. With both the main window and Settings
+// open, bothOpen, they are in the one they were asked for in.
+func (r *Controller) RenderGlobalOverlays(p kit.Palette, bothOpen func() bool, inSettingsWindow bool) {
+	here := live.Of(func() bool {
+		return !bothOpen() || r.remoteDesktopState().connMeta.openInSettings == inSettingsWindow
+	})
+	live.Sync(func() {
+		st := r.remoteDesktopState()
+		if !inSettingsWindow && st.open && st.connMeta.embeddedRPBlockID != "" {
+			r.syncRemoteDesktopNativeInteraction()
+		}
+		over := here() && r.coversWindow()
+		if over && !st.open && st.needsCleanup() {
+			r.closeRemoteDesktopWith(true, false)
+		}
+		// The screen of a computer has its own controls where the clock is.
+		if hidden := over && st.open && !r.floatsInChat(st) && r.remoteDesktopUseMobileStage(); hidden != r.clockHidden {
+			r.clockHidden = hidden
+			r.host.SetStatusBarHidden(hidden)
+		}
+	})
+	live.Show(here, func() {
+		r.renderRDHostPicker(p)
+		r.eachScreen(func(st *remoteDesktopState) bool { return st.open && r.coversWindow() }, func(st *remoteDesktopState) {
+			live.Show(func() bool { return r.floatsInChat(st) }, func() { r.renderRDCard(p, st) }, func() { r.remoteDesktopDialog(st) })
+		})
+	})
+}
+
+// rdPanelShows is what a tab of the side panel has of a computer.
+type rdPanelShows int
+
+const (
+	rdPanelNothing rdPanelShows = iota
+	// rdPanelAway: the screen is in its own app or window for now.
+	rdPanelAway
+	rdPanelScreen
+)
+
+func (r *Controller) panelShows(rpID, surfID string) rdPanelShows {
+	switch {
+	case r.isAwayTab(rpID, surfID):
+		return rdPanelAway
+	case r.IsEmbeddedAt(rpID, surfID):
+		return rdPanelScreen
 	}
-	if !r.IsEmbeddedAt(opts.RightPanelID, opts.SurfaceID) {
+	return rdPanelNothing
+}
+
+// RenderEmbeddedSurface shows the computer in a tab of the side panel, and
+// reports whether the tab is a computer's. It belongs in a View.
+func (r *Controller) RenderEmbeddedSurface(opts EmbeddedSurfaceOpts) bool {
+	live.Else(&opts.ContentPaneW, 0)
+	shows := func() rdPanelShows { return r.panelShows(opts.RightPanelID, opts.SurfaceID) }
+	live.Sync(func() { r.followPanelTab(opts, shows()) })
+	switch live.Read(shows) {
+	case rdPanelAway:
+		r.renderRDAwayTab(opts)
+	case rdPanelScreen:
+		r.eachScreen(func(*remoteDesktopState) bool { return shows() == rdPanelScreen }, func(st *remoteDesktopState) {
+			r.remoteDesktopEmbeddedStage(rdDesktopStageArgs{tx: opts.Tx, st: st, paneW: opts.ContentPaneW, closePanel: opts.OnClose, popOut: opts.OnPopOut})
+		})
+	default:
 		return false
 	}
-	if opts.SetTitle != nil {
-		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
-			opts.SetTitle(label)
-		}
+	return true
+}
+
+// followPanelTab names the tab after its computer and, as the tab shows, has
+// the picture go on that waited while it was hidden.
+func (r *Controller) followPanelTab(opts EmbeddedSurfaceOpts, shows rdPanelShows) {
+	st, label := r.remoteDesktopState(), ""
+	switch shows {
+	case rdPanelAway:
+		label, _ = r.awayScreen()
+	case rdPanelScreen:
+		label = kit.FirstDisplayHostLabel(st.label)
 	}
-	if !st.residency.occluded && !st.appShot.occluded &&
-		(st.residency.parkMode == rdParkEmbeddedHidden || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground && st.residency.parkMode != rdParkOSBackground)) {
+	if opts.SetTitle != nil && label != "" {
+		opts.SetTitle(label)
+	}
+	if shows != rdPanelScreen || st.residency.occluded || st.appShot.occluded {
+		return
+	}
+	paused := !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground && st.residency.parkMode != rdParkOSBackground
+	if st.residency.parkMode == rdParkEmbeddedHidden || paused {
 		st.setParked(rdParkNone)
 		r.resumeRemoteDesktop()
 		r.applySessionResidencyTier(st)
 	}
-	r.remoteDesktopEmbeddedStage(c, opts.Palette, opts.Tx, opts.ContentPaneW, opts.OnClose, opts.OnPopOut)
-	return true
 }
 
 func (r *Controller) IsOpen() bool       { return r != nil && r.remoteDesktopState().open }

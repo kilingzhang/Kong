@@ -4,6 +4,7 @@ import (
 	"iter"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -130,13 +131,12 @@ type SessionPreview struct {
 
 // SessionTitleMarkdownOpts describes one agent-authored session title.
 type SessionTitleMarkdownOpts struct {
-	Theme      *ui.Theme
 	Session    agentproto.Session
 	Source     string
 	FontSize   float32
 	FontWeight int
 	MaxLines   int
-	TextColor  ui.Color
+	TextColor  s.Color
 }
 
 // BotSourceInfo describes the Bot that started a work session shown in the Sessions sidebar.
@@ -148,24 +148,16 @@ type BotSourceInfo struct {
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
 type Host interface {
 	PulseHost
-	Tx(c *ui.Context) locales.Messages
-	EffectiveLocale(c *ui.Context) string
+	Tx() locales.Messages
+	EffectiveLocale() string
 	IsDesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
 	UsesPhoneSessionRoot() bool
-	PhoneBottomDockActive() bool
 	PhoneWorkspace() bool
-	TouchControlSize(c *ui.Context, desktop float32) float32
-	TouchHapticLight(c *ui.Context)
-	TouchHapticSelection(c *ui.Context)
 	Material() int
 	SetMaterial(material int)
-	Motion() int
 	Viewport() kit.ViewportProfile
-	EffectiveSidebarWidth(winW float32) float32
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
 	RuntimeReady() bool
-	CompactSidebarOpen() bool
 	SetCompactSidebarOpen(open bool)
 	SetPreferencesScheme(scheme int)
 	PreferencesChanged()
@@ -184,10 +176,10 @@ type Host interface {
 	// RenderSessionPreviewMarkdown renders the Markdown source of a session's
 	// latest reply as the chat transcript renders replies, in textColor and cut
 	// to maxLines of its text.
-	RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element
+	RenderSessionPreviewMarkdown(sess agentproto.Session, src string, maxLines int, textColor s.Color) ui.Element
 	// RenderSessionTitleMarkdown renders a session title through the transcript
 	// Markdown pipeline at the title's own size and weight.
-	RenderSessionTitleMarkdown(c *ui.Context, opts SessionTitleMarkdownOpts) ui.Element
+	RenderSessionTitleMarkdown(opts SessionTitleMarkdownOpts) ui.Element
 	ConfirmedOfflineRemoteHostsHash() uint64
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)
@@ -234,7 +226,7 @@ type Host interface {
 	CachedGitBranchForProject(proj agentproto.Project) (string, bool)
 	ActiveGitBranchForProject(proj agentproto.Project) (string, bool)
 	GitBranchCacheRev() uint64
-	SyncPending(c *ui.Context, projectID string) bool
+	SyncPending(projectID string) bool
 	EngineDisplayLabel(tx locales.Messages, engine string) string
 	EffectiveSessionEngine(sess agentproto.Session) string
 	SessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) SessionSelectionDisplay
@@ -329,11 +321,10 @@ type Host interface {
 	ConnectionsMonitorIndicator() ConnectionsIndicator
 	// RenderDevicesStatusPopover is the status button's list of the
 	// user's devices.
-	RenderDevicesStatusPopover(c *ui.Context, p kit.Palette, anchor ui.Element, open *bool)
+	RenderDevicesStatusPopover(p kit.Palette, anchor ui.Element, open *ui.Signal[bool])
 	OpenScheduledTasks()
 	OpenCreationSession(forceNew bool)
 	OpenCreationWorkshop()
-	DrainCreationMain()
 	OpenRemoteDesktop(chatID string)
 	ResidentRemoteDesktops() []ResidentRemoteDesktopItem
 	FocusRemoteDesktopSession(key string)
@@ -346,21 +337,17 @@ type Host interface {
 	OpenHostWorkbench(serverID, initialKind string)
 	OpenFolderForWorkbench(serverID string)
 	ConnectedRemoteHostsForWorkbench() []WorkbenchHostChoice
-	OpenWorkspaceGitAction(c *ui.Context, chatID, action string)
-	OpenWorkspaceBranchPopover(c *ui.Context, chatID string)
+	OpenWorkspaceGitAction(chatID, action string)
+	OpenWorkspaceBranchPopover(chatID string)
 	StartSideChat(chatID string)
 	ShowActionBlockedToast(title, reason string)
 	QueueToast(kind, title, detail string)
 	ReopenOnboarding()
 	StartScreensaver()
-	RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages)
+	RenderSidebarUpdateButton(p kit.Palette)
 	OpenFeedbackDialog(hasPendingCrash bool)
 	FeedbackState() (open bool, hasPendingCrash bool)
-	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)
-	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+	AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
 
 	// OpenBotApps opens the apps Bots use.
 	OpenBotApps()
@@ -374,9 +361,16 @@ type Controller struct {
 	palette           *PaletteState
 	searchQuery       *string
 	settleReadConfirm SettleReadConfirmState
-	// rooms are the rooms the sidebar shows this frame, by key.
+	// rooms are the rooms the sidebar shows, by the chat each lives in.
 	rooms          map[string]RoomRow
 	recentProjects recentProjectOrder
+	// list is what the list shows, and hover the card beside one of its rows.
+	list  list
+	hover hoverCard
+	drag  drag
+	deck  deck
+	// renameFields counts the fields for a new title that are there.
+	renameFields int
 }
 
 // New constructs a Controller sharing search, shelf, and palette state owned by the app.

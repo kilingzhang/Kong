@@ -8,7 +8,6 @@ import (
 )
 
 func TestRuntimeRestartFeedback(t *testing.T) {
-	t.Parallel()
 	tx := newFakeHost().Msg()
 
 	if got := runtimeRestartFeedback(tx, false, true, false); got != "" {
@@ -37,23 +36,22 @@ func newAgentSubpageTester(t *testing.T, subpage string) (*ui.Tester, *Controlle
 	s := New(host)
 	s.Navigate(CategoryIndex("agents"))
 	s.NavigateSubpage(subpage)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
+		s.showPage(p, card)
 	}, 920, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	return tt, s, host
 }
 
 func TestEveryAgentAdvancedOptionsOfferRestartNow(t *testing.T) {
-	t.Parallel()
 	for _, subpage := range []string{"agent_codex", "agent_claude", "agent_antigravity"} {
 		subpage := subpage
 		t.Run(subpage, func(t *testing.T) {
-			t.Parallel()
 			tt, _, host := newAgentSubpageTester(t, subpage)
-			tx := host.Msg()
+			tx := host.Tx()
 			btn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentRuntimeRestartAction())
 			if !ok || btn.Bounds.W <= 0 || btn.Bounds.H <= 0 {
 				t.Fatalf("missing restart button: %v", tt.Texts())

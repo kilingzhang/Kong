@@ -5,10 +5,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -150,105 +152,80 @@ func (d *pen) fitsOffered(b *board) bool {
 
 // fitsChip is the count of what the run changed, in its strip. A press opens
 // the list. A dot says that one of the changes is offered to the Workflow.
-func (d *pen) fitsChip(c *ui.Context, b *board) {
+func (d *pen) fitsChip(b *board) {
 	words := d.tx.FlowFitsCount(len(b.run.Fits))
 	label, offered := words, d.fitsOffered(b)
 	if offered {
 		label += d.tx.FlowListSep() + d.tx.FlowFitsOffered()
 	}
-	chip := ui.ButtonBase(c.Key("fits")).Height(22).Padding(0, 9).Radius(11).Gap(5).AlignItems(ui.Center).Shrink(0).KeepFocus().FocusRing(false).Label(label).
-		Background(d.p.Text.Alpha(.06))
-	if b.fitsShow() {
-		chip.Background(d.p.Text.Alpha(.12))
-	} else if kit.TouchHover(c, chip) {
-		chip.Background(d.p.Text.Alpha(.10))
-	}
+	chip := ui.ButtonBase().Key("fits").Style(s.Height(22), s.Padding(0, 9), s.Radius(11), s.Gap(5), middle, stays, s.Background(d.p.Text.Alpha(.06))).KeepFocus().FocusRing(false).Label(label)
+
+	chip.Style(s.When(live.Of(func() bool { return b.fitsShow() }), s.Background(d.p.Text.Alpha(.12))))
+	chip.Style(s.When(live.Of(func() bool { return !b.fitsShow() }), kit.Hovered(s.Background(d.p.Text.Alpha(.10)))))
 	chip.OnClick(func() { d.ctl.openFits(b) })
 	chip.Children(func() {
 		if offered {
-			kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent)
+			kit.RenderStatusDot(6, d.p.Accent).Key("dot")
 		}
-		d.line(c, words, kit.FontCaption, kit.WeightMedium, d.tones.Secondary)
+		d.line(words, kit.FontCaption, kit.WeightMedium, d.tones.Secondary)
 	})
 }
 
-// fitsPanel is the list at the right over the canvas, where the panel of a
-// node stands.
-func (d *pen) fitsPanel(c *ui.Context, b *board) {
-	if !b.fitsShow() || b.rect.W < panelW+120 {
-		return
-	}
-	panel := d.float(ui.Column(c.Key("fits")).Absolute().Right(14).Top(14).Width(panelW).MaxHeight(max(160, b.rect.H-28)).Radius(13).Clip()).Label(d.tx.FlowFitsTitle())
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { b.fits = nil })
-	panel.Children(func() { d.fitsBody(c, b, max(120, b.rect.H-28-150)) })
-}
-
-// fitsSheet is the same list as a sheet, where the canvas has no room for a
-// panel: on a phone, and in a window too narrow for one.
-func (d *pen) fitsSheet(c *ui.Context, b *board) {
-	narrow := d.phone || b.rect.W < panelW+120
-	open := b.fitsShow() && narrow
-	shut := func() { b.fits = nil }
-	d.dialog(c, "flow-fits", &open, 440, shut, func(maxH float32) {
-		if b.fits == nil || b.run == nil {
-			return
-		}
-		d.fitsBody(c, b, max(160, maxH-170))
-	})
-	if !open && b.fitsShow() && narrow {
-		shut()
-	}
+// fitsAside is the list of what the run changed beside the canvas.
+func (d *pen) fitsAside(b *board) aside {
+	return aside{key: "flow-fits", title: d.tx.FlowFitsTitle(), shows: b.fitsShow, shut: func() { b.fits = nil }, panel: 150, sheet: 170, body: func(room func() float32) {
+		live.From(func() *fitList { return b.fits }, func(st *fitList) {
+			if st != nil {
+				d.asideHead(d.tx.FlowFitsTitle(), func() { b.fits = nil })
+				d.board(b, func() { d.fitsBody(b, st, room) })
+			}
+		})
+	}}
 }
 
 // fitsBody is the list: every node the run changed with who did it and why,
 // and under them what can be done about the Workflow.
-func (d *pen) fitsBody(c *ui.Context, b *board, room float32) {
-	ctl, f, e, st := d.ctl, b.run, b.entry, b.fits
+func (d *pen) fitsBody(b *board, st *fitList, room func() float32) {
+	ctl, f, e := d.ctl, b.run, b.entry
 	t, _, known := ctl.flows().TemplateOf(e)
 	// goal is the Workflow that takes a change from now on; there says it
 	// is made already.
 	goal, there, takes := ctl.flows().Goal(e)
 	can := ctl.flows().Reachable(e)
-	ui.Row(c.Key("head")).FillWidth().Padding(14, 10, 6, 16).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		d.line(c, d.tx.FlowFitsTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-		d.iconButton(c, "close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).AutoFocus().OnClick(func() { b.fits = nil })
-	})
 	hint := d.tx.FlowFitsHint()
 	if len(f.Fits) == 0 {
 		hint = d.tx.FlowFitsNone()
 	}
-	d.text(c, hint, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Margin(0, 16, 8, 16).LineHeight(1.4).Shrink(0)
+	d.text(hint, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.Margin(0, 16, 8, 16), s.LineHeight(1.4), stays)
 	if len(f.Fits) > 0 {
-		ui.Scroll(c.Key("list")).FillWidth().MaxHeight(room).Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(0, 10, 10, 10).Gap(6).Children(func() {
-				for _, fit := range f.Fits {
-					d.fitRow(c, b, fit, takes, can)
-				}
-			})
+		d.asideList(room, 10, 6, func() {
+			for _, fit := range f.Fits {
+				d.fitRow(b, st, fit, takes, can)
+			}
 		})
 	}
 	foot := func(words string, button func()) {
-		d.rule(c, "fits-line")
-		ui.Column(c.Key("foot")).FillWidth().Padding(10, 12, 12, 16).Gap(8).Shrink(0).Children(func() {
+		d.rule()
+		ui.Column().Style(wide, s.Padding(10, 12, 12, 16), s.Gap(8), stays).Children(func() {
 			if words != "" {
-				d.text(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.4)
+				d.text(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.4))
 			}
 			if button != nil {
-				ui.Row(c.Key("acts")).FillWidth().Justify(ui.End).Children(button)
+				ui.Row().Style(wide, s.Justify(s.End)).Children(button)
 			}
 		})
 	}
 	switch {
 	case takes && there:
 		sid, id := e.ServerID, goal.ID
-		words := st.note
+		words := live.Read(func() string { return st.note })
 		if words == "" && goal.ID != f.Template {
 			// The run began as one of Kong's: its project's version takes
 			// the changes.
 			words = d.tx.FlowFitsProjectVersion(d.projectName(sid, e.Project))
 		}
 		foot(words, func() {
-			d.ghostWord(c, "open-workflow", d.tx.FlowFitsOpen(), d.p.Text).OnClick(func() { ctl.ShowWorkflow(sid, id) })
+			d.ghostWord("open-workflow", d.tx.FlowFitsOpen(), d.p.Text).OnClick(func() { ctl.ShowWorkflow(sid, id) })
 		})
 	case takes && len(f.Fits) > 0:
 		// What comes with Kong is not changed: the first change taken
@@ -268,7 +245,7 @@ func (d *pen) fitsBody(c *ui.Context, b *board, room float32) {
 			if name == "" {
 				name = d.runName(e)
 			}
-			d.ghostWord(c, "keep-run", d.tx.FlowKeepRun(), d.p.Text).Disabled(!can).OnClick(func() { ctl.keepRun(d.tx, e, f, name) })
+			d.ghostWord("keep-run", d.tx.FlowKeepRun(), d.p.Text).Disabled(!can).OnClick(func() { ctl.keepRun(d.tx, e, f, name) })
 		})
 	case f.Template != "" && !known && !ctl.flows().Loading() && can:
 		foot(d.tx.FlowFitsDeleted(), nil)
@@ -276,27 +253,24 @@ func (d *pen) fitsBody(c *ui.Context, b *board, room float32) {
 }
 
 // ghostWord is a quiet button with a word, framed.
-func (d *pen) ghostWord(c *ui.Context, key, label string, tone ui.Color) ui.Element {
-	return kit.PageGhostButton(c, key, d.p, label, func() {
-		d.line(c, label, kit.FontLabel, kit.WeightMedium, tone)
-	}).Border(.5, d.p.Text.Alpha(.16))
+func (d *pen) ghostWord(key, label string, tone s.Color) ui.Element {
+	return kit.PageGhostButton(key, d.p, label, func() {
+		d.line(label, kit.FontLabel, kit.WeightMedium, tone)
+	}).Style(s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16)))
 }
 
 // fitRow is one node the run changed: how, its name, when, who did it and
 // why, and the buttons that put it back and take it into the Workflow. Where
 // enough runs did the same it asks whether the Workflow is to have it, and a
 // button says no to that for good.
-func (d *pen) fitRow(c *ui.Context, b *board, f agentproto.FlowFit, takes, can bool) {
-	st, name := b.fits, say(d.tx, f.Name)
+func (d *pen) fitRow(b *board, st *fitList, f agentproto.FlowFit, takes, can bool) {
+	name := say(d.tx, f.Name)
 	how := d.fitHow(f)
-	ui.Column(c.Key("fit:"+f.Node)).FillWidth().Padding(8, 10, 9, 10).Radius(9).Gap(6).Background(d.p.Text.Alpha(.042)).Label(how + " " + name).Children(func() {
+	ui.Column().Key("fit:"+f.Node).Style(wide, s.Padding(8, 10, 9, 10), s.Radius(9), s.Gap(6), s.Background(d.p.Text.Alpha(.042))).Label(how + " " + name).Children(func() {
 		// A press on the name brings the node into view, where it is there.
 		at := b.node(f.Node)
-		head := ui.ButtonBase(c.Key("head")).FillWidth().Gap(7).AlignItems(ui.Center).Justify(ui.Start).KeepFocus().FocusRing(false).Label(name)
-		if head.Disabled(at == nil || d.phone && !b.full); at != nil && !(d.phone && !b.full) {
-			head.OnClick(func() { b.goTo(at) })
-		}
-		head.Children(func() {
+		hidden := at == nil || live.Read(func() bool { return d.phone && !b.full })
+		ui.ButtonBase().Key("head").Style(wide, s.Gap(7), middle, s.Justify(s.Start)).KeepFocus().FocusRing(false).Label(name).Disabled(hidden).OnClick(func() { b.goTo(at) }).Children(func() {
 			tone := d.tones.Secondary
 			switch f.How {
 			case agentproto.FlowFitAdded, agentproto.FlowFitOn:
@@ -304,56 +278,45 @@ func (d *pen) fitRow(c *ui.Context, b *board, f agentproto.FlowFit, takes, can b
 			case agentproto.FlowFitOut:
 				tone = d.st.Pending
 			}
-			ui.Box(c.Key("how")).Height(17).Padding(0, 6).Radius(8.5).Center().Shrink(0).Background(tone.Alpha(.14)).Children(func() {
-				d.line(c, how, kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .3))
+			ui.Box().Style(s.Height(17), s.Padding(0, 6), s.Radius(8.5), centre, stays, s.Background(tone.Alpha(.14))).Children(func() {
+				d.line(how, kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .3))
 			})
-			d.line(c, name, kit.FontLabel, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-			d.line(c, d.ago(f.AtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+			d.line(name, kit.FontLabel, kit.WeightStrong, d.p.Text).Style(takesRest)
+			d.line(d.age(f.AtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 		})
 		words := d.fitBy(b, f)
 		if why := strings.TrimSpace(agentproto.PlainDigestText(f.Why)); why != "" {
 			words = d.tx.FlowFitSaid(words, why)
 		}
-		d.text(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.42).MaxLines(6).Selectable()
+		d.text(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.42), s.MaxLines(6)).Selectable()
 		offer := takes && f.Runs > 0 && !f.Kept
 		if offer {
-			ui.Row(c.Key("often")).FillWidth().Gap(7).AlignItems(ui.Start).Children(func() {
-				kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent).Margin(6, 0, 0, 0)
-				d.text(c, d.tx.FlowFitOften(f.Runs), kit.FontLabel, kit.WeightMedium, d.p.Text).LineHeight(1.42).Grow(1).Basis(0).MinWidth(0)
+			ui.Row().Style(wide, s.Gap(7), s.Align(s.Start)).Children(func() {
+				kit.RenderStatusDot(6, d.p.Accent).Key("dot").Style(s.Margin(6, 0, 0, 0))
+				d.text(d.tx.FlowFitOften(f.Runs), kit.FontLabel, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.42), takesRest)
 			})
 		}
-		ui.Row(c.Key("acts")).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-			busy := st.busy != ""
+		ui.Row().Style(wide, s.Gap(6), middle, s.Wrap(true)).Children(func() {
 			node := f.Node
-			undo := d.ghostWord(c, "undo", d.fitUndo(f), d.p.Text).Disabled(busy || !can)
-			if busy || !can {
-				undo.Opacity(.4)
+			button := func(key, label string, tone s.Color, run func()) {
+				d.ghostWord(key, label, tone).Disabled(live.Of(func() bool { return st.busy != "" || !can })).Style(s.Disabled(s.Opacity(.2))).OnClick(run)
 			}
-			undo.OnClick(func() {
+			button("undo", d.fitUndo(f), d.p.Text, func() {
 				st.busy = node
 				d.actThen(b, agentproto.FlowAct{Do: agentproto.FlowDoRestore, Node: node}, func(bool) { st.busy = "" })
 			})
 			switch {
 			case f.Kept:
 				// The Workflow has it too: nothing is left to take.
-				ui.Row(c.Key("kept")).Height(kit.TouchReach(c, 26)).Padding(0, 4).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-					doneIcon.DrawView(c, 10, d.st.Completed, sfsymbols.Medium, true).Shrink(0)
-					d.line(c, d.tx.FlowFitKept(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+				ui.Row().Style(s.Height(kit.TouchReach(26)), s.Padding(0, 4), s.Gap(5), middle, stays).Children(func() {
+					doneIcon.DrawView(10, d.st.Completed, sfsymbols.Medium, true).Style(stays)
+					d.line(d.tx.FlowFitKept(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
 				})
 			case takes:
-				always := d.ghostWord(c, "always", d.tx.FlowFitAlways(), d.p.Text).Disabled(busy || !can)
-				if busy || !can {
-					always.Opacity(.4)
+				button("always", d.tx.FlowFitAlways(), d.p.Text, func() { d.ctl.takeFit(d.tx, b, node) })
+				if offer {
+					button("no", d.tx.FlowFitNo(), d.tones.Secondary, func() { d.ctl.declineFit(d.tx, b, node) })
 				}
-				always.OnClick(func() { d.ctl.takeFit(d.tx, b, node) })
-				if !offer {
-					break
-				}
-				no := d.ghostWord(c, "no", d.tx.FlowFitNo(), d.tones.Secondary).Disabled(busy || !can)
-				if busy || !can {
-					no.Opacity(.4)
-				}
-				no.OnClick(func() { d.ctl.declineFit(d.tx, b, node) })
 			}
 		})
 	})
@@ -395,18 +358,18 @@ func (ctl *Controller) takeFit(tx locales.Messages, b *board, node string) {
 
 // phoneFits is the line of a phone's run that says how many nodes the run
 // changed, and opens the list.
-func (d *pen) phoneFits(c *ui.Context, b *board) {
+func (d *pen) phoneFits(b *board) {
 	if b.run == nil || len(b.run.Fits) == 0 {
 		return
 	}
 	words := d.fitsLine(b.run)
 	offered := d.fitsOffered(b)
-	d.phoneRow(c, "fits", words, 44, func() {
+	d.phoneRow("fits", words, 44, func() {
 		if offered {
-			kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent)
+			kit.RenderStatusDot(6, d.p.Accent).Key("dot")
 		}
-		d.line(c, d.tx.FlowFitsCount(len(b.run.Fits)), kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(0)
-		d.line(c, strings.TrimPrefix(words, d.tx.FlowFitsLine("")), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)
-		goIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+		d.line(d.tx.FlowFitsCount(len(b.run.Fits)), kit.FontBody, kit.WeightMedium, d.p.Text).Style(stays)
+		d.line(strings.TrimPrefix(words, d.tx.FlowFitsLine("")), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(takesRest)
+		goIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
 	}).OnClick(func() { d.ctl.openFits(b) })
 }

@@ -1,317 +1,212 @@
 package toolcards
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/citation"
-	"pgregory.net/rapid"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func TestRenderAgentMarkdownElementRendersMarkdownAndKeepsTheme(t *testing.T) {
-	var themeBefore, themeAfter ui.Color
-	tester := ui.NewTester(func(c *ui.Context) {
-		opts := &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())}
-		themeBefore = opts.Theme.Text
-		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-			Source:       "**Bold token** and `code token`\n\n- item token",
-			Opts:         opts,
-			Tone:         ui.RGB(220, 30, 30),
-			ToneOverride: true,
-		})
-		themeAfter = opts.Theme.Text
-	}, 520, 240)
-	tester.Frame()
+func plainOptions() *markdown.Options {
+	return &markdown.Options{Theme: markdown.DefaultTheme(kit.Theme())}
+}
 
-	if themeBefore != themeAfter {
-		t.Fatalf("tone override mutated shared Markdown theme: before=%v after=%v", themeBefore, themeAfter)
-	}
-	srcOpts := &markdown.Options{
-		Theme:     markdown.DefaultTheme(&ui.Theme{}),
-		LinkColor: func(string) (ui.Color, bool) { return ui.RGB(10, 20, 30), true },
-	}
-	cloned := CloneMarkdownOptions(srcOpts)
-	if cloned.LinkColor == nil {
-		t.Fatal("CloneMarkdownOptions dropped LinkColor")
-	}
-	if c, ok := cloned.LinkColor("file:///a.go"); !ok || c != ui.RGB(10, 20, 30) {
-		t.Fatalf("cloned LinkColor = (%+v, %v)", c, ok)
-	}
-	for _, raw := range []string{"**Bold token**", "`code token`", "- item token"} {
-		if tester.HasText(raw) {
-			t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())
+// showsWords checks that a text reads as words, without the marks it was written
+// with.
+func showsWords(t *testing.T, tt *ui.Tester, words, marks []string) {
+	t.Helper()
+	for _, raw := range marks {
+		if tt.HasText(raw) {
+			t.Fatalf("%q still has its marks: %q", raw, tt.Texts())
 		}
 	}
-	for _, rendered := range []string{"Bold token", "code token", "item token"} {
-		if !tester.HasText(rendered) {
-			t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
+	for _, word := range words {
+		if !tt.HasText(word) {
+			t.Fatalf("%q is missing: %q", word, tt.Texts())
 		}
 	}
 }
 
-func TestRenderAgentMarkdownElementPreviewUsesOneLineSource(t *testing.T) {
-	tester := ui.NewTester(func(c *ui.Context) {
-		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-			Source:   "## Heading token\n\n**Bold token** and `code token`",
-			Opts:     &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-			MaxLines: 1,
+func TestAgentMarkdownKeepsTheThemeItIsGiven(t *testing.T) {
+	var before, after s.Color
+	tt := ui.NewTester(func() {
+		opts := plainOptions()
+		before = opts.Theme.Text
+		RenderAgentMarkdownElement(AgentMarkdownElementOpts{
+			Source: live.Just("**Bold token** and `code token`\n\n- item token"),
+			Opts:   opts, Tone: s.RGB(220, 30, 30), ToneOverride: true,
+		})
+		after = opts.Theme.Text
+	}, 520, 240)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if before != after {
+		t.Fatalf("the shared theme was changed from %v to %v", before, after)
+	}
+	showsWords(t, tt, []string{"Bold token", "code token", "item token"}, []string{"**Bold token**", "`code token`", "- item token"})
+}
+
+func TestAgentMarkdownPreviewIsOneLine(t *testing.T) {
+	tt := ui.NewTester(func() {
+		RenderAgentMarkdownElement(AgentMarkdownElementOpts{
+			Source: live.Just("## Heading token\n\n**Bold token** and `code token`"), Opts: plainOptions(), MaxLines: 1,
 		})
 	}, 520, 120)
-	tester.Frame()
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	showsWords(t, tt, []string{"Heading token", "Bold token", "code token"}, []string{"## Heading token", "**Bold token**", "`code token`"})
+	if at, ok := tt.Find("Heading token"); !ok || at.H > 30 {
+		t.Fatalf("the preview is %+v", at)
+	}
+}
 
-	for _, raw := range []string{"## Heading token", "**Bold token**", "`code token`"} {
-		if tester.HasText(raw) {
-			t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())
+func TestAgentMarkdownFollowsItsText(t *testing.T) {
+	var window *ui.Context
+	text := "First **answer**"
+	tt := ui.NewTester(func() {
+		window = ui.Current()
+		RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: func() string { return text }, Opts: plainOptions()})
+		RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: func() string { return "Title: " + text }, Opts: plainOptions(), MaxLines: 1})
+	}, 520, 120)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	showsWords(t, tt, []string{"First answer", "Title: First answer"}, []string{"**"})
+	window.Do(func() {
+		text = "Second `answer`"
+		live.Changed()
+	})
+	tt.Frame()
+	showsWords(t, tt, []string{"Second answer", "Title: Second answer"}, []string{"`", "First"})
+	window.Do(func() {
+		text = ""
+		live.Changed()
+	})
+	tt.Frame()
+	showsWords(t, tt, []string{"Title:"}, []string{"Second"})
+}
+
+// The end of a text that is still being written is not known to be open yet.
+func TestAgentMarkdownHidesAnOpenMark(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		tt := ui.NewTester(func() {
+			RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just("Fix the **login"), Opts: plainOptions(), MaxLines: 1, Streaming: live.Just(streaming)})
+		}, 520, 60)
+		tt.Frame()
+		if tt.HasText("**") == streaming {
+			t.Errorf("streaming %v shows %q", streaming, tt.Texts())
 		}
+		tt.Close()
 	}
-	for _, rendered := range []string{"Heading token", "Bold token", "code token"} {
-		if !tester.HasText(rendered) {
-			t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
+}
+
+// The options for more than words are only made for a line that has more.
+func TestAgentMarkdownMakesFullOptionsWhenNeeded(t *testing.T) {
+	for source, want := range map[string]int{"# Fix the `login` page": 0, "- a list": 1} {
+		made := 0
+		tt := ui.NewTester(func() {
+			RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just(source), Opts: plainOptions(), MaxLines: 1, Full: func() *markdown.Options {
+				made++
+				return plainOptions()
+			}})
+		}, 520, 60)
+		tt.Frame()
+		if made != want {
+			t.Errorf("%q made them %d times, want %d", source, made, want)
 		}
+		tt.Close()
 	}
 }
 
-func TestRenderAgentMarkdownElementShowsReadableCitationLabels(t *testing.T) {
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      "thread",
-		MessageID:     "message",
-		Text:          "quoted passage",
-		Start:         0,
-		End:           citation.RuneLen("quoted passage"),
-	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-			Source: "See " + citation.Serialize(cit) + " for context.",
-			Opts:   &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-		})
-	}, 520, 160)
-	tester.Frame()
-
-	if tester.HasText("Assistant quote") {
-		t.Fatalf("agent Markdown kept the wire label: %v", tester.Texts())
-	}
-	if !tester.HasText("quoted passage") {
-		t.Fatalf("agent Markdown did not show the quoted text: %v", tester.Texts())
+func TestAgentMarkdownShowsWhatWasQuoted(t *testing.T) {
+	quoted := citation.Citation{Version: citation.Version, EnvironmentID: "local", ThreadID: "thread", MessageID: "message",
+		Text: "quoted passage", End: citation.RuneLen("quoted passage")}
+	for _, options := range []func() *markdown.Options{plainOptions, func() *markdown.Options { return nil }} {
+		tt := ui.NewTester(func() {
+			RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just("See " + citation.Serialize(quoted) + " for context."), Opts: options()})
+		}, 520, 160)
+		tt.Frame()
+		showsWords(t, tt, []string{"quoted passage"}, []string{"Assistant quote", "kong-citation://"})
+		tt.Close()
 	}
 }
 
-func TestRenderAgentMarkdownElementPlainFallbackHidesCitationMarkup(t *testing.T) {
-	cit := citation.Citation{
-		Version:       citation.Version,
-		EnvironmentID: "local",
-		ThreadID:      "thread",
-		MessageID:     "message",
-		Text:          "quoted passage",
-		Start:         0,
-		End:           citation.RuneLen("quoted passage"),
-	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-			Source: "See " + citation.Serialize(cit) + " for context.",
-		})
-	}, 520, 80)
-	tester.Frame()
-
-	if tester.HasText("kong-citation://") || tester.HasText("Assistant quote") {
-		t.Fatalf("plain fallback exposed citation markup: %v", tester.Texts())
-	}
-	if !tester.HasText("quoted passage") {
-		t.Fatalf("plain fallback did not show the quoted text: %v", tester.Texts())
-	}
-}
-
-func TestRenderAgentMarkdownElementOneLineInShrinkRow(t *testing.T) {
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Width(288).Height(18).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-					Source:   "# **Ship** `v2` Notes",
-					Opts:     &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-					MaxLines: 1,
-				}).Shrink(1).MinWidth(0)
+func TestAgentMarkdownLineInANarrowRow(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(288), s.Height(18)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just("# **Ship** `v2` Notes"), Opts: plainOptions(), MaxLines: 1})
 			})
 		})
 	}, 288, 80)
-	tester.Frame()
-
-	v, ok := tester.Find("Ship v2 Notes")
-	if !ok || v.W <= 0 || v.H <= 0 {
-		t.Fatalf("one-line Markdown has no visible bounds in a shrink row; texts=%v", tester.Texts())
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if at, ok := tt.Find("Ship v2 Notes"); !ok || at.W <= 0 || at.H <= 0 {
+		t.Fatalf("the line has no size: %+v %q", at, tt.Texts())
 	}
 }
 
-func TestRenderAgentMarkdownElementTwoLinesInNarrowColumn(t *testing.T) {
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(132).Children(func() {
-			RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-				Source:   "# **Ship** `v2` with a longer title that wraps",
-				Opts:     &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-				MaxLines: 2,
-			}).Shrink(1).MinWidth(0)
+func TestAgentMarkdownTwoLinesInANarrowColumn(t *testing.T) {
+	line := float32(0)
+	tt := ui.NewTester(func() {
+		line = lineHeight(plainOptions().Theme)
+		ui.Column().Style(s.Width(132)).Children(func() {
+			RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just("# **Ship** `v2` with a longer title that wraps"), Opts: plainOptions(), MaxLines: 2})
+			ui.Text("below")
 		})
-	}, 160, 80)
-	tester.Frame()
-
-	v, ok := tester.Find("Ship v2 with a longer title that wraps")
-	if !ok || v.W <= 0 || v.H <= 0 {
-		t.Fatalf("two-line Markdown has no visible bounds in a narrow column; texts=%v", tester.Texts())
+	}, 160, 160)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	below, ok := tt.Find("below")
+	if !ok || !tt.HasText("Ship v2 with a longer title that wraps") || below.Y <= line || below.Y > 2*line+1 {
+		t.Fatalf("two lines of %v end at %+v: %q", line, below, tt.Texts())
 	}
 }
 
-func TestRenderAgentMarkdownElementOneLineInColumnDoesNotOverflow(t *testing.T) {
-	const longTitle = "0-IMG_6670.png 第二行水平没对齐 发现了吗 extra words to overflow"
-	var elBounds ui.Rect
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Width(280).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				el := RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-					Source:       "# " + longTitle,
-					Opts:         &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-					Tone:         ui.Hex("#111111"),
-					ToneOverride: true,
-					MaxLines:     1,
+func TestAgentMarkdownLineStopsBeforeWhatFollows(t *testing.T) {
+	const title = "0-IMG_6670.png 第二行水平没对齐 发现了吗 extra words to overflow"
+	for _, source := range []string{"# " + title, "- " + title} {
+		tt := ui.NewTester(func() {
+			ui.Row().Style(s.Width(280), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just(source), Opts: plainOptions(), Tone: s.Hex("#111111"), ToneOverride: true, MaxLines: 1})
 				})
-				elBounds = el.LayoutBounds()
+				ui.Text("1m").Style(s.FontSize(12), s.NoShrink(true))
 			})
-			ui.Text(c, "1m").FontSize(12).Shrink(0)
-		})
-	}, 300, 60)
-	tester.Frame()
-	tester.Frame()
-
-	dur, ok := tester.Find("1m")
-	if !ok {
-		t.Fatalf("missing trailing duration label; texts=%v", tester.Texts())
-	}
-	if elBounds.W <= 0 || elBounds.X+elBounds.W > dur.X+0.5 {
-		t.Fatalf("one-line Markdown in Column overflowed into trailing text: el=%+v dur=%+v", elBounds, dur)
-	}
-}
-
-// markdownProbeAlphabet mixes plain text with every byte that can start
-// Markdown syntax, so random lines exercise both sides of plainMarkdownLine.
-var markdownProbeAlphabet = []string{
-	"a", "b", "w", "g", "h", "G", "H", "x", "1", "9", " ", "  ", "-", "+", "=", ".", ")",
-	":", "/", "#", "@", "`", "*", "_", "[", "]", "(", "!", "<", ">", "&", "~", "$", "|", "\\",
-	"^", "\t", "\n", "\x00", "www.", "://", "http", "GH-", "&amp;", "中", "é", "…", " ",
-}
-
-func TestPlainMarkdownLineMatchesParser(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		// Half the lines draw only from bytes the shortcut accepts, so plain
-		// lines are common enough to test the claim, not just the rejections.
-		alphabet := markdownProbeAlphabet
-		if rapid.Bool().Draw(rt, "plainish") {
-			alphabet = []string{"a", "w", "g", "h", "G", "1", " ", "-", "+", "=", ".", ")", ":", "/", "中", "é", "…"}
-		}
-		parts := rapid.SliceOfN(rapid.SampledFrom(alphabet), 1, 12).Draw(rt, "parts")
-		prefix := rapid.SampledFrom([]string{"", "# ", "## ", "###### ", "####### ", "#"}).Draw(rt, "prefix")
-		src := prefix + strings.Join(parts, "")
-		text, level, ok := plainMarkdownLine(src)
-		if !ok {
-			return
-		}
-		for _, streaming := range []bool{false, true} {
-			doc := parser.New(parser.Default | parser.ExtDollarMath)
-			doc.SetStreaming(streaming)
-			doc.Set(src)
-			if doc.Len() != 2 {
-				rt.Fatalf("plain %q parsed to %d blocks (streaming=%v)", src, doc.Len()-1, streaming)
-			}
-			blk := doc.Block(1)
-			wantKind := parser.Paragraph
-			if level > 0 {
-				wantKind = parser.Heading
-			}
-			if blk.Kind != wantKind || (level > 0 && blk.Level != level) {
-				rt.Fatalf("plain %q parsed as kind %v level %d, want level %d (streaming=%v)", src, blk.Kind, blk.Level, level, streaming)
-			}
-			inl := doc.Inlines(1)
-			if len(inl) != 1 || inl[0].Kind != parser.Text || inl[0].Text != text {
-				rt.Fatalf("plain %q parsed to inlines %+v, want one text %q (streaming=%v)", src, inl, text, streaming)
+		}, 300, 60)
+		tt.Frame()
+		tt.Frame()
+		after, ok := tt.Find("1m")
+		var words ui.AccessInfo
+		for _, at := range tt.AccessAll() {
+			if strings.Contains(at.Name, "IMG_6670") {
+				words = at
 			}
 		}
-	})
-}
-
-func TestPlainMarkdownLineSendsSyntaxToTheParser(t *testing.T) {
-	for _, src := range []string{
-		"# **Ship** notes", "# see https://example.com", "# www.example.com", "# fix GH-12",
-		"# ping @kong", "# issue #4", "# a | b", "# x &amp; y", "# trailing #", "#nospace",
-		"- item", "1. item", "+ item", "=== ", "# ", "",
-	} {
-		if _, _, ok := plainMarkdownLine(src); ok {
-			t.Errorf("plainMarkdownLine(%q) = plain, want the parser", src)
+		if !ok || words.Bounds.W <= 0 || words.Bounds.X+words.Bounds.W > after.X+.5 {
+			t.Errorf("%q is at %+v, what follows at %+v", source, words.Bounds, after)
 		}
-	}
-	for _, src := range []string{"# Fix the login page", "Release 0.2.61: notes", "## 中文标题 and more", "# ship-it"} {
-		if _, _, ok := plainMarkdownLine(src); !ok {
-			t.Errorf("plainMarkdownLine(%q) = syntax, want plain", src)
-		}
+		tt.Close()
 	}
 }
 
-// TestSingleLineShortcutsDrawLikeTheFullPath draws each title three ways and
-// requires identical pixels, at a width that fits the title and one that cuts
-// it with an ellipsis: through the parser, through RenderAgentMarkdownElement
-// with a tone override, and through RenderSingleLineMarkdown with the tone
-// already in the theme. Plain titles take the no-parse shortcut in the last
-// two; titles with syntax take the cached parse.
-func TestSingleLineShortcutsDrawLikeTheFullPath(t *testing.T) {
-	tone := ui.Hex("#2a5db0")
-	for _, title := range []string{
-		"Fix the login page",
-		"Release 0.2.61: notes for the beta build",
-		"中文标题 with mixed text and a long tail to cut",
-		"**Ship** `v2` notes",
-		"Scale topic #00042",
-		"Fix GH-12 for @kong",
-	} {
-		for _, width := range []float32{360, 120} {
-			draw := func(way int) []byte {
-				tester := ui.NewTester(func(c *ui.Context) {
-					ui.Row(c).Width(width).Height(20).AlignItems(ui.Center).Children(func() {
-						th := *markdown.DefaultTheme(c.Theme())
-						th.FontSize = 13
-						th.Headings[0].Size, th.Headings[0].Weight = 1, 600
-						toned := th
-						ApplyMarkdownTone(&toned, tone)
-						var ok bool
-						switch way {
-						case 0:
-							_, ok = renderParsedSingleLine(c, "# "+title, &markdown.Options{Theme: &toned}, true)
-						case 1:
-							RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-								Source: "# " + title, Opts: &markdown.Options{Theme: &th},
-								Tone: tone, ToneOverride: true, MaxLines: 1, Streaming: true,
-							})
-							ok = true
-						case 2:
-							_, ok = RenderSingleLineMarkdown(c, "# "+title, &toned, true)
-						}
-						if !ok {
-							t.Fatalf("title %q took the full renderer (way %d)", title, way)
-						}
-					})
-				}, int(width)+20, 40)
-				tester.Frame()
-				return tester.Image().Pix
-			}
-			parsed := draw(0)
-			if bytes.Count(parsed, parsed[:4]) == len(parsed)/4 {
-				t.Fatalf("title %q at width %v drew nothing", title, width)
-			}
-			for way := 1; way <= 2; way++ {
-				if !bytes.Equal(parsed, draw(way)) {
-					t.Errorf("title %q at width %v draws differently (way %d)", title, width, way)
-				}
-			}
+// TestAgentMarkdownLineOfPlainWords: the surface looking for links in the text
+// keeps a line without any from being words that end in "…" where it is cut.
+func TestAgentMarkdownLineOfPlainWords(t *testing.T) {
+	opts := &markdown.Options{Theme: &markdown.Theme{}}
+	opts.Find = func(text string) []markdown.Found {
+		if at := strings.Index(text, "main.go"); at >= 0 {
+			return []markdown.Found{{Start: at, End: at + len("main.go")}}
+		}
+		return nil
+	}
+	for source, plain := range map[string]bool{"Refactor **Markdown** cards": true, "Look at main.go": false} {
+		if _, _, ok := singleLine(source, opts, false); ok != plain {
+			t.Errorf("%q is plain words: %v, want %v", source, ok, plain)
 		}
 	}
 }

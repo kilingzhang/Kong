@@ -3,8 +3,10 @@ package explorer
 import (
 	"sort"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
 	"kong/internal/ui/kit"
 )
 
@@ -16,7 +18,7 @@ const (
 
 type diffHighlightColors struct {
 	dark                      bool
-	text, secondary, add, del ui.Color
+	text, secondary, add, del s.Color
 }
 
 type diffLexState struct{ old, new uint64 }
@@ -46,14 +48,12 @@ type diffHighlightEntry struct {
 }
 
 type diffHighlights struct {
-	lang       *editor.Language
-	theme      *editor.Theme
-	colors     diffHighlightColors
-	hunks      []diffLexHunk
-	entries    []diffHighlightEntry
-	scratch    []editor.Token
-	wrapSpans  [][2]ui.Span
-	wrapStyles map[int][]ui.Span
+	lang    *editor.Language
+	theme   *editor.Theme
+	colors  diffHighlightColors
+	hunks   []diffLexHunk
+	entries []diffHighlightEntry
+	scratch []editor.Token
 }
 
 func (h *diffHighlights) prepare(path string, rows []kit.DiffRow, t *ui.Theme, p kit.Palette, tones kit.PreviewTones) {
@@ -141,7 +141,7 @@ func (h *diffHighlights) spans(rows []kit.DiffRow, row int) []ui.Span {
 func (h *diffHighlights) decorate(rows []kit.DiffRow, row int) []ui.Span {
 	r := rows[row]
 	hunk, state := h.stateBefore(rows, row)
-	var prefix ui.Color
+	var prefix s.Color
 	base, prev := h.colors.secondary, state.new
 	switch r.Kind {
 	case "add":
@@ -170,55 +170,7 @@ func (h *diffHighlights) decorate(rows []kit.DiffRow, row int) []ui.Span {
 		code = nil
 	}
 	spans := make([]ui.Span, 1+len(code))
-	spans[0] = ui.Span{Text: r.Raw[:1], Color: prefix, Weight: kit.WeightStrong}
+	spans[0] = ui.Span{Text: r.Raw[:1], Style: s.Of(s.TextColor(prefix), s.FontWeight(kit.WeightStrong))}
 	copy(spans[1:], code)
 	return spans
-}
-
-// Keep the same text and bold prefix in the wrapped layout outside the viewport.
-// The built-in code lexers only change glyph colors, except Markdown where the
-// heading and emphasis spans must be laid out with their weight or italic face.
-func (h *diffHighlights) wrappedSpans(rows []kit.DiffRow, row int, visible bool) []ui.Span {
-	r := rows[row]
-	if !isDiffCode(r) {
-		return nil
-	}
-	if visible {
-		return h.spans(rows, row)
-	}
-	if h.wrapSpans == nil {
-		h.wrapSpans = make([][2]ui.Span, len(rows))
-	}
-	layout := &h.wrapSpans[row]
-	if layout[0].Text == "" {
-		layout[0] = ui.Span{Text: r.Raw[:1], Weight: kit.WeightStrong}
-		layout[1] = ui.Span{Text: r.Raw[1:]}
-		if h.lang != nil && h.lang.Name == "Markdown" {
-			h.keepWrapStyles(rows, row)
-		}
-	}
-	if styled := h.wrapStyles[row]; styled != nil {
-		return styled
-	}
-	if len(r.Raw) == 1 {
-		return layout[:1]
-	}
-	return layout[:]
-}
-
-func (h *diffHighlights) keepWrapStyles(rows []kit.DiffRow, row int) {
-	spans := h.decorate(rows, row)
-	for _, span := range spans[1:] {
-		if span.Weight == 0 && !span.Italic {
-			continue
-		}
-		if h.wrapStyles == nil {
-			h.wrapStyles = make(map[int][]ui.Span)
-		}
-		for i := range spans {
-			spans[i].Color = ui.Color{}
-		}
-		h.wrapStyles[row] = spans
-		return
-	}
 }

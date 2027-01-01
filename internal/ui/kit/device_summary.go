@@ -3,7 +3,7 @@ package kit
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/kongproto"
 )
@@ -20,7 +20,7 @@ type DeviceSummary struct {
 	Badge string
 	// Status is the plain status: "Online", "Offline · last seen 2 h ago".
 	Status string
-	Dot    ui.Color
+	Dot    style.Color
 	Online bool
 	// Hardware is "Apple M4 Pro · 48 GiB · macOS", empty when unknown.
 	Hardware string

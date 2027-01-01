@@ -5,9 +5,11 @@ import (
 	"context"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -99,7 +101,7 @@ func (u *Controller) saveMagpieAddress(address string, key *string) {
 	}
 	endpoint, err := kongproto.NormalizeMagpieEndpoint(address)
 	if err != nil {
-		form.err = u.host.Msg().UsageMagpieAddressWrong(kongproto.MagpieDefaultEndpoint)
+		form.err = u.host.Tx().UsageMagpieAddressWrong(kongproto.MagpieDefaultEndpoint)
 		return
 	}
 	patch := kongproto.UsageSettingsPatch{MagpieEndpoint: &endpoint, MagpieKey: key}
@@ -127,7 +129,7 @@ func (u *Controller) magpieAddressSaved(ask magpieAsk, saved bool, usage kongpro
 	form.saving = false
 	defer u.host.InvalidateAllWindows()
 	if err != nil {
-		form.err = u.host.FormatAppError(u.host.Msg(), err)
+		form.err = u.host.FormatAppError(u.host.Tx(), err)
 	}
 	if !saved {
 		return
@@ -163,120 +165,92 @@ func (u *Controller) forgetMagpieAnswers(sid string) {
 	}
 }
 
-func (u *Controller) renderMagpieAddressDialog(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	form := &u.Magpie.address
-	if !form.open {
-		return
-	}
-	popBg, popBorder := u.host.PopoverSurface(t, p)
-	kit.DialogBase(c.Key("usage-magpie-address"), &form.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 460)
-		panel.Clip().Background(popBg).Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		u.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: popBorder, DesktopRadius: 13})
-		if u.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: "usage-magpie-address", Sheet: sheet, Open: &form.open, BaseAlpha: 0.45, BorderColor: popBorder,
-		}) {
-			return
-		}
-		closeSize := u.host.TouchControlSize(c, 28)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() { form.open = false })
-			// The lines light up under the pointer, a little wider than their text.
-			ui.Column(c).FillWidth().Padding(18, 20-magpieRowInset, 14, 20-magpieRowInset).Gap(10).Children(func() {
-				ui.Row(c).FillWidth().Padding(0, magpieRowInset).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, tx.UsageMagpieAddress()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
-					closeBtn := ui.ButtonBase(c.Key("usage-magpie-address-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose())
-					if kit.TouchHover(c, closeBtn) {
-						closeBtn.Background(p.Hover)
-					}
-					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-					closeBtn.OnClick(func() { form.open = false })
-				})
-				ui.Text(c, tx.UsageMagpieAddressHint()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(0, magpieRowInset)
-				ui.Scroll(c.Key("usage-magpie-address-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-					ids := u.host.AllHostIDs()
-					if len(ids) == 1 {
-						u.renderMagpieAddressFields(c, p, tx, ids[0])
-						return
-					}
-					ui.Column(c).FillWidth().Children(func() {
-						for i, sid := range ids {
-							u.renderMagpieAddressDevice(c, p, tx, sid, i > 0)
+func (pg page) magpieAddressDialog() {
+	u, p, tx := pg.Controller, pg.p, pg.tx
+	inset := s.Padding(0, magpieRowInset)
+	pg.dialog(dialog{
+		key: "usage-magpie-address", title: tx.UsageMagpieAddress(), width: 460, open: &u.Magpie.address.open,
+		// The lines light up under the pointer, a little wider than their text.
+		look: s.Of(s.Padding(18, 20-magpieRowInset, 14, 20-magpieRowInset), s.Gap(10)),
+	}, func(dl dialog) {
+		ui.Box().Style(s.Width(s.Fill), inset, s.NoShrink(true)).Children(func() { dl.head(pg, dl.heading) })
+		ui.Text(tx.UsageMagpieAddressHint()).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Muted), inset)
+		ui.ScrollView().Key("usage-magpie-address-scroll").Style(s.Width(s.Fill), s.MaxHeight(dl.Height), s.Shrink(1)).Children(func() {
+			live.From(u.host.AllHostIDs, func(ids []string) {
+				if len(ids) == 1 {
+					pg.magpieAddressFields(ids[0])
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
+					for i, sid := range ids {
+						if i > 0 {
+							ui.Box().Style(s.Height(1), s.Margin(0, magpieRowInset), s.NoShrink(true), s.Background(p.Border))
 						}
-					})
+						pg.magpieAddressDevice(sid)
+					}
 				})
 			})
 		})
 	})
 }
 
-// renderMagpieAddressDevice is the line of a device, and its fields below it
-// once it was clicked.
-func (u *Controller) renderMagpieAddressDevice(c *ui.Context, p kit.Palette, tx locales.Messages, sid string, line bool) {
+// magpieAddressDevice is the line of a device, and its fields below it once it
+// was clicked.
+func (pg page) magpieAddressDevice(sid string) {
+	u, p, tx := pg.Controller, pg.p, pg.tx
 	form := &u.Magpie.address
-	settable, shown := u.magpieSettable(sid), form.host == sid
-	name := u.host.ServerLabel(sid)
-	about, answered := u.Magpie.newest[sid]
-	state, running := u.magpieStateOf(tx, sid, about, answered)
-	if running {
-		state = magpieShortAddress(about.usage.Endpoint)
+	settable := live.Of(func() bool { return u.magpieSettable(sid) })
+	shown := live.Of(func() bool { return form.host == sid })
+	type words struct {
+		name, state string
+		off, silent bool // it cannot be told, or was told an address where nothing answers
 	}
-	if line {
-		ui.Box(c).Height(1).Margin(0, magpieRowInset).Shrink(0).Background(p.Border)
+	now := func() words {
+		about, answered := u.Magpie.newest[sid]
+		state, running := u.magpieStateOf(tx, sid, about, answered)
+		if running {
+			state = magpieShortAddress(about.usage.Endpoint)
+		}
+		return words{u.host.ServerLabel(sid), state, !settable(), settable() && !running && about.usage.Chosen}
 	}
-	row := ui.ButtonBase(c.Key("usage-magpie-address-"+sid)).FillWidth().Height(u.host.TouchControlSize(c, 40)).Margin(2, 0).
-		Padding(0, magpieRowInset).Radius(6).Gap(10).AlignItems(ui.Center).Label(name + " " + state).Disabled(!settable || form.saving)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if settable && kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	row.Children(func() {
-		label := ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(220)
-		if !settable {
-			label.TextColor(p.Muted)
-		}
-		note := ui.Text(c, state).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").TextAlign(ui.End).Grow(1).Shrink(1).MinWidth(0)
-		if shown {
-			note.Opacity(0) // it stands with the fields
-		} else if settable && !running && about.usage.Chosen {
-			note.TextColor(p.Warning)
-		}
-		if !settable {
-			ui.Box(c).Width(11).Shrink(0) // in line with the arrows
-			return
-		}
-		turn := float32(0)
-		if shown {
-			turn = 90
-		}
-		if u.host.MotionDisabled(c) {
-			turn = row.Jump("turn", turn)
-		} else {
-			turn = row.AnimateTo("turn", turn, kit.MotionDisclosureAnimForMode(u.host.MotionMode()))
-		}
-		kit.RenderAgentTraceChevron(c, turn, p.Tertiary)
-	})
+	row := ui.ButtonBase().Key("usage-magpie-address-"+sid).Style(s.Width(s.Fill), s.Height(kit.WorkspaceControlSize(40)), s.Margin(2, 0), s.Padding(0, magpieRowInset), s.Radius(6), s.Gap(10), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.When(settable, kit.Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed)))).
+		Label(live.Of(func() string { w := now(); return w.name + " " + w.state })).Disabled(live.Of(func() bool { return !settable() || form.saving }))
 	row.OnClick(func() {
-		u.host.TouchHapticSelection(c)
-		if shown {
-			sid = ""
+		kit.PlayTouchHapticSelection()
+		if shown() {
+			u.showMagpieAddressOf("")
+		} else {
+			u.showMagpieAddressOf(sid)
 		}
-		u.showMagpieAddressOf(sid)
 	})
-	var fields func()
-	if shown && settable {
-		fields = func() { u.renderMagpieAddressFields(c, p, tx, sid) }
-	}
-	kit.Reveal(c, "usage-magpie-fields-"+sid, u.host.MotionDisabled(c), fields)
+	row.Children(func() {
+		live.From(now, func(w words) {
+			name, note := p.Text, p.Muted
+			if w.off {
+				name = p.Muted
+			} else if w.silent {
+				note = p.Warning
+			}
+			line := s.Of(s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+			ui.Text(w.name).Style(line, s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(name), s.MaxWidth(220))
+			// While the fields show, it stands with them.
+			ui.Text(w.state).Style(line, s.FontSize(kit.FontLabel), s.TextColor(note), s.TextAlign(s.End), s.Grow(1), s.When(shown, s.Opacity(0)))
+		})
+		live.Show(settable, func() {
+			kit.RenderAgentTraceChevron(shown, live.Just(p.Tertiary))
+		}, func() {
+			ui.Box().Style(s.Width(11), s.NoShrink(true)) // in line with the arrows
+		})
+	})
+	kit.Reveal("usage-magpie-fields-"+sid, kit.MotionContextDisabled(), func() bool { return shown() && settable() }, func() { pg.magpieAddressFields(sid) })
 }
 
-func (u *Controller) renderMagpieAddressFields(c *ui.Context, p kit.Palette, tx locales.Messages, sid string) {
+func (pg page) magpieAddressFields(sid string) {
+	u, p, tx := pg.Controller, pg.p, pg.tx
 	form := &u.Magpie.address
-	about, answered := u.Magpie.newest[sid]
-	settable := u.magpieSettable(sid)
+	about := func() kongproto.MagpieUsage { return u.Magpie.newest[sid].usage }
+	fixed := live.Of(func() bool { return !u.magpieSettable(sid) })
 	save := func() {
 		var key *string
 		if typed := strings.TrimSpace(form.key); typed != "" {
@@ -284,55 +258,66 @@ func (u *Controller) renderMagpieAddressFields(c *ui.Context, p kit.Palette, tx 
 		}
 		u.saveMagpieAddress(form.address, key)
 	}
-	changed := func() { form.err = "" }
-	field := func(label string, value *string, hint string) ui.Element {
-		var in ui.Element
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-			in = kit.SettingsTextField(c, "usage-magpie-"+label, value, label, hint, 0).FillWidth().OnChange(changed).OnSubmit(save).Disabled(!settable)
+	field := func(label string, value func() *string, hint func() string) *ui.TextInputElement {
+		var in *ui.TextInputElement
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6)).Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text))
+			in = kit.SettingsTextField("usage-magpie-"+label, live.Field(value), label, "", 0).Placeholder(live.Of(hint)).OnSubmit(save)
+			in.OnChange(func() { form.err = "" }).Style(s.Width(s.Fill)).Disabled(fixed)
 		})
 		return in
 	}
-	ui.Column(c.Key("usage-magpie-address-fields")).FillWidth().MinWidth(0).Padding(4, magpieRowInset, 10, magpieRowInset).Gap(12).Children(func() {
-		found := kongproto.MagpieDefaultEndpoint
-		if !about.usage.Chosen {
-			found = cmp.Or(about.usage.Endpoint, found)
-		}
-		address := field(tx.UsageMagpieAddressField(), &form.address, tx.UsageMagpieAddressAuto(magpieShortAddress(found)))
-		if !u.host.UsesTouchUI(c) {
+	ui.Column().Key("usage-magpie-address-fields").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(4, magpieRowInset, 10, magpieRowInset), s.Gap(12)).Children(func() {
+		address := field(tx.UsageMagpieAddressField(), func() *string { return &form.address }, func() string {
+			found := kongproto.MagpieDefaultEndpoint
+			if at := about(); !at.Chosen {
+				found = cmp.Or(at.Endpoint, found)
+			}
+			return tx.UsageMagpieAddressAuto(magpieShortAddress(found))
+		})
+		if !kit.UsesTouchControls() {
 			address.AutoFocus()
 		}
-		hint := tx.UsageMagpieKeyHint()
-		if about.usage.HasKey {
-			hint = tx.UsageMagpieKeyKept()
-		}
-		field(tx.UsageMagpieKey(), &form.key, hint).Password()
+		field(tx.UsageMagpieKey(), func() *string { return &form.key }, func() string {
+			if about().HasKey {
+				return tx.UsageMagpieKeyKept()
+			}
+			return tx.UsageMagpieKeyHint()
+		}).Password(true)
 
-		text, color, dot := form.err, p.Danger, p.Danger
-		if text == "" {
-			state, running := u.magpieStateOf(tx, sid, about, answered)
-			text, color, dot = state, p.Muted, p.Tertiary
+		type words struct {
+			text       string
+			color, dot s.Color
+		}
+		live.From(func() words {
+			if form.err != "" {
+				return words{form.err, p.Danger, p.Danger}
+			}
+			newest, answered := u.Magpie.newest[sid]
+			state, running := u.magpieStateOf(tx, sid, newest, answered)
 			switch {
 			case form.saving:
-				text = tx.UsageMagpieLooking()
+				return words{tx.UsageMagpieLooking(), p.Muted, p.Tertiary}
 			case running:
-				text, dot = state+" · "+magpieShortAddress(about.usage.Endpoint), p.Success
-			case settable && about.usage.State != kongproto.MagpieMissing:
-				dot = p.Warning
+				return words{state + " · " + magpieShortAddress(newest.usage.Endpoint), p.Muted, p.Success}
+			case u.magpieSettable(sid) && newest.usage.State != kongproto.MagpieMissing:
+				return words{state, p.Muted, p.Warning}
 			}
-		}
-		ui.Row(c.Key("usage-magpie-address-state")).FillWidth().MinWidth(0).Gap(8).Children(func() {
-			kit.RenderStatusDot(c, 6, dot).Margin(6, 0, 0, 0)
-			ui.Text(c, text).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(color).Grow(1).Shrink(1).MinWidth(0)
+			return words{state, p.Muted, p.Tertiary}
+		}, func(now words) {
+			ui.Row().Key("usage-magpie-address-state").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+				kit.RenderStatusDot(6, now.dot).Style(s.Margin(6, 0, 0, 0))
+				ui.Text(now.text).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.45), s.TextColor(now.color), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+			})
 		})
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			if about.usage.Chosen || about.usage.HasKey {
-				kit.SettingsButton(c, "usage-magpie-automatic", p, tx.UsageMagpieAutomatic()).Disabled(form.saving).OnClick(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+			live.Show(func() bool { return about().Chosen || about().HasKey }, func() {
+				kit.SettingsButton("usage-magpie-automatic", p, tx.UsageMagpieAutomatic()).Disabled(live.Of(func() bool { return form.saving })).OnClick(func() {
 					none := ""
 					u.saveMagpieAddress("", &none)
 				})
-			}
-			kit.SettingsPrimaryButton(c, "usage-magpie-save", p, tx.UsagePriceSave()).Disabled(form.saving || !settable).OnClick(save)
+			})
+			kit.SettingsPrimaryButton("usage-magpie-save", p, tx.UsagePriceSave()).Disabled(live.Of(func() bool { return form.saving || fixed() })).OnClick(save)
 		})
 	})
 }

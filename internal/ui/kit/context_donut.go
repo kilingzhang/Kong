@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/locales"
@@ -22,7 +23,7 @@ type AgentContextCategory struct {
 	ID    string
 	Label string
 	Val   int64
-	Color ui.Color
+	Color style.Color
 	Glyph int
 }
 
@@ -37,7 +38,7 @@ func AgentContextHasBreakdown(tu *agentproto.TokenUsageSnapshot) bool {
 // AgentContextCategories builds the four ordered token breakdown categories for the context donut.
 func AgentContextCategories(dark bool, p Palette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]AgentContextCategory {
 	def := Colors(dark)
-	pickCol := func(c, fallback ui.Color) ui.Color {
+	pickCol := func(c, fallback style.Color) style.Color {
 		if c.A > 0 {
 			return c
 		}
@@ -292,7 +293,7 @@ type AgentStippledDonutOpts struct {
 	HoveredIdx    int
 	SweepProgress float32
 	FallbackFrac  float32
-	FallbackCol   ui.Color
+	FallbackCol   style.Color
 }
 
 // DrawAgentStippledDonut draws the stippled pixel-lattice context occupancy donut.
@@ -304,9 +305,9 @@ func DrawAgentStippledDonut(pt *ui.Painter, o AgentStippledDonutOpts) {
 	const rIn = float32(37.0)
 	const rOut = float32(58.5)
 
-	wellFill := ui.RGBA(0, 0, 0, 0.28)
-	innerRim := ui.RGBA(255, 255, 255, 0.09)
-	outerRim := ui.RGBA(255, 255, 255, 0.13)
+	wellFill := style.RGBA(0, 0, 0, 0.28)
+	innerRim := style.RGBA(255, 255, 255, 0.09)
+	outerRim := style.RGBA(255, 255, 255, 0.13)
 	if !dark {
 		wellFill = tones.Rail.Alpha(0.24)
 		innerRim = p.Text.Alpha(0.11)
@@ -464,7 +465,7 @@ func DrawAgentStippledDonut(pt *ui.Painter, o AgentStippledDonutOpts) {
 }
 
 // DrawAgentContextCategoryGlyph draws the pixel micro-icon for one token category row.
-func DrawAgentContextCategoryGlyph(pt *ui.Painter, r ui.Rect, glyph int, col ui.Color) {
+func DrawAgentContextCategoryGlyph(pt *ui.Painter, r ui.Rect, glyph int, col style.Color) {
 	switch glyph {
 	case 0: // Cached: 2x2 pixel memory chip blocks
 		pt.Fill(ui.Rect{X: r.X + 1.0, Y: r.Y + 1.0, W: 3.1, H: 3.1}, col, 0.65)

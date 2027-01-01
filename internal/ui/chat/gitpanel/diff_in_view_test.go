@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Picking a long file draws the rows in view, also in the first frame, when the
@@ -31,8 +32,9 @@ func TestALongDiffDrawsOnlyWhatIsInView(t *testing.T) {
 			}
 			gp.FileDiffs[f.Path] = &FileDiffCache{Data: &kit.PatchPreviewData{Files: []kit.PatchFilePreview{{HasHunks: true, Rows: rows}}}}
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			ctrl.RenderBlock(c, c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false), "b1", false, 700)
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
+			ctrl.RenderBlock(c.Theme(), kit.Colors(c.Theme().Dark), "b1", live.Just[float32](700))
 		}, 700, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		for _, f := range files {
 			gp.SelectedPath = f.Path

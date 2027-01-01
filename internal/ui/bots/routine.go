@@ -5,10 +5,12 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -39,136 +41,153 @@ func (ctl *Controller) loadDetail(e agentchat.BotEntry, st *pageState, r agentpr
 	})
 }
 
-// openRoutine is the place of the routine a profile shows, -1 once it is gone.
-func (st *pageState) openRoutine(e agentchat.BotEntry) int {
-	return slices.IndexFunc(e.Routines, func(r agentproto.BotRoutineView) bool { return r.ID == st.routineID })
+// findRoutine is the place of a routine among those of e, -1 once it is gone.
+func findRoutine(e agentchat.BotEntry, id string) int {
+	return slices.IndexFunc(e.Routines, func(r agentproto.BotRoutineView) bool { return r.ID == id })
 }
 
 // renderRoutineBar stays above the page of a routine or of the day: the way back,
 // or what the user is doing. The page's buttons stand at its right, and a line
 // parts it from what scrolled below it.
-func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	side := ctl.host.TouchControlSize(c, 30)
-	ui.Row(c.Key("bot-routine-bar")).FillWidth().Height(ctl.barHeight(c)).Shrink(0).Padding(0, 2*side+pageEdge+10, 0, pageEdge).AlignItems(ui.Center).Children(func() {
-		if st.place().Y > 1 {
-			ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(p.Border)
-		}
-		if st.drafts[st.routineID] != nil {
-			ui.Box(c).MinWidth(0).Padding(0, 0, 0, pageInset).Children(func() {
-				ui.Text(c, tx.BotsRoutineEditTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+func (v *profile) renderRoutineBar(at spot) {
+	ctl, p, tx, st := v.ctl, v.p, v.tx, v.st
+	side := kit.WorkspaceControlSize(30)
+	place := &st.scrolls[at.level()]
+	ui.Row().Key("bot-routine-bar").Style(s.Width(s.Fill), s.Height(barHeight()), s.NoShrink(true), s.Padding(0, 2*side+pageEdge+10, 0, pageEdge), s.Align(s.Center)).Children(func() {
+		ui.Show(func() bool { return place.Y() > 1 }, func() { barLine(p) })
+		if at.draft {
+			ui.Box().Style(s.MinWidth(0), s.Padding(0, 0, 0, pageInset)).Children(func() {
+				ui.Text(tx.BotsRoutineEditTitle()).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 			})
 			return
 		}
-		back := ui.ButtonBase(c.Key("bot-routine-back")).Row().Height(side).MinWidth(0).Padding(0, pageInset, 0, 8).Gap(4).Radius(9).
-			AlignItems(ui.Center).Label(tx.BotsBack())
-		tone, to := p.Muted, e.Name
-		if st.routineID != "" && st.sub == subToday {
-			to = tx.BotsToday()
-		}
-		if back.Pressed() || kit.TouchHover(c, back) {
-			back.Background(p.Hover)
-			tone = p.Text
-		}
-		kit.ApplyHoverColorTransition(c, back)
+		back := ui.ButtonBase().Key("bot-routine-back").Label(tx.BotsBack()).
+			Style(s.Height(side), s.MinWidth(0), s.Padding(0, pageInset, 0, 8), s.Gap(4), s.Radius(9), s.Align(s.Center))
+		lights(fills(back, p.Hover, p.Hover), p.Muted, p.Text)
+		kit.ApplyHoverColorTransition(back)
 		back.Children(func() {
-			kit.BackIcon.DrawView(c, 14, tone, 0, true).Shrink(0)
-			ui.Text(c, to).FontSize(kit.FontBody).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+			kit.BackIcon.DrawView(14, s.Color{}, 0, true).Style(s.NoShrink(true))
+			ui.Text(live.Of(func() string {
+				if at.routine != "" && at.sub == subToday {
+					return tx.BotsToday()
+				}
+				return v.bot().Name
+			})).Style(s.FontSize(kit.FontBody), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 		})
-		back.OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.stepBack(tx, st)
-		})
+		press(back, func() { ctl.stepBack(tx, st) })
 	})
 }
 
 // renderRoutinePage shows one routine: when it runs and whether it does, what
 // it does, its webhook, and its runs.
-func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	i := st.openRoutine(e)
-	if i < 0 {
-		ui.Text(c, tx.BotsRoutineGone()).FontSize(kit.FontBody).TextColor(p.Muted)
-		return
+func (v *profile) renderRoutinePage(id string) {
+	ctl, p, tx, st := v.ctl, v.p, v.tx, v.st
+	last := agentproto.BotRoutineView{}
+	routine := func() agentproto.BotRoutineView {
+		e := v.bot()
+		if i := findRoutine(e, id); i >= 0 {
+			last = e.Routines[i]
+		}
+		return last
 	}
-	r := e.Routines[i]
-	ctl.loadDetail(e, st, r)
-
-	block := func(title string, body func()) {
-		pagePart{key: "bot-routine-" + title, title: title}.render(c, p, body)
-	}
-	pageHead(c, p, "bot-routine-title", r.Name, "")
-	ui.Column(c).FillWidth().Gap(headGap).Children(func() {
-		ctl.renderRoutineTimes(c, p, tx, e, r)
-		ui.Row(c.Key("bot-routine-actions")).FillWidth().Gap(8).Children(func() {
-			kit.ChatButton(c, "bot-routine-edit", tx.BotsRoutineEdit(), false).Grow(1).Basis(0).Disabled(e.Offline).OnClick(func() { ctl.editRoutine(e, r) })
-			label, busy := tx.BotsRoutineTest(), r.Running || slices.Contains(st.testing, r.ID)
-			if busy {
-				label = tx.BotsRunRunning()
+	live.Show(func() bool { return findRoutine(v.bot(), id) >= 0 }, func() {
+		live.Sync(func() {
+			if e := v.bot(); findRoutine(e, id) >= 0 {
+				ctl.loadDetail(e, st, routine())
 			}
-			kit.ChatButton(c, "bot-routine-test", label, false).Grow(1).Basis(0).Disabled(e.Offline || busy).OnClick(func() { ctl.testRoutine(tx, e, r) })
 		})
-	})
-	block(tx.BotsRoutineInstruction(), func() { ctl.renderInstruction(c, p, tx, st, r.Instruction) })
-	if r.Flow != nil {
-		block(tx.FlowTitle(), func() {
-			ui.Row(c.Key("bot-routine-flow")).FillWidth().Padding(0, pageInset).Gap(8).AlignItems(ui.Center).Children(func() {
-				ctl.host.RenderFlowTag(c, p, e.ServerID, *r.Flow)
-				if r.Flow.Project != "" {
-					ui.Text(c, r.Flow.Project).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
+		block := func(title string, body func()) {
+			pagePart{key: "bot-routine-" + title, title: title}.render(p, body)
+		}
+		live.From(func() string { return routine().Name }, func(name string) { pageHead(p, "bot-routine-title", name, "") })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(headGap)).Children(func() {
+			live.From(routine, v.renderRoutineTimes)
+			ui.Row().Key("bot-routine-actions").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				half := s.Of(s.Grow(1), s.Basis(0))
+				kit.ChatButton("bot-routine-edit", tx.BotsRoutineEdit(), false).Style(half).Disabled(live.Of(v.away)).OnClick(func() { ctl.editRoutine(v.bot(), routine()) })
+				live.From(func() bool { return routine().Running || slices.Contains(st.testing, id) }, func(busy bool) {
+					label := tx.BotsRoutineTest()
+					if busy {
+						label = tx.BotsRunRunning()
+					}
+					kit.ChatButton("bot-routine-test", label, false).Style(half).Disabled(live.Of(func() bool { return busy || v.away() })).OnClick(func() { ctl.testRoutine(tx, v.bot(), routine()) })
+				})
 			})
 		})
-	}
-	if hook := st.detail.Webhook; hook != nil && st.detail.ID == r.ID {
-		block(tx.BotsWebhook(), func() { ctl.renderWebhook(c, p, tx, *hook) })
-	}
-	block(tx.BotsRuns(), func() {
-		if st.detail.ID != r.ID {
-			return
-		}
-		if len(st.detail.Runs) == 0 {
-			ui.Text(c, tx.BotsRunsEmpty()).FontSize(kit.FontBody).TextColor(p.Muted).Padding(0, pageInset)
-		}
-		for _, run := range st.detail.Runs {
-			ctl.renderRun(c, p, tx, run)
-		}
+		block(tx.BotsRoutineInstruction(), func() { v.renderInstruction(func() string { return routine().Instruction }) })
+		live.From(func() *agentproto.BotRoutineFlow { return routine().Flow }, func(flow *agentproto.BotRoutineFlow) {
+			if flow == nil {
+				return
+			}
+			block(tx.FlowTitle(), func() {
+				ui.Row().Key("bot-routine-flow").Style(s.Width(s.Fill), s.Padding(0, pageInset), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ctl.host.RenderFlowTag(p, v.last.ServerID, *flow)
+					if flow.Project != "" {
+						ui.Text(flow.Project).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+					}
+				})
+			})
+		})
+		loaded := func() bool { return st.detail.ID == id }
+		live.From(func() *agentproto.BotWebhook {
+			if !loaded() {
+				return nil
+			}
+			return st.detail.Webhook
+		}, func(hook *agentproto.BotWebhook) {
+			if hook != nil {
+				block(tx.BotsWebhook(), func() { ctl.renderWebhook(p, tx, *hook) })
+			}
+		})
+		block(tx.BotsRuns(), func() {
+			live.Show(func() bool { return loaded() && len(st.detail.Runs) == 0 }, func() {
+				ui.Text(tx.BotsRunsEmpty()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.Padding(0, pageInset))
+			})
+			live.Each(func() []agentproto.BotRoutineRun {
+				if !loaded() {
+					return nil
+				}
+				return st.detail.Runs
+			}, func(run agentproto.BotRoutineRun) string { return run.ID }, func(_ string, run func() agentproto.BotRoutineRun) { ctl.renderRun(p, tx, live.Read(run)) })
+		})
+	}, func() {
+		ui.Text(tx.BotsRoutineGone()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
 	})
 }
 
 // renderRoutineTimes says what starts the routine and when it runs next, with
 // the switch that pauses it.
-func (ctl *Controller) renderRoutineTimes(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, r agentproto.BotRoutineView) {
-	zone := ctl.zone(c.Now())
-	quietCard(c, "bot-routine-times").Row().Gap(12).Padding(11, cardPad).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+func (v *profile) renderRoutineTimes(r agentproto.BotRoutineView) {
+	c, ctl, p, tx := ui.Current(), v.ctl, v.p, v.tx
+	quietCard("bot-routine-times").Style(s.Direction(s.Horizontal), s.Gap(12), s.Padding(11, cardPad), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 			tone := p.Text
 			if !r.Enabled {
 				tone = p.Muted
 			}
 			for _, trigger := range r.Triggers {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(markGap).AlignItems(ui.Start).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(markGap), s.Align(s.Start)).Children(func() {
 					icon, _ := triggerKind(tx, trigger)
-					rowMark(c, icon, p.Muted)
-					ui.Text(c, kit.BotTriggerWhen(tx, trigger, zone)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).LineHeight(1.4).FontFeatures("tnum").TextColor(tone).Grow(1).MinWidth(0)
+					rowMark(icon, p.Muted)
+					ui.Text(live.Of(func() string { return kit.BotTriggerWhen(tx, trigger, ctl.zone(c.Now())) })).
+						Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.LineHeight(1.4), s.FontFeatures("tnum"), s.TextColor(tone), s.Grow(1), s.MinWidth(0))
 				})
 			}
-			note, noteTone := "", p.Muted
+			note, noteTone := live.Just(""), p.Muted
 			switch {
 			case !r.Enabled:
-				note = tx.BotsRoutinePaused()
+				note = live.Just(tx.BotsRoutinePaused())
 			case r.WatchError != "":
-				note, noteTone = r.WatchError, p.Danger
+				note, noteTone = live.Just(r.WatchError), p.Danger
 			case r.NextRunAtMs > 0:
-				note = tx.BotsRoutineNext(kit.ChatTime(tx, time.UnixMilli(r.NextRunAtMs), c.Now()))
+				note = live.Of(func() string { return tx.BotsRoutineNext(kit.ChatTime(tx, time.UnixMilli(r.NextRunAtMs), c.Now())) })
+			default:
+				return
 			}
-			if note != "" {
-				ui.Text(c, note).FontSize(kit.FontLabel).LineHeight(1.4).FontFeatures("tnum").TextColor(noteTone).Padding(0, 0, 0, markWidth+markGap).Selectable()
-			}
+			ui.Text(note).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.FontFeatures("tnum"), s.TextColor(noteTone), s.Padding(0, 0, 0, markWidth+markGap)).Selectable()
 		})
-		on := r.Enabled
-		kit.SettingsSwitchKeyed(c.Key("bot-routine-on"), &on).Label(tx.BotsRoutineOn()).Shrink(0).Disabled(e.Offline).OnChange(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.enableRoutine(e, r, on)
-		})
+		on := live.Copy(func() bool { return r.Enabled })
+		kit.SettingsSwitch(on).Key("bot-routine-on").Label(tx.BotsRoutineOn()).Style(s.NoShrink(true)).Disabled(live.Of(v.away)).OnChange(func() { ctl.enableRoutine(v.bot(), r, on.Peek()) })
 	})
 }
 
@@ -176,57 +195,58 @@ func (ctl *Controller) renderRoutineTimes(c *ui.Context, p kit.Palette, tx local
 const foldedInstruction = float32(248)
 
 // renderInstruction shows what a routine does, a long one folded.
-func (ctl *Controller) renderInstruction(c *ui.Context, p kit.Palette, tx locales.Messages, st *pageState, text string) {
-	clip := ui.Column(c.Key("bot-routine-text")).FillWidth().MinWidth(0).Padding(0, pageInset)
+func (v *profile) renderInstruction(text func() string) {
+	p, tx, st := v.p, v.tx, v.st
+	clip := ui.Column().Key("bot-routine-text").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, pageInset))
 	var body ui.Element
 	clip.Children(func() {
-		body = ui.Column(c.Key("body")).FillWidth().MinWidth(0).Shrink(0).Children(func() { ctl.host.RenderMarkdown(c, kit.KeepLines(text, nil)) })
+		body = ui.Column().Key("body").Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() {
+			v.ctl.host.RenderMarkdown(func() string { return kit.KeepLines(text(), nil) })
+		})
 	})
-	full := body.LayoutBounds().H
-	if full > 0 && full < foldedInstruction+80 {
-		return
-	}
-	if full == 0 { // not laid out yet
-		clip.MaxHeight(foldedInstruction).ClipY()
-		if asked := ui.Local(clip, "asked", func() bool { return false }); !*asked {
-			*asked = true
-			c.AnimationFrame()
+	size := body.Size()
+	full := func() float32 { return size.Get().Height }
+	long := func() bool { return full() >= foldedInstruction+80 }
+	whole := live.Of(func() bool { return st.wholeText })
+	open := kit.Moving(func() float32 { return kit.BoolToFloat(whole()) }, kit.MotionControlAnim(kit.MotionContextMode()), kit.MotionContextDisabled())
+	clip.Style(s.Dynamic(func() s.Attr {
+		switch {
+		case full() == 0: // not laid out yet
+			return s.Of(s.MaxHeight(foldedInstruction), s.Overflow(s.ClipY))
+		case !long() || open.Get() >= .999:
+			return s.Of()
 		}
-		return
-	}
-	target := float32(0)
-	if st.wholeText {
-		target = 1
-	}
-	open := target
-	if !kit.MotionDisabled(ctl.host.Motion(), c) {
-		open = clip.AnimateTo("open", target, kit.MotionControlAnim(kit.MotionContextMode(c)))
-	}
-	if open < .999 {
-		clip.Height(foldedInstruction + (full-foldedInstruction)*max(0, open)).ClipY()
-		if target == 0 {
-			// The text runs out softly. A short, still text can take a mask.
-			clip.MaskLinearGradient(ui.LinearGradient{From: ui.Hex("#000000"), To: ui.Transparent, Angle: 180, Start: .74, End: 1})
+		return s.Of(s.Height(foldedInstruction+(full()-foldedInstruction)*max(0, open.Get())), s.Overflow(s.ClipY))
+	}))
+	// The text runs out softly. A short, still text can take a mask.
+	ui.Watch(func() bool { return long() && !whole() }, func(folded, _ bool) {
+		if folded {
+			clip.Mask(ui.Mask{Image: ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 180, Start: .74, End: 1}})
+		} else {
+			clip.Mask()
 		}
-	}
-	label := tx.AgentMessageShowMore()
-	if st.wholeText {
-		label = tx.AgentMessageShowLess()
-	}
-	more := ui.ButtonBase(c.Key("bot-routine-text-more")).Height(ctl.host.TouchControlSize(c, 26)).Padding(0, pageInset).Radius(9).
-		Center().AlignSelf(ui.Start).Label(label).Expanded(st.wholeText)
-	tone := p.Muted
-	if more.Pressed() || kit.TouchHover(c, more) {
-		more.Background(p.Hover)
-		tone = p.Text
-	}
-	kit.ApplyHoverColorTransition(c, more)
-	more.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(tone).SingleLine() })
-	more.OnClick(func() { st.wholeText = !st.wholeText })
+	})
+	ui.Show(long, func() {
+		label := func() string {
+			if whole() {
+				return tx.AgentMessageShowLess()
+			}
+			return tx.AgentMessageShowMore()
+		}
+		more := ui.ButtonBase().Key("bot-routine-text-more").Label(label).Expanded(whole).
+			Style(s.Height(kit.WorkspaceControlSize(26)), s.Padding(0, pageInset), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.AlignSelf(s.Start))
+		lights(fills(more, p.Hover, p.Hover), p.Muted, p.Text)
+		kit.ApplyHoverColorTransition(more)
+		more.Children(func() { ui.Text(label).Style(s.FontSize(kit.FontBody), s.SingleLine(true)) })
+		more.OnClick(func() { st.wholeText = !st.wholeText })
+	})
 }
 
-func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Messages, hook agentproto.BotWebhook) {
-	ui.Text(c, tx.BotsWebhookDesc()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).Padding(0, pageInset)
+func (ctl *Controller) renderWebhook(p kit.Palette, tx locales.Messages, hook agentproto.BotWebhook) {
+	note := func(text string) {
+		ui.Text(text).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.TextColor(p.Muted), s.Padding(0, pageInset))
+	}
+	note(tx.BotsWebhookDesc())
 	address := hook.URL
 	if address == "" {
 		address = hook.Path
@@ -236,38 +256,49 @@ func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Me
 		{tx.BotsWebhookKey(), hook.Key},
 		{tx.BotsWebhookHeader(), "Authorization: Bearer " + hook.Key},
 	} {
-		ctl.copyRow(c, p, tx, "bot-webhook-"+item.label, item.label, item.value)
+		ctl.copyRow(p, tx, "bot-webhook-"+item.label, item.label, item.value)
 	}
 	if !kit.PublicAddress(hook.URL) {
-		ui.Text(c, tx.BotsWebhookUnreachable()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).Padding(0, pageInset)
+		note(tx.BotsWebhookUnreachable())
 	}
 }
 
 // copyRow shows a value the user takes somewhere else, with its Copy button.
-func (ctl *Controller) copyRow(c *ui.Context, p kit.Palette, tx locales.Messages, key, name, value string) {
-	t := c.Theme()
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(8).Padding(6, 6, 6, cardPad).Radius(9).AlignItems(ui.Center).
-		Background(t.Text.Alpha(.035)).Border(1, t.Text.Alpha(.07)).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(kit.FontCaption).TextColor(p.Muted)
-			ui.Text(c, value).FontSize(kit.FontLabel).Font(ctl.host.MonoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…").Selectable()
-		})
-		label, icon := tx.BotsCopyItem(name), kit.CopyIcon
-		if ctl.copied == key {
-			if left := copiedFor - time.Since(ctl.copiedAt); left > 0 {
-				label, icon = tx.BotsCopied(), kit.CopiedIcon
-				c.After(left)
-			}
+func (ctl *Controller) copyRow(p kit.Palette, tx locales.Messages, key, name, value string) {
+	c, t := ui.Current(), kit.Theme()
+	left := func() time.Duration {
+		if ctl.copied != key {
+			return 0
 		}
-		kit.SettingsIconButton(c, key+"-copy", p, label, icon).Tooltip(label).OnClick(func() {
-			c.Services().WriteClipboard(value)
-			ctl.copied, ctl.copiedAt = key, time.Now()
+		return copiedFor - c.Now().Sub(ctl.copiedAt)
+	}
+	live.Sync(func() {
+		if left := left(); left > 0 {
+			live.Again(left)
+		}
+	})
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Padding(6, 6, 6, cardPad), s.Radius(9), s.Align(s.Center),
+		s.Background(t.Text.Alpha(.035)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(.07))).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(name).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+			ui.Text(value).Style(s.FontSize(kit.FontLabel), s.Font(ctl.host.MonoFontFamily()), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…")).Selectable()
+		})
+		live.From(func() bool { return left() > 0 }, func(copied bool) {
+			label, icon := tx.BotsCopyItem(name), kit.CopyIcon
+			if copied {
+				label, icon = tx.BotsCopied(), kit.CopiedIcon
+			}
+			kit.SettingsIconButton(key+"-copy", p, label, icon).Tooltip(label).OnClick(func() {
+				c.WriteClipboard(value)
+				ctl.copied, ctl.copiedAt = key, c.Now()
+			})
 		})
 	})
 }
 
-func (ctl *Controller) renderRun(c *ui.Context, p kit.Palette, tx locales.Messages, run agentproto.BotRoutineRun) {
-	colors := kit.SidebarSessionStatusColors(c.Theme().Dark)
+func (ctl *Controller) renderRun(p kit.Palette, tx locales.Messages, run agentproto.BotRoutineRun) {
+	c := ui.Current()
+	colors := kit.SidebarSessionStatusColors(kit.IsDark())
 	label, tone := tx.BotsRunSucceeded(), colors.Completed
 	switch run.Status {
 	case agentproto.BotRunRunning:
@@ -279,23 +310,25 @@ func (ctl *Controller) renderRun(c *ui.Context, p kit.Palette, tx locales.Messag
 	if run.FinishedAtMs > run.StartedAtMs {
 		about += " · " + kit.FormatSidebarDuration(tx, time.Duration(run.FinishedAtMs-run.StartedAtMs)*time.Millisecond)
 	}
-	ui.Row(c.Key("bot-run-"+run.ID)).FillWidth().MinWidth(0).Gap(markGap).Padding(0, pageInset).AlignItems(ui.Start).Children(func() {
-		ui.Box(c).Size(markWidth, rowLine).Center().Shrink(0).Children(func() { kit.RenderStatusDot(c, 6, tone) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			lineOf(c, rowLine, func() {
-				ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, about).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				ui.Text(c, kit.ChatTime(tx, time.UnixMilli(run.StartedAtMs), c.Now())).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+	ui.Row().Key("bot-run-"+run.ID).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(markGap), s.Padding(0, pageInset), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(s.Width(markWidth), s.Height(rowLine), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() { kit.RenderStatusDot(6, tone) })
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			lineOf(rowLine, func() {
+				quiet := s.Of(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true))
+				ui.Text(label).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(about).Style(quiet, s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Text(live.Of(func() string { return kit.ChatTime(tx, time.UnixMilli(run.StartedAtMs), c.Now()) })).Style(quiet, s.NoShrink(true))
 			})
 			if run.Error != "" {
-				ui.Text(c, runError(tx, run.Error)).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Danger).Selectable()
+				ui.Text(runError(tx, run.Error)).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.35), s.TextColor(p.Danger)).Selectable()
 			}
 			if run.FlowID != "" {
 				// The run of its Workflow has all the rest: this leads to it.
-				at := ctl.host.FlowRunAt(c, p, run.FlowID)
-				ui.Row(c.Key("flow")).FillWidth().Padding(2, 0).Children(func() {
-					kit.LinkTag(c, "bot-run-flow-"+run.ID, p, kit.WorkflowIcon, kit.FirstNonEmptyString(at, tx.SchedTaskFlowOpenRun()), tx.SchedTaskFlowOpenRun()).
-						OnClick(func() { ctl.host.OpenFlowRun(run.FlowID) })
+				ui.Row().Key("flow").Style(s.Width(s.Fill), s.Padding(2, 0)).Children(func() {
+					live.From(func() string { return ctl.host.FlowRunAt(p, run.FlowID) }, func(at string) {
+						kit.LinkTag("bot-run-flow-"+run.ID, p, kit.WorkflowIcon, kit.FirstNonEmptyString(at, tx.SchedTaskFlowOpenRun()), tx.SchedTaskFlowOpenRun()).
+							OnClick(func() { ctl.host.OpenFlowRun(run.FlowID) })
+					})
 				})
 			}
 		})

@@ -111,8 +111,8 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 	if !tt.HasText("1 memory source") {
 		t.Fatalf("expected terminal answer citations in the single footer; texts=%v", tt.Texts())
 	}
-	click(t, tt, a.msg().AgentCitationsCount(1))
-	popup, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentMemoryCitationsTitle())
+	click(t, tt, a.tx().AgentCitationsCount(1))
+	popup, ok := tt.AccessByRole(ui.RolePopup, a.tx().AgentMemoryCitationsTitle())
 	if !ok {
 		t.Fatalf("expected memory citation card after clicking the footer; texts=%v", tt.Texts())
 	}
@@ -124,12 +124,12 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 			t.Fatalf("memory citation card does not show %q; texts=%v", want, tt.Texts())
 		}
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopySessionID()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCopySessionID()); !ok {
 		t.Fatal("unavailable source session has no copy ID action")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if _, open := tt.AccessByRole(ui.RolePopup, a.msg().AgentMemoryCitationsTitle()); open {
+	if _, open := tt.AccessByRole(ui.RolePopup, a.tx().AgentMemoryCitationsTitle()); open {
 		t.Fatal("Escape did not close the memory citation card")
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
@@ -148,7 +148,8 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 			t.Fatal(err)
 		}
 	}
-	if tt.FramePending() {
+	tt.Frame() // what followed from the change
+	if tt.FrameRequested() {
 		t.Fatal("expected zero pending frames at rest")
 	}
 }
@@ -229,7 +230,7 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 
 	copyBtnCount := 0
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == a.msg().AgentCopyMessage() {
+		if info.Role == ui.RoleButton && info.Name == a.tx().AgentCopyMessage() {
 			copyBtnCount++
 		}
 	}
@@ -292,7 +293,8 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		t.Fatalf("expected mid-turn steer in t1 and fallback steer in t2 (2 displayTurns), got %d", len(steerTurns))
 	}
 
-	if tt.FramePending() {
+	tt.Frame() // what followed from the change
+	if tt.FrameRequested() {
 		t.Fatal("expected zero pending frames at rest")
 	}
 }
@@ -335,10 +337,11 @@ func TestAgentSingleCommentarySettledTurnPromotesToAnswerWithCopyFooter(t *testi
 	if !tt.HasText("Everything is clean and up to date.") {
 		t.Fatalf("missing promoted single commentary text; texts=%v", tt.Texts())
 	}
-	if _, hasCopy := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyMessage()); !hasCopy {
+	if _, hasCopy := tt.AccessByRole(ui.RoleButton, a.tx().AgentCopyMessage()); !hasCopy {
 		t.Fatalf("expected Copy footer button on promoted single-commentary turn; texts=%v", tt.Texts())
 	}
-	if tt.FramePending() {
+	tt.Frame() // what followed from the change
+	if tt.FrameRequested() {
 		t.Fatal("expected zero pending frames at rest")
 	}
 }
@@ -534,7 +537,7 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 900)
+	tt.Resize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
@@ -643,7 +646,7 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	}
 
 	// Also unit-check localized step labels for open_page, find_in_page, and hook items.
-	tx := a.msg()
+	tx := a.tx()
 	if got := chat.AgentToolStepLabel(tx, h.repoDir, &chat.AgentRenderItem{Kind: "web_search", Source: "open_page", Query: "https://go.dev", Completed: true}); got != "Opened page: https://go.dev" {
 		t.Fatalf("open_page label = %q", got)
 	}
@@ -654,7 +657,8 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 		t.Fatalf("hook label = %q", got)
 	}
 
-	if tt.FramePending() {
+	tt.Frame() // what followed from the change
+	if tt.FrameRequested() {
 		t.Fatal("expected zero pending frames at rest")
 	}
 }
@@ -1151,7 +1155,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(936, 798)
+	tt.Resize(936, 798)
 	tt.SetDark(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
@@ -1172,8 +1176,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.Frame()
 
 	// Single turn must not create an artificial scrollbar.
-	if pv.Scroll.MaxY > 1 {
-		t.Fatalf("expected single short turn to fit without artificial scroll, maxY=%.1f", pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() > 1 {
+		t.Fatalf("expected single short turn to fit without artificial scroll, maxY=%.1f", pv.Scroll.MaxY())
 	}
 
 	// Clicking Worked for on a short thread (MaxY <= 1) must not strand pinnedBottom=false.
@@ -1181,8 +1185,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
-		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.Scroll.MaxY())
 	}
 
 	// In default focused mode the live row says "Working · 2 steps" between
@@ -1211,11 +1215,11 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("expected completed tools folded in default focused mode; texts=%v", tt.Texts())
 	}
 	// Latest turn on 2+ turn conversation creates viewport stage height for natural downward growth.
-	if pv.Scroll.MaxY <= 1 {
-		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() <= 1 {
+		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.Scroll.MaxY())
 	}
-	if !pv.ScrollAnchor.PinnedTopFollow || pv.Scroll.Y < pv.Scroll.MaxY-2 {
-		t.Fatalf("expected Turn 2's message held at the top of its stage, y=%.1f maxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Reading.Held == "" || !pv.Follows() || pv.Scroll.Y() < pv.Scroll.MaxY()-2 {
+		t.Fatalf("expected Turn 2's message held at the top of its stage, y=%.1f maxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	// Expand Turn 2's history below the single Working row: still only one Working row, with Ran pwd below it.
@@ -1330,10 +1334,10 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 900)
+	tt.Resize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
-	tx := a.msg()
+	tx := a.tx()
 
 	// 1. Multi-step interleaving + Claude AskUserQuestion deduplication:
 	//    cmd1 -> raw AskUserQuestion mcp_tool (deduped) + answered_input -> cmd2 -> final answer.
@@ -1464,7 +1468,7 @@ func TestAnsweredUserInputTruncatedOlderTurnDoesNotStickToBottom(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 900)
+	tt.Resize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
 	"kong/internal/testpreview"
+	"kong/internal/ui/live"
 )
 
 // frameTape keeps every frame a window would have shown. The Tester settles
@@ -23,14 +23,22 @@ type frameTape struct {
 }
 
 // newFrameTape shows view in a window of w by h, recorded frame by frame.
-func newFrameTape(t *testing.T, view func(*ui.Context), w, h int) *frameTape {
+func newFrameTape(t *testing.T, view func(), w, h float32) *frameTape {
 	ft := &frameTape{}
-	ft.tt = testpreview.NewTester(t, func(c *ui.Context) {
-		// The frame before, whole now that the next one starts.
-		ft.grab()
-		view(c)
-	}, w, h)
+	ft.tt = testpreview.NewTester(t, filmed(view, ft.grab), w, h)
 	return ft
+}
+
+// filmed is view with look called after every frame, those a settled test skips
+// too.
+func filmed(view, look func()) func() {
+	return func() {
+		ui.AfterFrame(func() {
+			live.Quiet()
+			look()
+		})
+		view()
+	}
 }
 
 func (ft *frameTape) grab() {
@@ -98,7 +106,7 @@ func TestSwitchingChatsDoesNotFlash(t *testing.T) {
 		a.chatCtrl().ApplyAgentIndex(snap)
 		ids = append(ids, s.ID)
 	}
-	ft := newFrameTape(t, a.view, 1180, 780)
+	ft := newFrameTape(t, a.inWindow(), 1180, 780)
 	for i, turns := range []int{12, 5, 9} {
 		a.chatCtrl().BindActivePaneToSession(ids[i])
 		seedLongScrollSession(t, a, ids[i], h.repoDir, turns)

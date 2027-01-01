@@ -135,7 +135,7 @@ func TestASentenceIsFormattedAsItIsWritten(t *testing.T) {
 		if !ok {
 			t.Fatal("no box to tick")
 		}
-		s.ClickAt(tick.Bounds.X+tick.Bounds.W/2, tick.Bounds.Y+tick.Bounds.H/2)
+		s.ClickAt(ui.Point{X: tick.Bounds.X + tick.Bounds.W/2, Y: tick.Bounds.Y + tick.Bounds.H/2})
 		s.settle()
 		if got := s.field(name); got != strings.Replace(words, "[ ]", "[x]", 1) {
 			t.Fatalf("a tick leaves %q", got)

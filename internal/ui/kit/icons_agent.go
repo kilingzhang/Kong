@@ -403,29 +403,11 @@ var (
 				`</svg>`,
 		)),
 	}
-	AgentPromptTraceIcon = IconRef{
-		Symbol: "list.bullet.indent",
-		Weight: sfsymbols.Regular,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">` +
-				`<path d="M2.5 4.2h11M2.5 8h.01M5 8h8.5M2.5 11.8h.01M5 11.8h6.5"/>` +
-				`</svg>`,
-		)),
-	}
 	SidebarMachineIcon = IconRef{
 		Symbol: "desktopcomputer",
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">` +
 				`<rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-3 0h6"/>` +
-				`</svg>`,
-		)),
-	}
-	AgentHistoryUpIcon = IconRef{
-		Symbol: "arrow.up",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M8 12.75V3.4M4.1 7.2L8 3.3l3.9 3.9"/>` +
 				`</svg>`,
 		)),
 	}

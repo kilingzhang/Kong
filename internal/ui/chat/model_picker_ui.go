@@ -1,622 +1,462 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
-	"math"
 	"strconv"
-	"strings"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx, scopeLoading bool, viewH float32) {
-	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
-	keyID, popSID, scope, q := fc.KeyID, fc.popSID, fc.Scope, fc.q
-	if scopeLoading {
-		ui.Row(c.Key("model-loading-"+keyID)).FillWidth().Padding(14, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
-		})
-		return
-	}
-	if scope == ComposerScopeFavorites && q == "" {
-		ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
-			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).TextAlign(ui.Center)
-			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).TextAlign(ui.Center)
-			browseLbl := tx.ComposerPickerBrowseCurrentFmt(fc.activeAgentLabel)
-			browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+keyID)).
-				Height(a.Host.TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Gap(5).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
-				Label(browseLbl)
-			if browseBtn.Pressed() {
-				browseBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, browseBtn) {
-				browseBtn.Background(surf.RowHover)
+// modelsComeIn is how other models come in, or the models after the effort.
+var modelsComeIn = ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}
+
+// onComputer draws the card of the effort, and in its place the models with
+// their agents beside them.
+func (m modelPicker) onComputer(panel ui.Element) {
+	surf := m.surf()
+	size := live.Of(m.listSize)
+	panel.Style(s.Radius(16), s.Overflow(s.Clip), s.Background(surf.PopoverBg), s.BorderWidth(1), s.BorderColor(surf.PopoverBorder),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 26, Color: s.RGBA(0, 0, 0, .24)}), live.Style(func() s.Attr {
+			if !m.UI.ListOpen {
+				return s.Of(s.Direction(s.Vertical), s.Width(276), s.Padding(12, 14, 14, 14), s.Gap(10))
 			}
-			kit.ApplyTouchPressScale(c, browseBtn, 0.96, fc.DisableMotion)
-			browseBtn.Children(func() {
-				kit.EngineBrandIcon(fc.effEngine).DrawView(c, 12, p.Accent, 0, false).Shrink(0)
-				ui.Text(c, browseLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				kit.AgentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
-			})
-			browseBtn.OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				fc.setScope(fc.effEngine, true)
-			})
-		})
-		return
-	}
-	if scope == agentproto.EngineClaude && q == "" {
-		clSt, _ := a.Host.ClaudeStatusForServer(popSID)
-		ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
-			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			msg := tx.ClaudeStatusAuthRequired()
-			if !clSt.Installed {
-				msg = tx.ClaudeStatusMissingBinary()
-			}
-			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
-			emptyBtnH := a.Host.TouchControlSize(c, 26)
-			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if !clSt.Installed && popSID == kit.LocalServerID {
-					instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
-						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
-						Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
-					kit.ApplyTouchPressScale(c, instBtn, 0.96, fc.DisableMotion)
-					instBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					instBtn.OnClick(func() {
-						a.Host.TouchHapticSelection(c)
-						a.gwMgr.InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
-					})
-				} else if clSt.Installed && clSt.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
-					signBtn := ui.ButtonBase(c.Key("model-claude-signin-"+keyID)).
-						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
-						Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
-					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.DisableMotion)
-					signBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					signBtn.OnClick(func() {
-						a.Host.TouchHapticSelection(c)
-						a.Host.RunClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
-					})
+			at := size()
+			return s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Width(at.panel), s.MaxHeight(at.high), s.Padding(0), s.Gap(0), s.Radius(14))
+		}))
+	slider := m.slider()
+	slider.follow()
+	slider.shake(panel)
+	live.Show(func() bool { return m.UI.ListOpen }, func() {
+		m.rail(size)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(7, 6, 7, 8), s.Gap(6), ui.LiveOpacity(m.shows.Get)).Children(func() {
+			m.search()
+			room := live.Of(func() float32 {
+				high := size().high - 52
+				if _, ok := m.refreshes(); ok {
+					high -= kit.WorkspaceControlSize(26) + 13
 				}
-				setBtn := ui.ButtonBase(c.Key("model-claude-settings-"+keyID)).
-					Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
-					Label(tx.AgyBannerSettingsAction())
-				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
-				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				setBtn.OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					*st.Open = false
-					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
-				})
+				return max(96, high)
 			})
+			ui.ScrollView().Key("model-picker-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(room)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() { m.rows(room) })
+			})
+			m.refreshFoot()
 		})
-		return
+	}, func() { m.effort(slider) })
+}
+
+// modelListSize is how much room the models take on a computer.
+type modelListSize struct{ rail, panel, high float32 }
+
+// listSize has every name fit, as far as the window does.
+func (m modelPicker) listSize() modelListSize {
+	wide := func(text string, size float32, weight s.Weight) float32 {
+		return ui.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(weight)), 0).Width
 	}
-	if scope == agentproto.EngineAntigravity && q == "" {
-		agySt, _ := a.AntigravityStatusForServer(popSID)
-		ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
-			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			msg := tx.AgyStatusAuthRequired()
-			if !agySt.Installed {
-				msg = tx.AgyStatusMissingBinary()
+	l, window := m.list(), ui.Current().Size().Get()
+	rail := max(138, wide(m.Tx.AgentModelFavorites(), kit.FontLabel, kit.WeightStrong)+70)
+	for _, agent := range l.Agents {
+		rail = max(rail, wide(agent.Label, kit.FontLabel, kit.WeightStrong)+70)
+	}
+	rail = min(rail, 180)
+	panel := max(512, rail+374)
+	for _, row := range l.Rows {
+		need := rail + 148 + wide(row.Label, kit.FontBody, kit.WeightStrong)
+		if row.ShowAgent && row.AgentLabel != "" {
+			need += wide(row.AgentLabel, kit.FontCaption, kit.WeightRegular) + 6
+		}
+		for _, can := range []string{"image", "audio"} {
+			if agentSliceHasModality(row.Modalities, can) {
+				need += 20
 			}
-			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
-			emptyBtnH := a.Host.TouchControlSize(c, 26)
-			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if agySt.Installed && !agySt.Account.SignedIn {
-					signBtn := ui.ButtonBase(c.Key("model-agy-signin-"+keyID)).
-						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
-						Background(p.Accent).Label(tx.AgyBannerSignInAction())
-					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.DisableMotion)
-					signBtn.Children(func() {
-						ui.Text(c, tx.AgyBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					signBtn.OnClick(func() {
-						a.Host.TouchHapticSelection(c)
-						a.Host.RunAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
-					})
-				}
-				setBtn := ui.ButtonBase(c.Key("model-agy-settings-"+keyID)).
-					Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
-					Label(tx.AgyBannerSettingsAction())
-				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
-				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				setBtn.OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					*st.Open = false
-					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
-				})
-			})
-		})
-		return
-	}
-	if scope == agentproto.EngineCodex && q == "" {
-		if inst, known := a.Host.EngineInstalledStatusForServer(popSID, agentproto.EngineCodex); known && !inst {
-			ui.Column(c.Key("model-codex-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
-				AlignItems(ui.Start).Children(func() {
-				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
-				setBtn := ui.ButtonBase(c.Key("model-codex-settings-"+keyID)).
-					Height(a.Host.TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
-					Label(tx.AgyBannerSettingsAction())
-				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
-				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				setBtn.OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					*st.Open = false
-					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
-				})
-			})
-			return
 		}
+		panel = max(panel, need)
 	}
-	ui.Row(c.Key("model-no-matches-" + keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, tx.AgentModelNoMatches()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
-	})
+	return modelListSize{rail, min(panel, max(512, min(840, window.Width-24))), min(396, max(256, window.Height*.58))}
 }
 
-func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx, scopeLoading bool) {
-	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
-	keyID, scope := fc.KeyID, fc.Scope
-	if scopeLoading && len(fc.visibleRows) == 1 && fc.visibleRows[0].Value == "" {
-		ui.Row(c.Key("model-loading-footer-"+keyID+"-"+scope)).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
-		})
-	}
-	if fc.canCollapse {
-		moreLbl := tx.AgentModelShowMore() + " ›"
-		if *st.Expanded {
-			moreLbl = "‹ " + tx.AgentModelShowLess()
-		}
-		moreBtn := ui.ButtonBase(c.Key("model-show-more-"+keyID)).
-			FillWidth().MinHeight(a.Host.TouchControlSize(c, 26)).Radius(8).Padding(0, 8).
-			AlignItems(ui.Center).Justify(ui.Center).Label(moreLbl)
-		if moreBtn.Pressed() {
-			moreBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, moreBtn) {
-			moreBtn.Background(surf.RowHover)
-		}
-		kit.ApplyTouchPressScale(c, moreBtn, 0.97, fc.DisableMotion)
-		moreBtn.Children(func() { ui.Text(c, moreLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine() })
-		moreBtn.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			*st.Expanded = !*st.Expanded
-		})
-	}
-}
-
-// modelPickerRefreshEngine reports the canonical engine a model picker scope can
-// refresh. Favorites have no provider model catalog.
-func modelPickerRefreshEngine(scope string) (string, bool) {
-	eng, ok := agentproto.ParseEngine(scope)
-	if !ok {
-		return "", false
-	}
-	switch eng {
-	case agentproto.EngineCodex, agentproto.EngineClaude, agentproto.EngineAntigravity:
-		return eng, true
-	}
-	if kit.IsSecondaryOptionalCLIDriver(eng) {
-		return eng, true
-	}
-	return "", false
-}
-
-func modelPickerCanRefresh(scope, query string) (string, bool) {
-	if strings.TrimSpace(query) != "" {
-		return "", false
-	}
-	return modelPickerRefreshEngine(scope)
-}
-
-func (a *Controller) refreshModelPickerScope(c *ui.Context, popSID, engine string) {
-	switch engine {
-	case agentproto.EngineCodex:
-		a.RefreshCodexStatusForServerAsync(popSID)
-	case agentproto.EngineClaude:
-		a.Host.RefreshClaudeStatusForServerAsync(popSID, true)
-	case agentproto.EngineAntigravity:
-		a.RefreshAntigravityModelsForServerAsync(popSID)
-	default:
-		if kit.IsSecondaryOptionalCLIDriver(engine) {
-			a.gwMgr.RefreshExternalEngineModelsAsync(popSID, engine, true)
-		}
-	}
-	a.Host.InvalidateAllWindows()
-}
-
-func (a *Controller) renderModelPickerRefreshFooter(c *ui.Context, fc *modelEffortFrameCtx, keySuffix string) {
-	if _, ok := modelPickerCanRefresh(fc.Scope, fc.q); !ok {
-		return
-	}
-	ui.Column(c.Key("model-picker-refresh-footer-"+fc.KeyID+"-"+keySuffix)).
-		FillWidth().Shrink(0).Padding(6, 0, 0, 0).
-		BorderWidth(1, 0, 0, 0).BorderColor(fc.Surf.PopoverBorder).
-		Children(func() {
-			a.renderModelPickerRefreshAction(c, fc, keySuffix)
-		})
-}
-
-func (a *Controller) renderModelPickerRefreshAction(c *ui.Context, fc *modelEffortFrameCtx, keySuffix string) {
-	p, tones, surf, tx := fc.P, fc.Tones, fc.Surf, fc.Tx
-	engine, ok := modelPickerCanRefresh(fc.Scope, fc.q)
-	if !ok {
-		return
-	}
-	loading := a.Host.ModelCatalogLoadingForEngine(fc.popSID, engine)
-	label := tx.ExtCliRefreshModelsAction()
-	btn := ui.ButtonBase(c.Key("model-refresh-"+fc.KeyID+"-"+engine+"-"+keySuffix)).
-		FillWidth().Height(a.Host.TouchControlSize(c, 26)).Padding(0, 8).Radius(8).Center().
-		Label(label).Disabled(loading)
-	if loading {
-		btn.Opacity(0.5)
-	} else if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(surf.RowHover)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.97, fc.DisableMotion)
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
-	})
-	btn.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		a.refreshModelPickerScope(c, fc.popSID, engine)
-	})
-}
-
-func renderModelPickerIconSlot(c *ui.Context, draw func()) {
-	ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Center().Shrink(0).Children(draw)
-}
-
-func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx, railW, panelMaxH float32) {
-	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
-	keyID := fc.KeyID
-	ui.Column(c.Key("model-picker-rail-"+keyID)).Width(railW).Shrink(0).
-		Padding(7, 6).Gap(4).
-		Background(p.SurfaceSubtle.Alpha(0.45)).
-		BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
-		backLbl := tx.ComposerPickerBackEffort()
-		if effortShort := kit.AgentEffortLabel(tx, fc.ShownEffort); effortShort != "" {
-			backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
-		}
-		backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
-			FillWidth().Height(26).Padding(0, 6).Radius(6).Gap(3).
-			AlignItems(ui.Center).Justify(ui.Start).Label(backLbl)
-		if backBtn.Pressed() {
-			backBtn.Background(p.Pressed)
-		} else if backBtn.Hovered() {
-			backBtn.Background(surf.RowHover)
-		}
-		backBtn.Children(func() {
-			kit.RenderDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
-			ui.Text(c, backLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		})
-		backBtn.OnClick(func() {
-			*st.ListOpen = false
-			*st.Query = ""
-		})
-		ui.Box(c).Height(1).FillWidth().Margin(1, 2).Background(surf.PopoverBorder)
-
-		favActive := fc.Scope == ComposerScopeFavorites && fc.q == ""
-		favBtn := ui.ButtonBase(c.Key("model-tab-fav-"+keyID)).
-			FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
-			AlignItems(ui.Center).Justify(ui.Start).
-			Label(tx.AgentModelFavorites()).AccessSelected(favActive)
-		favIcon, favIconCol, favTxtCol := kit.AgentStarOutlineIcon, tones.Tertiary, tones.Secondary
-		if len(fc.favRows) > 0 || favActive {
-			favIcon = kit.AgentStarFilledIcon
-		}
-		if favActive {
-			favBtn.Background(surf.SegmentActiveBg)
-			favIconCol, favTxtCol = p.Accent, p.Text
-		} else if len(fc.favRows) > 0 {
-			favIconCol = p.Accent.Alpha(0.85)
-		}
-		if !favActive && favBtn.Pressed() {
-			favBtn.Background(p.Pressed)
-		} else if !favActive && favBtn.Hovered() {
-			favBtn.Background(surf.RowHover)
-		}
-		favBtn.Children(func() {
-			renderModelPickerIconSlot(c, func() {
-				favIcon.StandardView(c, favIconCol)
-			})
-			lbl := ui.Text(c, tx.AgentModelFavorites()).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(favTxtCol)
-			if favActive {
-				lbl.FontWeight(kit.WeightStrong)
-			}
-			ui.Box(c).Grow(1)
-			if len(fc.favRows) > 0 {
-				ui.Text(c, strconv.Itoa(len(fc.favRows))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			}
-		})
-		favBtn.OnClick(func() {
-			*st.Query = ""
-			fc.setScope(ComposerScopeFavorites, true)
-		})
-
-		ui.Row(c).FillWidth().Padding(5, 8, 1, 8).Children(func() {
-			ui.Text(c, tx.ComposerPickerAgentsSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
-		})
-		railMaxH := max(float32(84), panelMaxH-106)
-		ui.Scroll(c.Key("model-picker-agent-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(railMaxH).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, ag := range fc.agents {
-					agSpec := ag
-					agSelected := fc.Scope == agSpec.ID && fc.q == ""
-					agBound := agSpec.ID == fc.effEngine
-					locked := !fc.CanSwitchEngine && agSpec.ID != fc.effEngine
-					agBtn := ui.ButtonBase(c.Key("composer-agent-rail-"+keyID+"-"+agSpec.ID)).
-						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
-						AlignItems(ui.Center).Justify(ui.Start).
-						Label(agSpec.Label).AccessSelected(agSelected).Disabled(locked)
-					iconCol, txtCol := tones.Secondary, tones.Secondary
-					if locked {
-						agBtn.Opacity(0.40).Tooltip(tx.ComposerPickerAgentLockedFmt(fc.activeAgentLabel))
-					} else if agSelected {
-						agBtn.Background(surf.SegmentActiveBg)
-						iconCol, txtCol = p.Accent, p.Text
-					} else if agBtn.Pressed() {
-						agBtn.Background(p.Pressed)
-					} else if agBtn.Hovered() {
-						agBtn.Background(surf.RowHover)
+// onPhone draws both in one sheet: the effort over the models, or beside them in
+// a low window.
+func (m modelPicker) onPhone() {
+	slider := m.slider()
+	slider.follow()
+	searches := live.Of(func() bool { return m.typing.Get() || m.list().Query != "" })
+	models := func(top, bottom, least float32) {
+		scroll := ui.ScrollView().Key("model-effort-sheet-scroll").ScrollbarAxes(false, true).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+		scroll.Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(top, 0, bottom, 0), ui.LiveOpacity(m.shows.Get)).Children(func() {
+				m.rows(func() float32 {
+					if high := scroll.Size().Get().Height; high > 0 {
+						return high
 					}
-					agBtn.Children(func() {
-						renderModelPickerIconSlot(c, func() {
-							agSpec.Icon.DrawView(c, 13, iconCol, 0, false)
-						})
-						lbl := ui.Text(c, agSpec.Label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(txtCol)
-						if agSelected {
-							lbl.FontWeight(kit.WeightStrong)
+					return least
+				})
+			})
+		})
+		m.refreshFoot()
+	}
+	live.Show(func() bool { vp := m.Host.Viewport(); return vp.IsShort() && vp.UsableW >= 540 }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(14), s.Align(s.Stretch)).Children(func() {
+			ui.ScrollView().Key("model-effort-land-left").Style(s.Width(s.Percent(44)), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.PaddingBottom(8)).Children(func() { m.effort(slider) })
+			})
+			ui.Box().Style(s.Width(.5), s.NoShrink(true), s.Background(m.surf().PopoverBorder))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8)).Children(func() {
+				m.pills()
+				m.sheetSearch(searches)
+				models(6, 8, 280)
+			})
+		})
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(8)).Children(func() {
+			live.Show(func() bool { return !searches() }, func() {
+				m.effort(slider)
+				ui.Box().Style(s.Width(s.Fill), s.Height(.5), s.Background(m.surf().PopoverBorder))
+				m.pills()
+			})
+			m.sheetSearch(searches)
+		})
+		models(6, 14, 380)
+	})
+}
+
+// effort draws how hard the agent thinks, with what else there is to say about
+// its model.
+func (m modelPicker) effort(slider effortSlider) {
+	size := float32(26)
+	if m.sheet {
+		size = 40
+	}
+	body := func() {
+		ui.Row().Key("effort-header").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			if m.sheet {
+				ui.Row().Style(s.MinWidth(56), s.Gap(2), s.NoShrink(true)).Children(func() {
+					m.fastButton(size)
+					m.resetButton(size)
+				})
+			} else {
+				m.fastButton(size)
+			}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
+				slider.title(func() string { return kit.FirstNonEmptyString(slider.label(), m.modelName()) })
+				m.modelLine()
+			})
+			if m.sheet {
+				m.doneButton()
+			} else {
+				m.resetButton(size)
+			}
+		})
+		live.Show(func() bool { return slider.last() > 0 }, func() {
+			ui.Column().Key("effort-slider-wrap").Style(s.Width(s.Fill), s.Gap(4), s.When(live.Of(m.locked), s.Opacity(.55))).Children(slider.render)
+			live.Show(m.locked, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Radius(6), s.Background(m.P.AccentContainer), s.BorderWidth(.5), s.BorderColor(m.P.Accent.Alpha(.28))).Children(func() {
+					ui.Text(m.Tx.ClaudeEffortLockedByUltrathink()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(m.P.AccentOnContainer),
+						s.TextAlign(s.Center), s.Width(s.Fill), s.MinWidth(0))
+				})
+			})
+		}, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(2, 4, 0, 4)).Children(func() {
+				ui.Text(m.Tx.ComposerPickerEffortAuto()).Style(s.FontSize(kit.FontCaption), s.TextColor(m.Tones.Tertiary), s.SingleLine(true), s.Ellipsis("…"))
+			})
+		})
+	}
+	if m.sheet {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(body)
+	} else {
+		body()
+	}
+	m.switchRow()
+}
+
+// headButton is one of the small buttons beside the name of the effort.
+func (m modelPicker) headButton(key, label string, size float32) ui.Element {
+	return ui.ButtonBase().Key(key).Label(label).Style(s.Width(size), s.Height(size), s.Radius(7), s.NoShrink(true), s.Pressed(s.Background(m.P.Pressed)))
+}
+
+func (m modelPicker) fastButton(size float32) {
+	known := live.Of(func() bool { known, _ := m.fastMode(); return known })
+	why := live.Of(func() string { _, why := m.fastMode(); return why })
+	on := live.Of(func() bool { return m.now().Fast && why() == "" })
+	live.Show(known, func() {
+		label := m.Tx.AgentFastMode()
+		button := m.headButton("fast-mode-btn", label, size).AccessSelected(on).Disabled(live.Of(func() bool { return why() != "" })).
+			Tooltip(live.Of(func() string { return kit.FirstNonEmptyString(why(), label) })).
+			Style(s.Disabled(s.Opacity(.38)), s.When(on, s.Background(m.P.AccentContainer), s.Hover(s.Background(m.P.AccentContainer))), s.When(live.Of(func() bool { return !on() }), kit.Hovered(s.Background(m.surf().RowHover))))
+		over := kit.Over(button)
+		button.Children(func() {
+			live.Show(on, func() { kit.AgentBoltIcon.StandardView(m.P.Accent) }, func() {
+				kit.AgentBoltOutlineIcon.StandardView(live.Of(func() s.Color {
+					if over() && why() == "" {
+						return m.Tones.Secondary
+					}
+					return m.Tones.Tertiary
+				}))
+			})
+		}).OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			m.PickFast(!on())
+		})
+	}, func() {
+		if !m.sheet { // the name stays in the middle
+			ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		}
+	})
+}
+
+func (m modelPicker) resetButton(size float32) {
+	own := live.Of(func() bool { return m.now().Own })
+	button := m.headButton("model-reset-btn", m.Tx.AgentResetModelEffort(), size).Tooltip(m.Tx.AgentResetModelEffort()).
+		Disabled(live.Of(func() bool { return !own() })).Style(s.Disabled(s.Opacity(.32)), kit.Hovered(s.Background(m.surf().RowHover)))
+	over, down := kit.Over(button), kit.Down(button)
+	button.Children(func() {
+		kit.AgentResetIcon.StandardView(live.Of(func() s.Color {
+			switch {
+			case !own():
+			case down():
+				return m.P.Text
+			case over():
+				return m.Tones.Secondary
+			}
+			return m.Tones.Tertiary
+		}))
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		m.Reset()
+	})
+}
+
+func (m modelPicker) doneButton() {
+	done := ui.ButtonBase().Key("model-sheet-done").Label(m.Tx.AgentImageEditorDone()).Style(
+		s.Height(38), s.Padding(0, 14), s.Radius(19), s.NoShrink(true), s.Background(m.P.AccentContainer), s.Pressed(s.Background(m.P.Pressed)))
+	kit.ApplyTouchPressScale(done, .95, kit.MotionContextDisabled())
+	done.Children(func() {
+		ui.Text(m.Tx.AgentImageEditorDone()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(m.P.AccentOnContainer), s.SingleLine(true))
+	}).OnClick(func() {
+		kit.PlayTouchHapticLight()
+		m.UI.Close()
+	})
+}
+
+// modelLine names the model, and on a computer goes to the others.
+func (m modelPicker) modelLine() {
+	name := live.Of(m.modelName)
+	says := func() {
+		live.From(func() string { return m.now().Agent }, func(agent string) {
+			kit.EngineBrandIcon(agent).DrawView(11.5, m.Tones.Secondary, 0, false).Style(s.NoShrink(true))
+		})
+		ui.Text(name).Style(s.FontSize(kit.FontLabel), s.TextColor(m.Tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+	}
+	if m.sheet {
+		ui.Row().Style(s.Gap(4), s.MaxWidth(s.Percent(100))).Children(says)
+		return
+	}
+	high, side, round := float32(22), float32(7), float32(6)
+	if kit.UsesTouchControls() {
+		high, side, round = 32, 10, 8
+	}
+	button := ui.ButtonBase().Key("model-drill").Label(name).Style(s.Height(high), s.Padding(0, side), s.Radius(round), s.Gap(4), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
+		kit.Hovered(s.Background(m.surf().RowHover)), s.Pressed(s.Background(m.P.Pressed)))
+	kit.ApplyInteractivePressScale(button, .98, 1, kit.MotionContextDisabled())
+	button.Children(func() {
+		says()
+		kit.AgentChevronRight.StandardView(m.Tones.Tertiary).Style(s.NoShrink(true))
+	}).OnClick(func() {
+		scope := m.now().Agent
+		if m.list().Usable > 0 {
+			scope = ComposerScopeFavorites
+		}
+		m.UI.ListOpen, m.UI.Query, m.UI.Scope = true, "", scope
+		m.EnsureModelCatalogForScopeAsync(m.now().Server, scope)
+		m.comesIn()
+	})
+}
+
+// switchRow has what only some models can.
+func (m modelPicker) switchRow() {
+	switches := live.Of(m.switches)
+	live.Show(func() bool { return len(switches()) > 0 }, func() {
+		ui.Row().Key("claude-extra-toggles").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5), s.Justify(s.Center), s.PaddingTop(2)).Children(func() {
+			live.Each(switches, func(x modelSwitch) string { return x.Key }, func(_ string, now func() modelSwitch) {
+				label, on, surf := live.Of(func() string { return now().Label }), live.Of(func() bool { return now().On }), m.surf()
+				button := ui.ButtonBase().Label(label).AccessSelected(on).Style(s.Height(22), s.Padding(0, 8), s.Radius(6),
+					s.Background(surf.SegmentTrackBg), s.BorderWidth(.5), s.BorderColor(surf.PopoverBorder), s.Hover(s.Background(surf.RowHover)), s.Pressed(s.Background(m.P.Pressed)),
+					kit.Holds(on, s.Background(m.P.AccentContainer), s.BorderColor(m.P.Accent.Alpha(.35))))
+				button.Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.SingleLine(true), s.TextColor(live.Of(func() s.Color {
+						if on() {
+							return m.P.AccentOnContainer
 						}
-						ui.Box(c).Grow(1)
-						if agBound {
-							kit.RenderStatusDot(c, 6, p.Accent)
-						}
-					})
-					agBtn.OnClick(func() {
-						*st.Query = ""
-						fc.setScope(agSpec.ID, true)
-					})
-				}
+						return m.Tones.Secondary
+					})))
+				}).OnClick(func() { now().Run() })
 			})
 		})
 	})
 }
 
-func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffortFrameCtx, anchor, panel ui.Element) {
-	surf, tx, st := fc.Surf, fc.Tx, fc.st
-	winW, winH := c.Size()
-	type modelSplitWidthCacheKey struct{ keyID string }
-	type modelSplitWidthCache struct {
-		agentsLen  int
-		firstAgent string
-		rowsLen    int
-		firstRow   string
-		lastRow    string
-		railW      float32
-		rawPanelW  float32
-	}
-	wCache := ui.Local(c.Root(), modelSplitWidthCacheKey{keyID: fc.KeyID}, func() modelSplitWidthCache {
-		return modelSplitWidthCache{}
-	})
-	firstAg, firstRow, lastRow := "", "", ""
-	if len(fc.agents) > 0 {
-		firstAg = fc.agents[0].Label
-	}
-	if len(fc.visibleRows) > 0 {
-		firstRow = fc.visibleRows[0].Label
-		lastRow = fc.visibleRows[len(fc.visibleRows)-1].Label
-	}
-	if wCache.rawPanelW <= 0 ||
-		wCache.agentsLen != len(fc.agents) ||
-		wCache.firstAgent != firstAg ||
-		wCache.rowsLen != len(fc.visibleRows) ||
-		wCache.firstRow != firstRow ||
-		wCache.lastRow != lastRow {
-		railW := float32(138)
-		measureRailLabel := func(lbl string) {
-			if lbl == "" {
-				return
+// rail are the agents beside the models on a computer.
+func (m modelPicker) rail(size func() modelListSize) {
+	surf := m.surf()
+	ui.Column().Key("model-picker-rail").Style(s.Width(live.Of(func() float32 { return size().rail })), s.NoShrink(true), s.Padding(7, 6), s.Gap(4),
+		s.Background(m.P.SurfaceSubtle.Alpha(.45)), s.BorderWidth(0, 1, 0, 0), s.BorderColor(surf.PopoverBorder)).Children(func() {
+		back := live.Of(func() string {
+			if effort := kit.AgentEffortLabel(m.Tx, m.now().Effort); effort != "" {
+				return m.Tx.ComposerPickerBackEffortFmt(effort)
 			}
-			w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: kit.FontLabel, Weight: kit.WeightStrong})
-			if need := w + 70; need > railW {
-				railW = need
-			}
-		}
-		measureRailLabel(tx.AgentModelFavorites())
-		for _, ag := range fc.agents {
-			measureRailLabel(ag.Label)
-		}
-		if railW > 180 {
-			railW = 180
-		}
-
-		rawPanelW := max(float32(512), railW+374)
-		for _, row := range fc.visibleRows {
-			lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: kit.FontBody, Weight: kit.WeightStrong})
-			rowNeed := railW + 122 + lblW
-			if row.ShowAgent && row.AgentLabel != "" {
-				agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: kit.FontCaption})
-				rowNeed += agW + 6
-			}
-			if agentSliceHasModality(row.Modalities, "image") {
-				rowNeed += 20
-			}
-			if agentSliceHasModality(row.Modalities, "audio") {
-				rowNeed += 20
-			}
-			rowNeed += 26
-			if rowNeed > rawPanelW {
-				rawPanelW = rowNeed
-			}
-		}
-		*wCache = modelSplitWidthCache{
-			agentsLen:  len(fc.agents),
-			firstAgent: firstAg,
-			rowsLen:    len(fc.visibleRows),
-			firstRow:   firstRow,
-			lastRow:    lastRow,
-			railW:      railW,
-			rawPanelW:  rawPanelW,
-		}
-	}
-	railW := wCache.railW
-	panelMaxH := min(float32(396), max(float32(256), winH*0.58))
-	panelMaxW := max(float32(512), min(float32(840), winW-24))
-	panelW := min(wCache.rawPanelW, panelMaxW)
-	panel.Row().Width(panelW).MaxWidthPercent(95).MaxHeight(panelMaxH).AlignItems(ui.Stretch).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
-		Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-		Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
-		AttachTo(anchor, fc.AttachFrom, fc.AttachTo).
-		Label(tx.AgentModelPickerLabel())
-	now := c.Now()
-
-	a.renderModelPickerAgentRail(c, fc, railW, panelMaxH)
-
-	rightPane := ui.Column(c.Key("model-picker-right-"+fc.KeyID)).Grow(1).MinWidth(0).Padding(7, 6, 7, 8).Gap(6)
-	if !fc.DisableMotion && !(*st.StageChangedAt).IsZero() {
-		elapsed := now.Sub(*st.StageChangedAt).Seconds()
-		if elapsed >= 0 && elapsed < 0.11 {
-			tFrac := float32(1 - math.Pow(1-elapsed/0.11, 2))
-			rightPane.Opacity(0.76 + 0.24*tFrac)
-			c.AnimationFrame()
-		} else {
-			*st.StageChangedAt = time.Time{}
-		}
-	}
-	rightPane.Children(func() {
-		a.renderModelPickerSearchBar(c, fc)
-		refreshFooterH := float32(0)
-		if _, ok := modelPickerCanRefresh(fc.Scope, fc.q); ok {
-			refreshFooterH = a.Host.TouchControlSize(c, 26) + 13
-		}
-		scrollMaxH := max(float32(96), panelMaxH-52-refreshFooterH)
-		deskScrollSt := ui.Local(c.Root(), "model-picker-desk-scroll-st-"+fc.KeyID, func() ui.ScrollState { return ui.ScrollState{} })
-		ui.Scroll(c.Key("model-picker-scroll-" + fc.KeyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).TrackScroll(deskScrollSt).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc, deskScrollSt, scrollMaxH) })
+			return m.Tx.ComposerPickerBackEffort()
 		})
-		a.renderModelPickerRefreshFooter(c, fc, "desktop")
-	})
-}
+		ui.ButtonBase().Key("model-back-effort").Label(back).Style(s.Width(s.Fill), s.Height(26), s.NoShrink(true), s.Padding(0, 6), s.Radius(6), s.Gap(3), s.Justify(s.Start),
+			s.Hover(s.Background(surf.RowHover)), s.Pressed(s.Background(m.P.Pressed))).Children(func() {
+			kit.RenderDisclosureChevron(11, .85, 180, m.Tones.Tertiary)
+			ui.Text(back).Style(s.FontSize(kit.FontLabel), s.TextColor(m.Tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+		}).OnClick(func() { m.UI.ListOpen, m.UI.Query = false, "" })
+		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Margin(1, 2), s.Background(surf.PopoverBorder))
 
-func (a *Controller) RenderModelEffortPopoverCore(
-	c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	anchor ui.Element, props ModelEffortPickerProps,
-) {
-	st := props.State
-	if st.Open == nil || st.ListOpen == nil || st.Query == nil || st.Scope == nil || st.FavOnly == nil || st.Expanded == nil || st.OpenedAt == nil || st.StageChangedAt == nil || st.EffortSlider == nil {
-		return
-	}
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	keyID := props.KeyID
-	attachFrom, attachTo := props.AttachFrom, props.AttachTo
-	if attachFrom == 0 && attachTo == 0 {
-		attachFrom, attachTo = ui.AnchorTopEnd, ui.AnchorBottomEnd
-	}
-	searchFocused := ui.Local(c.Root(), "model-picker-search-focus-"+keyID, func() bool { return false })
-	if !*st.Open {
-		*searchFocused = false
-	}
-	dragHdrH := float32(156)
-	if *searchFocused || strings.TrimSpace(*st.Query) != "" {
-		dragHdrH = 72
-	}
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: "model-effort-sheet-" + keyID, Open: st.Open, Title: tx.AgentModelPickerLabel(),
-		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: dragHdrH,
-		OnOpenSheet: func() {
-			*searchFocused = false
-			a.Host.BlurFocusedInputs(c)
-		}}, func(panel ui.Element, sheet bool) {
-		if !*st.Open {
-			*searchFocused = false
-		}
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			*st.Open = false
-			*st.ListOpen = false
-			*st.Query = ""
-			*searchFocused = false
+		favorites := live.Of(func() int { return len(m.list().Favorites) })
+		m.railRow("model-tab-fav", m.Tx.AgentModelFavorites(), ComposerScopeFavorites, nil, func(on func() bool) {
+			m.star(on, func(on bool) s.Color {
+				switch {
+				case on:
+					return m.P.Accent
+				case favorites() > 0:
+					return m.P.Accent.Alpha(.85)
+				}
+				return m.Tones.Tertiary
+			})
+		}, func() { m.count(favorites) })
+		ui.Text(m.Tx.ComposerPickerAgentsSection()).Style(s.Padding(5, 8, 1, 8), s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(m.Tones.Tertiary), s.SingleLine(true))
+		ui.ScrollView().Key("model-picker-agent-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(live.Of(func() float32 { return max(84, size().high-106) }))).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				live.Each(func() []ComposerAgentSpec { return m.list().Agents }, agentSpecID, func(id string, agent func() ComposerAgentSpec) {
+					spec, current := live.Read(agent), live.Of(func() bool { return m.now().Agent == id })
+					m.railRow("composer-agent-rail-"+id, spec.Label, id, m.lockedOut(id), func(on func() bool) {
+						spec.Icon.DrawView(13, live.Of(func() s.Color {
+							if on() {
+								return m.P.Accent
+							}
+							return m.Tones.Secondary
+						}), 0, false)
+					}, func() {
+						live.Show(current, func() { kit.RenderStatusDot(6, m.P.Accent) })
+					})
+				})
+			})
 		})
-
-		popSID := props.ServerID
-		setScope := func(nextScope string, viaPointer bool) {
-			a.EnsureModelCatalogForScopeAsync(popSID, nextScope)
-			if *st.Scope == nextScope {
-				return
-			}
-			*st.Scope = nextScope
-			*st.FavOnly = nextScope == ComposerScopeFavorites
-			*st.Expanded = false
-			if viaPointer && !disableMotion {
-				*st.StageChangedAt = c.Now()
-			} else {
-				*st.StageChangedAt = time.Time{}
-			}
-		}
-
-		fc := &modelEffortFrameCtx{
-			T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
-			props: props, st: st,
-			AttachFrom: attachFrom, AttachTo: attachTo, KeyID: keyID, popSID: popSID,
-			effEngine: props.Engine, EffModel: props.Model, ShownEffort: props.ShownEffort,
-			sheet: sheet, CanSwitchEngine: props.CanSwitchEngine,
-			DisableMotion: disableMotion, searchFocused: searchFocused, setScope: setScope,
-		}
-		a.populateModelEffortPopoverCached(c, fc)
-		a.bindModelEffortShortcuts(c, fc)
-
-		if sheet {
-			a.renderModelEffortMobileSheet(c, fc, anchor, panel)
-			return
-		}
-		if !*st.ListOpen {
-			a.renderModelEffortSection(c, fc, anchor, panel, true)
-			return
-		}
-		a.renderModelPickerDesktopSplit(c, fc, anchor, panel)
 	})
 }
 
-func FirstSingleLine(s string) string {
-	for _, rawLine := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
-		if trimmed == "" {
-			continue
-		}
-		return strings.Join(strings.Fields(trimmed), " ")
-	}
-	return ""
+func agentSpecID(a ComposerAgentSpec) string { return a.ID }
+
+// shown reports whether the models of an agent show, or the favorites.
+func (m modelPicker) shown(scope string) func() bool {
+	return live.Of(func() bool { l := m.list(); return l.Scope == scope && l.Query == "" })
 }
 
-func formatDurationSeconds(ms int64) string {
-	if ms <= 0 {
-		return "0"
+// lockedOut reports whether the chat cannot go to an agent.
+func (m modelPicker) lockedOut(agent string) func() bool {
+	return live.Of(func() bool { now := m.now(); return !now.CanSwitch && now.Agent != agent })
+}
+
+// star is the star of the favorites, full once there are any.
+func (m modelPicker) star(on func() bool, tone func(on bool) s.Color) {
+	full := live.Of(func() bool { return on() || len(m.list().Favorites) > 0 })
+	live.From(full, func(full bool) {
+		icon := kit.AgentStarOutlineIcon
+		if full {
+			icon = kit.AgentStarFilledIcon
+		}
+		icon.StandardView(live.Of(func() s.Color { return tone(on()) }))
+	})
+}
+
+// count is how many favorites there are.
+func (m modelPicker) count(n func() int) {
+	live.Show(func() bool { return n() > 0 }, func() {
+		ui.Text(live.Of(func() string { return strconv.Itoa(n()) })).Style(s.FontSize(kit.FontCaption), s.FontFeatures("tnum"), s.TextColor(m.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+	})
+}
+
+// railRow is a line of the rail. locked is for an agent the chat cannot go to.
+func (m modelPicker) railRow(key, label, scope string, locked func() bool, icon func(on func() bool), tail func()) {
+	surf, on := m.surf(), m.shown(scope)
+	row := ui.ButtonBase().Key(key).Label(label).AccessSelected(on).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(0, 8), s.Radius(7), s.Gap(6), s.Justify(s.Start),
+		s.Hover(s.Background(surf.RowHover)), s.Pressed(s.Background(m.P.Pressed)), kit.Holds(on, s.Background(surf.SegmentActiveBg)), s.Disabled(s.Opacity(.4)))
+	if locked != nil {
+		row.Disabled(locked).Tooltip(live.Of(func() string {
+			if locked() {
+				return m.Tx.ComposerPickerAgentLockedFmt(m.list().Name)
+			}
+			return ""
+		}))
 	}
-	sec := int(math.Round(float64(ms) / 1000.0))
-	if sec < 1 {
-		sec = 1
+	row.Children(func() {
+		ui.Row().Style(s.Width(kit.UIIconSize), s.Height(kit.UIIconSize), s.Justify(s.Center), s.NoShrink(true)).Children(func() { icon(on) })
+		ui.Text(label).Style(s.FontSize(kit.FontLabel), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0), s.TextColor(m.Tones.Secondary), s.When(on, s.TextColor(m.P.Text), s.FontWeight(kit.WeightStrong)))
+		ui.Box().Style(s.Grow(1))
+		tail()
+	}).OnClick(func() { m.turnTo(scope) })
+}
+
+// pills are the agents in a strip over the models, on a phone. The one that is
+// picked comes first.
+func (m modelPicker) pills() {
+	edge, scroll := m.surf().PopoverBg, &ui.ScrollState{}
+	edge.A = 255
+	strip := ui.ScrollView().Key("model-sheet-scope-scroll").TrackScroll(scroll).ScrollbarAxes(false, false).Style(s.Overflow(s.ScrollX), s.Margin(0, -14), s.NoShrink(true))
+	strip.Children(func() {
+		ui.Row().Style(s.Gap(6), s.Padding(2, 16)).Children(func() {
+			favorites := live.Of(func() int { return len(m.list().Favorites) })
+			m.pill("model-sheet-fav", m.Tx.AgentModelFavorites(), ComposerScopeFavorites, nil, func(on func() bool) { m.star(on, m.pillTone) }, func() { m.count(favorites) })
+			live.Each(func() []ComposerAgentSpec {
+				agents := m.list().Agents
+				out := make([]ComposerAgentSpec, 0, len(agents))
+				for _, first := range []bool{true, false} {
+					for _, a := range agents {
+						if (a.ID == m.now().Agent) == first {
+							out = append(out, a)
+						}
+					}
+				}
+				return out
+			}, agentSpecID, func(id string, agent func() ComposerAgentSpec) {
+				spec := live.Read(agent)
+				m.pill("model-sheet-ag-"+id, spec.Label, id, m.lockedOut(id), func(on func() bool) {
+					spec.Icon.DrawView(13, live.Of(func() s.Color { return m.pillTone(on()) }), 0, false).Style(s.NoShrink(true))
+				}, func() {})
+			})
+		})
+	})
+	kit.FadeStripEdges(strip, scroll, edge)
+}
+
+func (m modelPicker) pillTone(on bool) s.Color {
+	if on {
+		return m.P.Accent
 	}
-	return strconv.Itoa(sec)
+	return m.Tones.Tertiary
+}
+
+func (m modelPicker) pill(key, label, scope string, locked func() bool, icon func(on func() bool), tail func()) {
+	surf, on := m.surf(), m.shown(scope)
+	pill := ui.ButtonBase().Key(key).Label(label).AccessSelected(on).Style(s.Height(34), s.Padding(0, 12), s.Radius(17), s.Gap(5), s.NoShrink(true),
+		s.Background(surf.SegmentTrackBg), s.When(on, s.Background(surf.SegmentActiveBg), s.BorderWidth(1), s.BorderColor(m.P.Accent.Alpha(.35))),
+		s.Pressed(s.Background(m.P.Pressed)), s.Disabled(s.Opacity(.42)))
+	if locked != nil {
+		pill.Disabled(locked)
+	}
+	kit.ApplyTouchPressScale(pill, .95, kit.MotionContextDisabled())
+	pill.Children(func() {
+		icon(on)
+		ui.Text(label).Style(s.FontSize(kit.FontBody), s.SingleLine(true), s.TextColor(m.Tones.Secondary), s.When(on, s.TextColor(m.P.Text), s.FontWeight(kit.WeightStrong)))
+		tail()
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		ui.Current().Blur()
+		m.turnTo(scope)
+	})
 }

@@ -30,7 +30,6 @@ func (w *Controller) FloatBlockToNewLayer(wl *kit.WorkspaceLayout, src *kit.UIBl
 	return newID
 }
 
-
 func (w *Controller) EnsureLayout() *kit.WorkspaceLayout {
 	wl := w.host.Layout()
 	if wl == nil {

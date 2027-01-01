@@ -5,11 +5,13 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,116 +20,106 @@ import (
 
 // phoneBox is a panel above the bar. It keeps to the bar's side of a wide
 // picture.
-func (r *Controller) phoneBox(c *ui.Context, a rdPhoneArgs, key string) ui.Element {
-	box := ui.Column(c.Key(key)).Absolute().Right(8).Bottom(8).Radius(20).Clip().
-		Background(a.ch.popBg).Border(1, a.ch.popBorder).Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.5))
-	if a.sideways || a.w > 520 {
-		return box.Width(420)
-	}
-	return box.Left(8)
+func (r *Controller) phoneBox(a rdPhoneArgs, key string) ui.Element {
+	return ui.Column().Key(key).Style(s.Position(s.Absolute), s.Right(8), s.Bottom(8), s.Radius(20), s.Overflow(s.Clip), s.Padding(4, 16),
+		s.Background(a.ch.popBg), s.BorderWidth(1), s.BorderColor(a.ch.popBorder), s.Shadow(s.BoxShadow{Y: 16, Blur: 40, Color: s.RGBA(0, 0, 0, 0.5)}),
+		live.Style(func() s.Attr {
+			if m := a.room(); m.sideways || m.w > 520 {
+				return s.Width(420)
+			}
+			return s.Left(8)
+		}))
 }
 
-func (r *Controller) renderPhoneMore(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	r.renderPhoneDim(c, st)
-	r.phoneBox(c, a, "rd-phone-more").Padding(4, 16).Children(func() {
-		first := true
-		line := func() {
-			if !first {
-				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(a.ch.pillBorder)
-			}
-			first = false
-		}
-		words := func(title, sub string) ui.Element {
-			return ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(a.ch.fgPrimary).SingleLine().Ellipsis("…")
-				if sub != "" {
-					ui.Text(c, sub).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(a.ch.fgMuted).SingleLine().Ellipsis("…")
-				}
+// rdSheetLine parts the lines of a panel or a sheet.
+func rdSheetLine(ch rdChromePalette) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.NoShrink(true), s.Background(ch.pillBorder))
+}
+
+func (r *Controller) renderPhoneMore(st *remoteDesktopState, a rdPhoneArgs) {
+	r.renderPhoneDim(st)
+	r.phoneBox(a, "rd-phone-more").Children(func() {
+		words := func(title string, sub func() string) ui.Element {
+			sub = live.Of(sub)
+			return ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(62), s.Gap(3), s.Justify(s.Center)).Children(func() {
+				ui.Text(title).Style(rdWords(kit.FontHeading, kit.WeightMedium, a.ch.fgPrimary), s.Ellipsis("…"))
+				ui.Show(func() bool { return sub() != "" }, func() {
+					ui.Text(sub).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(a.ch.fgMuted), s.SingleLine(true), s.Ellipsis("…"))
+				})
 			})
 		}
-		toggle := func(key, title, sub string, on bool, change func()) {
-			line()
-			ui.Row(c.Key(key + "-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		toggle := func(key, title string, sub func() string, on func() bool, change func()) {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				// The whole line takes a tap. The switch speaks for it.
-				words(title, sub).MinHeight(62).Justify(ui.Center).AccessHidden(true).OnClick(func() {
-					kit.PlayTouchHapticSelection(c)
+				words(title, sub).AccessHidden(true).OnClick(func() {
+					kit.PlayTouchHapticSelection()
 					change()
 				})
-				v := on
-				kit.SettingsSwitchKeyed(c.Key(key), &v).Label(title).Description(sub).OnChange(change)
+				kit.SettingsSwitch(live.Copy(on)).Key(key).Label(title).Description(live.Of(sub)).OnChange(change)
 			})
+			rdSheetLine(a.ch)
 		}
-		open := func(key, title, sub string, onClick func()) {
-			line()
-			b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(62).Label(title)
-			if b.Pressed() {
-				b.Opacity(0.6)
-			}
-			b.Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					words(title, sub)
-					kit.ChevronRightIcon.StandardView(c, a.ch.fgFaint)
-				})
-			})
-			b.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				onClick()
+		open := func(key, title string, sub func() string, press func()) {
+			ui.ButtonBase().Key(key).Label(title).Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Pressed(s.Opacity(0.6))).
+				OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					press()
+				}).Children(func() {
+				words(title, sub)
+				kit.ChevronRightIcon.StandardView(a.ch.fgFaint)
 			})
 		}
 
-		if mode := rdCoverMode(st); mode != "" {
-			sub := ""
-			if r.host.AutoCover() {
-				sub = a.tx.RemoteDesktopPhoneCoverAuto()
-			}
-			covered := phoneCovered(st)
-			if words := coverEndText(a.tx, st.privacy.endsHow()); covered && words != "" {
-				sub = words
-			}
-			toggle("rd-phone-cover", a.tx.RemoteDesktopPhoneCover(), sub, covered, func() {
-				if covered {
-					mode = kongproto.RemoteHostPrivacyOff
+		live.Show(func() bool { return rdCoverMode(st) != "" }, func() {
+			toggle("rd-phone-cover", a.tx.RemoteDesktopPhoneCover(), func() string {
+				if phoneCovered(st) {
+					if words := coverEndText(a.tx, st.privacy.endsHow()); words != "" {
+						return words
+					}
 				}
-				r.chooseCover(st, mode)
+				if r.host.AutoCover() {
+					return a.tx.RemoteDesktopPhoneCoverAuto()
+				}
+				return ""
+			}, func() bool { return phoneCovered(st) }, func() {
+				if phoneCovered(st) {
+					r.chooseCover(st, kongproto.RemoteHostPrivacyOff)
+				} else if mode := rdCoverMode(st); mode != "" {
+					r.chooseCover(st, mode)
+				}
 			})
-		}
-		if !st.isAppleShare() || st.appleShareSupportsAudio() {
+		})
+		live.Show(func() bool { return !st.isAppleShare() || st.appleShareSupportsAudio() }, func() {
 			title := a.tx.RemoteDesktopPhoneSound()
 			if !r.host.PhoneWorkspace() {
 				title = a.tx.RemoteDesktopTabletSound()
 			}
-			toggle("rd-phone-sound", title, "", st.avDisplay.audioEnabled, r.remoteDesktopToggleAudio)
-		}
-		if st.client != nil {
-			line()
-			ui.Row(c.Key("rd-phone-send")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				words(a.tx.RemoteDesktopPhoneSend(), a.tx.RemoteDesktopPhoneSendSub()).MinHeight(62).Justify(ui.Center)
+			toggle("rd-phone-sound", title, live.Just(""), func() bool { return st.avDisplay.audioEnabled }, r.remoteDesktopToggleAudio)
+		})
+		live.Show(func() bool { return st.client != nil }, func() {
+			ui.Row().Key("rd-phone-send").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				words(a.tx.RemoteDesktopPhoneSend(), live.Just(a.tx.RemoteDesktopPhoneSendSub()))
 				send := func(key, title string, pick func(func([]string))) {
-					b := ui.ButtonBase(c.Key(key)).Height(40).Padding(0, 16).Radius(12).Background(a.ch.pillBg).Border(0.5, a.ch.pillBorder).
-						Center().Shrink(0).Label(a.tx.RemoteDesktopPhoneSend() + ", " + title)
-					if b.Pressed() {
-						b.Opacity(0.6)
-					}
-					b.Children(func() {
-						ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(a.ch.fgPrimary).SingleLine()
-					})
-					b.OnClick(func() {
-						kit.PlayTouchHapticSelection(c)
-						r.closePhonePanel(st)
-						pick(func(paths []string) { r.sendFiles(paths, nil) })
-					})
+					ui.ButtonBase().Key(key).Label(a.tx.RemoteDesktopPhoneSend()+", "+title).Style(s.Height(40), s.Padding(0, 16), s.Radius(12), rdCenter(), s.NoShrink(true),
+						s.Background(a.ch.pillBg), rdRim(a.ch.pillBorder), rdInk(kit.FontBody, kit.WeightMedium, a.ch.fgPrimary), s.Pressed(s.Opacity(0.6))).
+						OnClick(func() {
+							kit.PlayTouchHapticSelection()
+							r.closePhonePanel(st)
+							pick(func(paths []string) { r.sendFiles(paths, nil) })
+						}).Children(func() { rdLabel(title) })
 				}
 				send("rd-phone-send-photos", a.tx.RemoteDesktopPhoneSendPhotos(), r.host.PickPhotos)
 				send("rd-phone-send-files", a.tx.RemoteDesktopPhoneSendFiles(), r.host.PickFiles)
 			})
-		}
-		if st.status.ScreenLocked && r.remoteDesktopHostPlatform(st) != "windows" {
-			open("rd-phone-lock", locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHostUnlockNow", nil), "", func() {
+			rdSheetLine(a.ch)
+		})
+		live.Show(func() bool { return st.status.ScreenLocked && r.remoteDesktopHostPlatform(st) != "windows" }, func() {
+			open("rd-phone-lock", r.hostText("UnlockNow"), live.Just(""), func() {
 				r.closePhonePanel(st)
 				r.remoteDesktopOpenUnlockModal("unlock")
 			})
-		} else {
-			open("rd-phone-lock", a.tx.RemoteDesktopPhoneLock(), "", func() {
+		}, func() {
+			open("rd-phone-lock", a.tx.RemoteDesktopPhoneLock(), live.Just(""), func() {
 				r.closePhonePanel(st)
 				if st.client == nil {
 					r.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
@@ -135,11 +127,17 @@ func (r *Controller) renderPhoneMore(c *ui.Context, st *remoteDesktopState, a rd
 				}
 				r.remoteDesktopLockScreen()
 			})
-		}
-		open("rd-phone-all-settings", a.tx.RemoteDesktopPhoneAllSettings(), r.phoneRoute(st, a), func() {
-			r.openMobileControlSheet(c, st)
+		})
+		rdSheetLine(a.ch)
+		open("rd-phone-all-settings", a.tx.RemoteDesktopPhoneAllSettings(), func() string { return r.phoneRoute(st, a) }, func() {
+			r.openMobileControlSheet(st)
 		})
 	})
+}
+
+// hostText is one of the words about the computer's own settings.
+func (r *Controller) hostText(key string) string {
+	return locales.Catalog.Format(r.host.EffectiveLocale(), "remoteHost"+key, nil)
 }
 
 // phoneRoute names the computer, the road to it, and how long that takes.

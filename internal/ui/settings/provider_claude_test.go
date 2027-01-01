@@ -9,7 +9,6 @@ import (
 )
 
 func TestApplyClaudeStatusForwardsUsageLimits(t *testing.T) {
-	t.Parallel()
 	host := newFakeHost()
 	s := New(host)
 

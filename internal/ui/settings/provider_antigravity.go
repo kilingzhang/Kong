@@ -5,333 +5,277 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-type antigravityAuthFieldsProps struct {
-	st                agentproto.AntigravityStatus
-	form              *agentchat.AntigravitySettingsFormState
-	needsKey          bool
-	needsGCP          bool
-	needsLoc          bool
-	busy              bool
-	hasControlBackend bool
-	runTargetAgy      func(string, any, time.Duration, bool)
+// agyPage is the part of Antigravity's page about its account.
+type agyPage struct {
+	*page
+	p       kit.Palette
+	tx      locales.Messages
+	stopped func() bool // nothing can be changed at the moment
 }
 
-func renderAntigravityAuthCredentialFields(
-	c *ui.Context, p kit.Palette, tx locales.Messages, props antigravityAuthFieldsProps,
-) {
-	st, form := props.st, props.form
-	needsKey, needsGCP, needsLoc := props.needsKey, props.needsGCP, props.needsLoc
-	busy, hasControlBackend, runTargetAgy := props.busy, props.hasControlBackend, props.runTargetAgy
-	configureAuth := func(next agentproto.AntigravityAuthConfig) {
-		next.AutoCompactWindow = st.AuthConfig.AutoCompactWindow
-		runTargetAgy("provider.auth.configure", map[string]any{
-			"driver": agentproto.EngineAntigravity,
-			"config": next,
-		}, 10*time.Second, true)
-	}
-	showKey := needsKey || st.AuthConfig.HasAPIKey || strings.TrimSpace(form.APIKeyDraft) != ""
-	showGCP := needsGCP || strings.TrimSpace(st.AuthConfig.GCPProject) != "" || strings.TrimSpace(form.GCPProject) != ""
-	showLoc := needsLoc || strings.TrimSpace(st.AuthConfig.GCPLocation) != "" || strings.TrimSpace(form.GCPLocation) != ""
-
-	if showKey {
-		kit.SettingsRule(c, p)
-		placeholder := tx.AgyAccountApiKeyPlaceholder()
-		if st.AuthConfig.HasAPIKey {
-			placeholder = tx.AgyAccountApiKeySavedPlaceholder()
-		}
-		kit.SettingsRow(c, p, tx.AgyAccountApiKeyTitle(), tx.AgyAccountApiKeyDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsTextField(c, "agy-account-api-key", &form.APIKeyDraft, tx.AgyAccountApiKeyTitle(), placeholder, 200).Password()
-				saveKeyBtn := kit.SettingsPrimaryButton(c, "agy-account-save-key", p, tx.AgyAccountSaveAction()).
-					Disabled(busy || !hasControlBackend || strings.TrimSpace(form.APIKeyDraft) == "")
-				saveKeyBtn.OnClick(func() {
-					key := strings.TrimSpace(form.APIKeyDraft)
-					configureAuth(agentproto.AntigravityAuthConfig{
-						Method:      form.AuthMethod,
-						APIKey:      key,
-						GCPProject:  form.GCPProject,
-						GCPLocation: form.GCPLocation,
-					})
-				})
-				if st.AuthConfig.HasAPIKey {
-					clearBtn := kit.SettingsButton(c, "agy-account-clear-key", p, tx.AgyAccountClearKeyAction()).
-						Disabled(busy || !hasControlBackend)
-					clearBtn.OnClick(func() {
-						form.APIKeyDraft = ""
-						configureAuth(agentproto.AntigravityAuthConfig{
-							Method:      form.AuthMethod,
-							ClearAPIKey: true,
-							GCPProject:  form.GCPProject,
-							GCPLocation: form.GCPLocation,
-						})
-					})
-				}
-			})
-		})
-	}
-
-	if showGCP {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsTextField(c, "agy-account-gcp-proj", &form.GCPProject, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectPlaceholder(), 180)
-				if !showLoc {
-					saveGCP := kit.SettingsButton(c, "agy-account-save-gcp", p, tx.AgyAccountSaveAction()).
-						Disabled(busy || !hasControlBackend)
-					saveGCP.OnClick(func() {
-						configureAuth(agentproto.AntigravityAuthConfig{
-							Method:      form.AuthMethod,
-							GCPProject:  strings.TrimSpace(form.GCPProject),
-							GCPLocation: strings.TrimSpace(form.GCPLocation),
-						})
-					})
-				}
-			})
-		})
-	}
-
-	if showLoc {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsTextField(c, "agy-account-gcp-loc", &form.GCPLocation, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationPlaceholder(), 150)
-				saveLoc := kit.SettingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
-					Disabled(busy || !hasControlBackend)
-				saveLoc.OnClick(func() {
-					configureAuth(agentproto.AntigravityAuthConfig{
-						Method:      form.AuthMethod,
-						GCPProject:  strings.TrimSpace(form.GCPProject),
-						GCPLocation: strings.TrimSpace(form.GCPLocation),
-					})
-				})
-			})
-		})
-	}
+func (s *page) agyPage(p kit.Palette) agyPage {
+	return agyPage{page: s, p: p, tx: s.host.Tx(), stopped: live.Of(func() bool {
+		return s.agyFormForServer(s.target).Busy || s.host.AntigravityLoadingForServer(s.target) || !s.host.HasControlBackendFor(s.target)
+	})}
 }
 
-type antigravityAccountActionProps struct {
-	st                agentproto.AntigravityStatus
-	authURL           string
-	waiting           bool
-	needsKey          bool
-	busy              bool
-	hasControlBackend bool
-	openAuthURL       func(string)
-	runTargetAgy      func(method string, payload any, timeout time.Duration, invalidate bool)
-	onCopied          func()
+func (s agyPage) status() agentproto.AntigravityStatus {
+	st, _ := s.host.AntigravityStatusForServer(s.target)
+	return st
 }
 
-func antigravityAccountStatusDisplay(tx locales.Messages, p kit.Palette, st agentproto.AntigravityStatus) (string, ui.Color, bool) {
-	phase := st.AuthState.Phase
-	waiting := phase == agentproto.AntigravityAuthPhaseStarting || phase == agentproto.AntigravityAuthPhaseWaiting || phase == agentproto.AntigravityAuthPhaseVerifying
-	switch {
-	case waiting:
-		statusText := tx.AgyStatusWaitingAuth()
-		switch phase {
-		case agentproto.AntigravityAuthPhaseStarting:
-			statusText = tx.AgyStatusStartingAuth()
-		case agentproto.AntigravityAuthPhaseVerifying:
-			statusText = tx.AgyStatusVerifyingAuth()
-		}
-		return statusText, p.Info, true
-	case st.Account.SignedIn:
-		lbl := strings.TrimSpace(st.Account.AccountLabel)
-		if lbl == "" {
-			lbl = "Antigravity"
-		}
-		return tx.AgyAccountSignedInFmt(lbl), p.Success, false
-	default:
-		return tx.AgyAccountSignedOut(), p.Muted.Alpha(0.55), false
+func (s agyPage) form() *agentchat.AntigravitySettingsFormState { return s.agyFormForServer(s.target) }
+
+// field is where the form keeps one of its texts.
+func (s agyPage) field(of func(form *agentchat.AntigravitySettingsFormState) *string) *ui.Signal[string] {
+	return live.Field(func() *string { return of(s.form()) })
+}
+
+// run asks the device to do something with Antigravity, more being pairs of a
+// name and a value that go along.
+func (s agyPage) run(method string, timeout time.Duration, more ...any) {
+	params := map[string]any{"driver": agentproto.EngineAntigravity}
+	for i := 0; i+1 < len(more); i += 2 {
+		params[more[i].(string)] = more[i+1]
 	}
+	s.RunAntigravityAuthRPCForServer(s.target, method, params, timeout)
 }
 
-func renderAntigravityAccountStatusActions(c *ui.Context, p kit.Palette, tx locales.Messages, props antigravityAccountActionProps) {
-	services := c.Services()
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if props.waiting {
-			if props.authURL != "" {
-				kit.SettingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
-					OnClick(func() {
-						if props.openAuthURL != nil {
-							props.openAuthURL(props.authURL)
-						}
-					})
-				kit.SettingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
-					OnClick(func() {
-						services.WriteClipboard(props.authURL)
-						if props.onCopied != nil {
-							props.onCopied()
-						}
-					})
-			}
-			kit.SettingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
-				OnClick(func() {
-					props.runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second, false)
-				})
-			return
-		}
-
-		if props.st.Account.SignedIn {
-			kit.SettingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
-				Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
-				OnClick(func() {
-					props.runTargetAgy("provider.refresh", map[string]any{"driver": agentproto.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
-				})
-			kit.SettingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
-				Disabled(props.busy || !props.hasControlBackend).
-				OnClick(func() {
-					props.runTargetAgy("provider.auth.logout", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second, false)
-				})
-			return
-		}
-
-		signInLbl := tx.AgyAccountSignInAction()
-		if props.needsKey {
-			signInLbl = tx.AgyAccountVerifyAction()
-		}
-		kit.SettingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
-			Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
-			OnClick(func() {
-				props.runTargetAgy("provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second, false)
-			})
-	})
-}
-
-func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	disableMotion := s.host.MotionDisabled(c)
-	previewSID := s.SettingsPreviewServerID()
-	st, loaded := s.host.AntigravityStatusForServer(previewSID)
-	form := s.agyFormForServer(previewSID)
-	runTargetAgy := func(method string, payload any, timeout time.Duration, _ bool) {
-		s.RunAntigravityAuthRPCForServer(previewSID, method, payload, timeout)
+// save keeps the way to sign in on the device, and what key says of the API key.
+func (s agyPage) save(key func(next *agentproto.AntigravityAuthConfig)) {
+	form := s.form()
+	next := agentproto.AntigravityAuthConfig{
+		Method: form.AuthMethod, GCPProject: strings.TrimSpace(form.GCPProject), GCPLocation: strings.TrimSpace(form.GCPLocation),
+		AutoCompactWindow: s.status().AuthConfig.AutoCompactWindow,
 	}
+	if key != nil {
+		key(&next)
+	}
+	s.run("provider.auth.configure", 10*time.Second, "config", next)
+}
 
+// follow fills the form with what the device keeps, asks the device when it has
+// not told yet, and opens the page to sign in on once.
+func (s agyPage) follow() {
+	form, st := s.form(), s.status()
 	if !form.Inited || form.LastSynced != st.AuthConfig {
-		form.Inited = true
-		form.LastSynced = st.AuthConfig
+		form.Inited, form.LastSynced = true, st.AuthConfig
 		form.AuthMethod = agentproto.NormalizeAntigravityAuthMethod(st.AuthConfig.Method)
-		form.GCPProject = st.AuthConfig.GCPProject
-		form.GCPLocation = st.AuthConfig.GCPLocation
+		form.GCPProject, form.GCPLocation = st.AuthConfig.GCPProject, st.AuthConfig.GCPLocation
 		form.AutoCompactStr = antigravityAutoCompactInputFromSaved(st.AuthConfig.AutoCompactWindow)
 	}
 	if form.AuthMethod == "" {
 		form.AuthMethod = agentproto.AntigravityAuthOAuthPersonal
 	}
+	if _, loaded := s.host.AntigravityStatusForServer(s.target); !loaded && s.host.HasControlBackendFor(s.target) && !s.host.AntigravityLoadingForServer(s.target) {
+		s.host.RefreshAntigravityStatusForServerAsync(s.target)
+	}
+	rt, url := s.host.ProviderRuntime(), s.authURL()
+	if antigravitySigningIn(st) && url != "" && rt.RuntimeReady && rt.ProviderStat != nil && rt.ProviderStat.AntigravityAutoOpened != url {
+		rt.ProviderStat.AntigravityAutoOpened = url
+		s.host.OpenInternalBrowserURL(s.target, url)
+	}
+}
 
-	methodOpts := []kit.SelectOption{
-		{Value: agentproto.AntigravityAuthOAuthPersonal, Label: tx.AgyAccountMethodPersonal()},
-		{Value: agentproto.AntigravityAuthOAuthBusiness, Label: tx.AgyAccountMethodBusiness()},
-		{Value: agentproto.AntigravityAuthGeminiAPIKey, Label: tx.AgyAccountMethodApiKey()},
-		{Value: agentproto.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
+func (s agyPage) authURL() string { return strings.TrimSpace(s.status().AuthState.AuthorizationURL) }
+
+// byKey reports whether the way to sign in that is chosen takes an API key, and
+// byCloud whether it takes a cloud project.
+func (s agyPage) byKey() bool {
+	method := s.form().AuthMethod
+	return method == agentproto.AntigravityAuthGeminiAPIKey || method == agentproto.AntigravityAuthAgentPlatform
+}
+
+func (s agyPage) byCloud() bool {
+	method := s.form().AuthMethod
+	return method == agentproto.AntigravityAuthOAuthBusiness || method == agentproto.AntigravityAuthAgentPlatform
+}
+
+// credentials are the fields for the key and the cloud project, where the way
+// to sign in needs them or something is kept in them.
+func (s agyPage) credentials() {
+	p, tx := s.p, s.tx
+	saved := func() agentproto.AntigravityAuthConfig { return s.status().AuthConfig }
+	filled := func(texts ...string) bool { return strings.TrimSpace(strings.Join(texts, "")) != "" }
+	located := live.Of(func() bool { return s.byCloud() || filled(saved().GCPLocation, s.form().GCPLocation) })
+	line := func(title, detail string, controls func()) {
+		kit.SettingsRule(p)
+		kit.SettingsRow(p, title, detail, func() { ui.Row().Style(style.Gap(6)).Children(controls) })
 	}
 
-	hasControlBackend := s.host.HasControlBackendFor(previewSID)
-	agyLoading := s.host.AntigravityLoadingForServer(previewSID)
-	if hasControlBackend && !loaded && !agyLoading {
-		s.host.RefreshAntigravityStatusForServerAsync(previewSID)
-	}
-	busy := form.Busy || agyLoading
-
-	kit.SettingsHeading(c, p, tx.AgyAccountHeading())
-	kit.SettingsCard(c, card, func() {
-		configureAuth := func(next agentproto.AntigravityAuthConfig) {
-			next.AutoCompactWindow = st.AuthConfig.AutoCompactWindow
-			runTargetAgy("provider.auth.configure", map[string]any{
-				"driver": agentproto.EngineAntigravity,
-				"config": next,
-			}, 10*time.Second, true)
-		}
-		kit.SettingsRow(c, p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
-			sel := kit.SettingsSelect(c.Key("agy-account-method"), &form.AuthMethod, methodOpts).
-				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
-			sel.OnChange(func() {
-				configureAuth(agentproto.AntigravityAuthConfig{
-					Method:      form.AuthMethod,
-					GCPProject:  form.GCPProject,
-					GCPLocation: form.GCPLocation,
+	live.Show(func() bool { return s.byKey() || saved().HasAPIKey || filled(s.form().APIKeyDraft) }, func() {
+		line(tx.AgyAccountApiKeyTitle(), tx.AgyAccountApiKeyDesc(), func() {
+			draft := s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.APIKeyDraft })
+			kit.SettingsTextField("agy-account-api-key", draft, tx.AgyAccountApiKeyTitle(), "", 200).Password(true).Placeholder(live.Of(func() string {
+				if saved().HasAPIKey {
+					return tx.AgyAccountApiKeySavedPlaceholder()
+				}
+				return tx.AgyAccountApiKeyPlaceholder()
+			}))
+			kit.SettingsPrimaryButton("agy-account-save-key", p, tx.AgyAccountSaveAction()).
+				Disabled(func() bool { return s.stopped() || strings.TrimSpace(draft.Get()) == "" }).
+				OnClick(func() {
+					s.save(func(next *agentproto.AntigravityAuthConfig) { next.APIKey = strings.TrimSpace(draft.Peek()) })
+				})
+			live.Show(func() bool { return saved().HasAPIKey }, func() {
+				kit.SettingsButton("agy-account-clear-key", p, tx.AgyAccountClearKeyAction()).Disabled(s.stopped).OnClick(func() {
+					s.form().APIKeyDraft = ""
+					s.save(func(next *agentproto.AntigravityAuthConfig) { next.ClearAPIKey = true })
 				})
 			})
 		})
-
-		needsKey := form.AuthMethod == agentproto.AntigravityAuthGeminiAPIKey || form.AuthMethod == agentproto.AntigravityAuthAgentPlatform
-		needsGCP := form.AuthMethod == agentproto.AntigravityAuthOAuthBusiness || form.AuthMethod == agentproto.AntigravityAuthAgentPlatform
-		renderAntigravityAuthCredentialFields(c, p, tx, antigravityAuthFieldsProps{
-			st:                st,
-			form:              form,
-			needsKey:          needsKey,
-			needsGCP:          needsGCP,
-			needsLoc:          needsGCP,
-			busy:              busy,
-			hasControlBackend: hasControlBackend,
-			runTargetAgy:      runTargetAgy,
+	})
+	live.Show(func() bool { return s.byCloud() || filled(saved().GCPProject, s.form().GCPProject) }, func() {
+		line(tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectDesc(), func() {
+			kit.SettingsTextField("agy-account-gcp-proj", s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.GCPProject }),
+				tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectPlaceholder(), 180)
+			ui.Show(func() bool { return !located() }, func() {
+				kit.SettingsButton("agy-account-save-gcp", p, tx.AgyAccountSaveAction()).Disabled(s.stopped).OnClick(func() { s.save(nil) })
+			})
 		})
+	})
+	ui.Show(located, func() {
+		line(tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationDesc(), func() {
+			kit.SettingsTextField("agy-account-gcp-loc", s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.GCPLocation }),
+				tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationPlaceholder(), 150)
+			kit.SettingsButton("agy-account-save-loc", p, tx.AgyAccountSaveAction()).Disabled(s.stopped).OnClick(func() { s.save(nil) })
+		})
+	})
+}
 
-		kit.SettingsRule(c, p)
-		phase := st.AuthState.Phase
-		statusText, dotColor, waiting := antigravityAccountStatusDisplay(tx, p, st)
-		authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
-		rt := s.host.ProviderRuntime()
-		if waiting && authURL != "" && rt.RuntimeReady && rt.ProviderStat != nil && rt.ProviderStat.AntigravityAutoOpened != authURL {
-			rt.ProviderStat.AntigravityAutoOpened = authURL
-			s.host.OpenInternalBrowserURL(previewSID, authURL)
-		}
+func antigravitySigningIn(st agentproto.AntigravityStatus) bool {
+	phase := st.AuthState.Phase
+	return phase == agentproto.AntigravityAuthPhaseStarting || phase == agentproto.AntigravityAuthPhaseWaiting || phase == agentproto.AntigravityAuthPhaseVerifying
+}
 
-		ui.Row(c.Key("agy-account-status-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.AgyAccountStatusTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if waiting {
-						kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, disableMotion)
-					} else {
-						kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
-					}
-					ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1)
+// antigravityAccountSays sums up the account in a line, with the color of its dot.
+func antigravityAccountSays(tx locales.Messages, p kit.Palette, st agentproto.AntigravityStatus) (string, style.Color) {
+	switch {
+	case st.AuthState.Phase == agentproto.AntigravityAuthPhaseStarting:
+		return tx.AgyStatusStartingAuth(), p.Info
+	case st.AuthState.Phase == agentproto.AntigravityAuthPhaseWaiting:
+		return tx.AgyStatusWaitingAuth(), p.Info
+	case st.AuthState.Phase == agentproto.AntigravityAuthPhaseVerifying:
+		return tx.AgyStatusVerifyingAuth(), p.Info
+	case st.Account.SignedIn:
+		return tx.AgyAccountSignedInFmt(kit.FirstNonEmptyString(strings.TrimSpace(st.Account.AccountLabel), "Antigravity")), p.Success
+	}
+	return tx.AgyAccountSignedOut(), p.Muted.Alpha(0.55)
+}
+
+// statusRow says which account Antigravity works with, and signs in and out.
+func (s agyPage) statusRow() {
+	p, tx, still := s.p, s.tx, kit.MotionContextDisabled()
+	text, dot := live.Two(func() (string, style.Color) { return antigravityAccountSays(tx, p, s.status()) })
+	ui.Row().Key("agy-account-status-row").Style(style.Padding(10, 0), style.Gap(10)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(tx.AgyAccountStatusTitle()).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
+			ui.Row().Style(style.Gap(6)).Children(func() {
+				live.Show(func() bool { return antigravitySigningIn(s.status()) }, func() { kit.RenderPixelOrbitSpinner(11, kit.IsDark(), p, still) }, func() {
+					ui.DynamicOn(dot, func(col style.Color) {
+						kit.RenderPixelStateDot(8, col, col.Mix(style.Hex("#ffffff"), 0.28), false, still)
+					})
 				})
-			})
-			renderAntigravityAccountStatusActions(c, p, tx, antigravityAccountActionProps{
-				st: st, authURL: authURL, waiting: waiting, needsKey: needsKey,
-				busy: busy, hasControlBackend: hasControlBackend,
-				openAuthURL:  func(u string) { s.host.OpenInternalBrowserURL(previewSID, u) },
-				runTargetAgy: runTargetAgy,
-				onCopied:     func() { s.host.QueueToast("success", tx.ServerCopied(), "") },
+				ui.Text(text).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true), style.Shrink(1))
 			})
 		})
+		ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(s.statusActions)
+	})
+}
 
-		if phase == agentproto.AntigravityAuthPhaseWaiting {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					in := kit.SettingsTextField(c, "agy-acct-callback-url", &form.CallbackURL, tx.AgyAccountCallbackTitle(), tx.AgyBannerCallbackPlaceholder(), 220)
-					submitCB := func() {
-						cb := strings.TrimSpace(form.CallbackURL)
-						if cb == "" {
-							return
+func (s agyPage) statusActions() {
+	c, p, tx := ui.Current(), s.p, s.tx
+	missing := live.Of(func() bool { return s.stopped() || !s.status().Installed })
+	live.Show(func() bool { return antigravitySigningIn(s.status()) }, func() {
+		live.Show(func() bool { return s.authURL() != "" }, func() {
+			kit.SettingsPrimaryButton("agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).OnClick(func() { s.host.OpenInternalBrowserURL(s.target, s.authURL()) })
+			kit.SettingsButton("agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).OnClick(func() {
+				c.WriteClipboard(s.authURL())
+				s.host.QueueToast("success", tx.ServerCopied(), "")
+			})
+		})
+		kit.SettingsButton("agy-acct-cancel-login", p, tx.CodexBinCancelAction()).OnClick(func() { s.run("provider.auth.cancel", 10*time.Second) })
+	}, func() {
+		live.Show(func() bool { return s.status().Account.SignedIn }, func() {
+			kit.SettingsButton("agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).Disabled(missing).
+				OnClick(func() { s.run("provider.refresh", 30*time.Second, "refresh_models", true) })
+			kit.SettingsButton("agy-acct-signout", p, tx.AgyAccountSignOutAction()).Disabled(s.stopped).OnClick(func() { s.run("provider.auth.logout", 10*time.Second) })
+		}, func() {
+			kit.SettingsPrimaryButton("agy-acct-signin", p, func() string {
+				if s.byKey() {
+					return tx.AgyAccountVerifyAction()
+				}
+				return tx.AgyAccountSignInAction()
+			}).Disabled(missing).OnClick(func() { s.run("provider.auth.login", 20*time.Second) })
+		})
+	})
+}
+
+func (s *page) antigravityAccountSettingsSection(p kit.Palette, card style.Color) {
+	s.agyPage(p).account(card)
+}
+
+func (s agyPage) account(card style.Color) {
+	p, tx := s.p, s.tx
+	live.Sync(s.follow)
+	kit.SettingsHeading(p, tx.AgyAccountHeading())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
+			kit.SettingsSelect(s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.AuthMethod }), live.Just([]kit.SelectOption{
+				{Value: agentproto.AntigravityAuthOAuthPersonal, Label: tx.AgyAccountMethodPersonal()},
+				{Value: agentproto.AntigravityAuthOAuthBusiness, Label: tx.AgyAccountMethodBusiness()},
+				{Value: agentproto.AntigravityAuthGeminiAPIKey, Label: tx.AgyAccountMethodApiKey()},
+				{Value: agentproto.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
+			})).Key("agy-account-method").Style(style.MinWidth(210)).Label(tx.AgyAccountMethodTitle()).Disabled(s.stopped).OnChange(func() { s.save(nil) })
+		})
+		s.credentials()
+		kit.SettingsRule(p)
+		s.statusRow()
+
+		live.Show(func() bool { return s.status().AuthState.Phase == agentproto.AntigravityAuthPhaseWaiting }, func() {
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
+				ui.Row().Style(style.Gap(6)).Children(func() {
+					url := s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.CallbackURL })
+					submit := func() {
+						if back := strings.TrimSpace(url.Peek()); back != "" {
+							s.run("provider.auth.callback", 15*time.Second, "callback_url", back)
 						}
-						runTargetAgy("provider.auth.callback", map[string]any{"driver": agentproto.EngineAntigravity, "callback_url": cb}, 15*time.Second, false)
 					}
-					in.OnSubmit(submitCB)
-					kit.SettingsPrimaryButton(c, "agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).
-						Disabled(busy || strings.TrimSpace(form.CallbackURL) == "").
-						OnClick(submitCB)
+					kit.SettingsTextField("agy-acct-callback-url", url, tx.AgyAccountCallbackTitle(), tx.AgyBannerCallbackPlaceholder(), 220).OnSubmit(submit)
+					kit.SettingsPrimaryButton("agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).
+						Disabled(live.Of(func() bool {
+							return s.form().Busy || s.host.AntigravityLoadingForServer(s.target) || strings.TrimSpace(s.form().CallbackURL) == ""
+						})).OnClick(submit)
 				})
 			})
-		}
+		})
 
-		errText := firstNonEmptyUIString(form.FeedbackErr, st.AuthState.Message, st.Error)
-		if errText != "" && (form.FeedbackErr != "" || st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed || st.Error != "") {
-			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-			})
+		problem := func() string {
+			form, st := s.form(), s.status()
+			if form.FeedbackErr == "" && st.AuthState.Phase != agentproto.AntigravityAuthPhaseFailed && st.Error == "" {
+				return ""
+			}
+			for _, text := range []string{form.FeedbackErr, st.AuthState.Message, st.Error} {
+				if strings.TrimSpace(text) != "" {
+					return pathfmt.ShortenHomeInText(text)
+				}
+			}
+			return ""
 		}
+		live.Show(func() bool { return problem() != "" }, func() {
+			ui.Text(live.Of(problem)).Key("agy-account-err").Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger), style.MarginBottom(8)).Selectable()
+		})
 	})
 }
 
@@ -361,59 +305,39 @@ func antigravityAutoCompactConfigFromDraft(saved agentproto.AntigravityAuthConfi
 	return next, ""
 }
 
-func (s *Controller) antigravityAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	previewSID := s.SettingsPreviewServerID()
-	st, _ := s.host.AntigravityStatusForServer(previewSID)
-	form := s.agyFormForServer(previewSID)
-	runTargetAgy := func(method string, payload any, timeout time.Duration, _ bool) {
-		s.RunAntigravityAuthRPCForServer(previewSID, method, payload, timeout)
-	}
-	hasControlBackend := s.host.HasControlBackendFor(previewSID)
-	busy := form.Busy || s.host.AntigravityLoadingForServer(previewSID)
-
-	saveCfg := func() {
-		next, badInput := antigravityAutoCompactConfigFromDraft(st.AuthConfig, form.AutoCompactStr)
-		if badInput != "" {
-			form.FeedbackErr = tx.AgyAccountAutoCompactTitle() + ": " + badInput
-			s.host.QueueToast("error", form.FeedbackErr, "")
-			s.host.InvalidateAllWindows()
-			return
-		}
-		runTargetAgy("provider.auth.configure", map[string]any{
-			"driver": agentproto.EngineAntigravity,
-			"config": next,
-		}, 10*time.Second, true)
-	}
-
-	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactDesc(), func() {
-			kit.SettingsTextField(c, "agy-settings-auto-compact", &form.AutoCompactStr,
-				tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactPlaceholder(), 220).
-				OnSubmit(saveCfg)
-		})
-
-		kit.SettingsRule(c, p)
-		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if st.AutoCompactPending {
-				ui.Text(c, tx.AgyAccountAutoCompactPending()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			} else if st.AuthConfig.AutoCompactWindow > 0 {
-				ui.Text(c, tx.AgyAccountAutoCompactAppliedFmt(strconv.FormatInt(st.AuthConfig.AutoCompactWindow, 10))).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			}
-			kit.SettingsPrimaryButton(c, "agy-settings-advanced-save", p, tx.AgyAccountSaveAction()).
-				Disabled(busy || !hasControlBackend).
-				OnClick(saveCfg)
-		})
-		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineAntigravity)
-	})
+func (s *page) antigravityAccountAdvancedSection(p kit.Palette, card style.Color) {
+	s.agyPage(p).advanced(card)
 }
 
-func firstNonEmptyUIString(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
+func (s agyPage) advanced(card style.Color) {
+	p, tx := s.p, s.tx
+	save := func() {
+		next, bad := antigravityAutoCompactConfigFromDraft(s.status().AuthConfig, s.form().AutoCompactStr)
+		if bad != "" {
+			s.form().FeedbackErr = tx.AgyAccountAutoCompactTitle() + ": " + bad
+			s.host.QueueToast("error", s.form().FeedbackErr, "")
+			return
 		}
+		s.run("provider.auth.configure", 10*time.Second, "config", next)
 	}
-	return ""
+	kit.SettingsHeading(p, tx.SettingsAdvancedOptions())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactDesc(), func() {
+			kit.SettingsTextField("agy-settings-auto-compact", s.field(func(f *agentchat.AntigravitySettingsFormState) *string { return &f.AutoCompactStr }),
+				tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactPlaceholder(), 220).OnSubmit(save)
+		})
+		kit.SettingsRule(p)
+		saveRow(p, func() (string, style.Color) {
+			switch st := s.status(); {
+			case st.AutoCompactPending:
+				return tx.AgyAccountAutoCompactPending(), p.Muted
+			case st.AuthConfig.AutoCompactWindow > 0:
+				return tx.AgyAccountAutoCompactAppliedFmt(strconv.FormatInt(st.AuthConfig.AutoCompactWindow, 10)), p.Success
+			}
+			return "", p.Muted
+		}, func() {
+			kit.SettingsPrimaryButton("agy-settings-advanced-save", p, tx.AgyAccountSaveAction()).Disabled(s.stopped).OnClick(save)
+		})
+		s.renderAgentRuntimeRestartRow(p, agentproto.EngineAntigravity)
+	})
 }

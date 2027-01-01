@@ -1,223 +1,181 @@
 package settings
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// RenderModelRuntimeFields draws the Model and Runtime mode fields that the
-// scheduled task editor and a Bot's dialog share.
-func (s *Controller) RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
-	t := c.Theme()
-	secondary, tertiary := s.host.AgentChatTones(t, p)
-	pk := o.Picker
-	if o.Disabled && pk.Open {
-		pk.Close()
+// modelFields are the fields for a model and the way it runs, over the draft of
+// a form.
+type modelFields struct {
+	s  *Controller
+	p  kit.Palette
+	tx locales.Messages
+	kit.ModelRuntimeFieldsOpts
+}
+
+func (f *modelFields) engine() string { return agentproto.NormalizeEngine(*f.Engine) }
+func (f *modelFields) model() string  { return strings.TrimSpace(*f.Model) }
+
+// effort is how much the model thinks: what was chosen, or what suits it.
+func (f *modelFields) effort() string {
+	if chosen := strings.TrimSpace(*f.Effort); chosen != "" {
+		return chosen
 	}
-	effEngine := agentproto.NormalizeEngine(*o.Engine)
-	effModel := strings.TrimSpace(*o.Model)
-	modelName := tx.AgentModelDefault()
-	if effModel != "" {
-		modelName = effModel
-		for _, opt := range s.ModelSelectOptionsForEngine(tx, o.ServerID, effEngine) {
-			if opt.Value == effModel {
-				modelName = opt.Label
-				break
+	return f.s.DefaultEffortForEngineModel(f.ServerID, f.engine(), f.model())
+}
+
+func (f *modelFields) fast() bool {
+	return strings.EqualFold(strings.TrimSpace(*f.ServiceTier), "fast") && f.s.ModelSupportsFastForEngine(f.ServerID, f.engine(), f.model())
+}
+
+func (f *modelFields) modelName() string {
+	engine, model := f.engine(), f.model()
+	if model != "" {
+		for _, opt := range f.s.ModelSelectOptionsForEngine(f.tx, f.ServerID, engine) {
+			if opt.Value == model {
+				return opt.Label
 			}
 		}
-	} else if effEngine == agentproto.EngineAntigravity || effEngine == agentproto.EngineClaude {
-		if defMod, ok := s.ModelOptionForEngine(o.ServerID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
-			modelName = strings.TrimSpace(defMod.DisplayName)
+		return model
+	}
+	if engine == agentproto.EngineAntigravity || engine == agentproto.EngineClaude {
+		if usual, ok := f.s.ModelOptionForEngine(f.ServerID, engine, ""); ok && strings.TrimSpace(usual.DisplayName) != "" {
+			return strings.TrimSpace(usual.DisplayName)
 		}
 	}
-	recEffort := s.DefaultEffortForEngineModel(o.ServerID, effEngine, effModel)
-	shownEffort := strings.TrimSpace(*o.Effort)
-	if shownEffort == "" {
-		shownEffort = recEffort
-	}
-	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
-	isFast := s.ModelSupportsFastForEngine(o.ServerID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(*o.ServiceTier), "fast")
+	return f.tx.AgentModelDefault()
+}
 
-	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(220).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldModel(), func() {
-				pill := kit.RenderSettingsModelEffortPill(c, t, p, tertiary, secondary, tx, kit.SettingsModelEffortPillOpts{
-					Key:         o.Key + "-model-effort",
-					Engine:      effEngine,
-					ModelName:   modelName,
-					EffortLabel: effortLbl,
-					IsFast:      isFast,
-					IsOpen:      pk.Open,
-					Disabled:    o.Disabled,
-					FillWidth:   true,
-				})
-				pill.OnClick(func() {
-					if o.Disabled {
-						return
-					}
-					s.host.TouchHapticSelection(c)
-					if pk.Open {
-						pk.Close()
-					} else {
-						pk.Open = true
-						pk.ListOpen = false
-						pk.Query = ""
-						pk.Scope = effEngine
-						pk.OpenedAt = c.Now()
-						s.host.EnsureScheduledTaskModelCatalogsAsync(o.ServerID)
-					}
-				})
-				if pk.Open && !o.Disabled {
-					s.renderModelRuntimePopover(c, pill, tx, o, modelPopoverShown{engine: effEngine, model: effModel, effort: shownEffort, fast: isFast})
-				}
-			})
-		})
-		if o.RuntimeMode == nil {
-			return
+// RenderModelRuntimeFields draws the Model and Runtime mode fields that the
+// scheduled task editor and a Bot's dialog share.
+func (s *Controller) RenderModelRuntimeFields(p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
+	f := &modelFields{s, p, tx, o}
+	picker := o.Picker
+	live.Sync(func() {
+		if o.Disabled || !picker.Open {
+			picker.Close()
 		}
-		ui.Column(c).Shrink(0).Children(func() { s.renderRuntimeModeField(c, p, tx, o) })
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(10), style.Align(style.Start)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(220)).Children(func() {
+			labeledBy(4, p, tx.SchedTaskFieldModel(), f.modelPill)
+		})
+		if o.RuntimeMode != nil {
+			ui.Column().Style(style.NoShrink(true)).Children(f.runtimeMode)
+		}
 	})
 }
 
-// renderRuntimeModeField is the Runtime mode field by itself, where the agent
-// is picked in a card.
-func (s *Controller) renderRuntimeModeField(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
-	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	s.schedEditorField(c, p, tx.SchedTaskFieldRuntimeMode(), func() {
-		sandbox := s.host.RenderSandboxSelect(c, o.Key+"-runtime-mode", SandboxSelectOpts{
-			ServerID:  o.ServerID,
-			Engine:    agentproto.NormalizeEngine(*o.Engine),
-			Cwd:       o.Cwd,
-			Selected:  o.RuntimeMode,
-			Effective: *o.RuntimeMode,
-		}).AlignSelf(ui.Start)
-		if kit.UsesTouchControls(c) {
-			sandbox.Height(34).Padding(0, 12).Radius(9).Disabled(o.Disabled)
-			if o.Disabled {
-				sandbox.Opacity(0.55)
-			} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
-				bg := t.Text.Alpha(.06)
-				if t.Dark {
-					bg = t.Text.Alpha(.09)
-				}
-				sandbox.Background(bg)
-			}
+func (f *modelFields) modelPill() {
+	secondary, tertiary := f.s.host.AgentChatTones(kit.Theme(), f.p)
+	picker := f.Picker
+	pill := kit.RenderSettingsModelEffortPill(f.p, tertiary, secondary, f.tx, kit.SettingsModelEffortPillOpts{
+		Key: f.Key + "-model-effort",
+		Now: func() kit.ModelEffort {
+			return kit.ModelEffort{Engine: f.engine(), ModelName: f.modelName(), EffortLabel: kit.AgentEffortLabel(f.tx, f.effort()), IsFast: f.fast()}
+		},
+		IsOpen:    func() bool { return picker.Open },
+		Disabled:  func() bool { return f.Disabled },
+		FillWidth: true,
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		if picker.Open {
+			picker.Close()
 			return
 		}
-		sandbox.Height(28).Padding(0, 10).Radius(8).Border(1, t.Text.Alpha(0.12)).Disabled(o.Disabled)
-		if o.Disabled {
-			sandbox.Opacity(0.55)
-		} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
-			sandbox.Background(kit.SettingsButtonFill(t, segmentColor, false, false))
+		picker.Open, picker.ListOpen, picker.Query, picker.Scope = true, false, "", f.engine()
+		f.s.host.EnsureScheduledTaskModelCatalogsAsync(f.ServerID)
+	})
+	f.s.host.RenderModelEffortPopover(pill, ModelEffortPopoverOpts{
+		KeyID: f.Key, ServerID: f.ServerID, Picker: picker,
+		Now: func() ModelChoice {
+			return ModelChoice{Engine: f.engine(), Model: f.model(), Effort: f.effort(), Fast: f.fast(), Own: *f.Effort != "" || *f.ServiceTier != ""}
+		},
+		OnSelectModel:  f.takeModel,
+		OnSelectEffort: func(effort string) { *f.Effort = strings.TrimSpace(effort) },
+		OnToggleFast: func(fast bool) {
+			if *f.ServiceTier = ""; fast {
+				*f.ServiceTier = "fast"
+			}
+		},
+		OnReset: func() { *f.Effort, *f.ServiceTier = "", "" },
+	})
+}
+
+// takeModel chooses a model, and drops the ways to run it which it does not
+// know.
+func (f *modelFields) takeModel(engine, model string, closePopover bool) {
+	engine = agentproto.NormalizeEngine(engine)
+	*f.Engine, *f.Model = engine, strings.TrimSpace(model)
+	if !f.s.ModelSupportsFastForEngine(f.ServerID, engine, *f.Model) {
+		*f.ServiceTier = ""
+	}
+	if !slices.ContainsFunc(f.s.EffortSelectOptionsForEngine(f.tx, f.ServerID, engine, *f.Model), func(o kit.SelectOption) bool { return o.Value == *f.Effort }) {
+		*f.Effort = ""
+	}
+	f.Picker.ListOpen, f.Picker.Query = false, ""
+	if closePopover {
+		f.Picker.Open = false
+	}
+}
+
+// runtimeMode is the Runtime mode field, by itself where the agent is picked in
+// a card.
+func (f *modelFields) runtimeMode() {
+	labeledBy(4, f.p, f.tx.SchedTaskFieldRuntimeMode(), func() {
+		sandbox := f.s.host.RenderSandboxSelect(f.Key+"-runtime-mode", SandboxSelectOpts{
+			ServerID: f.ServerID, Cwd: f.Cwd, Engine: f.engine, Selected: f.RuntimeMode,
+		}).Disabled(f.Disabled).Style(style.AlignSelf(style.Start), style.Disabled(style.Opacity(.275)))
+		if kit.UsesTouchControls() {
+			kit.SoftFill(sandbox, kit.Theme()).Style(style.Height(34), style.Padding(0, 12), style.Radius(9))
+			return
 		}
+		kit.SettingsControlFill(sandbox).Style(style.Height(28), style.Padding(0, 10), style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(.12)))
 	})
 }
 
 // RenderAgentChoice has, in the card or the dialog about an agent, which one it
-// is, side by side, and its model under them.
-func (s *Controller) RenderAgentChoice(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
-	s.renderAgentPicks(c, p, tx, o.ServerID, agentproto.NormalizeEngine(*o.Engine), o.Disabled, func(engine string) {
-		*o.Engine, *o.Model, *o.Effort, *o.ServiceTier = engine, "", "", ""
-		o.Picker.Reset(engine)
-	})
-	kit.RenderWhoPart(c, "model", func() { s.RenderModelRuntimeFields(c, p, tx, o) })
-}
-
-// renderAgentPicks has the agents of a computer side by side: those it has, and
-// the one that is picked now.
-func (s *Controller) renderAgentPicks(c *ui.Context, p kit.Palette, tx locales.Messages, serverID, now string, disabled bool, take func(engine string)) {
-	var picks []kit.WhoPick
-	for _, engine := range agentproto.AgentEngines {
-		if has, _ := s.EngineInstalledStatusForServer(serverID, engine); !has && engine != now {
-			continue
-		}
-		label, out := kit.EngineName(engine), engine != now && s.EngineSignedOutForServer(serverID, engine)
-		if out {
-			label += " · " + tx.RoomStartSignedOut()
-		}
-		picks = append(picks, kit.WhoPick{Key: "agent-" + engine, Label: label, On: engine == now, Off: out || disabled, Run: func() { take(engine) }})
+// is, side by side, and its model under them. The agents are those that the
+// computer has, and the one that is picked now.
+func (s *Controller) RenderAgentChoice(p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
+	type agent struct {
+		engine    string
+		signedOut bool
 	}
-	kit.RenderWhoPicks(c, p, tx.RoomStartAgent(), picks)
-}
-
-// modelPopoverShown is what the model pill currently shows.
-type modelPopoverShown struct {
-	engine, model, effort string
-	fast                  bool
-}
-
-func (s *Controller) renderModelRuntimePopover(
-	c *ui.Context, anchor ui.Element, tx locales.Messages, o kit.ModelRuntimeFieldsOpts, shown modelPopoverShown,
-) {
-	effEngine, effModel, shownEffort, isFast := shown.engine, shown.model, shown.effort, shown.fast
-	pk := o.Picker
-	s.host.RenderModelEffortPopover(c, anchor, ModelEffortPopoverOpts{
-		KeyID:           o.Key,
-		AttachFrom:      ui.AnchorBottomStart,
-		AttachTo:        ui.AnchorTopStart,
-		ServerID:        o.ServerID,
-		Engine:          effEngine,
-		CanSwitchEngine: true,
-		Model:           effModel,
-		ShownEffort:     shownEffort,
-		FastMode:        isFast,
-		HasOverride:     *o.Effort != "" || *o.ServiceTier != "",
-		State: ModelEffortPickerState{
-			Open:           &pk.Open, // clicks run after this frame, so no copy
-			ListOpen:       &pk.ListOpen,
-			Query:          &pk.Query,
-			Scope:          &pk.Scope,
-			FavOnly:        &pk.FavOnly,
-			Expanded:       &pk.Expanded,
-			OpenedAt:       &pk.OpenedAt,
-			StageChangedAt: &pk.StageChangedAt,
-		},
-		OnSelectModel: func(engine, model string, closePopover bool) {
-			normEngine := agentproto.NormalizeEngine(engine)
-			*o.Engine = normEngine
-			*o.Model = strings.TrimSpace(model)
-			if !s.ModelSupportsFastForEngine(o.ServerID, normEngine, *o.Model) {
-				*o.ServiceTier = ""
+	now := func() string { return agentproto.NormalizeEngine(*o.Engine) }
+	live.From(func() (agents []agent) {
+		for _, engine := range agentproto.AgentEngines {
+			if has, _ := s.EngineInstalledStatusForServer(o.ServerID, engine); has || engine == now() {
+				agents = append(agents, agent{engine, engine != now() && s.EngineSignedOutForServer(o.ServerID, engine)})
 			}
-			if *o.Effort != "" {
-				valid := false
-				for _, opt := range s.EffortSelectOptionsForEngine(tx, o.ServerID, normEngine, *o.Model) {
-					if opt.Value == *o.Effort {
-						valid = true
-						break
-					}
-				}
-				if !valid {
-					*o.Effort = ""
-				}
+		}
+		return agents
+	}, func(agents []agent) {
+		picks := make([]kit.WhoPick, len(agents))
+		for i, a := range agents {
+			picks[i] = kit.WhoPick{
+				Key: "agent-" + a.engine, Label: kit.EngineName(a.engine),
+				On:  func() bool { return a.engine == now() },
+				Off: func() bool { return a.signedOut || o.Disabled },
+				Run: func() {
+					*o.Engine, *o.Model, *o.Effort, *o.ServiceTier = a.engine, "", "", ""
+					o.Picker.Reset(a.engine)
+				},
 			}
-			pk.ListOpen = false
-			pk.Query = ""
-			if closePopover {
-				pk.Open = false
+			if a.signedOut {
+				picks[i].Label += " · " + tx.RoomStartSignedOut()
 			}
-		},
-		OnSelectEffort: func(val string) {
-			*o.Effort = strings.TrimSpace(val)
-		},
-		OnToggleFast: func(nextFast bool) {
-			if nextFast {
-				*o.ServiceTier = "fast"
-			} else {
-				*o.ServiceTier = ""
-			}
-		},
-		OnReset: func() {
-			*o.Effort = ""
-			*o.ServiceTier = ""
-		},
+		}
+		kit.RenderWhoPicks(p, tx.RoomStartAgent(), picks)
 	})
-	if !pk.Open {
-		pk.Close()
-	}
+	kit.RenderWhoPart("model", func() { s.RenderModelRuntimeFields(p, tx, o) })
 }

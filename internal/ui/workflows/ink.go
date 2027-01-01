@@ -3,6 +3,7 @@ package workflows
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 )
@@ -16,41 +17,31 @@ type ink struct {
 	// z is the zoom, and kz what lines and marks grow by: less than the zoom,
 	// so that they stay readable from far away and fine from close.
 	z, kz  float32
-	ground ui.Color
-	amber  ui.Color
+	ground style.Color
+	amber  style.Color
 	mono   string
 }
 
-var white = ui.Hex("#ffffff")
+var white = style.Hex("#ffffff")
 
 func (k *ink) x(wx float32) float32 { return k.r.X + k.b.view.OX + wx*k.z }
 func (k *ink) y(wy float32) float32 { return k.r.Y + k.b.view.OY + wy*k.z }
 
-func (k *ink) span(s string, size float32, weight int, col ui.Color, font string) ui.Span {
-	return ui.Span{Text: s, Size: size, Weight: weight, Color: col, Font: font}
+func (k *ink) span(s string, size float32, weight int, col style.Color, font string) ui.Span {
+	return ui.Span{Text: s, Style: style.Of(style.FontSize(size), style.FontWeight(style.Weight(weight)), style.TextColor(col), style.Font(font))}
 }
 
 // text writes a line whose top is at y and returns its width.
-func (k *ink) text(x, y float32, s string, size float32, weight int, col ui.Color) float32 {
+func (k *ink) text(x, y float32, s string, size float32, weight int, col style.Color) float32 {
 	return k.textf(x, y, s, size, weight, col, "")
 }
 
-func (k *ink) textf(x, y float32, s string, size float32, weight int, col ui.Color, font string) float32 {
+func (k *ink) textf(x, y float32, s string, size float32, weight int, col style.Color, font string) float32 {
 	if s == "" || col.A == 0 {
 		return 0
 	}
-	w, _ := k.p.RichText(x, y-k.lift(size), 0, k.span(s, size, weight, col, font))
+	w, _ := k.p.RichText(x, y, 0, k.span(s, size, weight, col, font))
 	return w
-}
-
-// lift is how much lower than asked the engine draws small text: its line is
-// never lower than that of the theme's own text, and smaller text stands on
-// that line's baseline. The canvas places text by the text's own height.
-func (k *ink) lift(size float32) float32 {
-	if base := k.p.Theme().FontSize; size < base {
-		return (base - size) * .96
-	}
-	return 0
 }
 
 func (k *ink) width(s string, size float32, weight int) float32 {
@@ -58,11 +49,10 @@ func (k *ink) width(s string, size float32, weight int) float32 {
 }
 
 func (k *ink) widthf(s string, size float32, weight int, font string) float32 {
-	w, _ := k.p.MeasureText(0, k.span(s, size, weight, k.d.p.Text, font))
-	return w
+	return ui.ShapeRichText([]ui.Span{k.span(s, size, weight, k.d.p.Text, font)}, style.Of(), 0).Width
 }
 
-func (k *ink) centred(cx, y float32, s string, size float32, weight int, col ui.Color) {
+func (k *ink) centred(cx, y float32, s string, size float32, weight int, col style.Color) {
 	k.text(cx-k.width(s, size, weight)/2, y, s, size, weight, col)
 }
 
@@ -88,19 +78,19 @@ func (k *ink) fit(s string, size float32, weight int, font string, room float32)
 	return string(r[:lo]) + "…"
 }
 
-func (k *ink) icon(ic kit.IconRef, cx, cy, size float32, col ui.Color) {
+func (k *ink) icon(ic kit.IconRef, cx, cy, size float32, col style.Color) {
 	if ic.SVG != nil {
 		k.p.Icon(ic.SVG, ui.Rect{X: cx - size/2, Y: cy - size/2, W: size, H: size}, col)
 	}
 }
 
-func (k *ink) disc(cx, cy, r float32, col ui.Color) {
+func (k *ink) disc(cx, cy, r float32, col style.Color) {
 	var c ui.Path
 	c.Circle(cx, cy, r)
 	k.p.FillPath(&c, col)
 }
 
-func (k *ink) ring(cx, cy, r, width float32, col ui.Color) {
+func (k *ink) ring(cx, cy, r, width float32, col style.Color) {
 	var c ui.Path
 	c.Circle(cx, cy, r)
 	k.p.StrokePath(&c, width, col)
@@ -120,20 +110,20 @@ func (k *ink) line(pts []kit.CanvasPoint) *ui.Path {
 }
 
 // tick draws a check mark around a point.
-func (k *ink) tick(cx, cy, r, width float32, col ui.Color) {
+func (k *ink) tick(cx, cy, r, width float32, col style.Color) {
 	var t ui.Path
 	t.MoveTo(cx-r*.92, cy+r*.06).LineTo(cx-r*.28, cy+r*.72).LineTo(cx+r*.98, cy-r*.7)
 	k.p.StrokePath(&t, width, col)
 }
 
 // cross draws an x around a point.
-func (k *ink) cross(cx, cy, r, width float32, col ui.Color) {
+func (k *ink) cross(cx, cy, r, width float32, col style.Color) {
 	k.p.Line(cx-r, cy-r, cx+r, cy+r, width, col)
 	k.p.Line(cx+r, cy-r, cx-r, cy+r, width, col)
 }
 
 // spinner draws a part of a circle that turns. Without motion it stands.
-func (k *ink) spinner(cx, cy, r, width float32, col ui.Color) {
+func (k *ink) spinner(cx, cy, r, width float32, col style.Color) {
 	turn := float64(k.b.clock * 6.5)
 	if k.d.still {
 		turn = -1.2
@@ -175,7 +165,7 @@ func roundRect(x, y, w, h, r float32) *ui.Path {
 }
 
 // head is the arrow at the end of a line.
-func (k *ink) head(pts []kit.CanvasPoint, col ui.Color, size float32) {
+func (k *ink) head(pts []kit.CanvasPoint, col style.Color, size float32) {
 	if len(pts) < 2 {
 		return
 	}

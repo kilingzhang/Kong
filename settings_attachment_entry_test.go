@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 )
@@ -35,14 +36,13 @@ func TestPhoneAttachmentEntryUsesAvailableDesktopActions(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.wsCtrl().NavA.PhoneWorkspace = true
 			a.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
-			tester := ui.NewTester(func(c *ui.Context) {
-				a.wsCtrl().UpdateViewportProfile(c)
-				ui.Column(c).Fill().Children(func() {
-					button := ui.Button(c, "Attach")
+			tester := newClockTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					button := ui.Button("Attach")
 					if feedback {
-						a.bindFeedbackAttachmentPicker(c, kit.Colors(false), button)
+						a.bindFeedbackAttachmentPicker(kit.Colors(false), button)
 					} else {
-						a.bindPlatformAttachmentPicker(c, kit.Colors(false), button, "pane")
+						a.bindPlatformAttachmentPicker(kit.Colors(false), button, "pane")
 					}
 				})
 			}, 390, 844)
@@ -50,10 +50,10 @@ func TestPhoneAttachmentEntryUsesAvailableDesktopActions(t *testing.T) {
 				t.Fatal(err)
 			}
 			tester.Frame()
-			if !tester.HasText(a.msg().AgentAttachPhotos()) || !tester.HasText(a.msg().AgentAttachChooseFiles()) {
+			if !tester.HasText(a.tx().AgentAttachPhotos()) || !tester.HasText(a.tx().AgentAttachChooseFiles()) {
 				t.Fatalf("missing mobile-style attachment choices: %v", tester.Texts())
 			}
-			if tester.HasText(a.msg().AgentAttachTakePhoto()) {
+			if tester.HasText(a.tx().AgentAttachTakePhoto()) {
 				t.Fatal("desktop must not offer the mobile-only camera picker")
 			}
 		})

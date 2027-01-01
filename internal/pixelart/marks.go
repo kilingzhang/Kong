@@ -3,6 +3,7 @@ package pixelart
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,7 +32,7 @@ type RingMark struct {
 	Step, Of int
 	// Color is the mark's own, Rest that of the part of the ring that is not
 	// filled, and Check what stands on the disc.
-	Color, Rest, Check ui.Color
+	Color, Rest, Check style.Color
 }
 
 // ringCells are the cells of the ring, clockwise from the top.
@@ -88,7 +89,7 @@ func DrawRingMark(pt *ui.Painter, r ui.Rect, m RingMark) {
 	snap := func(v float32, round func(float64) float64) float32 { return float32(round(float64(v)*scale) / scale) }
 	cell := max(snap(min(r.W, r.H)/7, math.Floor), 1)
 	x0, y0 := snap(r.X+(r.W-7*cell)/2, math.Round), snap(r.Y+(r.H-7*cell)/2, math.Round)
-	put := func(x, y int, col ui.Color) {
+	put := func(x, y int, col style.Color) {
 		pt.Fill(ui.Rect{X: x0 + float32(x)*cell, Y: y0 + float32(y)*cell, W: cell, H: cell}, col, 0)
 	}
 	inside := m.Color
@@ -124,15 +125,15 @@ func DrawRingMark(pt *ui.Painter, r ui.Rect, m RingMark) {
 }
 
 // RenderRingMark is DrawRingMark in a box of its own.
-func RenderRingMark(c *ui.Context, size float32, m RingMark) ui.Element {
-	el := ui.Box(c).Size(size, size).Shrink(0)
+func RenderRingMark(size float32, m RingMark) ui.Element {
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	el.Draw(func(pt *ui.Painter, r ui.Rect) { DrawRingMark(pt, r, m) })
 	return el
 }
 
 // DrawDot draws a dot in the middle of r: four pixels a side without the
 // corners, so that it is round at its size and square up close.
-func DrawDot(pt *ui.Painter, r ui.Rect, col ui.Color) {
+func DrawDot(pt *ui.Painter, r ui.Rect, col style.Color) {
 	scale := float64(max(pt.Scale(), 1))
 	side := min(r.W, r.H)
 	cell := float32(max(math.Floor(float64(side)/4*scale), 1) / scale)
@@ -143,11 +144,28 @@ func DrawDot(pt *ui.Painter, r ui.Rect, col ui.Color) {
 	pt.Fill(ui.Rect{X: x0 + cell, Y: y0 + 3*cell, W: 2 * cell, H: cell}, col, 0)
 }
 
-// RenderDot is DrawDot in a box of its own.
-func RenderDot(c *ui.Context, size float32, col ui.Color) ui.Element {
-	el := ui.Box(c).Size(size, size).Shrink(0)
-	el.Draw(func(pt *ui.Painter, r ui.Rect) { DrawDot(pt, r, col) })
+// RenderDot is DrawDot in a box of its own, in a color or one that changes.
+func RenderDot[V style.ColorValue](size float32, col V) ui.Element {
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	now := ColorOf(col)
+	el.Draw(func(pt *ui.Painter, r ui.Rect) { DrawDot(pt, r, ui.Untrack(now)) })
+	if _, still := any(col).(style.Color); !still {
+		ui.Watch(now, func(_, _ style.Color) { el.Repaint() })
+	}
 	return el
+}
+
+// ColorOf is what col, a color or one that changes, is at the moment.
+func ColorOf[V style.ColorValue](col V) func() style.Color {
+	switch c := any(col).(type) {
+	case func() style.Color:
+		return c
+	case *ui.Signal[style.Color]:
+		return c.Get
+	case *ui.Memo[style.Color]:
+		return c.Get
+	}
+	return func() style.Color { return any(col).(style.Color) }
 }
 
 // PaintBotCharacter draws a character without motion, side wide, around a point

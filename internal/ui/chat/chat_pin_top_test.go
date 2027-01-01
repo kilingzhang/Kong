@@ -1,9 +1,10 @@
 package chat
 
 import (
-	"math"
 	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
@@ -25,24 +26,65 @@ func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
 		{"a message still in the outbox keeps the pin", routineAfter, "outbox-u3", false},
 		{"no pin", routineAfter, "", false},
 	} {
-		if got := pinnedMessageIsOld(c.turns, c.key); got != c.want {
+		if got := heldIsOld(c.turns, c.key); got != c.want {
 			t.Errorf("%s: old = %v, want %v", c.name, got, c.want)
 		}
 	}
+}
 
-	following := &PaneView{}
-	following.ScrollAnchor.PinnedTopStageKey = "u2"
-	following.ScrollAnchor.PinnedTopFollow = true
-	releaseOldPinTop(following)
-	if following.ScrollAnchor.PinnedTopStageKey != "" || !following.Creating.PinnedBottom || following.Scroll.Y != math.MaxFloat32 {
-		t.Fatalf("a pane following the pin should follow the bottom, got key=%q bottom=%v y=%v",
-			following.ScrollAnchor.PinnedTopStageKey, following.Creating.PinnedBottom, following.Scroll.Y)
+// A message that was just sent goes to the top of the chat, and stands still
+// there while the answer grows below it.
+func TestSentMessageStandsAtTheTop(t *testing.T) {
+	a := newChatWindow(t, 900, 700, ui.TesterOptions{}, longChat(6)...)
+	a.works("t07")
+	a.says(askedIn("t07", "The next question"))
+	a.ctrl.armChatPanePinTop(a.blk.ID, chatWindowSession, "u-t07")
+	a.settles()
+	stands := a.top("The next question")
+	if stands < 8 || stands > 48 {
+		t.Fatalf("the message stands %v below the top", stands)
 	}
-	scrolledAway := &PaneView{}
-	scrolledAway.ScrollAnchor.PinnedTopStageKey = "u2"
-	scrolledAway.Scroll.Y = 120
-	releaseOldPinTop(scrolledAway)
-	if scrolledAway.ScrollAnchor.PinnedTopStageKey != "" || scrolledAway.Creating.PinnedBottom || scrolledAway.Scroll.Y != 120 {
-		t.Fatalf("a pane the user scrolled should stay put, got bottom=%v y=%v", scrolledAway.Creating.PinnedBottom, scrolledAway.Scroll.Y)
+	answer := answeredIn("t07", "First words.")
+	answer.Completed, answer.Status = false, "running"
+	a.says(answer)
+	for range 30 {
+		answer.Text += " More and more words of the answer come in."
+		a.sv.ContentSeq++
+		a.frames(4)
+		if now := a.top("The next question"); now < stands-1 || now > stands+1 {
+			t.Fatalf("the message moved from %v to %v as the answer grew", stands, now)
+		}
+	}
+	// A turn that nobody wrote a message for, such as the next step of a goal,
+	// takes its place.
+	answer.Completed, answer.Status = true, "completed"
+	a.works("t08")
+	step := askedIn("t08", "The goal's next step")
+	a.says(step, answeredIn("t08", "It goes on."))
+	a.settles()
+	if a.pv.Reading.Held == "u-t07" {
+		t.Fatal("the message is still held, though a newer turn began")
+	}
+	if !a.HasText("It goes on.") {
+		t.Fatalf("the pane does not follow the newest work; texts=%v", a.Texts())
+	}
+}
+
+// A pane that the user scrolled away from stays where it is when the message it
+// held gets old.
+func TestScrolledPaneStaysAsAHeldMessageGetsOld(t *testing.T) {
+	a := newChatWindow(t, 900, 700, ui.TesterOptions{}, longChat(6)...)
+	a.works("t07")
+	a.says(askedIn("t07", "The next question"), answeredIn("t07", "Some words."))
+	a.ctrl.armChatPanePinTop(a.blk.ID, chatWindowSession, "u-t07")
+	a.settles()
+	a.Scroll(ui.Point{X: 450, Y: 300}, 0, -900)
+	a.settles()
+	was := a.top("Answer 6, paragraph 4.")
+	a.works("t08")
+	a.says(askedIn("t08", "The goal's next step"), answeredIn("t08", "It goes on."))
+	a.settles()
+	if now := a.top("Answer 6, paragraph 4."); now < was-1 || now > was+1 {
+		t.Fatalf("what is read went from %v to %v under the reader", was, now)
 	}
 }

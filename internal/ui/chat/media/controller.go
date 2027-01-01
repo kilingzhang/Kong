@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/imageeditor"
+	"kong/internal/ui/live"
 )
 
 // Controller owns the workspace image preview lightbox, annotated image editor, and video lightbox overlays.
@@ -26,6 +27,24 @@ func New(host Host) *Controller {
 			},
 		},
 	}
+}
+
+// overlay is whether something shows over the window, for its dialog to close.
+func overlay(shown func() bool, shut func()) *ui.Signal[bool] {
+	return live.Via(shown, func(on bool) {
+		if !on {
+			shut()
+		}
+	})
+}
+
+// shownHere tells which of Kong's two windows shows what was opened in one of
+// them: that one, or the only one there is.
+func (c *Controller) shownHere(inSettings, thisIsSettings bool) bool {
+	if c.host.IsMainWindowLive() && c.host.IsSettingsWindowLive() {
+		return inSettings == thisIsSettings
+	}
+	return inSettings || !thisIsSettings
 }
 
 func (c *Controller) invalidateAll() {

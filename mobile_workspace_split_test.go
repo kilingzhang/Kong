@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
@@ -23,24 +24,9 @@ import (
 	"kong/internal/ui/workspace"
 )
 
-func renderWT2PhoneHarness(a *app, c *ui.Context) {
+func renderWT2PhoneHarness(a *app) {
 	a.prefs.Interface.ThreadDetailsOpen = false
-	theme, palette, met := a.applyTheme(c)
-	vp := a.wsCtrl().UpdateViewportProfile(c)
-	bar := c.TitleBar()
-	if !a.wsCtrl().IsDesktopPlatform() {
-		bar = ui.TitleBar{}
-	}
-	h := a.wsCtrl().TouchControlSize(c, max(float32(bar.Height), met.PaneHeaderHeight))
-	shell := ui.Box(c.Key("wt2-phone-shell")).Fill()
-	a.wsCtrl().RenderPhoneRootNavigationStack(c, bar, shell, workspace.PhoneRootNavArgs{
-		Theme:   theme,
-		Pal:     palette,
-		Met:     met,
-		VP:      vp,
-		WindowW: vp.WindowW,
-		H:       h,
-	})
+	a.view()
 }
 
 func setupWT2GatewayGitAndFS(t *testing.T, a *app, gw *FakeGateway, root, branch string, changed int) {
@@ -128,11 +114,12 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
-	tx := a.msg()
+	tx := a.tx()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
+	tt := ui.NewTesterWith(func() {
+		renderWT2PhoneHarness(a)
 	}, 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
@@ -168,7 +155,7 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 		t.Fatalf("expected compact subtitle containing branch feat/wt2-branch, got texts=%v", tt.Texts())
 	}
 
-	tt.RightClickAt(hdrTitle.Bounds.X+hdrTitle.Bounds.W/2, hdrTitle.Bounds.Y+hdrTitle.Bounds.H/2)
+	tt.RightClickAt(ui.Point{X: hdrTitle.Bounds.X + hdrTitle.Bounds.W/2, Y: hdrTitle.Bounds.Y + hdrTitle.Bounds.H/2})
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
 		t.Fatal("right-clicking thread nav title button must not open desktop split LayoutPaneActions sheet on mobile")
@@ -460,11 +447,12 @@ func TestMobileWorkspacePageMotionTransitionsAndEdgeSwipeBack(t *testing.T) {
 	a.prefs.Interface.Motion = 0
 	gw := a.setTestAgentService(svc)
 	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
-	tx := a.msg()
+	tx := a.tx()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
+	tt := ui.NewTesterWith(func() {
+		renderWT2PhoneHarness(a)
 	}, 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
 	})
 	tt.SetInsets(59, 0, 34, 0)
@@ -491,15 +479,15 @@ func TestMobileWorkspacePageMotionTransitionsAndEdgeSwipeBack(t *testing.T) {
 	tt.Frame()
 
 	// Left-edge swipe right pops back to Chat cleanly and updates workspace pill count to 1.
-	tt.FingerDown(12, 420)
+	tt.FingerDown(ui.Point{X: 12, Y: 420})
 	tt.Frame()
 	for i := 1; i <= 8; i++ {
 		u := float32(i) / 8
 		tt.Advance(20 * time.Millisecond)
-		tt.FingerMove(12+290*u, 420)
+		tt.FingerMove(ui.Point{X: 12 + 290*u, Y: 420})
 		tt.Frame()
 	}
-	tt.FingerUp(302, 420)
+	tt.FingerUp(ui.Point{X: 302, Y: 420})
 	for i := 0; i < 16; i++ {
 		tt.Advance(24 * time.Millisecond)
 		tt.Frame()
@@ -551,13 +539,14 @@ func TestMobileNoSplitRailOrOverviewMapWhenDesktopSplitSynced(t *testing.T) {
 	t.Cleanup(a.term.Shutdown)
 	gw := a.setTestAgentService(svc)
 	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 0)
-	tx := a.msg()
+	tx := a.tx()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
+	tt := ui.NewTesterWith(func() {
+		renderWT2PhoneHarness(a)
 	}, 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 
@@ -595,7 +584,7 @@ func TestMobileOverflowSwitchesAndClosesSyncedSecondaryPanes(t *testing.T) {
 	t.Cleanup(a.term.Shutdown)
 	gw := a.setTestAgentService(svc)
 	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 0)
-	tx := a.msg()
+	tx := a.tx()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 
@@ -606,9 +595,10 @@ func TestMobileOverflowSwitchesAndClosesSyncedSecondaryPanes(t *testing.T) {
 	}
 	win.FocusedBlockID = termID
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
+	tt := ui.NewTesterWith(func() {
+		renderWT2PhoneHarness(a)
 	}, 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
@@ -761,19 +751,21 @@ func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	chatID := win.FocusedBlockID
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
+	var opts *markdown.Options
+	tt := ui.NewTesterWith(func() {
+		renderWT2PhoneHarness(a)
+		opts = a.chatCtrl().AgentMarkdownOptions(a.chatCtrl().State.EnsurePaneView(chatID), chatID, "", chat.AgentMarkdownStyle(0))
 	}, 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
-	pv := a.chatCtrl().State.EnsurePaneView(chatID)
 	var dest string
 	var codeLinkOK bool
 	statDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(statDeadline) {
 		tt.Frame()
-		if opts := pv.MdLayout.MdOptsDark; opts != nil && opts.CodeLink != nil {
+		if opts != nil && opts.CodeLink != nil {
 			dest, codeLinkOK = opts.CodeLink("docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1")
 			if codeLinkOK {
 				break
@@ -785,7 +777,6 @@ func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
 		tt.Frame()
 	}
 
-	opts := pv.MdLayout.MdOptsDark
 	if opts == nil || opts.CodeLink == nil || opts.LinkColor == nil {
 		t.Fatalf("expected dark markdown options with CodeLink and LinkColor")
 	}

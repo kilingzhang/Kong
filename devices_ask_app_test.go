@@ -54,8 +54,8 @@ func TestAskQuestionShowsInTheAppAndJoinAddsTheDevices(t *testing.T) {
 		asked <- started{ask, err}
 	}()
 
-	tt := testpreview.NewTester(t, a.view, 1280, 800)
-	tx := a.msg()
+	tt := testpreview.NewTester(t, a.inWindow(), 1280, 800)
+	tx := a.tx()
 	dev := a.subsystems.devices
 	pump := func() {
 		for {
@@ -139,7 +139,7 @@ func TestAskQuestionShowsInTheAppAndJoinAddsTheDevices(t *testing.T) {
 func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump func(), name string) {
 	// name is the other device's.
 	t.Helper()
-	tx := a.msg()
+	tx := a.tx()
 	a.settings.Window.InWindowOpen = true
 	a.showDevicesSettings()
 	online := func() int {
@@ -175,7 +175,7 @@ func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump fu
 	if !ok || link.Bounds.W == 0 {
 		t.Fatalf("%s's page has no Agents link: %+v", name, link)
 	}
-	tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: link.Bounds.X + link.Bounds.W/2, Y: link.Bounds.Y + link.Bounds.H/2})
 	waitUntil(t, 10*time.Second, func() bool {
 		pump()
 		return a.settings.Nav.Selected == settingsui.CategoryIndex("agents") && tt.HasText(name)
@@ -186,6 +186,10 @@ func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump fu
 	if !slices.Contains(tt.Texts(), tx.CatDevices()) {
 		t.Fatalf("the header lacks the path: %v", tt.Texts())
 	}
+	waitUntil(t, 10*time.Second, func() bool {
+		pump()
+		return tt.HasText(tx.AgentRowInstall())
+	})
 	saveAppRender(t, tt, "app-device-agents")
 	a.settings.Window.InWindowOpen = false
 	a.settingsCtrl().OpenInWindow()

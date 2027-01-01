@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -25,30 +26,26 @@ func TestMarkdownFieldOpensAtThePress(t *testing.T) {
 			var (
 				field   MarkdownField
 				press   MarkdownPress
-				scroll  ui.ScrollState
-				reading = true
-				value   = text
+				scroll  = ui.NewScrollState()
+				reading = ui.NewSignal(true)
+				value   = ui.NewSignal(text)
 			)
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Scroll(c).Fill().TrackScroll(&scroll).Children(func() {
-					ui.Column(c).FillWidth().Padding(20, 30, 400, 30).Children(func() {
-						if !reading {
-							ui.Column(c.Key("write")).FillWidth().Padding(9, 10).Children(func() { field.Render(c, &value, MarkdownFieldOpts{Label: "Text"}) })
-							if d := field.Shift(); d != 0 {
-								scroll.Y += d
-							}
-							return
-						}
-						box := ui.Column(c.Key("read")).FillWidth().Padding(0, 10)
-						press.Watch(box)
-						var o markdown.Options
-						press.Options(&o)
-						box.Children(func() {
-							if press.Clicked(markdown.View(c, strings.TrimSpace(value), &o)) {
-								reading = false
-								field.FocusPress(value, &press)
-								c.Invalidate()
-							}
+			tt := ui.NewTester(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(20, 30, 400, 30)).Children(func() {
+						ui.Show(reading.Get, func() {
+							var o markdown.Options
+							press.Options(&o)
+							box := ui.Column().Key("read").Style(s.Width(s.Fill), s.Padding(0, 10))
+							box.Children(func() {
+								view := markdown.View(strings.TrimSpace(text), &o)
+								press.Watch(box, view.Element, scroll, func() {
+									field.FocusPress(value.Peek(), &press)
+									reading.Set(false)
+								})
+							})
+						}, func() {
+							ui.Column().Key("write").Style(s.Width(s.Fill), s.Padding(9, 10)).Children(func() { field.Render(value, MarkdownFieldOpts{Label: "Text"}) })
 						})
 					})
 				})
@@ -64,14 +61,14 @@ func TestMarkdownFieldOpensAtThePress(t *testing.T) {
 			}
 			at, ok := find()
 			for try := 0; !ok && try < 40; try++ {
-				scroll.Y += 300
+				scroll.ScrollTo(0, scroll.Y()+300)
 				tt.Frame()
 				at, ok = find()
 			}
 			if !ok {
 				t.Fatalf("%q does not show", word)
 			}
-			scroll.Y = max(0, scroll.Y+at.Y-280)
+			scroll.ScrollTo(0, max(0, scroll.Y()+at.Y-280))
 			tt.Frame()
 			tt.Frame()
 			at, _ = find()
@@ -84,18 +81,18 @@ func TestMarkdownFieldOpensAtThePress(t *testing.T) {
 				x = 520
 			}
 			if finger {
-				tt.FingerDown(x, y)
+				tt.FingerDown(ui.Point{X: x, Y: y})
 				tt.Advance(100 * time.Millisecond)
-				tt.FingerUp(x, y)
+				tt.FingerUp(ui.Point{X: x, Y: y})
 			} else {
-				tt.ClickAt(x, y)
+				tt.ClickAt(ui.Point{X: x, Y: y})
 			}
 			for range 10 {
 				tt.Advance(16 * time.Millisecond)
 				tt.Frame()
 			}
-			if reading || !field.Focused() {
-				t.Fatalf("a press on %q (finger %v) opens nothing: reading %v, focused %v, landing %v", word, finger, reading, field.Focused(), field.landing != nil)
+			if reading.Peek() || !field.Focused() {
+				t.Fatalf("a press on %q (finger %v) opens nothing: reading %v, focused %v, landing %v", word, finger, reading.Peek(), field.Focused(), field.landing != nil)
 			}
 			cur := field.st.Cursor()
 			if cur < from || cur > from+len(line) {
@@ -108,8 +105,8 @@ func TestMarkdownFieldOpensAtThePress(t *testing.T) {
 				t.Errorf("a press on the last row of %q (finger %v) puts the caret at %q", word, finger, text[from:cur])
 			}
 			caret, _ := field.st.Rect(cur)
-			if got := 20 + 9 + caret.Y + caret.H/2 - scroll.Y; got < y-14 || got > y+14 {
-				t.Errorf("%q was pressed at %.0f and is at %.0f (finger %v), scrolled %.0f", word, y, got, finger, scroll.Y)
+			if got := 20 + 9 + caret.Y + caret.H/2 - scroll.Y(); got < y-14 || got > y+14 {
+				t.Errorf("%q was pressed at %.0f and is at %.0f (finger %v), scrolled %.0f", word, y, got, finger, scroll.Y())
 			}
 		}
 	}
@@ -124,40 +121,36 @@ func TestMarkdownPressLeavesWhatIsNoClick(t *testing.T) {
 		press         MarkdownPress
 		clicks, links int
 		ticks         []int
-		selected      []ui.SelectedText
+		view          ui.Element
 	)
-	tt := ui.NewTester(func(c *ui.Context) {
-		box := ui.Column(c).FillWidth().Padding(20)
-		press.Watch(box)
-		o := markdown.Options{OnLink: func(string) { links++ }, OnTask: func(line int, _ bool) { ticks = append(ticks, line) }}
+	tt := ui.NewTester(func() {
+		o := markdown.Options{OnLink: func(string) bool { links++; return true }, OnTask: func(line int, _ bool) { ticks = append(ticks, line) }}
 		press.Options(&o)
+		box := ui.Column().Style(s.Width(s.Fill), s.Padding(20))
 		box.Children(func() {
-			view := markdown.View(c, text, &o)
-			selected = view.SelectedTexts()
-			if press.Clicked(view) {
-				clicks++
-			}
+			view = markdown.View(text, &o).Element
+			press.Watch(box, view, nil, func() { clicks++ })
 		})
 	}, 500, 400)
 	tt.Frame()
 	click := func(x, y float32) {
 		tt.Advance(time.Second) // each is a click of its own
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 		tt.Frame()
 	}
 	words, _ := tt.Find("Some words to read")
 	x, y := words.X+4, words.Y+words.H/2
-	tt.Press(x, y)
-	tt.Move(x+80, y)
-	tt.Release(x+80, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 80, Y: y})
+	tt.Release(ui.Point{X: x + 80, Y: y})
 	tt.Frame()
 	tt.Frame()
-	if len(selected) == 0 || clicks != 0 {
+	if selected := view.SelectedTexts(); len(selected) == 0 || clicks != 0 {
 		t.Fatalf("dragging over words selects %v and is %d clicks", selected, clicks)
 	}
 	click(x, y)
-	if len(selected) != 0 || clicks != 0 {
+	if selected := view.SelectedTexts(); len(selected) != 0 || clicks != 0 {
 		t.Fatalf("a click with words selected leaves %v and is %d clicks", selected, clicks)
 	}
 	box, _ := tt.AccessByRole(ui.RoleCheckBox, "")

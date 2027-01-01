@@ -4,36 +4,30 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/netimage"
 
 	"kong/internal/genui/answerui"
+	"kong/internal/streamreveal"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
 )
 
 // textLook is how a run of text is set.
 type textLook struct {
 	size       float32
-	weight     int
-	color      ui.Color
+	weight     s.Weight
+	color      s.Color
 	lineHeight float32
-	align      ui.Align
+	align      s.Alignment
 	lines      int
 }
 
-// mdLook keys Markdown options derived for one look.
-type mdLook struct {
-	size  float32
-	color ui.Color
-}
-
-// codeFont is the font of code in the conversation.
-func (v View) codeFont() string {
-	if v.MdOpts != nil && v.MdOpts.Theme != nil && v.MdOpts.Theme.CodeFont != "" {
-		return v.MdOpts.Theme.CodeFont
-	}
-	return kit.SystemCodeFont
+func (l textLook) style() s.Attr {
+	return s.Of(s.FontSize(l.size), s.FontWeight(max(l.weight, kit.WeightRegular)), s.TextColor(l.color), s.LineHeight(l.lineHeight), s.TextAlign(l.align))
 }
 
 // textVariant is the look of a Text by its variant.
@@ -52,32 +46,30 @@ func textVariant(v View, variant string) textLook {
 	}
 }
 
-func drawText(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	look := textVariant(v, n.String("variant"))
-	if n.Bool("muted") {
-		look.color = v.Tones.Secondary
+func (d part) text() {
+	look := textVariant(d.View, d.n.String("variant"))
+	if d.n.Bool("muted") {
+		look.color = d.Tones.Secondary
 	}
-	if tone := n.String("tone"); tone != "" && tone != "neutral" {
-		look.color = toneColor(v.T, v.P, tone)
+	if tone := d.n.String("tone"); tone != "" && tone != "neutral" {
+		look.color = d.tone(tone)
 	}
-	if n.Bool("bold") {
-		look.weight = 600
+	if d.n.Bool("bold") {
+		look.weight = kit.WeightStrong
 	}
-	look.align = v.align
-	switch n.String("align") {
+	look.align = d.align
+	switch d.n.String("align") {
 	case "center":
-		look.align = ui.Center
+		look.align = s.Center
 	case "end", "right":
-		look.align = ui.End
+		look.align = s.End
 	}
-	if lines, ok := n.Number("lines"); ok && lines >= 1 {
+	if lines, ok := d.n.Number("lines"); ok && lines >= 1 {
 		look.lines = int(lines)
 	}
-	body := strings.TrimSpace(inlineMarkdown(n))
-	if body == "" {
-		return
+	if body := strings.TrimSpace(inlineMarkdown(d.n)); body != "" {
+		drawInline(d.View, body, look)
 	}
-	drawInline(c, v, keys.el("-text"), body, look)
 }
 
 // inlineMarkdown is a Text's content as Markdown: its text, with Code,
@@ -109,101 +101,79 @@ func inlineMarkdown(n *answerui.Node) string {
 	return b.String()
 }
 
-// drawTextRun draws text a block left bare among components.
-func drawTextRun(c *ui.Context, v View, keys blockKeys, text string) {
-	if text = strings.TrimSpace(text); text != "" {
-		drawInline(c, v, keys.el("-run"), text, textVariant(v, ""))
-	}
-}
-
 // drawInline draws text as inline Markdown: bold, italic, code and struck
 // text as spans; links, lists, quotes and the like through the
 // conversation's Markdown, set in the same look.
-func drawInline(c *ui.Context, v View, key, text string, look textLook) {
-	if spans, ok := inlineSpans(v, text, look); ok {
-		el := ui.RichText(c.Key(key), spans...).MinWidth(0).LineHeight(look.lineHeight).TextAlign(look.align)
-		if v.inRow {
-			// Beside others in a row, text takes its own width and wraps
-			// when the row runs short.
-			el.Shrink(1)
-		} else {
-			el.FillWidth()
-		}
-		if look.lines > 0 {
-			el.MaxLines(look.lines).Ellipsis("…")
-		}
+func drawInline(v View, text string, look textLook) {
+	if needsMarkdown(text) {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			if v.MdOpts == nil {
+				ui.Text(text).Style(look.style())
+				return
+			}
+			workbench.ShowMarkdown(live.Just(text), v.markdownFor(look))
+		})
 		return
 	}
-	opts := v.markdownFor(look)
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Children(func() {
-		if opts == nil {
-			ui.Text(c, text).FontSize(look.size).TextColor(look.color).LineHeight(look.lineHeight)
-			return
-		}
-		workbench.RenderMarkdown(c, text, opts, false)
-	})
+	el := ui.Spans(live.Of(func() []ui.Span { return inlineSpans(v, text, look) })).Style(look.style(), s.MinWidth(0))
+	if v.inRow {
+		// Beside others in a row, text takes its own width and wraps when
+		// the row runs short.
+		el.Style(s.Shrink(1))
+	} else {
+		el.Style(s.Width(s.Fill))
+	}
+	if look.lines > 0 {
+		el.Style(s.MaxLines(look.lines))
+	}
 }
 
-// markdownFor returns the conversation's Markdown options set in look,
-// derived once per look.
+// markdownFor returns the conversation's Markdown options set in look.
 func (v View) markdownFor(look textLook) *markdown.Options {
-	base := v.MdOpts
-	if base == nil {
-		return nil
+	th := *markdown.DefaultTheme(v.T)
+	if v.MdOpts.Theme != nil {
+		th = *v.MdOpts.Theme
 	}
-	key := mdLook{size: look.size, color: look.color}
-	s := v.State
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if o := s.md[key]; o != nil {
-		return o
-	}
-	var th markdown.Theme
-	if base.Theme != nil {
-		th = *base.Theme
-	} else {
-		th = *markdown.DefaultTheme(v.T)
-	}
-	th.FontSize = look.size
-	th.Text = look.color
-	o := &markdown.Options{
-		Theme: &th, Extensions: base.Extensions, LinkMenu: base.LinkMenu, OnLink: base.OnLink,
-		LinkColor: base.LinkColor, Resolve: base.Resolve, CodeLink: base.CodeLink,
-		FindLinks: base.FindLinks, TextLink: base.TextLink,
-		ColorLiterals: base.ColorLiterals, RichTokens: base.RichTokens, Preview: base.Preview,
-		LoadImage: base.LoadImage, CodeBlock: base.CodeBlock, WrapCode: base.WrapCode,
-		Math: base.Math, InlineMath: base.InlineMath, ShareSelection: base.ShareSelection,
-	}
-	if s.md == nil {
-		s.md = make(map[mdLook]*markdown.Options)
-	}
-	s.md[key] = o
+	th.FontSize, th.Text = look.size, look.color
+	o := &markdown.Options{}
+	streamreveal.CopyMarkdownOptions(o, v.MdOpts)
+	o.Theme = &th
 	return o
 }
 
+// needsMarkdown reports whether text is more than bold, italic, code and
+// struck runs: a link, or a block such as a list or a quote.
+func needsMarkdown(text string) bool {
+	return strings.Contains(text, "](") || strings.Contains(text, "<http") || hasBlockSyntax(text)
+}
+
+// codeSpan is code among text of size.
+func (v View) codeSpan(code string, size, pad float32) ui.Span {
+	return ui.Span{Text: code, Style: s.Of(s.Font(v.codeFont()), s.FontSize(size*0.92), s.FontWeight(kit.WeightRegular),
+		s.Background(v.P.Text.Alpha(0.07)), s.Radius(4), s.PaddingX(pad))}
+}
+
 // inlineSpans reads text's bold, italic, code and struck runs into spans.
-// It reports false for text that needs Markdown proper: a link, or a
-// block such as a list or a quote.
-func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
-	if strings.Contains(text, "](") || strings.Contains(text, "<http") || hasBlockSyntax(text) {
-		return nil, false
-	}
-	weight := look.weight
-	if weight == 0 {
-		weight = kit.WeightRegular
-	}
+func inlineSpans(v View, text string, look textLook) []ui.Span {
 	var spans []ui.Span
 	var bold, italic, strike bool
+	streaming := v.Streaming()
 	var b strings.Builder
 	flush := func() {
 		if b.Len() == 0 {
 			return
 		}
-		sp := ui.Span{Text: b.String(), Size: look.size, Weight: weight, Color: look.color, Italic: italic, Strikethrough: strike}
+		st := s.Of()
 		if bold {
-			sp.Weight = max(weight, 650)
+			st = s.Of(st, s.FontWeight(kit.WeightStrong))
 		}
-		spans = append(spans, sp)
+		if italic {
+			st = s.Of(st, s.Italic(true))
+		}
+		if strike {
+			st = s.Of(st, s.Strikethrough(true))
+		}
+		spans = append(spans, ui.Span{Text: b.String(), Style: st})
 		b.Reset()
 	}
 	for i := 0; i < len(text); {
@@ -212,7 +182,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 			b.WriteByte(text[i+1])
 			i += 2
 		case strings.HasPrefix(text[i:], "**") || strings.HasPrefix(text[i:], "__"):
-			if closes(text, i+2, text[i:i+2]) || bold || v.Streaming {
+			if closes(text, i+2, text[i:i+2]) || bold || streaming {
 				flush()
 				bold = !bold
 				i += 2
@@ -221,7 +191,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 			b.WriteString(text[i : i+2])
 			i += 2
 		case strings.HasPrefix(text[i:], "~~"):
-			if closes(text, i+2, "~~") || strike || v.Streaming {
+			if closes(text, i+2, "~~") || strike || streaming {
 				flush()
 				strike = !strike
 				i += 2
@@ -246,10 +216,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 				continue
 			}
 			flush()
-			spans = append(spans, ui.Span{
-				Text: text[i+1 : i+1+end], Font: v.codeFont(), Size: look.size * 0.92, Weight: kit.WeightRegular,
-				Color: look.color, Background: v.P.Text.Alpha(0.07), Radius: 4, PaddingX: 3,
-			})
+			spans = append(spans, v.codeSpan(text[i+1:i+1+end], look.size, 3))
 			i += end + 2
 		default:
 			b.WriteByte(text[i])
@@ -257,7 +224,15 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 		}
 	}
 	flush()
-	return spans, true
+	return spans
+}
+
+// codeFont is the font of code in the conversation.
+func (v View) codeFont() string {
+	if v.MdOpts != nil && v.MdOpts.Theme != nil && v.MdOpts.Theme.CodeFont != "" {
+		return v.MdOpts.Theme.CodeFont
+	}
+	return kit.SystemCodeFont
 }
 
 // closes reports whether marker appears again in text from i, so an opening
@@ -301,19 +276,23 @@ func normalizeTone(raw string) string {
 	return "neutral"
 }
 
-func drawBadge(c *ui.Context, v View, keys blockKeys, text, tone string) {
-	text = strings.TrimSpace(text)
+// pill shows a word or two on a tint.
+func pill(text string, size float32, fg, bg s.Color, pad float32) ui.Element {
+	return ui.Text(text).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(fg), s.SingleLine(true),
+		s.Padding(1, pad), s.Radius(5), s.Background(bg), s.NoShrink(true))
+}
+
+func (d part) badge() {
+	text := strings.TrimSpace(d.n.TextContent())
 	if text == "" {
 		return
 	}
-	fg, bg := v.Tones.Secondary, v.P.Text.Alpha(0.07)
-	if t := normalizeTone(tone); t != "neutral" {
-		fg = toneColor(v.T, v.P, t)
+	fg, bg := d.Tones.Secondary, d.P.Text.Alpha(0.07)
+	if t := normalizeTone(d.n.String("tone")); t != "neutral" {
+		fg = d.tone(t)
 		bg = fg.Alpha(0.12)
 	}
-	v.inline(ui.Box(c.Key(keys.el("-badge")))).Padding(1, 7).Radius(5).Background(bg).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-	})
+	pill(text, d.fs(kit.FontLabel), fg, bg, 7).Style(d.place())
 }
 
 // sizeOf reads a size attribute: a number in DIPs, or sm, md, lg.
@@ -330,21 +309,25 @@ func sizeOf(n *answerui.Node, name string, sm, md, lg float32) float32 {
 	return md
 }
 
-func drawAvatar(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
+func (d part) avatar() {
 	// Avatars grow with the text, by half as much.
-	size := sizeOf(n, "size", 24, 32, 44) * (1 + (max(1, v.Scale)-1)/2)
-	name := strings.TrimSpace(n.String("name"))
+	size := sizeOf(d.n, "size", 24, 32, 44) * (1 + (max(1, d.Scale)-1)/2)
+	look := s.Of(s.Width(size), s.Height(size), s.NoShrink(true), d.place())
+	name := strings.TrimSpace(d.n.String("name"))
 	if name == "" {
-		name = strings.TrimSpace(n.TextContent())
+		name = strings.TrimSpace(d.n.TextContent())
 	}
-	if src := strings.TrimSpace(n.String("src")); src != "" {
-		// Its initials stand in until it comes, and when it does not.
-		if pic := v.picture(c, src, avatarSide); pic.src != nil {
-			v.inline(pic.draw(c.Key(keys.el("-avatar")))).Size(size, size).Radius(size / 2).Shrink(0).Label(name)
-			return
-		}
+	initials := func() { ui.Avatar(name, nil).Style(look, s.FontSize(size/2)) }
+	src := strings.TrimSpace(d.n.String("src"))
+	if src == "" {
+		initials()
+		return
 	}
-	v.inline(ui.Avatar(c.Key(keys.el("-avatar")), name, nil)).Size(size, size).FontSize(size / 2).Shrink(0)
+	// Its initials stand in until it comes, and when it does not.
+	pic := d.picture(src, avatarSide)
+	ui.Show(func() bool { return pic.now().Source != nil }, func() {
+		pic.show().Label(name).Style(look, s.Radius(size/2))
+	}, initials)
 }
 
 // icons are the names an Icon takes, drawn with Kong's own icons.
@@ -359,163 +342,172 @@ var icons = map[string]kit.IconRef{
 	"working": kit.StatusWorkingIcon, "quote": kit.QuoteIcon, "usage": kit.UsageIcon,
 }
 
-func drawIcon(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	icon, ok := icons[strings.ToLower(strings.TrimSpace(n.String("name")))]
+func (d part) icon() {
+	icon, ok := icons[strings.ToLower(strings.TrimSpace(d.n.String("name")))]
 	if !ok {
 		return
 	}
-	col := v.Tones.Secondary
-	if tone := normalizeTone(n.String("tone")); tone != "neutral" {
-		col = toneColor(v.T, v.P, tone)
+	col := d.Tones.Secondary
+	if tone := normalizeTone(d.n.String("tone")); tone != "neutral" {
+		col = d.tone(tone)
 	}
-	size := sizeOf(n, "size", 13, kit.UIIconSize, 22)
-	v.inline(ui.Box(c.Key(keys.el("-icon")))).Shrink(0).Center().Children(func() {
-		icon.DrawView(c, size, col, icon.Weight, true)
+	size := sizeOf(d.n, "size", 13, kit.UIIconSize, 22)
+	ui.Box().Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), d.place()).Children(func() {
+		icon.DrawView(size, col, icon.Weight, true)
 	})
 }
 
-func drawImage(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	src := strings.TrimSpace(n.String("src"))
-	alt := strings.TrimSpace(n.String("alt"))
+// place of a picture: how wide it may be and its shape, 0 for its own.
+type pictureRoom struct{ width, ratio float32 }
+
+func roomOf(n *answerui.Node) (room pictureRoom) {
+	if w, ok := n.Number("width"); ok && w > 0 {
+		room.width = float32(w)
+	}
+	if r := n.String("ratio"); r != "" {
+		var a, b float32
+		if _, err := fmt.Sscanf(r, "%f/%f", &a, &b); err == nil && a > 0 && b > 0 {
+			room.ratio = a / b
+		} else if f, ok := n.Number("ratio"); ok && f > 0 {
+			room.ratio = float32(f)
+		}
+	}
+	return room
+}
+
+func (d part) image() {
+	src, alt := strings.TrimSpace(d.n.String("src")), strings.TrimSpace(d.n.String("alt"))
 	if src == "" {
 		// Nothing to show yet, as while the block streams in.
 		return
 	}
-	width := v.Width
-	if w, ok := n.Number("width"); ok && w > 0 {
-		width = min(width, float32(w))
-	}
-	ratio := float32(0)
-	if r := n.String("ratio"); r != "" {
-		var a, b float32
-		if _, err := fmt.Sscanf(r, "%f/%f", &a, &b); err == nil && a > 0 && b > 0 {
-			ratio = a / b
-		} else if f, ok := n.Number("ratio"); ok && f > 0 {
-			ratio = float32(f)
+	room := roomOf(d.n)
+	width := func() float32 {
+		if room.width > 0 {
+			return min(d.Width(), room.width)
 		}
+		return d.Width()
 	}
-	pic := v.picture(c, src, 0)
-	if ratio == 0 {
-		ratio = 16.0 / 10
-		if pic.src != nil {
-			if w, h := ui.ImageSize(pic.src); w > 0 && h > 0 {
-				ratio = w / h
+	// Asked for again, it is another picture on its way.
+	ui.DynamicOn(kept(&d.State.tries, src, 0).Get, func(int) {
+		pic := d.picture(src, 0)
+		ratio := func() float32 {
+			if room.ratio > 0 {
+				return room.ratio
 			}
+			if w, h := ui.ImageSize(pic.now().Source); w > 0 && h > 0 {
+				return w / h
+			}
+			return 16.0 / 10
 		}
-	}
-	key := c.Key(keys.el("-img"))
-	var box ui.Element
-	if pic.err != nil {
-		// The whole place of a failed picture asks for it again.
-		box = ui.ButtonBase(key).Label(strings.TrimPrefix(alt+". ", ". ") + kit.ImageFailureUnreadable.Text(v.Tx) + ". " + v.Tx.AgentRetryAction())
-		box.OnClick(func() {
-			v.State.retryPicture(src)
-			v.Host.Invalidate()
+		look := s.Of(s.Width(width), s.MaxWidth(s.Percent(100)), s.AspectRatio(ratio), s.Radius(10), s.Overflow(s.Clip),
+			s.Align(s.Center), s.Justify(s.Center), s.Background(d.P.Text.Alpha(0.05)))
+		// A place smaller than this has no room for words.
+		words := func() bool { return width() >= 160 && width()/ratio() >= 110 }
+		ui.DynamicOn(func() pictureStage { return stageOf(pic.now()) }, func(at pictureStage) {
+			switch at {
+			case pictureCame:
+				ui.Box().Label(alt).Style(look).Children(func() { pic.show().Style(s.Width(s.Fill), s.Height(s.Fill)) })
+			case pictureFailed:
+				d.failedPicture(alt, words).Style(look).OnClick(func() { d.State.retry(src) })
+			default:
+				ui.Box().Label(alt).Style(look).Children(func() { d.comingPicture(alt, words) })
+			}
 		})
-	} else {
-		box = ui.Box(key).Label(alt)
-	}
-	fill := v.P.Text.Alpha(0.05)
-	if pic.err != nil && (box.Hovered() || box.Pressed()) {
-		fill = v.P.Text.Alpha(0.08)
-	}
-	box.Width(width).MaxWidthPercent(100).AspectRatio(ratio).Radius(10).Clip().Background(fill).Center()
-	box.Children(func() {
-		switch {
-		case pic.src != nil:
-			pic.draw(c).FillWidth().FillHeight()
-		case pic.err != nil:
-			drawFailedPicture(c, v, alt, width, width/ratio)
-		default:
-			drawComingPicture(c, v, alt, width, width/ratio)
-		}
 	})
 }
 
-// A picture's place smaller than this has no room for words.
+// pictureStage is how far a picture is.
+type pictureStage int
+
 const (
-	pictureWordsWidth  = 160
-	pictureWordsHeight = 110
+	pictureComing pictureStage = iota
+	pictureCame
+	pictureFailed
 )
 
-// drawComingPicture fills the place of a picture on its way.
-func drawComingPicture(c *ui.Context, v View, alt string, w, h float32) {
-	ui.Column(c).Gap(8).Padding(8).MaxWidthPercent(100).AlignItems(ui.Center).Children(func() {
-		kit.RenderPixelOrbitSpinner(c, 16, v.T.Dark, v.P, v.Host.MotionDisabled(c))
-		if alt != "" && w >= pictureWordsWidth && h >= pictureWordsHeight {
-			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).TextColor(v.Tones.Tertiary).TextAlign(ui.Center).MaxLines(2)
-		}
-	})
+func stageOf(p netimage.Picture) pictureStage {
+	switch {
+	case p.Source != nil:
+		return pictureCame
+	case p.Err != nil:
+		return pictureFailed
+	}
+	return pictureComing
 }
 
-// drawFailedPicture says which picture did not load, and that a press asks
-// for it again.
-func drawFailedPicture(c *ui.Context, v View, alt string, w, h float32) {
-	if w < pictureWordsWidth || h < pictureWordsHeight {
-		kit.RefreshIcon.StandardView(c, v.Tones.Secondary)
-		return
-	}
-	ui.Column(c).Gap(4).Padding(8).MaxWidthPercent(100).AlignItems(ui.Center).Children(func() {
-		if alt != "" {
-			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.P.Text).TextAlign(ui.Center).MaxLines(2)
-		}
-		ui.Text(c, kit.ImageFailureUnreadable.Text(v.Tx)).FontSize(v.fs(kit.FontCaption)).TextColor(v.Tones.Secondary).TextAlign(ui.Center)
-		ui.Row(c).Margin(6, 0, 0, 0).Padding(5, 11).Radius(6).Gap(6).Center().
-			Background(v.P.SurfaceRaised).Border(0.5, v.P.BorderStrong).Children(func() {
-			kit.RefreshIcon.StandardView(c, v.P.Text)
-			ui.Text(c, v.Tx.AgentRetryAction()).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.P.Text).SingleLine()
+// comingPicture fills the place of a picture on its way.
+func (d part) comingPicture(alt string, words func() bool) {
+	ui.Column().Style(s.Gap(8), s.Padding(8), s.MaxWidth(s.Percent(100)), s.Align(s.Center)).Children(func() {
+		kit.RenderPixelOrbitSpinner(16, d.T.Dark, d.P, kit.MotionContextDisabled())
+		ui.Show(func() bool { return alt != "" && words() }, func() {
+			ui.Text(alt).Style(s.FontSize(d.fs(kit.FontLabel)), s.TextColor(d.Tones.Tertiary), s.TextAlign(s.Center), s.MaxLines(2))
 		})
 	})
 }
 
-func drawLink(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	href := strings.TrimSpace(n.String("href"))
-	label := strings.TrimSpace(n.TextContent())
-	if href == "" || !workbench.Leads(href, v.MdOpts) {
-		drawInline(c, v, keys.el("-link"), label, textVariant(v, ""))
+// failedPicture says which picture did not load. The whole place of it is a
+// button, for asking for it again.
+func (d part) failedPicture(alt string, words func() bool) ui.Element {
+	btn := ui.ButtonBase().Label(strings.TrimPrefix(alt+". ", ". ") + kit.ImageFailureUnreadable.Text(d.Tx) + ". " + d.Tx.AgentRetryAction())
+	btn.Style(kit.Hovered(s.Background(d.P.Text.Alpha(0.08))), s.Pressed(s.Background(d.P.Text.Alpha(0.08))))
+	return btn.Children(func() {
+		ui.Show(words, func() {
+			ui.Column().Style(s.Gap(4), s.Padding(8), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.TextAlign(s.Center)).Children(func() {
+				if alt != "" {
+					ui.Text(alt).Style(s.FontSize(d.fs(kit.FontLabel)), s.FontWeight(kit.WeightMedium), s.TextColor(d.P.Text), s.MaxLines(2))
+				}
+				ui.Text(kit.ImageFailureUnreadable.Text(d.Tx)).Style(s.FontSize(d.fs(kit.FontCaption)), s.TextColor(d.Tones.Secondary))
+				ui.Row().Style(s.MarginTop(6), s.Padding(5, 11), s.Radius(6), s.Gap(6), s.Justify(s.Center),
+					s.Background(d.P.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(d.P.BorderStrong)).Children(func() {
+					kit.RefreshIcon.StandardView(d.P.Text)
+					ui.Text(d.Tx.AgentRetryAction()).Style(s.FontSize(d.fs(kit.FontLabel)), s.FontWeight(kit.WeightMedium), s.TextColor(d.P.Text), s.SingleLine(true))
+				})
+			})
+		}, func() { kit.RefreshIcon.StandardView(d.Tones.Secondary) })
+	})
+}
+
+func (d part) link() {
+	href, label := strings.TrimSpace(d.n.String("href")), strings.TrimSpace(d.n.TextContent())
+	if href == "" || !workbench.Leads(href, d.MdOpts) {
+		if label != "" {
+			drawInline(d.View, label, textVariant(d.View, ""))
+		}
 		return
 	}
 	if label == "" {
 		label = href
 	}
-	btn := v.inline(ui.ButtonBase(c.Key(keys.el("-link")))).Row().Label(label).Shrink(1).MinWidth(0).Role(ui.RoleLink)
+	btn := ui.ButtonBase().Label(label).Role(ui.RoleLink).OnClick(func() {
+		if d.MdOpts != nil && d.MdOpts.OnLink != nil {
+			d.MdOpts.OnLink(href)
+			return
+		}
+		ui.Current().OpenURL(href)
+	})
+	btn.Style(s.MinWidth(0), s.Shrink(1), d.place(), s.FontSize(d.fs(kit.FontBody)), s.TextColor(d.P.Accent))
 	var tip func(ui.Element)
-	if v.MdOpts != nil && v.MdOpts.Preview != nil {
-		tip = v.MdOpts.Preview(c, href)
+	if d.MdOpts != nil && d.MdOpts.Preview != nil {
+		tip = d.MdOpts.Preview(href)
 	}
 	if tip != nil {
-		ui.TooltipBase(c, btn, tip)
+		ui.TooltipBase(btn, href, tip)
 	} else {
 		btn.Tooltip(href)
 	}
-	btn.Children(func() {
-		t := ui.Text(c, label).FontSize(v.fs(kit.FontBody)).TextColor(v.P.Accent)
-		if btn.Hovered() {
-			t.Underline()
-		}
-	})
-	btn.OnClick(func() {
-		if v.MdOpts != nil && v.MdOpts.OnLink != nil {
-			v.MdOpts.OnLink(href)
-			return
-		}
-		c.Services().OpenURL(href)
-	})
+	btn.Children(func() { ui.Text(label).Style(s.MinWidth(0), s.Underline(kit.Over(btn))) })
 }
 
-func drawCode(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
-	code := n.TextContent()
-	if n.Bool("block") || strings.Contains(strings.TrimSpace(code), "\n") {
+func (d part) code() {
+	code, look := d.n.TextContent(), textVariant(d.View, "")
+	if d.n.Bool("block") || strings.Contains(strings.TrimSpace(code), "\n") {
 		fence := "```"
 		for strings.Contains(code, fence) {
 			fence += "`"
 		}
-		drawInline(c, v, keys.el("-code"), fence+n.String("lang")+"\n"+strings.Trim(code, "\n")+"\n"+fence, textVariant(v, ""))
+		drawInline(d.View, fence+d.n.String("lang")+"\n"+strings.Trim(code, "\n")+"\n"+fence, look)
 		return
 	}
-	look := textVariant(v, "")
-	v.inline(ui.RichText(c.Key(keys.el("-code")), ui.Span{
-		Text: strings.TrimSpace(code), Font: v.codeFont(), Size: look.size * 0.92, Color: look.color,
-		Background: v.P.Text.Alpha(0.07), Radius: 4, PaddingX: 4,
-	})).MinWidth(0)
+	ui.Spans([]ui.Span{d.codeSpan(strings.TrimSpace(code), look.size, 4)}).Style(s.FontSize(look.size), s.TextColor(look.color), s.MinWidth(0), d.place())
 }

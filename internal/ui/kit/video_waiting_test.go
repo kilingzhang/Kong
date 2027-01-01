@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
@@ -41,20 +42,18 @@ func TestVideoWaitingKeepsThePictureInPlace(t *testing.T) {
 	player.Pause()
 
 	const width, height = 480, 600
-	buffering := false
+	buffering := ui.NewSignal(false)
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("stage")).Fill().Background(ui.RGB(0, 0, 0)).Children(func() {
-			ui.Video(c, player).Fill().Fit(ui.Contain)
-			if buffering {
-				RenderVideoWaiting(c, tx, true, "")
-			}
+	tt := ui.NewTester(func() {
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(0, 0, 0))).Children(func() {
+			ui.Video(player).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+			ui.Show(buffering.Get, func() { RenderVideoWaiting(tx, buffering.Get, nil) })
 		})
 	}, width, height)
 	tt.Frame()
 	playing := tt.Image()
 
-	buffering = true
+	buffering.Set(true)
 	tt.Frame()
 	if n := changedPixels(playing, tt.Image(), image.Rectangle{}); n != 0 {
 		t.Fatalf("a wait that just began changed %d pixels", n)

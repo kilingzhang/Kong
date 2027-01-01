@@ -1,532 +1,318 @@
 package gitpanel
 
 import (
-	"path"
-	"strconv"
-	"strings"
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// RenderBlock renders the Git Changes split view (summary bar, file list, diff body, and review UI).
-func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, contentPaneW float32) {
-	tx := c.host.Tx(ctx)
+// sideBySideW is how wide a pane is that has its files beside the diff, not above
+// it.
+const sideBySideW = 720
+
+// view is what the parts of a pane draw with.
+type view struct {
+	*Controller
+	t       *ui.Theme
+	p       kit.Palette
+	tx      locales.Messages
+	tones   kit.AgentTones
+	surf    kit.AgentSurfaceSpec
+	card    CardPalette
+	mono    string
+	blockID string
+	gp      *Pane
+	touch   bool // controls are made for fingers
+	phone   bool
+	still   bool // nothing moves
+}
+
+// RenderBlock draws the Git changes of the block blockID: what changed in all, the
+// files, the diff of one of them, and the comments on it.
+func (c *Controller) RenderBlock(t *ui.Theme, p kit.Palette, blockID string, paneW func() float32) {
+	live.Sync(func() { c.follow(blockID) })
 	tones := c.host.AgentChatTones(t, p)
-	surf := c.host.AgentSurfaces(t, p)
-	disableMotion := c.host.MotionDisabled(ctx)
-	gp := c.EnsurePane(blockID)
-
-	sid, root, rawBase, ok := c.host.ResolveTarget(blockID)
-	base := strings.TrimSpace(rawBase)
-	if base == "" {
-		base = "HEAD"
+	v := view{
+		Controller: c, t: t, p: p, tx: c.host.Tx(), tones: tones, surf: c.host.AgentSurfaces(t, p), card: c.host.CardColors(t, p, tones),
+		mono: c.host.MonoFontFamily(), blockID: blockID,
+		touch: kit.UsesTouchControls(), phone: kit.IsPhoneWorkspace(), still: kit.MotionContextDisabled(),
 	}
-	normSID := c.host.NormalizeServerID(sid)
-	if ok && (gp.RootPath != root || c.host.NormalizeServerID(gp.ServerID) != normSID || gp.BaseRef != base || (!gp.HasLoaded && !gp.SummaryLoading && gp.SummaryErr == "")) {
-		c.RefreshPane(blockID, false)
-	} else if gp.SummaryLoading {
-		sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, false)
-		gp.SummaryLoading = loading
-		if !loading {
-			gp.SummaryErr = errMsg
-			if errMsg == "" {
-				gp.HasLoaded = true
-				gp.Summary = sum
-				c.syncSelection(blockID, gp)
-			}
-		}
-	}
-
-	if gp.basePickerVal != "" {
-		picked := gp.basePickerVal
-		gp.basePickerVal = ""
-		if picked != rawBase {
-			c.host.SetBlockBaseRef(blockID, picked)
-			gp.BaseRef = picked
-			gp.dropDiffs()
-			gp.SplitDrag.DiffScroll = ui.ScrollState{}
-			c.RefreshPane(blockID, true)
-		}
-	}
-
-	col := ui.Column(ctx.Key("git-changes-" + blockID)).Fill().MinWidth(0).MinHeight(0)
-	if fadeContent {
-		kit.DimPane(ctx, col, 0.75)
-	}
+	col := ui.Column().Key("git-changes-"+blockID).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	kit.DimPane(col, 0.75)
 	col.Children(func() {
-		if gp.RootPath == "" {
-			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.GitChangesNoProject(), "", nil)
-			return
-		}
-		if gp.SummaryLoading && !gp.HasLoaded {
-			kit.ShowLoadingLate(ctx, ui.Column(ctx.Key("changes-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
-				kit.RenderPixelOrbitSpinner(ctx, 16, t.Dark, p, disableMotion)
-				ui.Text(ctx, tx.GitChangesLoading()).FontSize(kit.FontBody).TextColor(tones.Secondary)
-			})
-			return
-		}
-		if gp.SummaryErr != "" && !gp.HasLoaded {
-			kit.RenderFilePreviewEmptyCard(ctx, p, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(gp.SummaryErr), "", func() {
-				kit.SettingsPrimaryButton(ctx, "changes-summary-retry-"+blockID, p, tx.RemoteRetry()).OnClick(func() {
-					c.RefreshPane(blockID, true)
-				})
-			})
-			return
-		}
-		if !gp.Summary.IsRepo {
-			kit.RenderFilePreviewEmptyCard(ctx, p, kit.AgentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
-			return
-		}
-		if gp.SummaryErr != "" {
-			errBg := surf.PopoverBg
-			errBg.A = 255
-			errBg = errBg.Mix(p.Danger, kit.MapBoolFloat(t.Dark, 0.11, 0.06))
-			errBg.A = 255
-			ui.Row(ctx.Key("changes-summary-err-banner-"+blockID)).FillWidth().MinHeight(kit.NoticeRowHeight(ctx)).
-				Padding(4, 10, 4, 12).Gap(8).
-				AlignItems(ui.Center).Background(errBg).
-				BorderWidth(0, 0, 0.5, 0).BorderColor(p.Danger.Alpha(kit.MapBoolFloat(t.Dark, 0.36, 0.30))).Shrink(0).Children(func() {
-				kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
-				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
-					Palette:       p,
-					CardBorder:    tones.CardBorder,
-					Key:           "changes-summary-banner-retry-" + blockID,
-					Label:         tx.RemoteRetry(),
-					Variant:       kit.NoticeActionDangerTint,
-					DisableMotion: disableMotion,
-					OnClick: func() {
-						c.RefreshPane(blockID, true)
-					},
-				})
-			})
-		}
-
-		rc := &renderCtx{
-			t: t, p: p, tx: tx, tones: tones, surf: surf,
-			blockID: blockID, gp: gp, contentPaneW: contentPaneW,
-			disableMotion: disableMotion, touchUI: c.host.UseTouchUI(ctx),
-		}
-		c.renderSummaryBar(ctx, rc)
-
-		if len(gp.Summary.Files) == 0 {
-			ui.Column(ctx.Key("changes-clean-" + blockID)).Fill().Center().Padding(24).Gap(8).Children(func() {
-				kit.StatusDoneIcon.StandardView(ctx, p.Success)
-				ui.Text(ctx, tx.GitChangesCleanTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(ctx, tx.GitChangesCleanDesc()).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
-			})
-			return
-		}
-
-		rc.sideBySide = contentPaneW >= 720
-		c.computeSplitGeometry(ctx, rc)
-		if rc.sideBySide {
-			ui.Row(ctx.Key("changes-split-" + blockID)).Grow(1).MinHeight(0).FillWidth().Children(func() {
-				fileContainer := ui.Box(ctx.Key("changes-file-pane-" + blockID))
-				c.renderFileList(ctx, fileContainer, rc)
-				if surf.HeaderHairline.A > 0 {
-					ui.Box(ctx).Width(0.5).FillHeight().Shrink(0).Background(surf.HeaderHairline)
-				}
-				diffContainer := ui.Column(ctx.Key("changes-diff-pane-" + blockID))
-				c.renderDiffBody(ctx, diffContainer, rc)
-			})
-		} else {
-			c.renderStackedSplit(ctx, rc)
-		}
-		c.renderReviewEditorModal(ctx, ReviewEditorModalArgs{Palette: p, Tones: tones, Tx: tx, BlockID: blockID})
-		if !c.host.IsRightPanelSubBlock(blockID) {
-			c.host.RenderSelectionOverlay(ctx, col, SelectionOverlayArgs{
-				Theme:      t,
-				Palette:    p,
-				Tones:      tones,
-				Tx:         tx,
-				BlockID:    blockID,
-				SurfaceKey: "changes-" + gp.SelectedPath,
-			})
-		}
-	})
-	_ = time.Now
-}
-
-type renderCtx struct {
-	t                 *ui.Theme
-	p                 kit.Palette
-	tx                locales.Messages
-	tones             kit.AgentTones
-	surf              kit.AgentSurfaceSpec
-	blockID           string
-	gp                *Pane
-	contentPaneW      float32
-	minFileListH      float32
-	expandedFileListH float32
-	stackedFileListH  float32
-	maxDragFileListH  float32
-	disableMotion     bool
-	touchUI           bool
-	sideBySide        bool
-	canResizeFileList bool
-}
-
-func (c *Controller) computeSplitGeometry(ctx *ui.Context, rc *renderCtx) {
-	blockID, gp, touchUI := rc.blockID, rc.gp, rc.touchUI
-	stackH := gp.SplitDrag.StackHandle.Bounds(ctx).H
-	if stackH <= 0 {
-		if lastH := c.host.BlockLastHeight(blockID); lastH > 0 {
-			stackH = max(float32(0), lastH-64)
-		} else if _, winH := ctx.Size(); winH > 0 {
-			stackH = max(float32(0), winH-120)
-		}
-	}
-	minListH, maxListH := fileListBounds(stackH, touchUI)
-	naturalListH := fileListNaturalH(len(gp.Summary.Files), touchUI)
-	desiredListH := c.desiredFileListH(blockID, gp)
-	clampedCapH := min(maxListH, max(minListH, desiredListH))
-	expandedListH := min(clampedCapH, naturalListH)
-	stackedListH := expandedListH
-	if gp.SplitDrag.FilesCollapsed {
-		stackedListH = 0
-	}
-	maxDragListH := min(maxListH, max(minListH, naturalListH))
-	canResize := !rc.sideBySide && !gp.SplitDrag.FilesCollapsed && maxDragListH > minListH+1
-	if !canResize {
-		gp.SplitDrag.fileListDragging = false
-		gp.SplitDrag.fileListMoving = false
-	}
-	rc.minFileListH = minListH
-	rc.expandedFileListH = expandedListH
-	rc.stackedFileListH = stackedListH
-	rc.maxDragFileListH = maxDragListH
-	rc.canResizeFileList = canResize
-}
-
-func (c *Controller) renderSummaryBar(ctx *ui.Context, rc *renderCtx) {
-	t, p, tx, tones, surf := rc.t, rc.p, rc.tx, rc.tones, rc.surf
-	blockID, gp, disableMotion := rc.blockID, rc.gp, rc.disableMotion
-	touchUI := c.host.UseTouchUI(ctx)
-	barPadY, barPadX, barGap := float32(8), float32(12), float32(8)
-	if touchUI && kit.IsPhoneWorkspace(ctx) {
-		barPadY, barPadX, barGap = 7, 10, 6
-	}
-	ui.Row(ctx.Key("changes-bar-"+blockID)).FillWidth().Padding(barPadY, barPadX).Gap(barGap).AlignItems(ui.Center).Children(func() {
-		effBase := gp.Summary.EffectiveBase
-		if effBase == "" {
-			effBase = gp.BaseRef
-		}
-		if effBase == "" {
-			effBase = "HEAD"
-		}
-		baseDisplay := effBase
-		if effBase == "HEAD" {
-			baseDisplay = tx.GitChangesBaseHead()
-		}
-		c.renderBaseSelector(ctx, rc, effBase, baseDisplay)
-
-		ui.Text(ctx, tx.FilePreviewPatchFiles(gp.Summary.ChangedFiles)).FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Text(ctx, "+"+kit.FormatGitStatCount(gp.Summary.TotalAdditions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Text(ctx, "-"+kit.FormatGitStatCount(gp.Summary.TotalDeletions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Box(ctx).Grow(1).MinWidth(0)
-
-		if gp.SummaryLoading {
-			kit.RenderPixelOrbitSpinner(ctx, 12, t.Dark, p, disableMotion)
-		}
-
-		if c.host.IsRightPanelSubBlock(blockID) || kit.IsPhoneWorkspace(ctx) {
-			tbBtnSize := float32(22)
-			if touchUI {
-				tbBtnSize = 36
-				if kit.IsPhoneWorkspace(ctx) {
-					tbBtnSize = 32
-				}
-			}
-			wrapTone := tones.Secondary
-			if gp.SoftWrap {
-				wrapTone = p.Accent
-			}
-			wrapBtn := ui.ButtonBase(ctx.Key("changes-rp-wrap-"+blockID)).Size(tbBtnSize, tbBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.FilePreviewToggleWrap()).Tooltip(tx.FilePreviewToggleWrap())
-			if gp.SoftWrap {
-				wrapBtn.Background(p.AccentContainer)
-			} else if wrapBtn.Pressed() {
-				wrapBtn.Background(p.Pressed)
-			} else if kit.TouchHover(ctx, wrapBtn) {
-				wrapBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(ctx, wrapBtn, 0.92, disableMotion)
-			wrapBtn.Children(func() { kit.WrapLinesIcon.ActionView(ctx, wrapTone) })
-			wrapBtn.OnClick(func() {
-				c.host.TouchHapticSelection(ctx)
-				gp.SoftWrap = !gp.SoftWrap
-				ctx.Services().Invalidate()
-			})
-
-			refBtn := ui.ButtonBase(ctx.Key("changes-rp-ref-"+blockID)).Size(tbBtnSize, tbBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
-			if refBtn.Pressed() {
-				refBtn.Background(p.Pressed)
-			} else if kit.TouchHover(ctx, refBtn) {
-				refBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(ctx, refBtn, 0.92, disableMotion)
-			refBtn.Children(func() { kit.RefreshIcon.ActionView(ctx, tones.Secondary) })
-			refBtn.OnClick(func() {
-				c.host.TouchHapticLight(ctx)
-				c.RefreshPane(blockID, true)
-			})
-		}
-
-		if len(gp.Summary.Files) > 0 || gp.Summary.Ahead > 0 {
-			c.host.RenderSummaryActionButton(ctx, p, surf, tx, blockID, disableMotion)
-		}
-	})
-	if surf.HeaderHairline.A > 0 {
-		ui.Box(ctx).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-	}
-}
-
-func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase, baseDisplay string) {
-	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
-	blockID, gp, disableMotion := rc.blockID, rc.gp, rc.disableMotion
-	if kit.IsPhoneWorkspace(ctx) {
-		baseBtn := ui.ButtonBase(ctx.Key("changes-base-sheet-btn-"+blockID)).
-			Height(c.host.TouchControlSize(ctx, 28)).Padding(0, 10).Radius(8).Gap(5).
-			AlignItems(ui.Center).Shrink(1).MinWidth(0).Role(ui.RolePopUpButton).
-			Label(tx.GitChangesBasePrefix(baseDisplay))
-		if baseBtn.Pressed() {
-			baseBtn.Background(p.Pressed)
-		} else {
-			baseBtn.Background(surf.SegmentTrackBg)
-		}
-		kit.ApplyTouchPressScale(ctx, baseBtn, 0.96, disableMotion)
-		baseBtn.Children(func() {
-			kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-			kit.WSChevronDownIcon.StandardView(ctx, tones.Tertiary).Shrink(0)
+		live.From(func() *Pane { return c.EnsurePane(blockID) }, func(gp *Pane) {
+			v.gp = gp
+			live.From(v.state, func(state string) { v.renderState(state, paneW) })
 		})
-		baseBtn.OnClick(func() {
-			c.host.TouchHapticSelection(ctx)
+		live.Show(func() bool { return !c.host.IsRightPanelSubBlock(blockID) }, func() {
+			c.host.RenderSelectionOverlay(col, SelectionOverlayArgs{
+				Theme: t, Palette: p, Tones: tones, Tx: v.tx, BlockID: blockID,
+				SurfaceKey: func() string { return "changes-" + c.EnsurePane(blockID).SelectedPath },
+			})
+		})
+	})
+	c.renderReviewEditor(&v)
+}
+
+// state is what the pane has to show.
+func (v *view) state() string {
+	gp := v.gp
+	switch {
+	case gp.RootPath == "":
+		return "no project"
+	case gp.SummaryLoading && !gp.HasLoaded:
+		return "loading"
+	case gp.SummaryErr != "" && !gp.HasLoaded:
+		return "failed"
+	case !gp.Summary.IsRepo:
+		return "no repository"
+	}
+	return "changes"
+}
+
+func (v *view) renderState(state string, paneW func() float32) {
+	p, tx, gp := v.p, v.tx, v.gp
+	failure := func() string { return pathfmt.ShortenHomeInText(gp.SummaryErr) }
+	retry := func() { v.RefreshPane(v.blockID, true) }
+	switch state {
+	case "no project":
+		kit.RenderFilePreviewEmptyCard(p, kit.DiffIcon, tx.GitChangesNoProject(), "", nil)
+	case "loading":
+		v.renderLoading("changes-loading-", 16, tx.GitChangesLoading(), kit.FontBody)
+	case "failed":
+		kit.RenderFilePreviewEmptyCard(p, kit.StatusErrorIcon, live.Read(failure), "", func() {
+			kit.SettingsPrimaryButton("changes-summary-retry-"+v.blockID, p, tx.RemoteRetry()).OnClick(retry)
+		})
+	case "no repository":
+		kit.RenderFilePreviewEmptyCard(p, kit.AgentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
+	default:
+		live.Show(func() bool { return gp.SummaryErr != "" }, func() { v.renderFailure(failure, retry) })
+		v.renderSummaryBar()
+		live.Show(func() bool { return len(gp.Summary.Files) == 0 }, v.renderClean, func() {
+			live.From(func() bool { return paneW() >= sideBySideW }, func(sideBySide bool) {
+				if sideBySide {
+					v.renderSideBySide()
+				} else {
+					v.renderStacked()
+				}
+			})
+		})
+	}
+}
+
+// renderLoading says what is loaded, once that lasts.
+func (v *view) renderLoading(key string, spinner float32, label string, size float32) {
+	kit.ShowLoadingLate(ui.Column().Key(key+v.blockID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+		kit.RenderPixelOrbitSpinner(spinner, v.t.Dark, v.p, v.still)
+		ui.Text(label).Style(s.FontSize(size), s.TextColor(v.tones.Secondary))
+	})
+}
+
+// renderFailure says over the changes known so far why looking again failed.
+func (v *view) renderFailure(failure func() string, retry func()) {
+	p, dark := v.p, v.t.Dark
+	bg := v.surf.PopoverBg
+	bg.A = 255
+	bg = bg.Mix(p.Danger, kit.MapBoolFloat(dark, 0.11, 0.06))
+	bg.A = 255
+	ui.Row().Key("changes-summary-err-banner-"+v.blockID).Style(s.Width(s.Fill), s.MinHeight(kit.NoticeRowHeight()), s.Padding(4, 10, 4, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
+		s.Background(bg), s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(p.Danger.Alpha(kit.MapBoolFloat(dark, 0.36, 0.30)))).Children(func() {
+		kit.StatusErrorIcon.StandardView(p.Danger).Style(s.NoShrink(true))
+		ui.Text(live.Of(failure)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.DangerOnContainer), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		kit.NoticeActionButton(kit.NoticeActionButtonOpts{
+			Palette: p, CardBorder: v.tones.CardBorder, Key: "changes-summary-banner-retry-" + v.blockID,
+			Label: v.tx.RemoteRetry(), Variant: kit.NoticeActionDangerTint, OnClick: retry,
+		})
+	})
+}
+
+func (v *view) renderClean() {
+	ui.Column().Key("changes-clean-"+v.blockID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(8)).Children(func() {
+		kit.StatusDoneIcon.StandardView(v.p.Success)
+		ui.Text(v.tx.GitChangesCleanTitle()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(v.p.Text))
+		ui.Text(v.tx.GitChangesCleanDesc()).Style(s.FontSize(kit.FontLabel), s.TextColor(v.tones.Secondary), s.TextAlign(s.Center))
+	})
+}
+
+// renderSummaryBar draws the bar at the top: what the changes are since, how many
+// there are, and what to do with them.
+func (v *view) renderSummaryBar() {
+	p, tx, gp, blockID := v.p, v.tx, v.gp, v.blockID
+	padY, padX, gap := float32(8), float32(12), float32(8)
+	if v.touch && v.phone {
+		padY, padX, gap = 7, 10, 6
+	}
+	count := func(text func() string, weight int, color s.Color) {
+		ui.Text(live.Of(text)).Style(s.FontSize(kit.FontLabel), s.FontWeight(s.Weight(weight)), s.TextColor(color), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+	}
+	ui.Row().Key("changes-bar-"+blockID).Style(s.Width(s.Fill), s.Padding(padY, padX), s.Gap(gap), s.Align(s.Center)).Children(func() {
+		v.renderBasePicker()
+		count(func() string { return tx.FilePreviewPatchFiles(gp.Summary.ChangedFiles) }, 400, v.tones.Secondary)
+		count(func() string { return "+" + kit.FormatGitStatCount(gp.Summary.TotalAdditions) }, kit.WeightMedium, p.Success)
+		count(func() string { return "-" + kit.FormatGitStatCount(gp.Summary.TotalDeletions) }, kit.WeightMedium, p.Danger)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0))
+		live.Show(func() bool { return gp.SummaryLoading }, func() {
+			kit.RenderPixelOrbitSpinner(12, v.t.Dark, p, v.still)
+		})
+		live.Show(func() bool { return v.phone || v.host.IsRightPanelSubBlock(blockID) }, func() {
+			size := float32(22)
+			if v.touch {
+				size = 36
+			}
+			if v.touch && v.phone {
+				size = 32
+			}
+			wraps := live.Of(func() bool { return gp.SoftWrap })
+			wrap := v.iconButton("changes-rp-wrap-", tx.FilePreviewToggleWrap(), size, func() {
+				kit.PlayTouchHapticSelection()
+				gp.SoftWrap = !gp.SoftWrap
+			})
+			// Over its looks under the pointer.
+			wrap.Style(s.When(wraps, s.Background(p.AccentContainer), s.Hover(s.Background(p.AccentContainer)), s.Pressed(s.Background(p.AccentContainer))))
+			wrap.Children(func() {
+				kit.WrapLinesIcon.ActionView(func() s.Color {
+					if wraps() {
+						return p.Accent
+					}
+					return v.tones.Secondary
+				})
+			})
+			v.iconButton("changes-rp-ref-", tx.ExplorerRefresh(), size, func() {
+				kit.PlayTouchHapticLight()
+				v.RefreshPane(blockID, true)
+			}).Children(func() { kit.RefreshIcon.ActionView(v.tones.Secondary) })
+		})
+		live.Show(func() bool { return len(gp.Summary.Files) > 0 || gp.Summary.Ahead > 0 }, func() {
+			v.host.RenderSummaryActionButton(p, v.surf, tx, blockID)
+		})
+	})
+	v.renderHairline(v.surf.HeaderHairline)
+}
+
+func (v *view) renderHairline(color s.Color) {
+	if color.A > 0 {
+		ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.NoShrink(true), s.Background(color))
+	}
+}
+
+// iconButton is a square button of a bar; the caller puts its icon in.
+func (v *view) iconButton(key, label string, size float32, action func()) ui.Element {
+	btn := ui.ButtonBase().Key(key+v.blockID).Style(s.Width(size), s.Height(size), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		kit.Hovered(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed))).Label(label).Tooltip(label)
+	kit.ApplyTouchPressScale(btn, 0.92, v.still)
+	return btn.OnClick(action)
+}
+
+// baseChoice is something the changes can be compared with.
+type baseChoice struct{ ref, label string }
+
+// base is what the changes are compared with.
+func (v *view) base() baseChoice {
+	ref := v.gp.Summary.EffectiveBase
+	if ref == "" {
+		ref = baseRef(v.gp.BaseRef)
+	}
+	if ref == "HEAD" {
+		return baseChoice{ref, v.tx.GitChangesBaseHead()}
+	}
+	return baseChoice{ref, ref}
+}
+
+// baseChoices are the last commit, the default branch and the local branches.
+func (v *view) baseChoices() []baseChoice {
+	choices, seen := []baseChoice{{"HEAD", v.tx.GitChangesBaseHead()}}, map[string]bool{"HEAD": true, "": true}
+	add := func(ref string) {
+		if !seen[ref] {
+			seen[ref] = true
+			choices = append(choices, baseChoice{ref, ref})
+		}
+	}
+	add(v.gp.Summary.DefaultBranch)
+	for _, br := range v.gp.Branches {
+		if !br.Remote {
+			add(br.Name)
+		}
+	}
+	return choices
+}
+
+// renderBasePicker draws the button that names what the changes are compared
+// with, and offers something else: in a menu, or a sheet on a phone.
+func (v *view) renderBasePicker() {
+	gp, blockID, surf := v.gp, v.blockID, v.surf
+	now := live.Memo(v.base)
+	title := func() string { return v.tx.GitChangesBasePrefix(now().label) }
+	button := func(btn ui.Element) {
+		btn.Label(title).Style(s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Background(surf.SegmentTrackBg)).Children(func() {
+			kit.AgentBranchIcon.StandardView(v.tones.Secondary).Style(s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+			kit.WSChevronDownIcon.StandardView(v.tones.Tertiary).Style(s.NoShrink(true))
+		})
+	}
+	if v.phone {
+		btn := ui.ButtonBase().Key("changes-base-sheet-btn-"+blockID).Role(ui.RolePopUpButton).
+			Style(s.Height(kit.WorkspaceControlSize(28)), s.Padding(0, 10), s.Radius(8), s.Gap(5), s.Pressed(s.Background(v.p.Pressed)))
+		button(btn)
+		kit.ApplyTouchPressScale(btn, 0.96, v.still)
+		btn.OnClick(func() {
+			kit.PlayTouchHapticSelection()
 			gp.baseSheetOpen = true
 		})
-		kit.PhonePopoverOrSheet(ctx, baseBtn, kit.PhonePopoverSheetOpts{Key: "changes-base-sheet-" + blockID, Open: &gp.baseSheetOpen, Title: tx.GitChangesBasePrefix(baseDisplay),
-			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, _ bool) {
-			ui.Scroll(ctx.Key("changes-base-scroll-" + blockID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(ctx).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
-					seen := map[string]bool{}
-					addBaseOpt := func(val, label string) {
-						if val == "" || seen[val] {
-							return
-						}
-						seen[val] = true
-						active := val == effBase
-						it := ui.ButtonBase(ctx.Key("changes-base-opt-"+blockID+"-"+val)).
-							FillWidth().Height(44).Padding(0, 12).Radius(10).Gap(8).
-							AlignItems(ui.Center).Label(label).AccessSelected(active)
-						if it.Pressed() {
-							it.Background(p.Pressed)
-						} else if active {
-							it.Background(surf.RowSelected)
-						}
-						kit.ApplyTouchPressScale(ctx, it, 0.98, disableMotion)
-						it.Children(func() {
-							kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-							ui.Text(ctx, label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							if active {
-								kit.CheckIcon.StandardView(ctx, p.Accent).Shrink(0)
-							}
-						})
-						it.OnClick(func() {
-							c.host.TouchHapticSelection(ctx)
-							gp.basePickerVal = val
-							gp.baseSheetOpen = false
-							ctx.Invalidate()
-						})
-					}
-					addBaseOpt("HEAD", tx.GitChangesBaseHead())
-					if gp.Summary.DefaultBranch != "" && gp.Summary.DefaultBranch != "HEAD" {
-						addBaseOpt(gp.Summary.DefaultBranch, gp.Summary.DefaultBranch)
-					}
-					for _, br := range gp.Branches {
-						if !br.Remote {
-							addBaseOpt(br.Name, br.Name)
-						}
-					}
+		kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+			Key: "changes-base-sheet-" + blockID, Open: live.Field(func() *bool { return &gp.baseSheetOpen }), Title: live.Read(title), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder,
+		}, func(ui.Element, bool) { v.renderBaseSheet(now) })
+		return
+	}
+	picked := ui.NewSignal("") // nothing chosen in the menu, which marks what is in use itself
+	sel := ui.SelectBaseOpen(picked, kit.KeptOpen("changes-base-"+blockID))
+	sel.Trigger.Style(s.Height(kit.WorkspaceControlSize(24)), s.Padding(0, 8), s.Radius(6), s.Gap(4), kit.Hovered(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed)))
+	button(sel.Trigger)
+	sel.Trigger.OnChange(func() {
+		ref := picked.Peek()
+		picked.Set("")
+		v.compareWith(blockID, ref)
+	})
+	sel.Popup(func(panel ui.Element) {
+		panel.Style(s.Padding(4), s.Radius(10), s.MinWidth(180), s.MaxHeight(260), s.Background(surf.PopoverBg), s.BorderWidth(1), s.BorderColor(surf.PopoverBorder),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.24)}))
+		kit.ApplyAttachedPopoverMotion(panel)
+		ui.ScrollView().Key("git-changes-base-popup-scroll").Style(s.Shrink(1), s.MinHeight(0)).Children(func() {
+			live.Each(v.baseChoices, func(b baseChoice) string { return b.ref }, func(ref string, choice func() baseChoice) {
+				label := live.Read(choice).label
+				sel.Item(ref).Label(label).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Height(kit.WorkspaceControlSize(26)), s.Padding(0, 12, 0, 10), s.Radius(5), s.Focused(s.Background(surf.RowSelected))).Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontLabel), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+					live.Show(func() bool { return now().ref == ref }, func() {
+						kit.CheckIcon.StandardView(v.p.Accent).Style(s.NoShrink(true))
+					})
 				})
 			})
 		})
-	} else {
-		baseSel := ui.SelectBase(ctx, &gp.basePickerVal)
-		baseBtn := baseSel.Trigger
-		baseBtn.Height(c.host.TouchControlSize(ctx, 24)).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).
-			Label(tx.GitChangesBasePrefix(baseDisplay))
-		if baseBtn.Pressed() {
-			baseBtn.Background(p.Pressed)
-		} else if kit.TouchHover(ctx, baseBtn) {
-			baseBtn.Background(p.Hover)
-		} else {
-			baseBtn.Background(surf.SegmentTrackBg)
-		}
-		baseBtn.Children(func() {
-			kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-			kit.WSChevronDownIcon.StandardView(ctx, tones.Tertiary).Shrink(0)
-		})
-		baseSel.Popup(func(panel ui.Element) {
-			panel.Margin(4, 0, 0, 0).Padding(4).Radius(10).MinWidth(180).MaxHeight(260).
-				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24))
-			kit.ApplyAttachedPopoverMotion(ctx, panel)
-			ui.Scroll(ctx.Key("git-changes-base-popup-scroll")).Shrink(1).MinHeight(0).Children(func() {
-				seen := map[string]bool{}
-				addBaseOpt := func(val, label string) {
-					if val == "" || seen[val] {
-						return
-					}
-					seen[val] = true
-					it := baseSel.Item(val).Row().AlignItems(ui.Center).Gap(8).Height(kit.WorkspaceControlSize(ctx, 26)).Padding(0, 12, 0, 10).Radius(5).Label(label)
-					if it.Highlighted() {
-						it.Background(surf.RowSelected)
-					}
-					it.Children(func() {
-						ui.Text(ctx, label).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						if val == effBase {
-							kit.CheckIcon.StandardView(ctx, p.Accent).Shrink(0)
-						}
-					})
-				}
-				addBaseOpt("HEAD", tx.GitChangesBaseHead())
-				if gp.Summary.DefaultBranch != "" && gp.Summary.DefaultBranch != "HEAD" {
-					addBaseOpt(gp.Summary.DefaultBranch, gp.Summary.DefaultBranch)
-				}
-				for _, br := range gp.Branches {
-					if !br.Remote {
-						addBaseOpt(br.Name, br.Name)
-					}
-				}
-			})
-		})
-	}
+	}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4})
 }
 
-func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *renderCtx) {
-	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
-	blockID, gp := rc.blockID, rc.gp
-	sideBySide, touchUI, disableMotion := rc.sideBySide, rc.touchUI, rc.disableMotion
-	expandedListH, stackedListH := rc.expandedFileListH, rc.stackedFileListH
-	if !gp.SummaryLoading {
-		gp.refresh.Refreshing = false
-	}
-	if sideBySide {
-		container.Width(250).FillHeight().Shrink(0)
-	} else {
-		var openProg float32
-		if gp.SplitDrag.fileListDragging || disableMotion {
-			openProg = container.Jump("changes-files-open", kit.BoolToFloat(!gp.SplitDrag.FilesCollapsed))
-		} else {
-			openProg = c.host.AnimateProgress(container, "changes-files-open", !gp.SplitDrag.FilesCollapsed, ctx)
-		}
-		liveH := expandedListH * openProg
-		container.FillWidth().Height(liveH).ClipY().Shrink(0)
-		if openProg < 0.999 {
-			container.Opacity(openProg)
-		}
-		if gp.SplitDrag.FilesCollapsed && openProg <= 0.01 {
-			return
-		}
-	}
-	container.Children(func() {
-		sc := ui.Scroll(ctx.Key("changes-files-"+blockID)).TrackScroll(&gp.SplitDrag.fileListScroll).ScrollbarAxes(false, true).Fill()
-		if touchUI && sc.PullToRefresh(&gp.refresh) {
-			c.RefreshPane(blockID, true)
-			if !gp.SummaryLoading {
-				gp.refresh.Refreshing = false
-			}
-		}
-		scViewH := kit.ScrollViewH(ctx, sc)
-		if !sideBySide {
-			scViewH = max(scViewH, stackedListH)
-		}
-		sc.Children(func() {
-			ui.Column(ctx).FillWidth().Padding(6).Gap(2).Children(func() {
-				fileRowH := float32(28)
-				fileNameFont := kit.FontLabel
-				if touchUI {
-					fileRowH = 44
-					fileNameFont = kit.FontReading
-				}
-				firstFile, lastFile, topPadH, botPadH, virtual := kit.VirtualRowRange(gp.SplitDrag.fileListScroll.Y, scViewH, 6, fileRowH, 2, len(gp.Summary.Files), max(200, scViewH*0.6))
-				if virtual && firstFile == lastFile {
-					if topPadH > 0 {
-						ui.Box(ctx.Key("changes-files-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-					}
-					return
-				}
-				if topPadH > 0 {
-					ui.Box(ctx.Key("changes-files-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-				}
-				for i := firstFile; i < lastFile; i++ {
-					fileItem := gp.Summary.Files[i]
-					selected := fileItem.Path == gp.SelectedPath
-					dirPart := path.Dir(fileItem.Path)
-					if dirPart == "." {
-						dirPart = ""
-					}
-					baseName := path.Base(fileItem.Path)
-					row := ui.ButtonBase(ctx.Key("changes-file-"+blockID+"-"+strconv.Itoa(i))).
-						FillWidth().Height(fileRowH).Padding(0, 10).Radius(8).Gap(7).AlignItems(ui.Center).
-						Label(fileItem.Path).AccessSelected(selected)
-					if selected {
-						row.Background(surf.RowSelected)
-					} else if row.Pressed() {
-						row.Background(p.Pressed)
-					} else if kit.TouchHover(ctx, row) {
-						row.Background(surf.RowHover)
-					}
-					kit.ApplyTouchPressScale(ctx, row, 0.98, disableMotion)
-					stBg, stFg := statusColors(p, fileItem.Status)
-					row.Children(func() {
-						ui.Box(ctx).Size(17, 17).Radius(4).Center().Shrink(0).Background(stBg).Children(func() {
-							ui.Text(ctx, fileItem.Status).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(stFg).SingleLine()
-						})
-						ui.Row(ctx).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(ctx, baseName).FontSize(fileNameFont).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-							if dirPart != "" {
-								ui.Text(ctx, dirPart).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-							}
-						})
-						if fileItem.Binary {
-							ui.Text(ctx, tx.GitChangesBinaryBadge()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						} else {
-							if fileItem.Additions > 0 {
-								ui.Text(ctx, "+"+kit.FormatGitStatCount(fileItem.Additions)).FontSize(kit.FontCaption).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-							}
-							if fileItem.Deletions > 0 {
-								ui.Text(ctx, "-"+kit.FormatGitStatCount(fileItem.Deletions)).FontSize(kit.FontCaption).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-							}
-						}
-					})
-					if fileItem.Status != "D" {
-						c.host.AttachFileMenu(ctx, p, row, "changes-file-menu-"+blockID+"-"+fileItem.Path, gp.ServerID, gp.RootPath, fileItem.Path)
-					}
-					row.OnClick(func() {
-						c.host.TouchHapticSelection(ctx)
-						if gp.SelectedPath != fileItem.Path {
-							gp.SelectedPath = fileItem.Path
-							gp.SplitDrag.DiffScroll = ui.ScrollState{}
-						}
-						if !sideBySide && touchUI && len(gp.Summary.Files) > 1 {
-							gp.SplitDrag.FilesCollapsed = true
-						}
-						c.ensureFileDiff(blockID, gp, fileItem)
-					})
-				}
-				if botPadH > 0 {
-					ui.Box(ctx.Key("changes-files-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
-				}
+func (v *view) renderBaseSheet(now func() baseChoice) {
+	ui.ScrollView().Key("changes-base-scroll-"+v.blockID).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Padding(4, 0, 8, 0)).Children(func() {
+			live.Each(v.baseChoices, func(b baseChoice) string { return b.ref }, func(ref string, choice func() baseChoice) {
+				label := live.Read(choice).label
+				active := live.Of(func() bool { return now().ref == ref })
+				it := ui.ButtonBase().Key("changes-base-opt-"+v.blockID+"-"+ref).Label(label).AccessSelected(active).
+					Style(s.Width(s.Fill), s.Height(44), s.Padding(0, 12), s.Radius(10), s.Gap(8), s.Align(s.Center), s.When(active, s.Background(v.surf.RowSelected)), s.Pressed(s.Background(v.p.Pressed)))
+				kit.ApplyTouchPressScale(it, 0.98, v.still)
+				it.Children(func() {
+					kit.AgentBranchIcon.StandardView(v.tones.Secondary).Style(s.NoShrink(true))
+					ui.Text(label).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+					live.Show(active, func() { kit.CheckIcon.StandardView(v.p.Accent).Style(s.NoShrink(true)) })
+				})
+				it.OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					v.gp.baseSheetOpen = false
+					v.compareWith(v.blockID, ref)
+				})
 			})
 		})
 	})

@@ -3,6 +3,7 @@ package main
 import (
 	chat "kong/internal/ui/chat"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,26 +43,10 @@ func TestAgentCitationRunningCommentarySelection(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "v26.12.10") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		var names []string
-		for _, info := range tt.AccessAll() {
-			if info.Name != "" {
-				names = append(names, info.Name)
-			}
-		}
-		t.Fatalf("assistant text not found: %v", names)
-	}
-	tt.Press(bounds.X+4, bounds.Y+4)
-	tt.Move(bounds.X+bounds.W-4, bounds.Y+bounds.H-4)
-	tt.Release(bounds.X+bounds.W-4, bounds.Y+bounds.H-4)
+	bounds := wordsAt(t, tt, "v26.12.10")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + 4}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W - 4, Y: bounds.Y + bounds.H - 4})
+	tt.Release(ui.Point{X: bounds.X + bounds.W - 4, Y: bounds.Y + bounds.H - 4})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -69,7 +54,7 @@ func TestAgentCitationRunningCommentarySelection(t *testing.T) {
 	if sel := chat.CitationSelectionFor(pv); sel == nil {
 		t.Fatal("selection did not produce a citation")
 	}
-	click(t, tt, a.msg().AgentCiteSelection())
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
 	if !strings.Contains(pv.Draft, "[Assistant quote](kong-citation://v1/") {
@@ -78,13 +63,13 @@ func TestAgentCitationRunningCommentarySelection(t *testing.T) {
 	if strings.HasPrefix(strings.TrimSpace(pv.Draft), ">") {
 		t.Fatalf("quote fell back to a plain blockquote: %q", pv.Draft)
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.tx().AgentCitationComment()); !ok {
 		t.Fatal("cite action did not open the comment popover")
 	}
 	saveCitationSnapshot(t, tt, "running-commentary")
-	click(t, tt, a.msg().AgentCitationSave())
+	click(t, tt, a.tx().AgentCitationSave())
 	tt.Frame()
-	if pv.Citations.CitationComment != nil || len(pv.Citations.ComposerCitationRects) == 0 {
+	if pv.Citations.CitationComment != nil || !slices.ContainsFunc(tt.AccessAll(), func(n ui.AccessInfo) bool { return n.Role == ui.RoleLink && n.Bounds.H > 0 }) {
 		t.Fatal("saving the comment did not leave a rendered citation chip")
 	}
 	saveCitationSnapshot(t, tt, "running-commentary-saved")

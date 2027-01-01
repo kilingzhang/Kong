@@ -175,7 +175,7 @@ func TestVideoOnThisMacPlaysInAChatAboutAnotherComputersProject(t *testing.T) {
 		t.Fatalf("no video card in %q", d.tt.Texts())
 	}
 	for _, text := range d.tt.Texts() {
-		if strings.Contains(text, d.a.msg().FilePreviewNotFoundTitle()) {
+		if strings.Contains(text, d.a.tx().FilePreviewNotFoundTitle()) {
 			t.Errorf("the card reads %q", text)
 		}
 	}
@@ -206,7 +206,7 @@ func TestAFileOfTheAgentsComputerGoesIntoTheMessage(t *testing.T) {
 	d.a.explorer().OpenFilePreviewFromBlock(d.blk.ID, siteRoot, kit.FilePreviewTarget{Path: besideAgent, ServerID: deviceTestNodeID})
 	panesSettle(d.tt)
 	d.frames()
-	click(t, d.tt, d.a.msg().FilePreviewAddFileToChat())
+	click(t, d.tt, d.a.tx().FilePreviewAddFileToChat())
 	d.frames()
 	notes := citation.Collect(d.pane().Draft)
 	if len(notes) != 1 || notes[0].Citation.Path != besideAgent || notes[0].Citation.EnvironmentID != "" {

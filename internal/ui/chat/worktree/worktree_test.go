@@ -6,14 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 type stubHost struct {
+	branches    BranchList
 	draft       DraftState
 	orphan      OrphanConfirm
 	sessions    []agentproto.Session
@@ -51,8 +50,8 @@ func (s *stubHost) FindProject(id string) (agentproto.Project, bool) {
 	}
 	return agentproto.Project{}, false
 }
-func (s *stubHost) PaneBranches(string, string) BranchList                   { return BranchList{} }
-func (s *stubHost) OpenBranchesPopover(*ui.Context, string)                  {}
+func (s *stubHost) PaneBranches(string, string) BranchList                   { return s.branches }
+func (s *stubHost) OpenBranchesPopover(string)                               {}
 func (s *stubHost) LoadBranches(string, string)                              {}
 func (s *stubHost) OnCheckoutPRResult(string, string, string, string, error) {}
 func (s *stubHost) OnRebindPane(string, string, string)                      {}
@@ -69,19 +68,10 @@ func (s *stubHost) EndSettingsFetch()                                           
 func (s *stubHost) SyncHydratedWorktreeDraft(string, agentproto.WorktreeSettings) {}
 func (s *stubHost) RunOnMain(fn func())                                           { fn() }
 func (s *stubHost) MonoFontFamily() string                                        { return "Menlo" }
-func (s *stubHost) MotionDisabled(*ui.Context) bool                               { return true }
-func (s *stubHost) TouchHapticSelection(*ui.Context)                              {}
-func (s *stubHost) Msg() locales.Messages                                         { return locales.In("en") }
+func (s *stubHost) Tx() locales.Messages                                          { return locales.In("en") }
 func (s *stubHost) QueueToast(string, string, string)                             {}
 func (s *stubHost) QueueErrorToast(error)                                         {}
-func (s *stubHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, float32) bool {
-	return false
-}
-func (s *stubHost) StyleAdaptiveDialogPanel(*ui.Context, ui.Element, AdaptivePanelOpts) {}
-func (s *stubHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
-}
-func (s *stubHost) InvalidateAllWindows() {}
+func (s *stubHost) InvalidateAllWindows()                                         {}
 
 func TestPickerEffectiveStrategy(t *testing.T) {
 	resolved := agentproto.ResolvedWorktreeSettings{NewWorktreesStartFromOrigin: true}
@@ -151,11 +141,11 @@ func TestWorktreePureHelpersAndProjectOverrides(t *testing.T) {
 
 func TestBaseRowsPutTheCurrentBranchFirstAndFilter(t *testing.T) {
 	branches := []kongrpc.FSGitBranchItem{{Name: "feat/new"}, {Name: "main", IsDefault: true}, {Name: "fix/old"}}
-	prev := &LastChoice{Path: "/wt/feat-prev", Branch: "feat/prev"}
+	prev := LastChoice{Path: "/wt/feat-prev", Branch: "feat/prev"}
 	names := func(rows []baseRow) string {
 		var out []string
 		for _, r := range rows {
-			if r.previous != nil {
+			if r.previous.Path != "" {
 				out = append(out, "prev:"+r.previous.label())
 				continue
 			}
@@ -169,7 +159,7 @@ func TestBaseRowsPutTheCurrentBranchFirstAndFilter(t *testing.T) {
 	if got := names(baseRows(prev, branches, "main", " FEAT")); got != "feat/new prev:feat/prev" {
 		t.Fatalf("rows matching feat: %s", got)
 	}
-	if rows := baseRows(nil, nil, "main", ""); len(rows) != 1 || !rows[0].branch.Current {
+	if rows := baseRows(LastChoice{}, nil, "main", ""); len(rows) != 1 || !rows[0].branch.Current {
 		t.Fatalf("before the branches load: %+v", rows)
 	}
 }

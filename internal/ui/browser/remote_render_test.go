@@ -43,9 +43,10 @@ func newRenderedRemoteController() (*Controller, *fakeHost) {
 
 func renderRemotePanel(c *Controller, page *PageSurface, dark bool) *ui.Tester {
 	tx := locales.In("en")
-	return ui.NewTesterWith(func(uc *ui.Context) {
+	return ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		c.RenderPanel(uc, page, PanelOpts{
+		c.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-remote", ServerID: "host:mac", AnchorBlockID: "blk-1",

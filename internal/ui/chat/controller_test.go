@@ -74,9 +74,8 @@ func (h *fakeChatHost) InvalidateAllWindows()                 { h.invalidated++ 
 func (h *fakeChatHost) PreferencesChanged()                   { h.prefsChanged++ }
 func (h *fakeChatHost) ProjectUsed(string)                    {}
 func (h *fakeChatHost) DiagEnabled() bool                     { return h.diagEnabled }
-func (h *fakeChatHost) Msg() locales.Messages                 { return locales.In("en") }
 func (h *fakeChatHost) Bots() *agentchat.BotsController       { return nil }
-func (h *fakeChatHost) Tx(*ui.Context) locales.Messages       { return locales.In("en") }
+func (h *fakeChatHost) Tx() locales.Messages                  { return locales.In("en") }
 func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.layout }
 func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout }
 
@@ -100,22 +99,21 @@ func (h *fakeChatHost) TaskNamed(text string) (string, bool) {
 }
 func (h *fakeChatHost) TaskAt(string) (TaskOffer, bool) { return TaskOffer{}, false }
 func (h *fakeChatHost) OpenTask(string, string)         {}
-func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32) {
+func (h *fakeChatHost) RenderDraftTask(*ui.Theme, kit.Palette, *kit.UIBlock, float32) {
 }
-func (h *fakeChatHost) RenderFlowLine(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, agentproto.Session, float32) {
+func (h *fakeChatHost) RenderFlowLine(*ui.Theme, kit.Palette, *kit.UIBlock, func() agentproto.Session, func() float32) {
 }
-func (h *fakeChatHost) FlowStart() FlowStart                                 { return h.flows }
-func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
-func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
-func (h *fakeChatHost) RenderRoomWakeRow(*ui.Context, RoomWakeRowOpts)       {}
-func (h *fakeChatHost) RoomMemberName(string) string                         { return "" }
-func (h *fakeChatHost) HiveStart() HiveStart                                 { return nil }
-func (h *fakeChatHost) OpenRoom(string)                                      {}
+func (h *fakeChatHost) FlowStart() FlowStart                    { return h.flows }
+func (h *fakeChatHost) RenderRoomPane(RoomPaneOpts)             {}
+func (h *fakeChatHost) RenderRoomMemberLine(RoomMemberLineOpts) {}
+func (h *fakeChatHost) RenderRoomWakeRow(RoomWakeRowOpts)       {}
+func (h *fakeChatHost) RoomMemberName(string) string            { return "" }
+func (h *fakeChatHost) HiveStart() HiveStart                    { return nil }
+func (h *fakeChatHost) OpenRoom(string)                         {}
 
 func (h *fakeChatHost) Viewport() kit.ViewportProfile {
 	return kit.ViewportProfile{WindowW: 900, WindowH: 700, UsableW: 900, UsableH: 700}
 }
-func (h *fakeChatHost) AgentMotionDisabled(*ui.Context) bool { return true }
 func (h *fakeChatHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(0, t, p)
 }
@@ -157,21 +155,13 @@ func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool          { return
 func (h *fakeChatHost) GitPanel() *gitpanel.Controller                  { return nil }
 func (h *fakeChatHost) WireInspector() *wireinspector.Controller        { return nil }
 func (h *fakeChatHost) MainWindow() *mygo.Window                        { return nil }
-func (h *fakeChatHost) HeldKeys() ui.Modifiers                          { return 0 }
 func (h *fakeChatHost) WebLinkWorksOutside(string, string) bool         { return true }
 func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	h.openedInternal = append(h.openedInternal, [3]string{anchorBlockID, serverID, rawURL})
 	return true
 }
 func (h *fakeChatHost) SupportsHooksForServer(string, string) bool { return false }
-func (h *fakeChatHost) TouchHapticSelection(*ui.Context)           {}
-func (h *fakeChatHost) TouchHapticLight(*ui.Context)               {}
-func (h *fakeChatHost) TouchHapticSuccess(*ui.Context)             {}
-func (h *fakeChatHost) UseTouchUI(*ui.Context) bool                { return false }
-func (h *fakeChatHost) TouchControlSize(_ *ui.Context, std float32) float32 {
-	return std
-}
-func (h *fakeChatHost) ContentFontSize() float32 { return 14 }
+func (h *fakeChatHost) ContentFontSize() float32                   { return 14 }
 
 func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()

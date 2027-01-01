@@ -11,28 +11,16 @@ import (
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/ui/remotedesktop"
 	"kong/internal/ui/simdevices"
 	terminalui "kong/internal/ui/terminal"
-	threaddetails "kong/internal/ui/threaddetails"
 	"kong/internal/ui/workspace"
 	"kong/locales"
 )
 
 func (a *app) termClearIcon() kit.IconRef {
 	return terminalui.ClearIcon
-}
-
-func threaddetailsHeaderArgs(t *ui.Theme, p kit.Palette, tx locales.Messages, actionTone ui.Color, actionGap float32, canClosePane bool, leafW float32) threaddetails.HeaderActionsArgs {
-	return threaddetails.HeaderActionsArgs{
-		Theme:            t,
-		Palette:          p,
-		Tx:               tx,
-		HeaderActionTone: actionTone,
-		ActionGap:        actionGap,
-		CanClosePane:     canClosePane,
-		LeafW:            leafW,
-	}
 }
 
 func (h *workspaceHost) RootCompanionParentID(sessionID string) string {
@@ -57,8 +45,8 @@ func (h *workspaceHost) StartSideChat(chatBlockID, arg string) {
 func (h *workspaceHost) DraftSideChatPreviewSession(blockID string) (agentproto.Session, bool) {
 	return h.a.companion().DraftSideChatPreviewSession(blockID)
 }
-func (h *workspaceHost) RenderSideChatHeader(c *ui.Context, opts workspace.SideChatHeaderOpts) {
-	hdrArgs := companionui.HeaderArgs{
+func (h *workspaceHost) RenderSideChatHeader(opts workspace.SideChatHeaderOpts) {
+	args := companionui.HeaderArgs{
 		Palette:          opts.Pal,
 		Tones:            h.a.agentChatTones(opts.Theme, opts.Pal),
 		Tx:               opts.Tx,
@@ -70,14 +58,14 @@ func (h *workspaceHost) RenderSideChatHeader(c *ui.Context, opts workspace.SideC
 		ShowClose:        opts.ShowClose,
 	}
 	if opts.Sess.IsSideChat() {
-		h.a.companion().RenderSideChatHeader(c, hdrArgs)
+		h.a.companion().RenderSideChatHeader(args)
 		return
 	}
 	if ctrl := h.a.chatCtrl(); ctrl.AgentMayShowInList(opts.Sess) {
-		hdrArgs.InList = agentproto.InUserList(&opts.Sess)
-		hdrArgs.OnList = func() { ctrl.AgentSetSessionShowInSessions(opts.Sess.ID, !hdrArgs.InList) }
+		args.InList = agentproto.InUserList(&opts.Sess)
+		args.OnList = func() { ctrl.AgentSetSessionShowInSessions(opts.Sess.ID, !args.InList) }
 	}
-	h.a.companion().RenderHelperHeader(c, hdrArgs)
+	h.a.companion().RenderHelperHeader(args)
 }
 func (h *workspaceHost) FormatSubagentSessionTitle(sess agentproto.Session) string {
 	return companionui.FormatSubagentSessionTitle(sess)
@@ -86,8 +74,8 @@ func (h *workspaceHost) SubagentProviderIcon(sess agentproto.Session) kit.IconRe
 	return companionui.SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine())
 }
 
-func (h *workspaceHost) GitPanelRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32) {
-	h.a.gitPanel().RenderBlock(c, t, p, m, blockID, fadeContent, paneW)
+func (h *workspaceHost) GitPanelRenderBlock(t *ui.Theme, p kit.Palette, blockID string, paneW func() float32) {
+	h.a.gitPanel().RenderBlock(t, p, blockID, paneW)
 }
 func (h *workspaceHost) GitPanelRefreshPane(blockID string, force bool) {
 	h.a.gitPanel().RefreshPane(blockID, force)
@@ -120,13 +108,12 @@ func (h *workspaceHost) LastGitSummary(sid, root, baseRef string) kongrpc.FSGitS
 func (h *workspaceHost) DestroyPanelSelection(blockID string) {
 	h.a.chatCtrl().DestroyPanelSelection(blockID)
 }
-func (h *workspaceHost) AttachPanelSelectable(c *ui.Context, rpID string, source kit.TextSelectionSource, col ui.Element) {
-	h.a.chatCtrl().AttachPanelSelectable(c, rpID, source, col)
+func (h *workspaceHost) AttachPanelSelectable(rpID string, source kit.TextSelectionSource, col ui.Element) {
+	h.a.chatCtrl().AttachPanelSelectable(rpID, source, col)
 }
-func (h *workspaceHost) RenderPanelSelectionOverlay(c *ui.Context, host ui.Element, opts workspace.PanelSelectionOverlayOpts) {
-	h.a.chatCtrl().RenderPanelSelectionOverlay(c, host, chat.PanelSelectionOverlayArgs{
-		T: opts.Theme, P: opts.Pal, Tones: opts.Tones, Tx: opts.Tx,
-		Blk: opts.Blk, OwnerChat: opts.OwnerChat, SurfaceKey: opts.SurfaceKey,
+func (h *workspaceHost) RenderPanelSelectionOverlay(host ui.Element, opts workspace.PanelSelectionOverlayOpts) {
+	h.a.chatCtrl().RenderPanelSelectionOverlay(host, chat.PanelSelectionOverlayArgs{
+		Blk: opts.Blk, OwnerChat: opts.OwnerChat, Surface: live.Just(opts.SurfaceKey),
 	})
 }
 
@@ -136,15 +123,13 @@ func (h *workspaceHost) WireSupportsEngine(engine string) bool {
 func (h *workspaceHost) WireFetchTrace(sessionID string, force bool) {
 	h.a.wireInspector().FetchTrace(sessionID, force)
 }
-func (h *workspaceHost) WireRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
+func (h *workspaceHost) WireRenderBlock(t *ui.Theme, p kit.Palette, _ kit.UIMetrics, blk *kit.UIBlock, paneW func() float32) {
 	if blk == nil {
 		return
 	}
-	h.a.wireInspector().RenderBlock(c, t, p, m, wireinspector.BlockRef{
-		ID:             blk.ID,
-		SessionID:      blk.SessionID,
-		OwnerSessionID: blk.OwnerSessionID,
-	}, fadeContent, paneW)
+	h.a.wireInspector().RenderBlock(t, p, live.Of(func() wireinspector.BlockRef {
+		return wireinspector.BlockRef{ID: blk.ID, SessionID: blk.SessionID, OwnerSessionID: blk.OwnerSessionID}
+	}), paneW)
 }
 func (h *workspaceHost) CloseWireInspectorBlock(blk *kit.UIBlock) {
 	h.a.closeWireInspectorBlock(blk)
@@ -162,7 +147,7 @@ func (h *workspaceHost) BrowserNavigate(page any, rawURL string) {
 	h.a.subsystems.browser.Navigate(browserPage(page), rawURL)
 }
 func (h *workspaceHost) BrowserPageTitle(page any) string {
-	return browserPage(page).TabTitle(h.a.msg())
+	return browserPage(page).TabTitle(h.a.tx())
 }
 func (h *workspaceHost) BrowserPageURL(page any) string {
 	if p := browserPage(page); p != nil {
@@ -186,12 +171,13 @@ func (h *workspaceHost) BrowserPageStreams(page any) bool {
 func (h *workspaceHost) BrowserFindOpen(page any) bool {
 	return h.a.subsystems.browser.FindOpen(browserPage(page))
 }
-func (h *workspaceHost) BrowserRenderPanel(c *ui.Context, pageAny any, opts workspace.BrowserRenderOpts) any {
-	page := browserPage(pageAny)
-	if page == nil {
-		page = &browserui.PageSurface{}
+func (h *workspaceHost) BrowserRenderPanel(page *any, opts workspace.BrowserRenderOpts) {
+	pg := browserPage(*page)
+	if pg == nil {
+		pg = &browserui.PageSurface{}
+		*page = pg
 	}
-	h.a.subsystems.browser.RenderPanel(c, page, browserui.PanelOpts{
+	h.a.subsystems.browser.RenderPanel(pg, browserui.PanelOpts{
 		Theme:          opts.Theme,
 		Palette:        opts.Pal,
 		SecondaryTone:  opts.Tones.Secondary,
@@ -207,13 +193,12 @@ func (h *workspaceHost) BrowserRenderPanel(c *ui.Context, pageAny any, opts work
 		MonoFont:       opts.MonoFont,
 		DevServerPorts: opts.DevPorts,
 		PaneWidth:      opts.PaneWidth,
-		OnSyncSurface: func(_ *browserui.PageSurface) {
+		OnSyncSurface: func(*browserui.PageSurface) {
 			if opts.OnSync != nil {
 				opts.OnSync()
 			}
 		},
 	})
-	return page
 }
 
 func (h *workspaceHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
@@ -246,24 +231,8 @@ func (h *workspaceHost) SimDevPauseView(devViewAny any) {
 		h.a.subsystems.simDevices.EvalWebView(dv.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
 	}
 }
-func (h *workspaceHost) SimDevRenderPanelSurface(c *ui.Context, opts workspace.SimDevPanelSurfaceOpts) {
-	var dv *simdevices.SurfaceViewerState
-	if opts.DevView != nil {
-		dv, _ = (*opts.DevView).(*simdevices.SurfaceViewerState)
-		if dv == nil {
-			dv = &simdevices.SurfaceViewerState{}
-			*opts.DevView = dv
-		}
-	}
-	var dm *simdevices.SurfaceToolsDraftState
-	if opts.DevMenus != nil {
-		dm, _ = (*opts.DevMenus).(*simdevices.SurfaceToolsDraftState)
-		if dm == nil {
-			dm = &simdevices.SurfaceToolsDraftState{}
-			*opts.DevMenus = dm
-		}
-	}
-	h.a.subsystems.simDevices.RenderPanelSurface(c, simdevices.PanelSurfaceCtx{
+func (h *workspaceHost) SimDevRenderPanelSurface(opts workspace.SimDevPanelSurfaceOpts) {
+	h.a.subsystems.simDevices.RenderPanelSurface(simdevices.PanelSurfaceCtx{
 		Theme:     opts.Theme,
 		Palette:   opts.Pal,
 		Tones:     simdevices.ChatTones{Secondary: opts.Tones.Secondary, Tertiary: opts.Tones.Tertiary},
@@ -272,8 +241,8 @@ func (h *workspaceHost) SimDevRenderPanelSurface(c *ui.Context, opts workspace.S
 		RPID:      opts.RPID,
 		SurfaceID: opts.SurfID,
 		Title:     opts.Title,
-		View:      dv,
-		Menus:     dm,
+		View:      madeOnce[simdevices.SurfaceViewerState](opts.DevView),
+		Menus:     madeOnce[simdevices.SurfaceToolsDraftState](opts.DevMenus),
 		ThreadID:  opts.ThreadID,
 		AnchorID:  opts.AnchorID,
 		ServerID:  opts.ServerID,
@@ -337,13 +306,6 @@ func (h *workspaceHost) SimDevRefreshDetailAsync(targetAny any, force bool) {
 		if t != nil {
 			h.a.subsystems.simDevices.RefreshDetailAsync(t.ServerID, t.HostID, t.DeviceID, force)
 		}
-	}
-}
-func (h *workspaceHost) SimDevRefreshDetailFromView(devViewAny any, force bool) {
-	dv, _ := devViewAny.(*simdevices.SurfaceViewerState)
-	if dv != nil && dv.DeviceTarget != nil {
-		t := dv.DeviceTarget
-		h.a.subsystems.simDevices.RefreshDetailAsync(t.ServerID, t.HostID, t.DeviceID, force)
 	}
 }
 func (h *workspaceHost) SimDevNewTargetView(targetAny any, presentation string) any {
@@ -419,9 +381,9 @@ func (h *workspaceHost) RDIsActiveForBlock(chatBlockID string) bool {
 func (h *workspaceHost) RDOpenForBlock(chatBlockID string) {
 	h.a.remoteDesktop().OpenForBlock(chatBlockID)
 }
-func (h *workspaceHost) RDRenderEmbeddedSurface(c *ui.Context, opts workspace.RDEmbeddedSurfaceOpts) bool {
+func (h *workspaceHost) RDRenderEmbeddedSurface(opts workspace.RDEmbeddedSurfaceOpts) bool {
 	rd := h.a.remoteDesktop()
-	return rd.RenderEmbeddedSurface(c, remotedesktop.EmbeddedSurfaceOpts{
+	return rd.RenderEmbeddedSurface(remotedesktop.EmbeddedSurfaceOpts{
 		Palette:      opts.Pal,
 		Tx:           opts.Tx,
 		RightPanelID: opts.RPID,
@@ -453,4 +415,18 @@ func (h *workspaceHost) RDPauseIfEmbedded(rpID, surfID string) {
 }
 func (h *workspaceHost) RDCloseIfEmbedded(rpID, surfID string, release bool) {
 	h.a.remoteDesktop().CloseIfEmbedded(rpID, surfID, release)
+}
+
+// madeOnce is the state kept at the place that at names, made the first time it
+// is asked for, or nil without a place.
+func madeOnce[T any](at *any) *T {
+	if at == nil {
+		return nil
+	}
+	state, _ := (*at).(*T)
+	if state == nil {
+		state = new(T)
+		*at = state
+	}
+	return state
 }

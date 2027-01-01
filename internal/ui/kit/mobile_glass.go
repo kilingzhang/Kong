@@ -2,60 +2,60 @@ package kit
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// MobileFloatingPillOpts configures GPU Liquid Glass vs solid opaque pill chrome on mobile.
-type MobileFloatingPillOpts struct {
-	Palette       Palette
-	Radius        float32
-	Interactive   bool
-	Hovered       bool
-	Pressed       bool
-	Desktop       bool
-	GlassMaterial bool
+// pointed are the states of el, which is the look of btn or btn itself: what it
+// shows while a mouse is over btn, and while btn is pressed. Without a btn it
+// shows neither.
+func pointed(el, btn ui.Element) (hover, press func(...s.Attr) s.Attr) {
+	none := func(...s.Attr) s.Attr { return s.Of() }
+	switch {
+	case !btn.Valid():
+		return none, none
+	case el == btn:
+		return Hovered, s.Pressed
+	}
+	btn.Group()
+	if HasTouchPointer() {
+		return none, s.GroupPressed
+	}
+	return s.GroupHover, s.GroupPressed
 }
 
-// MobileLiquidGlassActive reports whether mobile floating chrome should render
-// with MyGo's GPU Liquid Glass material (plugins/glass) instead of opaque slabs.
-func MobileLiquidGlassActive(c *ui.Context, isDesktop, glassMaterial bool) bool {
-	if c == nil || !glassMaterial || (isDesktop && !phoneControls(c)) {
-		return false
+// pressed follows whether btn is pressed, for what is no style.
+func pressed(btn ui.Element) func() bool {
+	if !btn.Valid() {
+		return func() bool { return false }
 	}
-	prefs := c.Preferences()
-	return !prefs.ReduceTransparency && !prefs.HighContrast
+	on := ui.NewSignal(false)
+	btn.OnPress(on.Set)
+	return on.Get
 }
 
-// useShaderBackdropGlass reports whether mobile chrome should render through
-// MyGo's Metal GPU Liquid Glass material (plugins/glass). MyGo's Metal
-// renderer supports partial redraw with backdrop damage tracking (AddBackdrops)
-// and downsampled GPU blur on both macOS and iOS.
-func useShaderBackdropGlass(c *ui.Context, isDesktop bool) bool {
-	if c == nil {
-		return false
-	}
-	if !isDesktop {
-		return true
-	}
-	return c.Vibrancy() || phoneControls(c)
+// useShaderBackdropGlass reports whether glass is the renderer's own, which
+// bends and blurs what is under it, and no translucent color.
+func useShaderBackdropGlass() bool {
+	return !PlatformDesktop || here().phoneControls || ui.Untrack(ui.Current().Vibrancy().Get)
 }
 
 // ApplyMobileOverlayPaneGlass applies Liquid Frosted Glass to mobile/iPad
 // slide-over drawers, scrolled top bars, and overlays when Glass mode is active.
-func ApplyMobileOverlayPaneGlass(c *ui.Context, panel ui.Element, surface ui.Color, isDesktop, glassMaterial bool) bool {
+func ApplyMobileOverlayPaneGlass(panel ui.Element, surface s.Color) bool {
 	solid := surface
 	solid.A = 255
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
-		panel.Background(solid)
+	if !MobileGlassContextActive() {
+		panel.Style(s.Background(solid))
 		return false
 	}
-	t := c.Theme()
+	t := Theme()
 	tintAlpha := float32(0.32)
 	if t.Dark {
 		tintAlpha = 0.28
 	}
-	if !useShaderBackdropGlass(c, isDesktop) {
-		panel.Background(solid.Alpha(0.84))
+	if !useShaderBackdropGlass() {
+		panel.Style(s.Background(solid.Alpha(0.84)))
 		return true
 	}
 	panel.Material(glass.Glass{
@@ -68,21 +68,21 @@ func ApplyMobileOverlayPaneGlass(c *ui.Context, panel ui.Element, surface ui.Col
 
 // ApplyMobileTopBarFrostedGlass renders an iOS 26 progressive frosted glass veil
 // behind a floating top navigation bar so scrolled cards blur smoothly beneath it.
-func ApplyMobileTopBarFrostedGlass(c *ui.Context, bar ui.Element, surface ui.Color, isDesktop, glassMaterial bool) bool {
+func ApplyMobileTopBarFrostedGlass(bar ui.Element, surface s.Color) bool {
 	solid := surface
 	solid.A = 255
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
-		bar.Background(solid)
+	if !MobileGlassContextActive() {
+		bar.Style(s.Background(solid))
 		return false
 	}
-	if !useShaderBackdropGlass(c, isDesktop) {
-		bar.Background(solid.Alpha(0.86))
+	if !useShaderBackdropGlass() {
+		bar.Style(s.Background(solid.Alpha(0.86)))
 		return true
 	}
-	t := c.Theme()
+	t := Theme()
 	mask := ui.LinearGradient{
-		From:  ui.RGB(0, 0, 0),
-		To:    ui.RGBA(0, 0, 0, 0.35),
+		From:  s.RGB(0, 0, 0),
+		To:    s.RGBA(0, 0, 0, 0.35),
 		Angle: 180,
 	}
 	washTop := solid.Alpha(0.56)
@@ -92,257 +92,189 @@ func ApplyMobileTopBarFrostedGlass(c *ui.Context, bar ui.Element, surface ui.Col
 		washBot = solid.Alpha(0.22)
 	}
 	bar.Material(glass.Blur{Radius: 16, Mask: &mask}).
-		LinearGradient(ui.LinearGradient{
+		Style(ui.GradientFill(ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{
 				{Color: washTop, At: 0},
 				{Color: washBot, At: 1},
 			},
-		})
+		}))
 	return true
 }
 
-// MobileControlGlassOpts describes how a compact control should render its glass.
-type MobileControlGlassOpts struct {
-	Radius        float32
-	Interactive   bool
-	Pressed       bool
-	IsDesktop     bool
-	GlassMaterial bool
+// ControlGlassShadow is the shadow of ApplyMobileControlGlass.
+func ControlGlassShadow() s.BoxShadow {
+	return s.BoxShadow{Y: 3, Blur: 12, Color: s.RGBA(0, 0, 0, MapBoolFloat(IsDark(), 0.22, 0.055))}
 }
 
-// ApplyMobileControlGlass applies pure Apple iOS 26 Liquid Frosted Glass to
-// compact floating controls (search pills, segmented tracks, circular nav buttons)
-// with real Snell's-law bezel refraction, Gaussian frost blur, and specular rim.
-func ApplyMobileControlGlass(c *ui.Context, el ui.Element, p Palette, opts MobileControlGlassOpts) bool {
-	radius, interactive, pressed := opts.Radius, opts.Interactive, opts.Pressed
-	isDesktop, glassMaterial := opts.IsDesktop, opts.GlassMaterial
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
+// ApplyMobileControlGlass gives el, the look of a small control over what
+// scrolls, as a round button or a search field, clear glass with an edge of
+// light. btn, when given, is the button that it is the look of: the glass
+// gives under its press. It reports whether bars and sheets are of glass; el
+// gets nothing where they are not.
+func ApplyMobileControlGlass(el ui.Element, p Palette, radius float32, btn ui.Element) bool {
+	if !MobileGlassContextActive() {
 		return false
 	}
-	t := c.Theme()
-	tint := ui.Hex("#ffffff")
-	tintAlpha := float32(0.16)
-	borderCol := ui.RGBA(255, 255, 255, 0.52)
-	shadowAlpha := float32(0.055)
-	if t.Dark {
-		tint = p.SurfaceRaised
-		if tint.A == 0 {
-			tint = ui.Hex("#1a1e2e")
+	tint, deep := s.Hex("#ffffff"), s.Hex("#ffffff").Mix(p.Text, 0.08)
+	alpha, deepAlpha, solid := float32(0.16), float32(0.24), float32(0.76)
+	border := s.RGBA(255, 255, 255, 0.52)
+	if IsDark() {
+		if tint = p.SurfaceRaised; tint.A == 0 {
+			tint = s.Hex("#1a1e2e")
 		}
-		tintAlpha = 0.12
-		borderCol = ui.RGBA(255, 255, 255, 0.10)
-		shadowAlpha = 0.22
+		deep = tint.Mix(s.Hex("#ffffff"), 0.14)
+		alpha, deepAlpha, solid = 0.12, 0.22, 0.62
+		border = s.RGBA(255, 255, 255, 0.10)
 	}
-	if pressed {
-		if t.Dark {
-			tint = tint.Mix(ui.Hex("#ffffff"), 0.14)
-			tintAlpha = 0.22
-		} else {
-			tint = tint.Mix(p.Text, 0.08)
-			tintAlpha = 0.24
+	el.Style(s.Radius(radius), s.BorderWidth(0.5), s.BorderColor(border), s.Shadow(ControlGlassShadow()))
+	if !useShaderBackdropGlass() {
+		_, press := pointed(el, btn)
+		el.Style(s.Background(tint.Alpha(solid)), press(s.Background(deep.Alpha(solid))))
+		return true
+	}
+	held := pressed(btn)
+	el.MaterialFunc(func() ui.Material {
+		g := glass.Glass{Style: glass.Regular, Tint: tint.Alpha(alpha), Interactive: btn.Valid(), Clarity: 0.02}
+		if held() {
+			g.Tint = deep.Alpha(deepAlpha)
 		}
-	}
-	el.Radius(radius)
-	if useShaderBackdropGlass(c, isDesktop) {
-		el.Material(glass.Glass{
-			Style:       glass.Regular,
-			Tint:        tint.Alpha(tintAlpha),
-			Interactive: interactive,
-			Clarity:     0.02,
-		})
-	} else if t.Dark {
-		el.Background(tint.Alpha(0.62))
-	} else {
-		el.Background(tint.Alpha(0.76))
-	}
-	el.Border(0.5, borderCol).
-		Shadow(0, 3, 12, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		return g
+	})
 	return true
 }
 
-// ApplyMobileTintedOrbGlass applies translucent tinted Liquid Glass to a
-// floating primary action orb (e.g. the bottom dock '+' orb) so it refracts
-// underlying content around its curved rim and expands organically on press.
-func ApplyMobileTintedOrbGlass(c *ui.Context, el ui.Element, accent ui.Color, radius float32, pressed, isDesktop, glassMaterial bool) bool {
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
+// ApplyMobileTintedOrbGlass gives el, the look of the button btn, glass in the
+// accent color, as the round button that starts a chat has. It reports whether
+// bars and sheets are of glass; el gets nothing where they are not.
+func ApplyMobileTintedOrbGlass(el, btn ui.Element, accent s.Color, radius float32) bool {
+	if !MobileGlassContextActive() {
 		return false
 	}
-	tint := accent
-	tintAlpha := float32(0.84)
-	if c.Theme().Dark {
-		tintAlpha = 0.72
+	alpha := float32(0.84)
+	if IsDark() {
+		alpha = 0.72
 	}
-	if pressed {
-		tint = accent.Mix(ui.Hex("#000000"), 0.12)
-		tintAlpha = min(float32(0.92), tintAlpha+0.08)
+	deep := accent.Mix(s.Hex("#000000"), 0.12)
+	el.Style(s.Radius(radius), s.BorderWidth(0.75), s.BorderColor(accent.Mix(s.Hex("#ffffff"), 0.45).Alpha(0.72)), s.Shadow(s.BoxShadow{Y: 8, Blur: 22, Color: accent.Alpha(0.36)}))
+	if !useShaderBackdropGlass() {
+		_, press := pointed(el, btn)
+		el.Style(s.Background(accent.Alpha(0.92)), press(s.Background(deep.Alpha(0.92))))
+		return true
 	}
-	el.Radius(radius)
-	if useShaderBackdropGlass(c, isDesktop) {
-		el.Material(glass.Glass{
-			Style:       glass.Regular,
-			Tint:        tint.Alpha(tintAlpha),
-			Interactive: true,
-			Clarity:     0.0,
-		})
-	} else {
-		el.Background(tint.Alpha(0.92))
-	}
-	el.Border(0.75, accent.Mix(ui.Hex("#ffffff"), 0.45).Alpha(0.72)).
-		Shadow(0, 8, 22, 0, accent.Alpha(0.36))
+	held := pressed(btn)
+	el.MaterialFunc(func() ui.Material {
+		g := glass.Glass{Style: glass.Regular, Tint: accent.Alpha(alpha), Interactive: true}
+		if held() {
+			g.Tint = deep.Alpha(min(0.92, alpha+0.08))
+		}
+		return g
+	})
 	return true
 }
 
-// ApplyMobileFloatingPillGlass applies pure GPU Liquid Frosted Glass (light
-// optical glaze so Snell's-law refraction, blur, and rim highlights stay vivid)
-// when mobile Glass mode is active, otherwise using ApplyPillSurfaceSolid.
-func ApplyMobileFloatingPillGlass(c *ui.Context, el ui.Element, o MobileFloatingPillOpts) bool {
-	if !MobileLiquidGlassActive(c, o.Desktop, o.GlassMaterial) {
-		ApplyPillSurfaceSolid(el, c, o.Palette, o.Radius, o.Hovered, o.Pressed, o.GlassMaterial)
+// FloatingPillShadow is the shadow of ApplyMobileFloatingPillGlass.
+func FloatingPillShadow() s.BoxShadow {
+	dark := IsDark()
+	switch {
+	case !MobileGlassContextActive():
+		return pillShadow(dark)
+	case useShaderBackdropGlass():
+		return s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, MapBoolFloat(dark, 0.38, 0.11))}
+	}
+	return s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, MapBoolFloat(dark, 0.34, 0.11))}
+}
+
+// ApplyMobileFloatingPillGlass gives el, a pill that floats over a phone's page,
+// glass clear enough to see what passes under it, or the solid look of
+// ApplyPillSurfaceSolid where bars and sheets are not of glass. btn, when given,
+// is the button that it is the look of. It reports whether it is of glass.
+func ApplyMobileFloatingPillGlass(el ui.Element, p Palette, radius float32, btn ui.Element) bool {
+	if !MobileGlassContextActive() {
+		ApplyPillSurfaceSolid(el, p, radius, btn)
 		return false
 	}
-	t := c.Theme()
-	tint := ui.Hex("#ffffff")
-	if t.Dark {
-		tint = o.Palette.SurfaceRaised
-		if tint.A == 0 {
-			tint = o.Palette.Canvas
+	dark := IsDark()
+	tint := s.Hex("#ffffff")
+	if dark {
+		if tint = p.SurfaceRaised; tint.A == 0 {
+			tint = p.Canvas
 		}
 	}
 	tint.A = 255
-	if !useShaderBackdropGlass(c, o.Desktop) {
-		alpha := float32(0.78)
-		shadowAlpha := float32(0.11)
-		borderCol := ui.RGBA(255, 255, 255, 0.78)
-		topTint := tint.Mix(ui.Hex("#ffffff"), 0.16)
-		botTint := tint
-		if t.Dark {
-			alpha = 0.68
-			shadowAlpha = 0.34
-			borderCol = ui.RGBA(255, 255, 255, 0.12)
-			topTint = tint.Mix(ui.Hex("#ffffff"), 0.06)
+	if !useShaderBackdropGlass() {
+		alpha, border := float32(0.78), s.RGBA(255, 255, 255, 0.78)
+		top := tint.Mix(s.Hex("#ffffff"), 0.16)
+		if dark {
+			alpha, border = 0.68, s.RGBA(255, 255, 255, 0.12)
+			top = tint.Mix(s.Hex("#ffffff"), 0.06)
 		}
-		if o.Pressed {
-			topTint = topTint.Mix(o.Palette.Text, 0.08)
-			botTint = botTint.Mix(o.Palette.Text, 0.08)
+		fill := func(top, foot s.Color) s.Attr {
+			return ui.GradientFill(ui.LinearGradient{Angle: 180, From: top.Alpha(alpha), To: foot.Alpha(alpha)})
 		}
-		el.Radius(o.Radius).
-			LinearGradient(ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: topTint.Alpha(alpha), At: 0},
-					{Color: botTint.Alpha(alpha), At: 1},
-				},
-			}).
-			Border(0.5, borderCol).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		_, press := pointed(el, btn)
+		el.Style(s.Radius(radius), s.BorderWidth(0.5), s.BorderColor(border), s.Shadow(FloatingPillShadow()),
+			fill(top, tint), press(fill(top.Mix(p.Text, 0.08), tint.Mix(p.Text, 0.08))))
 		return true
 	}
-	// Pure iOS 26 Liquid Glass: keep Tint light (10-14%) so glass.metal's
-	// frosted tone curve, lens bezel refraction, and top/bottom crystal rim
-	// stay crisp and luminous over scrolling content.
-	tintAlpha := float32(0.14)
-	shadowAlpha := float32(0.11)
-	borderCol := ui.RGBA(255, 255, 255, 0.76)
-	if t.Dark {
-		tintAlpha = 0.10
-		shadowAlpha = 0.38
-		borderCol = ui.RGBA(255, 255, 255, 0.13)
+	// The tint stays light, so that the bend at the rim and the light on it stay
+	// crisp over what scrolls.
+	alpha, border := float32(0.14), s.RGBA(255, 255, 255, 0.76)
+	if dark {
+		alpha, border = 0.10, s.RGBA(255, 255, 255, 0.13)
 	}
-	if o.Pressed {
-		tint = tint.Mix(o.Palette.Text, 0.10)
-		tintAlpha += 0.08
-	}
-	el.Radius(o.Radius).
-		Material(glass.Glass{
-			Style:       glass.Regular,
-			Tint:        tint.Alpha(tintAlpha),
-			Interactive: o.Interactive,
-			Clarity:     0.0,
-		}).
-		Border(0.5, borderCol).
-		Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+	held := pressed(btn)
+	el.Style(s.Radius(radius), s.BorderWidth(0.5), s.BorderColor(border), s.Shadow(FloatingPillShadow())).
+		MaterialFunc(func() ui.Material {
+			g := glass.Glass{Style: glass.Regular, Tint: tint.Alpha(alpha), Interactive: btn.Valid()}
+			if held() {
+				g.Tint = tint.Mix(p.Text, 0.10).Alpha(alpha + 0.08)
+			}
+			return g
+		})
 	return true
 }
 
-// RenderPhoneLiquidBackdrop paints a restrained, luminous atmospheric canvas
-// behind phone pages in Glass mode so Liquid Frosted Glass pills, bars, and
-// translucent cards catch subtle optical depth and refraction across the screen.
-func RenderPhoneLiquidBackdrop(c *ui.Context, key string, dark bool, p Palette, glassMaterial bool) {
-	if c == nil || !glassMaterial {
-		return
-	}
-	prefs := c.Preferences()
-	if prefs.ReduceTransparency || prefs.HighContrast {
+// RenderPhoneLiquidBackdrop paints a quiet wash of color behind a phone's page
+// where its bars are of glass, for them to have something to bend.
+func RenderPhoneLiquidBackdrop(dark bool, p Palette) {
+	if !MobileGlassContextActive() {
 		return
 	}
 	base := PhonePageCanvas(dark, p)
 	primary, secondary, tertiary := PixelAccents(dark, p)
-	topWash := base.Mix(secondary, 0.065)
-	midWash := base.Mix(tertiary, 0.045)
-	botWash := base.Mix(primary, 0.06)
+	top, mid, foot := base.Mix(secondary, 0.065), base.Mix(tertiary, 0.045), base.Mix(primary, 0.06)
 	if dark {
-		topWash = base.Mix(secondary, 0.12)
-		midWash = base.Mix(tertiary, 0.07)
-		botWash = base.Mix(primary, 0.10)
+		top, mid, foot = base.Mix(secondary, 0.12), base.Mix(tertiary, 0.07), base.Mix(primary, 0.10)
 	}
-	topWash.A, midWash.A, botWash.A = 255, 255, 255
-	ui.Box(c.Key(key)).Absolute().Fill().ZIndex(0).PassThrough().AccessHidden(true).
-		LinearGradient(ui.LinearGradient{
-			Angle: 155,
-			Stops: []ui.GradientStop{
-				{Color: topWash, At: 0},
-				{Color: midWash, At: 0.52},
-				{Color: botWash, At: 1},
-			},
-		})
+	top.A, mid.A, foot.A = 255, 255, 255
+	ui.Box().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(0), ui.GradientFill(ui.LinearGradient{
+		Angle: 155,
+		Stops: []ui.GradientStop{{Color: top, At: 0}, {Color: mid, At: 0.52}, {Color: foot, At: 1}},
+	})).PassThrough(true).AccessHidden(true)
 }
 
-// RenderMobileTopScrollEdge draws an iOS-style scroll edge fade along the top of a scroll viewport.
-func RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32, isDesktop, glassMaterial bool) {
-	RenderMobileTopScrollEdgeOpacity(c, key, bg, height, 1, isDesktop, glassMaterial)
-}
-
-// RenderMobileTopScrollEdgeOpacity draws an iOS-style progressive frosted blur
-// + soft scroll edge fade along the top of a scroll viewport so cards dissolve
-// smoothly into the floating top bar as they scroll beneath it.
-func RenderMobileTopScrollEdgeOpacity(c *ui.Context, key string, bg ui.Color, height, opacity float32, isDesktop, glassMaterial bool) {
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) || height <= 0 || opacity <= 0.01 {
+// RenderMobileTopScrollEdge lets what scrolls dissolve under the top edge of its
+// place, where bars are of glass. It is height tall.
+func RenderMobileTopScrollEdge(bg s.Color, height float32) {
+	if !MobileGlassContextActive() || height <= 0 {
 		return
 	}
-	solid := bg
-	solid.A = 255
-	op := min(float32(1), opacity)
-	if useShaderBackdropGlass(c, isDesktop) {
-		mask := ui.LinearGradient{
-			From:  ui.RGB(0, 0, 0),
-			To:    ui.Transparent,
-			Angle: 180,
-		}
-		blurBox := ui.Box(c.Key(key + "-blur")).Absolute().Top(0).Left(0).Right(0).Height(height).ZIndex(7).
-			PassThrough().AccessHidden(true).
-			Material(glass.Blur{Radius: 12 * op, Mask: &mask})
-		if op < 0.995 {
-			blurBox.Opacity(op)
-		}
+	bg.A = 255
+	edge := s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(height), s.ZIndex(7))
+	if useShaderBackdropGlass() {
+		mask := ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 180}
+		ui.Box().Style(edge).PassThrough(true).AccessHidden(true).Material(glass.Blur{Radius: 12, Mask: &mask})
 	}
-	box := ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Height(height).ZIndex(7).
-		PassThrough().AccessHidden(true).
-		Material(glass.ScrollEdge{Hard: false, Bottom: false, Background: solid})
-	if op < 0.995 {
-		box.Opacity(op)
-	}
+	ui.Box().Style(edge).PassThrough(true).AccessHidden(true).Material(glass.ScrollEdge{Background: bg})
 }
 
-// RenderMobileBottomScrollEdge draws a soft iOS-style scroll edge fade along the
-// bottom edge behind floating chrome so scrolled cards recede smoothly under the dock.
-func RenderMobileBottomScrollEdge(c *ui.Context, key string, bg ui.Color, height float32, isDesktop, glassMaterial bool) {
-	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) || height <= 0 {
+// RenderMobileBottomScrollEdge does so at the lower edge, under a floating bar.
+func RenderMobileBottomScrollEdge(bg s.Color, height float32) {
+	if !MobileGlassContextActive() || height <= 0 {
 		return
 	}
-	solid := bg
-	solid.A = 255
-	ui.Box(c.Key(key)).Absolute().Bottom(0).Left(0).Right(0).Height(height).ZIndex(7).
-		PassThrough().AccessHidden(true).
-		Material(glass.ScrollEdge{Hard: false, Bottom: true, Background: solid})
+	bg.A = 255
+	ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(height), s.ZIndex(7)).
+		PassThrough(true).AccessHidden(true).Material(glass.ScrollEdge{Bottom: true, Background: bg})
 }

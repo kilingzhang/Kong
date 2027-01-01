@@ -96,7 +96,7 @@ func newHelpersApp(t *testing.T) *devicePair {
 	d.gw.Handle("agent.session.show_in_sessions", func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil })
 	d.livesOnBuildBox(asking)
 	d.a.prefs.Interface.ThreadDetailsOpen = true
-	d.tt.SetSize(1440, 860)
+	d.tt.Resize(1440, 860)
 	d.settle()
 	return d
 }
@@ -119,7 +119,7 @@ func (d *devicePair) besideChat(id string) bool {
 
 func TestTheCardOfAChatListsItsHelpers(t *testing.T) {
 	d := newHelpersApp(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	if err := d.tt.Click("Working"); err != nil {
 		t.Log("Working is open or empty: ", err)
 	}
@@ -180,7 +180,7 @@ func TestTheCardOfAChatListsItsHelpers(t *testing.T) {
 // gets no row for it.
 func TestAnArchivedHelperOpensFromTheCard(t *testing.T) {
 	d := newHelpersApp(t)
-	d.press(ui.RoleButton, d.a.msg().HelpersFinished())
+	d.press(ui.RoleButton, d.a.tx().HelpersFinished())
 	d.shows("Compare two parsers")
 	d.press(ui.RoleButton, "Compare two parsers")
 	d.until("the helper beside its chat", func() bool {
@@ -195,7 +195,7 @@ func TestAnArchivedHelperOpensFromTheCard(t *testing.T) {
 // pressing the row opens the question, on whichever computer it is.
 func TestARowLeadsToTheQuestionOfItsHelper(t *testing.T) {
 	d := newHelpersApp(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.press(ui.RoleButton, "Another chat")
 	if d.blk.SessionID != "sess-other" {
 		t.Fatalf("the pane shows %s", d.blk.SessionID)
@@ -216,7 +216,7 @@ func TestARowLeadsToTheQuestionOfItsHelper(t *testing.T) {
 // Five hundred helpers change neither the rows nor what the card draws.
 func TestManyHelpersAreAFewLines(t *testing.T) {
 	d := newHelpersApp(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	rows := func() (n int) {
 		for _, node := range d.tt.AccessAll() {
 			if node.Role == ui.RoleButton && node.Bounds.X < 100 && node.Bounds.W > 150 {
@@ -263,8 +263,8 @@ func TestManyHelpersAreAFewLines(t *testing.T) {
 // back is one press each.
 func TestHelpersOnThePhone(t *testing.T) {
 	d := newHelpersApp(t)
-	tx := d.a.msg()
-	d.tt.SetSize(390, 844)
+	tx := d.a.tx()
+	d.tt.Resize(390, 844)
 	d.settle()
 	showAllPhoneSessions(d.a)
 	d.settle()
@@ -297,7 +297,7 @@ func TestHelpersOnThePhone(t *testing.T) {
 // what a helper works for.
 func TestHelpersInCompactRowsAndSearch(t *testing.T) {
 	d := newHelpersApp(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.press(ui.RoleButton, tx.SidebarRowsCompact())
 	d.showsNot("2/3") // the question takes the room
 	d.snapshot("helpers-compact")
@@ -319,7 +319,7 @@ func TestTheCardOfARunListsTheEarlierOnes(t *testing.T) {
 		return sess
 	}
 	d := newDevicePairWith(t, nil, sentSession("sess-other", deviceTestProj, "Another chat", ""), run("run-1", 49*time.Hour), run("run-2", 25*time.Hour), run("run-3", time.Hour))
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.gw.Handle("agent.scheduled_tasks.list", func(context.Context, string, json.RawMessage) (any, error) {
 		return agentproto.ScheduledTaskListResult{Tasks: []agentproto.ScheduledTask{{ID: "nightly", Title: "Report every night", Enabled: true, ProjectID: deviceTestProj}}, TimeZone: "UTC"}, nil
 	})
@@ -332,7 +332,7 @@ func TestTheCardOfARunListsTheEarlierOnes(t *testing.T) {
 		return map[string]any{"archived_sessions": []agentproto.Session{old}, "total": 1}, nil
 	})
 	d.a.prefs.Interface.ThreadDetailsOpen = true
-	d.tt.SetSize(1440, 860)
+	d.tt.Resize(1440, 860)
 	d.settle()
 	d.press(ui.RoleButton, tx.SidebarScheduledShelf())
 	rows := 0

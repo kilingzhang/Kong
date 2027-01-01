@@ -4,346 +4,218 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
-	p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	dark := c.Theme().Dark
-	if st.lastQReqID != req.ID {
-		st.lastQReqID = req.ID
-		st.lastQIdx = draft.questionIdx()
-		st.qSwitchAt = time.Time{}
-	} else if st.lastQIdx != draft.questionIdx() {
-		st.lastQIdx = draft.questionIdx()
-		if !disableMotion {
-			st.qSwitchAt = c.Now()
-		} else {
-			st.qSwitchAt = time.Time{}
-		}
-	}
-
-	qAlpha := float32(1)
-	if !disableMotion && !st.qSwitchAt.IsZero() {
-		raw := float32(c.Now().Sub(st.qSwitchAt).Seconds() / 0.14)
-		if raw >= 1 {
-			st.qSwitchAt = time.Time{}
-		} else {
-			if raw < 0 {
-				raw = 0
-			}
-			inv := 1 - raw
-			qAlpha = 1 - inv*inv*inv
-			c.AnimationFrame()
-		}
-	}
-
-	ui.Column(c.Key("req-ui-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		if len(req.Questions) > 0 {
-			qIdx := draft.clampQuestionIdx(len(req.Questions))
-			q := req.Questions[qIdx]
-			draft.ensureDraftAnswers()
-			draft.ensureOtherSelected()
-			draft.ensureOtherText()
-
-			qCol := ui.Column(c.Key("req-q-panel-" + strconv.Itoa(qIdx))).FillWidth().Gap(7).MinWidth(0)
-			if qAlpha < 0.999 {
-				qCol.Opacity(qAlpha)
-			}
-			qCol.Children(func() {
-				_, _, qPrimary, qRail := ctrl.translatedQuestionDisplay(rc.TransView, qIdx, q)
-				if qPrimary != "" || q.Optional {
-					ui.Column(c.Key("req-q-title-wrap-" + req.ID + "-" + q.ID)).FillWidth().MinWidth(0).Children(func() {
-						ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-							if qPrimary != "" {
-								if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-									BlockID: rc.BlockID, Source: qPrimary, Style: AgentMarkdownChatStyle,
-								}); ok {
-									md.Grow(1).Shrink(1).MinWidth(0)
-								} else {
-									ui.Text(c, cleanAgentLabel(qPrimary)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Shrink(1).MinWidth(0)
-								}
-							}
-							if q.Optional {
-								kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
-							}
-						})
-						ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-							Theme:     rc.Theme,
-							Palette:   p,
-							Tones:     tones,
-							BlockID:   rc.BlockID,
-							Key:       "req-q-title-tr-" + req.ID + "-" + q.ID,
-							RailZh:    qRail,
-							RailGap:   3,
-							Style:     AgentMarkdownChatStyle,
-							RailStyle: AgentMarkdownChatStyle,
-						})
+// form is what a server of tools wants from the user: to fill in some fields, to
+// open a page, or only to agree.
+func (cd card) form() {
+	fields := cd.req.ElicitationFields
+	box := ui.Column().Key("form-"+cd.req.ID).Focusable().Role(ui.RoleRegion).Label(cd.tx.AgentReqMcpTitle()).
+		Style(cd.docked(), s.Padding(12, 14), s.Gap(10))
+	line := func() { ui.Box().Style(s.Height(0.5), s.Width(s.Fill), s.Background(cd.tones.CardBorder)) }
+	box.Children(func() {
+		cd.formHead()
+		if len(fields) > 0 {
+			line()
+			ui.ScrollView().ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(cd.tones)).
+				Style(s.Width(s.Fill), s.MinWidth(0), live.Style(func() s.Attr { return s.MaxHeight(cd.formRoom()) })).
+				Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(2, 8, 4, 0), s.MinWidth(0)).Children(func() {
+						for i, f := range fields {
+							cd.formField(i, f)
+						}
 					})
-				}
+				})
+		}
+		line()
+		cd.formFoot(len(fields) > 0)
+	})
+	no := cd.decline
+	if len(fields) > 0 {
+		no = cd.cancel
+	}
+	cd.keys(box, cd.agree, no)
+}
 
-				if len(q.Options) > 0 || q.AllowsTypedAnswer() {
-					ctrl.renderUserInputOptionsList(c, rc)
-				}
+func (cd card) cancel() { cd.answer(agentproto.RequestDecision{Action: "cancel"}) }
 
-				if draft.otherSelected(q.ID) || len(q.Options) == 0 {
-					ph := tx.AgentReqOtherPlaceholder()
-					if q.IsSecret {
-						ph = tx.AgentReqSecretPlaceholder()
-					}
-					val := draft.otherText(q.ID)
-					inputBox := ui.Row(c.Key("q-other-box-"+q.ID)).FillWidth().Padding(6, 9).Radius(8).
-						AlignItems(ui.Center).MinWidth(0)
-					kit.AgentTrayFieldSurface(inputBox, dark, p, tones, false, false)
-					inputBox.Children(func() {
-						in := ui.TextInputBase(c.Key("q-other-in"), &val).
-							Bind(&st.otherInputHandle).
-							FillWidth().MinWidth(0).
-							FontSize(kit.FontBody).TextColor(p.Text).
-							Placeholder(ph).PlaceholderColor(tones.Tertiary).
-							Label(ph)
-						if q.IsSecret {
-							in.Password()
-						}
-						if st.wantFocusOther {
-							st.wantFocusOther = false
-							st.otherInputHandle.Focus(c)
-						}
-						if in.Focused() {
-							inputBox.Border(1, surf.ComposerFocusEdge)
-						}
-						in.OnChange(func() {
-							draft.setOtherText(q.ID, val)
-						})
-						in.OnSubmit(func() {
-							draft.setOtherText(q.ID, val)
-							if submitting {
-								return
-							}
-							if draft.questionIdx() < len(req.Questions)-1 {
-								draft.setQuestionIdx(draft.questionIdx() + 1)
-								return
-							}
-							answers := BuildUserInputAnswers(req, draft)
-							st.triggerBurst(c, disableMotion)
-							ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-								Action:             "accept",
-								Answers:            answers,
-								HandlerAttribution: "user",
-							})
-						})
-						in.OnTextKey(func(k ui.TextKey) bool {
-							if k.Key == ui.KeyEscape {
-								ctrl.host.FocusComposer(c, rc.BlockID)
-								return true
-							}
-							return false
-						})
-					})
-				}
+// agree sends the form, once it is filled in as it should be.
+func (cd card) agree() {
+	if !cd.formReady() {
+		return
+	}
+	d := agentproto.RequestDecision{Action: "accept"}
+	if len(cd.req.ElicitationFields) > 0 {
+		d.Answers = buildMcpFormAnswers(cd.req, cd.draft())
+	}
+	cd.allow(d)
+}
+
+func (cd card) formReady() bool { return isMcpFormValid(cd.tx, cd.req, cd.draft()) }
+
+// beyondForm is how much of a window's height is taken by all but the fields of
+// a form: the title bar, the rest of the card and the message box below it.
+const beyondForm = 400
+
+// formRoom is how high the fields may get before they scroll.
+func (cd card) formRoom() float32 {
+	if vp := cd.host.Viewport(); vp.DockedComposer && vp.IsCompactOrShort() {
+		if vp.KeyboardOpen {
+			return 132
+		}
+		return 180
+	}
+	if h := ui.Current().Size().Get().Height; h > 0 {
+		return min(340, max(140, h-beyondForm))
+	}
+	return 340
+}
+
+func (cd card) formHead() {
+	p, tones, req := cd.p, cd.tones, cd.req
+	server := strings.TrimSpace(req.ServerName)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(24), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.Shrink(1), s.MinWidth(120)).Children(func() {
+				kit.ExtensionIcon.StandardView(p.Accent).Style(s.NoShrink(true))
+				ui.Text(cd.tx.AgentReqMcpTitle()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text),
+					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1))
+				cd.translationState()
 			})
+			live.Show(func() bool { return cd.fromHelper() || server != "" || req.ForwardedToDispatcher || cd.queue() > 1 }, func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true), s.NoShrink(true)).Children(func() {
+					cd.helper()
+					if server != "" {
+						ui.Box().Style(s.Padding(2, 8), s.Radius(6), s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder), s.NoShrink(true)).Children(func() {
+							ui.Text(server).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary), s.SingleLine(true))
+						})
+					}
+					if req.ForwardedToDispatcher {
+						kit.AgentReqPillBadge(p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, cd.tx.AgentReqForwardedDispatcher(), false)
+					}
+					cd.count()
+				})
+			})
+		})
+		if strings.TrimSpace(req.Reason) != "" {
+			cd.reason(kit.FontBody)
 		}
-
-		ctrl.renderUserInputFooter(c, rc)
+		if len(req.PushHooks) > 0 {
+			cd.warning(cd.tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))
+		}
+		if address := strings.TrimSpace(req.ElicitationURL); address != "" {
+			cd.page(address)
+		}
 	})
 }
 
-func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCtx) {
-	p, tones, surf, tx, draft, st, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.Submitting, rc.DisableMotion
-	dark := c.Theme().Dark
-	qIdx := draft.clampQuestionIdx(len(req.Questions))
-	q := req.Questions[qIdx]
-	selectedAns := draft.answersFor(q.ID)
-	otherSelected := draft.otherSelected(q.ID) || len(q.Options) == 0
-	sc := ui.Scroll(c.Key("q-opts-scroll-"+q.ID)).FillWidth().MaxHeight(200).
-		TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
-		ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
-	sc.Children(func() {
-		ui.Column(c.Key("req-q-opts")).FillWidth().Gap(5).MinWidth(0).Children(func() {
-			renderOptionRow := func(key string, num int, title, titleRail, desc, descRail, preview string, selected bool, onPick func()) {
-				rowBtn := ui.ButtonBase(c.Key(key)).FillWidth().
-					Padding(7, 9).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
-					Label(title).AccessSelected(selected).Disabled(submitting)
-				if selected {
-					rowBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.55))
-				} else {
-					kit.AgentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
-				}
-				if !submitting && rowBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-					rowBtn.Scale(0.96, 0.96)
-				}
-				rowBtn.Children(func() {
-					numBox := ui.Box(c).Size(19, 19).Radius(5).Center().Shrink(0)
-					if selected {
-						numBox.Background(p.Accent).Children(func() {
-							ui.Text(c, strconv.Itoa(num)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-								FontFeatures("tnum").TextColor(p.AccentOnSolid).SingleLine()
-						})
-					} else {
-						numBox.Background(p.Canvas).Border(0.5, tones.CardBorder).Children(func() {
-							ui.Text(c, strconv.Itoa(num)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-								FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-						})
-					}
-					ui.Column(c.Key(key + "-txt")).Grow(1).Shrink(1).Gap(2).MinWidth(0).Children(func() {
-						ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-							Theme:       rc.Theme,
-							Palette:     p,
-							Tones:       tones,
-							BlockID:     rc.BlockID,
-							Key:         key + "-title",
-							Primary:     title,
-							RailZh:      titleRail,
-							Style:       AgentMarkdownChatStyle,
-							RailStyle:   AgentMarkdownCardStyle,
-							PrimaryTone: p.Text,
-							PrimarySize: 12.5,
-							PrimaryWt:   500,
-						})
-						if strings.TrimSpace(desc) != "" {
-							ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-								Theme:       rc.Theme,
-								Palette:     p,
-								Tones:       tones,
-								BlockID:     rc.BlockID,
-								Key:         key + "-desc",
-								Primary:     desc,
-								RailZh:      descRail,
-								Style:       AgentMarkdownCardStyle,
-								RailStyle:   AgentMarkdownCardStyle,
-								PrimaryTone: tones.Secondary,
-								PrimarySize: 11,
-							})
-						}
-						if prev := strings.TrimSpace(preview); prev != "" {
-							ui.Text(c, prev).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).
-								TextColor(tones.Secondary).FillWidth().MinWidth(0)
-						}
-					})
-					if selected {
-						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-					}
-				})
-				rowBtn.OnClick(onPick)
-			}
-
-			for i, opt := range q.Options {
-				idx := i
-				choice := opt
-				isSel := !otherSelected && len(selectedAns) > 0 && selectedAns[0] == choice.Label
-				labelPrimary, labelRail, descPrimary, descRail := ctrl.translatedOptionDisplay(rc.TransView, qIdx, q, idx, choice)
-				renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, labelPrimary, labelRail, descPrimary, descRail, choice.Preview, isSel, func() {
-					draft.setOtherSelected(q.ID, false)
-					if isSel && q.Optional {
-						draft.setAnswers(q.ID, nil)
-					} else {
-						draft.setAnswers(q.ID, []string{choice.Label})
-					}
-				})
-			}
-
-			if q.AllowsTypedAnswer() && len(q.Options) > 0 {
-				renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", "", "", "", otherSelected, func() {
-					draft.setOtherSelected(q.ID, true)
-					draft.setAnswers(q.ID, nil)
-					st.wantFocusOther = true
-				})
-			}
-		})
+// page is the address of the page the server wants the user to open.
+func (cd card) page(address string) {
+	p, tones := cd.p, cd.tones
+	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8, 6, 10), s.Gap(8), s.Radius(8), s.Background(p.SurfaceSubtle),
+		s.BorderWidth(0.5), s.BorderColor(tones.CardBorder), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+		kit.GlobeIcon.StandardView(tones.Secondary).Style(s.NoShrink(true))
+		ui.Text(address).Style(s.Font(cd.mono), s.FontSize(cd.host.ScaledCardMonoFont(kit.FontCaption)), s.TextColor(p.Text),
+			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+		open := ui.ButtonBase().Label(cd.tx.AgentReqOpenURL()).
+			OnClick(func() { cd.host.OpenInternalBrowserURL(cd.blockID, cd.session(), address) }).
+			Style(s.Height(24), s.Padding(0, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(p.Canvas.Mix(p.Text, 0.04)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder), cd.quiet()).
+			Children(func() {
+				ui.Text(cd.tx.AgentReqOpenURL()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true))
+				kit.ExternalOpenIcon.StandardView(tones.Secondary).Style(s.NoShrink(true))
+			})
+		kit.ApplyInteractivePressScale(open, 0.96, 1, false)
 	})
 }
 
-func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
-	p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	dark := c.Theme().Dark
-	ui.Row(c.Key("req-q-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
-			Palette: p, Surface: surf,
-			Key: "q-cancel", Label: tx.AgentReqCancel(),
-			Disabled: submitting, DisableMotion: disableMotion,
-			OnClick: func() {
-				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-					Action:             "cancel",
-					HandlerAttribution: "user",
-				})
-			},
-		}).Margin(0, 0, 0, -7)
-		cancelBtn.Children(func() {
-			ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
-		})
+// formButton is one of the buttons under a form. A look with a ground of its
+// own stays under the pointer's.
+func (cd card) formButton(label string, side float32, ink s.Color, do, more func(), look ...s.Attr) ui.Element {
+	btn := ui.ButtonBase().Label(label).OnClick(do).Group().
+		Style(s.Height(touchSize(28)), s.Padding(0, side), s.Radius(8), s.Gap(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Style(look...)
+	btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+		if more != nil {
+			more()
+		}
+	})
+	return btn
+}
 
-		ui.Row(c.Key("req-q-nav")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if len(req.Questions) > 1 {
-				prevDisabled := submitting || draft.questionIdx() <= 0
-				prevBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf,
-					Key: "q-prev", Label: tx.AgentReqPrev(),
-					Disabled: prevDisabled, DisableMotion: disableMotion,
-					OnClick: func() {
-						if draft.questionIdx() > 0 {
-							draft.setQuestionIdx(draft.questionIdx() - 1)
-						}
-					},
-				})
-				prevBtn.Children(func() {
-					fg := p.Text
-					if prevDisabled {
-						fg = tones.Secondary.Alpha(0.62)
-					}
-					kit.BackIcon.StandardView(c, fg).Shrink(0)
-					ui.Text(c, tx.AgentReqPrev()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-				})
-			}
-
-			if len(req.Questions) > 1 && draft.questionIdx() < len(req.Questions)-1 {
-				nextBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf,
-					Key: "q-next", Label: tx.AgentReqNext(),
-					Primary: true, Disabled: submitting, DisableMotion: disableMotion,
-					OnClick: func() {
-						if draft.questionIdx() < len(req.Questions)-1 {
-							draft.setQuestionIdx(draft.questionIdx() + 1)
-						}
-					},
-				})
-				nextBtn.Children(func() {
-					ui.Text(c, tx.AgentReqNext()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
-					kit.ForwardIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
-				})
+func (cd card) formFoot(fill bool) {
+	live.From(live.Of(cd.busy), func(busy bool) {
+		p, tones, tx := cd.p, cd.tones, cd.tx
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			if fill {
+				no := cd.formButton(tx.AgentReqCancel(), 10, tones.Secondary, func() {
+					kit.PlayTouchHapticLight()
+					cd.cancel()
+				}, cd.escapeKey, cd.quiet()).Disabled(busy)
+				kit.ApplyTouchPressScale(no, 0.95, false)
 			} else {
-				subBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf,
-					Key: "q-submit", Label: tx.AgentReqSubmit(),
-					Primary: true, Disabled: submitting, DisableMotion: disableMotion,
-					OnClick: func() {
-						answers := BuildUserInputAnswers(req, draft)
-						st.triggerBurst(c, disableMotion)
-						ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-							Action:             "accept",
-							Answers:            answers,
-							HandlerAttribution: "user",
-						})
-					},
+				no := ui.ButtonBase().Label(tx.AgentReqDecline()).Disabled(busy).Group().OnClick(func() {
+					kit.PlayTouchHapticWarning()
+					cd.decline()
+				}).Style(s.Height(touchSize(28)), s.Padding(0, 10), s.Radius(8), s.Gap(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					kit.Hovered(s.Background(p.DangerContainer.Alpha(0.68))), s.Pressed(s.Background(p.DangerContainer))).Children(func() {
+					ui.Text(tx.AgentReqDecline()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary), s.SingleLine(true),
+						s.GroupHover(s.TextColor(p.DangerOnContainer)), s.GroupPressed(s.TextColor(p.DangerOnContainer)))
+					cd.escapeKey()
 				})
-				subBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-					if st != nil && !st.approvalAnim.animatingOut {
-						st.primaryBtnBounds = r
-					}
-				})
-				subBtn.Children(func() {
-					ui.Text(c, tx.AgentReqSubmit()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
-					ctrl.renderReturnKeycap(c, rc)
-				})
+				kit.ApplyTouchPressScale(no, 0.95, false)
 			}
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				if !fill && cd.req.AllowSessionScope {
+					all := cd.formButton(tx.AgentReqAllowSession(), 10, p.Text, func() {
+						kit.PlayTouchHapticSelection()
+						cd.allow(agentproto.RequestDecision{Action: "acceptForSession"})
+					}, nil, s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder),
+						kit.Hovered(s.Background(cd.surf.RowHover)), s.Pressed(s.Background(p.Pressed))).Disabled(busy)
+					kit.ApplyTouchPressScale(all, 0.96, false)
+				}
+				cd.formYes(fill, busy)
+			})
+		})
+	})
+}
+
+// formYes is the button that sends the form, gray until it can.
+func (cd card) formYes(fill, busy bool) {
+	p, tones := cd.p, cd.tones
+	label := cd.tx.AgentReqAllowOnce()
+	if fill {
+		label = cd.tx.AgentReqSubmit()
+	}
+	gray := p.Text.Alpha(0.07)
+	if cd.dark {
+		gray = s.RGB(255, 255, 255).Alpha(0.09)
+	}
+	ready := live.Of(func() bool { return !busy && cd.formReady() })
+	btn := ui.ButtonBase().Label(label).Disabled(func() bool { return !ready() }).OnClick(func() {
+		kit.PlayTouchHapticSuccess()
+		cd.agree()
+	}).Style(s.Height(touchSize(28)), s.Padding(0, 14), s.Radius(8), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Background(gray), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder.Alpha(0.6)),
+		s.When(ready, s.Background(p.Accent), s.BorderWidth(0), s.Shadow(s.BoxShadow{Y: 1, Color: s.RGBA(255, 255, 255, 0.24), Inset: true}),
+			kit.Hovered(s.Background(p.Accent.Alpha(0.92))), s.Pressed(s.Background(p.Accent.Alpha(0.84)))))
+	kit.ApplyInteractivePressScale(btn, 0.96, 1, false)
+	cd.isPrimary(btn)
+	btn.Children(func() {
+		live.From(ready, func(ready bool) {
+			ink := tones.Tertiary
+			if ready {
+				ink = p.AccentOnSolid
+			}
+			ui.Text(label).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(ink), s.SingleLine(true))
+			kit.AgentRenderReturnKeycap(cd.dark, p, tones, ready)
 		})
 	})
 }
@@ -564,317 +436,4 @@ func buildMcpFormAnswers(req agentproto.PendingRequest, draft DraftState) map[st
 		}
 	}
 	return out
-}
-
-type mcpCardArgs struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         kit.AgentTones
-	tx            locales.Messages
-	blockID       string
-	sessionID     string
-	draft         DraftState
-	st            *DeckState
-	req           agentproto.PendingRequest
-	queueLen      int
-	disableMotion bool
-	closing       bool
-}
-
-func (ctrl *Controller) renderMcpElicitationCard(c *ui.Context, args mcpCardArgs) {
-	t, p, tones, tx, blockID, draft, st, req, queueLen, disableMotion, closing :=
-		args.t, args.p, args.tones, args.tx, args.blockID, args.draft, args.st, args.req, args.queueLen, args.disableMotion, args.closing
-	surf := ctrl.host.Surfaces(t, p)
-	sessionID := kit.FirstNonEmptyString(req.SessionID, args.sessionID)
-	submitting := closing || draft.submitting() || ctrl.host.RequestInFlight(req.ID)
-	rc := reqRenderCtx{
-		Theme:         t,
-		Palette:       p,
-		Tones:         tones,
-		Surface:       surf,
-		Tx:            tx,
-		BlockID:       blockID,
-		Draft:         draft,
-		Deck:          st,
-		Req:           req,
-		SessionID:     sessionID,
-		TransView:     ctrl.resolveRequestTranslation(sessionID, req, !closing),
-		Submitting:    submitting,
-		DisableMotion: disableMotion,
-	}
-
-	isForm := len(req.ElicitationFields) > 0
-	if isForm {
-		seedMcpFormDefaults(req, draft)
-	}
-	formValid := !isForm || isMcpFormValid(tx, req, draft)
-
-	card := ui.Column(c.Key("inline-mcp-elicit-"+req.ID)).FillWidth().MinWidth(0).
-		Padding(12, 14, 12, 14).Gap(10).Radius(16).
-		Background(surf.PopoverBg).Border(0.75, tones.CardBorder).
-		Shadow(0, 4, 18, 0, ui.RGBA(0, 0, 0, .07)).
-		Focusable().Role(ui.RoleRegion).Label(tx.AgentReqMcpTitle())
-	card.Children(func() {
-		ctrl.renderMcpElicitationHeader(c, rc, queueLen)
-		if isForm {
-			ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
-			scrollMaxH := float32(340)
-			if _, winH := c.Size(); winH > 0 {
-				scrollMaxH = min(340, max(210, winH*0.46))
-			}
-			vp := ctrl.host.Viewport()
-			if vp.DockedComposer && vp.IsCompactOrShort() {
-				scrollMaxH = 180
-				if vp.KeyboardOpen {
-					scrollMaxH = 132
-				}
-			}
-			sc := ui.Scroll(c.Key("mcp-form-scroll-"+req.ID)).FillWidth().MaxHeight(scrollMaxH).
-				TrackScroll(st.scrollForQuestions(req.ID+"-mcp")).ScrollbarAxes(false, true).
-				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
-			sc.Children(func() {
-				ui.Column(c.Key("mcp-form-fields-"+req.ID)).FillWidth().Gap(12).Padding(2, 8, 4, 0).MinWidth(0).Children(func() {
-					for fIdx, f := range req.ElicitationFields {
-						ctrl.renderMcpField(c, rc, fIdx, f)
-					}
-				})
-			})
-		}
-		ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
-		ctrl.renderMcpElicitationFooter(c, rc, isForm, formValid, closing)
-	})
-	if !closing {
-		ctrl.bindPendingRequestShortcuts(c, card, shortcutBindArgs{
-			BlockID:   blockID,
-			SessionID: args.sessionID,
-			Draft:     draft,
-			Deck:      st,
-			Req:       req,
-		})
-	}
-}
-
-func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCtx, queueLen int) {
-	p, tones, tx, req := rc.Palette, rc.Tones, rc.Tx, rc.Req
-	hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
-	serverName := strings.TrimSpace(req.ServerName)
-	reason := strings.TrimSpace(req.Reason)
-	rawURL := strings.TrimSpace(req.ElicitationURL)
-
-	ui.Column(c.Key("req-mcp-hdr-block-" + req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
-		ui.Row(c.Key("req-mcp-hdr-" + req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-			ui.Row(c.Key("req-mcp-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
-				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-				ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
-					Palette: p,
-					Tones:   tones,
-					Tx:      tx,
-					Key:     "req-mcp-trans-" + req.ID,
-					View:    rc.TransView,
-					OnRetry: func() {
-						if prov, ok := ctrl.host.(requestTranslationProvider); ok {
-							prov.RequestPendingRequestTranslation(rc.SessionID, req, true)
-						}
-					},
-				})
-			})
-			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
-				ui.Row(c.Key("req-mcp-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
-					if hasSubagent {
-						badgeText := subagentAttributionBadge(tx, req.SubagentTitle)
-						if req.SubagentSessionID != "" {
-							btn := ui.ButtonBase(c.Key("inline-mcp-subagent-"+req.ID)).Height(20).Padding(0, 7).
-								Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).
-								Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28))
-							if btn.Hovered() {
-								btn.Background(p.Accent.Alpha(0.20))
-							}
-							btn.Children(func() {
-								ctrl.renderAgentPillContent(c, rc.BlockID, badgeText, p.Accent, false)
-							})
-							btn.OnClick(func() {
-								ctrl.host.OpenSubagentPane(req.SubagentSessionID, rc.BlockID)
-								c.Services().Invalidate()
-							})
-						} else {
-							ctrl.renderAgentPillBadge(c, agentPillBadgeOpts{
-								BlockID: rc.BlockID, Key: "inline-mcp-subagent-" + req.ID, Source: badgeText,
-								Bg: p.Accent.Alpha(0.12), Border: p.Accent.Alpha(0.28), Fg: p.Accent,
-							})
-						}
-					}
-					if serverName != "" {
-						ui.Box(c).Padding(2, 8).Radius(6).Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
-							ui.Text(c, serverName).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-						})
-					}
-					if req.ForwardedToDispatcher {
-						kit.AgentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
-					}
-					if queueLen > 1 {
-						kit.AgentReqPillBadge(c, rc.Surface.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
-					}
-				})
-			}
-		})
-		if reason != "" {
-			ctrl.renderApprovalReason(c, rc, "req-mcp-reason-"+req.ID, kit.FontBody)
-		}
-		if len(req.PushHooks) > 0 {
-			renderSessionScopeWarningRow(c, p, "req-mcp-push-hooks-"+req.ID, tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))
-		}
-		if rawURL != "" {
-			ctrl.renderMcpURLRow(c, rc)
-		}
-	})
-}
-
-func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCtx, isForm, formValid, closing bool) {
-	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	primaryLabel := tx.AgentReqAllowOnce()
-	if isForm {
-		primaryLabel = tx.AgentReqSubmit()
-	}
-	btnH := ctrl.host.TouchControlSize(c, 28)
-	ui.Row(c.Key("req-mcp-actions")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		if isForm {
-			cancelBtn := ui.ButtonBase(c.Key("mcp-cancel")).Height(btnH).Padding(0, 10).Radius(8).
-				Gap(5).Center().Shrink(0).Label(tx.AgentReqCancel()).Disabled(submitting)
-			if !submitting {
-				if cancelBtn.Pressed() {
-					cancelBtn.Background(p.Pressed)
-				} else if kit.TouchHover(c, cancelBtn) {
-					cancelBtn.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
-			}
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
-			})
-			cancelBtn.OnClick(func() {
-				if submitting {
-					return
-				}
-				kit.PlayTouchHapticLight(c)
-				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-					Action:             "cancel",
-					HandlerAttribution: "user",
-				})
-			})
-		} else {
-			decBtn := ui.ButtonBase(c.Key("mcp-decline")).Height(btnH).Padding(0, 10).Radius(8).
-				Gap(5).Center().Shrink(0).Label(tx.AgentReqDecline()).Disabled(submitting)
-			if !submitting {
-				if decBtn.Pressed() {
-					decBtn.Background(p.DangerContainer)
-				} else if kit.TouchHover(c, decBtn) {
-					decBtn.Background(p.DangerContainer.Alpha(0.68))
-				}
-				kit.ApplyTouchPressScale(c, decBtn, 0.95, disableMotion)
-			}
-			decBtn.Children(func() {
-				fg := tones.Secondary
-				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
-					fg = p.DangerOnContainer
-				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
-			})
-			decBtn.OnClick(func() {
-				if submitting {
-					return
-				}
-				kit.PlayTouchHapticWarning(c)
-				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-					Action:             "decline",
-					HandlerAttribution: "user",
-				})
-			})
-		}
-
-		ui.Row(c.Key("req-mcp-right")).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if !isForm && req.AllowSessionScope {
-				sessBtn := ui.ButtonBase(c.Key("mcp-allow-session")).Height(btnH).Padding(0, 10).Radius(8).
-					Center().Shrink(0).Label(tx.AgentReqAllowSession()).Disabled(submitting)
-				bg := p.SurfaceSubtle
-				if !submitting {
-					if sessBtn.Pressed() {
-						bg = p.Pressed
-					} else if kit.TouchHover(c, sessBtn) {
-						bg = surf.RowHover
-					}
-					kit.ApplyTouchPressScale(c, sessBtn, 0.96, disableMotion)
-				}
-				sessBtn.Background(bg).Border(0.5, tones.CardBorder)
-				sessBtn.Children(func() {
-					ui.Text(c, tx.AgentReqAllowSession()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				sessBtn.OnClick(func() {
-					if submitting {
-						return
-					}
-					kit.PlayTouchHapticSelection(c)
-					st.triggerBurst(c, disableMotion)
-					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-						Action:             "acceptForSession",
-						HandlerAttribution: "user",
-					})
-				})
-			}
-
-			enabled := !submitting && formValid
-			allowBtn := ui.ButtonBase(c.Key("mcp-allow")).Height(btnH).Padding(0, 14).Radius(8).
-				Gap(6).Center().Shrink(0).Label(primaryLabel).Disabled(!enabled)
-			labelColor := p.AccentOnSolid
-			if !enabled {
-				disBg := p.Text.Alpha(0.07)
-				if dark {
-					disBg = ui.RGB(255, 255, 255).Alpha(0.09)
-				}
-				allowBtn.Background(disBg).Border(0.5, tones.CardBorder.Alpha(0.6))
-				labelColor = tones.Tertiary
-			} else {
-				allowBtn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
-				if allowBtn.Pressed() {
-					allowBtn.Background(p.Accent.Alpha(0.84))
-				} else if kit.TouchHover(c, allowBtn) {
-					allowBtn.Background(p.Accent.Alpha(0.92))
-				} else {
-					allowBtn.Background(p.Accent)
-				}
-				if allowBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-					allowBtn.Scale(0.96, 0.96)
-				}
-			}
-			allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-				if st != nil && !closing {
-					st.primaryBtnBounds = r
-				}
-			})
-			allowBtn.Children(func() {
-				ui.Text(c, primaryLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(labelColor).SingleLine()
-				kit.AgentRenderReturnKeycap(c, dark, p, tones, enabled)
-			})
-			allowBtn.OnClick(func() {
-				if !enabled {
-					return
-				}
-				kit.PlayTouchHapticSuccess(c)
-				var answers map[string][]string
-				if isForm {
-					answers = buildMcpFormAnswers(req, draft)
-				}
-				st.triggerBurst(c, disableMotion)
-				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-					Action:             "accept",
-					Answers:            answers,
-					HandlerAttribution: "user",
-				})
-			})
-		})
-	})
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -70,14 +71,14 @@ func newSpendPanelHarness(t *testing.T, dark, compact bool, locale string, accou
 	tx := locales.In(locale)
 	p := kit.Colors(dark)
 	th := &ui.Theme{Dark: dark, Accent: p.Accent}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		c.Root().Background(p.Canvas)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(24, 24).Children(func() {
-				u.renderUsageLimitsSection(c, th, p, tx, compact)
+	tt := ui.NewTesterWith(func() {
+		kit.InLook(nil, func() {
+			ui.Current().Root().Style(s.Background(p.Canvas))
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(24, 24)).Children(page{Controller: u, t: th, p: p, tx: tx, compact: compact}.limits)
 			})
 		})
-	}, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
+	}, float32(width), float32(height), ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
 	tt.Frame()
 	return spendPanelHarness{u: u, tt: tt}
 }
@@ -87,8 +88,7 @@ type localeFakeHost struct {
 	locale string
 }
 
-func (l *localeFakeHost) Tx(*ui.Context) locales.Messages { return locales.In(l.locale) }
-func (l *localeFakeHost) Msg() locales.Messages           { return locales.In(l.locale) }
+func (l *localeFakeHost) Tx() locales.Messages { return locales.In(l.locale) }
 
 func writeSpendPanelPNG(t *testing.T, name string, tt *ui.Tester) {
 	t.Helper()

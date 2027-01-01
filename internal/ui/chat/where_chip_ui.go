@@ -1,231 +1,148 @@
 package chat
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-// whereChipArgs is the pane whose chip says where its chat works.
-type whereChipArgs struct {
-	T     *ui.Theme
-	P     kit.Palette
-	Tones kit.AgentTones
-	Tx    locales.Messages
-	Blk   *kit.UIBlock
-	Pv    *PaneView
-	Proj  agentproto.Project
+// whereChip is the one place a chat says where it works
+// (docs/specs/devices.md 3.8): {device} › {project} under the message box, the
+// device left out when it is this one, and "· on {device}" when another device
+// runs the agent. A new chat's chip opens the project picker and, from it, Run
+// on Another Device. An existing chat's chip shows its device on hover.
+type whereChip struct {
+	composer
+	Proj agentproto.Project
+	// server is the computer with the project.
+	server string
+	label  func() string
 }
 
-// renderWhereChip is the one place a chat says where it works
-// (docs/specs/devices.md 3.8): {device} › {project} under the message box,
-// the device left out when it is this one, and "· on {device}" when another
-// device runs the agent. A new chat's chip opens the project picker and,
-// from it, Run on Another Device; an existing chat's chip shows its
-// device on hover.
-func (a *Controller) renderWhereChip(c *ui.Context, args whereChipArgs) ui.Element {
-	t, p, tones, tx, blk, pv, proj := args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv, args.Proj
-	if proj.ID == "" {
-		return a.renderWhereChipFolder(c, tones, tx, proj)
+// where is the chip of the chat as it is now.
+func (b composer) where() {
+	type place struct {
+		Proj agentproto.Project
+		New  bool
 	}
-	projSID, _ := kit.SplitServerEntityID(proj.ID)
-	draft := blk.SessionID == ""
-	full := whereChipText(a.whereDeviceName(tx, p, projSID, proj), kit.ProjectDisplayName(tx, proj), a.whereRunner(tx, blk, pv))
-	maxLabelW := float32(280)
-	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
-		maxLabelW = 168
-	}
-
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	open := ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", &pv.ProjectPickerVal}, func() bool { return false })
-	hover := a.whereHover(c, blk.ID)
-	b := ui.ButtonBase(c).
-		Height(a.composerMetaControlHeight(c)).Padding(0, 4).Radius(6).Gap(3).AlignItems(ui.Center).
-		Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Label(full)
-	if draft {
-		b.Role(ui.RolePopUpButton).Tooltip(pathfmt.ShortenHome(proj.RootPath))
-	}
-	switch {
-	case b.Pressed():
-		b.Background(p.Pressed)
-	case *open || pv.DevicePlacement.Open || hover.open:
-		b.Background(surf.RowSelected)
-	case kit.TouchHover(c, b):
-		b.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, b, 0.96, disableMotion)
-	b.Children(func() {
-		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, full).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
-		if draft {
-			kit.WSChevronDownIcon.DrawView(c, 9, tones.Tertiary, 0, true).Shrink(0)
+	live.From(func() place { return place{b.now.Proj, b.sid() == ""} }, func(at place) {
+		d := whereChip{composer: b, Proj: at.Proj}
+		if at.Proj.ID == "" {
+			d.folder()
+			return
 		}
-	})
-	a.attachWhereChipActions(c, p, tx, b, proj, full)
-	if !draft {
-		runnerSID := ""
-		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
-			if server := kit.AgentSessionServerID(sess); server != projSID {
-				runnerSID = server
-			}
-		}
-		b.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			if hover.open && !hover.pinned {
-				hover.pinned = true
-				return
-			}
-			hover.open = !hover.open
-			hover.pinned = hover.open
+		d.server, _ = kit.SplitServerEntityID(at.Proj.ID)
+		d.label = live.Of(func() string {
+			return whereChipText(d.whereDeviceName(d.Tx, d.P, d.server, d.Proj), kit.ProjectDisplayName(d.Tx, d.Proj), d.whereRunner(d.Tx, d.Blk, d.Pv))
 		})
-		a.renderWhereHoverCard(c, b, whereHoverArgs{p: p, tones: tones, tx: tx, blockID: blk.ID, projSID: projSID, runnerSID: runnerSID})
-		return b
-	}
-	b.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		*open = !*open
+		if at.New {
+			d.picks()
+			return
+		}
+		d.tells()
 	})
-	var onRunElsewhere func()
-	if *open && a.hasOtherDevices() {
-		onRunElsewhere = func() { pv.DevicePlacement.Open = true }
-	}
-	a.Host.SidebarUI().RenderProjectPickerPopover(c, t, p, tones, tx, b, sidebarui.ProjectPickerProps{
-		KeyID:          fmt.Sprintf("bottom-proj-sheet-%p", &pv.ProjectPickerVal),
-		SheetTitle:     full,
-		Selected:       &pv.ProjectPickerVal,
-		Open:           open,
-		CurrentProjID:  proj.ID,
-		AttachFrom:     ui.AnchorTopStart,
-		AttachTo:       ui.AnchorBottomStart,
-		OnOpenSheet:    func() { a.Host.BlurFocusedInputs(c) },
-		OnRunElsewhere: onRunElsewhere,
-	})
-	a.renderRunElsewherePanel(c, p, tx, blk, pv, projSID, b)
-	return b
 }
 
-// whereChipText is the chip's words: {device} › {project} · {runner}, each
-// part left out when empty.
-func whereChipText(device, project, runner string) string {
-	text := project
-	if device != "" {
-		text = device + " › " + text
-	}
-	if runner != "" {
-		text += " · " + runner
-	}
-	return text
+// chip is the button itself. Its label is no wider than most.
+func (d whereChip) chip(label func() string, most func() float32, after func()) ui.Element {
+	btn := ui.ButtonBase().Key("composer-folder-"+d.Blk.ID).Label(label).
+		Style(s.Height(live.Of(d.metaHeight)), s.Padding(0, 4), s.Radius(6), s.Gap(3), s.Align(s.Center), s.Shrink(1), s.MinWidth(kit.WorkspaceControlSize(0)))
+	btn.Children(func() {
+		kit.AgentFolderIcon.StandardView(d.Tones.Secondary).Style(s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(kit.FontLabel), s.TextColor(d.Tones.Secondary), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(live.Of(most)), s.MinWidth(0))
+		if after != nil {
+			after()
+		}
+	})
+	return btn
 }
 
-// renderWhereChipFolder is the chip of a chat in a folder that is not a
-// project yet.
-func (a *Controller) renderWhereChipFolder(c *ui.Context, tones kit.AgentTones, tx locales.Messages, proj agentproto.Project) ui.Element {
-	dirName := strings.TrimSpace(proj.Name)
-	if dirName == "" {
-		dirName = strings.TrimSpace(proj.RootPath)
+// folder is the chip of a chat in a folder that is not a project yet.
+func (d whereChip) folder() {
+	name := strings.TrimSpace(d.Proj.Name)
+	if name == "" {
+		name = strings.TrimSpace(d.Proj.RootPath)
 	}
-	tip := tx.WorkbenchModeTempDirTag()
-	if root := pathfmt.ShortenHome(proj.RootPath); root != "" {
+	tip := d.Tx.WorkbenchModeTempDirTag()
+	if root := pathfmt.ShortenHome(d.Proj.RootPath); root != "" {
 		tip += " · " + root
 	}
-	b := ui.ButtonBase(c).
-		Height(a.composerMetaControlHeight(c)).Padding(0, 4).Radius(6).Gap(3).AlignItems(ui.Center).
-		Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Label(dirName).Tooltip(tip)
-	b.Children(func() {
-		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, dirName).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
-	})
-	return b
+	d.chip(live.Just(name), live.Just(float32(210)), nil).Tooltip(tip)
 }
 
-// whereDeviceName is the chip's device: empty for this device, else its
-// name. A phone has no projects of its own, so it always names the device.
-func (a *Controller) whereDeviceName(tx locales.Messages, p kit.Palette, projSID string, proj agentproto.Project) string {
-	if proj.IsCreation() || (projSID == kit.LocalServerID && a.Host.IsDesktopPlatform()) {
-		return ""
-	}
-	return a.deviceName(tx, p, projSID)
-}
-
-// deviceName is a device's name by the server ID requests go to.
-func (a *Controller) deviceName(tx locales.Messages, p kit.Palette, serverID string) string {
-	if sum, ok := a.Host.DeviceSummary(tx, p, serverID); ok && sum.Name != "" {
-		return sum.Name
-	}
-	return kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID))
-}
-
-// whereRunner is the chip's "on {device}" when another device than the
-// project's runs the agent, empty otherwise.
-func (a *Controller) whereRunner(tx locales.Messages, blk *kit.UIBlock, pv *PaneView) string {
-	if blk.SessionID != "" {
-		sess, ok := a.AgentFindSession(blk.SessionID)
-		if !ok {
-			return ""
+// opens is the chip of a project, which opens something: open tells whether it
+// is.
+func (d whereChip) opens(open func() bool, after func()) ui.Element {
+	btn := d.chip(d.label, func() float32 {
+		if vp := d.now.View; vp.DockedComposer && vp.IsCompact() {
+			return 168
 		}
-		if devices := a.SessionDevices(tx, sess); devices.Sent() {
-			return tx.ChatChipOn(devices.Agent)
-		}
-		return ""
-	}
-	if pv.DevicePlacement.Requirements == nil && pv.DevicePlacement.Target() == "" {
-		return ""
-	}
-	return kit.DevicePlacementRunner(tx, &pv.DevicePlacement, a.gwMgr.DeviceNodeCards())
+		return 280
+	}, after)
+	btn.Style(kit.Hovered(s.Background(d.P.Hover)), kit.Holds(open, s.Background(d.surf().RowSelected)), s.Pressed(s.Background(d.P.Pressed)))
+	kit.ApplyTouchPressScale(btn, .96, kit.MotionContextDisabled())
+	d.Host.AttachAdaptiveContextMenuLazy(d.P, btn, "hdr-proj-actions-"+d.Proj.ID, ui.Untrack(d.label), d.actions)
+	return btn
 }
 
-// renderRunElsewherePanel is Run on Another Device for a new chat,
-// anchored to its chip.
-func (a *Controller) renderRunElsewherePanel(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, projSID string, chip ui.Element) {
-	key := "run-elsewhere-" + blk.ID
-	if !pv.DevicePlacement.Open && !kit.PhoneSheetShown(c, key) {
-		return
-	}
-	options := a.elsewhereOptions(c, p, tx, projSID, &pv.DevicePlacement)
-	options.Disabled = pv.Creating.CreatingSession
-	kit.RenderDevicePlacementPanel(c, key, p, tx, &pv.DevicePlacement, chip, options)
-}
-
-// attachWhereChipActions is the chip's context menu: show the project's
-// folder and copy its path.
-func (a *Controller) attachWhereChipActions(c *ui.Context, p kit.Palette, tx locales.Messages, b ui.Element, proj agentproto.Project, title string) {
-	projSID, _ := kit.SplitServerEntityID(proj.ID)
-	folderServices := c.Services()
-	revealIc := kit.FolderIcon
-	copyPathIc := kit.CopyIcon
+// actions are the chip's menu: show the project's folder and copy its path.
+func (d whereChip) actions() []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
-	if !proj.IsCreation() && a.gwMgr.CanOpenInLocalHostShell(projSID) {
-		rootPath := proj.RootPath
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.FilePreviewRevealInFinder(),
-			Icon:  &revealIc,
-			Run: func() {
-				if a.Host.RuntimeReady() && rootPath != "" {
-					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(rootPath)
-				}
-			},
-		})
+	root, reveal, cp := d.Proj.RootPath, kit.FolderIcon, kit.CopyIcon
+	if !d.Proj.IsCreation() && d.gwMgr.CanOpenInLocalHostShell(d.server) {
+		items = append(items, kit.ActionSheetItem{Label: d.Tx.FilePreviewRevealInFinder(), Icon: &reveal, Run: func() {
+			if d.Host.RuntimeReady() && root != "" {
+				go mygo.Shell.ShowItemInFolder(root)
+			}
+		}})
 	}
-	if proj.RootPath != "" {
-		rootPath := proj.RootPath
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.AgentCopyPath(),
-			Icon:  &copyPathIc,
-			Run:   func() { folderServices.WriteClipboard(rootPath) },
-		})
+	if root != "" {
+		items = append(items, kit.ActionSheetItem{Label: d.Tx.AgentCopyPath(), Icon: &cp, Run: func() { ui.Current().WriteClipboard(root) }})
 	}
-	a.Host.AttachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, title, items)
+	return items
+}
+
+// picks is the chip of a new chat, which can work in another project, or on
+// another device.
+func (d whereChip) picks() {
+	sheet := "project-sheet-" + d.Blk.ID
+	open, place := kit.SheetOpen(sheet), &d.Pv.DevicePlacement
+	btn := d.opens(func() bool { return open.Get() || place.Open }, func() {
+		kit.WSChevronDownIcon.DrawView(9, d.Tones.Tertiary, 0, true).Style(s.NoShrink(true))
+	})
+	btn.Role(ui.RolePopUpButton).Tooltip(pathfmt.ShortenHome(d.Proj.RootPath))
+	btn.OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		if kit.IsPhoneWorkspace() {
+			d.Host.BlurFocusedInputs()
+		}
+		open.Set(!open.Peek())
+	})
+	live.From(d.hasOtherDevices, func(others bool) {
+		var elsewhere func()
+		if others {
+			elsewhere = func() { place.Open = true }
+		}
+		d.Host.SidebarUI().RenderProjectPickerPopover(d.P, btn, sidebarui.ProjectPickerProps{
+			KeyID: sheet, SheetTitle: ui.Untrack(d.label), Open: open, CurrentProjID: live.Just(d.Proj.ID),
+			Pick:  func(value string) { d.Host.PickProject(d.Blk, value) },
+			Place: ui.Placement{Side: ui.SideTop, Align: s.Start}, OnRunElsewhere: elsewhere,
+		})
+	})
+	kit.RenderDevicePlacementPanel("run-elsewhere-"+d.Blk.ID, d.P, d.Tx, place, btn, func() kit.DevicePlacementOptions {
+		options := d.elsewhereOptions(d.P, d.Tx, d.server, place)
+		options.Surface, options.Disabled = d.surf(), d.Pv.Creating.CreatingSession
+		return options
+	})
 }
 
 const (
@@ -236,173 +153,118 @@ const (
 	whereLeaveGrace = 180 * time.Millisecond
 )
 
-type whereHoverKey struct{ blockID string }
-
-type whereHoverState struct {
-	open bool
-	// pinned is a click's open, which moving the pointer away leaves open.
-	pinned      bool
-	enteredAt   time.Time
-	leftAt      time.Time
-	cardHovered bool
+// whereDevices are the devices of an existing chat.
+type whereDevices struct {
+	Project kit.DeviceSummary
+	// Known says that the project's device has a page.
+	Known bool
+	// Runner runs the agent when that is another device, which Sent says.
+	Runner kit.DeviceSummary
+	Sent   bool
 }
 
-func (a *Controller) whereHover(c *ui.Context, blockID string) *whereHoverState {
-	return ui.Local(c.Root(), whereHoverKey{blockID}, func() whereHoverState { return whereHoverState{} })
-}
-
-type whereHoverArgs struct {
-	p                  kit.Palette
-	tones              kit.AgentTones
-	tx                 locales.Messages
-	blockID            string
-	projSID, runnerSID string
-}
-
-// trackWhereHover opens the card once the pointer rested on the chip and
-// closes it once the pointer left both the chip and the card. It returns
-// how long until the next change, zero when none is due.
-func trackWhereHover(st *whereHoverState, now time.Time, chipHovered bool) time.Duration {
-	if !st.open {
-		st.pinned, st.cardHovered = false, false
-	}
-	if st.pinned {
-		st.enteredAt, st.leftAt = time.Time{}, time.Time{}
-		return 0
-	}
-	switch {
-	case chipHovered || st.cardHovered:
-		st.leftAt = time.Time{}
-		if st.open {
-			return 0
-		}
-		if st.enteredAt.IsZero() {
-			st.enteredAt = now
-		}
-		if left := whereHoverDelay - now.Sub(st.enteredAt); left > 0 {
-			return left
-		}
-		st.open = true
-	case st.open:
-		if st.leftAt.IsZero() {
-			st.leftAt = now
-		}
-		if left := whereLeaveGrace - now.Sub(st.leftAt); left > 0 {
-			return left
-		}
-		st.open, st.enteredAt, st.leftAt = false, time.Time{}, time.Time{}
-	default:
-		st.enteredAt = time.Time{}
-	}
-	return 0
-}
-
-// renderWhereHoverCard shows an existing chat's device: its status and
-// hardware, the device that runs the agent when that is another one, and
-// Open Device Page.
-func (a *Controller) renderWhereHoverCard(c *ui.Context, chip ui.Element, args whereHoverArgs) {
-	p, tones, tx := args.p, args.tones, args.tx
-	st := a.whereHover(c, args.blockID)
-	if !kit.EffectiveNoHover(c) {
-		if wait := trackWhereHover(st, c.Now(), chip.Hovered()); wait > 0 {
-			c.After(wait)
-		}
-	}
-	key := "where-hover-" + args.blockID
-	if !st.open && !kit.PhoneSheetShown(c, key) {
-		return
-	}
-	summary := func(sid string) (kit.DeviceSummary, bool) {
-		if sum, ok := a.Host.DeviceSummary(tx, p, sid); ok {
+func (d whereChip) devices() (w whereDevices) {
+	find := func(server string) (kit.DeviceSummary, bool) {
+		if sum, ok := d.Host.DeviceSummary(d.Tx, d.P, server); ok {
 			return sum, true
 		}
-		return kit.DeviceSummary{Name: a.deviceName(tx, p, sid)}, false
+		return kit.DeviceSummary{Name: d.Controller.deviceName(d.Tx, d.P, server)}, false
 	}
-	project, hasProject := summary(args.projSID)
-	kit.PhonePopoverOrSheet(c, chip, kit.PhonePopoverSheetOpts{
-		Key: key, Open: &st.open, Title: project.Name, SheetBg: p.SurfaceRaised, BorderCol: p.Border,
-	}, func(panel ui.Element, sheet bool) {
-		st.cardHovered = panel.Hovered()
-		if !sheet {
-			panel.Width(288).Padding(12, 12).Radius(12).Gap(10).
-				Background(p.SurfaceRaised).Border(1, p.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18)).
-				AttachTo(chip, ui.AnchorBottomStart, ui.AnchorTopStart).AttachEdgeMargin(6).Margin(0, 0, 6, 0).
-				Label(project.Name)
+	w.Project, w.Known = find(d.server)
+	if sess, ok := d.AgentFindSession(d.sid()); ok {
+		if server := kit.AgentSessionServerID(sess); server != d.server {
+			w.Runner, _ = find(server)
+			w.Sent = true
 		}
-		c.OnWindowShortcut(0, ui.KeyEscape, func() { st.open = false })
-		filesRole := ""
-		if args.runnerSID != "" {
-			filesRole = tx.ChatWhereFiles()
+	}
+	return w
+}
+
+// tells is the chip of an existing chat: its device shows while the pointer
+// rests on it, and stays after a click.
+func (d whereChip) tells() {
+	key := "where-hover-" + d.Blk.ID
+	open, stays := kit.SheetOpen(key), ui.NewSignal(false)
+	btn := d.opens(open.Get, nil)
+	btn.OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		if open.Peek() && !stays.Peek() {
+			stays.Set(true)
+			return
 		}
-		renderWhereDevice(c, p, tones, project, filesRole)
-		if args.runnerSID != "" {
-			runner, _ := summary(args.runnerSID)
-			ui.Box(c).FillWidth().Height(0.5).Background(p.Border)
-			renderWhereDevice(c, p, tones, runner, tx.ChatWhereAgent())
+		open.Set(!open.Peek())
+		stays.Set(open.Peek())
+	})
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on {
+			stays.Set(false)
 		}
-		if hasProject {
-			sid := args.projSID
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				kit.SettingsButton(c, key+"-device-page", p, tx.ChatOpenDevicePage()).OnClick(func() {
-					st.open = false
-					a.Host.OpenDevicePage(sid)
+	})
+	devices := live.Of(d.devices)
+	if kit.IsPhoneWorkspace() {
+		kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+			Key: key, Open: open, Title: ui.Untrack(devices).Project.Name, SheetBg: d.P.SurfaceRaised, BorderCol: d.P.Border,
+		}, func(ui.Element, bool) { d.card(devices, open) })
+		return
+	}
+	ui.PreviewCardBase(btn, func(panel ui.Element) {
+		panel.AccessHidden(false).Role(ui.RolePopup).Label(live.Of(func() string { return devices().Project.Name })).
+			Style(s.Width(288), s.Padding(12), s.Radius(12), s.Gap(10), s.Background(d.P.SurfaceRaised), s.BorderWidth(1), s.BorderColor(d.P.Border),
+				s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, .18)}))
+		kit.ApplyAttachedPopoverMotion(panel)
+		d.card(devices, open)
+	}, ui.PreviewCardOptions{
+		Placement: ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: 6},
+		Delay:     whereHoverDelay, CloseDelay: whereLeaveGrace, Open: open, Stay: stays.Get,
+	})
+}
+
+// card tells about the device of an existing chat: its status and hardware,
+// the device that runs the agent when that is another one, and Open Device Page.
+func (d whereChip) card(devices func() whereDevices, open *ui.Signal[bool]) {
+	live.From(devices, func(w whereDevices) {
+		role := ""
+		if w.Sent {
+			role = d.Tx.ChatWhereFiles()
+		}
+		d.device(w.Project, role)
+		if w.Sent {
+			ui.Box().Style(s.Width(s.Fill), s.Height(.5), s.Background(d.P.Border))
+			d.device(w.Runner, d.Tx.ChatWhereAgent())
+		}
+		if w.Known {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				kit.SettingsButton("where-hover-"+d.Blk.ID+"-device-page", d.P, d.Tx.ChatOpenDevicePage()).OnClick(func() {
+					open.Set(false)
+					d.Host.OpenDevicePage(d.server)
 				})
 			})
 		}
 	})
 }
 
-// renderWhereDevice is one device of the hover card: what it does for the
-// chat when two devices share it, its name, its status, and its hardware.
-func renderWhereDevice(c *ui.Context, p kit.Palette, tones kit.AgentTones, d kit.DeviceSummary, role string) {
-	ui.Column(c).FillWidth().Gap(3).Children(func() {
+// device is one device of the card: what it does for the chat when two devices
+// share it, its name, its status, and its hardware.
+func (d whereChip) device(sum kit.DeviceSummary, role string) {
+	line := func(text string, size float32, color s.Color) ui.Element {
+		return ui.Text(text).Style(s.FontSize(size), s.TextColor(color), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 		if role != "" {
-			ui.Text(c, role).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
+			line(role, kit.FontCaption, d.Tones.Tertiary)
 		}
-		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			kit.SidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, d.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(7)).Children(func() {
+			kit.SidebarMachineIcon.StandardView(d.Tones.Secondary).Style(s.NoShrink(true))
+			line(sum.Name, kit.FontBody, d.P.Text).Style(s.FontWeight(kit.WeightStrong), s.Grow(1))
 		})
-		if d.Status != "" {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.RenderStatusDot(c, 6, d.Dot)
-				ui.Text(c, d.Status).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+		if sum.Status != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				kit.RenderStatusDot(6, sum.Dot)
+				line(sum.Status, kit.FontLabel, d.Tones.Secondary)
 			})
 		}
-		if d.Hardware != "" {
-			ui.Text(c, d.Hardware).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+		if sum.Hardware != "" {
+			line(sum.Hardware, kit.FontLabel, d.Tones.Tertiary)
 		}
 	})
-}
-
-// chatOwnerServerID is the device that holds a chat: its session's, or,
-// before the session exists, its pane's.
-func chatOwnerServerID(blk *kit.UIBlock, sess agentproto.Session) string {
-	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
-	if (ownerSID == "" || ownerSID == kit.LocalServerID) && strings.TrimSpace(blk.ServerID) != "" {
-		ownerSID = kit.NormalizeServerID(blk.ServerID)
-	}
-	return ownerSID
-}
-
-// hasOtherDevices reports whether a new chat could run on another device
-// than its project's: one more of the user's devices has a card here. A
-// phone's cards include the computer it goes through, which holds the
-// projects, so it needs one more.
-func (a *Controller) hasOtherDevices() bool {
-	local := a.gwMgr.DeviceForServer(gateway.LocalServerID)
-	need := 1
-	if !a.Host.IsDesktopPlatform() {
-		need, local = 2, ""
-	}
-	for _, card := range a.gwMgr.DeviceNodeCards() {
-		hid := strings.TrimSpace(card.HostID)
-		if hid == "" || hid == kit.LocalServerID || (local != "" && strings.EqualFold(hid, local)) {
-			continue
-		}
-		if need--; need == 0 {
-			return true
-		}
-	}
-	return false
 }

@@ -5,7 +5,6 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/nodebridge"
@@ -27,17 +26,13 @@ func (h *browserHost) IsDarkTheme() bool {
 	if h.a.prefs.Interface.Scheme == 2 {
 		return true
 	}
-	if h.a.subsystems.themes.AppliedTheme != nil {
-		return h.a.subsystems.themes.AppliedTheme.Dark
-	}
-	return false
+	return mygo.Theme.IsDark()
 }
-func (h *browserHost) IsDesktopPlatform() bool       { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *browserHost) UseTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
+func (h *browserHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *browserHost) WindowMinimizedOrBackgrounded() bool {
 	return h.a.winLifecycle.windowMinimized || h.a.backgrounded
 }
-func (h *browserHost) MessagesForContext(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *browserHost) MessagesForContext() locales.Messages { return h.a.tx() }
 func (h *browserHost) BlockInfo(blockID string) (exists bool, sessionID, workspaceServerID string) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
@@ -98,7 +93,8 @@ func (h *browserHost) RemoteComputer(serverID string) (nodeID, label string, ok 
 
 func (a *app) canRouteWebViews() bool {
 	if a.subsystems.webRoutes == nil {
-		ok := runtime.GOOS == "darwin" && mygo.NewEphemeralSession().SetProxy(nil) == nil
+		_, err := mygo.NewSessionWithOptions(mygo.SessionOptions{Ephemeral: true, Proxy: &mygo.SessionProxyConfig{HTTPProxy: "http://127.0.0.1:1"}})
+		ok := runtime.GOOS == "darwin" && err == nil
 		a.subsystems.webRoutes = &ok
 	}
 	return *a.subsystems.webRoutes

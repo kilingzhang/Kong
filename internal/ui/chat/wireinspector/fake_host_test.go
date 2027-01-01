@@ -37,16 +37,12 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) Tx(_ *ui.Context) locales.Messages {
+func (f *fakeHost) Tx() locales.Messages {
 	return locales.In(f.locale)
 }
 
 func (f *fakeHost) MonoFontFamily() string {
 	return "Menlo"
-}
-
-func (f *fakeHost) MotionDisabled(_ *ui.Context) bool {
-	return true
 }
 
 func (f *fakeHost) SessionEngine(sessionID string) (string, bool) {
@@ -103,12 +99,12 @@ func (f *fakeHost) QueueToast(kind, title, detail string) {
 	f.toasts = append(f.toasts, kind+":"+title+":"+detail)
 }
 
-func (f *fakeHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelectionSource, _ ui.Element) {
+func (f *fakeHost) AttachSelectable(_ string, _ kit.TextSelectionSource, _ ui.Element) {
 }
 
 func (f *fakeHost) IsRightPanelSubBlock(_ string) bool {
 	return false
 }
 
-func (f *fakeHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ *ui.Theme, _ kit.Palette, _ locales.Messages, _, _ string) {
+func (f *fakeHost) RenderSelectionOverlay(_ ui.Element, _ *ui.Theme, _ kit.Palette, _ locales.Messages, _, _ string) {
 }

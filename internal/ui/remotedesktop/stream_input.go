@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/egoist/mygo/ui"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -70,9 +71,8 @@ func (r *Controller) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, s
 		}
 		if frame.Codec == kongproto.RemoteHostCodecJPEG {
 			if img, derr := jpeg.Decode(bytes.NewReader(frame.Data)); derr == nil {
-				out.bitmap = ui.NewBitmap(img)
-				b := img.Bounds()
-				out.bitmapW, out.bitmapH = b.Dx(), b.Dy()
+				out.picture = image.NewRGBA(image.Rectangle{Max: img.Bounds().Size()})
+				draw.Draw(out.picture, out.picture.Rect, img, img.Bounds().Min, draw.Src)
 			}
 		} else if !svcConfigured || cfg.Codec != lastCodec || cfg.Width != lastW || cfg.Height != lastH || cfg.AVCC != lastAVCC {
 			out.configure = true
@@ -131,7 +131,9 @@ func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) err
 					if cur == nil || !cur.open || cur.gen != gen || cur.svc != svc {
 						return
 					}
-					if r.presentRemoteDesktopSinkFrame(cur, sink) && r.isActiveSession(cur) {
+					before := cur.pictureLook()
+					r.presentRemoteDesktopSinkFrame(cur, sink)
+					if cur.pictureLook() != before && r.isActiveSession(cur) {
 						r.invalidateRemoteDesktopWindow()
 					}
 				})
@@ -160,9 +162,9 @@ func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) err
 
 func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, frame remoteDesktopFrame) (configuredOK bool, decodedOK bool) {
 	if frame.codec == kongproto.RemoteHostCodecJPEG {
-		if frame.bitmap != nil {
-			st.decoder.jpeg = frame.bitmap
-			st.decoder.frameW, st.decoder.frameH = frame.bitmapW, frame.bitmapH
+		if frame.picture != nil {
+			showPixels(&st.decoder.jpeg, frame.picture)
+			st.decoder.frameW, st.decoder.frameH = frame.picture.Rect.Dx(), frame.picture.Rect.Dy()
 			st.decoder.hasDecodedFrame = true
 			return false, true
 		}
@@ -500,7 +502,7 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 			if act.Active {
 				st.softKB.keyboardOpen = true
 			} else {
-				r.closeMobileSoftKeyboard(nil, st)
+				r.closeMobileSoftKeyboard(st)
 			}
 			r.invalidateRemoteDesktopWindow()
 		}
@@ -844,7 +846,7 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	st.leaseID = ""
-	r.closeMobileSoftKeyboard(nil, st)
+	r.closeMobileSoftKeyboard(st)
 	releaseRemoteKeys(client, sessionID, leaseID, st.softKB.modifiers, st.target.DisplayID)
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
@@ -857,106 +859,4 @@ func (r *Controller) remoteDesktopReleaseControl() {
 			st.detail = ""
 		})
 	}()
-}
-
-func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rect) bool {
-	if ev.Pointer != ui.PointerTouch {
-		return false
-	}
-	st := r.remoteDesktopState()
-	if st.phase != remoteDesktopStreaming || (st.stream == nil && !st.isAppleShare()) || st.target.Kind != "display" {
-		return false
-	}
-	if st.cursorClip.trackpadMode || st.viewportHUD.zoomMode || st.leaseID == "" {
-		return false
-	}
-	if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerMove && ev.Kind != ui.InputPointerUp {
-		return false
-	}
-	vp := rdViewportTransform{
-		view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH,
-		zoom: max(1.0, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY,
-	}
-	mods := remoteDesktopEventModifiers(st, ev.Mods)
-	switch ev.Kind {
-	case ui.InputPointerDown:
-		nx, ny, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, vp)
-		if !ok {
-			return false
-		}
-		st.cursorClip.cursorNX, st.cursorClip.cursorNY = nx, ny
-		st.leaseInput.pressActive = true
-		st.leaseInput.pressTouch = true
-		st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
-		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-		st.leaseInput.pressNX, st.leaseInput.pressNY = nx, ny
-		st.leaseInput.pressAt = ev.Time
-		st.leaseInput.pressDragged = false
-		st.cursorClip.touch.begin(rdTouchPointArgs{
-			x: ev.X, y: ev.Y, nx: nx, ny: ny,
-			displayID: st.target.DisplayID, clicks: max(1, ev.Clicks), mods: mods, now: ev.Time,
-		})
-		st.cursorClip.touch.pans = st.zoom > 1.01 && !r.remoteDesktopIsAppMode(st)
-		return true
-	case ui.InputPointerMove:
-		if st.cursorClip.touch.phase == rdTouchPhaseIdle {
-			return false
-		}
-		nx, ny, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp)
-		if !ok {
-			return true
-		}
-		st.cursorClip.cursorNX, st.cursorClip.cursorNY = nx, ny
-		stepX, stepY := ev.X-st.leaseInput.lastDragX, ev.Y-st.leaseInput.lastDragY
-		if st.cursorClip.touch.phase != rdTouchPhasePending || !st.cursorClip.touch.pans {
-			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-		}
-		events := st.cursorClip.touch.move(rdTouchPointArgs{
-			x: ev.X, y: ev.Y, nx: nx, ny: ny,
-			displayID: st.target.DisplayID, mods: mods, now: ev.Time,
-		})
-		if st.cursorClip.touch.phase == rdTouchPhasePan {
-			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-			r.panPicture(st, view, stepX, stepY)
-			r.host.InvalidateAllWindows()
-		}
-		if st.cursorClip.touch.phase != rdTouchPhasePending {
-			st.leaseInput.pressDragged = true
-			st.appStage.pressAppScroll = st.cursorClip.touch.phase == rdTouchPhaseScroll
-		}
-		if len(events) > 0 {
-			r.sendRemoteDesktopInput(events)
-		}
-		return true
-	case ui.InputPointerUp:
-		if st.cursorClip.touch.phase == rdTouchPhaseIdle {
-			return false
-		}
-		nx, ny, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp)
-		if !ok {
-			nx, ny = st.cursorClip.cursorNX, st.cursorClip.cursorNY
-		}
-		st.leaseInput.pressActive = false
-		st.leaseInput.pressDragged = false
-		st.appStage.pressAppScroll = false
-		events := st.cursorClip.touch.end(rdTouchPointArgs{
-			x: ev.X, y: ev.Y, nx: nx, ny: ny,
-			displayID: st.target.DisplayID, mods: mods, now: ev.Time,
-		})
-		if len(events) > 0 {
-			hasMouseUp := false
-			for _, item := range events {
-				if item.Kind == "mouse_up" {
-					hasMouseUp = true
-					st.leaseInput.lastClickAt = time.Now()
-				}
-			}
-			r.sendRemoteDesktopInput(events)
-			if hasMouseUp {
-				r.remoteDesktopConsumeStickyModifiers()
-			}
-		}
-		return true
-	}
-	return false
 }

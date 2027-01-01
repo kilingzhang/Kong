@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -16,6 +17,7 @@ import (
 	chat "kong/internal/ui/chat"
 	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	terminalui "kong/internal/ui/terminal"
@@ -32,7 +34,7 @@ func (a *app) settingsCtrl() *settingsui.Controller {
 
 func (a *app) settingsWindowOptions() mygo.WindowOptions {
 	return mygo.WindowOptions{
-		Title: a.msg().SettingsTitle(), Width: 900, Height: 556, MinWidth: 760, MinHeight: 470,
+		Title: a.tx().SettingsTitle(), Width: 900, Height: 556, MinWidth: 760, MinHeight: 470,
 		TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: 52,
 		TrafficLightPosition: &mygo.Point{X: 20, Y: 20}, DisableMinimize: true,
 		DisableFullScreen: true, Transparent: true, StateKey: "settings", Content: ui.View(a.settingsView),
@@ -40,12 +42,8 @@ func (a *app) settingsWindowOptions() mygo.WindowOptions {
 	}
 }
 
-func (a *app) settingsView(c *ui.Context) {
-	a.settingsCtrl().RenderView(c)
-}
-
-func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
-	a.settingsCtrl().RenderInWindow(c, p)
+func (a *app) settingsView() {
+	a.inWindowLook(nil, func(windowLook) { a.settingsCtrl().RenderView() })
 }
 
 type settingsHost struct {
@@ -83,98 +81,45 @@ func (h *settingsHost) Prefs() *prefs.Preferences { return &h.a.prefs }
 func (h *settingsHost) AppearanceMirrors() (*int, *int, *int, *int, *int) {
 	return &h.a.material, &h.a.density, &h.a.paneStyle, &h.a.motion, &h.a.motionSeg
 }
-func (h *settingsHost) PreferencesChanged()            { h.a.preferencesChanged() }
-func (h *settingsHost) UpdatePreferencesChanged()      { h.a.shell().UpdatePreferencesChanged() }
-func (h *settingsHost) FollowUpBehavior() string       { return h.a.gwMgr().FollowUpBehavior() }
-func (h *settingsHost) AppVersion() string             { return h.a.shell().AppVersion() }
-func (h *settingsHost) PlatformDesktop() bool          { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *settingsHost) UsesTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *settingsHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
-func (h *settingsHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
-	if h.a.viewport.WindowW == 0 {
-		return h.a.wsCtrl().UpdateViewportProfile(c)
-	}
-	return h.a.viewport
-}
-func (h *settingsHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, base)
-}
-func (h *settingsHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
-func (h *settingsHost) PillMotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *settingsHost) GestureNavAnim(c *ui.Context) ui.Animation {
-	return h.a.wsCtrl().GestureNavAnim(c)
-}
-func (h *settingsHost) ScrollGlideAnim() ui.Animation        { return h.a.agentScrollGlideAnim() }
-func (h *settingsHost) TouchHapticSelection(c *ui.Context)   { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *settingsHost) TouchHapticLight(c *ui.Context)       { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *settingsHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *settingsHost) Msg() locales.Messages                { return h.a.msg() }
-func (h *settingsHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
+func (h *settingsHost) PreferencesChanged()           { h.a.preferencesChanged() }
+func (h *settingsHost) UpdatePreferencesChanged()     { h.a.shell().UpdatePreferencesChanged() }
+func (h *settingsHost) FollowUpBehavior() string      { return h.a.gwMgr().FollowUpBehavior() }
+func (h *settingsHost) AppVersion() string            { return h.a.shell().AppVersion() }
+func (h *settingsHost) PlatformDesktop() bool         { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *settingsHost) Viewport() kit.ViewportProfile { return h.a.viewport }
+func (h *settingsHost) EffectiveLocale() string       { return h.a.currentLocale() }
+func (h *settingsHost) Tx() locales.Messages          { return h.a.tx() }
 func (h *settingsHost) PaletteFor(dark bool) kit.Palette {
 	return h.a.themePalette(dark, kit.Colors(dark))
 }
-func (h *settingsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
-	return h.a.applyTheme(c)
+func (h *settingsHost) WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	return h.a.currentTheme()
 }
 
-func (h *settingsHost) RenderAgentMarkdown(c *ui.Context, opts settingsui.AgentMarkdownOpts) ui.Element {
-	style := chat.AgentMarkdownChatStyle
-	if opts.Preview {
-		style = chat.AgentMarkdownPreviewStyle
-	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: opts.BlockID, Source: opts.Source, Style: style,
-		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
-		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+func (h *settingsHost) RenderAgentMarkdown(opts settingsui.AgentMarkdownOpts) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{
+			Source: live.Just(opts.Source), Style: chat.AgentMarkdownChatStyle,
+			Tone: opts.Tone, ToneOverride: true, MaxLines: opts.MaxLines,
+			Title: true, FontSize: opts.FontSize, FontWeight: s.Weight(opts.FontWeight),
+		})
 	})
 }
 
-func (h *settingsHost) RegisterShortcuts(c *ui.Context)         { h.a.shortcuts().Register(c) }
-func (h *settingsHost) ShortcutSettingsDidNavigate()            { h.a.shortcutSettingsDidNavigate() }
-func (h *settingsHost) CancelShortcutRecording()                { h.a.shortcuts().CancelRecording() }
-func (h *settingsHost) SyncShortcutsMenu()                      { h.a.shortcuts().SyncMenu() }
-func (h *settingsHost) ShortcutConfigurationMenu(c *ui.Context) { h.a.shortcuts().ConfigurationMenu(c) }
+func (h *settingsHost) RegisterShortcuts()           { h.a.shortcuts().Register() }
+func (h *settingsHost) ShortcutSettingsDidNavigate() { h.a.shortcutSettingsDidNavigate() }
+func (h *settingsHost) CancelShortcutRecording()     { h.a.shortcuts().CancelRecording() }
+func (h *settingsHost) SyncShortcutsMenu()           { h.a.shortcuts().SyncMenu() }
+func (h *settingsHost) ShortcutConfigurationMenu()   { h.a.shortcuts().ConfigurationMenu() }
 
-func (h *settingsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *settingsHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts settingsui.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         opts.Sheet,
-		BorderColor:   opts.BorderColor,
-		DesktopRadius: opts.DesktopRadius,
-		TopPad:        opts.TopPad,
-		HorizPad:      opts.HorizPad,
-		BottomPad:     opts.BottomPad,
-	})
-}
-func (h *settingsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts settingsui.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:              opts.Key,
-		Sheet:            opts.Sheet,
-		Open:             opts.Open,
-		OnDismiss:        opts.OnDismiss,
-		BaseAlpha:        opts.BaseAlpha,
-		BorderColor:      opts.BorderColor,
-		DragHeaderHeight: opts.DragHeaderHeight,
-		TrackUnderlay:    opts.TrackUnderlay,
-	})
-}
-
-func (h *settingsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
-func (h *settingsHost) InvalidateSettingsWindow() {
-	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
-		h.a.winLifecycle.settingsWin.Invalidate()
-	}
-}
+func (h *settingsHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
+func (h *settingsHost) InvalidateSettingsWindow()     { h.a.invalidateAllWindows() }
 func (h *settingsHost) PostHubUIUpdate(fn func())     { h.a.postHubUIUpdate(fn) }
-func (h *settingsHost) RefreshMain()                  { h.a.refreshMain() }
 func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 func (h *settingsHost) BindActivePaneToSession(id string) {
 	h.a.chatCtrl().BindActivePaneToSession(id)
 }
-func (h *settingsHost) BackOffset() *ui.Point { return &h.a.auxScrolls.settingsBackOffset }
-func (h *settingsHost) OpenSettings()         { h.a.openSettings() }
+func (h *settingsHost) OpenSettings() { h.a.openSettings() }
 func (h *settingsHost) CloseSettingsWindow() {
 	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
 		h.a.winLifecycle.settingsWin.Close()
@@ -212,31 +157,28 @@ func (h *settingsHost) OpenInternalBrowserURL(serverID, rawURL string) {
 	}
 }
 
-func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool) {
+func (h *settingsHost) RenderSettingsOverlaysExtra(p kit.Palette, inWindow bool) {
 	a := h.a
-	target := a.settingsCtrl().EffectiveSettingsTarget()
-	a.subsystems.devices.RenderConfirmation(c, p)
-	a.shell().RenderServerUpdateOverlay(c, p)
-	a.subsystems.devices.RenderAddDeviceSheet(c, p)
-	if a.gwMgr().TargetSupportsSSHOutbound(target) {
-		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
-	}
-	if a.gwMgr().TargetSupportsTailscale(target) {
-		a.subsystems.devices.RenderTailnetSignInDialog(c, p)
-	}
+	target := a.settingsCtrl().EffectiveSettingsTarget
+	devs := a.subsystems.devices
+	devs.RenderConfirmation(p)
+	a.shell().RenderServerUpdateOverlay(p)
+	devs.RenderAddDeviceSheet(p)
+	live.Show(func() bool { return a.gwMgr().TargetSupportsSSHOutbound(target()) }, func() { devs.RenderRemoteSSHImportDialog(p) })
+	live.Show(func() bool { return a.gwMgr().TargetSupportsTailscale(target()) }, func() { devs.RenderTailnetSignInDialog(p) })
 	if !inWindow {
-		t := c.Theme()
-		a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
+		t := kit.Theme()
+		a.worktreeUI().RenderOrphanDeleteModal(t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx())
 	}
 }
 
-func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette) {
+func (h *settingsHost) RenderStandaloneChromeOverlays(t *ui.Theme, p kit.Palette) {
 	a := h.a
-	a.renderGlobalRemoteModals(c, p, true)
-	a.shell().RenderFeedbackOverlay(c, p, true)
-	a.media().RenderImagePreviewOverlayForWindow(c, t, p, true)
-	a.media().RenderEditorOverlayForWindow(c, t, p, true)
-	a.shell().RenderWindowPillToasts(c, p)
+	a.renderGlobalRemoteModals(p, true)
+	a.shell().RenderFeedbackOverlay(p, true)
+	a.media().RenderImagePreviewOverlayForWindow(p, true)
+	a.media().RenderEditorOverlayForWindow(p, true)
+	a.shell().RenderToasts(p)
 }
 
 func (h *settingsHost) SettingsErrorText(tx locales.Messages) string {
@@ -252,6 +194,7 @@ func (h *settingsHost) RemoteConnStatus(serverID string) (bool, bool, bool) {
 	conn, ok := h.a.gwMgr().RemoteConnSnapshot(serverID)
 	return ok, conn.Connected, conn.Connecting
 }
+
 func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	switch catID {
 	case "devices":
@@ -269,14 +212,14 @@ func (h *settingsHost) TargetSupportsCreationMode(serverID string) bool {
 	return h.a.gwMgr().TargetSupportsCreationMode(serverID)
 }
 
-func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.subsystems.devices.RenderDevicesSettings(c, p, card)
+func (h *settingsHost) RenderDevicesCategory(p kit.Palette, card s.Color, subpage string) {
+	h.a.subsystems.devices.RenderDevicesSettings(p, card, subpage)
 }
 func (h *settingsHost) DevicesPageTitle(tx locales.Messages, subpage string) string {
 	return h.a.subsystems.devices.DevicePageTitle(tx, subpage)
 }
-func (h *settingsHost) ReachableDevices(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
-	return h.a.subsystems.devices.Reachable(c, tx, p)
+func (h *settingsHost) ReachableDevices(tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
+	return h.a.subsystems.devices.Reachable(tx, p)
 }
 func (h *settingsHost) DiscoverRemoteHostsAsync() {
 	h.a.subsystems.devices.DiscoverRemoteHostsAsync()
@@ -293,26 +236,26 @@ func (h *settingsHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 func (h *settingsHost) ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings) {
 	h.a.worktreeUI().ApplyServerSettings(serverID, settings)
 }
-func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creation.RenderSettings(c, p, card)
+func (h *settingsHost) RenderCreationSettings(p kit.Palette, card s.Color) {
+	h.a.creation.RenderSettings(p, card)
 }
-func (h *settingsHost) RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creation.RenderWorkshopSubpage(c, p, card)
+func (h *settingsHost) RenderCreationWorkshopSubpage(p kit.Palette, card s.Color) {
+	h.a.creation.RenderWorkshopSubpage(p, card)
 }
-func (h *settingsHost) RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.shell().SystemDebugAdvancedSection(c, p, card)
+func (h *settingsHost) RenderSystemDebugAdvancedSection(p kit.Palette, card s.Color) {
+	h.a.shell().SystemDebugAdvancedSection(p, card)
 }
-func (h *settingsHost) RenderPendingCrashBanner(c *ui.Context, p kit.Palette) {
-	h.a.shell().RenderPendingCrashBanner(c, p)
+func (h *settingsHost) RenderPendingCrashBanner(p kit.Palette) {
+	h.a.shell().RenderPendingCrashBanner(p)
 }
-func (h *settingsHost) RenderLogsSummaryRows(c *ui.Context, p kit.Palette) {
-	h.a.shell().LogsSummaryRows(c, p)
+func (h *settingsHost) RenderLogsSummaryRows(p kit.Palette) {
+	h.a.shell().LogsSummaryRows(p)
 }
-func (h *settingsHost) RenderUpdatesSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.shell().UpdatesSubpageSettings(c, p, card)
+func (h *settingsHost) RenderUpdatesSubpage(p kit.Palette, card s.Color) {
+	h.a.shell().UpdatesSubpageSettings(p, card)
 }
-func (h *settingsHost) RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.shell().RenderUpdatesSettingsCard(c, p, card, first)
+func (h *settingsHost) RenderUpdatesSettingsCard(p kit.Palette, card s.Color, first bool) {
+	h.a.shell().RenderUpdatesSettingsCard(p, card, first)
 }
 func (h *settingsHost) UpdateStatusDetail(tx locales.Messages) string {
 	return h.a.shell().UpdateStatusDetail(tx)
@@ -328,14 +271,14 @@ func (h *settingsHost) CheckForUpdatesInteractive() {
 func (h *settingsHost) UpdateAutomationOptions(tx locales.Messages) []kit.SelectOption {
 	return shellui.UpdateAutomationOptions(tx)
 }
-func (h *settingsHost) RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.shortcuts().RenderSettings(c, p, card)
+func (h *settingsHost) RenderShortcutSettings(p kit.Palette, card s.Color) {
+	h.a.shortcuts().RenderSettings(p, card)
 }
-func (h *settingsHost) RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.translation().RenderSettingsMainCard(c, p, card)
+func (h *settingsHost) RenderTranslationSettingsMainCard(p kit.Palette, _ s.Color) {
+	h.a.translation().RenderSettingsMainCard(p)
 }
-func (h *settingsHost) RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.translation().RenderSettingsAdvancedCard(c, p, card)
+func (h *settingsHost) RenderTranslationSettingsAdvancedCard(p kit.Palette, _ s.Color) {
+	h.a.translation().RenderSettingsAdvancedCard(p)
 }
 func (h *settingsHost) EnsureTranslationSettingsDrafts(target string) {
 	h.a.translation().EnsureSettingsDrafts(target)
@@ -343,17 +286,17 @@ func (h *settingsHost) EnsureTranslationSettingsDrafts(target string) {
 func (h *settingsHost) TranslationPluginEnabled(serverID string) bool {
 	return h.a.gwMgr().TranslationPluginPrefsFor(serverID).Enabled
 }
-func (h *settingsHost) RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.subsystems.simDevices.RenderMainSection(c, p, card, first)
+func (h *settingsHost) RenderMobileDevicesMainSection(p kit.Palette, card s.Color, first bool) {
+	h.a.subsystems.simDevices.RenderMainSection(p, card, first)
 }
-func (h *settingsHost) RenderMobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.subsystems.simDevices.RenderSourcesSection(c, p, card, first)
+func (h *settingsHost) RenderMobileDeviceSourcesSection(p kit.Palette, card s.Color, first bool) {
+	h.a.subsystems.simDevices.RenderSourcesSection(p, card, first)
 }
-func (h *settingsHost) RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
-	h.a.subsystems.simDevices.RenderSummaryRow(c, p)
+func (h *settingsHost) RenderMobileDevicesSummaryRow(p kit.Palette) {
+	h.a.subsystems.simDevices.RenderSummaryRow(p)
 }
-func (h *settingsHost) RenderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
-	h.a.translation().RenderSummaryRow(c, p)
+func (h *settingsHost) RenderTranslationSummaryRow(p kit.Palette) {
+	h.a.translation().RenderSummaryRow(p)
 }
 
 func (h *settingsHost) SetLanguage(lang string)         { h.a.setLanguage(lang) }
@@ -383,9 +326,6 @@ func (h *settingsHost) RefreshAgentExperimentalStatusAsync() {
 }
 func (h *settingsHost) EnsureNodeConfigLoadedAsync(serverID string, force bool) {
 	h.a.profileSync().EnsureNodeConfigLoadedAsync(serverID, force)
-}
-func (h *settingsHost) PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig) {
-	h.a.profileSync().PushNodeConfigAsync(serverID, nc, nil, false, nil)
 }
 func (h *settingsHost) MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig)) {
 	h.a.profileSync().MutateNodeConfigAsync(serverID, mutate, nil, false, nil)
@@ -444,7 +384,7 @@ func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell st
 func (h *settingsHost) TargetNodeOS(serverID string) string {
 	return h.a.gwMgr().TargetNodeCapabilities(serverID).OS
 }
-func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) settingsui.TerminalPreviewTheme {
+func (h *settingsHost) TerminalPreviewTheme(tp *prefs.TerminalPreferences, previewDark bool) settingsui.TerminalPreviewTheme {
 	ctrl := h.a.term
 	if ctrl == nil {
 		ctrl = terminalui.New(&terminalHost{a: h.a})
@@ -489,13 +429,11 @@ func (h *settingsHost) DeleteTheme(id string) {
 }
 func (h *settingsHost) ImportThemeFile() (prefs.AppTheme, bool) {
 	a := h.a
-	t, ok, err := settingsui.OpenImportThemeDialog(a.winLifecycle.settingsWin, a.msg())
+	t, ok, err := settingsui.OpenImportThemeDialog(a.winLifecycle.settingsWin, a.tx())
 	if err != nil {
 		a.setSettingsError(errImportTheme, err)
-		if a.winLifecycle.settingsWin != nil {
-			a.winLifecycle.settingsWin.Invalidate()
-		}
-		settingsui.ShowImportThemeError(a.winLifecycle.settingsWin, a.msg(), err)
+		a.invalidateAllWindows()
+		settingsui.ShowImportThemeError(a.winLifecycle.settingsWin, a.tx(), err)
 		return prefs.AppTheme{}, false
 	}
 	if ok {
@@ -503,18 +441,20 @@ func (h *settingsHost) ImportThemeFile() (prefs.AppTheme, bool) {
 	}
 	return t, ok
 }
-func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window {
+func (h *settingsHost) OpenThemeEditorWindow(view func(), onClosed func(w *mygo.Window)) *mygo.Window {
 	a := h.a
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Parent:        a.winLifecycle.settingsWin,
 		Modal:         true,
-		Title:         a.msg().ThemesWindowTitle(),
+		Title:         a.tx().ThemesWindowTitle(),
 		Width:         744,
-		Height:        460,
-		MinWidth:      614,
-		MinHeight:     380,
+		Height:        520,
+		MinWidth:      kit.PhoneWorkspaceWidth,
+		MinHeight:     kit.ShortViewportHeight,
 		TitleBarStyle: mygo.TitleBarHidden,
-		Content:       ui.View(view),
+		Content: ui.View(func() {
+			a.inWindowLook(nil, func(windowLook) { view() })
+		}),
 	})
 	if a.shell().MetalHUDWanted() {
 		a.shell().SyncMetalHUDWindow(w, false)
@@ -530,77 +470,38 @@ func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed fu
 
 // Shared Model·Effort popover
 
-func (h *settingsHost) AgentChatTones(t *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
+func (h *settingsHost) AgentChatTones(t *ui.Theme, p kit.Palette) (s.Color, s.Color) {
 	tones := h.a.agentChatTones(t, p)
 	return tones.Secondary, tones.Tertiary
 }
-func (h *settingsHost) RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts settingsui.ModelEffortPopoverOpts) {
-	a := h.a
-	if h.modelEffortSliders == nil {
-		h.modelEffortSliders = make(map[string]*chat.AgentEffortSliderState)
-	}
+func (h *settingsHost) RenderModelEffortPopover(anchor ui.Element, opts settingsui.ModelEffortPopoverOpts) {
 	slider := h.modelEffortSliders[opts.KeyID]
 	if slider == nil {
+		if h.modelEffortSliders == nil {
+			h.modelEffortSliders = make(map[string]*chat.AgentEffortSliderState)
+		}
 		slider = &chat.AgentEffortSliderState{}
 		h.modelEffortSliders[opts.KeyID] = slider
 	}
-	t := c.Theme()
-	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
-	tones := a.agentChatTones(t, p)
-	tx := a.tx(c)
-	a.chatCtrl().RenderModelEffortPopoverCore(c, t, p, tones, tx, anchor, chat.ModelEffortPickerProps{
-		KeyID:              opts.KeyID,
-		AttachFrom:         opts.AttachFrom,
-		AttachTo:           opts.AttachTo,
-		ServerID:           opts.ServerID,
-		Engine:             opts.Engine,
-		CanSwitchEngine:    opts.CanSwitchEngine,
-		Model:              opts.Model,
-		ShownEffort:        opts.ShownEffort,
-		FastMode:           opts.FastMode,
-		ContextWindow:      opts.ContextWindow,
-		AlwaysThinking:     opts.AlwaysThinking,
-		Ultracode:          opts.Ultracode,
-		ProviderInstanceID: opts.ProviderInstanceID,
-		HasOverride:        opts.HasOverride,
-		State: chat.ModelEffortPickerState{
-			Open:           opts.State.Open,
-			ListOpen:       opts.State.ListOpen,
-			Query:          opts.State.Query,
-			Scope:          opts.State.Scope,
-			FavOnly:        opts.State.FavOnly,
-			Expanded:       opts.State.Expanded,
-			OpenedAt:       opts.State.OpenedAt,
-			StageChangedAt: opts.State.StageChangedAt,
-			EffortSlider:   slider,
+	h.a.chatCtrl().RenderModelPicker(anchor, chat.ModelPicker{
+		Key: opts.KeyID, UI: opts.Picker, Slider: slider, Place: kit.PickerPlace,
+		// A schedule may be for an agent that the computer has no more.
+		Unlisted: opts.KeyID == "sched-task",
+		Now: func() chat.ModelPicked {
+			n := opts.Now()
+			return chat.ModelPicked{
+				Server: opts.ServerID, Agent: n.Engine, Model: n.Model, Effort: n.Effort, Fast: n.Fast, Own: n.Own, CanSwitch: true,
+			}
 		},
-		EffortOptionsFn:          opts.EffortOptionsFn,
-		RecEffortFn:              opts.RecEffortFn,
-		SupportsFastFn:           opts.SupportsFastFn,
-		ModelDisplayFn:           opts.ModelDisplayFn,
-		OnSelectModel:            opts.OnSelectModel,
-		OnSelectEffort:           opts.OnSelectEffort,
-		OnToggleFast:             opts.OnToggleFast,
-		OnToggleContextWindow:    opts.OnToggleContextWindow,
-		OnToggleAlwaysThinking:   opts.OnToggleAlwaysThinking,
-		OnToggleUltracode:        opts.OnToggleUltracode,
-		OnSelectProviderInstance: opts.OnSelectProviderInstance,
-		OnReset:                  opts.OnReset,
+		Pick: opts.OnSelectModel, PickEffort: opts.OnSelectEffort, PickFast: opts.OnToggleFast, Reset: opts.OnReset,
 	})
 }
-func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts settingsui.SandboxSelectOpts) ui.Element {
-	a := h.a
-	t := c.Theme()
-	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
-	tones := a.agentChatTones(t, p)
-	tx := a.tx(c)
-	return a.chatCtrl().AgentSandboxSelect(c.Key(key), t, p, tones, tx, chat.AgentSandboxSelectProps{
-		ServerID:  opts.ServerID,
-		Engine:    opts.Engine,
-		Cwd:       opts.Cwd,
-		Selected:  opts.Selected,
-		Effective: opts.Effective,
-		Labeled:   true,
+func (h *settingsHost) RenderSandboxSelect(key string, opts settingsui.SandboxSelectOpts) ui.Element {
+	return h.a.chatCtrl().RenderSandboxSelect(chat.SandboxSelect{
+		Key: key, Labeled: true,
+		Server: live.Just(opts.ServerID), Engine: opts.Engine, Cwd: live.Just(opts.Cwd),
+		Mode: func() string { return *opts.Selected },
+		Pick: func(mode string) { *opts.Selected = mode },
 	})
 }
 func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
@@ -665,14 +566,17 @@ func (h *settingsHost) DeleteScheduledTaskWebhookDeliveriesAsync(serverID string
 	h.a.scheduledTasks().DeleteWebhookDeliveriesAsync(serverID, input, onDone)
 }
 
-func (h *settingsHost) RenderScheduleIssueField(c *ui.Context, t *ui.Theme, p kit.Palette, f settingsui.ScheduleIssueField) {
-	h.a.issuesUI().RenderScheduleField(c, issuesui.ScheduleArgs{
-		Args: issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, Place: "editor",
-		Issue: f.Issue, Project: (&issuesUIHost{a: h.a}).project(f.ProjectID), Disabled: f.Disabled, Set: f.Set,
+func (h *settingsHost) RenderScheduleIssueField(t *ui.Theme, p kit.Palette, f settingsui.ScheduleIssueField) {
+	tasks := &issuesUIHost{a: h.a}
+	h.a.issuesUI().RenderScheduleField(issuesui.ScheduleArgs{
+		Args: issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx()}, Place: "editor", Set: f.Set,
+		Now: func() issuesui.Scheduled {
+			return issuesui.Scheduled{Issue: f.Issue(), Project: tasks.project(f.ProjectID), Disabled: f.Disabled()}
+		},
 	})
 }
-func (h *settingsHost) RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.Palette, ref agentproto.IssueRef) {
-	h.a.issuesUI().RenderScheduleTag(c, issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, ref, func() {
+func (h *settingsHost) RenderScheduleIssueTag(t *ui.Theme, p kit.Palette, ref agentproto.IssueRef) {
+	h.a.issuesUI().RenderScheduleTag(issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx()}, ref, func() {
 		h.LeaveSettings()
 		h.a.showTasks(ref.ID)
 		h.InvalidateAllWindows()
@@ -684,19 +588,23 @@ func (h *settingsHost) projectPlace(projectID string) (serverID, id string) {
 	sid, id := splitServerEntityID(projectID)
 	return normalizeServerID(sid), id
 }
-func (h *settingsHost) RenderScheduleFlowField(c *ui.Context, t *ui.Theme, p kit.Palette, f settingsui.ScheduleFlowField) {
+func (h *settingsHost) RenderScheduleFlowField(t *ui.Theme, p kit.Palette, f settingsui.ScheduleFlowField) {
 	sid, id := h.projectPlace(f.ProjectID)
-	h.a.workflowsUI().RenderScheduleField(c, workflowsui.ScheduleArgs{
-		Args:   workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)},
-		KeptOn: normalizeServerID(f.KeptOn), ServerID: sid, ProjectID: id, Flow: f.Flow, Disabled: f.Disabled, Set: f.Set,
+	h.a.workflowsUI().RenderScheduleField(workflowsui.ScheduleArgs{
+		Args: h.flowArgs(t, p), Set: f.Set,
+		Now: func() workflowsui.Scheduled {
+			return workflowsui.Scheduled{
+				KeptOn: normalizeServerID(f.KeptOn()), ServerID: sid, ProjectID: id, Flow: f.Flow(), Disabled: f.Disabled(),
+			}
+		},
 	})
 }
-func (h *settingsHost) RenderScheduleFlowTag(c *ui.Context, t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow) {
+func (h *settingsHost) RenderScheduleFlowTag(t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow) {
 	sid, _ := h.projectPlace(projectID)
-	h.a.workflowsUI().RenderScheduleTag(c, workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, sid, f.Template, f.Name, h.LeaveSettings)
+	h.a.workflowsUI().RenderScheduleTag(h.flowArgs(t, p), sid, f.Template, f.Name, h.LeaveSettings)
 }
-func (h *settingsHost) ScheduleFlowRun(c *ui.Context, t *ui.Theme, p kit.Palette, id string) (settingsui.ScheduleFlowRun, bool) {
-	r, ok := h.a.workflowsUI().ScheduleRun(c, workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, id)
+func (h *settingsHost) ScheduleFlowRun(t *ui.Theme, p kit.Palette, id string) (settingsui.ScheduleFlowRun, bool) {
+	r, ok := h.a.workflowsUI().ScheduleRun(h.flowArgs(t, p), id)
 	return settingsui.ScheduleFlowRun(r), ok
 }
 func (h *settingsHost) ScheduledTaskRuns(taskID string, limit int) ([]agentproto.Session, int) {
@@ -741,20 +649,20 @@ func (h *settingsHost) RunKongCLIRPC(serverID, method string) {
 func (h *settingsHost) NotificationPermission() (string, string, error) {
 	return h.a.shell().NotificationPermission()
 }
-func (h *settingsHost) RunNotificationPermissionAction(c *ui.Context) {
-	h.a.shell().RunNotificationPermissionAction(c)
+func (h *settingsHost) RunNotificationPermissionAction() {
+	h.a.shell().RunNotificationPermissionAction()
 }
 func (h *settingsHost) NotificationPreferencesChanged() {
 	h.a.shell().NotificationPreferencesChanged()
 }
-func (h *settingsHost) PreviewNotificationSound(c *ui.Context, n *prefs.NotificationPreferences, name string) {
-	h.a.shell().PreviewNotificationSoundWith(c, n, name)
+func (h *settingsHost) PreviewNotificationSound(n *prefs.NotificationPreferences, name string) {
+	h.a.shell().PreviewNotificationSoundWith(n, name)
 }
 func (h *settingsHost) SetNotificationPositionPreview(pos int, previewTitle, label string) {
 	h.a.shell().SetNotificationPositionPreview(pos, previewTitle, label)
 }
-func (h *settingsHost) RenderNotificationStatusGlyph(c *ui.Context, p kit.Palette, statusName string) {
-	kit.NotificationStatusGlyph(c, p, statusName)
+func (h *settingsHost) RenderNotificationStatusGlyph(p kit.Palette, statusName string) {
+	kit.NotificationStatusGlyph(p, statusName)
 }
 
 func (h *settingsHost) EnsureArchivedSessionsLoadedAsync(serverID string) {
@@ -770,40 +678,8 @@ func (h *settingsHost) FindProject(projectID string) (agentproto.Project, bool) 
 func (h *settingsHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSessionAny(sessionID)
 }
-func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
-	return kit.ProjectDisplayName(tx, proj)
-}
 func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.gwMgr().ServerLabel(serverID) }
 func (h *settingsHost) SessionCopyID(sess agentproto.Session) string { return agentSessionCopyID(sess) }
-func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, target, key, title, settingsMenuItems(build))
-}
-func (h *settingsHost) AttachMenuButtonLazy(c *ui.Context, p kit.Palette, button ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
-	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, button, key, title, settingsMenuItems(build))
-}
-func settingsMenuItems(build func() []settingsui.ContextActionItem) func() []kit.ActionSheetItem {
-	return func() []kit.ActionSheetItem {
-		src := build()
-		out := make([]kit.ActionSheetItem, len(src))
-		for i, item := range src {
-			out[i] = kit.ActionSheetItem{
-				Label:       item.Label,
-				Icon:        item.Icon,
-				Destructive: item.Destructive,
-				Separator:   item.Separator,
-				Checked:     item.Checked,
-				Disabled:    item.Disabled,
-				Run:         item.Run,
-			}
-		}
-		return out
-	}
-}
-func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.ProjectMonogramOpts) {
-	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius,
-	})
-}
 func (h *settingsHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {
 	return h.a.chatCtrl().State.Index.Sessions, h.a.chatCtrl().AgentSidebarSessionGroups()
 }
@@ -835,7 +711,7 @@ func (h *settingsHost) ProviderListExternalThreads(agent, projectID string, onLo
 	agentchat.ListExternalThreads(h.a.externalThreadsHost(), agent, projectID, onLoaded)
 }
 func (h *settingsHost) IsSyncExternalThreadsActive(projectID string) bool {
-	return h.a.chatCtrl().AgentPendingOpActive(nil, chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
+	return h.a.chatCtrl().AgentPendingOpActive(chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
 }
 func (h *settingsHost) ProviderSyncExternalThreads(agent, projectID string, threadIDs []string, onDone func(int, error)) {
 	agentchat.SyncExternalThreads(h.a.externalThreadsHost(), agent, projectID, threadIDs, onDone)
@@ -929,4 +805,16 @@ func (h *settingsHost) InspectFileExtensionDefault(ext string) (settingsui.FileA
 func (h *settingsHost) SetKongDefaultForExtension(ext string) (settingsui.FileAssociationStatus, error) {
 	info, err := hostsys.SetKongDefaultForExtension(ext)
 	return toSettingsFileAssocStatus(info), err
+}
+
+func (h *settingsHost) flowArgs(t *ui.Theme, p kit.Palette) workflowsui.Args {
+	return workflowsui.Args{W: live.Just(float32(0)), Theme: t, Palette: p, Tx: h.a.tx()}
+}
+
+func (h *settingsHost) AttachAdaptiveContextMenuLazy(p kit.Palette, target ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, target, key, title, build)
+}
+
+func (h *settingsHost) AttachAdaptiveMenuButtonLazy(p kit.Palette, button ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, button, key, title, build)
 }

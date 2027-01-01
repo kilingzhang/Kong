@@ -52,17 +52,11 @@ func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales
 	isDesktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	a.wsCtrl().EnsureLayout()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, pal, _ := a.applyTheme(c)
-		a.wsCtrl().UpdateViewportProfile(c)
-		if a.settings.Window.InWindowOpen {
-			a.renderInWindowSettings(c, pal)
-			return
-		}
-		a.view(c)
-	}, 390, 844, ui.TesterOptions{
+	view, atNextFrame := startsLater(a.inWindow())
+	tt := ui.NewTesterWith(view, 390, 844, ui.TesterOptions{
+		Now: time.Now(),
 		Preferences: ui.Preferences{
 			Pointer:      ui.PointerCoarse,
 			NoHover:      true,
@@ -70,23 +64,24 @@ func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales
 		},
 	})
 	tt.SetInsets(59, 0, 34, 0)
-	return a, gw, tt, a.msg()
+	atNextFrame()
+	return a, gw, tt, a.tx()
 }
 
 // showAllPhoneSessions opens the page with every session on the phone's home.
 func showAllPhoneSessions(a *app) {
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.chatCtrl().State.SidebarSearch.PhonePage = kit.PhonePageAll
 }
 
-func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) ui.Rect {
+func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) ui.Rect {
 	t.Helper()
 	node, ok := tt.AccessByRole(role, label)
 	if !ok {
 		t.Fatalf("missing accessibility node role=%v label=%q; texts=%v", role, label, tt.Texts())
 	}
-	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 	tt.Frame()
 	return node.Bounds
 }
@@ -104,7 +99,7 @@ func clickSheetButton(t *testing.T, tt *ui.Tester, name string) {
 	if at.W == 0 {
 		t.Fatalf("no button %q in a sheet; texts=%v", name, tt.Texts())
 	}
-	tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 	tt.Frame()
 }
 
@@ -118,11 +113,11 @@ func countTestText(tt *ui.Tester, text string) int {
 	return count
 }
 
-func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.Role, label string, minY float32) ui.Rect {
+func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string, minY float32) ui.Rect {
 	t.Helper()
 	for _, info := range tt.AccessAll() {
 		if info.Role == role && info.Name == label && info.Bounds.Y >= minY && info.Bounds.W > 0 && info.Bounds.H > 0 {
-			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 			tt.Frame()
 			return info.Bounds
 		}
@@ -182,7 +177,7 @@ func TestMobileHomeOpensOnPulse(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleTab, tx.IssuesTitle())
 	ws.EnterPhoneThreadView()
 	tt.Frame()
-	ws.ReturnToPhoneSessionList(nil)
+	ws.ReturnToPhoneSessionList()
 	tt.Frame()
 	if ws.PhoneShell.Tab != kit.PhoneTabTasks {
 		t.Fatalf("coming back from a thread changed the tab to %v", ws.PhoneShell.Tab)
@@ -210,13 +205,13 @@ func TestNarrowedDrawerBecomesItsTab(t *testing.T) {
 		{func() { ws.EnsureLayout().ShowSessions() }, kit.PhoneTabSessions},
 		{func() { ws.EnsureLayout().ShowBots() }, kit.PhoneTabBots},
 	} {
-		tt.SetSize(700, 844)
+		tt.Resize(700, 844)
 		tt.Frame()
 		tc.show()
 		ws.NavA.CompactSidebarOpen = true
 		ws.PhoneShell.Tab = kit.PhoneTabUsage
 		tt.Frame()
-		tt.SetSize(400, 844)
+		tt.Resize(400, 844)
 		tt.Frame()
 		if !ws.NavA.PhoneOnSessionList || ws.PhoneShell.Tab != tc.tab {
 			t.Fatalf("the drawer became tab %v, want %v (onList=%v)", ws.PhoneShell.Tab, tc.tab, ws.NavA.PhoneOnSessionList)
@@ -401,7 +396,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 
 	// Open running session row from Pulse feed.
 	a.chatCtrl().State.EnsureSessionView("sess-pend").PendingRequests = nil
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	tt.Frame()
 	if err := tt.Click("Streaming refactor"); err != nil {
 		t.Fatal(err)
@@ -419,7 +414,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
 		Sessions: []agentproto.Session{{ID: "sess-run", ProjectID: "proj-1", Title: "Done", Status: "idle", UpdatedAt: nowMs}},
 	})
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 	if _, ok := tt.Find(tx.MobilePulseEmptyTitle()); !ok {
@@ -568,26 +563,23 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	restY := rowY()
 
 	h := &workspaceHost{a: a}
-	rc := h.MobileRefreshControl()
-	if rc != &a.chatCtrl().State.SidebarShelves.SidebarRefresh {
-		t.Fatal("Pulse must share the sidebar pull-to-refresh state")
-	}
-
 	// A completed pull holds the feed down and shows the indicator. Only a
 	// scroll container that installed PullToRefresh reacts to this state.
-	rc.Refreshing = true
+	tt.FingerDown(ui.Point{X: 200, Y: 400})
+	tt.FingerCancel()
+	a.chatCtrl().State.SidebarShelves.SidebarRefreshing = true
 	settle()
 	if heldY := rowY(); heldY < restY+40 {
 		t.Fatalf("refresh hold did not move the feed down: rest y=%.1f held y=%.1f", restY, heldY)
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-pull-refresh", tt)
 
-	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 120
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.ScrollTo(0, 120)
 	tt.Frame()
-	if rc.Refreshing {
+	if a.chatCtrl().State.SidebarShelves.SidebarRefreshing {
 		t.Fatal("refresh indicator stayed pinned after the feed scrolled away from the top")
 	}
-	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 0
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.ScrollTo(0, 0)
 	settle()
 	if afterY := rowY(); afterY > restY+2 {
 		t.Fatalf("feed kept the refresh hold after finishing: rest y=%.1f after y=%.1f", restY, afterY)
@@ -720,7 +712,7 @@ func TestPulseShowsOpenRemoteDesktops(t *testing.T) {
 	recHost := &screensRecordingWorkspaceHost{workspaceHost: &workspaceHost{a: a}}
 	a.ws = workspace.New(recHost)
 	a.wsCtrl().EnsureLayout()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	isDesktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 
@@ -1395,8 +1387,8 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 
 	// Verify the five-tab English dock layout on a compact 375x667 viewport.
 	a.prefs.Interface.Language = "en"
-	txEn := a.msg()
-	tt.SetSize(375, 667)
+	txEn := a.tx()
+	tt.Resize(375, 667)
 	tt.SetInsets(20, 0, 0, 0)
 	tt.Frame()
 	clickAccessCenter(t, tt, ui.RoleTab, txEn.MobileTabUsage())
@@ -1467,14 +1459,15 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	})
 
 	// 1. The end of the list clears the bottom bar, and its tab leads back up.
+	tt.Frame()
 	list := &a.chatCtrl().State.SidebarShelves.SidebarListScroll
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
 	tt.Frame()
 	tt.Frame()
-	if list.MaxY <= 0 {
-		t.Fatalf("the list does not scroll: MaxY=%v", list.MaxY)
+	if list.MaxY() <= 0 {
+		t.Fatalf("the list does not scroll: MaxY=%v", list.MaxY())
 	}
-	list.Y = list.MaxY
+	list.ScrollTo(0, list.MaxY())
 	tt.Frame()
 	tt.Frame()
 	dockTab, dOk := tt.AccessByRole(ui.RoleTab, tx.MobileTabSessions())
@@ -1483,8 +1476,8 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		t.Fatalf("the last session is under the bottom bar: row=%+v tab=%+v", lastRow, dockTab.Bounds)
 	}
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
-	if list.Y != 0 {
-		t.Fatalf("the tab does not lead back up: Y=%.1f", list.Y)
+	if list.Y() != 0 {
+		t.Fatalf("the tab does not lead back up: Y=%.1f", list.Y())
 	}
 
 	// 2. OpenUsageModal / Cmd+U on Phone Home switches to PhoneTabUsage instead of stacking modal.
@@ -1502,16 +1495,16 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	}
 
 	// Re-tapping the active tab scrolls its page to the top.
-	a.usage.Scroll.Y = 180
+	a.usage.Scroll.ScrollTo(0, 180)
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
-	if a.usage.Scroll.Y != 0 {
-		t.Fatalf("expected active Usage tab tap to scroll to top, got Y=%.1f", a.usage.Scroll.Y)
+	if a.usage.Scroll.Y() != 0 {
+		t.Fatalf("expected active Usage tab tap to scroll to top, got Y=%.1f", a.usage.Scroll.Y())
 	}
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
-	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 180
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.ScrollTo(0, 180)
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
-	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y != 0 {
-		t.Fatalf("expected a tap on the active page to scroll to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
+	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y() != 0 {
+		t.Fatalf("expected a tap on the active page to scroll to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y())
 	}
 
 	// 3. Usage sub-dialog / filter sheet blocks navigation and clears on EnterPhoneThreadView;
@@ -1534,7 +1527,7 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		t.Fatal("expected OpenModal inside phone thread to open standalone modal overlay")
 	}
 	a.usage.Close()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tt.Frame()
 
@@ -1543,10 +1536,10 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	a.sidebarUI().OpenQuickPalette(true)
 	a.chatCtrl().State.PaletteNav.PaletteQuery = ">"
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleOption, tx.SidebarSendFeedback()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, tx.SidebarSendFeedback()); !ok {
 		t.Fatalf("expected Feedback command in Phone Home palette; texts=%v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleOption, tx.PaletteCmdOpenUsage()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, tx.PaletteCmdOpenUsage()); !ok {
 		t.Fatalf("expected Open Usage command in Phone Home palette; texts=%v", tt.Texts())
 	}
 	for _, forbidden := range []string{
@@ -1556,13 +1549,13 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		tx.PaletteCmdToggleTerminal(),
 		tx.WorkspaceToggleChangesTooltip(),
 	} {
-		if _, ok := tt.AccessByRole(ui.RoleOption, forbidden); ok {
+		if _, ok := tt.AccessByRole(ui.RoleListItem, forbidden); ok {
 			t.Fatalf("did not expect %q in Phone Home Quick Palette", forbidden)
 		}
 	}
 	a.chatCtrl().State.PaletteNav.PaletteQuery = tx.PaletteCmdOpenUsage()
 	tt.Frame()
-	clickAccessCenter(t, tt, ui.RoleOption, tx.PaletteCmdOpenUsage())
+	clickAccessCenter(t, tt, ui.RoleListItem, tx.PaletteCmdOpenUsage())
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage || a.usage.Open {
 		t.Fatalf("expected Quick Palette Open Usage to switch to PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
 	}

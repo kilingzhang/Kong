@@ -3,10 +3,12 @@ package workflows
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -125,47 +127,57 @@ const (
 
 // placeBar asks where the change on the canvas counts. Where an open panel
 // leaves it too little room it goes over the panel.
-func (d *pen) placeBar(c *ui.Context, b *board) {
-	if !b.asksPlace() || b.rect.W <= 0 {
-		b.ed.placeH, b.ed.askH = 0, 0
-		return
-	}
-	panel, room := b.clear()
-	over := panel && room < placeBarW
-	if over {
-		room = b.rect.W
-	}
-	ui.Row(c.Key("place-room")).Absolute().Left(0).Width(room).Top(14).Justify(ui.Center).PassThrough().Children(func() {
-		bar := ui.Row(c.Key("place"))
-		b.ed.askH = max(38, bar.Bounds().H)
-		if b.ed.placeH = 0; over {
-			b.ed.placeH = b.ed.askH
+func (d *pen) placeBar(b *board) {
+	live.From(func() string {
+		if !b.asksPlace() || b.rect.W <= 0 {
+			return ""
 		}
-		// So does one that would take more than two lines beside them: what a
-		// model says of its change stands in it.
-		ask := d.tx.FlowPlaceAsk(b.ed.what)
-		long, _ := c.MeasureText(0, ui.Span{Text: ask, Size: kit.FontBody, Weight: kit.WeightMedium})
-		narrow := room < placeBarW || long > 2*(room-28-placeAnswersW)
-		bar.MinHeight(38).MaxWidth(room-28).Radius(12).Gap(8).AlignItems(ui.Center).Padding(5, 6, 5, 14)
-		if narrow {
-			bar.Column().AlignItems(ui.Start).Padding(9, 12, 9, 14)
+		return b.ed.what
+	}, func(what string) {
+		if what == "" {
+			return
 		}
-		d.float(bar).Label(ask).Children(func() {
-			d.text(c, ask, kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.4).MaxLines(6).Shrink(1).MinWidth(0)
-			if !narrow {
-				d.placeButtons(c, b, 26)
-				return
-			}
-			ui.Row(c.Key("answers")).Gap(8).Wrap().AlignItems(ui.Center).Children(func() { d.placeButtons(c, b, 26) })
+		room := live.Of(func() float32 {
+			w, _ := b.placeRoom()
+			return w
+		})
+		ask := d.tx.FlowPlaceAsk(what)
+		// The answers go under it too when it would take more than two lines
+		// beside them: what a model says of its change stands in it.
+		long := ui.ShapeText(ask, s.Of(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium)), 0).Width
+		narrow := func() bool { return room() < placeBarW || long > 2*(room()-28-placeAnswersW) }
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Width(room), s.Top(14), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			bar := ui.Row().Style(s.MinHeight(38), s.MaxWidth(func() float32 { return room() - 28 }), s.Radius(12), s.Gap(8), middle, s.Padding(5, 6, 5, 14),
+				s.When(narrow, s.Direction(s.Vertical), s.Align(s.Start), s.Padding(9, 12, 9, 14)))
+			d.float(bar).Label(ask).Children(func() {
+				d.text(ask, kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.4), s.MaxLines(6), gives)
+				ui.Row().Style(s.Gap(8), middle, stays, s.When(narrow, s.Wrap(true), s.NoShrink(false))).Children(func() { d.placeButtons(b, 26) })
+			})
+			ui.Watch(bar.Size().Get, func(now, _ ui.Size) {
+				if h := max(38, now.Height); h != b.askH {
+					b.askH = h
+					live.Changed() // what stands under it moves along
+				}
+			})
 		})
 	})
+}
+
+// placeRoom is how wide the question may be, and whether it goes over the open
+// panel.
+func (b *board) placeRoom() (room float32, over bool) {
+	panel, room := b.clear()
+	if panel && room < placeBarW {
+		return b.rect.W, true
+	}
+	return room, false
 }
 
 // panelTop is where a panel over the canvas begins: under the question where a
 // change counts, when that goes over it.
 func (b *board) panelTop() float32 {
-	if b.ed.placeH > 0 {
-		return 14 + b.ed.placeH + 8
+	if _, over := b.placeRoom(); over && b.asksPlace() {
+		return 14 + b.askH + 8
 	}
 	return 14
 }
@@ -176,43 +188,48 @@ func (b *board) asksPlace() bool { return b.run == nil && b.ed.open && !b.looksB
 
 // placeButtons are the answers: the project of a new chat, every project,
 // and taking the change back.
-func (d *pen) placeButtons(c *ui.Context, b *board, h float32) {
+func (d *pen) placeButtons(b *board, h float32) {
 	ctl, tx := d.ctl, d.tx
-	t, ok := ctl.flows().Template(b.key.server, b.key.template)
-	if !ok {
-		return
+	type answers struct {
+		workflow agentchat.FlowTemplateEntry
+		known    bool
+		server   string
+		project  *agentproto.IssueProject
 	}
-	button := func(key, word, mono string, solid bool, run func()) {
-		el := ui.ButtonBase(c.Key(key)).Height(kit.TouchReach(c, h)).Padding(0, 10).Radius(7).Gap(6).Center().Shrink(0).KeepFocus().Label(word).Disabled(b.ed.sending)
-		tone := d.p.Text
-		switch {
-		case solid:
-			tone = d.p.Canvas
-			el.Background(d.p.Text)
-			if el.Pressed() || kit.TouchHover(c, el) {
-				el.Opacity(.88)
-			}
-		default:
-			el.Border(.5, d.p.Text.Alpha(.18))
-			if el.Pressed() || kit.TouchHover(c, el) {
-				el.Background(d.p.Hover)
-			}
+	live.From(func() (now answers) {
+		if now.workflow, now.known = ctl.flows().Template(b.key.server, b.key.template); now.known {
+			now.server, now.project = ctl.startsIn(now.workflow)
 		}
-		el.OnClick(run).Children(func() {
-			if mono != "" {
-				d.monogram(c, mono, 13)
+		return now
+	}, func(now answers) {
+		if !now.known {
+			return
+		}
+		sending, p := live.Of(func() bool { return b.ed.sending }), now.project
+		button := func(key, word, mono string, solid bool, run func()) {
+			el := ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(h)), s.Padding(0, 10), s.Radius(7), s.Gap(6), centre, stays).KeepFocus().Label(word).Disabled(sending)
+			tone := d.p.Text
+			if solid {
+				tone = d.p.Canvas
+				el.Style(s.Background(d.p.Text), lit(s.Opacity(.88)))
+			} else {
+				el.Style(s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.18)), lit(s.Background(d.p.Hover)))
 			}
-			d.line(c, word, kit.FontLabel, kit.WeightMedium, tone).Shrink(1).MinWidth(0)
-		})
-	}
-	server, p := ctl.startsIn(t)
-	if p != nil {
-		button("one", tx.FlowPlaceOnly(p.Name), p.Name, true, func() { ctl.keepIn(b, tx, server, p) })
-	}
-	button("all", tx.FlowListAll(), "", p == nil, func() { ctl.keepIn(b, tx, t.ServerID, nil) })
-	kit.PageGhostButton(c, "undo", d.p, tx.FlowUndo(), func() {
-		d.line(c, tx.FlowUndo(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
-	}).Disabled(b.ed.sending).OnClick(func() { ctl.takeBack(b) })
+			el.OnClick(run).Children(func() {
+				if mono != "" {
+					d.monogram(mono, 13)
+				}
+				d.line(word, kit.FontLabel, kit.WeightMedium, tone).Style(gives)
+			})
+		}
+		if p != nil {
+			button("one", tx.FlowPlaceOnly(p.Name), p.Name, true, func() { ctl.keepIn(b, tx, now.server, p) })
+		}
+		button("all", tx.FlowListAll(), "", p == nil, func() { ctl.keepIn(b, tx, now.workflow.ServerID, nil) })
+		kit.PageGhostButton("undo", d.p, tx.FlowUndo(), func() {
+			d.line(tx.FlowUndo(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+		}).Disabled(sending).OnClick(func() { ctl.takeBack(b) })
+	})
 }
 
 // turn has the page show something, with its canvas: the one that was left with

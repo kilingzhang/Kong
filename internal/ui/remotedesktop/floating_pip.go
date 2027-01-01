@@ -1,14 +1,17 @@
 package remotedesktop
 
 import (
+	"cmp"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -46,12 +49,12 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 		}
 	}
 
-	r.closeMobileSoftKeyboard(nil, st)
+	r.closeMobileSoftKeyboard(st)
 	remoteDesktopDismissAppScreenshot(st)
 
 	savedMode := st.appLib.viewMode
 	if savedMode == "" {
-		savedMode = r.remoteDesktopDefaultViewMode(nil)
+		savedMode = r.remoteDesktopDefaultViewModeFor(st, r.host.PhoneWorkspace())
 	}
 	st.appLib.miniMonitor = rdMiniMonitorState{
 		active:           true,
@@ -143,209 +146,174 @@ func (r *Controller) toggleRDFloatingPiPTempControl(st *remoteDesktopState) {
 	r.remoteDesktopAcquireControl()
 }
 
-func (r *Controller) renderRDFloatingPiPStage(
-	c *ui.Context,
-	args rdDesktopStageArgs,
-	ch rdChromePalette,
-	st *remoteDesktopState,
-) {
-	tx := args.tx
-	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
-	live := st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady
-	r.mini.fit(st.decoder.frameW, st.decoder.frameH)
-
-	root := ui.Box(c.Key("rd-floating-pip-root")).Fill().Background(ch.stageBg)
-	hovered := root.Hovered()
+// renderRDFloatingPiPStage is the mini monitor: the picture to its edges, and
+// over it a small bar that comes with the pointer.
+func (r *Controller) renderRDFloatingPiPStage(a rdDesktopStageArgs, ch rdChromePalette) {
+	c, st, mini := ui.Current(), a.st, &a.st.appLib.miniMonitor
+	controlling := live.Of(func() bool { return st.phase == remoteDesktopStreaming && st.leaseID != "" })
+	shows := live.Of(func() bool { return st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady })
+	// intro is how much longer the bar stays up after the monitor has opened.
+	intro := func() time.Duration { return mini.introUntil.Sub(c.Now()) }
+	live.Sync(func() {
+		r.mini.fit(st.decoder.frameW, st.decoder.frameH)
+		if d := intro(); d > 0 {
+			live.Again(d)
+		}
+	})
+	root := ui.Box().Key("rd-floating-pip-root").Style(rdFill(), s.Background(ch.stageBg))
+	over := kit.Over(root)
 	root.Children(func() {
-		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyW, func() {
-			r.DisconnectSession(st.connMeta.sessionKey, true)
-		})
-		if !controlling {
-			c.OnShortcut(0, ui.KeyEscape, func() {
-				r.exitRDMiniMonitor(st)
-			})
-		}
-
-		if live {
-			// Borderless full-bleed canvas; double-click when read-only restores full window.
-			r.renderDesktopMainStage(c, args.p, ch, tx, args.closePanel)
-		} else {
-			r.renderRDMiniStatus(c, ch, tx, st)
-		}
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyW, func() { r.DisconnectSession(st.connMeta.sessionKey, true) })
+		ui.Show(func() bool { return !controlling() }, func() { ui.Shortcut(0, ui.KeyEscape, func() { r.exitRDMiniMonitor(st) }) })
+		ui.Show(shows, func() { r.renderDesktopMainStage(a.p, ch, a.tx, st, kit.IsPhoneWorkspace(), a.closePanel) }, func() { r.renderRDMiniStatus(ch, a.tx, st) })
 
 		// Over the picture the controls stay out of the way until the pointer
 		// comes, except on touch screens, which have none. While controlling,
 		// the pointer is the remote Mac's, so only the dot in the corner calls
 		// them up.
-		intro := st.appLib.miniMonitor.introUntil.Sub(c.Now())
-		if intro > 0 {
-			c.After(intro)
-		}
-		pointerOver := hovered || st.appLib.miniMonitor.pointerInside
-		wanted := !live || st.residency.reconnecting || !r.host.IsDesktopPlatform() || intro > 0 || (pointerOver && !controlling)
-		r.renderRDMiniControls(c, ch, tx, st, wanted, controlling)
+		r.renderRDMiniControls(ch, a.tx, st, live.Of(func() bool {
+			pointer := (over() || mini.pointerInside) && !controlling()
+			return pointer || !shows() || st.residency.reconnecting || !r.host.IsDesktopPlatform() || intro() > 0
+		}), controlling)
 	})
 }
 
-func (r *Controller) renderRDMiniControls(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, wanted, controlling bool) {
+func (r *Controller) renderRDMiniControls(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, wanted, controlling func() bool) {
 	// The macOS window buttons take the left of the top edge.
 	left := float32(8)
 	if runtime.GOOS == "darwin" && r.host.IsDesktopPlatform() {
 		left = 76
 	}
-	ui.Box(c.Key("rd-pip-microbar-wrap")).Absolute().PassThrough().Top(8).Left(left).Right(8).
-		AlignItems(ui.End).Children(func() {
-		anchor := ui.Row(c.Key("rd-pip-controls")).MaxWidthPercent(100).MinWidth(0)
-		show := wanted || anchor.Hovered()
-		if show != st.appLib.miniMonitor.controlsShown {
-			st.appLib.miniMonitor.controlsShown = show
-			r.host.SetDedicatedWindowControlsHidden(!show)
-		}
-		target := float32(0)
-		if show {
-			target = 1
-		}
-		alpha := anchor.Animate("rd-pip-fade", target, 160*time.Millisecond)
-		anchor.Children(func() {
-			switch {
-			case alpha > 0.01:
-				r.renderRDMiniBar(c, ch, tx, st, controlling, alpha)
-			case controlling:
-				ui.Box(c.Key("rd-pip-controlling-dot")).Size(20, 20).Margin(4, 4, 0, 0).Radius(10).Center().
-					Background(ui.RGBA(17, 19, 27, 0.62)).Label(tx.RemoteDesktopControlling()).Children(func() {
-					kit.RenderStatusDot(c, 7, ch.emerald)
-				})
+	ui.Box().Key("rd-pip-microbar-wrap").PassThrough(true).Style(s.Position(s.Absolute), s.Top(8), s.Left(left), s.Right(8), s.Align(s.End)).Children(func() {
+		bar := ui.Row().Key("rd-pip-controls").Style(s.MaxWidth(s.Fill), s.MinWidth(0))
+		over := kit.Over(bar)
+		show := func() bool { return wanted() || over() }
+		ui.Watch(show, func(now, _ bool) {
+			if mini := &st.appLib.miniMonitor; mini.controlsShown != now {
+				mini.controlsShown = now
+				r.host.SetDedicatedWindowControlsHidden(!now)
 			}
+		})
+		alpha := kit.Moving(func() float32 { return kit.BoolToFloat(show()) }, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, kit.MotionContextDisabled())
+		bar.Children(func() {
+			ui.Show(func() bool { return alpha.Get() > .01 }, func() { r.renderRDMiniBar(ch, tx, st, controlling, alpha.Get) }, func() {
+				ui.Show(controlling, func() {
+					ui.Box().Key("rd-pip-controlling-dot").Label(tx.RemoteDesktopControlling()).Style(rdSize(20, 20), s.Margin(4, 4, 0, 0), s.Radius(10), rdCenter(), s.Background(s.RGBA(17, 19, 27, .62))).
+						Children(func() { kit.RenderStatusDot(7, ch.emerald) })
+				})
+			})
 		})
 	})
 }
 
-func (r *Controller) renderRDMiniBar(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool, alpha float32) {
-	hostName := strings.TrimSpace(st.label)
-	if hostName == "" {
-		hostName = tx.RemoteDesktopTitle()
-	}
-	dotCol := ch.info
-	switch {
-	case controlling:
-		dotCol = ch.emerald
-	case st.residency.reconnecting || st.phase == remoteDesktopConnecting:
-		dotCol = ch.amber
-	case st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady:
-		dotCol = ch.danger
-	}
-	white := ui.Hex("#FFFFFF")
-
-	ui.Row(c.Key("rd-pip-microbar")).Height(28).Padding(0, 4, 0, 10).Gap(4).Radius(14).MinWidth(0).
-		AlignItems(ui.Center).Opacity(alpha).
-		Background(ui.RGBA(17, 19, 27, 0.86)).
-		Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.32)).Children(func() {
-		dot := func() { kit.RenderStatusDot(c, 6, dotCol) }
-		if !controlling {
-			dot()
-		}
-		ui.Text(c, hostName).Margin(0, 4, 0, 2).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(white).SingleLine().
-			Shrink(1).MinWidth(0).MaxWidth(120).Ellipsis("…")
-
-		if st.target.Kind == "display" && st.phase == remoteDesktopStreaming {
-			label, bg, fg := tx.RemoteDesktopPipTempControl(), ui.RGBA(255, 255, 255, 0.12), white
-			if controlling {
-				label, bg, fg = tx.RemoteDesktopPipViewOnly(), ch.emeraldBg, ch.emerald
+func (r *Controller) renderRDMiniBar(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling func() bool, alpha func() float32) {
+	dot := func() {
+		kit.RenderStatusDot(6, live.Of(func() s.Color {
+			switch {
+			case controlling():
+				return ch.emerald
+			case st.residency.reconnecting || st.phase == remoteDesktopConnecting:
+				return ch.amber
+			case st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady:
+				return ch.danger
 			}
-			btn := ui.ButtonBase(c.Key("rd-pip-temp-control-btn")).Height(20).Padding(0, 8).Radius(10).
-				Center().Shrink(0).Background(bg).Label(label).Tooltip(label)
-			btn.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
-			})
-			btn.OnClick(func() { r.toggleRDFloatingPiPTempControl(st) })
-		}
-
-		iconBtn := func(key, label string, icon kit.IconRef, hoverBg, hoverFg ui.Color, onClick func()) {
-			btn := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(11).Center().Shrink(0).Label(label).Tooltip(label)
-			fg := white.Alpha(0.82)
-			if btn.Hovered() {
-				btn.Background(hoverBg)
-				fg = hoverFg
+			return ch.info
+		}))
+	}
+	ui.Row().Key("rd-pip-microbar").Style(s.Height(28), s.Padding(0, 4, 0, 10), s.Gap(4), s.Radius(14), s.MinWidth(0), s.Opacity(alpha),
+		s.Background(s.RGBA(17, 19, 27, .86)), rdRim(rdWhite.Alpha(.16)), s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, .32)})).Children(func() {
+		ui.Show(func() bool { return !controlling() }, dot)
+		ui.Text(live.Of(func() string { return cmp.Or(strings.TrimSpace(st.label), tx.RemoteDesktopTitle()) })).
+			Style(s.Margin(0, 4, 0, 2), rdWords(kit.FontCaption, kit.WeightStrong, rdWhite), s.Shrink(1), s.MinWidth(0), s.MaxWidth(120), s.Ellipsis("…"))
+		live.Show(func() bool { return st.target.Kind == "display" && st.phase == remoteDesktopStreaming }, func() {
+			label := func() string {
+				if controlling() {
+					return tx.RemoteDesktopPipViewOnly()
+				}
+				return tx.RemoteDesktopPipTempControl()
 			}
-			btn.Children(func() { icon.StandardView(c, fg) })
-			btn.OnClick(onClick)
+			ui.ButtonBase().Key("rd-pip-temp-control-btn").Label(label).Tooltip(label).Style(s.Height(20), s.Padding(0, 8), s.Radius(10), rdCenter(), s.NoShrink(true),
+				s.Background(rdWhite.Alpha(.12)), rdInk(kit.FontCaption, kit.WeightStrong, rdWhite), s.When(controlling, s.Background(ch.emeraldBg), s.TextColor(ch.emerald))).
+				OnClick(func() { r.toggleRDFloatingPiPTempControl(st) }).Children(func() { rdLabel(label) })
+		})
+		button := func(key, label string, icon kit.IconRef, ground, col s.Color, press func()) {
+			ui.ButtonBase().Key(key).Label(label).Tooltip(label).Style(rdSize(22, 22), s.Radius(11), rdCenter(), s.NoShrink(true), s.TextColor(rdWhite.Alpha(.82)),
+				kit.Hovered(s.Background(ground), s.TextColor(col))).OnClick(press).Children(func() { icon.StandardView(s.Color{}) })
 		}
-		iconBtn("rd-mini-monitor-btn", tx.RemoteDesktopMiniMonitorExit(), kit.RDFullScreenIcon,
-			ui.RGBA(255, 255, 255, 0.16), white, func() { r.exitRDMiniMonitor(st) })
-		iconBtn("rd-pip-disconnect-btn", tx.RemoteDesktopDisconnect(), kit.CloseIcon,
-			ch.dangerBg, ch.danger, func() { r.DisconnectSession(st.connMeta.sessionKey, true) })
+		button("rd-mini-monitor-btn", tx.RemoteDesktopMiniMonitorExit(), kit.RDFullScreenIcon, rdWhite.Alpha(.16), rdWhite, func() { r.exitRDMiniMonitor(st) })
+		button("rd-pip-disconnect-btn", tx.RemoteDesktopDisconnect(), kit.CloseIcon, ch.dangerBg, ch.danger, func() { r.DisconnectSession(st.connMeta.sessionKey, true) })
 		// While controlling, the bar opens from the dot in the corner: the dot
 		// stays under the pointer, so a click there does not disconnect.
-		if controlling {
-			ui.Box(c.Key("rd-pip-microbar-dot")).Size(20, 20).Center().Shrink(0).Children(dot)
-		}
+		ui.Show(controlling, func() {
+			ui.Box().Key("rd-pip-microbar-dot").Style(rdSize(20, 20), rdCenter(), s.NoShrink(true)).Children(dot)
+		})
 	})
+}
+
+// rdMiniSays is what the mini monitor says while there is no picture.
+type rdMiniSays struct {
+	text        string
+	busy, retry bool
+}
+
+func (r *Controller) miniSays(tx locales.Messages, st *remoteDesktopState) rdMiniSays {
+	switch st.phase {
+	case remoteDesktopConnecting:
+		switch {
+		case st.residency.reconnecting:
+			return rdMiniSays{text: tx.RemoteDesktopReconnectingAttempt(strconv.Itoa(max(1, st.residency.reconnectAttempt))), busy: true, retry: true}
+		case st.client != nil:
+			return rdMiniSays{text: tx.RemoteDesktopStageStarting(), busy: true}
+		}
+		return rdMiniSays{text: tx.RemoteDesktopStageConnecting(), busy: true}
+	case remoteDesktopNotYours:
+		return rdMiniSays{text: tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label)), retry: true}
+	case remoteDesktopAppleShareAuth:
+		return rdMiniSays{text: tx.RemoteDesktopAppleShareAuthTitle()}
+	case remoteDesktopUnsupported:
+		return rdMiniSays{text: tx.RemoteDesktopUnsupported()}
+	case remoteDesktopNeedsEncryption:
+		return rdMiniSays{text: tx.RemoteDesktopNeedsEncryptionTitle()}
+	case remoteDesktopPermissionNeeded, remoteDesktopNeedsRestart:
+		return rdMiniSays{text: tx.RemoteDesktopPermissionTitle(), retry: true}
+	case remoteDesktopRemoteDisabled:
+		return rdMiniSays{text: tx.RemoteDesktopRemoteDisabledTitle(), retry: true}
+	case remoteDesktopError:
+		return rdMiniSays{text: cmp.Or(st.detailText(tx), st.errText), retry: true}
+	}
+	return rdMiniSays{}
 }
 
 // renderRDMiniStatus stands in for the picture while there is none. The full
 // window's cards and forms do not fit here, so what needs typing sends the user
 // back to the full window.
-func (r *Controller) renderRDMiniStatus(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	var message string
-	var retry func()
-	busy := false
-	switch st.phase {
-	case remoteDesktopConnecting:
-		busy = true
-		switch {
-		case st.residency.reconnecting:
-			message = tx.RemoteDesktopReconnectingAttempt(strconv.Itoa(max(1, st.residency.reconnectAttempt)))
-			retry = func() { r.TriggerImmediateReconnect(st.connMeta.sessionKey) }
-		case st.client != nil:
-			message = tx.RemoteDesktopStageStarting()
-		default:
-			message = tx.RemoteDesktopStageConnecting()
-		}
-	case remoteDesktopNotYours:
-		message, retry = tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label)), r.remoteDesktopRetryConnect
-	case remoteDesktopAppleShareAuth:
-		message = tx.RemoteDesktopAppleShareAuthTitle()
-	case remoteDesktopUnsupported:
-		message = tx.RemoteDesktopUnsupported()
-	case remoteDesktopNeedsEncryption:
-		message = tx.RemoteDesktopNeedsEncryptionTitle()
-	case remoteDesktopPermissionNeeded, remoteDesktopNeedsRestart:
-		message, retry = tx.RemoteDesktopPermissionTitle(), r.remoteDesktopRetryConnect
-	case remoteDesktopRemoteDisabled:
-		message, retry = tx.RemoteDesktopRemoteDisabledTitle(), r.remoteDesktopRetryConnect
-	case remoteDesktopError:
-		message, retry = r.remoteDesktopDetailText(tx), r.remoteDesktopRetryConnect
-		if message == "" {
-			message = st.errText
-		}
+func (r *Controller) renderRDMiniStatus(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	button := func(key, label string, ground s.Color, press func()) {
+		ui.ButtonBase().Key(key).Label(label).Style(s.Height(26), s.Padding(0, 12), s.Radius(13), rdCenter(), s.Background(ground), rdInk(kit.FontLabel, kit.WeightStrong, rdWhite)).
+			OnClick(press).Children(func() { rdLabel(label) })
 	}
-
-	ui.Column(c.Key("rd-mini-status")).Fill().Padding(40, 16, 12, 16).Gap(10).
-		Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		if busy {
-			kit.RenderPixelOrbitSpinner(c, 20, true, kit.Colors(true), r.host.MotionDisabled(c))
-		}
-		ui.Text(c, message).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(ch.fgPrimary).TextAlign(ui.Center).MaxLines(3)
-		ui.Row(c).Gap(8).Children(func() {
-			button := func(key, label string, bg ui.Color, onClick func()) {
-				btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, 12).Radius(13).Center().
-					Background(bg).Label(label)
-				btn.Children(func() {
-					ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-				})
-				btn.OnClick(onClick)
+	live.From(func() rdMiniSays { return r.miniSays(tx, st) }, func(now rdMiniSays) {
+		ui.Column().Key("rd-mini-status").Style(rdFill(), s.Padding(40, 16, 12, 16), s.Gap(10), rdCenter()).Children(func() {
+			if now.busy {
+				kit.RenderPixelOrbitSpinner(20, true, kit.Colors(true), kit.MotionContextDisabled())
 			}
-			if retry != nil {
-				button("rd-mini-retry", tx.RemoteDesktopRetry(), ch.accent, retry)
-			}
-			if !busy {
-				bg := ch.accent
-				if retry != nil {
-					bg = ui.RGBA(255, 255, 255, 0.12)
+			ui.Text(now.text).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.45), s.TextColor(ch.fgPrimary), s.TextAlign(s.Center), s.MaxLines(3))
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				restore := ch.accent
+				if now.retry {
+					restore = rdWhite.Alpha(.12)
+					button("rd-mini-retry", tx.RemoteDesktopRetry(), ch.accent, func() {
+						if st.phase == remoteDesktopConnecting {
+							r.TriggerImmediateReconnect(st.connMeta.sessionKey)
+						} else {
+							r.remoteDesktopRetryConnect()
+						}
+					})
 				}
-				button("rd-mini-restore", tx.RemoteDesktopMiniMonitorExit(), bg, func() { r.exitRDMiniMonitor(st) })
-			}
+				if !now.busy {
+					button("rd-mini-restore", tx.RemoteDesktopMiniMonitorExit(), restore, func() { r.exitRDMiniMonitor(st) })
+				}
+			})
 		})
 	})
 }

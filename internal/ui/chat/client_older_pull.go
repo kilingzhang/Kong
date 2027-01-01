@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
@@ -123,7 +124,7 @@ func (a *Controller) agentLoadOlder(sessionID, stepsTurnID string, prefetched bo
 					view.OlderPull.OlderUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
 					view.ContentSeq++
 					a.Host.InvalidateAllWindows()
-					a.Host.QueueToast("info", a.Host.Msg().AgentHistoryNeedsServerUpdate(), "")
+					a.Host.QueueToast("info", a.Host.Tx().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
 				view.OlderPull.AheadAfter = time.Now().Add(aheadRetryWait)
@@ -162,7 +163,7 @@ func (a *Controller) agentLoadOlder(sessionID, stepsTurnID string, prefetched bo
 
 func (a *Controller) hasActiveScrollPaneForSession(sessionID string) bool {
 	for _, pv := range a.State.Panes {
-		if pv != nil && pv.ScrollAnchor.LastSessionID == sessionID && pv.Scroll.Active() {
+		if pv != nil && pv.Shown == sessionID && ui.Untrack(pv.Scroll.Active) {
 			return true
 		}
 	}
@@ -214,7 +215,6 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	}
 	sv.ContentSeq++
 	a.agentScheduleAutoItemPulls(sessionID, sv)
-	a.markAgentPanesPrependAnchor(sessionID)
 	a.Host.InvalidateAllWindows()
 }
 
@@ -282,27 +282,6 @@ func (a *Controller) agentPullUnsupported(sessionID string, sv *SessionView) boo
 	}
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	return a.gwMgr.ServerGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
-}
-
-// markCodexPanesPrependAnchor remembers where each pane showing sessionID was
-// scrolled before older turns were inserted above its content.
-func (a *Controller) markAgentPanesPrependAnchor(sessionID string) {
-	for _, pv := range a.State.Panes {
-		if pv == nil || pv.ScrollAnchor.LastSessionID != sessionID {
-			continue
-		}
-		pv.ScrollAnchor.prependAnchor = true
-		pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
-		pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
-	}
-	for _, panes := range []map[string]*sessionTranscriptPreviewPane{a.sessionOverviewPanes, a.workPreviewPanes} {
-		if preview := panes[sessionID]; preview != nil && preview.pane != nil {
-			pv := preview.pane
-			pv.ScrollAnchor.prependAnchor = true
-			pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
-			pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
-		}
-	}
 }
 
 func agentResolveEventItemKind(sv *SessionView, ev agentproto.SessionEvent) string {

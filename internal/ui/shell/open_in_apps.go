@@ -3,10 +3,11 @@ package shell
 import (
 	"strings"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/client/openapp"
 	"kong/internal/ui/kit"
+
+	"github.com/egoist/mygo/plugins/sfsymbols"
+	"github.com/egoist/mygo/ui"
 )
 
 // OpenInAppOption describes an external app or Finder target for opening a workspace folder.
@@ -35,17 +36,6 @@ var (
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M5.2 4.5 2.1 8l3.1 3.5M10.8 4.5 13.9 8l-3.1 3.5M9.1 3.2 6.9 12.8"/>` +
-				`</svg>`,
-		)),
-	}
-	// OpenInTerminalIcon renders the terminal glyph used for shell open targets.
-	OpenInTerminalIcon = kit.IconRef{
-		Symbol: "terminal",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="2" y="2.75" width="12" height="10.5" rx="2"/>` +
-				`<path d="m4.75 6.25 2 1.75-2 1.75M8.25 9.75h3"/>` +
 				`</svg>`,
 		)),
 	}

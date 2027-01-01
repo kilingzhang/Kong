@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -12,7 +13,7 @@ import (
 	"kong/internal/streamreveal"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // docTone is where in the document a leaf stands, which colors its text.
@@ -48,361 +49,330 @@ const (
 	docFadeFor   = 400 * time.Millisecond
 )
 
-// docLook is how the views of a document's leaves are drawn, made anew when
-// the document's own options change.
+// docLook is how the views of a document's leaves are drawn: as the document
+// itself is with base, in each role and tone.
 type docLook struct {
+	pen
+	tones kit.PreviewTones
 	base  *markdown.Options
-	theme *markdown.Theme
-	bleed float32
 	views [docRoles][docTones]*markdown.Options
-	outer markdown.Options
-	media func(*ui.Context, *parser.Document, int) bool
-	block func(*ui.Context, *parser.Document, int) bool
-
-	p         kit.Palette
-	dark      bool
-	only      bool
-	still     bool
-	rule      ui.Color
-	headRules [6]bool
 }
 
-// prepare sets the look for this frame from the document's options.
-func (tr *docTranslation) prepare(t *ui.Theme, p kit.Palette, tones kit.PreviewTones, base *markdown.Options) {
-	lk := &tr.look
-	secondary, tertiary := tones.Secondary, tones.Tertiary
-	lk.p = p
-	if lk.base == base && lk.theme == base.Theme && lk.bleed == base.Theme.TableBleed && lk.dark == t.Dark {
-		return
+func (lk *docLook) options(role docRole, tone docTone) *markdown.Options {
+	at := &lk.views[role][tone]
+	if *at == nil {
+		*at = &markdown.Options{}
+		streamreveal.CopyMarkdownOptions(*at, lk.base)
+		(*at).Theme = lk.theme(role, tone)
+		(*at).Block, (*at).Around, (*at).ShareSelection = nil, nil, true
+		(*at).Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 	}
-	lk.base, lk.theme, lk.bleed, lk.dark = base, base.Theme, base.Theme.TableBleed, t.Dark
-	def := markdown.DefaultTheme(t)
-	or := func(c, fallback ui.Color) ui.Color {
-		if c == (ui.Color{}) {
-			return fallback
-		}
-		return c
-	}
-	if secondary == (ui.Color{}) {
-		secondary, tertiary = p.Muted, p.Tertiary
-	}
-	lk.rule = or(base.Theme.Rule, def.Rule)
-	for tone := range docTones {
-		alone := *base.Theme
-		under := kit.TranslatedMarkdownLook{
-			Palette: p, Dark: t.Dark, Text: secondary, Muted: tertiary,
-			FontSize:   kit.Smaller(alone.FontSize),
-			LineHeight: max(1.45, alone.LineHeight-0.06),
-		}
-		if tone != docTonePlain {
-			alone.TableBleed = 0
-		}
-		switch tone {
-		case docToneQuote:
-			alone.Text = or(alone.QuoteText, def.QuoteText)
-			under.Text = alone.Text
-		case docToneNote:
-			alone.Text = or(alone.Muted, def.Muted)
-			alone.FontSize *= 0.875
-			under.Text, under.FontSize = alone.Text, alone.FontSize
-		}
-		leads := alone
-		for i := range leads.Headings {
-			lk.headRules[i] = leads.Headings[i].Rule
-			leads.Headings[i].Rule = false
-		}
-		sub := kit.TranslatedMarkdownTheme(&leads, under)
-		sub.Link = or(alone.Link, def.Link).Mix(under.Text, 0.28)
-		if tone == docToneQuote || tone == docToneNote {
-			sub.Strong = under.Text
-		}
-		for i := range sub.Headings {
-			h := &sub.Headings[i]
-			h.Size, h.Weight, h.Color = max(1, h.Size*0.78), 500, under.Text
-		}
-		for role, theme := range [docRoles]*markdown.Theme{docAlone: &alone, docLeads: &leads, docUnder: sub} {
-			view := &markdown.Options{}
-			streamreveal.CopyMarkdownOptions(view, base)
-			view.Theme = theme
-			view.Block = nil
-			view.ShareSelection = true
-			view.Anchor, view.AnchorVersion = "", 0
-			view.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-			lk.views[role][tone] = view
-		}
-	}
+	return *at
 }
 
-// wrap is base for a view of the document drawn in leaves.
-func (tr *docTranslation) wrap(base *markdown.Options) *markdown.Options {
-	lk := &tr.look
-	if lk.block == nil {
-		lk.block = tr.drawBlock
+func (lk *docLook) theme(role docRole, tone docTone) *markdown.Theme {
+	def, alone := markdown.DefaultTheme(lk.t), *lk.base.Theme
+	or := func(c, fallback s.Color) s.Color { return pick(c.IsSet(), c, fallback) }
+	text, muted := lk.tones.Secondary, lk.tones.Tertiary
+	if !text.IsSet() {
+		text, muted = lk.p.Muted, lk.p.Tertiary
 	}
-	streamreveal.CopyMarkdownOptions(&lk.outer, base)
-	lk.media, lk.outer.Block = base.Block, lk.block
-	return &lk.outer
+	if tone != docTonePlain {
+		alone.TableBleed = nil
+	}
+	size := kit.Smaller(alone.FontSize)
+	switch tone {
+	case docToneQuote:
+		alone.Text = or(alone.QuoteText, def.QuoteText)
+		text = alone.Text
+	case docToneNote:
+		alone.Text = or(alone.Muted, def.Muted)
+		alone.FontSize *= 0.875
+		text, size = alone.Text, alone.FontSize
+	}
+	if role == docAlone {
+		return &alone
+	}
+	for i := range alone.Headings {
+		alone.Headings[i].Rule = false
+	}
+	if role == docLeads {
+		return &alone
+	}
+	under := kit.TranslatedMarkdownTheme(&alone, kit.TranslatedMarkdownLook{
+		Palette: lk.p, Dark: lk.t.Dark, Text: text, Muted: muted, FontSize: size, LineHeight: max(1.45, alone.LineHeight-0.06),
+	})
+	under.Link = or(alone.Link, def.Link).Mix(text, 0.28)
+	if tone == docToneQuote || tone == docToneNote {
+		under.Strong = text
+	}
+	for i := range under.Headings {
+		h := &under.Headings[i]
+		h.Size, h.Weight, h.Color = max(1, h.Size*0.78), kit.WeightMedium, text
+	}
+	kit.HeadingLines(under)
+	return under
 }
 
-func (tr *docTranslation) drawBlock(c *ui.Context, d *parser.Document, i int) bool {
-	if tr.look.media != nil && tr.look.media(c, d, i) {
-		return true
+// leaf draws a block of a document, which own draws as it is: in the language
+// it is written in, the other one, or both.
+func (rd *reading) leaf(d *parser.Document, at func() int, own func()) {
+	ui.DynamicOn(func() string {
+		b := d.Block(at())
+		return d.Source()[b.Start:b.End]
+	}, func(string) {
+		l := rd.tr.leaf(d, at())
+		if l == nil {
+			own()
+			return
+		}
+		l.row = rd.row
+		l.el = ui.Column().Style(s.AlignSelf(s.Stretch), s.MinWidth(0))
+		rd.keep(l)
+		l.el.Children(func() { rd.draws(l, own) })
+	})
+}
+
+// draws shows l as the reader wants to read it.
+func (rd *reading) draws(l *docLeaf, own func()) {
+	type shown struct {
+		on, only, waits bool
+		text            string
 	}
-	switch d.Block(i).Kind {
-	case parser.Paragraph, parser.Heading, parser.Table:
-	default:
-		return false
-	}
-	l := tr.leaf(d, i)
-	if l == nil {
-		return false
-	}
-	tr.drawn = append(tr.drawn, l)
-	col := ui.Column(c).AlignSelf(ui.Stretch).MinWidth(0).Bind(&l.handle)
-	col.Children(func() {
-		switch {
-		case tr.phase != docTranslated:
-			tr.view(c, l, docAlone, l.source)
+	tr := rd.tr
+	live.From(func() shown {
+		switch now := (shown{on: tr.active(), only: rd.ex.translationOnly(rd.fp.serverID)}); {
+		case !now.on:
+			return shown{}
 		case l.table != nil:
-			tr.view(c, l, docAlone, tr.shownSource(l))
-		case tr.look.only:
-			tr.drawInstead(c, l)
+			return shown{on: true}
 		default:
-			tr.drawBoth(c, l)
+			now.text = tr.translated(l.text)
+			now.waits = now.text == "" && tr.waiting(l)
+			return now
+		}
+	}, func(now shown) {
+		switch {
+		case !now.on:
+			own()
+		case l.table != nil:
+			l.view = markdown.View(live.Of(func() string { return rd.tableText(l) }), rd.look.options(docAlone, l.tone))
+		case !now.only:
+			rd.both(l, now.text, now.waits, own)
+		case now.text != "":
+			rd.comes(l, ui.Column().Style(s.MinWidth(0))).Children(func() { rd.view(docAlone, l, now.text) })
+		default:
+			ui.Column().Style(s.MinWidth(0), s.Opacity(pick[float32](now.waits, 0.5, 1))).Children(own)
 		}
 	})
-	if tr.phase == docTranslated && !tr.look.only && l.level > 0 && tr.look.headRules[l.level-1] {
-		col.BorderWidth(0, 0, 1, 0).BorderColor(tr.look.rule).Padding(0, 0, tr.look.theme.FontSize*0.3, 0)
-	}
-	return true
 }
 
-func (tr *docTranslation) view(c *ui.Context, l *docLeaf, role docRole, source string) ui.Element {
-	return markdown.View(c, source, tr.look.views[role][l.tone])
+func (rd *reading) view(role docRole, l *docLeaf, text string) {
+	markdown.View(rd.tr.compose(l, text), rd.look.options(role, l.tone))
 }
 
-// shownSource is l's source with the translations it has: "" for text without
-// one, and for a table its cells, translated in place.
-func (tr *docTranslation) shownSource(l *docLeaf) string {
-	if l.shownVersion == tr.version && l.shownOnly == tr.look.only {
-		return l.shown
-	}
-	l.shownVersion, l.shownOnly = tr.version, tr.look.only
-	if l.table == nil {
-		if l.shown = tr.translated(l.text); l.shown != "" {
-			l.shown = tr.compose(l, l.shown)
-		}
-		return l.shown
-	}
-	l.shown = tr.finish(l.table.markdown(func(text string) string {
-		switch translated := docCellText(tr.translated(text)); {
+// tableText is the table l, its cells translated in place.
+func (rd *reading) tableText(l *docLeaf) string {
+	only := rd.ex.translationOnly(rd.fp.serverID)
+	return rd.tr.finish(l.table.markdown(func(text string) string {
+		switch translated := docCellText(rd.tr.translated(text)); {
 		case translated == "":
 			return text
-		case tr.look.only:
+		case only:
 			return translated
 		default:
 			return text + "<br><small>" + translated + "</small>"
 		}
 	}))
-	return l.shown
 }
 
-// drawInstead shows l's translation in its place, and until it comes the
-// original, faint.
-func (tr *docTranslation) drawInstead(c *ui.Context, l *docLeaf) {
-	if shown := tr.shownSource(l); shown != "" {
-		tr.fadeIn(c, l, ui.Column(c.Key("translation")).MinWidth(0).Children(func() { tr.view(c, l, docAlone, shown) }))
-		return
-	}
-	original := ui.Column(c.Key("original")).MinWidth(0).Children(func() { tr.view(c, l, docAlone, l.source) })
-	if tr.waiting(l) {
-		original.Opacity(0.5)
-	}
-}
-
-// drawBoth shows l with its translation under it.
-func (tr *docTranslation) drawBoth(c *ui.Context, l *docLeaf) {
-	tr.view(c, l, docLeads, l.source)
-	shown := tr.shownSource(l)
-	if shown == "" && !tr.waiting(l) {
-		return
-	}
-	key, gap := "translation", float32(4)
-	if shown == "" {
-		key = "waiting"
-	}
-	if l.level > 0 || l.inList {
-		gap = 2
-	}
-	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(docRailGap).AlignItems(ui.Stretch).Margin(gap, 0, 0, 0)
-	row.Children(func() {
-		if l.level == 0 && !l.inList {
-			ui.Box(c).Width(docRailWidth).Radius(1).Shrink(0).
-				Background(tr.look.p.Accent.Alpha(kit.MapBoolFloat(tr.look.dark, 0.28, 0.24)))
+// both shows l with its translation, or room for it, under it.
+func (rd *reading) both(l *docLeaf, text string, waits bool, own func()) {
+	th := rd.opts.Theme
+	pair := ui.Column().Style(s.MinWidth(0))
+	if l.level > 0 && th.Headings[l.level-1].Rule {
+		rule := th.Rule
+		if !rule.IsSet() {
+			rule = markdown.DefaultTheme(rd.t).Rule
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			if shown != "" {
-				tr.view(c, l, docUnder, shown)
-				return
+		pair.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(rule), s.PaddingBottom(th.FontSize*0.3))
+		own = func() { rd.view(docLeads, l, l.text) }
+	}
+	pair.Children(func() {
+		own()
+		if text == "" && !waits {
+			return
+		}
+		plain := l.level == 0 && !l.inList
+		row := ui.Row().Style(s.MinWidth(0), s.Gap(docRailGap), s.Align(s.Stretch), s.MarginTop(pick[float32](plain, 4, 2)))
+		if text != "" {
+			rd.comes(l, row)
+		}
+		row.Children(func() {
+			if plain {
+				ui.Box().Style(s.Width(docRailWidth), s.Radius(1), s.NoShrink(true), s.Background(rd.p.Accent.Alpha(pick[float32](rd.t.Dark, 0.28, 0.24))))
 			}
-			tr.drawWaiting(c, l)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				if text != "" {
+					rd.view(docUnder, l, text)
+				} else {
+					rd.waits(l)
+				}
+			})
 		})
 	})
-	if shown != "" {
-		tr.fadeIn(c, l, row)
-	}
 }
 
-func (tr *docTranslation) fadeIn(c *ui.Context, l *docLeaf, el ui.Element) {
-	piece := tr.pieces[l.text]
-	if piece == nil {
-		return
+// comes has a translation that just came fade in.
+func (rd *reading) comes(l *docLeaf, el ui.Element) ui.Element {
+	if piece := rd.tr.pieces[l.text]; piece != nil && time.Since(piece.came) < docFadeFor {
+		kit.FadeIn(el, rd.still)
 	}
-	if piece.shownAt.IsZero() {
-		piece.shownAt = c.Now()
-	}
-	if c.Now().Sub(piece.shownAt) < docFadeFor {
-		kit.FadeIn(c, el, tr.look.still)
-	}
+	return el
 }
 
-// drawWaiting holds about the room l's translation will take.
-func (tr *docTranslation) drawWaiting(c *ui.Context, l *docLeaf) {
-	th := tr.look.views[docUnder][l.tone].Theme
+// waits holds about the room that l's translation will take.
+func (rd *reading) waits(l *docLeaf) {
+	th := rd.look.options(docUnder, l.tone).Theme
 	size := th.FontSize
 	if l.level > 0 {
 		size *= th.Headings[l.level-1].Size
 	}
 	// Chinese says in one character what English does in about three letters.
 	perRune := size * 0.33
-	if tr.target == translate.DocumentToEnglish {
+	if rd.tr.target == translate.DocumentToEnglish {
 		perRune = size * 1.6
 	}
-	width := max(160, l.handle.Bounds(c).W-docRailGap)
-	lines := float32(len([]rune(l.text))) * perRune / width
-	count := min(8, max(1, int(math.Ceil(float64(lines)))))
-	last := min(1, max(0.2, lines-float32(count-1)))
+	letters := float32(len([]rune(l.text))) * perRune
 	bar := size * 0.62
-	room := size*th.LineHeight - bar
-	col := ui.Column(c).FillWidth().MinWidth(0).Gap(room).Padding(room/2, 0).AccessHidden(true)
-	col.Children(func() {
-		for i := range count {
-			line := ui.Box(c).Height(bar).Radius(3).Background(tr.look.p.Text.Alpha(kit.MapBoolFloat(tr.look.dark, 0.075, 0.055)))
-			if i == count-1 {
-				line.WidthPercent(100 * last)
-			} else {
-				line.FillWidth()
+	between := size*th.LineHeight - bar
+	color := rd.p.Text.Alpha(pick[float32](rd.t.Dark, 0.075, 0.055))
+	ui.Column().Style(s.MinWidth(0), s.Gap(between), s.Padding(between/2, 0)).AccessHidden(true).Children(func() {
+		space := kit.Space()
+		ui.DynamicOn(func() float32 { return letters / max(160, space().Width) }, func(lines float32) {
+			count := min(8, max(1, int(math.Ceil(float64(lines)))))
+			for i := range count {
+				width := float32(100)
+				if i == count-1 {
+					width *= min(1, max(0.2, lines-float32(count-1)))
+				}
+				ui.Box().Style(s.Width(s.Percent(width)), s.Height(bar), s.Radius(3), s.Background(color))
 			}
-		}
+		})
 	})
 }
 
-// headingTitle is title as the document shows it while it reads in the
-// translation alone.
-func (tr *docTranslation) headingTitle(item mdOutlineItem) string {
-	if tr.phase == docTranslated && tr.look.only {
-		if text := tr.translated(item.piece); text != "" {
-			doc := parser.New(parser.Default)
-			doc.Set(docParagraph(text))
-			if doc.Len() > 1 {
-				return strings.TrimSpace(parser.PlainText(doc.Inlines(1)))
-			}
+// headingTitle is the title of item as the document shows it while it reads in
+// the translation alone.
+func (d *preview) headingTitle(item mdOutlineItem) string {
+	tr := &d.fp.translation
+	if !d.ex.translationOffered(d.fp) || !tr.active() || !d.ex.translationOnly(d.fp.serverID) {
+		return item.title
+	}
+	if text := tr.translated(item.piece); text != "" {
+		doc := parser.New(parser.Default)
+		doc.Set(docParagraph(text))
+		if doc.Len() > 1 {
+			return strings.TrimSpace(parser.PlainText(doc.Inlines(1)))
 		}
 	}
 	return item.title
 }
 
-// renderDocTranslationButton turns the translation of the document on or off.
-func (ex *Controller) renderDocTranslationButton(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	if !ex.docTranslationOffered(fp) {
-		return
+// translateHeadings has the headings in view of the outline translated with the
+// document.
+func (d *preview) translateHeadings(items func() []mdOutlineItem, list *ui.ListElement[string, string]) {
+	tr := &d.fp.translation
+	tr.headings = func() []mdOutlineItem {
+		all := items()
+		first, last := list.Visible()
+		return all[min(first, len(all)):min(last, len(all))]
 	}
-	tr := &fp.translation
-	label := tx.ChatTransActionTranslate()
-	if tr.active() {
-		label = tx.FilePreviewShowOriginal()
-	}
-	explorerToolIconBtn(c, explorerToolBtnOpts{
-		p: p, key: "fp-translate-" + blockID, icon: kit.GlobeIcon, label: label,
-		active: tr.active(), disableMotion: ex.host.MotionDisabled(c),
-		onClick: func() {
-			ex.host.TouchHapticSelection(c)
-			tr.toggle()
-		},
-	}).Tooltip(label)
+	ui.OnCleanup(func() { tr.headings = nil })
 }
 
-// renderDocTranslationBar holds how the translation reads and how far it is.
-func (ex *Controller) renderDocTranslationBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	tr := &fp.translation
-	if !ex.docTranslationOffered(fp) || !tr.active() {
-		return
-	}
-	only := ex.translationOnly(fp.serverID)
-	choose := func(only bool) func() {
-		return func() { ex.docTranslationOnly = &only }
-	}
-	bar := ui.Row(c.Key("fp-translate-bar-"+blockID)).MinHeight(ex.host.TouchControlSize(c, 32)).Shrink(0).
-		Padding(4, 10, 4, 14).Gap(8).AlignItems(ui.Center)
-	bar.Children(func() {
-		renderFilePreviewModeSeg(c, p, "fp-translate-seg-"+blockID, []filePreviewSegItem{
-			{key: "fp-translate-both-" + blockID, label: tx.ExtTransModeBilingual(), active: !only, onClick: choose(false)},
-			{key: "fp-translate-only-" + blockID, label: tx.FilePreviewTranslationOnly(), active: only, onClick: choose(true)},
+// translationButton turns the translation of the document on or off.
+func (d *preview) translationButton() {
+	live.Show(func() bool { return d.ex.translationOffered(d.fp) }, func() {
+		tr := &d.fp.translation
+		label := live.Of(func() string {
+			return pick(tr.active(), d.tx.FilePreviewShowOriginal(), d.tx.ChatTransActionTranslate())
 		})
-		status := ui.Row(c).Grow(1).MinWidth(0).Gap(6).Justify(ui.End).AlignItems(ui.Center)
-		status.Children(func() { ex.renderDocTranslationStatus(c, t, p, tx, blockID, tr) })
-		if len(tr.pieces) > 0 && tr.asking == 0 && tr.failed == 0 && tr.errText == "" {
-			kit.LeafAction(c, p, p.Muted, "fp-translate-again-"+blockID, kit.RefreshIcon, tx.FilePreviewTranslateAgain(), tr.again)
+		d.tool(tool{key: "fp-translate-" + d.id, icon: kit.GlobeIcon, label: label, on: tr.active, click: func() {
+			kit.PlayTouchHapticSelection()
+			tr.toggle()
+		}}).Tooltip(label)
+	})
+}
+
+// translationBar holds how the translation reads and how far it is.
+func (d *preview) translationBar() {
+	tr, tx := &d.fp.translation, d.tx
+	live.Show(func() bool { return d.ex.translationOffered(d.fp) && tr.active() }, func() {
+		only := func() bool { return d.ex.translationOnly(d.fp.serverID) }
+		choose := func(only bool) func() { return func() { d.ex.docTranslationOnly = &only } }
+		ui.Row().Key("fp-translate-bar-"+d.id).Style(s.MinHeight(kit.WorkspaceControlSize(32)), s.NoShrink(true), s.Padding(4, 10, 4, 14), s.Gap(8)).Children(func() {
+			d.modeSwitch("fp-translate-seg-", func() {
+				d.mode("fp-translate-both-", tx.ExtTransModeBilingual(), func() bool { return !only() }, choose(false))
+				d.mode("fp-translate-only-", tx.FilePreviewTranslationOnly(), only, choose(true))
+			})
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Justify(s.End)).Children(d.translationStatus)
+			live.Show(func() bool { return len(tr.pieces) > 0 && tr.asking == 0 && tr.failed == 0 && tr.errText == "" }, func() {
+				kit.LeafAction(d.p, d.p.Muted, "fp-translate-again-"+d.id, kit.RefreshIcon, tx.FilePreviewTranslateAgain(), tr.again)
+			})
+		})
+		d.hairline(0.85)
+		d.translationError()
+	})
+}
+
+func (d *preview) translationStatus() {
+	type status struct {
+		asks   bool
+		failed int
+	}
+	tr := &d.fp.translation
+	live.From(func() status {
+		if tr.errText != "" {
+			return status{}
+		}
+		return status{tr.asking > 0, tr.failed}
+	}, func(now status) {
+		say := func(text string) {
+			line(text, kit.FontCaption, s.TextColor(d.p.Muted), s.MinWidth(0), s.Shrink(1)).Role(ui.RoleStatus).Tooltip(text)
+		}
+		switch {
+		case now.asks:
+			kit.RenderPixelOrbitSpinner(12, d.t.Dark, d.p, d.still)
+			say(d.tx.ChatTransTranslating())
+		case now.failed > 0:
+			say(d.tx.FilePreviewTranslationMissed(now.failed))
+			d.translationAction("fp-translate-retry-", d.tx.AgentRetryAction(), tr.retry)
 		}
 	})
-	ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-	ex.renderDocTranslationError(c, p, tx, blockID, tr)
 }
 
-func (ex *Controller) renderDocTranslationStatus(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, tr *docTranslation) {
-	say := func(text string) {
-		ui.Text(c, text).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).
-			Role(ui.RoleStatus).Tooltip(text)
-	}
-	switch {
-	case tr.errText != "":
-	case tr.asking > 0:
-		kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ex.host.MotionDisabled(c))
-		say(tx.ChatTransTranslating())
-	case tr.failed > 0:
-		say(tx.FilePreviewTranslationMissed(tr.failed))
-		ex.renderDocTranslationAction(c, p, "fp-translate-retry-"+blockID, tx.AgentRetryAction(), tr.retry)
-	}
-}
-
-// renderDocTranslationError says why nothing more is being translated, on a
-// line of its own so that a narrow panel shows it too.
-func (ex *Controller) renderDocTranslationError(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, tr *docTranslation) {
-	if tr.errText == "" {
-		return
-	}
-	text := tx.ChatTransInputFailedFmt(tr.errText)
-	ui.Row(c.Key("fp-translate-error-"+blockID)).Shrink(0).MinHeight(32).Padding(5, 10, 5, 14).Gap(6).AlignItems(ui.Center).
-		Background(p.DangerContainer).Children(func() {
-		ui.Text(c, text).FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0).
-			Role(ui.RoleAlert).Tooltip(text)
-		ex.renderDocTranslationAction(c, p, "fp-translate-retry-"+blockID, tx.AgentRetryAction(), tr.retry)
-		ex.renderDocTranslationAction(c, p, "fp-translate-settings-"+blockID, tx.ChatTransSettings(), func() {
-			ex.host.OpenTranslationSettings(kit.NormalizeServerID(tr.serverID))
+// translationError says why nothing more is being translated, on a line of its
+// own so that a narrow panel shows it too.
+func (d *preview) translationError() {
+	tr, p := &d.fp.translation, d.p
+	live.From(func() string { return tr.errText }, func(why string) {
+		if why == "" {
+			return
+		}
+		text := d.tx.ChatTransInputFailedFmt(why)
+		ui.Row().Key("fp-translate-error-"+d.id).Style(s.NoShrink(true), s.MinHeight(32), s.Padding(5, 10, 5, 14), s.Gap(6), s.Background(p.DangerContainer)).Children(func() {
+			ui.Text(text).Style(s.FontSize(kit.FontCaption), s.TextColor(p.DangerOnContainer), s.MaxLines(2), s.Grow(1), s.MinWidth(0)).Role(ui.RoleAlert).Tooltip(text)
+			d.translationAction("fp-translate-retry-", d.tx.AgentRetryAction(), tr.retry)
+			d.translationAction("fp-translate-settings-", d.tx.ChatTransSettings(), func() {
+				d.ex.host.OpenTranslationSettings(kit.NormalizeServerID(tr.serverID))
+			})
 		})
 	})
 }
 
-func (ex *Controller) renderDocTranslationAction(c *ui.Context, p kit.Palette, key, label string, onClick func()) {
-	b := ui.ButtonBase(c.Key(key)).Height(ex.host.TouchControlSize(c, 22)).Padding(0, 8).Radius(6).Center().Shrink(0).
-		Background(p.SurfaceRaised).Border(0.5, p.Border).Label(label)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	b.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-	})
-	b.OnClick(onClick)
+func (d *preview) translationAction(key, label string, do func()) {
+	ui.ButtonBase().Key(key+d.id).Label(label).Style(s.Height(kit.WorkspaceControlSize(22)), s.Padding(0, 8), s.Radius(6), s.NoShrink(true),
+		s.Background(d.p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(d.p.Border), kit.Hovered(s.Background(d.p.Hover)), s.Pressed(s.Background(d.p.Pressed)),
+	).OnClick(do).Children(func() { line(label, kit.FontCaption, s.FontWeight(kit.WeightMedium), s.TextColor(d.p.Text)) })
 }

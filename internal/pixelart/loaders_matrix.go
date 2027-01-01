@@ -5,7 +5,9 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 func matrixLoaderInterval() time.Duration {
@@ -18,10 +20,20 @@ func matrixLoaderInterval() time.Duration {
 const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 // loopAt returns where in its period a sprite is that moves on every step, and
-// asks for its next one. A Mac plays the whole period by itself, so that a
-// sprite costs nothing while it goes on.
+// asks for its next one, which a Mac plays by itself where it can: what the
+// sprite draws follows from that alone.
 func loopAt(pt *ui.Painter, period, step time.Duration) time.Duration {
 	return pt.AnimationLoop(period, float32(time.Second)/float32(step))
+}
+
+// moving tells the drawing of el whether it moves, as may says and the window
+// shows. el is painted again once that changes: until then a Mac may play what
+// it draws by itself, asking for nothing.
+func moving(el ui.Element, may func() bool) func() bool {
+	hidden, may := ui.Current().WindowHidden(), live.Of(may)
+	moves := ui.NewMemo(func() bool { return !hidden.Get() && may() })
+	ui.Watch(moves.Get, func(_, _ bool) { el.Repaint() })
+	return moves.Peek
 }
 
 // matrixLoader is what a 7x7 LED matrix loader shows at each moment.
@@ -33,12 +45,13 @@ type matrixLoader struct {
 	at      func(ms int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32)
 }
 
-func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool, loader matrixLoader) ui.Element {
-	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
-	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
+func renderLEDMatrixLoader(size float32, dark bool, p Palette, disableMotion bool, loader matrixLoader) ui.Element {
+	c := ui.Current()
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true)).IgnoreInput(true).AccessHidden(true)
+	animate := moving(el, func() bool { return !disableMotion && !c.Instant() })
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		ms := loader.stillMs
-		if animate {
+		if animate() {
 			ms = loopAt(pt, time.Duration(loader.periodMs)*time.Millisecond, matrixLoaderInterval()).Milliseconds()
 		}
 		levels, bx, by, bloomStrength := loader.at(ms)
@@ -87,50 +100,50 @@ func wrapAngleDiff(a, b float64) float64 {
 
 // RenderMatrixEmbersLoader renders a 7x7 LED matrix with drifting organic ember
 // clouds punctuated by crisp neural ignition sparks.
-func RenderMatrixEmbersLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixEmbers)
+func RenderMatrixEmbersLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixEmbers)
 }
 
 // RenderMatrixDiamondLoader renders a 7x7 LED matrix emitting a crisp Manhattan
 // diamond pulse from the center with a calm resting pause between pulses.
-func RenderMatrixDiamondLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixDiamond)
+func RenderMatrixDiamondLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixDiamond)
 }
 
 // RenderMatrixBreathLoader renders a 7x7 LED matrix with a smooth Euclidean ring
 // expanding to the perimeter and contracting back into the center core.
-func RenderMatrixBreathLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixBreath)
+func RenderMatrixBreathLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixBreath)
 }
 
 // RenderMatrixArcsLoader renders a 7x7 LED matrix with twin symmetric circular arcs
 // sweeping between top and bottom arches around a pulsing center pivot.
-func RenderMatrixArcsLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixArcs)
+func RenderMatrixArcsLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixArcs)
 }
 
 // RenderMatrixPerimeterLoader renders a 7x7 LED matrix with a clockwise comet
 // racing around the outer border and a synchronized center core heartbeat.
-func RenderMatrixPerimeterLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixPerimeter)
+func RenderMatrixPerimeterLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixPerimeter)
 }
 
 // RenderMatrixArrowLoader renders a 7x7 LED matrix with a horizontal impulse
 // entering from the left and blooming into a glowing rightward arrow.
-func RenderMatrixArrowLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixArrow)
+func RenderMatrixArrowLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixArrow)
 }
 
 // RenderMatrixFigure8Loader renders a 7x7 LED matrix with a comet weaving a smooth
 // vertical Figure-8 Lissajous ribbon through the center.
-func RenderMatrixFigure8Loader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixFigure8)
+func RenderMatrixFigure8Loader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixFigure8)
 }
 
 // RenderMatrixGliderLoader renders a 7x7 LED matrix stepping Conway's Game of Life
 // 5-cell glider diagonally across a toroidal grid with phosphor afterglow.
-func RenderMatrixGliderLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixGlider)
+func RenderMatrixGliderLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixGlider)
 }
 
 var emberSparkSites = [12][2]int{

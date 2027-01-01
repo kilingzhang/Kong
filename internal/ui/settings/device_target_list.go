@@ -25,7 +25,7 @@ type settingsTargetList struct {
 	gw            *gateway.Manager
 	ingressRoute  string
 	ingressRTT    int64
-	ingressLoss   int64
+	ingressLoss   func() int64
 	srvConnected  bool
 	srvConnecting bool
 	hosts         []kongproto.HostRecord
@@ -52,7 +52,7 @@ func (s *Controller) SettingsDeviceTargets(tx locales.Messages) []SettingsDevice
 		gw:            gw,
 		ingressRoute:  ingressRoute,
 		ingressRTT:    ingressRTT,
-		ingressLoss:   gw.ActiveGatewayLossPermille(),
+		ingressLoss:   gw.ActiveGatewayLossPermille,
 		srvConnected:  srvConnected,
 		srvConnecting: srvConnecting,
 		hosts:         hosts,
@@ -130,7 +130,7 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 // ingressSummary is the path, delay and loss of the phone's link to the
 // computer it is connected to.
 func (l *settingsTargetList) ingressSummary() string {
-	return kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, l.ingressRoute, l.ingressRTT, l.ingressLoss), l.tx.SettingsTargetOnlineBadge())
+	return kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, l.ingressRoute, l.ingressRTT, l.ingressLoss()), l.tx.SettingsTargetOnlineBadge())
 }
 
 func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto.HostRecord, hasRec bool) SettingsDeviceTarget {
@@ -319,11 +319,14 @@ func sortSettingsDeviceTargets(targets []SettingsDeviceTarget) {
 	})
 }
 
-// EffectiveSettingsTarget resolves the active target device ID.
-// Returns kit.LocalServerID (local daemon on desktop, or active ingress server on mobile)
-// or a configured remote host ID.
-func (s *Controller) EffectiveSettingsTarget() string {
-	raw := strings.TrimSpace(s.Scope.TargetServerID)
+// EffectiveSettingsTarget is the device whose settings the current page shows.
+func (s *Controller) EffectiveSettingsTarget() string { return s.resolveTarget(s.Scope.TargetServerID) }
+
+// resolveTarget resolves the target of a page to a device ID: kit.LocalServerID
+// (local daemon on desktop, or active ingress server on mobile) or a configured
+// remote host ID.
+func (s *Controller) resolveTarget(raw string) string {
+	raw = strings.TrimSpace(raw)
 	gw := s.host.GWMgr()
 	if gw == nil {
 		if raw != "" {

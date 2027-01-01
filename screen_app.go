@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/hostsys"
 	"kong/internal/client/screenapp"
@@ -237,10 +236,11 @@ func (s *screenApp) handle(command screenapp.Command) {
 
 // drawScreenAppWindow draws a screen app's window: with no main window beside
 // it, it also carries the sign-in prompts and notices.
-func (a *app) drawScreenAppWindow(c *ui.Context) {
-	a.wsCtrl().UpdateViewportProfile(c)
-	p := a.themePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
-	a.remoteDesktop().WindowView(c)
-	a.subsystems.devices.RenderSSHPromptOverlay(c, p)
-	a.shell().RenderWindowPillToasts(c, p)
+func (a *app) drawScreenAppWindow() {
+	a.wsCtrl().FollowViewport()
+	a.inWindowLook(a.wsCtrl().UseLook, func(l windowLook) {
+		a.remoteDesktop().WindowView()
+		a.subsystems.devices.RenderSSHPromptOverlay(l.Palette)
+		a.shell().RenderToasts(l.Palette)
+	})
 }

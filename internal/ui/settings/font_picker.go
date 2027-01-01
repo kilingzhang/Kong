@@ -4,8 +4,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -21,8 +24,6 @@ type fontPickState struct {
 	open      string // key of the picker, "" for none
 	query     string
 	highlight int // a row by its place in the list, -1 for none
-	focus     bool
-	list      ui.ListState
 }
 
 // fontPicker is a setting that picks the font of one of Kong's roles
@@ -41,6 +42,9 @@ type fontPicker struct {
 type fontRow struct {
 	heading      string
 	value, label string
+	// suggested tells the line of a font below the first heading from the one it
+	// has among all fonts.
+	suggested bool
 }
 
 // starts is 1 when the font's name starts with query, which is lower case.
@@ -123,7 +127,7 @@ func (f *fontPicker) rows(tx locales.Messages, all []ui.FontFamily, query string
 		if len(known) > 0 {
 			rows = append(rows, fontRow{heading: tx.FontSuggested()})
 			for _, name := range known {
-				add(name, name)
+				rows = append(rows, fontRow{value: name, label: name, suggested: true})
 			}
 			rows = append(rows, fontRow{heading: tx.FontAll()})
 		}
@@ -191,66 +195,77 @@ func (f *fontPicker) label() string {
 }
 
 // fontRowSetting draws the setting of f.
-func (s *Controller) fontRowSetting(c *ui.Context, p kit.Palette, f fontPicker) {
-	tx, all := s.host.Tx(c), s.installedFonts()
-	detail := f.detail
-	if name := f.missing(all); name != "" {
-		detail = tx.FontMissingFmt(name)
-	}
-	kit.SettingsRow(c, p, f.title, detail, func() {
-		st := &s.fonts.pick
-		open := st.open == f.key
-		b := ui.ButtonBase(c.Key(f.key)).Role(ui.RolePopUpButton).Label(f.title).Description(f.label()).Expanded(open).Width(180)
-		kit.SettingsSelectLook(c, b, f.label())
-		b.OnClick(func() {
-			if st.open == f.key {
+func (s *Controller) fontRowSetting(p kit.Palette, f fontPicker) {
+	tx, st := s.host.Tx(), &s.fonts.pick
+	live.Sync(func() { s.installedFonts() })
+	kit.SettingsRow(p, f.title, func() string {
+		if name := f.missing(s.fonts.installed); name != "" {
+			return tx.FontMissingFmt(name)
+		}
+		return f.detail
+	}, func() {
+		open := live.Via(func() bool { return st.open == f.key }, func(on bool) {
+			if on {
+				*st = fontPickState{open: f.key, highlight: -1}
+			} else if st.open == f.key {
 				st.open = ""
-				return
-			}
-			*st = fontPickState{open: f.key, highlight: -1, focus: true}
-			rows := f.rows(tx, all, "")
-			if at := slices.IndexFunc(rows, func(r fontRow) bool { return r.heading == "" && r.value == f.chosen() }); at > 3 {
-				st.list.ScrollTo(at, ui.Center)
 			}
 		})
-		if open || kit.PhoneSheetShown(c, f.key) {
-			s.fontMenu(c, p, f, b, all)
-		}
+		b := ui.ButtonBase().Key(f.key).Role(ui.RolePopUpButton).Label(f.title).Description(live.Of(f.label)).Expanded(open).Style(style.Width(180))
+		kit.SettingsSelectLook(b, live.Of(f.label))
+		b.OnClick(func() { open.Set(!open.Peek()) })
+		_, _, _, _, _, _, _, popup := kit.SettingsSurfacesFor(kit.Theme())
+		kit.PhonePopoverOrSheet(b, kit.PhonePopoverSheetOpts{
+			Key: f.key, Open: open, Title: f.title, SheetBg: popup, BorderCol: p.Text.Alpha(.14), Place: ui.Placement{Offset: 4},
+		}, func(panel ui.Element, sheet bool) {
+			if !sheet {
+				panel.Style(style.Width(280), style.MaxHeight(380), style.Overflow(style.Clip), style.Radius(10), style.Background(popup), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.12)),
+					style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Color: style.RGBA(0, 0, 0, .22)}))
+			}
+			fontMenu{Controller: s, fontPicker: f, p: p, tx: tx, sheet: sheet}.show()
+		})
 	})
 }
 
 // fontMenu is the open picker: a search, and the fonts each drawn in itself.
-func (s *Controller) fontMenu(c *ui.Context, p kit.Palette, f fontPicker, anchor ui.Element, all []ui.FontFamily) {
-	t, tx, st := c.Theme(), s.host.Tx(c), &s.fonts.pick
-	_, _, _, _, _, _, _, popup := kit.SettingsSurfacesFor(t)
-	open := st.open == f.key
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: f.key, Open: &open, Title: f.title, SheetBg: popup, BorderCol: t.Text.Alpha(.14)}, func(panel ui.Element, sheet bool) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() { st.open = "" })
-		rows := f.rows(tx, all, st.query)
-		if !sheet {
-			panel.Column().Clip().Margin(4, 0, 0, 0).Width(280).MaxHeight(380).Radius(10).Background(popup).Border(1, t.Text.Alpha(.12)).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22)).Label(f.title)
-		}
-		s.fontSearch(c, p, f, rows, sheet)
-		if len(rows) == 0 {
-			ui.Text(c, tx.FontNone()).FontSize(kit.FontBody).TextColor(p.Muted).Padding(10, 14, 14, 14)
-			return
-		}
-		height := float32(10)
-		for _, r := range rows {
-			height += fontRowHeight(r, sheet)
-		}
-		list := ui.List(c.Key(f.key+"-list"), &st.list, len(rows), func(i int) { s.fontLine(c, p, f, rows[i], i, sheet) }).
-			FillWidth().Padding(5, 6).MinHeight(0).Shrink(1).Role(ui.RoleListBox).ScrollbarAxes(false, !sheet)
-		if sheet {
-			list.Grow(1)
-		} else {
-			list.Height(height)
-		}
+type fontMenu struct {
+	*Controller
+	fontPicker
+	p     kit.Palette
+	tx    locales.Messages
+	sheet bool
+}
+
+func (m fontMenu) show() {
+	st := &m.fonts.pick
+	rows := live.Memo(func() []fontRow { return m.rows(m.tx, m.fonts.installed, st.query) })
+	m.search(rows)
+	live.Show(func() bool { return len(rows()) == 0 }, func() {
+		ui.Text(m.tx.FontNone()).Style(style.FontSize(kit.FontBody), style.TextColor(m.p.Muted), style.Padding(10, 14, 14, 14))
+	}, func() {
+		// The fonts another search finds begin at the top.
+		ui.DynamicOn(live.Of(func() string { return st.query }), func(query string) {
+			list := live.List(rows, func(r fontRow) fontRow { return r }, func(r fontRow, at ui.ListRow) { m.line(r, at) }).
+				EstimatedRowHeight(fontRowHeight(fontRow{}, m.sheet)).Role(ui.RoleListBox).Style(style.Width(style.Fill), style.Padding(5, 6), style.MinHeight(0))
+			if m.sheet {
+				list.Style(style.Grow(1))
+			}
+			if at := m.place(ui.Untrack(rows)); query == "" && at > 3 {
+				list.ScrollTo(at, style.Center)
+			}
+			ui.Watch(live.Of(func() int { return st.highlight }), func(at, was int) {
+				if at >= 0 && at != was {
+					list.ScrollTo(at, 0)
+				}
+			})
+			list.TabStop(false).FocusRing(false).ScrollbarAxes(false, !m.sheet)
+		})
 	})
-	if !open && st.open == f.key {
-		st.open = ""
-	}
+}
+
+// place is where the person's choice is among rows, -1 for nowhere.
+func (f *fontPicker) place(rows []fontRow) int {
+	return slices.IndexFunc(rows, func(r fontRow) bool { return r.heading == "" && r.value == f.chosen() })
 }
 
 func fontRowHeight(r fontRow, sheet bool) float32 {
@@ -263,38 +278,36 @@ func fontRowHeight(r fontRow, sheet bool) float32 {
 	return 28
 }
 
-func (s *Controller) fontSearch(c *ui.Context, p kit.Palette, f fontPicker, rows []fontRow, sheet bool) {
-	tx, st, t := s.host.Tx(c), &s.fonts.pick, c.Theme()
-	height, size := float32(36), kit.FontBody
-	row := ui.Row(c.Key(f.key+"-search-box")).FillWidth().Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center)
-	if sheet {
+func (m fontMenu) search(rows func() []fontRow) {
+	st, height, size := &m.fonts.pick, float32(36), kit.FontBody
+	row := ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(0, 12), style.Gap(8))
+	if m.sheet {
 		height, size = 42, kit.FontHeading
-		row.Radius(10).Background(t.Text.Alpha(.06))
+		row.Style(style.Radius(10), style.Background(m.p.Text.Alpha(.06)))
 	} else {
-		row.BorderWidth(0, 0, 1, 0).BorderColor(t.Text.Alpha(.10))
+		row.Style(style.BorderColor(m.p.Text.Alpha(.10)), style.BorderWidth(0, 0, 1, 0))
 	}
-	row.Height(height).Children(func() {
-		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
-		in := ui.TextInputBase(c.Key(f.key+"-search"), &st.query).Grow(1).MinWidth(0).Height(height - 4).FontSize(size).
-			TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(tx.FontSearch()).Label(tx.FontSearch())
-		if st.focus && !sheet {
-			st.focus = false
+	row.Style(style.Height(height)).Children(func() {
+		kit.SearchIcon.StandardView(m.p.Muted).Style(style.NoShrink(true))
+		in := ui.TextInputBase(live.Field(func() *string { return &st.query })).Placeholder(m.tx.FontSearch()).
+			OnChange(func() {
+				st.highlight = -1
+				if strings.TrimSpace(st.query) != "" {
+					st.highlight = 0
+				}
+			}).
+			OnTextKey(func(k ui.TextKey) bool { return m.key(rows(), k) })
+		in.Label(m.tx.FontSearch()).Key("search").Style(style.Grow(1), style.MinWidth(0), style.Height(height-4), style.FontSize(size), style.TextColor(m.p.Text), style.PlaceholderColor(m.p.Tertiary))
+		if !m.sheet {
 			in.Focus()
 		}
-		in.OnChange(func() {
-			st.highlight, st.list = -1, ui.ListState{}
-			if strings.TrimSpace(st.query) != "" {
-				st.highlight = 0
-			}
-		})
-		in.OnTextKey(func(k ui.TextKey) bool { return s.fontKey(f, rows, k) })
 	})
 }
 
-// fontKey is what the keys do in the search: the arrows move among the fonts,
+// key is what the keys do in the search: the arrows move among the fonts,
 // passing the headings, and Return picks.
-func (s *Controller) fontKey(f fontPicker, rows []fontRow, k ui.TextKey) bool {
-	st, step := &s.fonts.pick, 0
+func (m fontMenu) key(rows []fontRow, k ui.TextKey) bool {
+	st, step := &m.fonts.pick, 0
 	switch k.Key {
 	case ui.KeyDown:
 		step = 1
@@ -302,7 +315,7 @@ func (s *Controller) fontKey(f fontPicker, rows []fontRow, k ui.TextKey) bool {
 		step = -1
 	case ui.KeyEnter:
 		if st.highlight >= 0 && st.highlight < len(rows) {
-			s.pickFont(f, rows[st.highlight].value)
+			m.pick(rows[st.highlight].value)
 		}
 		return true
 	default:
@@ -310,64 +323,56 @@ func (s *Controller) fontKey(f fontPicker, rows []fontRow, k ui.TextKey) bool {
 	}
 	at := st.highlight
 	if at < 0 {
-		at = slices.IndexFunc(rows, func(r fontRow) bool { return r.heading == "" && r.value == f.chosen() })
+		at = m.place(rows)
 	}
 	for at += step; at >= 0 && at < len(rows); at += step {
 		if rows[at].heading == "" {
 			st.highlight = at
-			st.list.ScrollIntoView(at)
 			break
 		}
 	}
 	return true
 }
 
-func (s *Controller) pickFont(f fontPicker, value string) {
-	s.fonts.pick.open = ""
-	if *f.choice == value {
+func (m fontMenu) pick(value string) {
+	m.fonts.pick.open = ""
+	if *m.choice == value {
 		return
 	}
-	*f.choice = value
-	f.onChange()
+	*m.choice = value
+	m.onChange()
 }
 
-func (s *Controller) fontLine(c *ui.Context, p kit.Palette, f fontPicker, r fontRow, i int, sheet bool) {
-	t := c.Theme()
-	height := fontRowHeight(r, sheet)
+func (m fontMenu) line(r fontRow, at ui.ListRow) {
+	height := style.Height(fontRowHeight(r, m.sheet))
 	if r.heading != "" {
-		ui.Row(c.Key("heading-"+r.heading)).FillWidth().Height(height).Padding(0, 8, 3, 8).AlignItems(ui.End).Children(func() {
-			ui.Text(c, r.heading).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Tertiary).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), height, style.Padding(0, 8, 3, 8), style.Align(style.End)).Children(func() {
+			ui.Text(r.heading).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightStrong), style.TextColor(m.p.Tertiary), style.SingleLine(true))
 		})
 		return
 	}
-	on, st, size := r.value == f.chosen(), &s.fonts.pick, kit.FontBody
-	row := ui.ButtonBase(c.Key("font-"+r.label)).FillWidth().Height(height).Padding(0, 10, 0, 6).Gap(6).Radius(6).AlignItems(ui.Center).Justify(ui.Start).
-		Role(ui.RoleOption).Label(r.label).AccessSelected(on).TabStop(false)
-	if sheet {
-		size = kit.FontHeading
-		row.Radius(10)
+	size, radius, lit := kit.FontBody, float32(6), style.Background(m.p.Text.Alpha(.08))
+	if m.sheet {
+		size, radius = kit.FontHeading, 10
 	}
-	switch {
-	case row.Pressed():
-		row.Background(p.Pressed)
-	case on, st.highlight == i, kit.TouchHover(c, row):
-		row.Background(t.Text.Alpha(.08))
-	}
-	kit.ApplyTouchPressScale(c, row, .985, s.host.MotionDisabled(c))
+	chosen := live.Of(func() bool { return r.value == m.chosen() })
+	row := ui.ButtonBase().Role(ui.RoleOption).Label(r.label).AccessSelected(chosen).TabStop(false).
+		Style(style.Width(style.Fill), height, style.Padding(0, 10, 0, 6), style.Gap(6), style.Radius(radius), style.Justify(style.Start),
+			style.When(live.Of(func() bool { return r.value == m.chosen() || m.fonts.pick.highlight == at.Index() }), lit), kit.Hovered(lit), style.Pressed(style.Background(m.p.Pressed)))
+	kit.ApplyTouchPressScale(row, .985, kit.MotionContextDisabled())
 	row.Children(func() {
-		ui.Box(c).Size(14, 14).Shrink(0).Center().Children(func() {
-			if on {
-				kit.CheckIcon.StandardView(c, t.Accent)
-			}
+		ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Show(chosen, func() { kit.CheckIcon.StandardView(m.p.Accent) })
 		})
-		name := ui.Text(c, r.label).FontSize(size).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		if font := f.font(r.value); font != "" {
-			name.Font(font)
+		own := style.Of()
+		if font := m.font(r.value); font != "" {
+			own = style.Font(font)
 		}
-		if f.code {
+		ui.Text(r.label).Style(style.FontSize(size), style.TextColor(m.p.Text), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0), own)
+		if m.code {
 			// The letters that fonts for code tell apart.
-			ui.Text(c, "0O 1lI").Font(f.font(r.value)).FontSize(kit.Smaller(size)).TextColor(p.Tertiary).SingleLine().Shrink(0)
+			ui.Text("0O 1lI").Style(own, style.FontSize(kit.Smaller(size)), style.TextColor(m.p.Tertiary), style.SingleLine(true), style.NoShrink(true))
 		}
 	})
-	row.OnClick(func() { s.pickFont(f, r.value) })
+	row.OnClick(func() { m.pick(r.value) })
 }

@@ -2,10 +2,10 @@ package devices
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/applecloud"
@@ -27,8 +27,6 @@ const localServerID = kit.LocalServerID
 // RemoteHostStore abstracts put/list/remove/discover RPCs on a connected node.
 type RemoteHostStore interface {
 	PutHost(context.Context, kongproto.HostRecord) (kongproto.HostsPutOutput, error)
-	ListHosts(context.Context) (kongproto.HostsListOutput, error)
-	RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error)
 	DiscoverHosts(context.Context) (kongproto.HostsDiscoverOutput, error)
 }
 
@@ -110,16 +108,16 @@ type RemoteConnStatusFlags struct {
 type OfflineStripOpts struct {
 	Palette       kit.Palette
 	Tx            locales.Messages
-	CardBorder    ui.Color
-	TextSecondary ui.Color
+	CardBorder    s.Color
+	TextSecondary s.Color
 	BlockID       string
-	ServerID      string // the computer the chat lives on
-	FilesServerID string // the one with its files
-	FilesWait     bool   // a message waits for that one
-	SidePad       float32
-	InsetStart    float32
-	InsetEnd      float32
-	ColMaxW       float32
+	// ServerID is the computer the chat lives on, and FilesServerID the one
+	// with its files.
+	ServerID, FilesServerID func() string
+	// FilesWait says that a message waits for the one with the files.
+	FilesWait func() bool
+	// Width is the room the strip has.
+	Width func() float32
 }
 
 // IngressGatewayOption describes one selectable ingress gateway option on mobile.
@@ -154,18 +152,10 @@ type Host interface {
 	Prefs() *prefs.Preferences
 	PreferencesChanged()
 	IsDesktopPlatform() bool
-	EffectiveLocale(c *ui.Context) string
-	Msg() locales.Messages
-	Tx(c *ui.Context) locales.Messages
+	EffectiveLocale() string
+	Tx() locales.Messages
 	MotionMode() kit.MotionMode
-	MotionDisabled(c *ui.Context) bool
-	DisclosureAnim(c *ui.Context) ui.Animation
 	MonoFontFamily() string
-	TouchControlSize(c *ui.Context, base float32) float32
-	TouchHapticSelection(c *ui.Context)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 	InvalidateAllWindows()
 	RunHubUIUpdate(fn func())
 	RunServerMain(fn func())
@@ -204,7 +194,6 @@ type Host interface {
 	LocalServerSnapshot() LocalServerSnapshot
 	SetLocalServerDraft(next kongproto.ServerSettings, dirty bool)
 	UpdateLocalServerDraft(fn func(*kongproto.ServerSettings))
-	MarkLocalServerSettingsDirty()
 	ClearLocalServerSettingsQueue()
 	ClearLocalServerErr()
 	SetLocalServerErr(scope, msg string)
@@ -222,7 +211,6 @@ type Host interface {
 	RunServerOperation(work func(context.Context, *kongrpc.Client) error)
 	ActiveKongdClient() *kongrpc.Client
 	Gateway() gateway.Client
-	CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error)
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool)
 	ActiveGatewayLossPermille() int64
@@ -245,7 +233,6 @@ type Host interface {
 	RemoteHostsSnapshot() []kongproto.HostRecord
 	RemoteHostDiags() []string
 	RemoteConnSnapshot(serverID string) (RemoteConnInfo, bool)
-	ClearRemoteNodeErr(serverID string)
 	RemoteHostStore() RemoteHostStore
 	BootstrapStore() *gateway.BootstrapGatewayStore
 	MeshProfileLoaded() bool
@@ -262,10 +249,8 @@ type Host interface {
 	RemoveRemoteHostAsync(rec kongproto.HostRecord)
 	ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool)
 	PingRemoteHost(serverID string)
-	InstallRemoteServerOverSSH(serverID string, onDone func(error))
 	StartMobileIngress(force bool)
 	AppleCloudStatusSnapshot() AppleCloudSnapshot
-	CloudRegistrySnapshot() []CloudRegistryHost
 	CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost
 	FetchICloudPeerHosts(ctx context.Context)
 	TriggerCloudMeshSync()
@@ -289,7 +274,7 @@ type Host interface {
 	// OpenIngressRemoteDesktop opens the screen of the computer a phone goes
 	// through.
 	OpenIngressRemoteDesktop()
-	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
+	RenderRemoteNodeSharedDesktopSubpage(p kit.Palette, card s.Color, serverID string)
 	// NewChatOnDevice asks for a folder on the device and opens a new chat
 	// there.
 	NewChatOnDevice(serverID string)
@@ -318,7 +303,7 @@ type ConfirmDialogState struct {
 	ConfirmDetail string
 	ConfirmLabel  string
 	ConfirmAction func()
-	ConfirmCancel ui.Handle
+	ConfirmCancel ui.Element
 }
 
 // P2PDiagState holds Check Network and the relay editor.

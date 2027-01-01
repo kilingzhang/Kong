@@ -1,203 +1,118 @@
 package remotedesktop
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
+// On a phone the computer goes on in a small card over the chat, which the user
+// can move about.
+
 const (
-	rdMobilePiPWidth    float32 = 184
-	rdMobilePiPHeight   float32 = 138
-	rdMobilePiPHeaderH  float32 = 28
-	rdMobilePiPActionsH float32 = 34
+	rdCardW, rdCardH = float32(184), float32(138)
+	rdCardEdge       = float32(12)
 )
 
-type rdMobilePiPPosKey struct{}
-
-type rdMobilePiPDragState struct {
-	Offset ui.Point
+// rdCardPlace is where the card stands before the user moves it, from the
+// window's right and lower edges, and how far it can go from there.
+type rdCardPlace struct {
+	right, bottom float32
+	reach         ui.Rect
 }
 
-type rdMobilePiPBoundsArgs struct {
-	viewW, viewH             float32
-	top, right, bottom, left float32
-	anchorRight              float32
-	anchorBottom             float32
+func rdCardPlaceIn(window ui.Size, safe ui.Insets) rdCardPlace {
+	at := rdCardPlace{right: safe.Right + rdCardEdge, bottom: max(116, safe.Bottom+96)}
+	x, y := window.Width-at.right-rdCardW, window.Height-at.bottom-rdCardH
+	left, top := min(x, safe.Left+rdCardEdge), min(y, max(12, safe.Top+8))
+	low := max(top, window.Height-max(16, safe.Bottom+12)-rdCardH)
+	at.reach = ui.Rect{X: left - x, Y: top - y, W: x - left, H: low - top}
+	return at
 }
 
-func rdMobilePiPDragBounds(a rdMobilePiPBoundsArgs) (ui.Rect, float32, float32, float32, float32) {
-	if a.viewW <= 0 || a.viewH <= 0 {
-		return ui.Rect{}, 0, 0, 0, 0
-	}
-	baseX := a.viewW - a.anchorRight - rdMobilePiPWidth
-	baseY := a.viewH - a.anchorBottom - rdMobilePiPHeight
-	minX := max(float32(12), a.left+12)
-	maxX := max(minX, a.viewW-a.anchorRight-rdMobilePiPWidth)
-	minY := max(float32(12), a.top+8)
-	maxY := max(minY, a.viewH-max(float32(16), a.bottom+12)-rdMobilePiPHeight)
-	minDX := minX - baseX
-	maxDX := max(minDX, maxX-baseX)
-	minDY := minY - baseY
-	maxDY := max(minDY, maxY-baseY)
-	bounds := ui.Rect{
-		X: minDX,
-		Y: minDY,
-		W: max(float32(0), maxDX-minDX),
-		H: max(float32(0), maxDY-minDY),
-	}
-	return bounds, minDX, maxDX, minDY, maxDY
+// hold keeps the card in the window, which may have turned.
+func (at rdCardPlace) hold(off ui.Point) ui.Point {
+	return ui.Point{X: max(at.reach.X, min(at.reach.X+at.reach.W, off.X)), Y: max(at.reach.Y, min(at.reach.Y+at.reach.H, off.Y))}
 }
 
-func rdMobilePiPDotColor(ch rdChromePalette, st *remoteDesktopState) ui.Color {
-	if st == nil {
-		return ch.info
-	}
-	switch {
-	case st.residency.reconnecting || st.phase == remoteDesktopConnecting:
-		return ch.amber
-	case st.phase == remoteDesktopStreaming:
-		return ch.emerald
-	default:
-		return ch.info
-	}
-}
-
-func (r *Controller) renderMobilePiPPreviewCanvas(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	ui.Box(c.Key("rd-mobile-pip-preview")).Grow(1).FillWidth().MinHeight(0).Background(ch.stageBg).Clip().Children(func() {
-		switch {
-		case st.surface != nil && st.usesNativeVideoSurface():
-			ui.NativeView(c, st.surface).Fill()
-		case st.decoder.videoBitmap != nil:
-			ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
-		case st.decoder.jpeg != nil:
-			ui.Image(c, st.decoder.jpeg).Fill().Fit(ui.Contain)
-		case st.appShot.appShotBmp != nil:
-			ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.Contain)
-		default:
-			ui.Column(c).Fill().Center().Gap(4).Padding(6).Children(func() {
-				kit.WSRemoteDesktopIcon.StandardView(c, ch.fgMuted)
-				if st.residency.reconnecting {
-					ui.Text(c, tx.RemoteDesktopStatusReconnecting()).FontSize(kit.FontMicro).TextColor(ch.amber).SingleLine().Ellipsis("…")
-				}
-			})
-		}
-		// Transparent hit overlay so double-tap expands PiP and card drag is not stolen by ui.NativeView.
-		hit := ui.Box(c.Key("rd-mobile-pip-hit")).Absolute().Fill()
-		hit.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Clicks >= 2 {
-				r.exitRDFloatingPiP(st)
-				return true
-			}
-			return false
-		})
+// renderRDCard shows the computer in the card.
+func (r *Controller) renderRDCard(p kit.Palette, st *remoteDesktopState) {
+	c, tx, ch := ui.Current(), r.host.Tx(), remoteDesktopChrome(p)
+	place := ui.NewMemo(func() rdCardPlace { return rdCardPlaceIn(c.Size().Get(), c.SafeArea().Get()) }).Get
+	reach := &ui.Rect{}
+	ui.Watch(place, func(now, _ rdCardPlace) {
+		*reach = now.reach
+		r.cardAt.Set(now.hold(r.cardAt.Peek()))
 	})
-}
-
-func (r *Controller) renderMobilePiPActionStrip(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, hostLabel string) {
-	ui.Row(c.Key("rd-mobile-pip-actions")).FillWidth().Height(rdMobilePiPActionsH).Shrink(0).
-		Padding(3, 6).Gap(6).AlignItems(ui.Center).
-		Background(ch.barBg).BorderWidth(0.5, 0, 0, 0).BorderColor(ch.pillBorder).Children(func() {
-		snapBtn := ui.ButtonBase(c.Key("rd-mobile-pip-snap")).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(7).
-			Center().Background(ch.accent).Label(tx.MobileRDPiPSendSnap())
-		snapBtn.Children(func() {
-			ui.Text(c, tx.MobileRDPiPSendSnap()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).
-				SingleLine().Ellipsis("…")
-		})
-		snapBtn.OnClick(func() {
-			kit.PlayTouchHapticSelection(c)
-			r.sendMobilePiPSnapshot(st, hostLabel)
-		})
-
-		expandBtn := ui.ButtonBase(c.Key("rd-mobile-pip-expand")).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(7).
-			Center().Background(ch.pillBg).Label(tx.MobileRDPiPExpand())
-		expandBtn.Children(func() {
-			ui.Text(c, tx.MobileRDPiPExpand()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).
-				SingleLine().Ellipsis("…")
-		})
-		expandBtn.OnClick(func() {
-			kit.PlayTouchHapticSelection(c)
-			r.exitRDFloatingPiP(st)
-		})
-	})
-}
-
-// RenderMobileInThreadPiPOverlay renders the draggable in-thread Remote Desktop PiP overlay on mobile viewports.
-func (r *Controller) RenderMobileInThreadPiPOverlay(c *ui.Context, p kit.Palette) {
-	if r == nil || c == nil {
-		return
+	settle := kit.MotionInstantDrag
+	if !kit.MotionContextDisabled() {
+		settle = kit.MotionDragSettleAnimForMode(kit.MotionContextMode())
 	}
-	st := r.remoteDesktopState()
-	if !st.open || !st.appLib.miniMonitor.active || st.residency.parkedInBackground {
-		return
-	}
-	if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() {
-		return
-	}
-
-	viewW, viewH := c.Size()
-	if viewW <= 0 || viewH <= 0 {
-		viewW, viewH = r.host.ViewportSize(nil)
-	}
-	top, right, bottom, left := c.SafeArea()
-	anchorRight := max(float32(12), right+12)
-	anchorBottom := max(float32(116), bottom+96)
-	dragBounds, minDX, maxDX, minDY, maxDY := rdMobilePiPDragBounds(rdMobilePiPBoundsArgs{
-		viewW: viewW, viewH: viewH,
-		top: top, right: right, bottom: bottom, left: left,
-		anchorRight: anchorRight, anchorBottom: anchorBottom,
-	})
-
-	pos := ui.Local(c.Root(), rdMobilePiPPosKey{}, func() rdMobilePiPDragState {
-		return rdMobilePiPDragState{}
-	})
-	pos.Offset.X = max(minDX, min(maxDX, pos.Offset.X))
-	pos.Offset.Y = max(minDY, min(maxDY, pos.Offset.Y))
-
-	dragAnim := kit.MotionInstantDrag
-	if !r.host.MotionDisabled(c) && !kit.MotionContextDisabled(c) {
-		dragAnim = kit.MotionDragSettleAnimForMode(kit.MotionContextMode(c))
-	}
-
-	tx := r.host.Tx(c)
-	ch := remoteDesktopChrome(p)
-	bindRemoteDesktopClipboardServices(st, c.Services())
-	hostLabel := kit.FirstDisplayHostLabel(st.label)
-	if hostLabel == "" {
-		hostLabel = tx.RemoteDesktopTitle()
-	}
-
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("rd-mobile-inthread-pip")).Absolute().
-			Right(anchorRight).Bottom(anchorBottom).ZIndex(900).
-			Size(rdMobilePiPWidth, rdMobilePiPHeight).Radius(14).Clip().
-			Background(ui.RGBA(17, 19, 27, 0.94)).
-			Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.45))
-		card.Draggable(&pos.Offset, ui.DraggableOptions{
-			Bounds:    &dragBounds,
-			Animation: dragAnim,
-		})
+	name := live.Of(func() string { return kit.FirstDisplayHostLabelOr(tx.RemoteDesktopTitle(), st.label) })
+	ui.Overlay(func() {
+		card := ui.Column().Key("rd-mobile-inthread-pip").Style(s.Position(s.Absolute), s.Right(func() float32 { return place().right }), s.Bottom(func() float32 { return place().bottom }), s.ZIndex(900),
+			rdSize(rdCardW, rdCardH), s.Radius(14), s.Overflow(s.Clip), s.Background(s.RGBA(17, 19, 27, .94)), rdRim(rdWhite.Alpha(.18)), s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(0, 0, 0, .45)}))
+		card.Draggable(r.cardAt, ui.DraggableOptions{Bounds: reach, Animation: settle})
 		card.Children(func() {
-			ui.Row(c.Key("rd-mobile-pip-header")).FillWidth().Height(rdMobilePiPHeaderH).Shrink(0).
-				Padding(0, 4, 0, 8).Gap(5).AlignItems(ui.Center).
-				Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder).Children(func() {
-				kit.RenderStatusDot(c, 6, rdMobilePiPDotColor(ch, st))
-				ui.Text(c, hostLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).
-					SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
-				closeBtn := ui.ButtonBase(c.Key("rd-mobile-pip-close")).Size(24, 24).Shrink(0).Radius(12).
-					Center().Background(ch.pillBg).Label(tx.MobileRDPiPClose())
-				closeBtn.Children(func() {
-					kit.CloseIcon.View(c, 12, ch.fgMuted)
-				})
-				closeBtn.OnClick(func() {
-					kit.PlayTouchHapticLight(c)
+			ui.Row().Key("rd-mobile-pip-header").Style(s.Height(28), s.NoShrink(true), s.Padding(0, 4, 0, 8), s.Gap(5), s.Background(ch.barBg), s.BorderWidth(0, 0, .5, 0), s.BorderColor(ch.pillBorder)).Children(func() {
+				kit.RenderStatusDot(6, live.Of(func() s.Color {
+					switch {
+					case st.residency.reconnecting || st.phase == remoteDesktopConnecting:
+						return ch.amber
+					case st.phase == remoteDesktopStreaming:
+						return ch.emerald
+					}
+					return ch.info
+				}))
+				ui.Text(name).Style(rdWords(kit.FontCaption, kit.WeightStrong, ch.fgPrimary), s.Grow(1), s.MinWidth(0), s.Ellipsis("…"))
+				ui.ButtonBase().Key("rd-mobile-pip-close").Label(tx.MobileRDPiPClose()).Style(rdSize(24, 24), s.NoShrink(true), s.Radius(12), rdCenter(), s.Background(ch.pillBg)).OnClick(func() {
+					kit.PlayTouchHapticLight()
 					r.ParkActiveToBackground()
-				})
+				}).Children(func() { kit.CloseIcon.View(12, ch.fgMuted) })
 			})
-			r.renderMobilePiPPreviewCanvas(c, ch, tx, st)
-			r.renderMobilePiPActionStrip(c, ch, tx, st, hostLabel)
+			r.renderRDCardPicture(ch, tx, st, card)
+			ui.Row().Key("rd-mobile-pip-actions").Style(s.Height(34), s.NoShrink(true), s.Padding(3, 6), s.Gap(6), s.Background(ch.barBg), s.BorderWidth(.5, 0, 0, 0), s.BorderColor(ch.pillBorder)).Children(func() {
+				button := func(key, label string, ground, col s.Color, press func()) {
+					ui.ButtonBase().Key(key).Label(label).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(28), s.Padding(0, 6), s.Radius(7), rdCenter(), s.Background(ground), rdInk(kit.FontCaption, kit.WeightStrong, col)).
+						OnClick(func() {
+							kit.PlayTouchHapticSelection()
+							press()
+						}).Children(func() { rdLabel(label) })
+				}
+				button("rd-mobile-pip-snap", tx.MobileRDPiPSendSnap(), ch.accent, rdWhite, func() { r.sendMobilePiPSnapshot(st, name()) })
+				button("rd-mobile-pip-expand", tx.MobileRDPiPExpand(), ch.pillBg, ch.fgPrimary, func() { r.exitRDFloatingPiP(st) })
+			})
 		})
+	})
+}
+
+func (r *Controller) renderRDCardPicture(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, card ui.Element) {
+	box := ui.Box().Key("rd-mobile-pip-preview").Style(s.Grow(1), s.MinHeight(0), s.Background(ch.stageBg), s.Overflow(s.Clip)).Children(func() {
+		live.From(st.lastPicture, func(pic rdPicture) {
+			switch {
+			case pic.surface != nil:
+				ui.NativeView(pic.surface).Style(rdFill())
+			case pic.bitmap != nil:
+				ui.Image(pic.bitmap).Fit(ui.Contain).Style(rdFill())
+			default:
+				ui.Column().Style(rdFill(), rdCenter(), s.Gap(4), s.Padding(6)).Children(func() {
+					kit.WSRemoteDesktopIcon.StandardView(ch.fgMuted)
+					live.Show(func() bool { return st.residency.reconnecting }, func() {
+						ui.Text(tx.RemoteDesktopStatusReconnecting()).Style(s.FontSize(kit.FontMicro), s.TextColor(ch.amber), s.SingleLine(true), s.Ellipsis("…"))
+					})
+				})
+			}
+		})
+		// The system's own view would take the fingers that move the card.
+		ui.Box().Key("rd-mobile-pip-hit").Style(rdCover())
+	})
+	// The card itself hears the double tap, or it could not be dragged from here.
+	card.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 && box.LayoutBounds().Contains(ev.Window) {
+			r.exitRDFloatingPiP(st)
+		}
 	})
 }

@@ -32,7 +32,7 @@ func (s *botsScene) offersReply(t *testing.T, ask, answer, text string) *chat.Pa
 func TestBotChatSuggestionHasAButton(t *testing.T) {
 	take := func(t *testing.T, s *botsScene, pv *chat.PaneView, text string, finger bool) {
 		t.Helper()
-		accept := s.a.msg().AgentPromptSuggestionAcceptAction()
+		accept := s.a.tx().AgentPromptSuggestionAcceptAction()
 		btn, ok := s.tt.AccessByRole(ui.RoleButton, accept)
 		if !ok {
 			t.Fatalf("no button takes the suggestion; texts=%v", s.tt.Texts())
@@ -48,13 +48,13 @@ func TestBotChatSuggestionHasAButton(t *testing.T) {
 		if _, ok := s.tt.AccessByRole(ui.RoleButton, accept); ok {
 			t.Fatal("the button should go once the suggestion is taken")
 		}
-		if _, ok := s.tt.AccessByRole(ui.RoleButton, s.a.msg().AgentSend()); !ok {
+		if _, ok := s.tt.AccessByRole(ui.RoleButton, s.a.tx().AgentSend()); !ok {
 			t.Fatal("the taken suggestion should be ready to send")
 		}
 	}
 	noHook := func(t *testing.T, s *botsScene) {
 		t.Helper()
-		if s.tt.HasText(s.a.msg().AgentStepHookDoneFmt("sessionStart")) {
+		if s.tt.HasText(s.a.tx().AgentStepHookDoneFmt("sessionStart")) {
 			t.Fatalf("a Bot's chat shows no hooks; texts=%v", s.tt.Texts())
 		}
 		if !s.tt.HasText("One moment.") {
@@ -93,7 +93,7 @@ func TestBotChatSuggestionHasAButton(t *testing.T) {
 		pv := s.offersReply(t, "在吗", "在，有什么事直接说。", "帮我看看今天有什么安排")
 		pv.Draft = "你好"
 		s.frames(3)
-		if _, ok := s.tt.AccessByRole(ui.RoleButton, s.a.msg().AgentPromptSuggestionAcceptAction()); ok {
+		if _, ok := s.tt.AccessByRole(ui.RoleButton, s.a.tx().AgentPromptSuggestionAcceptAction()); ok {
 			t.Fatal("writing something else should put the suggestion away")
 		}
 	})

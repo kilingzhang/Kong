@@ -3,70 +3,45 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
-// Reveal is a place in a column for content that comes and goes, nil while
-// there is none. It opens up to the content's height, follows it as it changes,
-// and closes behind it, and what stands around it moves along: with
-// ApplyCollapseTransition the layout has its final size at once. Build it
-// whether or not there is content. It reports whether it is on its way.
-func Reveal(c *ui.Context, key any, still bool, content func()) bool {
-	still = still || c.Instant()
-	slot := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0)
-	tall := float32(0)
-	slot.Children(func() {
-		in := ui.Column(c.Key("in")).FillWidth().MinWidth(0).Shrink(0)
-		in.Children(func() {
-			if content != nil {
-				content()
-			}
-		})
-		if content == nil || still {
-			return
-		}
-		if tall = in.LayoutBounds().H; tall == 0 {
-			// Not laid out yet: the next frame knows how tall it is.
-			c.AnimationFrame()
-			return
-		}
-		in.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if off := r.H - tall; off < -.5 || off > .5 {
-				// It changed: the next frame goes on to its new height.
-				c.Invalidate()
-			}
-		})
-	})
-	// What is there as the place first shows does not open up.
-	there := ui.Local(slot, "there", func() bool { return content != nil })
-	if still {
-		// Without motion for now, as while the window is resized: what comes
-		// after goes on from here.
-		if tall = 0; content != nil {
-			tall = slot.LayoutBounds().H
-		}
-		*there = content != nil && tall == 0
-		slot.Jump("tall", tall)
-		return false
+// Reveal is a place in a column for content that comes and goes, there while
+// shown tells. It opens up to the content's height, follows it as it changes,
+// and closes behind it, through no more of it than the view around can show, and
+// what stands around it moves along: with
+// ApplyCollapseTransition the layout has its final size at once. It returns
+// whether it is on its way.
+func Reveal(key any, still bool, shown func() bool, content func()) func() bool {
+	return RevealWhile(key, func() bool { return !still }, shown, content)
+}
+
+// RevealWhile is Reveal that moves only while moves holds: around text that is
+// still being written, which grows by itself, it follows at once.
+func RevealWhile(key any, moves, shown func() bool, content func()) func() bool {
+	slot := ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true))
+	fill := func(el ui.Element, children func()) { el.Children(children) }
+	if holding.Value() != nil {
+		fill = func(el ui.Element, children func()) { HoldSelection(el, children) }
 	}
-	if *there {
-		if *there = content != nil && tall == 0; !*there {
-			slot.Jump("tall", tall)
-		}
-		return false
+	inside := func() {
+		fill(ui.Column().Key("in").Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)), func() { live.Show(shown, content) })
 	}
-	at := max(0, slot.AnimateTo("tall", tall, MotionDisclosureAnimForMode(MotionContextMode(c))))
-	slot.Height(at)
-	if off := at - tall; off < -.5 || off > .5 || tall == 0 {
-		slot.ClipY()
-	}
-	return at != tall || tall == 0 && content != nil
+	way := slot.Transitioning()
+	slot.Style(
+		s.When(live.Of(moves), ui.Animate(&ui.Transition{Animation: MotionDisclosureAnimForMode(MotionContextMode()), Height: true, AtWidth: true, InView: true})),
+		s.When(way.Get, s.Overflow(s.ClipY)),
+	)
+	fill(slot, inside)
+	return way.Get
 }
 
 // FadesOut lets el go softly in a Reveal that closes behind it.
-func FadesOut(c *ui.Context, el ui.Element, still bool) {
+func FadesOut(el ui.Element, still bool) {
 	if still {
 		return
 	}
-	el.Transition(ui.ElementTransition{Duration: -1, ExitDuration: 120 * time.Millisecond, Exit: &ui.Motion{Opacity: 0}})
+	el.Style(ui.Animate(&ui.Transition{Animation: MotionInstantDrag, ExitDuration: 120 * time.Millisecond, ExitEase: ui.EaseOut}), s.Exit(s.Opacity(0)))
 }

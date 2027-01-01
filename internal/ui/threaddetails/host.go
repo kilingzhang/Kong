@@ -11,7 +11,9 @@ import (
 	"kong/locales"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 // AgentMarkdownOpts selects the shared transcript Markdown renderer for
@@ -19,7 +21,7 @@ import (
 type AgentMarkdownOpts struct {
 	BlockID      string
 	Source       string
-	Tone         ui.Color
+	Tone         s.Color
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
@@ -29,10 +31,10 @@ type AgentMarkdownOpts struct {
 }
 
 type agentMarkdownRenderer interface {
-	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+	RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element
 }
 
-func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
+func (ctrl *Controller) renderAgentMarkdown(opts AgentMarkdownOpts) (ui.Element, bool) {
 	if ctrl == nil || ctrl.host == nil || strings.TrimSpace(opts.Source) == "" {
 		return ui.Element{}, false
 	}
@@ -40,20 +42,22 @@ func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpt
 	if !ok {
 		return ui.Element{}, false
 	}
-	return renderer.RenderAgentMarkdown(c, opts), true
+	return renderer.RenderAgentMarkdown(opts), true
 }
 
 func (ctrl *Controller) renderAgentTitleLine(
-	c *ui.Context,
-	blockID, source string,
-	tone ui.Color,
+
+	blockID string, source func() string,
+	tone s.Color,
 	fontSize float32,
 	fontWeight, maxLines int,
 ) (ui.Element, bool) {
-	return ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true,
-		MaxLines: maxLines, Title: true, FontSize: fontSize, FontWeight: fontWeight,
-	})
+	return ctrl.renderAgentMarkdown(live.Read(func() AgentMarkdownOpts {
+		return AgentMarkdownOpts{
+			BlockID: blockID, Source: source(), Tone: tone, ToneOverride: true,
+			MaxLines: maxLines, Title: true, FontSize: fontSize, FontWeight: fontWeight,
+		}
+	}))
 }
 
 func cleanAgentLabel(source string) string {
@@ -79,7 +83,7 @@ type Host interface {
 	SideChatDisabledReason(tx locales.Messages, blockID string) string
 	SideChatAttentionKind(sessionID string) string
 	// RenderChatTasks draws the tasks of a chat, width wide.
-	RenderChatTasks(c *ui.Context, t *ui.Theme, p kit.Palette, blockID string, sess agentproto.Session, width float32)
+	RenderChatTasks(t *ui.Theme, p kit.Palette, blockID string, sess agentproto.Session, width float32)
 	CanShowThreadDetails(blockID string) bool
 	CanOpenInLocalHostShell(sid string) bool
 	ServerLabel(sid string) string
@@ -101,20 +105,13 @@ type Host interface {
 	SetPreferredProjectScriptID(projectID, scriptID string)
 	IsCompactOrPhoneWorkspace() bool
 	IsDesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, base float32) float32
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticLight(c *ui.Context)
-	MotionDisabled(c *ui.Context) bool
 	MonoFontFamily() string
-	EstimatedCanvasWidth(c *ui.Context) float32
+	EstimatedCanvasWidth() float32
 	ViewportKeyboardState() (keyboardOpen bool, usableH, imeH, safeBottom float32)
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
 	AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
 	SparkIcon() kit.IconRef
-	FolderIcon() kit.IconRef
-	CollabIcon() kit.IconRef
-	Messages() locales.Messages
+	Tx() locales.Messages
 	InvalidateAllWindows()
 	PostHubUIUpdate(fn func())
 
@@ -137,7 +134,6 @@ type Host interface {
 	ToggleTerminalSplit(blockID string)
 	ToggleRightPanel(blockID string)
 	OpenRightPanelSurface(blockID, kind, target string)
-	SwitchBlockSession(blockID, sessionID string)
 	// OpenOwnedChat opens a chat that belongs to the chat of a block, or to the
 	// same schedule.
 	OpenOwnedChat(sess agentproto.Session, blockID string)
@@ -163,12 +159,10 @@ type Host interface {
 	ChatUsage(blockID string) []kongproto.ProviderAccountLimits
 	SubagentStatusLabel(tx locales.Messages, status string) string
 	IsWorkflowSession(sub agentproto.Session) bool
-	RenderWorkflowLineageRow(c *ui.Context, args WorkflowLineageRowArgs)
-	RenderWorktreeRepoSwitcher(c *ui.Context, args WorktreeRepoSwitcherArgs)
-	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []MenuActionItem)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args AdaptiveSheetGestureArgs) bool
+	RenderWorkflowLineageRow(args WorkflowLineageRowArgs)
+	RenderWorktreeRepoSwitcher(args WorktreeRepoSwitcherArgs)
+	// AttachAdaptiveContextMenu has el open the menu that items lists as it opens.
+	AttachAdaptiveContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []MenuActionItem)
 }
 
 // Controller manages thread-details card layout, workspace header controls, git actions, and modals.

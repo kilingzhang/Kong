@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -23,7 +23,7 @@ func formatUnitUSD(per1M float64) string {
 	return fmt.Sprintf("$%.2f", per1M)
 }
 
-func kindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
+func kindStyle(kind string, p kit.Palette) (label string, tone style.Color) {
 	switch kind {
 	case "developer":
 		return "DEV", p.Accent
@@ -54,7 +54,7 @@ func kindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
 	}
 }
 
-func deltaColor(delta int64, p kit.Palette) ui.Color {
+func deltaColor(delta int64, p kit.Palette) style.Color {
 	switch {
 	case delta < 0:
 		return p.Success

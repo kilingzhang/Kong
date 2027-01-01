@@ -13,7 +13,6 @@ import (
 func TestSidebarSearchShowsScopeSemanticAndMatchedTurn(t *testing.T) {
 	now := time.Now().UnixMilli()
 	host := &testHost{
-		motion:                  int(kit.MotionOff),
 		projects:                []agentproto.Project{{ID: "proj", Name: "Kong", RootPath: "/tmp/kong"}},
 		sessions:                []agentproto.Session{{ID: "sess-1", ProjectID: "proj", Title: "Semantic search result", Status: "idle", UpdatedAt: now}},
 		searchSemanticEnabled:   true,
@@ -29,14 +28,7 @@ func TestSidebarSearchShowsScopeSemanticAndMatchedTurn(t *testing.T) {
 	}, &ShelfState{}, &PaletteState{}, &searchQuery)
 	tx := locales.In("zh-Hans")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 320, 700)
+	tt := window(listed(ctrl), 320, 700)
 	tt.Frame()
 
 	if !tt.HasText(tx.SidebarSearchScopeActive()) {
@@ -63,7 +55,6 @@ func TestSidebarSearchShowsScopeSemanticAndMatchedTurn(t *testing.T) {
 func TestSidebarSearchShowsSemanticTagWithoutSubtitle(t *testing.T) {
 	now := time.Now().UnixMilli()
 	host := &testHost{
-		motion:                  int(kit.MotionOff),
 		projects:                []agentproto.Project{{ID: "proj", Name: "Kong", RootPath: "/tmp/kong"}},
 		sessions:                []agentproto.Session{{ID: "sess-1", ProjectID: "proj", Title: "Semantic result", Status: "idle", UpdatedAt: now}},
 		searchSemanticEnabled:   true,
@@ -79,14 +70,7 @@ func TestSidebarSearchShowsSemanticTagWithoutSubtitle(t *testing.T) {
 	}, &ShelfState{}, &PaletteState{}, &searchQuery)
 	tx := locales.In("zh-Hans")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 320, 700)
+	tt := window(listed(ctrl), 320, 700)
 	tt.Frame()
 
 	count := 0
@@ -107,7 +91,6 @@ func TestQuickPaletteIncludesArchivedSemanticHitInAllScope(t *testing.T) {
 		Status: "idle", ArchivedAt: &now, UpdatedAt: now,
 	}
 	host := &testHost{
-		motion:           int(kit.MotionOff),
 		projects:         []agentproto.Project{{ID: "proj", Name: "Kong", RootPath: "/tmp/kong"}},
 		archivedSessions: []agentproto.Session{archived},
 		searchScope:      agentproto.SessionSearchScopeAll,
@@ -124,10 +107,8 @@ func TestQuickPaletteIncludesArchivedSemanticHitInAllScope(t *testing.T) {
 	tx := locales.In("zh-Hans")
 
 	var entries []PaletteEntry
-	tt := ui.NewTester(func(c *ui.Context) {
-		entries = ctrl.QuickPaletteEntries(c, &ui.Theme{Dark: false}, tx, "archived match")
-	}, 320, 700)
-	tt.Frame()
+	window(inWindow(func(kit.Palette) {}), 320, 700)
+	inside(func() { entries = ctrl.QuickPaletteEntries(tx, "archived match") })
 
 	var got *PaletteEntry
 	for i := range entries {
@@ -144,7 +125,7 @@ func TestQuickPaletteIncludesArchivedSemanticHitInAllScope(t *testing.T) {
 	}
 
 	host.searchScope = agentproto.SessionSearchScopeActive
-	tt.Frame()
+	inside(func() { entries = ctrl.QuickPaletteEntries(tx, "archived match") })
 	for _, entry := range entries {
 		if entry.Kind == PaletteEntrySession && entry.sess != nil && entry.sess.ID == "archived" {
 			t.Fatal("active scope must exclude archived palette sessions")

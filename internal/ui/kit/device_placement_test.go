@@ -10,16 +10,18 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 func TestDevicePlacementMemoryMinimum(t *testing.T) {
 	var memory uint64
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			renderDeviceMemoryMinimum(c, "memory", Colors(false), "Minimum memory", "No minimum", &memory, false)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			renderDeviceMemoryMinimum("memory", Colors(false), "Minimum memory", "No minimum", func() *uint64 { return &memory }, func() bool { return false })
 		})
 	}, 360, 556, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if err := tester.Click("No minimum"); err != nil {
@@ -50,9 +52,9 @@ func TestDevicePlacementHardwareFiltersUseAdvertisedValues(t *testing.T) {
 		Capabilities: kongproto.NodeCapabilities{OS: "darwin", Arch: "arm64"},
 		Hardware:     &kongproto.DeviceHardware{Model: "Mac16,9", Chip: "Apple M4 Pro", GPU: "Virtual Display; Apple M4 Pro", CPUCores: 12},
 	}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-			renderDeviceHardwareFilters(c, "hw", Colors(false), tx, &req, []kongproto.NodeCard{card}, false)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			renderDeviceHardwareFilters("hw", Colors(false), tx, func() *kongproto.DeviceRequirements { return &req }, func() []kongproto.NodeCard { return []kongproto.NodeCard{card} }, func() bool { return false })
 		})
 	}, 640, 760, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	choose := func(field, value string) {
@@ -61,12 +63,12 @@ func TestDevicePlacementHardwareFiltersUseAdvertisedValues(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing filter %s", field)
 		}
-		tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
-		item, ok := tester.AccessByRole(ui.RoleOption, value)
+		tester.ClickAt(ui.Point{X: control.Bounds.X + control.Bounds.W/2, Y: control.Bounds.Y + control.Bounds.H/2})
+		item, ok := tester.AccessByRole(ui.RoleListItem, value)
 		if !ok {
 			t.Fatalf("missing option %s for %s", value, field)
 		}
-		tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	}
 	if !tester.HasText("Offline model") {
 		t.Fatal("a saved filter disappeared when its device was offline")
@@ -128,21 +130,21 @@ func runElsewhereTester(tx locales.Messages, state *DevicePlacementState, option
 	if len(prefs) > 0 {
 		pref = prefs[0]
 	}
-	return ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Justify(ui.End).Children(func() {
-			anchor := ui.Button(c.Key("chip"), "chip")
-			RenderDevicePlacementPanel(c, "run-elsewhere", Colors(false), tx, state, anchor, options)
+	return ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Justify(s.End)).Children(func() {
+			anchor := ui.Button("chip").Key("chip")
+			RenderDevicePlacementPanel("run-elsewhere", Colors(false), tx, state, anchor, func() DevicePlacementOptions { return options })
 		})
 	}, 1000, 720, ui.TesterOptions{Preferences: pref})
 }
 
-func clickRole(t *testing.T, tester *ui.Tester, role ui.Role, name string) ui.AccessInfo {
+func clickRole(t *testing.T, tester *ui.Tester, role ui.AccessRole, name string) ui.AccessInfo {
 	t.Helper()
 	info, ok := tester.AccessByRole(role, name)
 	if !ok {
 		t.Fatalf("missing %q; texts=%v", name, tester.Texts())
 	}
-	tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tester.Frame()
 	return info
 }
@@ -222,6 +224,7 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	}
 
 	state.Open = true
+	live.Changed()
 	tester.Frame()
 	saveRunElsewhereRender(t, tester, "run-elsewhere-picked.png")
 	clickRole(t, tester, ui.RoleButton, tx.RunElsewhereLetKongPick())
@@ -243,6 +246,7 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	}
 
 	state.Open = true
+	live.Changed()
 	tester.Frame()
 	clickRole(t, tester, ui.RoleButton, tx.DevicePlacementThisDevice())
 	if state.Requirements != nil || state.Target() != "" || state.Open {
@@ -282,6 +286,7 @@ func TestRunElsewhereSetUpAsksTheDevice(t *testing.T) {
 
 	state.MountSetupBusy = false
 	state.MountSetupErr = MountSetupResultText(tx, "Mac mini", errors.New("not connected"), kongproto.WSFSOpenSettingsOutput{})
+	live.Changed()
 	tester.Frame()
 	if !tester.HasText(state.MountSetupErr) {
 		t.Fatalf("the failed Set Up is not explained; texts=%v", tester.Texts())
@@ -358,11 +363,13 @@ func TestRunElsewhereOnAPhone(t *testing.T) {
 	state := DevicePlacementState{Open: true}
 	state.SelectHost(LocalServerID)
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Justify(ui.End).Children(func() {
-			anchor := ui.Button(c.Key("chip"), "chip")
-			RenderDevicePlacementPanel(c, "run-elsewhere-phone", Colors(false), tx, &state, anchor, DevicePlacementOptions{
-				HostLabel: "Studio Mac", HideLocalDevice: true, Cards: func() []kongproto.NodeCard { return cards },
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
+			anchor := ui.Button("chip").Key("chip")
+			RenderDevicePlacementPanel("run-elsewhere-phone", Colors(false), tx, &state, anchor, func() DevicePlacementOptions {
+				return DevicePlacementOptions{
+					HostLabel: "Studio Mac", HideLocalDevice: true, Cards: func() []kongproto.NodeCard { return cards },
+				}
 			})
 		})
 	}, 402, 874, ui.TesterOptions{Preferences: prefs})
@@ -372,14 +379,14 @@ func TestRunElsewhereOnAPhone(t *testing.T) {
 		t.Fatalf("a phone's project lives on its computer; texts=%v", texts)
 	}
 	count := func(name string) (n int) {
-		for _, text := range texts {
-			if text == name {
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == name {
 				n++
 			}
 		}
 		return n
 	}
-	if count("Studio Mac") != count("Mac mini") || count("Mac mini") == 0 {
+	if count("Studio Mac") != 1 || count("Mac mini") != 1 {
 		t.Fatalf("the computer must be listed once, as the project's device; texts=%v", texts)
 	}
 	saveRunElsewhereRender(t, tester, "run-elsewhere-phone.png")
@@ -420,11 +427,11 @@ func TestRunElsewhereNamesDevices(t *testing.T) {
 func TestRunElsewhereNoMatchStaysWithTheDraft(t *testing.T) {
 	tx := locales.In("en")
 	state := DevicePlacementState{Requirements: &kongproto.DeviceRequirements{}, NoMatch: true}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Justify(ui.End).Children(func() {
-			RenderDevicePlacementNoMatch(c, "placement", Colors(false), tx, &state)
-			anchor := ui.Button(c.Key("chip"), "chip").OnClick(func() { state.Open = true })
-			RenderDevicePlacementPanel(c, "placement", Colors(false), tx, &state, anchor, DevicePlacementOptions{})
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Justify(s.End)).Children(func() {
+			RenderDevicePlacementNoMatch("placement", Colors(false), tx, &state)
+			anchor := ui.Button("chip").Key("chip").OnClick(func() { state.Open = true })
+			RenderDevicePlacementPanel("placement", Colors(false), tx, &state, anchor, func() DevicePlacementOptions { return DevicePlacementOptions{} })
 		})
 	}, 520, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if !tester.HasText(tx.DevicePlacementNoMatch()) {
@@ -447,9 +454,9 @@ func TestRunElsewhereInACard(t *testing.T) {
 	state := DevicePlacementState{}
 	state.SelectHost("host:studio")
 	options := DevicePlacementOptions{HostLabel: "Mac Studio", Cards: func() []kongproto.NodeCard { return cards }}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			RenderDevicePlacementPicks(c, "sched", Colors(false), tx, &state, options)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			RenderDevicePlacementPicks("sched", Colors(false), tx, &state, func() DevicePlacementOptions { return options })
 		})
 	}, 520, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	on := func() string {
@@ -480,7 +487,7 @@ func TestRunElsewhereInACard(t *testing.T) {
 
 	// With a single device there is nothing to pick, and no name to say.
 	state, options = DevicePlacementState{}, DevicePlacementOptions{}
-	if tester.Frame(); on() != "" || DevicePlacementName(tx, &state, options) != "" {
+	if on() != "" || DevicePlacementName(tx, &state, options) != "" {
 		t.Fatalf("with one device another one is offered: %v", tester.Texts())
 	}
 }
@@ -508,10 +515,12 @@ func TestRunElsewhereKeepsEachDeviceOnOneLine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			state := DevicePlacementState{Open: true, TargetServerID: tc.target}
 			state.SelectHost(tc.project)
-			tester := ui.NewTesterWith(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(16).Background(Colors(tc.dark).Canvas).Children(func() {
-					anchor := ui.Button(c.Key("chip"), "chip")
-					RenderDevicePlacementPanel(c, "lines", Colors(tc.dark), tx, &state, anchor, DevicePlacementOptions{Cards: func() []kongproto.NodeCard { return tc.cards }})
+			tester := ui.NewTesterWith(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(Colors(tc.dark).Canvas)).Children(func() {
+					anchor := ui.Button("chip").Key("chip")
+					RenderDevicePlacementPanel("lines", Colors(tc.dark), tx, &state, anchor, func() DevicePlacementOptions {
+						return DevicePlacementOptions{Cards: func() []kongproto.NodeCard { return tc.cards }}
+					})
 				})
 			}, 1000, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: tc.dark})
 			tester.SetScale(2)
@@ -545,7 +554,7 @@ func TestRunElsewhereShowsTheRequirementsItUnfolds(t *testing.T) {
 	state := DevicePlacementState{Open: true}
 	state.SelectHost("host:dev")
 	tester := runElsewhereTester(tx, &state, DevicePlacementOptions{Cards: func() []kongproto.NodeCard { return cards }})
-	above := func(role ui.Role, name string) {
+	above := func(role ui.AccessRole, name string) {
 		t.Helper()
 		tester.Advance(time.Second)
 		tester.Frame()

@@ -37,7 +37,7 @@ func TestTheBotsPageListsItsArchivedWork(t *testing.T) {
 		t.Fatalf("no page of the Bot among %v", ctl.pages)
 	}
 	end := func() {
-		st.workRows.ScrollToEnd()
+		st.workScroll.ScrollTo(0, st.workScroll.MaxY())
 		frames(tt)
 	}
 	end()

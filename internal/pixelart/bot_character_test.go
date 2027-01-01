@@ -97,8 +97,8 @@ func moves(tt *ui.Tester, looks int) int {
 // Without motion nothing moves from the first frame on.
 func TestStillCharacterHolds(t *testing.T) {
 	for _, mood := range append([]BotMood{BotAtRest, BotThinking, BotWorking, BotNeedsYou}, BotFeelings()...) {
-		tt := ui.NewTester(func(c *ui.Context) {
-			RenderBotCharacter(c, BotCharacter{Shape: "owl", Color: "teal", Size: 27, Mood: mood, Still: true})
+		tt := ui.NewTester(func() {
+			RenderBotCharacter(BotCharacter{Shape: "owl", Color: "teal", Size: 27, Mood: mood, Still: func() bool { return true }})
 		}, 60, 60)
 		if n := moves(tt, 60); n != 0 {
 			t.Errorf("mood %d moved %d times", mood, n)
@@ -110,8 +110,8 @@ func TestStillCharacterHolds(t *testing.T) {
 func TestRestingCharacterDrawsNothing(t *testing.T) {
 	for _, mood := range []BotMood{BotAtRest, BotTired, BotLoving} {
 		start := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			RenderBotCharacter(c, BotCharacter{Shape: "fox", Color: "blue", Size: 27, Mood: mood, RestAt: start.Add(15 * time.Second)})
+		tt := ui.NewTesterWith(func() {
+			RenderBotCharacter(BotCharacter{Shape: "fox", Color: "blue", Size: 27, Mood: mood, RestAt: start.Add(15 * time.Second)})
 		}, 60, 60, ui.TesterOptions{Now: start})
 		if n := moves(tt, 140); n < 4 {
 			t.Errorf("mood %d moved only %d times", mood, n)

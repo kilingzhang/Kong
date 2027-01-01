@@ -3,9 +3,11 @@ package bots
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -13,41 +15,23 @@ import (
 // sheet on the phone. Escape, a click outside, and a swipe down close it.
 type dialogSpec struct {
 	key   string
-	open  *bool
+	open  func() *bool
 	width float32
 	close func()
 	// body fills the panel; maxH is the room for what scrolls inside it.
-	body func(maxH float32)
+	body func(maxH func() float32)
 }
 
-func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	kit.DialogBase(c.Key(spec.key), spec.open, func(backdrop, panel ui.Element) {
-		scrim := kit.AdaptiveDialogScrimAlpha(t.Dark)
-		shadow, border := float32(.24), float32(.12)
-		if t.Dark {
-			shadow, border = .52, .16
+func (ctl *Controller) dialog(spec dialogSpec) {
+	c := ui.Current()
+	kit.Dialog(live.Field(spec.open), kit.DialogOpts{
+		Key: spec.key, Width: spec.width, Top: 20, Side: dialogPadX, Bottom: dialogBottomPad, Gap: dialogGap, Shut: spec.close,
+	}, func(_ ui.Element, room kit.DialogRoom) {
+		maxH := room.Height
+		if !room.Sheet {
+			maxH = func() float32 { return max(220, c.Size().Get().Height-200) }
 		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
-		sheet, maxH := ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, spec.width)
-		panel.Column().Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadow)).Gap(dialogGap).Clip()
-		ctl.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(border), DesktopRadius: 12, TopPad: 20, HorizPad: dialogPadX, BottomPad: dialogBottomPad,
-		})
-		if ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: spec.key, Sheet: sheet, Open: spec.open, OnDismiss: spec.close, BaseAlpha: scrim, BorderColor: t.Text.Alpha(border),
-		}) {
-			return
-		}
-		if !sheet {
-			_, winH := c.Size()
-			maxH = max(220, winH-200)
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, spec.close)
-			spec.body(maxH)
-		})
+		spec.body(maxH)
 	})
 }
 
@@ -60,43 +44,48 @@ const (
 
 // dialogFoot is the room between a dialog's content and its lower edge. A
 // phone's sheet adds the room for the home indicator.
-func dialogFoot(c *ui.Context) float32 {
-	_, _, bottom, _ := c.SafeArea()
+func dialogFoot() float32 {
+	bottom := ui.Current().SafeArea().Get().Bottom
 	if bottom >= kit.KeyboardIMEThreshold {
 		bottom = 0 // the sheet stands on the keyboard
 	}
 	return dialogBottomPad + bottom
 }
 
-func dialogTitle(c *ui.Context, p kit.Palette, title, desc string) {
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+func dialogTitle(p kit.Palette, title, desc string) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+		ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
 		if desc != "" {
-			ui.Text(c, desc).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(desc).Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(p.Muted))
 		}
 	})
 }
 
-func dialogError(c *ui.Context, p kit.Palette, key, text string) {
-	if text == "" {
-		return
-	}
-	ui.Box(c.Key(key)).FillWidth().Padding(8, 10).Radius(8).
-		Background(p.Danger.Alpha(.10)).Border(1, p.Danger.Alpha(.30)).Children(func() {
-		ui.Text(c, text).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
+// dialogError says what went wrong, while there is something.
+func dialogError(p kit.Palette, key string, problem func() string) {
+	live.From(problem, func(text string) {
+		if text == "" {
+			return
+		}
+		ui.Box().Key(key).Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(8), s.Background(p.Danger.Alpha(.10)), s.BorderWidth(1), s.BorderColor(p.Danger.Alpha(.30))).Children(func() {
+			ui.Text(text).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Danger)).Selectable()
+		})
 	})
 }
 
 // dialogButtons puts Cancel and the confirming button side by side.
-func (ctl *Controller) dialogButtons(c *ui.Context, cancel, ok ui.Element) {
-	h := ctl.host.TouchControlSize(c, 30)
-	cancel.Grow(1).Basis(0).MinHeight(h)
-	ok.Grow(1).Basis(0).MinHeight(h)
+func dialogButtons(buttons func() (cancel, ok ui.Element)) {
+	ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+		cancel, ok := buttons()
+		for _, b := range []ui.Element{cancel, ok} {
+			b.Style(s.Grow(1), s.Basis(0), s.MinHeight(kit.WorkspaceControlSize(30)))
+		}
+	})
 }
 
-func formField(c *ui.Context, p kit.Palette, label string, content func()) {
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
+func formField(p kit.Palette, label string, content func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text))
 		content()
 	})
 }
@@ -114,27 +103,28 @@ type confirmState struct {
 	run func(done func())
 }
 
-func (ctl *Controller) renderConfirm(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
-	st := &ctl.confirm
+func (ctl *Controller) renderConfirm(p kit.Palette, tx locales.Messages) {
 	cancel := func() {
-		if !st.busy {
+		if !ctl.confirm.busy {
 			ctl.confirm = confirmState{}
 		}
 	}
-	ctl.dialog(c, dialogSpec{key: "bots-confirm", open: &st.open, width: 360, close: cancel, body: func(float32) {
-		dialogTitle(c, p, st.title, st.desc)
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			button := kit.SettingsPrimaryButton
-			if st.danger {
-				button = kit.SettingsDangerButton
-			}
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-confirm-cancel", p, tx.BotsCancel()).Disabled(st.busy).OnClick(cancel),
-				button(c, "bots-confirm-ok", p, st.label).Disabled(st.busy).OnClick(func() {
-					st.busy = true
-					st.run(func() { ctl.confirm = confirmState{} })
-				}))
+	busy := live.Of(func() bool { return ctl.confirm.busy })
+	ctl.dialog(dialogSpec{key: "bots-confirm", open: func() *bool { return &ctl.confirm.open }, width: 360, close: cancel, body: func(func() float32) {
+		live.From(func() confirmState { return ctl.confirm }, func(q confirmState) {
+			dialogTitle(p, q.title, q.desc)
+			dialogButtons(func() (no, yes ui.Element) {
+				button := kit.SettingsPrimaryButton[string]
+				if q.danger {
+					button = kit.SettingsDangerButton[string]
+				}
+				no = kit.SettingsButton("bots-confirm-cancel", p, tx.BotsCancel()).Disabled(busy).OnClick(cancel)
+				yes = button("bots-confirm-ok", p, q.label).Disabled(busy).OnClick(func() {
+					ctl.confirm.busy = true
+					ctl.confirm.run(func() { ctl.confirm = confirmState{} })
+				})
+				return no, yes
+			})
 		})
 	}})
 }
@@ -149,31 +139,31 @@ type promptState struct {
 	save  func(value string)
 }
 
-func (ctl *Controller) renderPrompt(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
-	st := &ctl.prompt
+func (ctl *Controller) renderPrompt(p kit.Palette, tx locales.Messages) {
 	cancel := func() { ctl.prompt = promptState{} }
 	submit := func() {
-		value := agentproto.NormalizeBotName(st.value)
+		value := agentproto.NormalizeBotName(ctl.prompt.value)
 		if value == "" {
 			return
 		}
-		save := st.save
+		save := ctl.prompt.save
 		ctl.prompt = promptState{}
 		save(value)
 	}
-	ctl.dialog(c, dialogSpec{key: "bots-prompt", open: &st.open, width: 340, close: cancel, body: func(float32) {
-		dialogTitle(c, p, st.title, "")
-		in := kit.SettingsTextField(c, "bots-prompt-value", &st.value, st.label, st.label, 0).FillWidth().MaxLength(st.limit).AutoFocus()
-		if in.Submitted() {
-			submit()
-			return
-		}
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-prompt-cancel", p, tx.BotsCancel()).OnClick(cancel),
-				kit.SettingsPrimaryButton(c, "bots-prompt-ok", p, tx.BotsSave()).
-					Disabled(strings.TrimSpace(st.value) == "").OnClick(submit))
+	type asked struct {
+		title, label string
+		limit        int
+	}
+	ctl.dialog(dialogSpec{key: "bots-prompt", open: func() *bool { return &ctl.prompt.open }, width: 340, close: cancel, body: func(func() float32) {
+		live.From(func() asked { return asked{ctl.prompt.title, ctl.prompt.label, ctl.prompt.limit} }, func(q asked) {
+			dialogTitle(p, q.title, "")
+			value := live.Field(func() *string { return &ctl.prompt.value })
+			kit.SettingsTextField("bots-prompt-value", value, q.label, q.label, 0).MaxLength(q.limit).OnSubmit(submit).Style(s.Width(s.Fill)).AutoFocus()
+			dialogButtons(func() (no, yes ui.Element) {
+				no = kit.SettingsButton("bots-prompt-cancel", p, tx.BotsCancel()).OnClick(cancel)
+				yes = kit.SettingsPrimaryButton("bots-prompt-ok", p, tx.BotsSave()).Disabled(func() bool { return strings.TrimSpace(value.Get()) == "" }).OnClick(submit)
+				return no, yes
+			})
 		})
 	}})
 }

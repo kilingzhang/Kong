@@ -31,28 +31,17 @@ func (pv *PaneView) ResetComposerTransientState() {
 	if pv == nil {
 		return
 	}
-	pv.TriggerUI.ComposerTriggerKind = ""
-	pv.TriggerUI.composerTriggerStart = 0
-	pv.TriggerUI.composerTriggerEnd = 0
-	pv.TriggerUI.composerTriggerQuery = ""
-	pv.TriggerUI.composerTriggerIdx = 0
-	pv.TriggerUI.composerTriggerShown = ""
+	pv.TriggerUI.closeList()
 	pv.TriggerUI.files.stop()
-	pv.TriggerUI.memo.detectValid = false
-	pv.TriggerUI.memo.popupValid = false
 	pv.TriggerUI.PendingTextReplace = nil
 	pv.Citations.citationSelection = nil
-	pv.MdLayout.chatSelectionText = ""
+	pv.Citations.selectedText = ""
 	if pv.TransUI.SelectionPopup != nil {
 		pv.TransUI.SelectionPopup.CancelStream()
 		pv.TransUI.SelectionPopup = nil
 	}
 	pv.Citations.CitationComment = nil
-	pv.Citations.citationPendingReveal = nil
-	pv.Citations.citationPendingRevealAlt = nil
-	pv.Citations.CitationHighlight = citation.Citation{}
-	pv.Citations.CitationHighlightAlt = nil
-	pv.Citations.citationHighlightUntil = time.Time{}
+	pv.Reveal = paneReveal{}
 	pv.ReqDeck.ContextPopoverOpen = false
 	pv.ReqDeck.CreationPopoverOpen = false
 	pv.ReqDeck.reqSubmitting = false

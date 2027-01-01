@@ -5,9 +5,11 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -21,23 +23,10 @@ const (
 	agentChatDefaultFontSize = 14
 )
 
-// agentVisualCardFrameHeight converts a card page's measured height (in
-// window DIPs, unscaled by UI zoom) into the outer card box's height in
-// content DIPs, accounting for its top and bottom border.
-func agentVisualCardFrameHeight(c *ui.Context, pageHeight int) float32 {
-	return agentVisualCardContentHeight(c, pageHeight) + 2*agentVisualCardBorder
-}
-
-// agentVisualCardContentHeight converts a card page's measured height (in
-// window DIPs, unscaled by UI zoom) into the inner content box's height in
-// content DIPs.
-func agentVisualCardContentHeight(c *ui.Context, pageHeight int) float32 {
-	h := max(pageHeight, agentHTMLCardMinHeight)
-	zoom := c.Zoom()
-	if zoom <= 0 {
-		zoom = 1
-	}
-	return float32(h) / zoom
+// cardPageHeight converts the height a card's page measured, in DIPs of the
+// window, into the content's, which the zoom makes larger.
+func cardPageHeight(pageHeight int) float32 {
+	return float32(max(pageHeight, agentHTMLCardMinHeight)) / ui.Current().Zoom()
 }
 
 // agentHTMLCardStyle is how a card's page was built: Kong's appearance and
@@ -79,11 +68,10 @@ type agentHTMLCardState struct {
 	view     *mygo.WebView
 	card     *genui.Card
 
-	blockID     string
-	projectRoot string
-	serverID    string
-	path        string
-	title       string
+	blockID  string
+	serverID string
+	path     string
+	title    string
 }
 
 // agentHTMLCardSnapshot is what a card shows this frame.
@@ -284,74 +272,54 @@ func (a *Controller) syncAgentHTMLCard(st *agentHTMLCardState, style agentHTMLCa
 	}
 }
 
-// renderAgentHTMLCard shows an HTML fragment in a sandboxed web view that
-// follows the page's measured height.
-func (a *Controller) renderAgentHTMLCard(c *ui.Context, args agentVisualCardArgs) {
-	box := ui.Column(c.Key(args.Key)).FillWidth().MinWidth(0)
-	serverID := a.visualCardServerID(args.BlockID)
-	st := ui.Local(box, "agent-html-card:"+args.Path, func() agentHTMLCardState {
-		return agentHTMLCardState{
-			blockID: args.BlockID, projectRoot: args.ProjectRoot,
-			serverID: serverID, path: args.Path, title: args.Title,
-		}
+// htmlCardNow is what an HTML card shows: a notice, its page, or that the page
+// shows full screen.
+type htmlCardNow struct {
+	Failed, Waiting, Away bool
+	View                  *mygo.WebView
+}
+
+// html shows an HTML fragment in a sandboxed web view that follows the page's
+// measured height.
+func (v visualCard) html() {
+	server, style := v.visualCardServerID(v.Blk.ID), v.agentHTMLCardStyleFor(v.T.Dark)
+	st := live.Keep(v.Key+":"+v.Path, func() agentHTMLCardState {
+		return agentHTMLCardState{blockID: v.Blk.ID, serverID: server, path: v.Path, title: v.Title}
 	})
-	if st == nil {
-		return
-	}
-	a.syncAgentHTMLCard(st, a.agentHTMLCardStyleFor(args.T.Dark))
-	snap := st.snapshot()
-	pageBg := agentVisualCardBackgroundColor(args.T.Dark)
-	box.Children(func() {
+	live.Sync(func() { v.syncAgentHTMLCard(st, style) })
+	live.From(func() htmlCardNow {
+		now := st.snapshot()
+		return htmlCardNow{Failed: now.failed, Waiting: now.view == nil && now.height <= 0 && !now.fullscreen, Away: now.fullscreen, View: now.view}
+	}, func(now htmlCardNow) {
 		switch {
-		case snap.failed:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
-				Title: st.title, Note: args.Tx.AgentVisualizeFailed(), Failed: true,
-				OnRetry: func() {
-					st.retry()
-					a.Host.InvalidateAllWindows()
-				},
-			})
-		case snap.view == nil && snap.height <= 0 && !snap.fullscreen:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
-				Title: st.title, Note: args.Tx.AgentVisualizeLoading(),
-			})
-		default:
-			height := snap.height
-			if height <= 0 {
-				height = agentHTMLCardLoadingHeight
-			}
-			frame := ui.Column(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-				Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
-				Clip().Background(pageBg)
-			frame.Children(func() {
-				a.renderAgentVisualCardHeader(c, agentVisualHeaderArgs{
-					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
-					Key: args.Key + "-hdr", Title: st.title, Bg: pageBg,
-					OnFullscreen: func() {
-						a.openCardFullscreen(&agentCardFullscreen{
-							blockID: args.BlockID, projectRoot: args.ProjectRoot,
-							title: st.title, html: st,
-						})
-					},
-				})
-				ui.Box(c).FillWidth().Height(1).Background(args.Tones.CardBorder)
-				contentH := agentVisualCardContentHeight(c, height)
-				switch {
-				case snap.fullscreen:
-					a.renderAgentVisualFullscreenPlaceholder(c, args.Key+"-away", contentH, args.P, args.Tones, args.Tx)
-				case snap.view == nil:
-					// The page is being built again in a new style.
-					ui.Box(c.Key(args.Key + "-wv-wrap")).FillWidth().MinWidth(0).Height(contentH)
-				default:
-					ui.Box(c.Key(args.Key + "-wv-wrap")).FillWidth().MinWidth(0).Height(contentH).
-						Children(func() {
-							ui.WebView(c.Key(args.Key+"-wv"), snap.view).Fill()
-						})
-				}
-			})
+		case now.Failed:
+			v.cardProblem(st.title, v.Tx.AgentVisualizeFailed(), st.retry)
+			return
+		case now.Waiting:
+			v.cardNotice(st.title, v.Tx.AgentVisualizeLoading())
+			return
 		}
+		back := agentVisualCardBackgroundColor(v.T.Dark)
+		height := live.Of(func() float32 {
+			if high := st.snapshot().height; high > 0 {
+				return cardPageHeight(high)
+			}
+			return cardPageHeight(agentHTMLCardLoadingHeight)
+		})
+		ui.Column().Style(v.cardFrame(), s.Overflow(s.Clip), s.Background(back)).Children(func() {
+			v.cardHeader(v.Key+"-hdr", st.title, "", back, func() {
+				v.openCardFullscreen(&agentCardFullscreen{blockID: v.Blk.ID, projectRoot: v.Root, title: st.title, html: st})
+			})
+			ui.Box().Style(s.Height(1), s.Background(v.Tones.CardBorder))
+			switch {
+			case now.Away:
+				v.cardAway(height)
+			case now.View == nil: // the page is built again in a new style
+				ui.Box().Style(s.Height(height))
+			default:
+				ui.WebView(now.View).Style(s.Width(s.Fill), s.Height(height))
+			}
+		})
 	})
 }
 
@@ -434,9 +402,9 @@ func agentVisualCardBackground(dark bool) string {
 	return "#ffffff"
 }
 
-func agentVisualCardBackgroundColor(dark bool) ui.Color {
+func agentVisualCardBackgroundColor(dark bool) s.Color {
 	if dark {
-		return ui.RGB(24, 24, 24)
+		return s.RGB(24, 24, 24)
 	}
-	return ui.RGB(255, 255, 255)
+	return s.RGB(255, 255, 255)
 }

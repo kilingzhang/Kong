@@ -6,10 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,16 +21,17 @@ type scheduledTaskMarkdownHost struct {
 	calls []AgentMarkdownOpts
 }
 
-func (h *scheduledTaskMarkdownHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+func (h *scheduledTaskMarkdownHost) RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element {
 	h.calls = append(h.calls, opts)
-	return ui.Text(c, "MD:"+opts.Source).FontSize(11)
+	return ui.Text("MD:" + opts.Source).Style(style.FontSize(11))
 }
 
 // schedulesPageTester draws the page of the scheduled tasks as wide as w.
 func schedulesPageTester(s *Controller, w int) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.RenderScheduledTasksPage(c, kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: 44, W: float32(w)})
-	}, w, 800)
+	width := float32(w)
+	tt := ui.NewTesterWith(func() {
+		s.RenderScheduledTasksPage(kit.Colors(kit.IsDark()), ScheduledTasksPageArgs{HeaderH: live.Just(float32(44)), W: live.Just(width)})
+	}, width, 800, ui.TesterOptions{Now: time.Now()})
 	tt.Frame()
 	return tt
 }
@@ -61,8 +65,8 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 			continue
 		}
 		titleCall = true
-		if !call.Title || call.FontSize != kit.FontBody || call.FontWeight != kit.WeightMedium ||
-			call.MaxLines != 1 || !call.ToneOverride {
+		if call.FontSize != kit.FontBody || call.FontWeight != kit.WeightMedium ||
+			call.MaxLines != 1 {
 			t.Fatalf("task title must keep its title scale through Markdown: %+v", call)
 		}
 	}

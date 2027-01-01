@@ -5,15 +5,15 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/labelmotion"
 	companionui "kong/internal/ui/chat/companion"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 func agentToolStepHasDetail(item *AgentRenderItem) bool {
@@ -105,425 +105,410 @@ func agentJoinedStepDiff(item *AgentRenderItem) string {
 	return strings.Join(parts, "\n")
 }
 
-func (a *Controller) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locales.Messages, blockID, projectRoot string, item *AgentRenderItem) {
-	if a.Host.UseTouchUI(c) {
-		// Preserve native long-press text selection on touch screens instead of
-		// intercepting long press with a context menu.
-		return
-	}
-	services := c.Services()
-	tgt, hasTarget := agentStepPreviewTarget(projectRoot, item)
-	// A closed step may hold what its row does not say.
-	closed := item.DetailMeta.DetailTruncated
-	canCopyDiff := item.Kind == "file_change" && len(item.Changes) > 0 && (closed || agentJoinedStepDiff(item) != "")
-	canCopyCommand := item.Kind == "command" && strings.TrimSpace(item.Command) != ""
-	canCopyOutput := item.Kind == "command" && (closed || strings.TrimSpace(item.Output) != "")
-	if !hasTarget && !canCopyDiff && !canCopyCommand && !canCopyOutput {
-		return
-	}
-	sessionID := a.agentBlockSessionID(blockID)
-	copyOf := func(text func(*AgentRenderItem) string) {
-		a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
-			if s := strings.TrimSpace(text(step)); s != "" {
-				services.WriteClipboard(s)
-			}
-		})
-	}
-
-	canReveal := a.gwMgr.CanOpenInLocalHostShell(a.FileServerID(blockID, tgt.Path))
-	el.ContextMenu(func(menu *ui.Menu) {
-		if hasTarget {
-			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {
-				a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
-					if tgt, ok := agentStepPreviewTarget(projectRoot, step); ok {
-						a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
-						services.Invalidate()
-					}
-				})
-			}
-			if canReveal && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() {
-				if a.Host.RuntimeReady() {
-					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(tgt.Path)
-				}
-			}
-			if menu.Item(tx.AgentCopyPath()).Chosen() {
-				services.WriteClipboard(tgt.Path)
-			}
-		}
-		if canCopyDiff && menu.Item(tx.AgentCopyDiff()).Chosen() {
-			copyOf(agentJoinedStepDiff)
-		}
-		if canCopyCommand && menu.Item(tx.AgentCopyCommand()).Chosen() {
-			copyOf(func(step *AgentRenderItem) string { return agentproto.UnwrapShellCommand(step.Command) })
-		}
-		if canCopyOutput && menu.Item(tx.AgentCopyOutput()).Chosen() {
-			copyOf(func(step *AgentRenderItem) string { return step.Output })
-		}
-	})
-}
-
-type agentTraceStepView struct {
-	itemKey      string
-	Label        string
-	totalAdd     int
-	totalDel     int
-	stepLiveMs   int64
-	stepProg     float32
-	hasDetail    bool
-	Running      bool
-	background   bool
-	failed       bool
-	stepExpanded bool
-}
-
-func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceToolStepArgs) {
-	t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, showStepTimer :=
-		args.T, args.P, args.Tones, args.Tx, args.traceMdOpts, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.Item, args.showStepTimer
-	if item != nil && item.Kind == "subagent" {
-		a.Host.Companion().RenderSubagentRow(c, companionui.SubagentRowArgs{
-			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
-			BlockID: blockID, Item: ToCompanionRenderItem(item),
-		})
-		return
-	}
-	if item != nil && item.Kind == "compaction" {
-		a.renderAgentInlineCompactionRow(c, AgentTimelineTraceCtx{
-			T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
-			BlockID: blockID, Sv: sv, ProjectRoot: projectRoot,
-		}, item)
-		return
-	}
-	if a.renderAgentMcpAppStep(c, args) {
-		return
-	}
-	if a.renderAgentVisualToolStep(c, args) {
-		return
-	}
-	label, _ := agentToolStepLabelParts(tx, projectRoot, item)
-	hasDetail := agentToolStepHasDetail(item)
-	running := (!item.Completed || item.Status == "running") && !(item.Kind == "plan" && item.Source != "proposed")
-	background := running && item.Kind == "command" && item.Background
-	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
-
-	totalAdd, totalDel := 0, 0
-	for _, ch := range item.Changes {
-		add, del := kit.EffectiveFileChangeCounts(ch)
-		totalAdd += add
-		totalDel += del
-	}
-
-	itemKey := agentchat.ItemKey(item)
-	stepExpanded := sv.isToolExpanded(item)
-	stepCol := ui.Column(c.Key("trace-step-" + itemKey)).Gap(0).MinWidth(0)
-	a.applyAgentItemReveal(c, p, pv, item, stepCol)
-	tcItem := ToToolCardItem(item)
-	var image *toolcards.ImageView
-	if hasDetail && stepIsPicture(item) {
-		_, overridden := sv.Disclosures.ExpandedTools[itemKey]
-		if !overridden {
-			_, overridden = sv.Disclosures.ExpandedTools[item.ID]
-		}
-		image = a.Host.ToolCards().LoadImageView(stepCol, blockID, projectRoot, tcItem, !c.WindowHidden() && (!overridden || stepExpanded))
-		if !overridden && image.HasThumbnail() {
-			stepExpanded = true
-		}
-	}
-	stepProg := a.Host.AgentProgress(stepCol, "tool-open", stepExpanded && hasDetail, c)
-	if pv != nil && ((stepExpanded && hasDetail && stepProg < 0.999) || (!stepExpanded && stepProg > 0.005)) {
-		pv.ScrollAnchor.DisclosureAnimating = true
-	}
-	a.attachAgentStepContextMenu(stepCol, c, tx, blockID, projectRoot, item)
-	if hasDetail {
-		loadAheadOnScreen(stepCol, pv, item)
-	}
-
-	stepCol.Children(func() {
-		var stepLiveMs int64
-		if showStepTimer && running {
-			stepGs := sv.TimelineGroupState("step-clock:" + itemKey)
-			stepLiveMs = AgentLiveGroupElapsedMs(c, stepGs, itemKey, []*AgentRenderItem{item})
-		}
-		a.renderAgentTraceToolStepHeader(c, args, agentTraceStepView{
-			itemKey: itemKey, Label: label, totalAdd: totalAdd, totalDel: totalDel,
-			stepLiveMs: stepLiveMs, stepProg: stepProg,
-			hasDetail: hasDetail, Running: running, background: background,
-			failed: failed, stepExpanded: stepExpanded,
-		})
-
-		if stepExpanded && item.DetailMeta.DetailTruncated && !item.DetailMeta.DetailLoading && !item.DetailMeta.DetailError {
-			if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-				a.agentPullItemDetailDeferred(blk.SessionID, item.TurnID, item.ID)
-			}
-		}
-
-		if hasDetail && (stepExpanded || stepProg > 0.005) {
-			clip := ui.Column(c.Key("tool-clip-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-			var inner ui.Element
-			clip.Children(func() {
-				inner = ui.Column(c.Key("tool-inner-"+itemKey)).Padding(4, 0, 6, 0).FillWidth().MinWidth(0).Shrink(0)
-				inner.Children(func() {
-					a.Host.ToolCards().RenderToolCard(c, toolcards.CardArgs{
-						T: t, P: p, Tones: tones, Tx: tx, TraceMdOpts: traceMdOpts,
-						BlockID: blockID, Session: NewToolCardSession(a, pv, sv, item),
-						ProjectRoot: projectRoot, Item: tcItem, Image: image,
-					})
-				})
-			})
-			if stepProg < 0.999 {
-				pv.clipDisclosure(clip, inner, stepProg).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
-			}
-		}
-	})
-}
-
-func renderAgentTraceToolStepGutter(c *ui.Context, args AgentTraceToolStepArgs, step agentTraceStepView, declined, disableMotion bool) {
-	t, p := args.T, args.P
-	primary, _, tertiary := kit.PixelAccents(t.Dark, p)
-	if step.background {
-		switch {
-		case args.focusedGutter:
-			ui.Box(c).Width(20).Height(18).Center().Shrink(0).Children(func() {
-				kit.RenderPixelStateDot(c, 6, primary, tertiary, true, disableMotion)
-			})
-		case args.drawerCompact:
-			ui.Box(c.Key("trace-status")).Absolute().Left(-14).Top(0).Bottom(0).
-				Width(12).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
-					kit.RenderPixelStateDot(c, 6, primary, tertiary, true, disableMotion)
-				})
-			})
-		default:
-			AgentTraceStatusGutter(c).Children(func() {
-				kit.RenderPixelStateDot(c, 6, primary, tertiary, true, disableMotion)
-			})
-		}
-		return
-	}
-	if !step.Running && (step.failed || declined) {
-		dotColor := p.Warning
-		hiColor := p.Warning.Mix(ui.RGB(255, 255, 255), 0.30)
-		if step.failed {
-			dotColor = p.Danger
-			hiColor = p.Danger.Mix(p.Warning, 0.25)
-		}
-		if args.drawerCompact {
-			ui.Box(c.Key("trace-status")).Absolute().Left(-14).Top(0).Bottom(0).
-				Width(12).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
-					kit.RenderPixelStateDot(c, 6, dotColor, hiColor, false, disableMotion)
-				})
-			})
-		} else {
-			AgentTraceStatusGutter(c).Children(func() {
-				kit.RenderPixelStateDot(c, 6, dotColor, hiColor, false, disableMotion)
-			})
-		}
-	}
-}
-
-func renderAgentTraceToolStepStatusBadges(c *ui.Context, p kit.Palette, tx locales.Messages, item *AgentRenderItem) {
-	if item.Status == "interrupted" {
-		ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolInterrupted()).FontSize(kit.FontMicro).TextColor(p.WarningOnContainer).SingleLine()
-		})
-	} else if item.ExitCode != nil && *item.ExitCode != 0 {
-		ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolExitCode(strconv.Itoa(int(*item.ExitCode)))).FontSize(kit.FontMicro).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
-		})
-	} else if item.Status == "failed" {
-		ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolFailed()).FontSize(kit.FontMicro).TextColor(p.DangerOnContainer).SingleLine()
-		})
-	} else if item.Status == "declined" {
-		ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolDeclined()).FontSize(kit.FontMicro).TextColor(p.WarningOnContainer).SingleLine()
-		})
-	}
-}
-
-// renderAgentTraceApprovalBadges shows a settled approval on a trace row, so
-// the outcome stays readable while the tool card itself is collapsed.
-func renderAgentTraceApprovalBadges(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, item *AgentRenderItem) {
-	if item == nil {
-		return
-	}
-	outcome := strings.TrimSpace(item.ApprovalOutcome)
-	if outcome == "" {
-		return
-	}
-	var (
-		label      string
-		bg, border ui.Color
-		fg         ui.Color
-	)
-	switch outcome {
-	case "accepted":
-		label, bg, border, fg = tx.AgentReqOutcomeAccepted(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-	case "acceptedForSession":
-		label, bg, border, fg = tx.AgentReqOutcomeAcceptedSession(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-	case "acceptedWithRule":
-		label, bg, border, fg = tx.AgentReqOutcomeAcceptedRule(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-	case "declined":
-		label, bg, border, fg = tx.AgentReqOutcomeDeclined(), p.WarningContainer, p.Warning.Alpha(0.30), p.WarningOnContainer
-	case "cancelled":
-		label, bg, border, fg = tx.AgentReqOutcomeCancelled(), tones.CardBg, tones.CardBorder, tones.Secondary
-	case "answered":
-		label, bg, border, fg = tx.AgentReqOutcomeAnswered(), p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer
+// step draws one thing the agent did.
+func (cp chatPane) step(item *AgentRenderItem, set traceSet) {
+	switch {
+	case item == nil:
+	case item.Kind == "subagent":
+		cp.helperStep(item, set)
+	case item.Kind == "compaction":
+		cp.compactionStep(item, set)
 	default:
-		return
-	}
-	badge := func(text string, b, brd, f ui.Color) {
-		ui.Box(c).Padding(1, 5).Radius(4).Background(b).Border(0.5, brd).Shrink(0).Children(func() {
-			ui.Text(c, text).FontSize(kit.FontMicro).TextColor(f).SingleLine()
+		type shape struct{ app, card, picture bool }
+		live.From(func() shape {
+			_, app := cp.appCard(item)
+			_, card := cp.toolCard(item)
+			return shape{app, card, stepIsPicture(item)}
+		}, func(now shape) {
+			if app, ok := cp.appCard(item); ok {
+				app.render()
+			} else if card, ok := cp.toolCard(item); ok {
+				card.render()
+			} else {
+				traceStep{chatPane: cp, Item: item, Set: set}.render(now.picture)
+			}
 		})
-	}
-	if toolcards.RanByItself(outcome, item.HandlerAttribution) {
-		return
-	}
-	badge(label, bg, border, fg)
-	switch item.HandlerAttribution {
-	case "user":
-		badge(tx.AgentReqAttrByUser(), tones.CardBg, tones.CardBorder, tones.Secondary)
-	case "dispatcher":
-		badge(tx.AgentReqAttrByDispatcher(), p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer)
 	}
 }
 
-func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTraceToolStepArgs, step agentTraceStepView) {
-	t, p, tones, tx, pv, blockID, sv, projectRoot, item :=
-		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.Item
-	itemKey, label, totalAdd, totalDel, stepLiveMs, stepProg :=
-		step.itemKey, step.Label, step.totalAdd, step.totalDel, step.stepLiveMs, step.stepProg
-	hasDetail, running, background, failed, stepExpanded :=
-		step.hasDetail, step.Running, step.background, step.failed, step.stepExpanded
-	declined := item.Status == "declined" || item.Status == "interrupted"
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	stepFont := a.Host.ScaledDocFont(kit.FontReading)
-	minHeight := kit.TraceRowSize(c, 26)
-	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
-	if args.focusedGutter {
-		stepFont = a.Host.ScaledDocFont(kit.FontBody)
-		minHeight = kit.TraceRowSize(c, 24)
-		padY, padL, padR, marginL, marginR = 2, 4, 6, -4, -6
-	} else if args.drawerCompact {
-		stepFont = a.Host.ScaledDocFont(kit.FontBody)
-		minHeight = kit.TraceRowSize(c, 23)
-		padY, padL, padR, marginL, marginR = 2, 6, 6, -6, -6
+// helperStep is the line of a helper the agent started.
+func (cp chatPane) helperStep(item *AgentRenderItem, set traceSet) {
+	rail := set == traceRail
+	args := companionui.SubagentRowArgs{
+		Theme: cp.T, Palette: cp.P, Tones: cp.Tones, Tx: cp.Tx, BlockID: cp.Blk.ID,
+		Item:      live.Of(func() *companionui.RenderItem { return ToCompanionRenderItem(item) }),
+		TwoColumn: rail, HoverStop: rail, ShowRoleTag: rail,
 	}
-	confirmKey := blockID + ":cmd:" + item.ID
-	canStopBg := background && item.ID != "" && a.agentCanStopBackgroundTask(blockID)
-	ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-		rowElem := ui.Row(c.Key("trace-step-row-" + itemKey)).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center)
-		rowHovered := rowElem.Hovered()
-		btnMarginR := marginR
-		if canStopBg && (!args.focusedGutter || rowHovered || kit.UsesTouchControls(c) || a.IsAgentStopTaskConfirming(c, confirmKey)) {
-			btnMarginR = 0
+	if rail {
+		args.GutterMode = 2
+	}
+	cp.Host.Companion().RenderSubagentRow(args)
+}
+
+// traceStep is a tool the agent used: a line that says what it did, and its card
+// beneath once that is opened.
+type traceStep struct {
+	chatPane
+	Item *AgentRenderItem
+	Set  traceSet
+}
+
+// stepNow is what the line of a step shows.
+type stepNow struct {
+	Label     string
+	Add, Del  int
+	Running   bool
+	Apart     bool // running beside what the agent does now
+	Failed    bool
+	Declined  bool // or interrupted
+	HasDetail bool
+}
+
+func (t traceStep) now() stepNow {
+	it := t.Item
+	now := stepNow{
+		Label:     AgentToolStepLabel(t.Tx, t.Root, it),
+		Running:   (!it.Completed || it.Status == "running") && !(it.Kind == "plan" && it.Source != "proposed"),
+		Failed:    it.Status != "interrupted" && (it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0)),
+		Declined:  it.Status == "declined" || it.Status == "interrupted",
+		HasDetail: agentToolStepHasDetail(it),
+	}
+	now.Apart = now.Running && it.Kind == "command" && it.Background
+	for _, change := range it.Changes {
+		add, del := kit.EffectiveFileChangeCounts(change)
+		now.Add, now.Del = now.Add+add, now.Del+del
+	}
+	return now
+}
+
+// touched says that the user opened or closed the step.
+func (t traceStep) touched() bool {
+	tools := t.Sv.Disclosures.ExpandedTools
+	_, byKey := tools[agentchat.ItemKey(t.Item)]
+	_, byID := tools[t.Item.ID]
+	return byKey || byID
+}
+
+func (t traceStep) render(picture bool) {
+	it, sv := t.Item, t.Sv
+	now := live.Memo(t.now)
+	detail := live.Of(func() bool { return now().HasDetail })
+	opened := live.Of(func() bool { return sv.isToolExpanded(it) })
+	col := ui.Column().Style(s.MinWidth(0))
+	t.marked(it, col)
+	t.offerStepMenu(col)
+	t.Pv.showsSteps(col, func() []*AgentRenderItem {
+		if !agentToolStepHasDetail(it) {
+			return nil
 		}
-		rowElem.Children(func() {
-			btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MinHeight(minHeight).Padding(padY, padR, padY, padL).Margin(0, btnMarginR, 0, marginL).Radius(7).
-				Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(label)
-			if args.focusedGutter || args.drawerCompact {
-				btn.Grow(1)
-			} else {
-				btn.MaxWidthPercent(100).Shrink(1)
-			}
-			if hasDetail {
-				if btn.Pressed() {
-					btn.Background(p.Pressed)
-				} else if kit.TouchHover(c, btn) {
-					btn.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, btn, 0.985, disableMotion)
-			}
-			btn.Children(func() {
-				renderAgentTraceToolStepGutter(c, args, step, declined, disableMotion)
-
-				activeRow := (kit.TouchHover(c, btn) || btn.Pressed()) && hasDetail
-				labelColor := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
-				if args.focusedGutter {
-					labelColor = p.Text.Alpha(0.60)
-					if activeRow {
-						labelColor = p.Text.Alpha(0.84)
-					}
-				}
-				metaColor := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
-				if running && !background {
-					RenderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
-				} else if item.Kind == "plan" {
-					kit.AgentPlanIcon.DrawView(c, 13.5, metaColor, 0, false).Shrink(0)
-				}
-				labelmotion.RenderMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
-					kit.AgentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
-
-				if stepLiveMs >= 1000 {
-					ui.Text(c, FormatAgentWorkDuration(stepLiveMs)).FontSize(stepFont).
-						TextColor(metaColor).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
-				}
-				if totalAdd > 0 {
-					ui.Text(c, "+"+strconv.Itoa(totalAdd)).FontSize(kit.FontLabel).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if totalDel > 0 {
-					ui.Text(c, "-"+strconv.Itoa(totalDel)).FontSize(kit.FontLabel).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				a.renderStepInlineMetaSummary(c, t, p, tones, tx, projectRoot, item)
-				renderAgentTraceToolStepStatusBadges(c, p, tx, item)
-				renderAgentTraceApprovalBadges(c, p, tones, tx, item)
-				if hasDetail {
-					chevColor := metaColor
-					if failed {
-						chevColor = p.Danger
-					} else if declined {
-						chevColor = p.Warning
-					}
-					if args.drawerCompact || args.focusedGutter {
-						kit.RenderAgentTraceCompactChevron(c, stepProg*90, chevColor)
-					} else {
-						kit.RenderAgentTraceChevron(c, stepProg*90, chevColor)
-					}
-				}
+		return []*AgentRenderItem{it}
+	})
+	var image *toolcards.ImageView
+	open := opened
+	if picture {
+		hidden := ui.Current().WindowHidden()
+		image = t.Host.ToolCards().LoadImageView(t.Blk.ID, t.Root, toolcards.ImagePath(ToToolCardItem(it)), func() bool {
+			return !hidden.Get() && detail() && (!t.touched() || opened())
+		})
+		// A picture shows by itself once it is there.
+		open = live.Of(func() bool { return opened() || (!t.touched() && image.HasThumbnail()) })
+	}
+	shows := live.Of(func() bool { return open() && detail() })
+	live.Sync(func() {
+		if meta := &it.DetailMeta; open() && meta.DetailTruncated && !meta.DetailLoading && !meta.DetailError && t.sid() != "" {
+			t.agentPullItemDetailDeferred(t.sid(), it.TurnID, it.ID)
+		}
+	})
+	col.Children(func() {
+		t.line(now, detail, open)
+		kit.Reveal("card", kit.MotionContextDisabled(), shows, func() {
+			ui.Column().Style(s.Padding(4, 0, 6, 0), s.MinWidth(0)).Children(func() {
+				t.Host.ToolCards().RenderToolCard(toolcards.CardArgs{
+					P: t.P, Tones: t.Tones, Tx: t.Tx, BlockID: t.Blk.ID, ProjectRoot: t.Root,
+					Session: t.cardsOf(it), Item: live.Of(func() toolcards.Item { return ToToolCardItem(it) }), Image: image,
+				})
 			})
-			showStop := canStopBg &&
-				(!args.focusedGutter || rowHovered || kit.TouchHover(c, btn) || btn.Pressed() || kit.UsesTouchControls(c) || a.IsAgentStopTaskConfirming(c, confirmKey))
-			if showStop {
-				a.RenderAgentStopTaskButton(c, AgentStopTaskButtonOpts{
-					P: p, Tones: tones, Tx: tx,
-					KeyPrefix: "trace-step-stop-" + itemKey, ConfirmKey: confirmKey, Hint: tx.AgentStopCommandHint(),
-					PadX: 7, marginLeft: 4, DisableMotion: disableMotion,
-					OnConfirm: func() { a.StopClaudeTaskForSession(blockID, item.ID) },
-				})
-			}
-			if item.Kind == "mcp_tool" {
-				a.renderControlMCPStepActions(c, p, tones, tx, blockID, itemKey, item)
-			}
-			if hasDetail {
-				TrackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
-				btn.OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					next := !stepExpanded
-					ArmAgentDisclosureAnchor(pv, "step:"+itemKey, btn, disableMotion)
-					sv.setToolExpanded(item, next)
-					sv.CloseToolNavsForItem(itemKey)
-					if item.ID != "" && item.ID != itemKey {
-						sv.CloseToolNavsForItem(item.ID)
-					}
-					if next {
-						sv.setToolFullExpanded(item, false)
-						delete(sv.ToolScrolls, itemKey)
-						if item.ID != "" {
-							delete(sv.ToolScrolls, item.ID)
-						}
-						sv.Disclosures.DisclosureExpandSeq++
-						if item.DetailMeta.DetailTruncated {
-							if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-								item.DetailMeta.DetailError = false
-								a.AgentPullItemDetail(blk.SessionID, item.TurnID, item.ID)
-							}
-						}
-					} else if pv != nil && pv.ScrollAnchor.HoldScrollFrames < 2 {
-						pv.ScrollAnchor.HoldScrollFrames = 2
-					}
-				})
+		})
+	})
+}
+
+// line is the line of the step: a button that opens its card, and the buttons
+// of what it did.
+func (t traceStep) line(now func() stepNow, detail, open func() bool) {
+	it := t.Item
+	confirm := t.Blk.ID + ":cmd:" + it.ID
+	row := ui.Row().Style(s.MinWidth(0), s.Gap(4))
+	over := kit.Over(row)
+	stops := live.Of(func() bool {
+		return now().Apart && it.ID != "" && t.agentCanStopBackgroundTask(t.Blk.ID) &&
+			(t.Set != traceLive || over() || kit.UsesTouchControls() || t.IsStopTaskConfirming(confirm))
+	})
+	row.Children(func() {
+		btn := t.traceLine(t.Set, live.Of(func() string { return now().Label }))
+		if t.Set == tracePlain {
+			btn.Style(s.MaxWidth(s.Percent(100)), s.Shrink(1))
+		} else {
+			btn.Style(s.Grow(1), s.When(stops, s.MarginRight(0)))
+		}
+		btn.Expanded(open)
+		words, beside := t.traceTones(t.Set, t.lit(btn, detail))
+		kit.ApplyTouchPressScale(btn, 0.985, kit.MotionContextDisabled())
+		btn.Children(func() { t.says(now, words, beside, open) })
+		btn.OnClick(func() {
+			if detail() {
+				kit.PlayTouchHapticSelection()
+				t.Pv.holdPlace()
+				t.turn(!open())
 			}
 		})
+		live.Show(stops, func() {
+			ui.Box().Style(s.MarginLeft(4), s.NoShrink(true)).Children(func() {
+				t.RenderStopTaskButton(companionui.StopTaskButtonOpts{
+					Palette: t.P, Tones: t.Tones, Tx: t.Tx, KeyPrefix: "trace-step-stop-" + agentchat.ItemKey(it), ConfirmKey: confirm,
+					Hint: live.Just(t.Tx.AgentStopCommandHint()), PadX: 7, DisableMotion: kit.MotionContextDisabled(),
+					OnConfirm: func() { t.StopClaudeTaskForSession(t.Blk.ID, it.ID) },
+				})
+			})
+		})
+		if it.Kind == "mcp_tool" {
+			t.controlActs(it)
+		}
+	})
+}
+
+// turn opens or closes the step.
+func (t traceStep) turn(open bool) {
+	it := t.Item
+	t.Sv.setToolExpanded(it, open)
+	if !open {
+		return
+	}
+	t.Sv.setToolFullExpanded(it, false)
+	t.cardsOf(it).ToolCard(agentchat.ItemKey(it)).Rest()
+	if it.DetailMeta.DetailTruncated && t.sid() != "" {
+		it.DetailMeta.DetailError = false
+		t.AgentPullItemDetail(t.sid(), it.TurnID, it.ID)
+	}
+}
+
+// says is what stands on the line.
+func (t traceStep) says(now func() stepNow, words, beside func() s.Color, open func() bool) {
+	it, p := t.Item, t.P
+	type mark struct{ apart, failed, declined, runs bool }
+	live.From(func() mark {
+		at := now()
+		return mark{at.Apart, !at.Running && at.Failed, !at.Running && at.Declined, at.Running && !at.Apart}
+	}, func(at mark) {
+		switch {
+		case at.apart:
+			t.busyDot(t.Set)
+		case at.failed:
+			t.failedDot(t.Set)
+		case at.declined:
+			t.traceDot(t.Set, p.Warning, p.Warning.Mix(s.RGB(255, 255, 255), 0.30), false)
+		}
+		if at.runs {
+			t.traceLoader(t.Set)
+		} else if it.Kind == "plan" {
+			kit.AgentPlanIcon.DrawView(13.5, beside, 0, false).Style(s.NoShrink(true))
+		}
+	})
+	t.traceWords("step-label-"+agentchat.ItemKey(it), t.Set, live.Of(func() string { return now().Label }), words, live.Of(func() bool { return now().Running }))
+
+	time := ticks(live.Of(func() bool { return now().Running }))
+	t.traceTime(t.Set, live.Of(func() int64 {
+		if !now().Running {
+			return 0
+		}
+		key := agentchat.ItemKey(it)
+		return t.chatPane.group("step-clock:"+key).worksFor(time(), key, []*AgentRenderItem{it})
+	}), beside)
+
+	counts := func(of func(stepNow) int, sign string, tone s.Color) {
+		live.From(func() int { return of(now()) }, func(n int) {
+			if n > 0 {
+				ui.Text(sign+strconv.Itoa(n)).Style(s.FontSize(kit.FontLabel), s.TextColor(tone), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			}
+		})
+	}
+	counts(func(at stepNow) int { return at.Add }, "+", p.Success)
+	counts(func(at stepNow) int { return at.Del }, "-", p.Danger)
+	t.found(it)
+	t.outcome(it)
+	t.approval(it)
+	live.From(func() stepNow {
+		at := now()
+		return stepNow{HasDetail: at.HasDetail, Failed: at.Failed, Declined: at.Declined}
+	}, func(at stepNow) {
+		if !at.HasDetail {
+			return
+		}
+		tone := beside
+		if at.Failed {
+			tone = live.Just(p.Danger)
+		} else if at.Declined {
+			tone = live.Just(p.Warning)
+		}
+		traceChevron(t.Set, open, tone)
+	})
+}
+
+// outcome says how a step ended that did not go through.
+func (l look) outcome(item *AgentRenderItem) {
+	type end struct {
+		status string
+		code   int32
+	}
+	live.From(func() end {
+		if item.ExitCode != nil {
+			return end{item.Status, *item.ExitCode}
+		}
+		return end{item.Status, 0}
+	}, func(now end) {
+		switch {
+		case now.status == "interrupted":
+			traceBadge(l.Tx.AgentToolInterrupted(), l.P.WarningContainer, l.P.WarningOnContainer)
+		case now.code != 0:
+			traceBadge(l.Tx.AgentToolExitCode(strconv.Itoa(int(now.code))), l.P.DangerContainer, l.P.DangerOnContainer)
+		case now.status == "failed":
+			traceBadge(l.Tx.AgentToolFailed(), l.P.DangerContainer, l.P.DangerOnContainer)
+		case now.status == "declined":
+			traceBadge(l.Tx.AgentToolDeclined(), l.P.WarningContainer, l.P.WarningOnContainer)
+		}
+	})
+}
+
+// approval says how the approval of a step went, and who gave it, so that it can
+// be read while the card is closed.
+func (l look) approval(item *AgentRenderItem) {
+	type given struct{ outcome, by string }
+	p, tones, tx := l.P, l.Tones, l.Tx
+	badge := func(text string, back, edge, tone s.Color) {
+		traceBadge(text, back, tone).Style(s.BorderWidth(0.5), s.BorderColor(edge))
+	}
+	live.From(func() given { return given{strings.TrimSpace(item.ApprovalOutcome), item.HandlerAttribution} }, func(now given) {
+		if toolcards.RanByItself(now.outcome, now.by) {
+			return
+		}
+		switch now.outcome {
+		case "accepted":
+			badge(tx.AgentReqOutcomeAccepted(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer)
+		case "acceptedForSession":
+			badge(tx.AgentReqOutcomeAcceptedSession(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer)
+		case "acceptedWithRule":
+			badge(tx.AgentReqOutcomeAcceptedRule(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer)
+		case "declined":
+			badge(tx.AgentReqOutcomeDeclined(), p.WarningContainer, p.Warning.Alpha(0.30), p.WarningOnContainer)
+		case "cancelled":
+			badge(tx.AgentReqOutcomeCancelled(), tones.CardBg, tones.CardBorder, tones.Secondary)
+		case "answered":
+			badge(tx.AgentReqOutcomeAnswered(), p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer)
+		default:
+			return
+		}
+		switch now.by {
+		case "user":
+			badge(tx.AgentReqAttrByUser(), tones.CardBg, tones.CardBorder, tones.Secondary)
+		case "dispatcher":
+			badge(tx.AgentReqAttrByDispatcher(), p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer)
+		}
+	})
+}
+
+// found is what a step has to say beside its words: how much a search found, in
+// which language a file is, or with which model an agent works.
+func (cp chatPane) found(item *AgentRenderItem) {
+	type shown struct {
+		count string
+		badge string
+		high  bool // in the stronger tone
+	}
+	live.From(func() shown {
+		switch item.Kind {
+		case "command":
+			card := ToToolCardItem(item)
+			cards := cp.Host.ToolCards()
+			kind, act := toolcards.ClassifyCommandCard(card)
+			switch kind {
+			case "search":
+				if n := cards.FoundCount(card); n > 0 {
+					return shown{count: cp.Tx.AgentToolMatchCount(n)}
+				}
+			case "list_files":
+				if n := cards.FoundCount(card); n > 0 {
+					return shown{count: cp.Tx.AgentToolItemCount(n)}
+				}
+			case "read":
+				_, _, language, _ := toolcards.ReadActionMeta(cp.Root, card, act)
+				return shown{badge: language}
+			}
+		case "plan":
+			if item.Source == "proposed" && toolcards.ProposedPlanTitle(item.Text) != "" {
+				return shown{badge: cp.Tx.AgentToolPlanBadge(), high: true}
+			}
+		case "collab":
+			return shown{badge: strings.TrimSpace(item.Query)}
+		}
+		return shown{}
+	}, func(now shown) {
+		if now.count != "" {
+			ui.Text(now.count).Style(s.FontSize(kit.FontCaption), s.TextColor(cp.Tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		}
+		if now.badge != "" {
+			ct, tone := cp.cards(), cp.Tones.Tertiary
+			if now.high {
+				tone = cp.Tones.Secondary
+			}
+			kit.RenderToolCardBadge(ct.BadgeBg, ct.BadgeBorder, tone, now.badge, false)
+		}
+	})
+}
+
+// offerStepMenu is the menu of a step under a right click. A finger that rests on
+// a step selects text instead.
+func (t traceStep) offerStepMenu(el ui.Element) {
+	if kit.UsesTouchControls() {
+		return
+	}
+	item, tx, root := t.Item, t.Tx, t.Root
+	el.ContextMenu(func(menu *ui.Menu) {
+		window, sid := ui.Current(), t.sid()
+		copies := func(label string, text func(*AgentRenderItem) string) {
+			menu.Item(label).OnClick(func() {
+				t.withWholeStep(sid, item, func(step *AgentRenderItem) {
+					if said := strings.TrimSpace(text(step)); said != "" {
+						window.WriteClipboard(said)
+					}
+				})
+			})
+		}
+		if target, ok := agentStepPreviewTarget(root, item); ok {
+			menu.Item(tx.FilePreviewOpenSplit()).OnClick(func() {
+				t.withWholeStep(sid, item, func(step *AgentRenderItem) {
+					if whole, ok := agentStepPreviewTarget(root, step); ok {
+						t.Host.OpenFilePreviewFromBlock(t.Blk.ID, root, whole)
+					}
+				})
+			})
+			if t.gwMgr.CanOpenInLocalHostShell(t.FileServerID(t.Blk.ID, target.Path)) {
+				menu.Item(tx.FilePreviewRevealInFinder()).OnClick(func() {
+					if t.Host.RuntimeReady() {
+						go mygo.Shell.ShowItemInFolder(target.Path)
+					}
+				})
+			}
+			menu.Item(tx.AgentCopyPath()).OnClick(func() { window.WriteClipboard(target.Path) })
+		}
+		// A closed step may hold what its line does not say.
+		closed := item.DetailMeta.DetailTruncated
+		if item.Kind == "file_change" && len(item.Changes) > 0 && (closed || agentJoinedStepDiff(item) != "") {
+			copies(tx.AgentCopyDiff(), agentJoinedStepDiff)
+		}
+		if item.Kind == "command" && strings.TrimSpace(item.Command) != "" {
+			copies(tx.AgentCopyCommand(), func(step *AgentRenderItem) string { return agentproto.UnwrapShellCommand(step.Command) })
+		}
+		if item.Kind == "command" && (closed || strings.TrimSpace(item.Output) != "") {
+			copies(tx.AgentCopyOutput(), func(step *AgentRenderItem) string { return step.Output })
+		}
 	})
 }

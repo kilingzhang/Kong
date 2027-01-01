@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/chat"
@@ -61,19 +62,17 @@ func (b phoneMessageBox) work(on bool) {
 }
 
 // phone makes the window a phone of that size, or a computer's as narrow.
-func (b phoneMessageBox) phone(width, height int, keyboard float32) *ui.Tester {
-	tx := b.a.msg()
-	ui.NewTester(func(c *ui.Context) {
-		for _, word := range []string{tx.AgentQueueButton(), tx.AgentSteerButton()} {
-			b.words[word], _ = c.MeasureText(0, ui.Span{Text: word, Size: kit.FontBody, Weight: kit.WeightStrong})
-		}
-	}, 100, 100).Frame()
+func (b phoneMessageBox) phone(width, height float32, keyboard float32) *ui.Tester {
+	tx := b.a.tx()
+	for _, word := range []string{tx.AgentQueueButton(), tx.AgentSteerButton()} {
+		b.words[word] = ui.ShapeText(word, s.Of(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong)), 0).Width
+	}
 	if !b.computer {
 		b.tt.SetTitleBar(ui.TitleBar{})
 		b.tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 		b.tt.SetInsets(59, 0, max(34, keyboard), 0)
 	}
-	b.tt.SetSize(width, height)
+	b.tt.Resize(width, height)
 	return b.tt
 }
 
@@ -93,8 +92,7 @@ func TestNarrowWindowShowsAllOfSend(t *testing.T) {
 }
 
 type phoneSize struct {
-	w, h     int
-	keyboard float32
+	w, h, keyboard float32
 }
 
 func showsAllOfSend(t *testing.T, computer bool, sizes []phoneSize) {
@@ -105,7 +103,7 @@ func showsAllOfSend(t *testing.T, computer bool, sizes []phoneSize) {
 	for _, lang := range []string{"zh-Hans", "en"} {
 		a.prefs.Interface.Language = lang
 		a.setLanguage(lang)
-		tx := a.msg()
+		tx := a.tx()
 		for _, size := range sizes {
 			for _, keyboard := range slices.Compact([]float32{0, size.keyboard}) {
 				for _, state := range []string{"queue", "steer", "idle", "suggestion"} {
@@ -113,7 +111,7 @@ func showsAllOfSend(t *testing.T, computer bool, sizes []phoneSize) {
 						if state == "suggestion" && draft != "" {
 							continue
 						}
-						name := fmt.Sprintf("%v-%s-%dx%d-kb%.0f-%s-%d", computer, lang, size.w, size.h, keyboard, state, len([]rune(draft)))
+						name := fmt.Sprintf("%v-%s-%.0fx%.0f-kb%.0f-%s-%d", computer, lang, size.w, size.h, keyboard, state, len([]rune(draft)))
 						b.pv.Draft = draft
 						b.work(state == "queue" || state == "steer")
 						a.prefs.Interface.FollowUpBehavior = state
@@ -137,7 +135,7 @@ func showsAllOfSend(t *testing.T, computer bool, sizes []phoneSize) {
 
 // checkRow finds the buttons of the row, left to right, and reports one that is
 // cut off or lies on its neighbor.
-func (b phoneMessageBox) checkRow(t *testing.T, tt *ui.Tester, tx locales.Messages, name string, width int) {
+func (b phoneMessageBox) checkRow(t *testing.T, tt *ui.Tester, tx locales.Messages, name string, width float32) {
 	t.Helper()
 	mid := float32(-1)
 	// At rest the box is one line without the + button, and a hive has neither.
@@ -182,7 +180,7 @@ func (b phoneMessageBox) checkRow(t *testing.T, tt *ui.Tester, tx locales.Messag
 func TestPhoneStartsAWorkflowAndAHiveWithoutTheirButtons(t *testing.T) {
 	const words = "Fix the login too"
 	b := newPhoneMessageBox(t, false)
-	tx := b.a.msg()
+	tx := b.a.tx()
 	b.work(true)
 	b.a.prefs.Interface.FollowUpBehavior = "queue"
 	b.pv.Draft = words
@@ -204,9 +202,9 @@ func TestPhoneStartsAWorkflowAndAHiveWithoutTheirButtons(t *testing.T) {
 		if b.pv.Draft != words {
 			t.Fatalf("after %q the message box holds %q", name, b.pv.Draft)
 		}
-		for _, width := range []int{440, 393, 375, 300, 268, 250} {
-			tt.SetSize(width, 812)
-			settle(fmt.Sprintf("%s-%d", shot, width))
+		for _, width := range []float32{440, 393, 375, 300, 268, 250} {
+			tt.Resize(width, 812)
+			settle(fmt.Sprintf("%s-%.0f", shot, width))
 			b.checkRow(t, tt, tx, shot, width)
 		}
 	}
@@ -225,14 +223,14 @@ func TestPhoneStartsAWorkflowAndAHiveWithoutTheirButtons(t *testing.T) {
 // TestPhoneNewChatShowsAllOfSend is the same look at the message box of a new
 // chat, which says what its buttons are.
 func TestPhoneNewChatShowsAllOfSend(t *testing.T) {
-	newChatShowsAllOfSend(t, false, []int{250, 268, 300, 341, 375, 393, 440})
+	newChatShowsAllOfSend(t, false, []float32{250, 268, 300, 341, 375, 393, 440})
 }
 
 func TestNarrowWindowNewChatShowsAllOfSend(t *testing.T) {
-	newChatShowsAllOfSend(t, true, []int{360, 440, 599})
+	newChatShowsAllOfSend(t, true, []float32{360, 440, 599})
 }
 
-func newChatShowsAllOfSend(t *testing.T, computer bool, widths []int) {
+func newChatShowsAllOfSend(t *testing.T, computer bool, widths []float32) {
 	t.Helper()
 	b := newPhoneMessageBox(t, computer)
 	b.a.chatCtrl().AgentCreateSession("proj-2", "")
@@ -244,11 +242,11 @@ func newChatShowsAllOfSend(t *testing.T, computer bool, widths []int) {
 			for _, keyboard := range []float32{0, 336} {
 				for _, flow := range []bool{false, true} {
 					b.pv.Flow.On = flow
-					name := fmt.Sprintf("new-%v-%s-%d-kb%.0f-flow-%v", computer, lang, width, keyboard, flow)
+					name := fmt.Sprintf("new-%v-%s-%.0f-kb%.0f-flow-%v", computer, lang, width, keyboard, flow)
 					tt := b.phone(width, 852, keyboard)
 					advanceAndFrame(tt, 60*time.Millisecond, 5)
 					saveMobileRenderPNG(t, os.Getenv("KONG_RENDER_DIR"), name, tt)
-					b.checkRow(t, tt, b.a.msg(), name, width)
+					b.checkRow(t, tt, b.a.tx(), name, width)
 				}
 			}
 		}

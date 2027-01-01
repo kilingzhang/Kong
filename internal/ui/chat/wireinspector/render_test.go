@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func wireRenderSnapshot(sessionID string) agentproto.CodexWireTraceSnapshot {
@@ -122,15 +124,15 @@ func newWireRenderHarness(t *testing.T, paneW, height int, dark bool, locale str
 
 	p := kit.Colors(dark)
 	th := &ui.Theme{Dark: dark, Accent: p.Accent}
-	render := func(c *ui.Context) {
-		c.Root().Background(p.Canvas)
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(float32(paneW)).FillHeight().Children(func() {
-				ctrl.RenderBlock(c, th, p, kit.UIMetrics{}, BlockRef{ID: "rp-wire", SessionID: "s1", OwnerSessionID: "s1"}, false, float32(paneW))
+	render := func() {
+		ui.Current().Root().Style(s.Background(p.Canvas))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(float32(paneW)), s.Height(s.Fill)).Children(func() {
+				ctrl.RenderBlock(th, p, live.Just(BlockRef{ID: "rp-wire", SessionID: "s1", OwnerSessionID: "s1"}), live.Just(float32(paneW)))
 			})
 		})
 	}
-	tt := ui.NewTesterWith(render, paneW, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(render, float32(paneW), float32(height), ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	tt.Frame()
 	return wireRenderHarness{tt: tt, ctrl: ctrl, host: host, state: st}

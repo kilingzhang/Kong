@@ -3,9 +3,9 @@ package gitpanel
 import (
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -23,14 +23,12 @@ const (
 
 // FileDiffCache stores parsed diff state for one file path in a git changes pane.
 type FileDiffCache struct {
-	loading         bool
-	err             string
-	truncated       bool
-	Binary          bool
-	maxLineComputed bool
-	maxLine         int
-	Data            *kit.PatchPreviewData
-	before          *FileDiffCache // the outdated one that stays on screen until this one is loaded
+	loading   bool
+	err       string
+	truncated bool
+	Binary    bool
+	Data      *kit.PatchPreviewData
+	before    *FileDiffCache // the outdated one that stays on screen until this one is loaded
 }
 
 // shown returns what the pane shows of a diff: itself once it is loaded, and
@@ -42,22 +40,13 @@ func (d *FileDiffCache) shown() *FileDiffCache {
 	return d
 }
 
-// SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
+// SplitState is how a pane shares its room between the files and the diff, and
+// where each is scrolled.
 type SplitState struct {
-	fileListScroll     ui.ScrollState
-	DiffScroll         ui.ScrollState
-	StackHandle        ui.Handle
-	FilePaneHandle     ui.Handle
-	diffColHandle      ui.Handle
-	resizerHandle      ui.Handle
-	FileListHeight     float32
-	fileListDragBase   float32
-	fileListStartY     float32
-	fileListLastY      float32
-	fileListLastMoveAt time.Time
-	fileListDragging   bool
-	fileListMoving     bool
-	FilesCollapsed     bool
+	fileListScroll ui.ScrollState
+	DiffScroll     ui.ScrollState
+	FileListHeight float32
+	FilesCollapsed bool
 }
 
 // Pane holds per-block git changes summary, branch picker, and diff state.
@@ -65,7 +54,6 @@ type Pane struct {
 	ServerID        string
 	RootPath        string
 	BaseRef         string
-	basePickerVal   string
 	baseSheetOpen   bool
 	Summary         kongrpc.FSGitSummaryOutput
 	SummaryLoading  bool
@@ -78,10 +66,26 @@ type Pane struct {
 	branchesLoading bool
 	branchesRoot    string
 	SplitDrag       SplitState
-	diffRowH        float32
-	refresh         ui.RefreshState
+	refreshing      ui.Signal[bool] // a finger pulled the files down to look again
 	SoftWrap        bool
 	gen             uint64
+}
+
+// selected is the file whose diff shows.
+func (gp *Pane) selected() (file kongrpc.FSGitFileChange, ok bool) {
+	i := slices.IndexFunc(gp.Summary.Files, func(f kongrpc.FSGitFileChange) bool { return f.Path == gp.SelectedPath })
+	if i < 0 {
+		return kongrpc.FSGitFileChange{}, false
+	}
+	return gp.Summary.Files[i], true
+}
+
+// selectFile shows the diff of path from its top.
+func (gp *Pane) selectFile(path string) {
+	if gp.SelectedPath != path {
+		gp.SelectedPath = path
+		gp.SplitDrag.DiffScroll.ScrollTo(0, 0)
+	}
 }
 
 func (gp *Pane) dropDiffs() {
@@ -157,10 +161,7 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 	if sid == "" {
 		sid = localServerID
 	}
-	base := strings.TrimSpace(rawBase)
-	if base == "" {
-		base = "HEAD"
-	}
+	base := baseRef(rawBase)
 	normSID := c.host.NormalizeServerID(sid)
 	rootChanged := gp.RootPath != root || c.host.NormalizeServerID(gp.ServerID) != normSID || gp.BaseRef != base
 	if rootChanged {
@@ -188,18 +189,7 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 	}
 
 	gp.SummaryLoading = true
-	sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, force)
-	gp.SummaryLoading = loading
-	if !loading {
-		gp.SummaryErr = errMsg
-		if errMsg == "" {
-			gp.HasLoaded = true
-			gp.Summary = sum
-			c.syncSelection(blockID, gp)
-		}
-	} else if sum.Root != "" {
-		gp.Summary = sum
-	}
+	c.lookAgain(blockID, gp, force)
 	if gp.branchesRoot != gp.RootPath && !gp.branchesLoading {
 		gp.branchesLoading = true
 		targetRoot := gp.RootPath
@@ -218,6 +208,73 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 			c.host.InvalidateAllWindows()
 		})
 	}
+}
+
+// lookAgain takes the summary of what changed, as far as it is known.
+func (c *Controller) lookAgain(blockID string, gp *Pane, force bool) {
+	sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, force)
+	gp.SummaryLoading = loading
+	switch {
+	case !loading:
+		gp.SummaryErr = errMsg
+		if errMsg == "" {
+			gp.HasLoaded = true
+			gp.Summary = sum
+			c.syncSelection(blockID, gp)
+		}
+	case sum.Root != "":
+		gp.Summary = sum
+	}
+}
+
+// follow keeps the pane of blockID with the repository it is to show, and loads
+// what it lacks.
+func (c *Controller) follow(blockID string) {
+	gp := c.EnsurePane(blockID)
+	sid, root, base, ok := c.host.ResolveTarget(blockID)
+	switch {
+	case ok && (gp.RootPath != root || gp.BaseRef != baseRef(base) || c.host.NormalizeServerID(gp.ServerID) != c.host.NormalizeServerID(sid) ||
+		!gp.HasLoaded && !gp.SummaryLoading && gp.SummaryErr == ""):
+		c.RefreshPane(blockID, false)
+	case gp.SummaryLoading:
+		c.lookAgain(blockID, gp, false)
+	}
+	if !gp.SummaryLoading && gp.refreshing.Peek() {
+		gp.refreshing.Set(false)
+	}
+	file, ok := gp.selected()
+	if !ok {
+		if len(gp.Summary.Files) == 0 {
+			return
+		}
+		file = gp.Summary.Files[0]
+		gp.SelectedPath = file.Path
+	}
+	c.ensureFileDiff(blockID, gp, file)
+	if file.Binary || gp.FileDiffs[file.Path].shown() != nil {
+		c.loadNeighbourDiffs(blockID, gp)
+	}
+}
+
+// compareWith has the pane of blockID show what changed since ref.
+func (c *Controller) compareWith(blockID, ref string) {
+	if _, _, now, _ := c.host.ResolveTarget(blockID); ref == "" || ref == now {
+		return
+	}
+	gp := c.EnsurePane(blockID)
+	c.host.SetBlockBaseRef(blockID, ref)
+	gp.BaseRef = ref
+	gp.dropDiffs()
+	gp.SplitDrag.DiffScroll.ScrollTo(0, 0)
+	c.RefreshPane(blockID, true)
+}
+
+// baseRef is what a pane compares with, given what its block says.
+func baseRef(raw string) string {
+	if ref := strings.TrimSpace(raw); ref != "" {
+		return ref
+	}
+	return "HEAD"
 }
 
 // InvalidateRepo clears cached diffs and forces a refresh for every open pane matching serverID and rootPath.
@@ -246,16 +303,12 @@ func (c *Controller) syncSelection(blockID string, gp *Pane) {
 		}
 		return
 	}
-	for _, f := range gp.Summary.Files {
-		if f.Path == gp.SelectedPath {
-			c.ensureFileDiff(blockID, gp, f)
-			return
-		}
+	file, ok := gp.selected()
+	if !ok {
+		file = gp.Summary.Files[0]
+		gp.selectFile(file.Path)
 	}
-	first := gp.Summary.Files[0]
-	gp.SelectedPath = first.Path
-	gp.SplitDrag.DiffScroll = ui.ScrollState{}
-	c.ensureFileDiff(blockID, gp, first)
+	c.ensureFileDiff(blockID, gp, file)
 }
 
 // loadNeighbourDiffs loads the diffs of the files beside the selected one, so
@@ -288,16 +341,13 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, file kongrpc.FSGit
 	gp.FileDiffs[relPath] = entry
 	targetRoot := gp.RootPath
 	targetSID := gp.ServerID
-	baseRef := gp.BaseRef
-	if baseRef == "" {
-		baseRef = "HEAD"
-	}
+	base := baseRef(gp.BaseRef)
 	reqGen := gp.gen
 	const asyncDiffParseThreshold = 32 * 1024
 	c.host.FetchDiff(targetSID, kongrpc.FSGitDiffInput{
 		Path:             targetRoot,
 		File:             relPath,
-		BaseRef:          baseRef,
+		BaseRef:          base,
 		IncludeUntracked: file.Status == "U",
 	}, func(out kongrpc.FSGitDiffOutput, err error) {
 		cur := c.panes[blockID]
@@ -316,20 +366,17 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, file kongrpc.FSGit
 		}
 		curEntry.err = ""
 		curEntry.truncated = out.Truncated
-		applyParsed := func(target *FileDiffCache, parsed *kit.PatchPreviewData, maxLine int) {
+		applyParsed := func(target *FileDiffCache, parsed *kit.PatchPreviewData) {
 			target.loading, target.before = false, nil
 			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
 				target.Binary = true
 			}
 			target.Data = parsed
-			target.maxLine = maxLine
-			target.maxLineComputed = true
 		}
 		if len(out.Diff) > asyncDiffParseThreshold && mygo.App.IsReady() {
 			rawDiff := out.Diff
 			go func() {
 				parsed := kit.ParsePatchPreview(rawDiff)
-				maxLine := computeMaxDiffLine(parsed)
 				mygo.RunOnMain(func() {
 					pane := c.panes[blockID]
 					if pane == nil || pane.gen != reqGen {
@@ -339,35 +386,19 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, file kongrpc.FSGit
 					if ce != curEntry {
 						return
 					}
-					applyParsed(ce, parsed, maxLine)
+					applyParsed(ce, parsed)
 					c.host.InvalidateAllWindows()
 				})
 			}()
 			return
 		}
 		parsed := kit.ParsePatchPreview(out.Diff)
-		applyParsed(curEntry, parsed, computeMaxDiffLine(parsed))
+		applyParsed(curEntry, parsed)
 		c.host.InvalidateAllWindows()
 	})
 }
 
-func computeMaxDiffLine(data *kit.PatchPreviewData) int {
-	if data == nil || len(data.Files) == 0 {
-		return 0
-	}
-	maxDiffLine := 0
-	for _, r := range data.Files[0].Rows {
-		if r.NewLine > maxDiffLine {
-			maxDiffLine = r.NewLine
-		}
-		if r.OldLine > maxDiffLine {
-			maxDiffLine = r.OldLine
-		}
-	}
-	return maxDiffLine
-}
-
-func statusColors(p kit.Palette, status string) (bg, fg ui.Color) {
+func statusColors(p kit.Palette, status string) (bg, fg s.Color) {
 	switch status {
 	case "A", "U":
 		return p.SuccessContainer, p.SuccessOnContainer

@@ -1,10 +1,14 @@
 package sidebar
 
 import (
-	"github.com/egoist/mygo/ui"
+	"cmp"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // RoomRow is a room as the sidebar shows it: the row of the chat it lives
@@ -34,144 +38,100 @@ type RoomRow struct {
 
 // noteRooms notes which chats a room lives in, so that their rows stand for it.
 // An ended group hands its chat back: the row is the chat's own.
-func (s *Controller) noteRooms() {
-	clear(s.rooms)
-	for _, r := range s.h.SidebarRooms() {
-		if r.State == agentproto.RoomStateEnded {
-			continue
+func (ctl *Controller) noteRooms() {
+	rooms := make(map[string]RoomRow)
+	for _, r := range ctl.h.SidebarRooms() {
+		if r.State != agentproto.RoomStateEnded {
+			rooms[r.Home] = r
 		}
-		if s.rooms == nil {
-			s.rooms = make(map[string]RoomRow)
-		}
-		s.rooms[r.Home] = r
 	}
+	ctl.rooms = rooms
 }
 
 // roomRow is the room a sidebar row stands for, if it stands for one.
-func (s *Controller) roomRow(id string) (RoomRow, bool) {
-	r, ok := s.rooms[id]
+func (ctl *Controller) roomRow(id string) (RoomRow, bool) {
+	r, ok := ctl.rooms[id]
 	return r, ok
 }
 
-// renderRoomRow draws the chat a group lives in: the group's picture, the
-// chat's title, and how the group is doing. Its right end is that of any chat's
-// row. A click opens the group.
-func (s *Controller) renderRoomRow(c *ui.Context, spec agentSidebarSessionRowSpec, r RoomRow) {
-	t, p, tx := spec.t, spec.p, spec.tx
-	phoneRoot, compact := s.h.UsesPhoneSessionRoot(), s.activeRowDensity() == rowDensityCompact
-	rowH := s.sidebarSessionRowHeightForDensity(c, s.activeRowDensity())
-	radius := float32(9)
-	padV, padH, rowGap := float32(4), float32(8), float32(0)
-	titleSize, metaSize := kit.FontBody, kit.FontCaption
-	picture, titleLineH, metaLineH := float32(24), float32(18), float32(15)
-	switch {
-	case phoneRoot:
-		radius = kit.PhoneCardRadius
-		padV, padH, rowGap = 9, 12, 3
-		titleSize, metaSize = kit.FontHeading, kit.FontBody
-		picture, titleLineH, metaLineH = 36, 22, 18
-	case compact:
-		padV, picture = 3, 22
-		titleLineH = max(titleLineH, rowH-2*padV)
+// hiveRow draws the chat a group lives in: the group's picture, the chat's
+// title, and how the group is doing. Its right end is that of any chat's row. A
+// click opens the group.
+func (d *pen) hiveRow(id string, sp rowSpec, now func() *agentproto.Session) {
+	room := live.Memo(func() RoomRow { r, _ := d.ctl.roomRow(id); return r })
+	if sp.density == settledRow {
+		sp.density = d.rowDensity(false)
 	}
 	// The group is the chat it grew out of, so the row keeps the chat's title.
-	title := kit.FirstNonEmptyString(spec.sess.Title, r.Title, tx.RoomOpenTitle())
-	row := ui.Box(c.Key(spec.keyPrefix + "room-row-" + r.Key)).FillWidth().MinWidth(0).Shrink(0).Radius(radius)
-	hovered := kit.TouchHover(c, row)
-	// The room speaks for its members, so the row reads as one chat that works
-	// as long as any of them does.
-	sess := spec.sess
-	sess.TurnStall, sess.BackgroundTaskStalledSinceMs = nil, 0
-	sess.TurnStartedAt, sess.UpdatedAt = &r.BusySinceMs, max(sess.UpdatedAt, r.ChangedMs)
-	s.scheduleSidebarRowTimer(c, spec.previews, sess, r.Busy, false)
-	pinH := min(kit.WorkspaceControlSize(c, 16), 18)
-	rc := &sidebarRowRenderCtx{t: t, p: p, tx: tx, surf: s.h.AgentSurfaces(t, p),
-		sideTones: kit.AgentSidebarTextTones(t, p), statusColors: kit.SidebarSessionStatusColors(t.Dark),
-		sess: sess, keyPrefix: spec.keyPrefix, devices: s.h.SessionDevices(tx, sess),
-		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH, pendingCount: r.Waiting, room: true,
-		flags: sidebarRowFlags{active: spec.active, phoneRoot: phoneRoot, glass: s.h.Material() == 0},
-		work:  sidebarRowWorkFlags{activelyRunning: r.Busy, hasPin: sess.PinnedAt != nil},
-		frame: sidebarRowFrameFlags{rowHovered: hovered}}
-	key := r.Key
-	open := func() {
-		s.h.TouchHapticSelection(c)
-		s.h.SetCompactSidebarOpen(false)
-		s.h.EnterPhoneThreadView()
-		s.h.OpenRoom(key)
-	}
-	kit.HoldSelection(c, row, func() {
-		if spec.active && !phoneRoot {
-			sel := ui.Box(c.Key("sidebar-active-glide-" + spec.keyPrefix + r.Key)).Absolute().Fill().ZIndex(-1).Radius(radius).IgnoreInput(true)
-			kit.PaintSidebarSelection(t, p, rc.flags.glass, sel)
-			kit.ApplySharedSelectionMatch(c, sel, sidebarSelectionMatchKey{})
-		}
-		btn := ui.ButtonBase(c.Key(spec.keyPrefix+"room-btn-"+r.Key)).FillWidth().Height(rowH).Radius(radius).
-			Padding(padV, padH).Gap(8).AlignItems(ui.Center).Label(title).AccessSelected(spec.active)
-		s.h.AttachAdaptiveContextMenuLazy(c, p, btn, "room-actions-"+spec.keyPrefix+r.Key, title, func() []kit.ActionSheetItem {
-			return s.roomMenuItems(tx, spec.sess, r, open)
-		})
-		s.styleSidebarRowSurface(c, btn, rc, btn.Pressed())
-		kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
-		var pinSlot ui.Element
-		titleTone, metaTone := rc.sideTones.TitleRecede, rc.sideTones.Meta
-		if spec.active || hovered || phoneRoot || r.Waiting > 0 {
-			titleTone = rc.sideTones.TitleActive
-		}
-		weight := kit.WeightRegular
-		switch {
-		case phoneRoot && (spec.active || r.Busy):
-			weight = kit.WeightStrong
-		case phoneRoot || spec.active || r.Waiting > 0:
-			weight = kit.WeightMedium
-		}
-		if r.Waiting > 0 {
-			metaTone = kit.WaitingColor(c.Theme().Dark)
-		}
-		titleText := func() {
-			ui.Text(c, title).FontSize(titleSize).FontWeight(weight).TextColor(titleTone).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		}
-		btn.Children(func() {
-			kit.RenderHivePicture(c, r.Looks, picture)
-			if compact {
-				btn.Tooltip(r.Status)
-				titleText()
-				pinSlot = s.renderCompactRowEnd(c, rc, metaSize)
-				return
-			}
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Justify(ui.Center).Gap(rowGap).Children(func() {
-				ui.Row(c).FillWidth().Height(titleLineH).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
-					titleText()
-					pinSlot = s.renderSidebarRowTitleEnd(c, rc, titleLineH, metaSize)
-				})
-				ui.Row(c).FillWidth().Height(metaLineH).Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
-					ui.Text(c, r.Status).FontSize(metaSize).TextColor(metaTone).SingleLine().Ellipsis("…").Tooltip(r.Status).
-						Grow(1).Shrink(1).MinWidth(0).Translate(0, -0.75)
-					if r.Waiting > 0 {
-						s.renderSidebarPendingBadge(c, rc, 5, 3, 9)
-					}
-					s.renderSidebarRowDevices(c, rc, s.h.EngineDisplayLabel(tx, s.effectiveSessionEngine(sess)), metaSize, metaLineH)
-				})
-			})
-		})
-		btn.OnClick(open)
-		s.renderSidebarRowPinAndSettle(c, pinSlot, rc, padV, padH)
+	live.From(func() string { return cmp.Or(now().Title, room().Title, d.tx.RoomOpenTitle()) }, func(title string) {
+		r := d.newRow(id, title, sp, now)
+		r.room = room
+		r.facts = live.Memo(func() rowFacts { return d.hiveFacts(now(), room()) })
+		r.draw(nil)
 	})
 }
 
-// roomMenuItems is the menu of a room's row.
-func (s *Controller) roomMenuItems(tx locales.Messages, home agentproto.Session, r RoomRow, open func()) []kit.ActionSheetItem {
+// hiveFacts is what the row of a hive says. The room speaks for its members, so
+// it reads as one chat that works as long as any of them does.
+func (d *pen) hiveFacts(sess *agentproto.Session, room RoomRow) rowFacts {
+	f := rowFacts{
+		rowAsks: rowAsks{pending: room.Waiting}, rowWork: rowWork{running: room.Busy, since: room.BusySinceMs}, rowPlace: placeOf(sess), help: room.Status,
+		devices: d.ctl.h.SessionDevices(d.tx, *sess), engine: d.ctl.effectiveSessionEngine(*sess),
+	}
+	f.engineLabel = d.ctl.h.EngineDisplayLabel(d.tx, f.engine)
+	return f
+}
+
+// hiveSays writes on the row of a hive.
+func (r *chatRow) hiveSays() {
+	side := float32(24)
+	switch {
+	case r.phone:
+		side = 36
+	case r.density == shortRow:
+		side = 22
+	}
+	live.From(func() []agentproto.BotAvatar { return r.room().Looks }, func(looks []agentproto.BotAvatar) { kit.RenderHivePicture(looks, side) })
+	if r.density == shortRow {
+		live.From(r.facts, func(f rowFacts) {
+			r.titleText(f)
+			live.Show(func() bool { return !r.acts() }, func() { r.shortEnd(f) })
+		})
+		return
+	}
+	ui.Column().Style(takes, s.Height(s.Fill), s.Justify(s.Center), s.Gap(r.gap)).Children(func() {
+		live.From(r.facts, func(f rowFacts) {
+			r.titleLine(f)
+			ui.Row().Style(wide, stays, s.Height(r.metaHigh), s.Margin(1, 0, 0, 0), middle, s.Gap(5), s.MinWidth(0)).Children(func() {
+				tone := r.tones.Meta
+				if f.pending > 0 {
+					tone = kit.WaitingColor(r.t.Dark)
+				}
+				r.line(f.help, r.metaSize, kit.WeightRegular, tone).Style(takes, s.Y(-.75)).Tooltip(f.help)
+				if f.pending > 0 {
+					r.pendingBadge(f, 5, 3, 9)
+				}
+				r.agent(f)
+			})
+		})
+	})
+}
+
+// hiveMenu is the menu of a room's row.
+func (r *chatRow) hiveMenu() []kit.ActionSheetItem {
+	ctl, tx, room := r.ctl, r.tx, r.room()
 	leave := func(then func(string)) func() {
 		return func() {
-			s.h.SetCompactSidebarOpen(false)
-			s.h.EnterPhoneThreadView()
-			then(r.Key)
+			ctl.h.SetCompactSidebarOpen(false)
+			ctl.h.EnterPhoneThreadView()
+			then(room.Key)
 		}
 	}
 	trash := kit.AgentTrashIcon
-	items := append([]kit.ActionSheetItem{{Label: tx.RoomOpenRoom(), Run: open}}, s.buildSidebarSessionPinMenuItems(home, tx)...)
+	items := append([]kit.ActionSheetItem{{Label: tx.RoomOpenRoom(), Run: r.press}}, ctl.pinMenu(tx, *r.now())...)
 	items = append(items, kit.ActionSheetItem{Separator: true})
-	if r.State != agentproto.RoomStateEnded {
-		items = append(items, kit.ActionSheetItem{Label: tx.RoomEnd(), Destructive: true, Run: leave(s.h.EndRoom)})
+	if room.State != agentproto.RoomStateEnded {
+		items = append(items, kit.ActionSheetItem{Label: tx.RoomEnd(), Destructive: true, Run: leave(ctl.h.EndRoom)})
 	}
-	return append(items, kit.ActionSheetItem{Label: tx.RoomDelete(), Icon: &trash, Destructive: true, Run: leave(s.h.DeleteRoom)})
+	return append(items, kit.ActionSheetItem{Label: tx.RoomDelete(), Icon: &trash, Destructive: true, Run: leave(ctl.h.DeleteRoom)})
 }

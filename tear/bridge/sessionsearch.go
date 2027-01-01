@@ -135,12 +135,12 @@ func ssChunks(variant string) ([]string, []string) {
 	}
 	if variant == "turn" {
 		return []string{
-				`{"type":"turn_context","payload":{"turn_id":"t1"}}`,
-				user("alpha"),
-			}, []string{
-				reply,
-				user("beta"),
-			}
+			`{"type":"turn_context","payload":{"turn_id":"t1"}}`,
+			user("alpha"),
+		}, []string{
+			reply,
+			user("beta"),
+		}
 	}
 	return []string{user("alpha")}, []string{reply, user("beta")}
 }

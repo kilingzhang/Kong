@@ -71,7 +71,7 @@ func TestPicturesInAMessageShowAboveItsWords(t *testing.T) {
 		sv.ContentSeq++
 	}
 	// tile waits for a picture to have the shape it was drawn with.
-	tile := func(name string, role ui.Role, w, h float32) ui.Rect {
+	tile := func(name string, role ui.AccessRole, w, h float32) ui.Rect {
 		t.Helper()
 		var seen []ui.Rect
 		for range 200 {
@@ -100,7 +100,7 @@ func TestPicturesInAMessageShowAboveItsWords(t *testing.T) {
 	preview := &a.media().ImagePreview
 	opens := func(at ui.Rect, label, position string) {
 		t.Helper()
-		tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+		tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 		tt.Frame()
 		if !preview.Open || preview.Label != label {
 			t.Fatalf("preview open %v shows %q, want %q", preview.Open, preview.Label, label)

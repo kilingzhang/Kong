@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -756,7 +757,7 @@ func TestEveryAvatarNameIsDrawn(t *testing.T) {
 			t.Errorf("no drawing for %q", shape)
 		}
 	}
-	inks := map[ui.Color]string{}
+	inks := map[s.Color]string{}
 	for _, color := range agentproto.BotAvatarColors {
 		ink := pixelart.BotInk(color, false)
 		if other := inks[ink]; other != "" {

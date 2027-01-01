@@ -1,284 +1,276 @@
 package translation
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
+
+// PaneChat is the chat a pane shows.
+type PaneChat struct {
+	SessionID string
+	// Engine is the agent it runs, or would.
+	Engine      string
+	HasMessages bool
+}
+
+// SideOrbOpts configures rendering of the floating chat translation orb and popover.
+type SideOrbOpts struct {
+	P          kit.Palette
+	Secondary  s.Color
+	Tertiary   s.Color
+	CardBorder s.Color
+	Tx         locales.Messages
+	BlockID    string
+	Pane       *PaneState
+	Chat       func() PaneChat
+	// BottomOffset is how far from the foot of the pane it stands.
+	BottomOffset func() float32
+}
 
 // SideOrbVisible reports whether the floating chat translation orb should show for sessionID.
 func (ctrl *Controller) SideOrbVisible(sessionID string, hasPane, hasMessages bool) bool {
-	if ctrl == nil || ctrl.host == nil || !hasPane || !hasMessages {
-		return false
-	}
-	tp := ctrl.PrefsForSession(sessionID)
-	if !tp.Enabled {
-		return false
-	}
-	if sessionID != "" && ctrl.host.IsSubagentSession(sessionID) {
-		return false
-	}
-	return true
+	return ctrl != nil && ctrl.host != nil && hasPane && hasMessages && ctrl.PrefsForSession(sessionID).Enabled &&
+		(sessionID == "" || !ctrl.host.IsSubagentSession(sessionID))
 }
 
 // SideOrbSize returns the floating orb diameter in points for pointer vs touch input.
-func SideOrbSize(c *ui.Context) float32 {
-	if kit.UsesTouchControls(c) {
+func SideOrbSize() float32 {
+	if kit.UsesTouchControls() {
 		return 42
 	}
 	return 36
 }
 
 // RenderSideOrb renders the floating circular translation orb and its quick popover.
-func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
-	if !ctrl.SideOrbVisible(opts.SessionID, opts.Pane != nil, opts.HasMessages) {
+func (ctrl *Controller) RenderSideOrb(o SideOrbOpts) {
+	if ctrl == nil || ctrl.host == nil || o.Pane == nil {
 		return
 	}
-	tp := ctrl.PrefsForSession(opts.SessionID)
-	active := ctrl.EnabledFor(opts.SessionID, opts.EffEngine)
-	scopeSrc := ctrl.ScopeSource(opts.SessionID, opts.EffEngine)
-	agentLabel := EngineDisplayLabel(opts.EffEngine)
-	modeLbl := ReadingModeLabel(opts.Tx, tp.ReadingMode)
-	disableMotion := ctrl.host.MotionDisabled(c)
+	v := orbView{SideOrbOpts: o, ctrl: ctrl, dark: kit.IsDark(), touch: kit.UsesTouchControls()}
+	v.now = live.Memo(v.facts)
+	live.Show(func() bool {
+		at := o.Chat()
+		return ctrl.SideOrbVisible(at.SessionID, true, at.HasMessages)
+	}, v.orb)
+}
 
-	orbSize := SideOrbSize(c)
-	bottomOffset := max(float32(6), opts.BottomOffset)
-	rightInset := float32(18)
-	if ctrl.host.CompactDockedComposer() {
-		rightInset = 12
-	}
+// orbView draws the orb of a pane and what it opens.
+type orbView struct {
+	SideOrbOpts
+	ctrl        *Controller
+	dark, touch bool
+	now         func() orbFacts
+}
 
-	stateWord := opts.Tx.ChatTransOff()
-	if active {
-		stateWord = opts.Tx.ChatTransOn()
-	}
-	scopeTag := agentLabel
-	if scopeSrc == "session" {
-		scopeTag = opts.Tx.ChatTransScopeSession()
-	}
-	orbTip := opts.Tx.ChatTransLabel() + ": " + stateWord + " · " + scopeTag + " · " + modeLbl
+// orbFacts are the settings of a chat's translation, as its orb shows them.
+type orbFacts struct {
+	PaneChat
+	agent string // what the agent is called
+	mode  string
+	// on says that the chat is translated, ownChoice that this was chosen for
+	// it alone.
+	on, ownChoice bool
+	agentOn       bool
+	learning      bool
+}
 
-	orb := ui.ButtonBase(c.Key("trans-orb-"+opts.BlockID)).
-		Absolute().Right(rightInset).Bottom(bottomOffset).ZIndex(27).
-		Size(orbSize, orbSize).Radius(orbSize / 2).Center().
-		Label(orbTip).Tooltip(orbTip)
-	orb.KeepFocus()
-	usedGlass := kit.ApplyMobileFloatingPillGlass(c, orb, kit.MobileFloatingPillOpts{
-		Palette:       opts.P,
-		Radius:        orbSize / 2,
-		Interactive:   true,
-		Hovered:       orb.Hovered(),
-		Pressed:       orb.Pressed(),
-		Desktop:       ctrl.host.IsDesktopPlatform(),
-		GlassMaterial: ctrl.host.UseGlassMaterial(),
-	})
-	if opts.Pane.Err != "" {
-		orb.Border(1, opts.P.Danger.Alpha(0.65))
-	} else if active {
-		orb.Border(0.75, opts.P.Accent.Alpha(kit.MapBoolFloat(opts.T.Dark, 0.50, 0.42)))
+func (v orbView) facts() orbFacts {
+	at := v.Chat()
+	tp := v.ctrl.PrefsForSession(at.SessionID)
+	return orbFacts{
+		PaneChat: at, agent: EngineDisplayLabel(at.Engine), mode: tp.ReadingMode, learning: tp.LearningEnabled,
+		on: v.ctrl.EnabledFor(at.SessionID, at.Engine), ownChoice: v.ctrl.ScopeSource(at.SessionID, at.Engine) == "session",
+		agentOn: v.ctrl.AgentEnabled(sessionServerID(at.SessionID), at.Engine),
 	}
-	if !usedGlass {
-		orb.Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(opts.T.Dark, 0.34, 0.12)))
+}
+
+func (v orbView) on() bool     { return v.now().on }
+func (v orbView) failed() bool { return v.Pane.Err != "" }
+
+// name tells how the chat is translated.
+func (v orbView) name() string {
+	now, state := v.now(), v.Tx.ChatTransOff()
+	if now.on {
+		state = v.Tx.ChatTransOn()
 	}
-	if orb.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
-		orb.Scale(0.93, 0.93)
+	scope := now.agent
+	if now.ownChoice {
+		scope = v.Tx.ChatTransScopeSession()
+	}
+	return v.Tx.ChatTransLabel() + ": " + state + " · " + scope + " · " + ReadingModeLabel(v.Tx, now.mode)
+}
+
+// commit changes the translation settings of the chat's computer.
+func (v orbView) commit(change func(*kongproto.NodeTranslationServiceConfig)) {
+	v.ctrl.CommitPluginConfig(sessionServerID(v.Chat().SessionID), change)
+}
+
+func (v orbView) orb() {
+	size, right := SideOrbSize(), float32(18)
+	if live.Read(v.ctrl.host.CompactDockedComposer) {
+		right = 12
+	}
+	open := live.Field(func() *bool { return &v.Pane.ScopeMenuOpen })
+	orb := ui.ButtonBase().Key("trans-orb-"+v.BlockID).Label(live.Of(v.name)).Tooltip(live.Of(v.name)).KeepFocus().Style(
+		s.Position(s.Absolute), s.Right(right), s.Bottom(live.Of(func() float32 { return max(6, v.BottomOffset()) })), s.ZIndex(27),
+		s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(v.Secondary), s.When(live.Of(v.on), s.TextColor(v.P.Accent)))
+	if !kit.ApplyMobileFloatingPillGlass(orb, v.P, size/2, orb) {
+		shadow := s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, kit.MapBoolFloat(v.dark, 0.34, 0.12))})
+		orb.Style(shadow, kit.Hovered(shadow), s.Pressed(shadow))
+	}
+	if !kit.MotionContextDisabled() && !v.touch {
+		orb.Style(s.Pressed(s.Scale(0.93)))
 	}
 	orb.Children(func() {
-		if opts.Pane.Busy {
-			kit.RenderPixelOrbitSpinner(c, 15, opts.T.Dark, opts.P, disableMotion)
-		} else {
-			fg := opts.Secondary
-			if active {
-				fg = opts.P.Accent
+		live.Show(func() bool { return v.Pane.Busy }, func() {
+			kit.RenderPixelOrbitSpinner(15, v.dark, v.P, kit.MotionContextDisabled())
+		}, func() { kit.GlobeIcon.StandardView(s.Color{}) })
+		live.From(func() s.Color {
+			switch {
+			case v.failed():
+				return v.P.Danger
+			case v.on():
+				return v.P.Accent
 			}
-			kit.GlobeIcon.StandardView(c, fg)
-		}
-		if opts.Pane.Err != "" || active {
-			dotCol := opts.P.Accent
-			if opts.Pane.Err != "" {
-				dotCol = opts.P.Danger
+			return s.Color{}
+		}, func(color s.Color) {
+			if color.IsSet() {
+				kit.RenderBadgeDot(6, 1, color, v.P.SurfaceRaised).Style(s.Position(s.Absolute), s.Top(2), s.Right(2))
 			}
-			kit.RenderBadgeDot(c, 6, 1, dotCol, opts.P.SurfaceRaised).Absolute().Top(2).Right(2)
-		}
+		})
 	})
-	kit.BindTouchClick(c, orb, func() {
-		ctrl.host.TouchHapticLight(c)
-		opts.Pane.ScopeMenuOpen = !opts.Pane.ScopeMenuOpen
-		ctrl.host.InvalidateAllWindows()
+	kit.BindTouchClick(orb, func() {
+		kit.PlayTouchHapticLight()
+		open.Set(!open.Get())
 	})
-
-	if opts.Pane.ScopeMenuOpen {
-		ctrl.renderSideOrbPopover(c, orb, opts, active, agentLabel, modeLbl)
-	}
+	v.popover(orb, open)
 }
 
-func (ctrl *Controller) renderSideOrbPopover(
-	c *ui.Context, orb ui.Element, opts SideOrbOpts, active bool, agentLabel, modeLbl string,
-) {
-	tx, p := opts.Tx, opts.P
-	tp := ctrl.PrefsForSession(opts.SessionID)
-	kit.PhonePopoverOrSheet(c, orb, kit.PhonePopoverSheetOpts{
-		Key:              "trans-orb-sheet-" + opts.BlockID,
-		Open:             &opts.Pane.ScopeMenuOpen,
-		Title:            tx.ExtTransName(),
-		SheetBg:          p.SurfaceRaised,
-		BorderCol:        opts.CardBorder,
-		DragHeaderHeight: 56,
+// popover opens the settings that matter in a chat over its orb.
+func (v orbView) popover(orb ui.Element, open *ui.Signal[bool]) {
+	kit.PhonePopoverOrSheet(orb, kit.PhonePopoverSheetOpts{
+		Key: "trans-orb-sheet-" + v.BlockID, Open: open, Title: v.Tx.ExtTransName(),
+		SheetBg: v.P.SurfaceRaised, BorderCol: v.CardBorder, DragHeaderHeight: 56,
+		Place: ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 10, EdgeMargin: 10},
 	}, func(panel ui.Element, sheet bool) {
-		panel.Role(ui.RolePopup).Label(tx.ExtTransName()).Gap(10)
+		panel.Style(s.Gap(10))
 		if !sheet {
-			panel.Width(276).MaxWidthPercent(92).Padding(12, 14).Radius(14).
-				AttachTo(orb, ui.AnchorTopEnd, ui.AnchorBottomEnd).
-				Margin(0, 0, 10, 0).AttachEdgeMargin(10)
-			kit.ApplyPillSurfaceSolid(panel, c, p, 14, false, false, ctrl.host.UseGlassMaterial())
-			panel.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(opts.T.Dark, 0.38, 0.14)))
+			kit.ApplyPillSurfaceSolid(panel, v.P, 14, ui.Element{}).Style(s.Width(276), s.Padding(12, 14),
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, kit.MapBoolFloat(v.dark, 0.38, 0.14))}))
 		}
-		ctrl.renderOrbPopoverHeader(c, opts, active, modeLbl)
-		ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.75))
-		ctrl.renderOrbPopoverModeBar(c, opts, tp, active)
-		ctrl.renderOrbPopoverSwitches(c, opts, tp, active, agentLabel)
-		ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.65))
-
-		setH := float32(26)
-		if sheet {
-			setH = 38
-		}
-		setBtn := ui.ButtonBase(c.Key("trans-settings-"+opts.BlockID)).
-			FillWidth().Height(setH).Padding(0, 4).Radius(7).
-			Justify(ui.Start).AlignItems(ui.Center).Gap(6).Label(tx.ChatTransSettings())
-		setFg := opts.Secondary
-		if kit.TouchHover(c, setBtn) || setBtn.Pressed() {
-			setBtn.Background(p.SurfaceSubtle)
-			setFg = p.Text
-		}
-		setBtn.Children(func() {
-			kit.SettingsIcon.StandardView(c, setFg)
-			ui.Text(c, tx.ChatTransSettings()).FontSize(kit.MapBoolFloat(sheet, 13.5, 12)).TextColor(setFg).SingleLine()
-		})
-		setBtn.OnClick(func() {
-			opts.Pane.ScopeMenuOpen = false
-			ctrl.host.OpenDeviceSettingsSubpage(sessionServerID(opts.SessionID), "tools", "translation")
+		panel.Children(func() {
+			v.heading()
+			hairline(v.CardBorder.Alpha(0.75))
+			v.modes()
+			v.switches()
+			hairline(v.CardBorder.Alpha(0.65))
+			v.settings(sheet, open)
 		})
 	})
 }
 
-func (ctrl *Controller) renderOrbPopoverHeader(c *ui.Context, opts SideOrbOpts, active bool, modeLbl string) {
-	ui.Column(c.Key("trans-pop-hdr-" + opts.BlockID)).FillWidth().Gap(3).Children(func() {
-		ui.Text(c, opts.Tx.ExtTransName()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(opts.P.Text).SingleLine().Ellipsis("…")
-		statusDotCol := opts.Tertiary.Alpha(0.55)
-		statusTextCol := opts.Tertiary
-		statusText := opts.Tx.ChatTransStatusSessionOff()
-		if active {
-			statusDotCol = opts.P.Accent
-			statusTextCol = opts.Secondary
-			statusText = opts.Tx.ChatTransStatusSessionOnFmt(modeLbl)
-		}
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			kit.RenderStatusDot(c, 6, statusDotCol)
-			ui.Text(c, statusText).FontSize(kit.FontCaption).FontWeight(mapBoolInt(active, kit.WeightMedium, kit.WeightRegular)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
-		})
-	})
+func hairline(color s.Color) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Background(color), s.NoShrink(true))
 }
 
-func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts, tp prefs.TranslationPluginPreferences, active bool) {
-	modeBar := ui.Row(c.Key("trans-pop-modes-"+opts.BlockID)).FillWidth().Padding(2).Radius(8).
-		Background(opts.P.SurfaceSubtle).Border(0.5, opts.CardBorder.Alpha(0.6)).Gap(2)
-	if !active {
-		modeBar.Opacity(0.45)
-	}
-	modeBar.Children(func() {
-		modes := []struct {
-			val   string
-			label string
-		}{
-			{prefs.TranslationModeBilingual, opts.Tx.ExtTransModeBilingual()},
-			{prefs.TranslationModeChinese, opts.Tx.ExtTransModeChinese()},
-			{prefs.TranslationModeEnglish, opts.Tx.ExtTransModeEnglish()},
-		}
-		segH := float32(24)
-		if kit.UsesTouchControls(c) {
-			segH = 34
-		}
-		for _, m := range modes {
-			modeVal := m.val
-			selected := tp.ReadingMode == modeVal
-			seg := ui.ButtonBase(c.Key("trans-mode-" + modeVal + "-" + opts.BlockID)).
-				Grow(1).Height(segH).Radius(7).Center().Label(m.label)
-			fg := opts.Secondary
-			if selected {
-				seg.Background(opts.P.SurfaceRaised).Border(0.5, opts.CardBorder)
-				fg = opts.P.Text
-			}
-			seg.Children(func() {
-				ui.Text(c, m.label).FontSize(kit.FontCaption).FontWeight(mapBoolInt(selected, kit.WeightStrong, kit.WeightRegular)).TextColor(fg).SingleLine()
-			})
-			seg.OnClick(func() {
-				ctrl.CommitPluginConfig(sessionServerID(opts.SessionID), func(tr *kongproto.NodeTranslationServiceConfig) {
-					tr.Plugin.ReadingMode = modeVal
-				})
-				ctrl.host.InvalidateAllWindows()
-			})
-		}
-	})
-}
-
-func (ctrl *Controller) renderOrbPopoverSwitches(
-	c *ui.Context, opts SideOrbOpts, tp prefs.TranslationPluginPreferences, active bool, agentLabel string,
-) {
-	swMinH := float32(24)
-	if kit.UsesTouchControls(c) {
-		swMinH = 34
-	}
-	ui.Column(c.Key("trans-pop-switches-" + opts.BlockID)).FillWidth().Gap(9).Children(func() {
-		serverID := sessionServerID(opts.SessionID)
-		agentOnVal := ctrl.AgentEnabled(serverID, opts.EffEngine)
-		if opts.SessionID != "" {
-			activeVal := active
-			sessLbl := opts.Tx.ChatTransSessionToggleLabel()
-			ui.Row(c.Key("trans-session-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
-				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, sessLbl).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				toggleSw := kit.SettingsSwitchKeyed(c.Key("trans-toggle-"+opts.BlockID), &activeVal).
-					Label(sessLbl).Shrink(0)
-				toggleSw.OnChange(func() {
-					if activeVal == ctrl.AgentEnabled(serverID, opts.EffEngine) {
-						ctrl.ClearSessionOverride(opts.SessionID)
-					} else {
-						ctrl.SetSessionOverride(opts.SessionID, activeVal)
-					}
-				})
-			})
-		}
-
-		agLbl := opts.Tx.ChatTransScopeAgentDefaultFmt(agentLabel)
-		ui.Row(c.Key("trans-scope-agent-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
-			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, agLbl).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			agSw := kit.SettingsSwitchKeyed(c.Key("trans-scope-agent-"+opts.BlockID), &agentOnVal).
-				Label(agLbl).Shrink(0)
-			agSw.OnChange(func() {
-				ctrl.SetAgentOverride(serverID, opts.EffEngine, agentOnVal)
-				if opts.SessionID != "" && ctrl.ScopeSource(opts.SessionID, opts.EffEngine) == "session" && ctrl.EnabledFor(opts.SessionID, opts.EffEngine) == agentOnVal {
-					ctrl.ClearSessionOverride(opts.SessionID)
+func (v orbView) heading() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+		ui.Text(v.Tx.ExtTransName()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(v.P.Text), s.SingleLine(true))
+		ui.Row().Style(s.Gap(5), s.TextColor(v.Tertiary)).Children(func() {
+			live.From(v.on, func(on bool) {
+				if on {
+					kit.RenderStatusDot(6, v.P.Accent)
+					return
 				}
+				kit.RenderStatusDot(6, v.Tertiary.Alpha(0.55))
 			})
-		})
-
-		learnVal := tp.LearningEnabled
-		ui.Row(c.Key("trans-learn-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
-			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(ctxOr(c), opts.Tx.ExtTransLearningLabel()).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			learnSw := kit.SettingsSwitchKeyed(c.Key("trans-learn-"+opts.BlockID), &learnVal).
-				Label(opts.Tx.ExtTransLearningLabel()).Shrink(0)
-			learnSw.OnChange(func() {
-				ctrl.CommitPluginConfig(sessionServerID(opts.SessionID), func(tr *kongproto.NodeTranslationServiceConfig) {
-					tr.Plugin.LearningEnabled = learnVal
-				})
-				ctrl.host.InvalidateAllWindows()
-			})
+			ui.Text(live.Of(func() string {
+				if now := v.now(); now.on {
+					return v.Tx.ChatTransStatusSessionOnFmt(ReadingModeLabel(v.Tx, now.mode))
+				}
+				return v.Tx.ChatTransStatusSessionOff()
+			})).Style(s.FontSize(kit.FontCaption), s.SingleLine(true), s.MinWidth(0),
+				s.When(live.Of(v.on), s.TextColor(v.Secondary), s.FontWeight(kit.WeightMedium)))
 		})
 	})
 }
 
-func ctxOr(c *ui.Context) *ui.Context { return c }
+// modes chooses how a translated reply reads.
+func (v orbView) modes() {
+	height := float32(24)
+	if v.touch {
+		height = 34
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(2), s.Radius(8), s.Gap(2), s.Background(v.P.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(v.CardBorder.Alpha(0.6)),
+		s.When(live.Of(func() bool { return !v.on() }), s.Opacity(0.45))).Children(func() {
+		for _, mode := range []string{prefs.TranslationModeBilingual, prefs.TranslationModeChinese, prefs.TranslationModeEnglish} {
+			label, chosen := ReadingModeLabel(v.Tx, mode), func() bool { return v.now().mode == mode }
+			ui.ButtonBase().Key("trans-mode-"+mode).Label(label).Style(s.Grow(1), s.Basis(0), s.Height(height), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
+				s.FontSize(kit.FontCaption), s.TextColor(v.Secondary),
+				s.When(live.Of(chosen), s.Background(v.P.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(v.CardBorder), s.TextColor(v.P.Text), s.FontWeight(kit.WeightStrong)),
+			).Children(func() { ui.Text(label).Style(s.SingleLine(true)) }).OnClick(func() {
+				v.commit(func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.ReadingMode = mode })
+			})
+		}
+	})
+}
+
+func (v orbView) switches() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(9)).Children(func() {
+		live.Show(func() bool { return v.now().SessionID != "" }, func() {
+			v.toggle("session", live.Just(v.Tx.ChatTransSessionToggleLabel()), v.on, func(on bool) {
+				now := v.now()
+				if on == now.agentOn {
+					v.ctrl.ClearSessionOverride(now.SessionID)
+					return
+				}
+				v.ctrl.SetSessionOverride(now.SessionID, on)
+			})
+		})
+		v.toggle("agent", func() string { return v.Tx.ChatTransScopeAgentDefaultFmt(v.now().agent) }, func() bool { return v.now().agentOn }, func(on bool) {
+			now := v.now()
+			v.ctrl.SetAgentOverride(sessionServerID(now.SessionID), now.Engine, on)
+			if now.SessionID != "" && now.ownChoice && now.on == on {
+				v.ctrl.ClearSessionOverride(now.SessionID)
+			}
+		})
+		v.toggle("learn", live.Just(v.Tx.ExtTransLearningLabel()), func() bool { return v.now().learning }, func(on bool) {
+			v.commit(func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.LearningEnabled = on })
+		})
+	})
+}
+
+func (v orbView) toggle(key string, label func() string, on func() bool, set func(bool)) {
+	height := float32(24)
+	if v.touch {
+		height = 34
+	}
+	ui.Row().Key("trans-"+key).Style(s.Width(s.Fill), s.MinHeight(height), s.Gap(10), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Text(live.Of(label)).Style(s.FontSize(kit.FontLabel), s.TextColor(v.P.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		kit.SettingsSwitch(live.Via(on, set)).Label(live.Of(label)).Style(s.NoShrink(true))
+	})
+}
+
+// settings leads to all there is to set about translation.
+func (v orbView) settings(sheet bool, open *ui.Signal[bool]) {
+	height, size := float32(26), kit.FontLabel
+	if sheet {
+		height, size = 38, kit.FontReading
+	}
+	lit := s.Of(s.Background(v.P.SurfaceSubtle), s.TextColor(v.P.Text))
+	ui.ButtonBase().Key("trans-settings").Label(v.Tx.ChatTransSettings()).Style(s.Width(s.Fill), s.Height(height), s.Padding(0, 4), s.Radius(7), s.Gap(6),
+		s.Justify(s.Start), s.Align(s.Center), s.FontSize(size), s.TextColor(v.Secondary), kit.Hovered(lit), s.Pressed(lit)).Children(func() {
+		kit.SettingsIcon.StandardView(s.Color{})
+		ui.Text(v.Tx.ChatTransSettings()).Style(s.SingleLine(true))
+	}).OnClick(func() {
+		open.Set(false)
+		v.ctrl.host.OpenDeviceSettingsSubpage(sessionServerID(v.Chat().SessionID), "tools", "translation")
+	})
+}

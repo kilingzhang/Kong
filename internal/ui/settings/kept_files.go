@@ -4,47 +4,46 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
+
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // keptFilesSection lets the user choose how much of other computers' files
 // stays on this device.
-func (s *Controller) keptFilesSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
+func (s *page) keptFilesSection(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
 	files := &s.host.Prefs().Files
-	kit.SettingsHeading(c, p, tx.KeptFilesHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.KeptFilesLimitTitle(), tx.KeptFilesLimitDesc(), func() {
-			chosen := strconv.Itoa(files.KeepGB)
-			amounts := prefs.KeepGBChoices
-			if !slices.Contains(amounts, files.KeepGB) {
-				amounts = slices.Sorted(slices.Values(append(slices.Clone(amounts), files.KeepGB)))
-			}
-			options := make([]kit.SelectOption, len(amounts))
-			for i, gb := range amounts {
-				options[i] = kit.SelectOption{Value: strconv.Itoa(gb), Label: tx.KeptFilesSizeFmt(gb)}
-			}
-			kit.SettingsSelect(c.Key("kept-files-limit"), &chosen, options).
-				MinWidth(110).Label(tx.KeptFilesLimitTitle()).OnChange(func() {
+	kit.SettingsHeading(p, tx.KeptFilesHeading())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.KeptFilesLimitTitle(), tx.KeptFilesLimitDesc(), func() {
+			pick("kept-files-limit", tx.KeptFilesLimitTitle(), func() string { return strconv.Itoa(files.KeepGB) }, func() []kit.SelectOption {
+				amounts := prefs.KeepGBChoices
+				if !slices.Contains(amounts, files.KeepGB) {
+					amounts = slices.Sorted(slices.Values(append(slices.Clone(amounts), files.KeepGB)))
+				}
+				options := make([]kit.SelectOption, len(amounts))
+				for i, gb := range amounts {
+					options[i] = kit.SelectOption{Value: strconv.Itoa(gb), Label: tx.KeptFilesSizeFmt(gb)}
+				}
+				return options
+			}, func(chosen string) {
 				files.KeepGB, _ = strconv.Atoi(chosen)
 				s.host.PreferencesChanged()
-			})
+			}).Style(style.MinWidth(110))
 		})
-		kit.SettingsRule(c, p)
-		used, known := s.host.KeptFilesUse()
-		amount := ""
-		if known {
-			amount = kit.FormatBytesIEC(uint64(used))
-		}
-		kit.SettingsRow(c, p, tx.KeptFilesUsedTitle(), amount, func() {
-			clear := kit.SettingsButton(c, "kept-files-clear", p, tx.KeptFilesClear()).
-				Disabled(used == 0).
-				OnClick(s.host.ClearKeptFiles)
-			if used == 0 {
-				clear.Opacity(0.45)
+		kit.SettingsRule(p)
+		kit.SettingsRow(p, tx.KeptFilesUsedTitle(), func() string {
+			if used, known := s.host.KeptFilesUse(); known {
+				return kit.FormatBytesIEC(uint64(used))
 			}
+			return ""
+		}, func() {
+			kit.SettingsButton("kept-files-clear", p, tx.KeptFilesClear()).
+				Disabled(live.Of(func() bool { used, _ := s.host.KeptFilesUse(); return used == 0 })).
+				Style(style.Disabled(style.Opacity(.225))).OnClick(s.host.ClearKeptFiles)
 		})
 	})
 }

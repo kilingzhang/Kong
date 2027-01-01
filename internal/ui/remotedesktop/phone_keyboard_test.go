@@ -61,7 +61,7 @@ func newIPhoneScene(t *testing.T) (*phoneScene, *fakeRemoteViewService) {
 func TestTheKeyRowLeavesTheBarFree(t *testing.T) {
 	s, _ := newIPhoneScene(t)
 	s.st.surface = fakeRemoteSurface{h: 1}
-	msg := s.h.Msg()
+	msg := s.h.Tx()
 	esc := strings.ToLower(msg.RemoteDesktopKeyEsc())
 	s.click(msg.RemoteDesktopPhoneType())
 
@@ -76,7 +76,7 @@ func TestTheKeyRowLeavesTheBarFree(t *testing.T) {
 	if key = s.at(esc); key.Y+key.H > 844-336 {
 		t.Fatalf("the keys at %v lie under the keyboard", key)
 	}
-	if _, found := s.tt.Access(msg.RemoteDesktopPhoneType()); found {
+	if _, found := s.tt.AccessNamed(msg.RemoteDesktopPhoneType()); found {
 		t.Fatal("the bar shines through the keyboard")
 	}
 }
@@ -84,15 +84,15 @@ func TestTheKeyRowLeavesTheBarFree(t *testing.T) {
 func TestTheViewOfThePictureHoldsTheKeyboard(t *testing.T) {
 	s, view := newIPhoneScene(t)
 
-	s.click(s.h.Msg().RemoteDesktopPhoneType())
+	s.click(s.h.Tx().RemoteDesktopPhoneType())
 	s.draw()
 	if !s.st.softKB.keyboardOpen || !slices.Equal(view.keyboard, []bool{true}) {
 		t.Fatalf("open %v, asked %v", s.st.softKB.keyboardOpen, view.keyboard)
 	}
-	if _, found := s.tt.Find(s.h.Msg().RemoteDesktopKeyboardInput()); found {
+	if _, found := s.tt.Find(s.h.Tx().RemoteDesktopKeyboardInput()); found {
 		t.Fatal("a second field waits for the keyboard")
 	}
-	s.click(strings.ToLower(s.h.Msg().RemoteDesktopKeyEsc()))
+	s.click(strings.ToLower(s.h.Tx().RemoteDesktopKeyEsc()))
 	s.expectTyped("<escape>")
 	if len(view.keyboard) != 1 {
 		t.Fatalf("a key of Kong's row moved the keyboard: %v", view.keyboard)

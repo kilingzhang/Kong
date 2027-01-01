@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -159,174 +161,187 @@ func (d *Controller) RemoteHostConfigureUnlock(cfg kongproto.RemoteHostUnlockCon
 }
 
 // RenderRemoteHostSettingsSection renders host screen-sharing permission and unlock settings.
-func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
-	if !d.host.TargetSupportsRemoteDesktop(localServerID) {
-		return
-	}
-	d.EnsureRemoteHostStatus(false)
-	text := func(key string) string {
-		return locales.Catalog.Format(d.host.EffectiveLocale(c), "remoteHost"+key, nil)
-	}
-	tx := d.host.Tx(c)
-	isLocalShell := d.host.CanOpenInLocalHostShell(localServerID)
-	s := d.host.LocalServerSnapshot()
-	st := &d.RemoteHost
-	platform := strings.TrimSpace(st.Status.Platform)
-	if platform == "" && isLocalShell {
-		platform = runtime.GOOS
-	}
-	isWindowsHost := strings.EqualFold(platform, "windows")
-	disabled := !d.host.HasControlBackendFor(localServerID) || s.Ops.Busy || s.Ops.Stopping
-	permDisabled := disabled || st.BusyPerm != ""
+func (d *Controller) RenderRemoteHostSettingsSection(p kit.Palette, card style.Color, firstArg ...bool) {
+	live.Show(func() bool { return d.host.TargetSupportsRemoteDesktop(localServerID) }, func() {
+		live.Ask(func() bool { return d.host.HasControlBackendFor(localServerID) }, func(bool) { d.EnsureRemoteHostStatus(false) })
+		text := func(key string) string {
+			return locales.Catalog.Format(d.host.EffectiveLocale(), "remoteHost"+key, nil)
+		}
+		tx := d.host.Tx()
+		isLocalShell := live.Of(func() bool { return d.host.CanOpenInLocalHostShell(localServerID) })
+		s := live.Of(func() LocalServerSnapshot { return d.host.LocalServerSnapshot() })
+		st := &d.RemoteHost
+		platform := live.Of(func() string {
+			platform := strings.TrimSpace(st.Status.Platform)
+			if platform == "" && isLocalShell() {
+				platform = runtime.GOOS
+			}
+			return platform
+		})
+		isWindowsHost := live.Of(func() bool { return strings.EqualFold(platform(), "windows") })
+		disabled := live.Of(func() bool { return !d.host.HasControlBackendFor(localServerID) || s().Ops.Busy || s().Ops.Stopping })
+		permDisabled := live.Of(func() bool { return disabled() || st.BusyPerm != "" })
 
-	first := false
-	if len(firstArg) > 0 {
-		first = firstArg[0]
-	}
-	kit.SettingsHeading(c, p, text("HostHeading"), first)
-	kit.SettingsCard(c, card, func() {
-		row := func(perm string, state kongproto.RemoteHostPermissionState) {
-			title := text("ScreenRecording")
-			if perm == string(kongproto.RemoteHostPermissionAccessibility) {
-				title = text("Accessibility")
-			}
-			detail := text("NotGranted")
-			switch state {
-			case kongproto.RemoteHostPermissionGranted:
-				detail = text("Granted")
-			case kongproto.RemoteHostPermissionDenied:
-				detail = text("Denied")
-			case kongproto.RemoteHostPermissionUnsupported:
-				detail = text("Unsupported")
-			}
-			kit.SettingsRow(c, p, title, detail, func() {
-				if isWindowsHost && state == kongproto.RemoteHostPermissionGranted {
-					return
-				}
-				if !isLocalShell {
-					if state != kongproto.RemoteHostPermissionGranted {
-						fallbackLabel := tx.GatewayIngressTitle()
-						if d.host.IsDesktopPlatform() {
-							fallbackLabel = d.host.LocalDeviceName()
-						}
-						devLabel := kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), fallbackLabel)
-						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(kit.FontLabel).TextColor(p.Muted)
+		first := false
+		if len(firstArg) > 0 {
+			first = firstArg[0]
+		}
+		kit.SettingsHeading(p, text("HostHeading"), first)
+		kit.SettingsCard(card, func() {
+			live.View(func() {
+				row := func(perm string, state kongproto.RemoteHostPermissionState) {
+					title := text("ScreenRecording")
+					if perm == string(kongproto.RemoteHostPermissionAccessibility) {
+						title = text("Accessibility")
 					}
-					return
+					detail := text("NotGranted")
+					switch state {
+					case kongproto.RemoteHostPermissionGranted:
+						detail = text("Granted")
+					case kongproto.RemoteHostPermissionDenied:
+						detail = text("Denied")
+					case kongproto.RemoteHostPermissionUnsupported:
+						detail = text("Unsupported")
+					}
+					kit.SettingsRow(p, title, detail, func() {
+						live.Show(func() bool { return !isWindowsHost() || state != kongproto.RemoteHostPermissionGranted }, func() {
+							if live.Read(func() bool { return !isLocalShell() }) {
+								if state != kongproto.RemoteHostPermissionGranted {
+									fallbackLabel := live.Of(func() string {
+										if d.host.IsDesktopPlatform() {
+											return d.host.LocalDeviceName()
+										}
+										return tx.GatewayIngressTitle()
+									})
+									devLabel := live.Of(func() string { return kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), fallbackLabel()) })
+									ui.Text(live.Of(func() string { return tx.SettingsTargetLocalMacOnly(devLabel()) })).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+								}
+								return
+							}
+							if state == kongproto.RemoteHostPermissionGranted {
+								kit.SettingsButton("remotehost-"+perm+"-settings", p, text("OpenSettings")).
+									Disabled(permDisabled).
+									OnClick(func() { d.RemoteHostPermissionAction(perm, "settings") })
+								return
+							}
+							kit.SettingsPrimaryButton("remotehost-"+perm+"-authorize", p, text("Authorize")).
+								Disabled(permDisabled).
+								OnClick(func() { d.RemoteHostPermissionAction(perm, "request") })
+						})
+					})
 				}
-				if state == kongproto.RemoteHostPermissionGranted {
-					kit.SettingsButton(c, "remotehost-"+perm+"-settings", p, text("OpenSettings")).
-						Disabled(permDisabled).
-						OnClick(func() { d.RemoteHostPermissionAction(perm, "settings") })
-					return
-				}
-				kit.SettingsPrimaryButton(c, "remotehost-"+perm+"-authorize", p, text("Authorize")).
-					Disabled(permDisabled).
-					OnClick(func() { d.RemoteHostPermissionAction(perm, "request") })
-			})
-		}
-		row(string(kongproto.RemoteHostPermissionScreenRecording), st.Status.ScreenRecording)
-		kit.SettingsRule(c, p)
-		row(string(kongproto.RemoteHostPermissionAccessibility), st.Status.Accessibility)
-		kit.SettingsRule(c, p)
-		shareDetail := text("NotSharing")
-		if st.Status.ActiveSessions > 0 {
-			shareDetail = text("SharingActive")
-		}
-		if st.Status.NeedsRestart {
-			shareDetail = text("NeedsRestart")
-		}
-		kit.SettingsRow(c, p, text("Sharing"), shareDetail, func() {
-			kit.SettingsDangerButton(c, "remotehost-stop-all", p, text("StopSharing")).
-				Disabled(disabled || st.Status.ActiveSessions == 0).
-				OnClick(d.RemoteHostStopAll)
-		})
-		kit.SettingsRule(c, p)
-		keepAwake := st.Status.KeepAwake
-		unlockDisabled := disabled || st.UnlockBusy
-		kit.SettingsRow(c, p, text("KeepAwake"), text("KeepAwakeDetail"), func() {
-			kit.SettingsSwitchKeyed(c.Key("remotehost-keep-awake"), &keepAwake).
-				Disabled(unlockDisabled).
-				OnChange(func() {
-					v := keepAwake
-					d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{KeepAwake: &v}, false)
+				live.View(func() {
+					row(string(kongproto.RemoteHostPermissionScreenRecording), live.Read(func() kongproto.RemoteHostPermissionState { return st.Status.ScreenRecording }))
 				})
-		})
-		if !isWindowsHost {
-			kit.SettingsRule(c, p)
-			autoUnlockDetail := text("AutoUnlockDetail")
-			if st.Status.AutoUnlockEnabled && st.Status.AutoUnlockPasswordSet {
-				autoUnlockDetail = text("AutoUnlockReady")
-			}
-			kit.SettingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
-				if !st.Status.AutoUnlockEnabled {
-					kit.SettingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
+				kit.SettingsRule(p)
+				live.View(func() {
+					row(string(kongproto.RemoteHostPermissionAccessibility), live.Read(func() kongproto.RemoteHostPermissionState { return st.Status.Accessibility }))
+				})
+				kit.SettingsRule(p)
+				shareDetail := live.Of(func() string {
+					shareDetail := text("NotSharing")
+					if st.Status.ActiveSessions > 0 {
+						shareDetail = text("SharingActive")
+					}
+					if st.Status.NeedsRestart {
+						shareDetail = text("NeedsRestart")
+					}
+					return shareDetail
+				})
+				kit.SettingsRow(p, text("Sharing"), shareDetail, func() {
+					kit.SettingsDangerButton("remotehost-stop-all", p, text("StopSharing")).
+						Disabled(live.Of(func() bool { return disabled() || st.Status.ActiveSessions == 0 })).
+						OnClick(d.RemoteHostStopAll)
+				})
+				kit.SettingsRule(p)
+				keepAwake := live.Copy(func() bool { return st.Status.KeepAwake })
+				unlockDisabled := live.Of(func() bool { return disabled() || st.UnlockBusy })
+				kit.SettingsRow(p, text("KeepAwake"), text("KeepAwakeDetail"), func() {
+					kit.SettingsSwitch(keepAwake).Key("remotehost-keep-awake").
 						Disabled(unlockDisabled).
-						OnClick(func() {
-							st.UnlockEditing = true
-							st.UnlockPassDraft = ""
+						OnChange(func() {
+							v := keepAwake.Get()
+							d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{KeepAwake: &v}, false)
+						})
+				})
+				live.Show(func() bool { return !isWindowsHost() }, func() {
+					kit.SettingsRule(p)
+					autoUnlockDetail := live.Of(func() string {
+						if st.Status.AutoUnlockEnabled && st.Status.AutoUnlockPasswordSet {
+							return text("AutoUnlockReady")
+						}
+						return text("AutoUnlockDetail")
+					})
+					kit.SettingsRow(p, text("AutoUnlock"), autoUnlockDetail, func() {
+						live.Show(func() bool { return !st.Status.AutoUnlockEnabled }, func() {
+							kit.SettingsPrimaryButton("remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
+								Disabled(unlockDisabled).
+								OnClick(func() {
+									st.UnlockEditing = true
+									st.UnlockPassDraft = ""
+									d.host.InvalidateAllWindows()
+								})
+						}, func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								kit.SettingsButton("remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
+									Disabled(unlockDisabled).
+									OnClick(func() {
+										st.UnlockEditing = true
+										st.UnlockPassDraft = ""
+										d.host.InvalidateAllWindows()
+									})
+								kit.SettingsButton("remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
+									Disabled(unlockDisabled).
+									OnClick(func() {
+										off := false
+										st.UnlockEditing = false
+										st.UnlockPassDraft = ""
+										d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
+									})
+							})
+						})
+					})
+				})
+				kit.SettingsRule(p)
+				autoLock := live.Copy(func() bool { return st.Status.AutoLockOnDisconnect })
+				kit.SettingsRow(p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {
+					kit.SettingsSwitch(autoLock).Key("remotehost-auto-lock-disconnect").
+						Disabled(unlockDisabled).
+						OnChange(func() {
+							v := autoLock.Get()
+							d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v}, false)
+						})
+				})
+				live.Show(func() bool { return st.LastErr != "" }, func() {
+					live.View(func() {
+						kit.ServerErrorRow("remotehost-error", p, d.host.Tx(), live.Read(func() string { return st.LastErr }), func() {
+							st.LastErr = ""
 							d.host.InvalidateAllWindows()
 						})
-					return
-				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					kit.SettingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
-						Disabled(unlockDisabled).
-						OnClick(func() {
-							st.UnlockEditing = true
-							st.UnlockPassDraft = ""
-							d.host.InvalidateAllWindows()
-						})
-					kit.SettingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
-						Disabled(unlockDisabled).
-						OnClick(func() {
-							off := false
-							st.UnlockEditing = false
-							st.UnlockPassDraft = ""
-							d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
-						})
+					})
 				})
 			})
-		}
-		kit.SettingsRule(c, p)
-		autoLock := st.Status.AutoLockOnDisconnect
-		kit.SettingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {
-			kit.SettingsSwitchKeyed(c.Key("remotehost-auto-lock-disconnect"), &autoLock).
-				Disabled(unlockDisabled).
-				OnChange(func() {
-					v := autoLock
-					d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v}, false)
-				})
 		})
-		if st.LastErr != "" {
-			kit.ServerErrorRow(c, "remotehost-error", p, d.host.Msg(), st.LastErr, func() {
-				st.LastErr = ""
-				d.host.InvalidateAllWindows()
-			})
-		}
+		d.remoteHostUnlockPasswordModal(p)
 	})
-	d.remoteHostUnlockPasswordModal(c, p)
 }
 
-func (d *Controller) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette) {
+func (d *Controller) remoteHostUnlockPasswordModal(p kit.Palette) {
 	st := &d.RemoteHost
-	if !st.UnlockEditing {
-		return
-	}
 	text := func(key string) string {
-		return locales.Catalog.Format(d.host.EffectiveLocale(c), "remoteHost"+key, nil)
+		return locales.Catalog.Format(d.host.EffectiveLocale(), "remoteHost"+key, nil)
 	}
-	t := c.Theme()
+	t := kit.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	s := d.host.LocalServerSnapshot()
-	disabled := !s.Ops.Connected || s.Ops.Busy || s.Ops.Stopping || st.UnlockBusy
+	s := live.Of(func() LocalServerSnapshot { return d.host.LocalServerSnapshot() })
+	disabled := live.Of(func() bool { return !s().Ops.Connected || s().Ops.Busy || s().Ops.Stopping || st.UnlockBusy })
 	closeModal := func() {
 		st.UnlockEditing = false
 		st.UnlockPassDraft = ""
 		d.host.InvalidateAllWindows()
 	}
 	submit := func() {
-		if disabled || st.UnlockPassDraft == "" {
+		if disabled() || st.UnlockPassDraft == "" {
 			return
 		}
 		pw := st.UnlockPassDraft
@@ -337,67 +352,72 @@ func (d *Controller) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette)
 		}, true)
 	}
 
-	kit.DialogBase(c.Key("remotehost-unlock-password-modal"), &st.UnlockEditing, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.13)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 400)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "remotehost-unlock-password-modal", Sheet: sheet, Open: &st.UnlockEditing, OnDismiss: closeModal, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := d.host.TouchControlSize(c, 30)
-		title := text("AutoUnlockDialogTitle")
-		submitLabel := text("AutoUnlockConfirm")
-		if st.Status.AutoUnlockEnabled {
-			title = text("UnlockPasswordEdit")
-			submitLabel = text("UnlockPasswordSave")
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, closeModal)
+	scrimAlpha := float32(.30)
+	shadowAlpha := float32(.26)
+	borderAlpha := float32(.13)
+	if t.Dark {
+		scrimAlpha = .58
+		shadowAlpha = .54
+		borderAlpha = .18
+	}
+	kit.Dialog(live.Field(func() *bool { return &st.UnlockEditing }), kit.DialogOpts{
+		Key:   "remotehost-unlock-password-modal",
+		Width: 400, Radius: 12, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+		Ground: popupColor, Edge: style.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: style.BoxShadow{X: 0, Y: 20, Blur: 52, Spread: 0, Color: style.Hex("#000000").Alpha(shadowAlpha)},
+		Shut: closeModal,
+	}, func(_ ui.Element, _ kit.DialogRoom) {
+		btnH := kit.WorkspaceControlSize(30)
+		title := live.Of(func() string {
+			if st.Status.AutoUnlockEnabled {
+				return text("UnlockPasswordEdit")
+			}
+			return text("AutoUnlockDialogTitle")
+		})
+		submitLabel := live.Of(func() string {
+			if st.Status.AutoUnlockEnabled {
+				return text("UnlockPasswordSave")
+			}
+			return text("AutoUnlockConfirm")
+		})
+		ui.Shortcut(0, ui.KeyEscape, closeModal)
 
-			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, text("AutoUnlockDialogDesc")).FontSize(kit.FontLabel).TextColor(p.Muted)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.NoShrink(true)).Children(func() {
+			ui.Text(title).Style(style.FontSize(kit.FontHeading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text))
+			ui.Text(text("AutoUnlockDialogDesc")).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+		})
+
+		ui.Column().Style(style.Width(style.Fill), style.Gap(5), style.NoShrink(true)).Children(func() {
+			ui.Text(text("UnlockPassword")).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+			kit.SettingsTextField("remotehost-unlock-password", live.Field(func() *string { return &st.UnlockPassDraft }), text("UnlockPassword"), text("UnlockPasswordPlaceholder"), 0).Password(true).
+				OnSubmit(submit).
+				Style(style.Width(style.Fill)).AutoFocus()
+		})
+
+		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			live.Show(func() bool { return st.Status.AutoUnlockPasswordSet }, func() {
+				kit.SettingsButton("remotehost-unlock-password-clear", p, text("UnlockPasswordClear")).
+					Style(style.MinHeight(btnH)).
+					Disabled(disabled).
+					OnClick(func() {
+						off := false
+						d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{
+							AutoUnlockEnabled: &off,
+							ClearPassword:     true,
+						}, true)
+					})
 			})
-
-			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, text("UnlockPassword")).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				kit.SettingsTextField(c, "remotehost-unlock-password", &st.UnlockPassDraft, text("UnlockPassword"), text("UnlockPasswordPlaceholder"), 0).
-					FillWidth().Password().AutoFocus().
-					OnSubmit(submit)
-			})
-
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if st.Status.AutoUnlockPasswordSet {
-					kit.SettingsButton(c, "remotehost-unlock-password-clear", p, text("UnlockPasswordClear")).
-						MinHeight(btnH).
-						Disabled(disabled).
-						OnClick(func() {
-							off := false
-							d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{
-								AutoUnlockEnabled: &off,
-								ClearPassword:     true,
-							}, true)
-						})
-				}
-				ui.Spacer(c)
-				kit.SettingsButton(c, "remotehost-unlock-password-cancel", p, text("UnlockPasswordCancel")).
-					MinHeight(btnH).
-					Disabled(st.UnlockBusy).
-					OnClick(closeModal)
-				kit.SettingsPrimaryButton(c, "remotehost-unlock-password-save", p, submitLabel).
-					MinHeight(btnH).
-					Disabled(disabled || st.UnlockPassDraft == "").
+			ui.Spacer()
+			kit.SettingsButton("remotehost-unlock-password-cancel", p, text("UnlockPasswordCancel")).
+				Style(style.MinHeight(btnH)).
+				Disabled(live.Of(func() bool { return st.UnlockBusy })).
+				OnClick(closeModal)
+			live.View(func() {
+				kit.SettingsPrimaryButton("remotehost-unlock-password-save", p, live.Read(submitLabel)).
+					Style(style.MinHeight(btnH)).
+					Disabled(live.Of(func() bool { return disabled() || st.UnlockPassDraft == "" })).
 					OnClick(submit)
 			})
 		})
 	})
+
 }

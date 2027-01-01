@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,7 +59,7 @@ func paintMosaicAnnotation(p *ui.Painter, imgRect ui.Rect, mosaic MosaicGrid, an
 	}
 }
 
-func paintBrushAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui.Color, strokeW float32) {
+func paintBrushAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col s.Color, strokeW float32) {
 	if len(ann.Points) == 0 {
 		return
 	}
@@ -75,7 +76,7 @@ func paintBrushAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui
 	}
 }
 
-func paintRectAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui.Color, strokeW float32) {
+func paintRectAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col s.Color, strokeW float32) {
 	x0 := imgRect.X + ann.Start[0]*imgRect.W
 	y0 := imgRect.Y + ann.Start[1]*imgRect.H
 	x1 := imgRect.X + ann.End[0]*imgRect.W
@@ -88,10 +89,10 @@ func paintRectAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui.
 		return
 	}
 	rad := min(strokeW*1.2, min(rw, rh)*0.2)
-	p.Stroke(ui.Rect{X: rx, Y: ry, W: rw, H: rh}, col, rad, strokeW)
+	p.Border(ui.Rect{X: rx, Y: ry, W: rw, H: rh}, col, strokeW, rad)
 }
 
-func paintArrowAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui.Color, strokeW float32) {
+func paintArrowAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col s.Color, strokeW float32) {
 	x0 := imgRect.X + ann.Start[0]*imgRect.W
 	y0 := imgRect.Y + ann.Start[1]*imgRect.H
 	x1 := imgRect.X + ann.End[0]*imgRect.W
@@ -127,7 +128,7 @@ func paintArrowAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, col ui
 	p.FillPath(&head, col)
 }
 
-func paintStepAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col ui.Color, selected bool) {
+func paintStepAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col s.Color, selected bool) {
 	num := ann.StepNum
 	if num <= 0 {
 		num = 1
@@ -136,13 +137,13 @@ func paintStepAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim 
 	cx := max(imgRect.X+r+2, min(imgRect.X+imgRect.W-r-2, imgRect.X+ann.Start[0]*imgRect.W))
 	cy := max(imgRect.Y+r+2, min(imgRect.Y+imgRect.H-r-2, imgRect.Y+ann.Start[1]*imgRect.H))
 	circleRect := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
-	p.Shadow(circleRect, r, 0, 2, 7, 0, ui.RGBA(0, 0, 0, 0.42))
+	p.Shadow(circleRect, r, 0, 2, 7, 0, s.RGBA(0, 0, 0, 0.42))
 	p.Fill(circleRect, col, r)
-	rimCol := ui.RGBA(255, 255, 255, 0.94)
+	rimCol := s.RGBA(255, 255, 255, 0.94)
 	if col == Palette[5] { // White badge gets dark contrast rim
-		rimCol = ui.RGBA(28, 28, 30, 0.72)
+		rimCol = s.RGBA(28, 28, 30, 0.72)
 	}
-	p.Stroke(circleRect, rimCol, r, max(float32(1.5), r*0.11))
+	p.Border(circleRect, rimCol, max(float32(1.5), r*0.11), r)
 
 	numText := strconv.Itoa(num)
 	fontSize := r * 1.12
@@ -150,17 +151,17 @@ func paintStepAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim 
 		fontSize = r * 0.90
 	}
 	ink := TextInkForFill(col)
-	span := ui.Span{Text: numText, Size: fontSize, Weight: 700, Color: ink}
-	tw, th := p.MeasureText(0, span)
+	span := ui.Span{Text: numText, Style: s.Of(s.FontSize(fontSize), s.FontWeight(700), s.TextColor(ink))}
+	tw, th := measure(p, 0, span)
 	p.RichText(cx-tw*0.5, cy-th*0.5, 0, span)
 
 	if selected {
 		selR := r + 4
-		p.StrokeDashed(ui.Rect{X: cx - selR, Y: cy - selR, W: selR * 2, H: selR * 2}, ui.RGBA(255, 255, 255, 0.94), selR, 1.25)
+		p.StrokeDashed(ui.Rect{X: cx - selR, Y: cy - selR, W: selR * 2, H: selR * 2}, s.RGBA(255, 255, 255, 0.94), selR, 1.25)
 	}
 }
 
-func paintCalloutAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col ui.Color, selected bool) {
+func paintCalloutAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col s.Color, selected bool) {
 	displayText := strings.TrimSpace(ann.Text)
 	ghost := false
 	if displayText == "" {
@@ -169,8 +170,8 @@ func paintCalloutAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refD
 	}
 	fontSize := TextFontSize(ann.SizeIdx, refDim)
 	maxW := max(64, imgRect.W*0.58)
-	span := ui.Span{Text: displayText, Size: fontSize, Weight: 600, Color: TextInkForFill(col)}
-	tw, th := p.MeasureText(maxW, span)
+	span := ui.Span{Text: displayText, Style: s.Of(s.FontSize(fontSize), s.FontWeight(600), s.TextColor(TextInkForFill(col)))}
+	tw, th := measure(p, maxW, span)
 	padX := max(float32(8), fontSize*0.46)
 	padY := max(float32(5), fontSize*0.26)
 	boxW := max(fontSize*1.8, tw+padX*2)
@@ -194,9 +195,9 @@ func paintCalloutAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refD
 	if ghost {
 		fillCol = col.Alpha(0.75)
 	}
-	rimCol := ui.RGBA(255, 255, 255, 0.88)
+	rimCol := s.RGBA(255, 255, 255, 0.88)
 	if col == Palette[5] {
-		rimCol = ui.RGBA(28, 28, 30, 0.55)
+		rimCol = s.RGBA(28, 28, 30, 0.55)
 	}
 
 	// Seamless triangular speech-bubble pointer tail aiming at ann.Start.
@@ -218,33 +219,33 @@ func paintCalloutAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refD
 		dotR := max(float32(3.2), fontSize*0.16)
 		dotRect := ui.Rect{X: tx - dotR, Y: ty - dotR, W: dotR * 2, H: dotR * 2}
 		p.Fill(dotRect, fillCol, dotR)
-		p.Stroke(dotRect, rimCol, dotR, 1.25)
+		p.Border(dotRect, rimCol, 1.25, dotR)
 	}
 
-	p.Shadow(box, rad, 0, 3, 10, 0, ui.RGBA(0, 0, 0, 0.36))
+	p.Shadow(box, rad, 0, 3, 10, 0, s.RGBA(0, 0, 0, 0.36))
 	p.Fill(box, fillCol, rad)
-	p.Stroke(box, rimCol, rad, 1.25)
+	p.Border(box, rimCol, 1.25, rad)
 	p.RichText(bx+padX, by+padY, maxW, span)
 
 	if selected {
 		selBox := ui.Rect{X: bx - 3, Y: by - 3, W: boxW + 6, H: boxH + 6}
-		p.StrokeDashed(selBox, ui.RGBA(255, 255, 255, 0.94), rad+2, 1.25)
+		p.StrokeDashed(selBox, s.RGBA(255, 255, 255, 0.94), rad+2, 1.25)
 		// Draggable pointer tip handle.
 		hr := float32(6)
 		hRect := ui.Rect{X: tx - hr, Y: ty - hr, W: hr * 2, H: hr * 2}
-		p.Fill(hRect, ui.RGB(255, 255, 255), hr)
-		p.Stroke(hRect, col, hr, 2)
+		p.Fill(hRect, s.RGB(255, 255, 255), hr)
+		p.Border(hRect, col, 2, hr)
 	}
 }
 
-func paintTextAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col ui.Color, selected bool) {
+func paintTextAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim float32, col s.Color, selected bool) {
 	if strings.TrimSpace(ann.Text) == "" {
 		return
 	}
 	fontSize := TextFontSize(ann.SizeIdx, refDim)
 	maxW := max(48, imgRect.W*0.86)
-	span := ui.Span{Text: ann.Text, Size: fontSize, Weight: 600, Color: col}
-	tw, th := p.MeasureText(maxW, span)
+	span := ui.Span{Text: ann.Text, Style: s.Of(s.FontSize(fontSize), s.FontWeight(600), s.TextColor(col))}
+	tw, th := measure(p, maxW, span)
 	padX := max(float32(6), fontSize*0.36)
 	padY := max(float32(3), fontSize*0.18)
 	boxW := tw + padX*2
@@ -261,18 +262,24 @@ func paintTextAnnotation(p *ui.Painter, imgRect ui.Rect, ann Annotation, refDim 
 		rad := max(float32(5), fontSize*0.28)
 		p.Fill(box, col, rad)
 		ink := TextInkForFill(col)
-		p.RichText(bx+padX, by+padY, maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600, Color: ink})
+		p.RichText(bx+padX, by+padY, maxW, ui.Span{Text: ann.Text, Style: s.Of(s.FontSize(fontSize), s.FontWeight(600), s.TextColor(ink))})
 	} else {
-		shadowCol := ui.RGBA(0, 0, 0, 0.72)
+		shadowCol := s.RGBA(0, 0, 0, 0.72)
 		if col == Palette[6] { // Dark ink gets subtle light halo
-			shadowCol = ui.RGBA(255, 255, 255, 0.72)
+			shadowCol = s.RGBA(255, 255, 255, 0.72)
 		}
 		off := max(float32(1), fontSize*0.06)
-		p.RichText(bx+padX+off, by+padY+off, maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600, Color: shadowCol})
+		p.RichText(bx+padX+off, by+padY+off, maxW, ui.Span{Text: ann.Text, Style: s.Of(s.FontSize(fontSize), s.FontWeight(600), s.TextColor(shadowCol))})
 		p.RichText(bx+padX, by+padY, maxW, span)
 	}
 	if selected {
 		selBox := ui.Rect{X: bx - 3, Y: by - 3, W: boxW + 6, H: boxH + 6}
-		p.StrokeDashed(selBox, ui.RGBA(255, 255, 255, 0.92), 6, 1.25)
+		p.StrokeDashed(selBox, s.RGBA(255, 255, 255, 0.92), 6, 1.25)
 	}
+}
+
+// measure returns the size of span laid out in lines of width, or one line for 0.
+func measure(p *ui.Painter, width float32, span ui.Span) (w, h float32) {
+	l := p.ShapeRichText([]ui.Span{span}, span.Style, width)
+	return l.Width, l.Height
 }

@@ -1,36 +1,19 @@
 package shortcuts
 
 import (
+	"maps"
 	"runtime"
 	"slices"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/client/prefs"
 )
 
-type compiledSpec struct {
+// binding is a key of the window with the action it runs.
+type binding struct {
 	id   string
 	mods ui.Modifiers
 	key  ui.Key
-}
-
-// CompiledEntry represents a resolved window shortcut registration inside a ContextCache.
-type CompiledEntry struct {
-	mods ui.Modifiers
-	key  ui.Key
-	fn   func()
-	// when says whether the action has something to act on. Without that its
-	// keys keep what they do elsewhere. Nil is always.
-	when func() bool
-}
-
-// ContextCache holds per-window compiled shortcut handlers ready for zero-alloc frame registration.
-type ContextCache struct {
-	svcs    ui.Services
-	gen     uint64
-	entries []CompiledEntry
-	extraFn func()
 }
 
 type nativeMenuKey struct {
@@ -38,22 +21,20 @@ type nativeMenuKey struct {
 	accelerator string
 }
 
-// Controller owns shortcut filtering, recording, compilation cache, native menu sync, and dispatch.
+// Controller owns shortcut filtering, recording, native menu sync, and dispatch.
 type Controller struct {
 	host       Host
 	Query      string
 	Recording  string
-	recorder   ui.Handle
 	menu       *mygo.MenuItem
 	nativeKeys []nativeMenuKey
 
-	cacheValid         bool
-	cacheGen           uint64
-	snapRecorded       map[string]string
-	snapOrder          []string
-	compiledSpecs      []compiledSpec
-	compiledExtraCmdEq bool
-	ctxCaches          []*ContextCache
+	// bindings are the keys the preferences of recorded and order give, and
+	// round counts how often they changed.
+	bindings []binding
+	round    int
+	recorded map[string]string
+	order    []string
 }
 
 // New constructs a shortcuts Controller bound to host.
@@ -289,122 +270,51 @@ func (s *Controller) fontShortcutTargetsTerminal() bool {
 	return s.host.HasActiveTerminalBlock()
 }
 
-func (s *Controller) matchesPrefs(p *prefs.ShortcutPreferences) bool {
-	if !s.cacheValid || len(s.snapRecorded) != len(p.Recorded) {
-		return false
-	}
-	for k, v := range p.Recorded {
-		sv, ok := s.snapRecorded[k]
-		if !ok || sv != v {
-			return false
-		}
-	}
-	return slices.Equal(s.snapOrder, p.Order)
-}
-
-// EnsureCompiled rebuilds the cached shortcut specs whenever shortcut preferences changed.
-func (s *Controller) EnsureCompiled() {
+// Bindings are the keys that run an action now, with a number that changes
+// when they do.
+func (s *Controller) Bindings() ([]binding, int) {
 	sp := &s.host.Prefs().Shortcuts
-	if s.matchesPrefs(sp) {
-		return
+	if s.round > 0 && maps.Equal(s.recorded, sp.Recorded) && slices.Equal(s.order, sp.Order) {
+		return s.bindings, s.round
 	}
-	s.cacheValid = true
-	s.cacheGen++
-	clear(s.snapRecorded)
-	if len(sp.Recorded) > 0 {
-		if s.snapRecorded == nil {
-			s.snapRecorded = make(map[string]string, len(sp.Recorded))
-		}
-		for k, v := range sp.Recorded {
-			s.snapRecorded[k] = v
-		}
-	}
-	s.snapOrder = append(s.snapOrder[:0], sp.Order...)
-	s.compiledSpecs = s.compiledSpecs[:0]
+	s.round++
+	s.recorded, s.order = maps.Clone(sp.Recorded), slices.Clone(sp.Order)
+	s.bindings = nil
 	for _, action := range Actions {
-		id := action.ID
-		key := Key(*sp, id)
-		if !Supported(id) || ExecutableWinner(*sp, key) != id {
+		key := Key(*sp, action.ID)
+		if !Supported(action.ID) || ExecutableWinner(*sp, key) != action.ID {
 			continue
 		}
-		mods, k, ok := Parse(key)
-		if !ok {
-			continue
+		if mods, k, ok := Parse(key); ok {
+			s.bindings = append(s.bindings, binding{action.ID, mods, k})
 		}
-		s.compiledSpecs = append(s.compiledSpecs, compiledSpec{id: id, mods: mods, key: k})
 	}
-	s.compiledExtraCmdEq = ExecutableWinner(*sp, "cmd+=") == "" &&
-		Key(*sp, "client.font.increase") == "cmd+shift+="
+	// Cmd+Shift+= makes text larger, and so does Cmd+= while it is free: the
+	// same key without reaching for Shift.
+	if Key(*sp, "client.font.increase") == "cmd+shift+=" && ExecutableWinner(*sp, "cmd+=") == "" {
+		s.bindings = append(s.bindings, binding{"client.font.increase", ui.Cmd, ui.KeyEqual})
+	}
+	return s.bindings, s.round
 }
 
-// CacheForContext returns cached shortcut closures bound to svcs.
-func (s *Controller) CacheForContext(svcs ui.Services) *ContextCache {
-	var cc *ContextCache
-	for _, item := range s.ctxCaches {
-		if item.svcs == svcs {
-			cc = item
-			break
+// press runs action id for a key pressed in window c.
+func (s *Controller) press(c *ui.Context, id string) {
+	switch id {
+	case "client.version.copy":
+		c.WriteClipboard(s.host.VersionClipboardText(s.host.Tx().ServerNotStarted()))
+	case "client.debug.copy":
+		c.WriteClipboard(s.host.DebugSummaryClipboardText())
+	case "client.config.copy_path":
+		c.WriteClipboard(s.host.ClientStateConfigPath())
+	case "pane.copy_id":
+		if block := s.host.FocusedBlockID(); block != "" {
+			c.WriteClipboard(block)
 		}
+	case "pane.paste":
+		s.host.PasteToActiveTerminal(c.Clipboard().Text)
+	default:
+		s.Execute(id)
 	}
-	if cc == nil {
-		cc = &ContextCache{svcs: svcs}
-		if len(s.ctxCaches) >= 8 {
-			copy(s.ctxCaches, s.ctxCaches[1:])
-			s.ctxCaches[len(s.ctxCaches)-1] = cc
-		} else {
-			s.ctxCaches = append(s.ctxCaches, cc)
-		}
-	}
-	if cc.gen != s.cacheGen {
-		ctxCache := cc
-		ctxCache.gen = s.cacheGen
-		ctxCache.entries = ctxCache.entries[:0]
-		for _, spec := range s.compiledSpecs {
-			id := spec.id
-			entry := CompiledEntry{mods: spec.mods, key: spec.key}
-			switch id {
-			case "client.version.copy":
-				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(s.host.VersionClipboardText(s.host.Messages().ServerNotStarted()))
-				}
-			case "client.debug.copy":
-				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(s.host.DebugSummaryClipboardText())
-				}
-			case "client.config.copy_path":
-				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(s.host.ClientStateConfigPath())
-				}
-			case "pane.copy_id":
-				entry.fn = func() {
-					if blockID := s.host.FocusedBlockID(); blockID != "" {
-						ctxCache.svcs.WriteClipboard(blockID)
-					}
-				}
-			case "pane.paste":
-				entry.fn = func() {
-					s.host.PasteToActiveTerminal(ctxCache.svcs.ReadClipboard)
-				}
-			case "client.tasks.copy_name", "client.tasks.delete":
-				entry.when, entry.fn = s.host.TaskAtHand, func() { s.Execute(id) }
-			default:
-				entry.fn = func() {
-					s.Execute(id)
-				}
-			}
-			ctxCache.entries = append(ctxCache.entries, entry)
-		}
-		if s.compiledExtraCmdEq {
-			if ctxCache.extraFn == nil {
-				ctxCache.extraFn = func() {
-					s.Execute("client.font.increase")
-				}
-			}
-		} else {
-			ctxCache.extraFn = nil
-		}
-	}
-	return cc
 }
 
 // WindowSupportsFullScreen reports whether target supports native fullscreen toggling.
@@ -436,7 +346,6 @@ func PerformWindowAction(id string, target WindowTarget) bool {
 		target.Close()
 	case "client.window.fullscreen.toggle":
 		target.ToggleFullScreen()
-		target.Invalidate()
 	default:
 		return false
 	}

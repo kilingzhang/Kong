@@ -1,6 +1,7 @@
 package gitpanel
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -10,33 +11,22 @@ import (
 
 // CardPalette holds header and diff-line semantic colors for diff rendering.
 type CardPalette struct {
-	HeaderBg ui.Color
-	Sep      ui.Color
-	AddBg    ui.Color
-	DelBg    ui.Color
-	HunkBg   ui.Color
+	HeaderBg s.Color
+	Sep      s.Color
+	AddBg    s.Color
+	DelBg    s.Color
+	HunkBg   s.Color
 }
 
 // SelectionOverlayArgs groups parameters for rendering panel-wide selection chrome.
 type SelectionOverlayArgs struct {
-	Theme      *ui.Theme
-	Palette    kit.Palette
-	Tones      kit.AgentTones
-	Tx         locales.Messages
-	BlockID    string
-	SurfaceKey string
-}
-
-// AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive modal sheets.
-type AdaptiveSheetGestureOpts struct {
-	Key              string
-	Sheet            bool
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	BorderColor      ui.Color
-	DragHeaderHeight float32
-	TrackUnderlay    bool
+	Theme   *ui.Theme
+	Palette kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	BlockID string
+	// SurfaceKey names what the text is of: another file is another surface.
+	SurfaceKey func() string
 }
 
 // Host supplies layout resolution, git RPCs, theme colors, and review overlays required by Controller.
@@ -53,34 +43,23 @@ type Host interface {
 	FetchDiff(serverID string, in kongrpc.FSGitDiffInput, onDone func(kongrpc.FSGitDiffOutput, error))
 	InvalidateAllWindows()
 
-	Tx(c *ui.Context) locales.Messages
+	Tx() locales.Messages
 	AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
 	CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) CardPalette
-	MotionDisabled(c *ui.Context) bool
-	DisclosureAnim() ui.Animation
-	AnimateProgress(el ui.Element, key string, open bool, c *ui.Context) float32
-	UseTouchUI(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, standard float32) float32
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticLight(c *ui.Context)
-	TouchHapticSuccess(c *ui.Context)
 	MonoFontFamily() string
 	ScaledCardMonoFont(base float32) float32
 	DockedComposerBottomInset() float32
-	Msg() locales.Messages
 	Viewport() kit.ViewportProfile
 
 	IsRightPanelSubBlock(blockID string) bool
-	AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element)
-	RenderSelectionOverlay(c *ui.Context, root ui.Element, args SelectionOverlayArgs)
-	RenderSummaryActionButton(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, blockID string, disableMotion bool)
+	AttachSelectable(blockID string, src kit.TextSelectionSource, el ui.Element)
+	RenderSelectionOverlay(root ui.Element, args SelectionOverlayArgs)
+	RenderSummaryActionButton(p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, blockID string)
 	OpenFilePreview(blockID, serverID, rootPath, relPath string)
 	// AttachFileMenu gives a file of the list the ways to save it to the device
 	// in hand, on a right click or a long press.
-	AttachFileMenu(c *ui.Context, p kit.Palette, row ui.Element, key, serverID, rootPath, relPath string)
-	RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32)
+	AttachFileMenu(p kit.Palette, row ui.Element, key, serverID, rootPath, relPath string)
 
-	SendReviewCommentsToAgent(c *ui.Context, blockID, formattedText string) bool
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
+	SendReviewCommentsToAgent(blockID, formattedText string) bool
 }

@@ -1,8 +1,6 @@
 package media
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -12,6 +10,7 @@ import (
 
 type fakeHost struct {
 	desktop         bool
+	viewport        *kit.ViewportProfile
 	mainLive        bool
 	settingsLive    bool
 	invalidations   int
@@ -39,30 +38,24 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) Tx(_ *ui.Context) locales.Messages {
+func (f *fakeHost) Tx() locales.Messages {
 	return locales.In("en")
 }
 
 func (f *fakeHost) MonoFontFamily() string { return "monospace" }
 
-func (f *fakeHost) Viewport(c *ui.Context) kit.ViewportProfile {
-	return kit.ViewportProfile{WindowW: 1120, WindowH: 760, UsableW: 1120}
+func (f *fakeHost) Viewport() kit.ViewportProfile {
+	if f.viewport != nil {
+		return *f.viewport
+	}
+	return kit.ViewportProfile{WindowW: 1120, WindowH: 760, UsableW: 1120, WidthClass: kit.ViewportWidthExpanded}
 }
 
-func (f *fakeHost) IsDesktopPlatform() bool                              { return f.desktop }
-func (f *fakeHost) IsMainWindowLive() bool                               { return f.mainLive }
-func (f *fakeHost) IsSettingsWindowLive() bool                           { return f.settingsLive }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 { return base }
-func (f *fakeHost) UseTouchUI(_ *ui.Context) bool                        { return false }
-func (f *fakeHost) MotionDisabled(_ *ui.Context) bool                    { return true }
-func (f *fakeHost) MotionMode() kit.MotionMode                           { return kit.MotionOff }
-func (f *fakeHost) GestureSheetAnim(_ *ui.Context) ui.Animation {
-	return ui.Animation{Duration: time.Millisecond}
-}
-func (f *fakeHost) TouchHapticSelection(_ *ui.Context) {}
-func (f *fakeHost) TouchHapticLight(_ *ui.Context)     {}
-func (f *fakeHost) IsRuntimeReady() bool               { return false }
-func (f *fakeHost) InvalidateAllWindows()              { f.invalidations++ }
+func (f *fakeHost) IsDesktopPlatform() bool    { return f.desktop }
+func (f *fakeHost) IsMainWindowLive() bool     { return f.mainLive }
+func (f *fakeHost) IsSettingsWindowLive() bool { return f.settingsLive }
+func (f *fakeHost) IsRuntimeReady() bool       { return false }
+func (f *fakeHost) InvalidateAllWindows()      { f.invalidations++ }
 
 func (f *fakeHost) ReadEditorSourceBytes(_ string, _ agentproto.MediaInput) ([]byte, string, error) {
 	return nil, "", nil
@@ -100,15 +93,13 @@ func (f *fakeHost) FileSaveItems(file kit.FileToSave) []kit.ActionSheetItem {
 	return []kit.ActionSheetItem{{Label: "Download", Run: func() { f.saved = append(f.saved, file) }}}
 }
 
-func (f *fakeHost) AttachContextMenu(_ *ui.Context, _ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
+func (f *fakeHost) AttachContextMenu(_ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
 	el.ContextMenu(func(menu *ui.Menu) {
 		for _, item := range items() {
-			if menu.Item(item.Label).Chosen() {
-				item.Run()
-			}
+			menu.Item(item.Label).OnClick(item.Run)
 		}
 	})
 }
 
-func (f *fakeHost) AttachMenuButton(*ui.Context, kit.Palette, ui.Element, string, string, func() []kit.ActionSheetItem) {
+func (f *fakeHost) AttachMenuButton(kit.Palette, ui.Element, string, string, func() []kit.ActionSheetItem) {
 }

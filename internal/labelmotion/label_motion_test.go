@@ -2,9 +2,11 @@ package labelmotion
 
 import (
 	"bytes"
+	"image"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -127,127 +129,128 @@ func TestAgentSnapLabelWordBounds(t *testing.T) {
 	}
 }
 
+var (
+	restColor = style.RGBA(238, 240, 248, 0.54)
+	accent    = style.Hex("#e07a5f")
+)
+
+func running() Style {
+	return Style{Color: restColor, Shimmer: true, Highlight: AccentShimmerHighlight(true, restColor, style.Hex("#eef0f8"), accent), Glow: AccentShimmerGlow(true, accent)}
+}
+
+// The light starts at the left, reaches the right, and leaves a calm moment
+// before it comes again.
 func TestShimmerBandLuminousGlowAndCalmBreath(t *testing.T) {
-	base := ui.RGBA(238, 240, 248, 0.54)
-	accent := ui.Hex("#e07a5f")
-	hi := AccentShimmerHighlight(true, base, ui.Hex("#eef0f8"), accent)
-	glow := AccentShimmerGlow(true, accent)
-
-	var leftShadow, rightShadow ui.TextShadow
-	var leftCol, rightCol ui.Color
-	var restWeight float32
-
-	tt := ui.NewTester(func(c *ui.Context) {
-		style := Style{Shimmer: true, Highlight: hi, Glow: glow}
-		band := newAgentShimmerBand(c, "Thinking", 13.5, style)
-		if !band.active {
-			return
-		}
-		// Sample left edge ('T') vs right edge ('g') vs rest phase.
-		leftCol = band.colorAt(4, base)
-		rightCol = band.colorAt(56, base)
-		leftShadow = band.shadowAt(4)
-		rightShadow = band.shadowAt(56)
-		restWeight = max(band.weightAt(4), band.weightAt(56))
-	}, 240, 48)
-
-	// Align Tester's clock to a clean ShimmerPeriod boundary so the phase checks
-	// are deterministic regardless of wall-clock startup time.
-	if rem := time.Duration(tt.Now().UnixNano() % int64(ShimmerPeriod)); rem != 0 {
-		if rem < 0 {
-			rem += ShimmerPeriod
-		}
-		tt.Advance(ShimmerPeriod - rem)
+	const width = 60
+	at := agentShimmerBandAt(380*time.Millisecond, width, running())
+	if !at.active || at.colorAt(4, restColor) == restColor || at.shadowAt(4) == (glow{}) {
+		t.Fatal("the left side is dark 380 ms into the sweep")
 	}
-
-	// Align deterministically to 380ms into the 2000ms ShimmerPeriod regardless of
-	// wall-clock start time so the test is never timing-flaky.
-	advanceToPhase := func(target time.Duration) {
-		rem := time.Duration(tt.Now().UnixNano() % int64(ShimmerPeriod))
-		if rem < 0 {
-			rem += ShimmerPeriod
-		}
-		delta := target - rem
-		if delta <= 0 {
-			delta += ShimmerPeriod
-		}
-		tt.Advance(delta)
-		tt.Frame()
+	if g := at.shadowAt(56); g != (glow{}) {
+		t.Fatalf("the letters at the right glow already: %+v", g)
 	}
-
-	advanceToPhase(380 * time.Millisecond)
-	if leftCol == base {
-		t.Fatalf("expected left side to illuminate near 380ms")
-	}
-	if leftShadow == (ui.TextShadow{}) {
-		t.Fatalf("expected glowing TextShadow on illuminated left letters")
-	}
-	if rightShadow != (ui.TextShadow{}) {
-		t.Fatalf("expected unlit right letters to cast zero glow shadow, got %+v", rightShadow)
-	}
-	_ = rightCol
-
-	// Advance to 1860ms (inside the calm breath beat): both ends should be quiet.
-	advanceToPhase(1860 * time.Millisecond)
-	if restWeight > 0.15 {
-		t.Fatalf("expected calm resting breath near end of cycle, got peak weight %.3f", restWeight)
-	}
-
-	// RenderMorphLabel with DisableMotion must schedule zero animation frames.
-	ttOff := ui.NewTester(func(c *ui.Context) {
-		RenderMorphLabel(c, "lbl-off", "Thinking", 13.5, base, Style{
-			DisableMotion: true,
-			Shimmer:       true,
-			Highlight:     hi,
-			Glow:          glow,
-		})
-	}, 240, 48)
-	ttOff.Frame()
-	if ttOff.FramePending() {
-		t.Fatalf("RenderMorphLabel must not schedule frames when DisableMotion=true")
+	late := agentShimmerBandAt(1860*time.Millisecond, width, running())
+	if w := max(late.weightAt(4), late.weightAt(56)); w > 0.15 {
+		t.Fatalf("no calm at the end of the sweep: %.3f", w)
 	}
 }
 
-func TestShimmerRepaintsWithoutRebuilding(t *testing.T) {
-	builds := 0
-	reduceMotion := false
-	base := ui.RGBA(238, 240, 248, 0.54)
-	accent := ui.Hex("#e07a5f")
-	const label = "Working 处理中"
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		builds++
-		RenderMorphLabel(c, "running", label, 13.5, base, Style{
-			DisableMotion: reduceMotion,
-			Shimmer:       true,
-			Highlight:     AccentShimmerHighlight(true, base, ui.Hex("#eef0f8"), accent),
-			Glow:          AccentShimmerGlow(true, accent),
-		})
-	}, 240, 48, ui.TesterOptions{Now: time.Unix(0, 0)})
-	first := tt.Image()
-	initialBuilds := builds
-	tt.Advance(380 * time.Millisecond)
-	if builds != initialBuilds || bytes.Equal(first.Pix, tt.Image().Pix) {
-		t.Fatal("the shimmer should change pixels without rebuilding the label")
-	}
-	if texts := tt.Texts(); len(texts) != 1 || texts[0] != label {
-		t.Fatalf("text during shimmer = %q, want %q", texts, label)
-	}
+func show(text func() string, st func() Style) *ui.Tester {
+	return ui.NewTesterWith(func() { RenderMorphLabel("label", text, 13.5, st) }, 240, 48, ui.TesterOptions{Now: time.Unix(0, 0)})
+}
 
+func TestStillLabelAsksForNoFrames(t *testing.T) {
+	st := running()
+	st.DisableMotion = true
+	text := ui.NewSignal("Thinking for 3s")
+	tt := show(text.Get, func() Style { return st })
+	tt.Frame()
+	text.Set("Thinking for 4s")
+	tt.Frame()
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("a label without motion asks for frames")
+	}
+}
+
+// The light moves over the label, whose text stays what it is, and stands
+// still while nobody sees the window.
+func TestShimmerRunsOnlyWhereItIsSeen(t *testing.T) {
+	const text = "Working 处理中"
+	tt := show(func() string { return text }, running)
+	first := tt.Image()
+	tt.Advance(380 * time.Millisecond)
+	if bytes.Equal(first.Pix, tt.Image().Pix) {
+		t.Fatal("the light does not move")
+	}
+	if texts := tt.Texts(); len(texts) != 1 || texts[0] != text {
+		t.Fatalf("says %q, want %q", texts, text)
+	}
 	tt.SetWindowHidden(true)
 	tt.Frame()
-	if tt.FramePending() {
-		t.Fatal("the hidden label should stop requesting repaints")
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("a hidden label still asks for frames")
 	}
 	tt.SetWindowHidden(false)
-	restored := tt.Image()
+	shown := tt.Image()
 	tt.Advance(380 * time.Millisecond)
-	if bytes.Equal(restored.Pix, tt.Image().Pix) {
-		t.Fatal("the shimmer should resume after the window is shown")
+	if bytes.Equal(shown.Pix, tt.Image().Pix) {
+		t.Fatal("the light does not run again in the window shown again")
 	}
+}
 
-	reduceMotion = true
+// part is the picture of the label from x to x+w.
+func part(m *image.RGBA, x, w int) []byte {
+	var out []byte
+	for y := range m.Rect.Dy() {
+		i := m.PixOffset(x, y)
+		out = append(out, m.Pix[i:i+4*w]...)
+	}
+	return out
+}
+
+// As a second passes, the digit rolls and the words before it stand still.
+func TestDigitRollsAndWordsStandStill(t *testing.T) {
+	text := ui.NewSignal("Thinking for 3s")
+	st := Style{Color: style.RGB(20, 22, 32)}
+	tt := show(text.Get, func() Style { return st })
 	tt.Frame()
-	if tt.FramePending() {
-		t.Fatal("the label should stop requesting repaints with motion disabled")
+	const words, digit = 78, 24 // where the words end, and the room of the digit
+	before := tt.Image()
+	text.Set("Thinking for 4s")
+	tt.Frame()
+	tt.Advance(90 * time.Millisecond)
+	mid := tt.Image()
+	if !bytes.Equal(part(before, 0, words), part(mid, 0, words)) {
+		t.Error("the words moved while the digit changed")
+	}
+	if bytes.Equal(part(before, words, digit), part(mid, words, digit)) {
+		t.Error("the digit does not move")
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	after := tt.Image()
+	if fresh := show(text.Get, func() Style { return st }); !bytes.Equal(part(after, 0, 200), part(fresh.Image(), 0, 200)) {
+		t.Error("the label after its change does not look like one that says so from the start")
+	}
+	if tt.FrameRequested() {
+		t.Error("it asks for frames once it is done")
+	}
+}
+
+// The light goes on running while a digit rolls.
+func TestLightRunsThroughAChange(t *testing.T) {
+	text := ui.NewSignal("Thinking for 3s")
+	tt := show(text.Get, running)
+	tt.Advance(500 * time.Millisecond)
+	text.Set("Thinking for 4s")
+	tt.Frame()
+	tt.Advance(60 * time.Millisecond)
+	a := tt.Image()
+	tt.Advance(60 * time.Millisecond)
+	b := tt.Image()
+	if bytes.Equal(part(a, 0, 50), part(b, 0, 50)) {
+		t.Error("the light stands still over the words while the digit rolls")
 	}
 }

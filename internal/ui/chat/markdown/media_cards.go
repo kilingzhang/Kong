@@ -6,117 +6,116 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type inlineVideoCardMeta struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         Tones
-	tx            locales.Messages
-	serverID      string
-	blockID       string
-	baseDir       string
-	cardKey       string
-	title         string
-	fileName      string
-	extBadge      string
-	stageBackdrop ui.Color
-	stageH        float32
-	item          mediaItem
-	// openElsewhere opens the video in the file preview, or the browser when
-	// it is on the web; openLabel says which.
-	openElsewhere func()
-	openLabel     string
-	remoteFS      bool
-	hasErr        bool
-	disableMotion bool
+// row is the box of a card that says one thing: that a file is missing, or
+// elsewhere, or did not load.
+func (v mediaView) row(width float32) s.Attr {
+	return s.Of(s.Width(width), s.MaxWidth(s.Percent(100)), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center),
+		s.Background(v.tones.CardBg), s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder))
 }
 
-type inlineMediaCardArgs struct {
-	t        *ui.Theme
-	p        kit.Palette
-	tones    Tones
-	tx       locales.Messages
-	serverID string
-	blockID  string
-	baseDir  string
-	remoteFS bool
-	cardKey  string
-	item     mediaItem
-	// document is the whole document the card is in.
-	document func() *parser.Document
-	// serverOf returns the computer that has the file of an item in document.
-	serverOf func(item mediaItem) (serverID string, pending bool)
-	// searching says that serverID may still turn out to be another computer.
-	searching bool
-	// web is MediaBlockArgs.Web, and openLink opens a link of the document.
-	web      bool
-	openLink func(dest string)
+// pressable is the look of a card, or of a button in one, under the pointer.
+func (v mediaView) pressable() s.Attr {
+	return s.Of(s.Hover(s.Background(v.p.Hover)), s.Pressed(s.Background(v.p.Pressed)))
+}
+
+// badge is the small square with an icon that such a card begins with.
+func (v mediaView) badge(icon kit.IconRef, col, ground s.Color, look ...s.Attr) {
+	ui.Box().Style(s.Width(32), s.Height(32), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(ground)).
+		Style(look...).Children(func() { icon.StandardView(col) })
+}
+
+// words are a card's title and the line under it.
+func (v mediaView) words(title, under string, wrap bool) {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+		ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.SingleLine(true), s.Ellipsis("…"))
+		line := ui.Text(under).Style(s.FontSize(kit.FontCaption), s.TextColor(v.tones.Secondary))
+		if !wrap {
+			line.Style(s.SingleLine(true), s.Ellipsis("…"))
+		}
+	})
+}
+
+// iconButton is a square button of size with an icon, in a card's controls.
+func (v mediaView) iconButton(size, radius float32, icon kit.IconRef, col s.Color, label string, click func()) {
+	ui.ButtonBase().Label(label).Tooltip(label).OnClick(click).
+		Style(s.Width(size), s.Height(size), s.Radius(radius), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), v.pressable()).
+		Children(func() { icon.StandardView(col) })
+}
+
+// textButton is a small raised button with words.
+func (v mediaView) textButton(label string, side float32, click func()) {
+	ui.ButtonBase().Label(label).Tooltip(label).OnClick(click).
+		Style(s.Height(26), s.Padding(0, side), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(v.p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder), s.Hover(s.Background(v.p.Hover))).
+		Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontCaption), s.TextColor(v.p.Text), s.SingleLine(true))
+		})
+}
+
+// openHere opens the file of c in the file preview beside the document.
+func (v mediaView) openHere(c mediaCard) {
+	v.PauseInlineVideo()
+	v.host.OpenFilePreviewFromBlock(v.BlockID, v.BaseDir, c.item.resolved, c.serverID)
 }
 
 // loadImage loads the image item of a document whose files are on serverID.
-func (ctl *Controller) loadImage(item mediaItem, serverID, baseDir string) *ImageThumb {
+func (ctl *Controller) loadImage(item mediaItem, serverID, baseDir string) ImageThumb {
 	if item.web {
 		return ctl.host.LoadWebPicture(item.rawDest)
 	}
 	return ctl.host.LoadMarkdownImage(serverID, baseDir, item.rawDest)
 }
 
-func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCardArgs) {
-	p, tones, tx, sid, baseDir, cardKey, item :=
-		args.p, args.tones, args.tx, args.serverID, args.baseDir, args.cardKey, args.item
-	thumb := ctl.loadImage(item, sid, baseDir)
-	if thumb != nil && thumb.OK && thumb.Src != nil {
-		w, h := ui.ImageSize(thumb.Src)
-		maxW, maxH := ctl.inlineImageBounds(mc)
-		dispW, dispH := kit.FitMediaBoxSize(w, h, maxW, maxH)
-		radius := float32(8)
-		if dispW > 0 && dispH > 0 {
-			radius = min(float32(8), max(float32(3), min(dispW, dispH)*0.2))
-		}
-		img := ui.Image(mc.Key("md-img-open-"+cardKey), thumb.Src).
-			Radius(radius).Fit(ui.Contain).Cursor(ui.CursorZoomIn).
-			Role(ui.RoleImage).Label(item.alt)
-		if dispW > 0 && dispH > 0 {
-			img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(w / h)
-		} else {
-			img.MaxWidth(maxW).MaxHeight(maxH)
-		}
-		if item.title != "" {
-			img.Tooltip(item.title)
-		} else {
-			img.Tooltip(tx.AgentImagePreviewTitle())
-		}
-		borderCol := tones.CardBorder
-		if img.Hovered() {
-			borderCol = p.Accent.Alpha(0.65)
-		}
-		img.Border(1, borderCol)
-		if img.Clicked() {
-			ctl.openDocumentImage(args)
-		}
-		return
+func (v mediaView) image(c mediaCard) {
+	thumb := live.Read(func() ImageThumb { return v.loadImage(c.item, c.serverID, v.BaseDir) })
+	searching := c.searching && thumb.Failure == kit.ImageFailureMissing
+	switch {
+	case thumb.OK && thumb.Src != nil:
+		v.picture(c, thumb.Src)
+	case !thumb.Loading && !searching && thumb.Failure != kit.ImageFailureNone:
+		v.failedImage(c, thumb.Failure)
+	default:
+		v.imageToCome(c, searching || thumb.Loading)
 	}
-	label := imageLabel(item)
-	searching := args.searching && thumb != nil && thumb.Failure == kit.ImageFailureMissing
-	if thumb != nil && !thumb.Loading && !searching && thumb.Failure != kit.ImageFailureNone {
-		ctl.renderFailedImageCard(mc, args, label, thumb.Failure)
-		return
+}
+
+func (v mediaView) picture(c mediaCard, src ui.ImageSource) {
+	tip := c.item.title
+	if tip == "" {
+		tip = v.tx.AgentImagePreviewTitle()
 	}
-	isLoading := searching || thumb != nil && thumb.Loading
-	ph := ui.Row(mc.Key("md-img-ph-"+cardKey)).Padding(6, 10).Radius(6).Gap(6).AlignItems(ui.Center).
-		Background(tones.CardBg).Border(0.5, tones.CardBorder)
-	ph.Role(ui.RoleImage).Label(item.alt)
-	ph.Children(func() {
-		if isLoading {
-			kit.RenderPixelOrbitSpinner(mc, 14, args.t.Dark, p, ctl.host.MotionDisabled(mc))
-		}
-		ui.Text(mc, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-	})
+	w, h := ui.ImageSize(src)
+	ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Key("md-img-open-"+c.key).
+		Role(ui.RoleImage).Label(c.item.alt).Tooltip(tip).
+		OnClick(func() { v.openImage(c.item) }).
+		Style(s.Cursor(s.CursorZoomIn), s.BorderWidth(1), s.BorderColor(v.tones.CardBorder), kit.Hovered(s.BorderColor(v.p.Accent.Alpha(0.65))),
+			live.Style(func() s.Attr {
+				maxW, maxH := v.inlineImageBounds()
+				dispW, dispH := kit.FitMediaBoxSize(w, h, maxW, maxH)
+				if dispW <= 0 || dispH <= 0 {
+					return s.Of(s.MaxWidth(maxW), s.MaxHeight(maxH), s.Radius(8))
+				}
+				return s.Of(s.Width(dispW), s.MaxWidth(s.Percent(100)), s.Height(s.Auto), s.MaxHeight(dispH), s.AspectRatio(w/h),
+					s.Radius(min(8, max(3, min(dispW, dispH)*0.2))))
+			}))
+}
+
+// imageToCome is the name of an image that loads, or that Kong does not load.
+func (v mediaView) imageToCome(c mediaCard, loading bool) {
+	ui.Row().Role(ui.RoleImage).Label(c.item.alt).
+		Style(s.Padding(6, 10), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Background(v.tones.CardBg), s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder)).
+		Children(func() {
+			if loading {
+				kit.RenderPixelOrbitSpinner(14, kit.IsDark(), v.p, kit.MotionContextDisabled())
+			}
+			ui.Text(imageLabel(c.item)).Style(s.FontSize(kit.FontLabel), s.TextColor(v.tones.Secondary), s.SingleLine(true), s.Ellipsis("…"))
+		})
 }
 
 func imageLabel(item mediaItem) string {
@@ -129,13 +128,13 @@ func imageLabel(item mediaItem) string {
 	return kit.RemotePathBase(item.rawDest)
 }
 
-// openDocumentImage previews the clicked image among all its document shows.
-func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
-	d := args.document()
+// openImage previews the clicked image among all its document shows.
+func (v mediaView) openImage(clicked mediaItem) {
+	d := v.document()
 	var images []PreviewImage
 	index := -1
 	for block := 1; block < d.Len(); block++ {
-		items, ok := ctl.extractMediaParagraph(d, block, args.baseDir, args.remoteFS, args.web)
+		items, ok := v.extractMediaParagraph(d, block, v.BaseDir, true, v.Web)
 		if !ok {
 			continue
 		}
@@ -143,653 +142,524 @@ func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
 			if item.kind != MediaImage {
 				continue
 			}
-			if index < 0 && item.rawDest == args.item.rawDest && item.alt == args.item.alt {
+			if index < 0 && item.rawDest == clicked.rawDest && item.alt == clicked.alt {
 				index = len(images)
 			}
-			images = append(images, PreviewImage{Label: imageLabel(item), Load: func() *ImageThumb {
-				server, _ := args.serverOf(item)
-				return ctl.loadImage(item, server, args.baseDir)
+			images = append(images, PreviewImage{Label: imageLabel(item), Load: func() ImageThumb {
+				server, _ := v.serverOf(item)
+				return v.loadImage(item, server, v.BaseDir)
 			}})
 		}
 	}
 	if index >= 0 {
-		ctl.host.OpenImagePreview(images, index)
+		v.host.OpenImagePreview(images, index)
 	}
 }
 
-// renderFailedImageCard says which picture failed and why, and loads it again
-// when tapped.
-func (ctl *Controller) renderFailedImageCard(mc *ui.Context, args inlineMediaCardArgs, label string, failure kit.ImageFailure) {
-	p, tones, tx := args.p, args.tones, args.tx
-	reason := failure.Text(tx)
-	touch := kit.UsesTouchControls(mc)
+// failedImage says which picture failed and why, and loads it again when
+// tapped.
+func (v mediaView) failedImage(c mediaCard, failure kit.ImageFailure) {
+	label, reason := imageLabel(c.item), failure.Text(v.tx)
 	buttonH := float32(28)
-	if touch {
+	if kit.UsesTouchControls() {
 		buttonH = 36
 	}
-	card := ui.ButtonBase(mc.Key("md-img-failed-"+args.cardKey)).
-		Width(440).MaxWidthPercent(100).Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-		Background(tones.CardBg).Border(0.5, tones.CardBorder).
-		Label(tx.AgentRetryAction() + ": " + label + ". " + reason)
-	if card.Pressed() {
-		card.Background(p.Pressed)
-	} else if card.Hovered() {
-		card.Background(p.Hover)
+	ui.ButtonBase().Key("md-img-failed-"+c.key).Label(v.tx.AgentRetryAction()+": "+label+". "+reason).
+		Style(v.row(440), v.pressable()).
+		OnClick(func() {
+			if c.item.web {
+				v.host.RetryWebPicture(c.item.rawDest)
+			} else {
+				v.host.RetryMarkdownImage(c.serverID, v.BaseDir, c.item.rawDest)
+			}
+		}).
+		Children(func() {
+			v.badge(kit.AgentVisionIcon, v.tones.Secondary, v.p.SurfaceRaised, s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder))
+			v.words(label, reason, true)
+			ui.Row().Style(s.Height(buttonH), s.Padding(0, 11), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(v.p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(v.p.BorderStrong)).Children(func() {
+				kit.RefreshIcon.StandardView(v.p.Text)
+				ui.Text(v.tx.AgentRetryAction()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.SingleLine(true))
+			})
+		})
+}
+
+// videoCard is a video with what its card says about it and does with it.
+type videoCard struct {
+	mediaView
+	mediaCard
+	title, fileName string
+	// open opens the video in the file preview, or in the browser when it is
+	// on the web. openLabel says which.
+	open      func()
+	openLabel string
+	backdrop  s.Color
+}
+
+func (v mediaView) video(c mediaCard) {
+	card := videoCard{mediaView: v, mediaCard: c, fileName: kit.RemotePathBase(c.item.resolved), title: c.item.alt,
+		open: func() { v.openHere(c) }, openLabel: v.tx.FilePreviewOpenSplit(), backdrop: s.RGBA(18, 20, 27, 0.96)}
+	if kit.IsDark() {
+		card.backdrop = s.RGBA(12, 14, 20, 1)
 	}
-	card.OnClick(func() {
-		if args.item.web {
-			ctl.host.RetryWebPicture(args.item.rawDest)
-		} else {
-			ctl.host.RetryMarkdownImage(args.serverID, args.baseDir, args.item.rawDest)
+	if c.item.web {
+		card.fileName, card.openLabel = kit.WebAddressFile(c.item.resolved), v.tx.AgentOpenURL()
+		card.open = func() {
+			v.PauseInlineVideo()
+			if v.openLink != nil {
+				v.openLink(c.item.resolved)
+			}
 		}
-		mc.Services().Invalidate()
-	})
-	card.Children(func() {
-		ui.Box(mc).Size(32, 32).Radius(8).Center().Shrink(0).
-			Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Children(func() {
-			kit.AgentVisionIcon.StandardView(mc, tones.Secondary)
-		})
-		ui.Column(mc).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(mc, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Text(mc, reason).FontSize(kit.FontCaption).TextColor(tones.Secondary)
-		})
-		ui.Row(mc).Height(buttonH).Padding(0, 11).Radius(6).Gap(6).Center().Shrink(0).
-			Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Children(func() {
-			kit.RefreshIcon.StandardView(mc, p.Text)
-			ui.Text(mc, tx.AgentRetryAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-		})
+	}
+	if card.title == "" {
+		card.title = card.fileName
+	}
+	switch {
+	case c.remote:
+		card.elsewhere()
+	case !c.item.exists:
+		card.missing()
+	default:
+		card.here()
+	}
+}
+
+func (v videoCard) missing() {
+	ui.Row().Style(v.row(440)).Children(func() {
+		v.badge(kit.FileVideoIcon, v.tones.Secondary, v.p.SurfaceRaised, s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder))
+		v.words(v.title, v.tx.FilePreviewNotFoundTitle()+" · "+v.fileName, false)
 	})
 }
 
-func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVideoCardMeta) bool {
-	p, tones, tx := m.p, m.tones, m.tx
-	cardKey, title, fileName, remoteFS := m.cardKey, m.title, m.fileName, m.remoteFS
-	item, openElsewhere := m.item, m.openElsewhere
-	// Missing local file: show a clear compact card instead of a broken placeholder chip.
-	if !remoteFS && !item.exists {
-		card := ui.Row(c.Key("md-video-missing-"+cardKey)).
-			Width(440).MaxWidthPercent(100).Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-			Background(tones.CardBg).Border(0.5, tones.CardBorder)
-		card.Children(func() {
-			ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
-				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Children(func() {
-				kit.FileVideoIcon.StandardView(c, tones.Secondary)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			})
+// elsewhere is the card of a video on another computer, which the file preview
+// plays.
+func (v videoCard) elsewhere() {
+	ui.ButtonBase().Key("md-video-remote-"+v.mediaCard.key).Label(v.title).Tooltip(v.tx.FilePreviewOpenSplit()).OnClick(v.open).
+		Style(v.row(440), v.pressable()).
+		Children(func() {
+			v.badge(kit.FileVideoIcon, v.p.Accent, v.p.AccentContainer)
+			v.words(v.title, v.fileName, false)
+			kit.ExternalOpenIcon.StandardView(v.tones.Secondary).Style(s.NoShrink(true))
 		})
-		return true
-	}
-
-	// Remote filesystem video: open in the split file preview on click.
-	if remoteFS {
-		card := ui.ButtonBase(c.Key("md-video-remote-"+cardKey)).
-			Width(440).MaxWidthPercent(100).Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-			Background(tones.CardBg).Border(0.5, tones.CardBorder).
-			Label(title).Tooltip(tx.FilePreviewOpenSplit())
-		if card.Pressed() {
-			card.Background(p.Pressed)
-		} else if card.Hovered() {
-			card.Background(p.Hover)
-		}
-		card.OnClick(openElsewhere)
-		card.Children(func() {
-			ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
-				Background(p.AccentContainer).Children(func() {
-				kit.FileVideoIcon.StandardView(c, p.Accent)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			})
-			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
-		})
-		return true
-	}
-
-	return false
 }
 
-func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMeta, iv *InlineVideoState) {
-	p, tones, tx := m.p, m.tones, m.tx
-	cardKey, title, blockID, baseDir := m.cardKey, m.title, m.blockID, m.baseDir
-	stageH, stageBackdrop, item, openElsewhere := m.stageH, m.stageBackdrop, m.item, m.openElsewhere
-	player := iv.Player
-	if player.Err() != nil {
-		ui.Row(c).FillWidth().Padding(12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewVideoError()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			})
-			openBtn := ui.ButtonBase(c.Key("md-video-err-split-"+cardKey)).Height(26).Padding(0, 9).Radius(6).Center().
-				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Label(m.openLabel)
-			if openBtn.Hovered() {
-				openBtn.Background(p.Hover)
-			}
-			openBtn.OnClick(openElsewhere)
-			openBtn.Children(func() {
-				ui.Text(c, m.openLabel).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
-			})
-		})
-		return
+// state returns the inline player where it is this card's.
+func (v videoCard) state() *InlineVideoState {
+	if iv := &v.InlineVideo; iv.Key == v.mediaCard.key && iv.Path == v.item.resolved {
+		return iv
 	}
-
-	ready := player.Ready()
-	buffering := player.Buffering()
-	playing := player.Playing()
-	if !ready || buffering {
-		c.After(kit.FilePreviewVideoPollDelay)
-	}
-
-	stage := ui.ButtonBase(c.Key("md-video-stage-" + cardKey)).
-		FillWidth().Height(stageH).Clip().Background(stageBackdrop).
-		Label(title)
-	openLightbox := func() {
-		ctl.host.OpenVideoPreview(VideoPreviewRequest{
-			Title: title, Path: item.resolved, ModTime: item.modTime, Size: item.size,
-			BlockID: blockID, BaseDir: baseDir, Borrowed: player, FromInline: true,
-		})
-	}
-	inLightbox := ctl.host.IsVideoPlayerInLightbox(player)
-	stage.OnClick(func() {
-		if inLightbox || !ready {
-			return
-		}
-		if player.Playing() {
-			player.Pause()
-		} else {
-			ctl.host.StopAudioPlayback()
-			ctl.host.PauseExplorerVideoPreviews()
-			player.Play()
-		}
-		c.Services().Invalidate()
-	})
-	if stage.DoubleClicked() && !inLightbox {
-		openLightbox()
-	}
-	stage.Children(func() {
-		if !inLightbox {
-			ui.Video(c, player).Fill().Fit(ui.Contain)
-		}
-		if inLightbox {
-			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-				kit.RDFullScreenIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.72))
-				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
-			})
-		} else if !ready || buffering {
-			kit.RenderVideoWaiting(c, tx, buffering, "")
-		} else if !playing {
-			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
-				ui.Box(c).Size(44, 44).Radius(22).Center().
-					Background(ui.RGBA(12, 14, 20, 0.62)).Border(1, ui.RGBA(255, 255, 255, 0.24)).Children(func() {
-					kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
-				})
-			})
-		}
-	})
-
-	ctl.renderActiveVideoControls(c, m, iv, openLightbox)
+	return nil
 }
 
-func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCardMeta, iv *InlineVideoState, openLightbox func()) {
-	p, tx, cardKey, disableMotion, openElsewhere := m.p, m.tx, m.cardKey, m.disableMotion, m.openElsewhere
-	player := iv.Player
-	ready := player.Ready()
-	playing := player.Playing()
-	pos := player.Position()
-	dur := player.Duration()
-	muted := player.Muted()
-	loop := player.Loop()
-	mono := ctl.host.MonoFontFamily()
-	monoSize := ctl.host.ScaledCardMonoFont(kit.FontCaption)
+func (v videoCard) player() *ui.VideoPlayer {
+	if iv := v.state(); iv != nil {
+		return iv.Player
+	}
+	return nil
+}
 
-	controls := ui.Row(c.Key("md-video-controls-"+cardKey)).
-		FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center)
-	controls.Children(func() {
-		playLabel := tx.FilePreviewVideoPlay()
-		playIcon := kit.PlayIcon
-		if playing {
-			playLabel = tx.FilePreviewVideoPause()
-			playIcon = kit.PauseIcon
+// size is the width of the card and the height of the picture in it.
+func (v videoCard) size() (cardW, stageH float32) {
+	maxW, maxH := v.inlineVideoBounds()
+	if player := v.player(); player != nil && player.Err() == nil {
+		vw, vh := player.Size()
+		return SizeInlineVideoCard(vw, vh, maxW, maxH)
+	}
+	return min(maxW, InlineMarkdownVideoIdleMaxWidth), min(InlineMarkdownVideoIdleStageHeight, maxH)
+}
+
+// here is the card of a video this device plays: a player opens when the user
+// first plays it.
+func (v videoCard) here() {
+	live.Sync(func() {
+		if v.player() != nil && !v.InlineVideo.ModTime.Equal(v.item.modTime) {
+			v.CloseInlineVideo() // the file was written anew
 		}
-		playBg, playFg := p.Accent, p.AccentOnSolid
-		if !ready {
-			playBg, playFg = p.SurfaceRaised, p.Muted
-		}
-		playBtn := ui.ButtonBase(c.Key("md-video-play-"+cardKey)).
-			Size(28, 28).Radius(14).Center().Shrink(0).
-			Background(playBg).Label(playLabel).Tooltip(playLabel).Disabled(!ready)
-		if ready {
-			if playBtn.Pressed() {
-				playBtn.Background(p.Accent.Alpha(0.84))
-				if !disableMotion && !kit.UsesTouchControls(c) {
-					playBtn.Scale(0.95, 0.95)
-				}
-			} else if playBtn.Hovered() {
-				playBtn.Background(p.Accent.Alpha(0.92))
-			}
-		}
-		playBtn.Children(func() {
-			iconEl := playIcon.StandardView(c, playFg)
-			if !playing {
-				iconEl.Translate(0.5, 0)
-			}
-		})
-		playBtn.OnClick(func() {
-			if !ready {
+	})
+	cardW, stageH := live.Two(v.size)
+	ui.Column().Style(s.Width(cardW), s.MaxWidth(s.Percent(100)), s.Radius(12), s.Overflow(s.Clip),
+		s.Background(v.tones.CardBg), s.BorderWidth(0.5), s.BorderColor(v.tones.CardBorder)).Children(func() {
+		live.From(v.player, func(player *ui.VideoPlayer) {
+			if player == nil {
+				v.idle(stageH)
 				return
 			}
-			if player.Playing() {
-				player.Pause()
-			} else {
-				ctl.host.StopAudioPlayback()
-				ctl.host.PauseExplorerVideoPreviews()
-				player.Play()
-			}
-			c.Services().Invalidate()
+			ui.Show(func() bool { return player.Err() != nil }, v.broken, func() {
+				v.stage(player, stageH)
+				v.controls(player)
+			})
 		})
-
-		ui.Text(c, kit.FormatMediaClock(pos)).Font(mono).FontSize(monoSize).
-			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-		scrub := ui.ButtonBase(c.Key("md-video-scrub-" + cardKey)).
-			Grow(1).MinWidth(36).Height(20).Radius(6).
-			Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
-		scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
-			player.Seek(time.Duration(float64(dur) * frac))
-		})
-		// The exit transition can paint this scrubber after the element expires.
-		showThumb := scrub.Hovered() || playing || scrubbing
-		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
-			trackH := float32(4)
-			ty := r.Y + (r.H-trackH)*0.5
-			pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.9), 2)
-			var frac float32
-			if dur > 0 {
-				frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
-			}
-			if frac > 0 {
-				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
-			}
-			if showThumb {
-				kx := r.X + r.W*frac - 4.5
-				ky := r.Y + r.H*0.5 - 4.5
-				pt.Fill(ui.Rect{X: kx, Y: ky, W: 9, H: 9}, p.Accent, 4.5)
-			}
-		})
-
-		ui.Text(c, kit.FormatMediaClock(dur)).Font(mono).FontSize(monoSize).
-			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-		muteLabel := tx.FilePreviewVideoMute()
-		if muted {
-			muteLabel = tx.FilePreviewVideoUnmute()
-		}
-		muteBtn := ui.ButtonBase(c.Key("md-video-mute-"+cardKey)).
-			Size(26, 26).Radius(6).Center().Shrink(0).Label(muteLabel).Tooltip(muteLabel)
-		kit.StyleMediaToggle(p, muteBtn, muted)
-		muteBtn.Children(func() {
-			icon := kit.SpeakerLoudIcon
-			if muted {
-				icon = kit.SpeakerMutedIcon
-			}
-			icon.StandardView(c, p.Muted)
-		})
-		muteBtn.OnClick(func() {
-			iv.Muted = !player.Muted()
-			player.SetMuted(iv.Muted)
-		})
-
-		loopBtn := ui.ButtonBase(c.Key("md-video-loop-"+cardKey)).
-			Size(26, 26).Radius(6).Center().Shrink(0).Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
-		kit.StyleMediaToggle(p, loopBtn, loop)
-		loopBtn.Children(func() {
-			kit.LoopIcon.StandardView(c, p.Muted)
-		})
-		loopBtn.OnClick(func() {
-			iv.Loop = !player.Loop()
-			player.SetLoop(iv.Loop)
-		})
-
-		fsBtn := ui.ButtonBase(c.Key("md-video-lightbox-"+cardKey)).
-			Size(26, 26).Radius(7).Center().Shrink(0).Label(tx.MdVideoPreviewOpen()).Tooltip(tx.MdVideoPreviewOpen())
-		if fsBtn.Pressed() {
-			fsBtn.Background(p.Pressed)
-		} else if fsBtn.Hovered() {
-			fsBtn.Background(p.Hover)
-		}
-		fsBtn.Children(func() {
-			kit.RDFullScreenIcon.StandardView(c, p.Muted)
-		})
-		fsBtn.OnClick(openLightbox)
-
-		splitBtn := ui.ButtonBase(c.Key("md-video-split-"+cardKey)).
-			Size(26, 26).Radius(6).Center().Shrink(0).Label(m.openLabel).Tooltip(m.openLabel)
-		if splitBtn.Pressed() {
-			splitBtn.Background(p.Pressed)
-		} else if splitBtn.Hovered() {
-			splitBtn.Background(p.Hover)
-		}
-		splitBtn.Children(func() {
-			kit.ExternalOpenIcon.StandardView(c, p.Muted)
-		})
-		splitBtn.OnClick(openElsewhere)
 	})
 }
 
-func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta) {
-	p, tones, tx := m.p, m.tones, m.tx
-	cardKey, title, fileName, extBadge := m.cardKey, m.title, m.fileName, m.extBadge
-	blockID, baseDir, stageH, stageBackdrop := m.blockID, m.baseDir, m.stageH, m.stageBackdrop
-	item, hasErr, disableMotion, openElsewhere := m.item, m.hasErr, m.disableMotion, m.openElsewhere
-	mono := ctl.host.MonoFontFamily()
-	runtimeReady := ctl.host.RuntimeReady()
+func (v videoCard) broken() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10), s.Align(s.Center)).Children(func() {
+		kit.StatusErrorIcon.StandardView(v.p.Danger).Style(s.NoShrink(true))
+		v.words(v.title, v.tx.FilePreviewVideoError(), false)
+		v.textButton(v.openLabel, 9, v.open)
+	})
+}
 
-	// Idle video card (0 AVPlayers allocated until user clicks Play).
-	stage := ui.ButtonBase(c.Key("md-video-poster-" + cardKey)).
-		FillWidth().Height(stageH).Clip().Background(stageBackdrop).
-		Label(tx.FilePreviewVideoPlay() + ": " + title).Tooltip(tx.FilePreviewVideoPlay())
-	stage.OnClick(func() {
-		if runtimeReady {
-			ctl.toggleInlineVideo(cardKey, item.resolved, item.modTime)
-		} else {
-			openElsewhere()
+// playPause plays player, for which all else that plays stops, or pauses it.
+func (v videoCard) playPause(player *ui.VideoPlayer) {
+	if !player.Ready() {
+		return
+	}
+	if player.Playing() {
+		player.Pause()
+		return
+	}
+	v.host.StopAudioPlayback()
+	v.host.PauseExplorerVideoPreviews()
+	player.Play()
+}
+
+// openLarge moves player, or a new one, to the large preview.
+func (v videoCard) openLarge(player *ui.VideoPlayer) {
+	v.host.OpenVideoPreview(VideoPreviewRequest{
+		Title: v.title, Path: v.item.resolved, ModTime: v.item.modTime, Size: v.item.size,
+		BlockID: v.BlockID, BaseDir: v.BaseDir, Borrowed: player, FromInline: player != nil,
+	})
+}
+
+// overStage is a layer over the picture that lets presses through.
+func overStage(what func()) {
+	ui.Column().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).
+		IgnoreInput(true).Children(what)
+}
+
+// playCircle is the round play mark in the middle of a picture.
+func playCircle(size float32, look ...s.Attr) ui.Element {
+	return ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.24))).
+		Style(look...).Children(func() {
+		kit.PlayIcon.StandardView(s.RGBA(255, 255, 255, 0.96)).Style(s.X(1))
+	})
+}
+
+func (v videoCard) stage(player *ui.VideoPlayer, height func() float32) {
+	inPreview := live.Of(func() bool { return v.host.IsVideoPlayerInLightbox(player) })
+	twice := false
+	stage := ui.ButtonBase().Key("md-video-stage-"+v.mediaCard.key).Label(v.title).
+		Style(s.Width(s.Fill), s.Height(height), s.Overflow(s.Clip), s.Background(v.backdrop)).
+		OnClick(func() {
+			if inPreview() {
+				return
+			}
+			v.playPause(player)
+			if twice {
+				v.openLarge(player)
+			}
+		})
+	stage.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			twice = ev.Clicks == 2
 		}
 	})
 	stage.Children(func() {
-		// Format badge at top-left.
-		ui.Row(c).Absolute().Left(10).Top(10).Padding(2, 7).Radius(6).Gap(4).AlignItems(ui.Center).
-			Background(ui.RGBA(255, 255, 255, 0.10)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
-			IgnoreInput(true).Children(func() {
-			kit.FileVideoIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.84))
-			ui.Text(c, extBadge).Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).
-				TextColor(ui.RGBA(255, 255, 255, 0.88)).SingleLine()
-		})
-
-		// Centered play affordance.
-		ui.Box(c).Fill().Center().IgnoreInput(true).Children(func() {
-			playCircleBg := ui.RGBA(255, 255, 255, 0.16)
-			if stage.Pressed() {
-				playCircleBg = p.Accent.Alpha(0.88)
-			} else if stage.Hovered() {
-				playCircleBg = p.Accent
-			}
-			circle := ui.Box(c).Size(48, 48).Radius(24).Center().
-				Background(playCircleBg).Border(1, ui.RGBA(255, 255, 255, 0.24))
-			if stage.Pressed() && !disableMotion {
-				circle.Scale(0.94, 0.94)
-			}
-			circle.Children(func() {
-				kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
+		live.Show(inPreview, func() {
+			overStage(func() {
+				kit.RDFullScreenIcon.StandardView(s.RGBA(255, 255, 255, 0.72))
+				ui.Text(v.tx.MdVideoPreviewTitle()).Style(s.FontSize(kit.FontLabel), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true))
 			})
-		})
-	})
-
-	footer := ui.Row(c.Key("md-video-footer-"+cardKey)).
-		FillWidth().Padding(9, 12).Gap(8).AlignItems(ui.Center)
-	footer.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-			meta := fileName
-			if item.size > 0 {
-				if title != fileName {
-					meta = fmt.Sprintf("%s · %s", fileName, kit.FormatByteSize(item.size))
-				} else {
-					meta = kit.FormatByteSize(item.size)
+		}, func() {
+			ui.Video(player).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+			ui.DynamicOn(func() string {
+				switch {
+				case player.Buffering() || !player.Ready():
+					return "waiting"
+				case !player.IsPlaying():
+					return "paused"
 				}
-			}
-			if hasErr {
-				meta = tx.FilePreviewVideoError()
-			}
-			if meta != "" {
-				ui.Text(c, meta).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			}
-		})
-
-		if hasErr && runtimeReady && !item.web {
-			extBtn := ui.ButtonBase(c.Key("md-video-ext-"+cardKey)).
-				Height(26).Padding(0, 8).Radius(6).Center().Shrink(0).
-				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).
-				Label(tx.FilePreviewOpenExternal()).Tooltip(tx.FilePreviewOpenExternal())
-			if extBtn.Hovered() {
-				extBtn.Background(p.Hover)
-			}
-			extBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
-			})
-			extBtn.OnClick(func() {
-				go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(item.resolved)
-			})
-		}
-
-		fsBtn := ui.ButtonBase(c.Key("md-video-open-lightbox-"+cardKey)).
-			Size(28, 28).Radius(7).Center().Shrink(0).
-			Label(tx.MdVideoPreviewOpen()).Tooltip(tx.MdVideoPreviewOpen())
-		if fsBtn.Pressed() {
-			fsBtn.Background(p.Pressed)
-		} else if fsBtn.Hovered() {
-			fsBtn.Background(p.Hover)
-		}
-		fsBtn.Children(func() {
-			kit.RDFullScreenIcon.StandardView(c, tones.Secondary)
-		})
-		fsBtn.OnClick(func() {
-			ctl.host.OpenVideoPreview(VideoPreviewRequest{
-				Title: title, Path: item.resolved, ModTime: item.modTime, Size: item.size,
-				BlockID: blockID, BaseDir: baseDir,
+				return ""
+			}, func(state string) {
+				switch state {
+				case "waiting":
+					kit.RenderVideoWaiting(v.tx, player.Buffering, nil)
+				case "paused":
+					overStage(func() { playCircle(44, s.Background(s.RGBA(12, 14, 20, 0.62))) })
+				}
 			})
 		})
-
-		splitBtn := ui.ButtonBase(c.Key("md-video-open-split-"+cardKey)).
-			Size(28, 28).Radius(7).Center().Shrink(0).
-			Label(m.openLabel).Tooltip(m.openLabel)
-		if splitBtn.Pressed() {
-			splitBtn.Background(p.Pressed)
-		} else if splitBtn.Hovered() {
-			splitBtn.Background(p.Hover)
-		}
-		splitBtn.Children(func() {
-			kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
-		})
-		splitBtn.OnClick(openElsewhere)
 	})
 }
 
-func (ctl *Controller) renderInlineVideoCard(c *ui.Context, args inlineMediaCardArgs) {
-	t, p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
-		args.t, args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
-	fileName := kit.RemotePathBase(item.resolved)
-	if item.web {
-		fileName = kit.WebAddressFile(item.resolved)
-	}
-	title := item.alt
-	if title == "" {
-		title = fileName
-	}
-	extBadge := strings.ToUpper(strings.TrimPrefix(kit.RemotePathExt(fileName), "."))
-	if extBadge == "" {
-		extBadge = "VIDEO"
-	}
-	openElsewhere, openLabel := func() {
-		ctl.PauseInlineVideo()
-		ctl.host.OpenFilePreviewFromBlock(blockID, baseDir, item.resolved, serverID)
-		c.Services().Invalidate()
-	}, tx.FilePreviewOpenSplit()
-	if item.web {
-		openLabel = tx.AgentOpenURL()
-		openElsewhere = func() {
-			ctl.PauseInlineVideo()
-			if args.openLink != nil {
-				args.openLink(item.resolved)
+// playButton is the round button that plays and pauses, whose icon is in offCol
+// while off holds.
+func (v mediaView) playButton(size float32, icon func() kit.IconRef, label func() string, off func() bool, offCol s.Color, click func()) ui.Element {
+	btn := ui.ButtonBase().Label(label).Tooltip(label).Disabled(off).OnClick(click).
+		Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(v.p.Accent),
+			s.Hover(s.Background(v.p.Accent.Alpha(0.92))), s.Pressed(s.Background(v.p.Accent.Alpha(0.84))))
+	return btn.Children(func() {
+		ui.DynamicOn(icon, func(icon kit.IconRef) {
+			mark := icon.StandardView(func() s.Color {
+				if off() {
+					return offCol
+				}
+				return v.p.AccentOnSolid
+			})
+			if icon == kit.PlayIcon {
+				mark.Style(s.X(0.5))
 			}
-		}
-	}
-	meta := inlineVideoCardMeta{
-		t: t, p: p, tones: tones, tx: tx,
-		serverID: serverID, blockID: blockID, baseDir: baseDir,
-		cardKey: cardKey, title: title, fileName: fileName, extBadge: extBadge,
-		item: item, openElsewhere: openElsewhere, openLabel: openLabel, remoteFS: remoteFS,
-	}
-	if ctl.renderMissingOrRemoteVideoCard(c, meta) {
-		return
-	}
-
-	iv := &ctl.InlineVideo
-	if iv.Key == cardKey && iv.Path == item.resolved && iv.Player != nil && !iv.ModTime.Equal(item.modTime) {
-		ctl.CloseInlineVideo()
-	}
-	isActive := iv.Key == cardKey && iv.Path == item.resolved && iv.Player != nil
-	meta.hasErr = iv.Key == cardKey && iv.Path == item.resolved && iv.ErrMsg != ""
-	meta.disableMotion = ctl.host.MotionDisabled(c)
-	meta.stageBackdrop = ui.RGBA(12, 14, 20, 1)
-	if !t.Dark {
-		meta.stageBackdrop = ui.RGBA(18, 20, 27, 0.96)
-	}
-	maxVideoW, maxStageH := ctl.inlineVideoBounds(c)
-	cardW := min(maxVideoW, InlineMarkdownVideoIdleMaxWidth)
-	meta.stageH = min(InlineMarkdownVideoIdleStageHeight, maxStageH)
-	if isActive && iv.Player.Err() == nil {
-		vw, vh := iv.Player.Size()
-		cardW, meta.stageH = SizeInlineVideoCard(vw, vh, maxVideoW, maxStageH)
-	}
-
-	card := ui.Column(c.Key("md-video-card-"+cardKey)).
-		Width(cardW).MaxWidthPercent(100).Radius(12).Clip().
-		Background(tones.CardBg).Border(0.5, tones.CardBorder)
-	card.Children(func() {
-		if isActive {
-			ctl.renderActiveVideoCard(c, meta, iv)
-			return
-		}
-		ctl.renderIdleVideoCard(c, meta)
+		})
 	})
 }
 
-func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCardArgs) {
-	p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
-		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
-	isDataURI := len(item.resolved) >= 11 && strings.EqualFold(item.resolved[:11], "data:audio/")
+// clock is a time of a video in the controls.
+func (v mediaView) clock(at func() string, look ...s.Attr) {
+	ui.Text(at).Style(v.mono, s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true)).Style(look...)
+}
+
+// seekBar shows how far something played, and goes where it is pressed or
+// dragged.
+type seekBar struct {
+	// thick is the height of the line, in ground until where it played.
+	thick  float32
+	ground s.Color
+	on     func() bool
+	// at is the part played, from 0 to 1.
+	at   func() float32
+	seek func(part float64)
+	// knob, when set, tells whether a knob marks the place.
+	knob func(over, dragged bool) bool
+}
+
+func (v mediaView) seekBar(b seekBar, look ...s.Attr) {
+	bar := ui.ButtonBase().Label(v.tx.FilePreviewVideoSeek()).Disabled(func() bool { return !b.on() }).Style(look...)
+	dragged := kit.BindScrubberDrag(bar, b.on, b.seek)
+	over := kit.Over(bar)
+	at := ui.NewMemo(func() float32 { return max(0, min(1, b.at())) })
+	knob := ui.NewMemo(func() bool { return b.knob != nil && b.knob(over(), dragged()) })
+	ui.Watch(func() [2]any { return [2]any{at.Get(), knob.Get()} }, func(_, _ [2]any) { bar.Repaint() })
+	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+		y, until := r.Y+(r.H-b.thick)/2, r.W*at.Peek()
+		pt.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: b.thick}, b.ground, 2)
+		if until > 0 {
+			pt.Fill(ui.Rect{X: r.X, Y: y, W: until, H: b.thick}, v.p.Accent, 2)
+		}
+		if knob.Peek() {
+			pt.Fill(ui.Rect{X: r.X + until - 4.5, Y: r.Y + r.H/2 - 4.5, W: 9, H: 9}, v.p.Accent, 4.5)
+		}
+	})
+}
+
+// played is the part of dur before pos.
+func played(pos, dur time.Duration) float32 {
+	if dur <= 0 {
+		return 0
+	}
+	return float32(pos.Seconds() / dur.Seconds())
+}
+
+func (v videoCard) controls(player *ui.VideoPlayer) {
+	tx := v.tx
+	either := func(on func() bool, yes, no string) func() string {
+		return func() string {
+			if on() {
+				return yes
+			}
+			return no
+		}
+	}
+	muted := live.Of(player.Muted)
+	timeLook := s.Of(s.FontSize(live.Read(func() float32 { return v.host.ScaledCardMonoFont(kit.FontCaption) })), s.TextColor(v.p.Muted))
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
+		play := v.playButton(28, func() kit.IconRef {
+			if player.IsPlaying() {
+				return kit.PauseIcon
+			}
+			return kit.PlayIcon
+		}, either(player.IsPlaying, tx.FilePreviewVideoPause(), tx.FilePreviewVideoPlay()), func() bool { return !player.Ready() }, v.p.Muted, func() { v.playPause(player) }).
+			Style(s.Disabled(s.Background(v.p.SurfaceRaised)))
+		if !kit.MotionContextDisabled() && !kit.UsesTouchControls() {
+			play.Style(s.Pressed(s.Scale(0.95)))
+		}
+
+		v.clock(func() string { return kit.FormatMediaClock(player.Position()) }, timeLook)
+		v.seekBar(seekBar{
+			thick: 4, ground: v.p.BorderStrong.Alpha(0.9),
+			on:   func() bool { return player.Ready() && player.Duration() > 0 },
+			at:   func() float32 { return played(player.Position(), player.Duration()) },
+			seek: func(part float64) { player.Seek(time.Duration(float64(player.Duration()) * part)) },
+			knob: func(over, dragged bool) bool { return over || dragged || player.IsPlaying() },
+		}, s.Grow(1), s.MinWidth(36), s.Height(20), s.Radius(6))
+		v.clock(func() string { return kit.FormatMediaClock(player.Duration()) }, timeLook)
+
+		toggle := func(label func() string, on func() bool, icon func() kit.IconRef, click func()) {
+			btn := ui.ButtonBase().Label(label).Tooltip(label).OnClick(click).
+				Style(s.Width(26), s.Height(26), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+			kit.StyleMediaToggle(v.p, btn, on)
+			btn.Children(func() {
+				ui.DynamicOn(icon, func(icon kit.IconRef) { icon.StandardView(v.p.Muted) })
+			})
+		}
+		toggle(either(muted, tx.FilePreviewVideoUnmute(), tx.FilePreviewVideoMute()), muted, func() kit.IconRef {
+			if muted() {
+				return kit.SpeakerMutedIcon
+			}
+			return kit.SpeakerLoudIcon
+		}, func() {
+			v.InlineVideo.Muted = !player.Muted()
+			player.SetMuted(v.InlineVideo.Muted)
+		})
+		toggle(live.Just(tx.FilePreviewVideoLoop()), live.Of(player.Loop), live.Just(kit.LoopIcon), func() {
+			v.InlineVideo.Loop = !player.Loop()
+			player.SetLoop(v.InlineVideo.Loop)
+		})
+		v.iconButton(26, 7, kit.RDFullScreenIcon, v.p.Muted, tx.MdVideoPreviewOpen(), func() { v.openLarge(player) })
+		v.iconButton(26, 6, kit.ExternalOpenIcon, v.p.Muted, v.openLabel, v.open)
+	})
+}
+
+// idle is the card before the video plays, which opens no player yet.
+func (v videoCard) idle(height func() float32) {
+	tx, item := v.tx, v.item
+	runtimeReady := live.Read(v.host.RuntimeReady)
+	failed := live.Read(func() bool { iv := v.state(); return iv != nil && iv.ErrMsg != "" })
+	badge := strings.ToUpper(strings.TrimPrefix(kit.RemotePathExt(v.fileName), "."))
+	if badge == "" {
+		badge = "VIDEO"
+	}
+	stage := ui.ButtonBase().Group().Key("md-video-poster-"+v.mediaCard.key).Label(tx.FilePreviewVideoPlay()+": "+v.title).Tooltip(tx.FilePreviewVideoPlay()).
+		Style(s.Width(s.Fill), s.Height(height), s.Overflow(s.Clip), s.Background(v.backdrop)).
+		OnClick(func() {
+			if v.host.RuntimeReady() {
+				v.toggleInlineVideo(v.mediaCard.key, item.resolved, item.modTime)
+			} else {
+				v.open()
+			}
+		})
+	stage.Children(func() {
+		overStage(func() {
+			circle := playCircle(48, s.Background(s.RGBA(255, 255, 255, 0.16)), s.GroupHover(s.Background(v.p.Accent)), s.GroupPressed(s.Background(v.p.Accent.Alpha(0.88))))
+			if !kit.MotionContextDisabled() {
+				circle.Style(s.GroupPressed(s.Scale(0.94)))
+			}
+		})
+		ui.Row().IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(10), s.Top(10), s.Padding(2, 7), s.Radius(6), s.Gap(4), s.Align(s.Center),
+			s.Background(s.RGBA(255, 255, 255, 0.10)), s.BorderWidth(0.5), s.BorderColor(s.RGBA(255, 255, 255, 0.14))).Children(func() {
+			kit.FileVideoIcon.StandardView(s.RGBA(255, 255, 255, 0.84))
+			ui.Text(badge).Style(v.mono, s.FontSize(kit.FontMicro), s.FontWeight(kit.WeightStrong), s.TextColor(s.RGBA(255, 255, 255, 0.88)), s.SingleLine(true))
+		})
+	})
+
+	under := v.fileName
+	switch {
+	case failed:
+		under = tx.FilePreviewVideoError()
+	case item.size > 0 && v.title != v.fileName:
+		under = fmt.Sprintf("%s · %s", v.fileName, kit.FormatByteSize(item.size))
+	case item.size > 0:
+		under = kit.FormatByteSize(item.size)
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(9, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
+		v.words(v.title, under, false)
+		if failed && runtimeReady && !item.web {
+			v.textButton(tx.FilePreviewOpenExternal(), 8, func() {
+				go func() { _ = mygo.Shell.OpenPath(item.resolved) }()
+			})
+		}
+		v.iconButton(28, 7, kit.RDFullScreenIcon, v.tones.Secondary, tx.MdVideoPreviewOpen(), func() { v.openLarge(nil) })
+		v.iconButton(28, 7, kit.ExternalOpenIcon, v.tones.Secondary, v.openLabel, v.open)
+	})
+}
+
+// audioState is what is known of a recording but for how far it played.
+type audioState struct {
+	source          string
+	loading         bool
+	active, playing bool
+	length          time.Duration
+}
+
+func (v mediaView) audio(c mediaCard) {
+	tx, item := v.tx, c.item
+	embedded := len(item.resolved) >= 11 && strings.EqualFold(item.resolved[:11], "data:audio/")
 	fileName := kit.RemotePathBase(item.resolved)
-	if isDataURI {
+	if embedded {
 		fileName = "audio"
 	}
 	title := item.alt
 	if title == "" {
 		title = fileName
 	}
-
-	if !remoteFS && !item.exists && !isDataURI {
-		ui.Row(c.Key("md-audio-missing-"+cardKey)).
-			Width(340).MaxWidthPercent(100).Padding(9, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-			Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-			kit.SpeakerLoudIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			})
+	if !c.remote && !item.exists && !embedded {
+		ui.Row().Style(v.row(340), s.Padding(9, 12)).Children(func() {
+			kit.SpeakerLoudIcon.StandardView(v.tones.Secondary).Style(s.NoShrink(true))
+			v.words(title, tx.FilePreviewNotFoundTitle()+" · "+fileName, false)
 		})
 		return
 	}
 
-	resolvedSrc := ctl.host.ResolvedAudioSource(serverID, item.resolved)
-	loadingRemote := ctl.host.RemoteAudioLoading(serverID, item.resolved)
-	active, playing, pos, dur := ctl.host.AudioPlaybackState(resolvedSrc)
-	if (!remoteFS || resolvedSrc != item.resolved || isDataURI) && dur <= 0 {
-		if metaDur := ctl.host.AudioDurationMeta(resolvedSrc); metaDur > 0 {
-			dur = metaDur
+	st := live.Memo(func() audioState {
+		a := audioState{source: v.host.ResolvedAudioSource(c.serverID, item.resolved), loading: v.host.RemoteAudioLoading(c.serverID, item.resolved)}
+		a.active, a.playing, _, a.length = v.host.AudioPlaybackState(a.source)
+		if a.length <= 0 && (!c.remote || a.source != item.resolved || embedded) {
+			a.length = max(0, v.host.AudioDurationMeta(a.source))
 		}
+		return a
+	})
+	// How far it played goes by a clock of its own, which only the time and the
+	// bar follow.
+	every := 75 * time.Millisecond
+	if kit.MotionContextDisabled() {
+		every = 250 * time.Millisecond
 	}
-	canPlay := item.resolved != "" && !loadingRemote
-	mono := ctl.host.MonoFontFamily()
+	tick := live.Every(every, func() bool { return st().playing })
+	position := func() time.Duration {
+		tick()
+		_, _, pos, _ := v.host.AudioPlaybackState(st().source)
+		return pos
+	}
+	canSeek := func() bool { return st().active && st().length > 0 }
 
-	card := ui.Row(c.Key("md-audio-card-"+cardKey)).
-		Width(360).MaxWidthPercent(100).Padding(8, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-		Background(tones.CardBg).Border(0.5, tones.CardBorder)
-	card.Children(func() {
-		playIcon := kit.PlayIcon
-		playLbl := tx.AgentAudioPlay()
-		if loadingRemote {
-			playIcon = kit.StatusWorkingIcon
-			playLbl = tx.FilePreviewLoading()
-		} else if playing {
-			playIcon = kit.PauseIcon
-			playLbl = tx.AgentAudioStop()
-		}
-		playBtn := ui.ButtonBase(c.Key("md-audio-play-"+cardKey)).
-			Size(30, 30).Radius(15).Center().Shrink(0).
-			Background(p.Accent).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
-		if canPlay {
-			if playBtn.Pressed() {
-				playBtn.Background(p.Accent.Alpha(0.84))
-			} else if playBtn.Hovered() {
-				playBtn.Background(p.Accent.Alpha(0.92))
+	ui.Row().Style(v.row(360), s.Padding(8, 12)).Children(func() {
+		v.playButton(30, func() kit.IconRef {
+			switch {
+			case st().loading:
+				return kit.StatusWorkingIcon
+			case st().playing:
+				return kit.PauseIcon
 			}
-			playBtn.OnClick(func() {
-				ctl.host.ToggleAudioPlaybackForServer(serverID, item.resolved)
+			return kit.PlayIcon
+		}, func() string {
+			switch {
+			case st().loading:
+				return tx.FilePreviewLoading()
+			case st().playing:
+				return tx.AgentAudioStop()
+			}
+			return tx.AgentAudioPlay()
+		}, func() bool { return item.resolved == "" || st().loading }, v.p.AccentOnSolid, func() { v.host.ToggleAudioPlaybackForServer(c.serverID, item.resolved) })
+
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(title).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(v.p.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Show(func() bool { return st().active || st().length > 0 }, func() {
+					v.clock(func() string {
+						switch {
+						case canSeek():
+							return kit.FormatAudioClock(position()) + " / " + kit.FormatAudioClock(st().length)
+						case st().active:
+							return kit.FormatAudioClock(position())
+						}
+						return kit.FormatAudioClock(st().length)
+					}, s.FontSize(kit.FontCaption), s.TextColor(v.tones.Secondary))
+				})
 			})
-		}
-		playBtn.Children(func() {
-			iconEl := playIcon.StandardView(c, p.AccentOnSolid)
-			if !playing && !loadingRemote {
-				iconEl.Translate(0.5, 0)
-			}
+			v.seekBar(seekBar{
+				thick: 3.5, ground: v.p.BorderStrong.Alpha(0.85), on: canSeek,
+				at: func() float32 {
+					if !canSeek() {
+						return 0
+					}
+					return played(position(), st().length)
+				},
+				seek: v.host.SeekAudioPlayback,
+			}, s.Width(s.Fill), s.Height(14), s.Radius(4))
 		})
-
-		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
-					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				clockText := ""
-				if active && dur > 0 {
-					clockText = kit.FormatAudioClock(pos) + " / " + kit.FormatAudioClock(dur)
-				} else if dur > 0 {
-					clockText = kit.FormatAudioClock(dur)
-				} else if active {
-					clockText = kit.FormatAudioClock(pos)
-				}
-				if clockText != "" {
-					ui.Text(c, clockText).Font(mono).FontSize(kit.FontCaption).FontFeatures("tnum").
-						TextColor(tones.Secondary).SingleLine().Shrink(0)
-				}
-			})
-
-			scrub := ui.ButtonBase(c.Key("md-audio-scrub-" + cardKey)).
-				FillWidth().Height(14).Radius(4).Label(tx.FilePreviewVideoSeek()).Disabled(!active || dur <= 0)
-			_ = kit.BindScrubberDrag(c, scrub, active && dur > 0, func(frac float64) {
-				ctl.host.SeekAudioPlayback(frac)
-			})
-			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
-				trackH := float32(3.5)
-				ty := r.Y + (r.H-trackH)*0.5
-				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.85), 2)
-				var frac float32
-				if active && dur > 0 {
-					frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
-				}
-				if frac > 0 {
-					pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
-				}
-			})
-		})
-
-		if !isDataURI {
-			splitBtn := ui.ButtonBase(c.Key("md-audio-split-"+cardKey)).
-				Size(26, 26).Radius(6).Center().Shrink(0).
-				Label(tx.FilePreviewOpenSplit()).Tooltip(tx.FilePreviewOpenSplit())
-			if splitBtn.Pressed() {
-				splitBtn.Background(p.Pressed)
-			} else if splitBtn.Hovered() {
-				splitBtn.Background(p.Hover)
-			}
-			splitBtn.Children(func() {
-				kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
-			})
-			splitBtn.OnClick(func() {
-				ctl.host.OpenFilePreviewFromBlock(blockID, baseDir, item.resolved, serverID)
-				c.Services().Invalidate()
+		if !embedded {
+			v.iconButton(26, 6, kit.ExternalOpenIcon, v.tones.Secondary, tx.FilePreviewOpenSplit(), func() {
+				v.host.OpenFilePreviewFromBlock(v.BlockID, v.BaseDir, item.resolved, c.serverID)
 			})
 		}
 	})

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
 )
 
@@ -36,23 +38,22 @@ func ScreenAppIcon(key, label string) ([]byte, error) {
 	tint := rdScreenIconTints[h.Sum32()%uint32(len(rdScreenIconTints))]
 	initials := rdScreenInitials(label)
 
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		white := ui.Hex("#FFFFFF")
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		white := s.Hex("#FFFFFF")
 		// The tile keeps Apple's icon grid: 824 of 1024 pixels.
-		ui.Column(c).Absolute().Left(50).Top(50).Size(412, 412).Radius(94).
-			Gradient(ui.Hex(tint[0]), ui.Hex(tint[1]), 180).
-			Shadow(0, 8, 18, 0, ui.RGBA(0, 0, 0, 0.28)).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Box(c).Size(304, 206).Radius(30).Border(14, white).Background(ui.RGBA(0, 0, 0, 0.20)).Center().Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(50), s.Top(50), rdSize(412, 412), s.Radius(94), ui.GradientFill(ui.LinearGradient{From: s.Hex(tint[0]), To: s.Hex(tint[1]), Angle: 180}),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 18, Color: s.RGBA(0, 0, 0, 0.28)}), rdCenter()).Children(func() {
+			ui.Box().Style(s.Width(304), s.Height(206), s.Radius(30), s.BorderWidth(14), s.BorderColor(white), s.Background(s.RGBA(0, 0, 0, 0.20)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				size := float32(112)
 				if len([]rune(initials)) < 2 {
 					size = 124
 				}
-				ui.Text(c, initials).FontSize(size).FontWeight(kit.WeightStrong).TextColor(white).SingleLine()
+				ui.Text(initials).Style(s.FontSize(size), s.FontWeight(kit.WeightStrong), s.TextColor(white), s.SingleLine(true))
 			})
-			ui.Box(c).Size(44, 34).Background(white)
-			ui.Box(c).Size(148, 18).Radius(9).Background(white)
+			ui.Box().Style(s.Width(44), s.Height(34), s.Background(white))
+			ui.Box().Style(s.Width(148), s.Height(18), s.Radius(9), s.Background(white))
 		})
 	}, rdScreenIconSize, rdScreenIconSize, 2)
 

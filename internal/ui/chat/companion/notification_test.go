@@ -2,11 +2,14 @@ package companion
 
 import (
 	"image/png"
+	"kong/internal/ui/live"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -15,7 +18,7 @@ import (
 
 func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 	tx := locales.In("zh-Hans")
-	ctrl := NewController(nil)
+	ctrl := NewController(notesHost{})
 
 	var openedSession string
 	items := []*RenderItem{
@@ -54,18 +57,19 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("notif-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+		ui.Column().Key("notif-harness").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(p.Canvas)).Children(func() {
 			for _, it := range items {
-				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+				ctrl.RenderNotificationRow(NotificationRowArgs{
 					Theme:   c.Theme(),
 					Palette: p,
 					Tones:   tones,
 					Tx:      tx,
 					BlockID: "blk-1",
-					Item:    it,
+					Item:    live.Just(it),
 					OnOpenSession: func(sid string) {
 						openedSession = sid
 					},
@@ -109,7 +113,7 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 // A restricted answer renders as a moderation notice: no body, no session link, no raw text.
 func TestRestrictedAnswerNotificationRowsRenderModerationNotice(t *testing.T) {
 	tx := locales.In("en")
-	ctrl := NewController(nil)
+	ctrl := NewController(notesHost{})
 	items := []*RenderItem{
 		{
 			ItemKey:       "hidden-1",
@@ -125,18 +129,19 @@ func TestRestrictedAnswerNotificationRowsRenderModerationNotice(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("notif-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+		ui.Column().Key("notif-harness").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(p.Canvas)).Children(func() {
 			for _, it := range items {
-				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+				ctrl.RenderNotificationRow(NotificationRowArgs{
 					Theme:   c.Theme(),
 					Palette: p,
 					Tones:   tones,
 					Tx:      tx,
 					BlockID: "blk-1",
-					Item:    it,
+					Item:    live.Just(it),
 				})
 			}
 		})
@@ -156,7 +161,7 @@ func TestRestrictedAnswerNotificationRowsRenderModerationNotice(t *testing.T) {
 // A wellbeing helpline note replaces a hidden answer and must read in full: it wraps
 // instead of truncating, in every language.
 func TestWellbeingNoticeRowReadsInFull(t *testing.T) {
-	ctrl := NewController(nil)
+	ctrl := NewController(notesHost{})
 	for _, tc := range []struct {
 		name  string
 		lang  string
@@ -168,23 +173,24 @@ func TestWellbeingNoticeRowReadsInFull(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := locales.In(tc.lang)
-			tester := ui.NewTester(func(c *ui.Context) {
+			tester := ui.NewTester(func() {
+				c := ui.Current()
 				p := kit.Colors(c.Theme().Dark)
 				tones := kit.AgentChatTones(0, c.Theme(), p)
-				ui.Column(c.Key("notif-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
-					ctrl.RenderNotificationRow(c, NotificationRowArgs{
+				ui.Column().Key("notif-harness").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(p.Canvas)).Children(func() {
+					ctrl.RenderNotificationRow(NotificationRowArgs{
 						Theme:   c.Theme(),
 						Palette: p,
 						Tones:   tones,
 						Tx:      tx,
 						BlockID: "blk-1",
-						Item: &RenderItem{
+						Item: live.Just(&RenderItem{
 							ItemKey:       "wellbeing-1",
 							Source:        agentproto.TurnItemSourceAnswerWellbeing,
 							Status:        agentproto.SubagentStatusCompleted,
 							StartedAtMs:   1000,
 							CompletedAtMs: 1500,
-						},
+						}),
 					})
 				})
 			}, 420, 220)
@@ -216,7 +222,7 @@ func TestWellbeingNoticeRowReadsInFull(t *testing.T) {
 
 func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
 	tx := locales.In("zh-Hans")
-	ctrl := NewController(nil)
+	ctrl := NewController(notesHost{})
 
 	var openedID string
 	batched := &RenderItem{
@@ -255,20 +261,23 @@ func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("batched-notif-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
-			ctrl.RenderNotificationRow(c, NotificationRowArgs{
-				Theme:   c.Theme(),
-				Palette: p,
-				Tones:   tones,
-				Tx:      tx,
-				BlockID: "blk-batch",
-				Item:    batched,
-				OnOpenSession: func(sid string) {
-					openedID = sid
-				},
+	tester := ui.NewTester(func() {
+		kit.InLook(nil, func() {
+			c := ui.Current()
+			p := kit.Colors(c.Theme().Dark)
+			tones := kit.AgentChatTones(0, c.Theme(), p)
+			ui.Column().Key("batched-notif-harness").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(p.Canvas)).Children(func() {
+				ctrl.RenderNotificationRow(NotificationRowArgs{
+					Theme:   c.Theme(),
+					Palette: p,
+					Tones:   tones,
+					Tx:      tx,
+					BlockID: "blk-batch",
+					Item:    live.Just(batched),
+					OnOpenSession: func(sid string) {
+						openedID = sid
+					},
+				})
 			})
 		})
 	}, 680, 240)
@@ -354,7 +363,7 @@ func TestSystemEventNotificationLabelShowsDisplayText(t *testing.T) {
 
 func TestSystemEventNotificationRowsShowReferencedTitle(t *testing.T) {
 	tx := locales.In("zh-Hans")
-	ctrl := NewController(nil)
+	ctrl := NewController(notesHost{})
 	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
 	rows := []*RenderItem{
 		{
@@ -374,13 +383,14 @@ func TestSystemEventNotificationRowsShowReferencedTitle(t *testing.T) {
 			Output:  "Goal (active): " + wire,
 		},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("notif-ref-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+		ui.Column().Key("notif-ref-harness").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(p.Canvas)).Children(func() {
 			for _, it := range rows {
-				ctrl.RenderNotificationRow(c, NotificationRowArgs{
-					Theme: c.Theme(), Palette: p, Tones: tones, Tx: tx, BlockID: "blk-1", Item: it,
+				ctrl.RenderNotificationRow(NotificationRowArgs{
+					Theme: c.Theme(), Palette: p, Tones: tones, Tx: tx, BlockID: "blk-1", Item: live.Just(it),
 				})
 			}
 		})
@@ -457,14 +467,15 @@ func TestSystemEventNotificationLabelNamesTheWorkflow(t *testing.T) {
 func TestNotificationRowSaysASessionWaits(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		tx := locales.In(lang)
-		ctrl := NewController(nil)
-		tester := ui.NewTester(func(c *ui.Context) {
+		ctrl := NewController(notesHost{})
+		tester := ui.NewTester(func() {
+			c := ui.Current()
 			p := kit.Colors(c.Theme().Dark)
-			ui.Column(c.Key("waits")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
-				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+			ui.Column().Key("waits").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10), s.Background(p.Canvas)).Children(func() {
+				ctrl.RenderNotificationRow(NotificationRowArgs{
 					Theme: c.Theme(), Palette: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx, BlockID: "blk-waits",
-					Item: &RenderItem{ItemKey: "waits-1", Source: agentproto.TurnItemSourceSessionWake, Status: agentproto.SubagentStatusWaiting,
-						Text: "Review 1 of 5: parser", Cwd: "It wants to run a command.", Query: "sess-1", Output: "Command: git status"},
+					Item: live.Just(&RenderItem{ItemKey: "waits-1", Source: agentproto.TurnItemSourceSessionWake, Status: agentproto.SubagentStatusWaiting,
+						Text: "Review 1 of 5: parser", Cwd: "It wants to run a command.", Query: "sess-1", Output: "Command: git status"}),
 					OnOpenSession: func(string) {},
 				})
 			})
@@ -484,4 +495,24 @@ func TestNotificationRowSaysASessionWaits(t *testing.T) {
 			_ = f.Close()
 		}
 	}
+}
+
+// notesHost draws the notes' Markdown as plain text.
+type notesHost struct{ Host }
+
+func (notesHost) ScaledDocFont(size float32) float32     { return size }
+func (notesHost) FormatSentTime(int64, time.Time) string { return "" }
+
+func (notesHost) RenderAgentMarkdown(o AgentMarkdownOpts) ui.Element {
+	text := ui.Text(live.Of(func() string { return cleanAgentLabel(o.Source()) })).Style(s.FontSize(kit.FontLabel), s.TextColor(o.Tone), s.LineHeight(1.45))
+	return text.Style(live.Style(func() s.Attr {
+		switch n := o.MaxLines(); n {
+		case 0:
+			return s.Of()
+		case 1:
+			return s.Of(s.SingleLine(true), s.Ellipsis("…"))
+		default:
+			return s.Of(s.MaxLines(n), s.Ellipsis("…"))
+		}
+	}))
 }

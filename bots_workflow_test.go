@@ -58,8 +58,8 @@ func TestABotHandsWorkToAWorkflow(t *testing.T) {
 	line := tx.FlowTitle() + " Sort the invoices"
 
 	pane := a.chatCtrl().State.Panes[layout().ActiveWindow().FocusedBlockID]
-	box := pane.ComposerCardBounds
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/3)
+	box := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/3})
 	settleTasks(tt)
 	tt.Type("/workflow")
 	settleTasks(tt)
@@ -96,7 +96,7 @@ func TestABotHandsWorkToAWorkflow(t *testing.T) {
 	if n := rightmostAccess(tt, "Assistant"); n.Role != ui.RoleButton || n.Disabled {
 		t.Fatalf("the run does not lead to its Bot: %+v", n)
 	} else {
-		tt.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 	}
 	waitTasks(t, tt, "the Bot's chat", func() bool { return !layout().InWorkflows() && flowButtonShows(tt, line) })
 	settleTasks(tt)

@@ -118,7 +118,7 @@ func (s *botsScene) waits(question bool) {
 	said := "The notes are sorted and the draft for Mira is done. Sending it waits for your OK."
 	card := agentproto.PendingRequest{ID: "ok_1", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "Gmail", ToolName: "send_email",
 		ToolArguments: `{"to":["mira@example.com"],"subject":"Saturday","body":"Saturday at 3 works. I'll bring the keys."}`,
-		Card:        &agentproto.RequestCard{Title: "Email Mira about Saturday", Why: "It goes out in your name."}}
+		Card:          &agentproto.RequestCard{Title: "Email Mira about Saturday", Why: "It goes out in your name."}}
 	if question {
 		said = "The notes are sorted. For the draft to Mira I need to know one thing."
 		card = agentproto.PendingRequest{ID: "ok_2", Kind: agentproto.PendingRequestUserInput, Questions: []agentproto.PendingQuestion{{
@@ -206,10 +206,10 @@ func serveUserPicture(t *testing.T, gw *FakeGateway) {
 	})
 }
 
-func newBotsScene(t *testing.T, w, h int, change func(*agentproto.BotView)) *botsScene {
+func newBotsScene(t *testing.T, w, h float32, change func(*agentproto.BotView)) *botsScene {
 	t.Helper()
 	a, gw, tt, _ := newBotsDesktopTestApp(t)
-	tt.SetSize(w, h)
+	tt.Resize(w, h)
 	tt.SetScale(1.5)
 	now := time.Now()
 	s := &botsScene{a: a, gw: gw, tt: tt, day: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)}
@@ -228,7 +228,7 @@ func (s *botsScene) screen(scr agentproto.BotScreen) {
 // agent moves the main Bot from Codex to another agent and model.
 func (s *botsScene) agent(t *testing.T, name string) {
 	t.Helper()
-	tx := s.a.msg()
+	tx := s.a.tx()
 	medium := " · " + kit.AgentEffortLabel(tx, "medium")
 	s.a.chatCtrl().State.ProviderStat.Daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-6", DisplayName: "GPT-6", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -257,7 +257,7 @@ func (s *botsScene) agent(t *testing.T, name string) {
 	clickNamed(t, s.tt, ui.RoleButton, tx.ComposerEngineAntigravity())
 	s.frames(4)
 	s.shot(t, name+"-open")
-	clickNamed(t, s.tt, ui.RoleOption, "Gemini 4 Argon")
+	clickNamed(t, s.tt, ui.RoleListItem, "Gemini 4 Argon")
 	s.frames(4)
 	// On the phone a pick closes the list, and so does Done. The Mac keeps it
 	// open for the effort until Escape. The dialog stays in either case.
@@ -357,7 +357,7 @@ func TestBotsScenes(t *testing.T) {
 	})
 	t.Run("meet", func(t *testing.T) {
 		a, gw, tt, _ := newBotsDesktopTestApp(t)
-		tt.SetSize(1060, 640)
+		tt.Resize(1060, 640)
 		tt.SetScale(1.5)
 		seedBotHost(a, gw, nil, nil)
 		s := &botsScene{a: a, gw: gw, tt: tt}
@@ -392,9 +392,9 @@ func TestPhoneBotsScenes(t *testing.T) {
 		s.shot(t, "phone-2-chat")
 		s.a.botsUI().SetProfileOpen(true)
 		s.shot(t, "phone-3-profile")
-		clickNamed(t, s.tt, ui.RoleButton, s.a.msg().BotsMoreActions("Assistant"))
+		clickNamed(t, s.tt, ui.RoleButton, s.a.tx().BotsMoreActions("Assistant"))
 		s.shot(t, "phone-3-menu")
-		if err := s.tt.Click(s.a.msg().BotsStartOver()); err != nil {
+		if err := s.tt.Click(s.a.tx().BotsStartOver()); err != nil {
 			t.Fatal(err)
 		}
 		s.shot(t, "phone-3-start-over")

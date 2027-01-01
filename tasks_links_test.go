@@ -6,11 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/workspace"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // openTaskTabs are the tasks that stand as tabs beside the chats.
@@ -49,7 +50,7 @@ func sayIn(a *app, sessionID, asked, answer string) {
 func TestTaskNamesInAChatOpenTheTask(t *testing.T) {
 	a, _, tt, tx := newTasksTestApp(t)
 	a.server.Status.HostLabel = "studio"
-	press := func(role ui.Role, name string, nth int) {
+	press := func(role ui.AccessRole, name string, nth int) {
 		t.Helper()
 		var at []ui.AccessInfo
 		for _, n := range tt.AccessAll() {
@@ -61,7 +62,7 @@ func TestTaskNamesInAChatOpenTheTask(t *testing.T) {
 			t.Fatalf("%d of %q show, want more than %d", len(at), name, nth)
 		}
 		b := at[nth].Bounds
-		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		settleTasks(tt)
 	}
 	address := agentproto.IssueURI(agentproto.IssueRef{Device: taskTestDevice, ID: "i1"})
@@ -88,6 +89,9 @@ func TestTaskNamesInAChatOpenTheTask(t *testing.T) {
 		if a.wsCtrl().EnsureLayout().InTasks() || phoneFocusedChatSession(a) != "sess-1" {
 			t.Fatalf("%d: the chat is gone", i)
 		}
+		if win := a.wsCtrl().EnsureLayout().ActiveWindow(); a.wsCtrl().RightPanels[win.FocusedBlockID] == nil {
+			t.Fatalf("%d: the task is not the pane in use, but %q", i, win.FocusedBlockID)
+		}
 		if i == 0 {
 			shotTasks(tt, "link-opened")
 		}
@@ -102,7 +106,7 @@ func TestTaskNamesInAChatOpenTheTask(t *testing.T) {
 	// Resting on it tells what it is, and not where its address leads.
 	for _, n := range tt.AccessAll() {
 		if n.Role == ui.RoleLink && n.Name == "T-1 · studio" {
-			tt.Move(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			tt.MoveTo(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			break
 		}
 	}
@@ -229,6 +233,9 @@ func TestTaskNamesInABotsChat(t *testing.T) {
 		if got := openTaskTabs(a); !slices.Equal(got, []string{"i1", "i2"}[:i+1]) || a.wsCtrl().EnsureLayout().InTasks() {
 			t.Fatalf("after %q, beside the chat of the Bot: %q", name, got)
 		}
+	}
+	if win := a.wsCtrl().EnsureLayout().ActiveWindow(); a.wsCtrl().RightPanels[win.FocusedBlockID] == nil {
+		t.Fatalf("the task is not the pane in use, but %q", win.FocusedBlockID)
 	}
 	shotTasks(tt, "link-bot")
 }

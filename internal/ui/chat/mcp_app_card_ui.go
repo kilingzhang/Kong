@@ -19,12 +19,14 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	s "github.com/egoist/mygo/style"
 	"kong/internal/agentproto"
 	srvapp "kong/internal/agentsvc/mcpapp"
 	"kong/internal/client/agentchat"
 	"kong/internal/genui"
 	mcpappui "kong/internal/ui/chat/mcpapp"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -70,18 +72,12 @@ func agentMcpAppTitle(meta *agentproto.McpAppMeta) string {
 	return meta.Server
 }
 
-// agentMcpAppCardArgs describe one app card a trace step produced.
-type agentMcpAppCardArgs struct {
-	T     *ui.Theme
-	P     kit.Palette
-	Tones kit.AgentTones
-	Tx    locales.Messages
-	Key   string
-	Item  *AgentRenderItem
-	Meta  *agentproto.McpAppMeta
-	// SessionID and BlockID tie the card to the conversation that shows it.
-	SessionID string
-	BlockID   string
+// appCard is the app that a step of a tool brought, which shows in the place of
+// the step.
+type appCard struct {
+	chatPane
+	Item *AgentRenderItem
+	Meta *agentproto.McpAppMeta
 }
 
 // agentMcpAppCardState is what a card keeps while its element stays built:
@@ -308,93 +304,72 @@ func (s *agentMcpAppCardState) snapshot() (view *mygo.WebView, height int, faile
 	return s.view, s.height, s.failed, s.appClosed, s.fullscreen
 }
 
-// renderAgentMcpAppStep shows a step that produced an MCP App as the app
-// itself instead of as a tool row. It reports whether the step was one.
-func (a *Controller) renderAgentMcpAppStep(c *ui.Context, args AgentTraceToolStepArgs) bool {
-	meta, ok := agentMcpAppRef(args.Item)
-	if !ok {
-		return false
-	}
-	sessionID := ""
-	if blk := a.Host.EnsureLayout().Blocks[args.BlockID]; blk != nil {
-		sessionID = blk.SessionID
-	}
-	if sessionID == "" {
-		return false
-	}
-	a.renderAgentMcpAppCard(c, agentMcpAppCardArgs{
-		T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
-		Key:  "trace-mcpapp-" + agentchat.ItemKey(args.Item),
-		Item: args.Item, Meta: meta,
-		SessionID: sessionID, BlockID: args.BlockID,
-	})
-	return true
+func (cp chatPane) appCard(it *AgentRenderItem) (appCard, bool) {
+	meta, ok := agentMcpAppRef(it)
+	return appCard{cp, it, meta}, ok && cp.sid() != ""
 }
 
-// renderAgentMcpAppCard shows one app card. The card loads the document its
-// tool call produced and lets the app talk to its MCP server and to the
-// conversation through Kong.
-func (a *Controller) renderAgentMcpAppCard(c *ui.Context, args agentMcpAppCardArgs) {
-	box := ui.Column(c.Key(args.Key)).FillWidth().MinWidth(0)
-	st := ui.Local(box, "agent-mcpapp:"+agentchat.ItemKey(args.Item), func() agentMcpAppCardState {
-		ownerSID, _ := kit.SplitServerEntityID(args.SessionID)
+// appNow is what an app card shows: a notice, its page, or that the page shows
+// full screen.
+type appNow struct {
+	Failed, Gone, Away bool
+	View               *mygo.WebView
+}
+
+// render shows the app. The card loads the document its tool call produced and
+// lets the app talk to its MCP server and to the conversation through Kong.
+func (v appCard) render() {
+	st := live.Keep("agent-mcpapp:"+v.Blk.ID+":"+agentchat.ItemKey(v.Item), func() agentMcpAppCardState {
+		owner, _ := kit.SplitServerEntityID(v.sid())
 		return agentMcpAppCardState{
-			sessionID: args.SessionID, itemID: args.Item.ID, blockID: args.BlockID,
-			ownerSID: ownerSID, server: args.Meta.Server, envID: args.Meta.EnvironmentID,
-			title: agentMcpAppTitle(args.Meta), dark: args.T.Dark,
+			sessionID: v.sid(), itemID: v.Item.ID, blockID: v.Blk.ID,
+			ownerSID: owner, server: v.Meta.Server, envID: v.Meta.EnvironmentID,
+			title: agentMcpAppTitle(v.Meta), dark: v.T.Dark,
 		}
 	})
-	if st == nil {
-		return
-	}
-	if st.noteTheme(args.T.Dark) {
-		st.reloadForTheme()
-	}
-	if gen, ok := st.begin(); ok {
-		a.startAgentMcpAppLoad(st, gen, args.Meta)
-	}
-	view, height, failed, appClosed, fullscreen := st.snapshot()
-	box.Children(func() {
-		switch {
-		case appClosed:
-			a.renderAgentMcpAppClosed(c, args, st)
-		case failed:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
-				Title: st.snapshotTitle(), Note: args.Tx.AgentVisualizeFailed(), Failed: true,
-			})
-		case view == nil:
-			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
-				Title: st.snapshotTitle(), Note: args.Tx.AgentMcpAppLoading(),
-			})
-		default:
-			if height <= 0 {
-				// The shell starts the frame at the protocol's default height, so
-				// the box matches it until the app measures itself.
-				height = srvapp.DefaultHeight
-			}
-			frame := ui.Box(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-				Height(agentVisualCardFrameHeight(c, height)).
-				Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
-				Clip().Background(args.Tones.CardBg)
-			frame.Children(func() {
-				if fullscreen {
-					// The app shows in the full screen viewer meanwhile.
-					a.renderAgentVisualFullscreenPlaceholder(c, args.Key+"-away",
-						agentVisualCardContentHeight(c, height), args.P, args.Tones, args.Tx)
-					return
-				}
-				ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
-			})
+	live.Sync(func() {
+		if st.noteTheme(v.T.Dark) {
+			st.reloadForTheme()
 		}
+		if gen, ok := st.begin(); ok {
+			v.startAgentMcpAppLoad(st, gen, v.Meta)
+		}
+	})
+	live.From(func() appNow {
+		view, _, failed, gone, away := st.snapshot()
+		return appNow{failed, gone, away, view}
+	}, func(now appNow) {
+		switch {
+		case now.Gone:
+			v.gone(st)
+			return
+		case now.Failed:
+			v.cardProblem(st.snapshotTitle(), v.Tx.AgentVisualizeFailed(), nil)
+			return
+		case now.View == nil:
+			v.cardNotice(st.snapshotTitle(), v.Tx.AgentMcpAppLoading())
+			return
+		}
+		height := live.Of(func() float32 {
+			_, high, _, _, _ := st.snapshot()
+			if high <= 0 {
+				// The shell starts the frame at the protocol's default height, so the
+				// box matches it until the app measures itself.
+				high = srvapp.DefaultHeight
+			}
+			return cardPageHeight(high)
+		})
+		ui.Box().Style(v.cardFrame(), s.Overflow(s.Clip)).Children(func() {
+			if now.Away {
+				v.cardAway(height)
+				return
+			}
+			ui.WebView(now.View).Style(s.Width(s.Fill), s.Height(height))
+		})
 	})
 }
 
 func (a *Controller) exitMcpAppFullscreen(st *agentMcpAppCardState) {
-	if st == nil {
-		return
-	}
 	view, host, was := st.exitFullscreen()
 	if !was {
 		return
@@ -410,35 +385,12 @@ func (a *Controller) exitMcpAppFullscreen(st *agentMcpAppCardState) {
 	a.Host.InvalidateAllWindows()
 }
 
-// renderAgentMcpAppClosed replaces a torn-down app with a row that brings it
-// back, as the protocol's teardown asks.
-func (a *Controller) renderAgentMcpAppClosed(c *ui.Context, args agentMcpAppCardArgs, st *agentMcpAppCardState) {
-	row := ui.Row(c.Key(args.Key+"-closed")).FillWidth().MinWidth(0).
-		Padding(10, 14).Gap(12).AlignItems(ui.Center).
-		Background(args.Tones.CardBg).Border(0.5, args.Tones.CardBorder).
-		Radius(agentVisualCardRadius)
-	row.Children(func() {
-		ui.Text(c, args.Tx.AgentMcpAppClosedFmt(st.server)).FontSize(kit.FontLabel).
-			TextColor(args.Tones.Secondary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		btn := ui.ButtonBase(c.Key(args.Key+"-show")).Height(26).Padding(0, 12).
-			Radius(7).Center().Shrink(0).Border(0.5, args.Tones.CardBorder).
-			Label(args.Tx.AgentMcpAppShow())
-		switch {
-		case btn.Pressed():
-			btn.Background(args.P.Accent.Alpha(0.18))
-		case kit.TouchHover(c, btn):
-			btn.Background(args.P.Accent.Alpha(0.12))
-		default:
-			btn.Background(args.Tones.CardBg)
-		}
-		btn.Children(func() {
-			ui.Text(c, args.Tx.AgentMcpAppShow()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-				TextColor(args.P.Accent).SingleLine()
-		})
-		btn.OnClick(func() {
-			st.reopen()
-			a.Host.InvalidateAllWindows()
-		})
+// gone stands in for an app that asked to be taken down, as the protocol's
+// teardown asks, and brings it back.
+func (v appCard) gone(st *agentMcpAppCardState) {
+	ui.Row().Style(v.cardFrame(), s.Padding(10, 14), s.Gap(12)).Children(func() {
+		ui.Text(v.Tx.AgentMcpAppClosedFmt(st.server)).Style(s.FontSize(kit.FontLabel), s.TextColor(v.Tones.Secondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		v.cardButton(v.Tx.AgentMcpAppShow(), v.P.Accent, v.Tones.CardBg, v.P.Accent.Alpha(0.12), v.P.Accent.Alpha(0.18)).OnClick(st.reopen)
 	})
 }
 
@@ -530,7 +482,7 @@ func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, gen uint64,
 			Theme: theme,
 		},
 		Client:   &agentMcpAppClient{a: a, st: st},
-		Surface:  &agentMcpAppSurface{a: a, st: st, tx: a.Host.Msg(), sessionID: st.sessionID},
+		Surface:  &agentMcpAppSurface{a: a, st: st, tx: a.Host.Tx(), sessionID: st.sessionID},
 		Locale:   i18n.Locale(),
 		Platform: a.mcpAppPlatform(),
 	}
@@ -620,14 +572,14 @@ type agentMcpAppSurface struct {
 }
 
 func (a *Controller) mcpAppPlatform() string {
-	if a != nil && a.Host != nil && !a.Host.IsDesktopPlatform() {
+	if !a.Host.IsDesktopPlatform() {
 		return "mobile"
 	}
 	return "desktop"
 }
 
 func (a *Controller) isMcpAppToolApproved(sessionID, server, tool string) bool {
-	if a == nil || sessionID == "" || server == "" || tool == "" {
+	if sessionID == "" || server == "" || tool == "" {
 		return false
 	}
 	key := server + "\x00" + tool
@@ -637,7 +589,7 @@ func (a *Controller) isMcpAppToolApproved(sessionID, server, tool string) bool {
 }
 
 func (a *Controller) approveMcpAppToolForSession(sessionID, server, tool string) {
-	if a == nil || sessionID == "" || server == "" || tool == "" {
+	if sessionID == "" || server == "" || tool == "" {
 		return
 	}
 	key := server + "\x00" + tool
@@ -695,7 +647,7 @@ func (s *agentMcpAppSurface) SaveDownloads(ctx context.Context, files []mcpappui
 	if len(files) == 0 {
 		return nil
 	}
-	if s.a != nil && s.a.Host != nil && !s.a.Host.IsDesktopPlatform() {
+	if !s.a.Host.IsDesktopPlatform() {
 		for _, file := range files {
 			if err := saveMcpAppDownloadCopy(file); err != nil {
 				return err

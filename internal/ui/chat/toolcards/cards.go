@@ -2,532 +2,273 @@ package toolcards
 
 import (
 	"strings"
-	"time"
-	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-func firstSingleLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(line)
+// card is the card of one step while it shows.
+type card struct {
+	CardArgs
+	ctrl *Controller
+	cardID
+	ct kit.CardPalette
+	st *CardState
+	// box is the whole card, over says that the pointer is on it, and at is how far
+	// it is open.
+	box  ui.Element
+	over func() bool
+	at   *ui.Animated
+	// code and tiny are the looks of code and of the numbers beside it, and high is
+	// about how high a line of code is.
+	code, tiny s.Attr
+	high       float32
 }
 
-func cardItemKey(item *Item) string {
-	if item == nil {
-		return ""
-	}
-	if item.ItemKey != "" {
-		return item.ItemKey
-	}
-	return item.ID
+// cardID is what a card stays the same for: its key and step, and whether it shows
+// what a command printed.
+type cardID struct {
+	key, id string
+	shell   bool
 }
 
-// ToolCopyAction builds a copy action for non-empty payloads.
-func ToolCopyAction(key, tooltip, payload string) (CardAction, bool) {
-	if strings.TrimSpace(payload) == "" {
-		return CardAction{}, false
-	}
-	return CardAction{
-		Kind:    "copy",
-		Key:     key,
-		Tooltip: tooltip,
-		Payload: payload,
-	}, true
-}
-
-type floatActionsOpts struct {
-	p            kit.Palette
-	tones        kit.AgentTones
-	ct           kit.CardPalette
-	sv           SessionView
-	itemID       string
-	hasScrollbar bool
-	cardHovered  bool
-	actions      []CardAction
-}
-
-func renderToolCardFloatingActions(c *ui.Context, o floatActionsOpts) {
-	p, tones, ct, sv, itemID, hasScrollbar, cardHovered, actions :=
-		o.p, o.tones, o.ct, o.sv, o.itemID, o.hasScrollbar, o.cardHovered, o.actions
-	if len(actions) == 0 {
-		return
-	}
-	rightInset := float32(4)
-	if hasScrollbar {
-		rightInset = 10
-	}
-	anyCopied := false
-	for _, act := range actions {
-		if act.Kind == "copy" && toolCopyActive(c, sv, act.Key) {
-			anyCopied = true
-		}
-	}
-	actsRow := ui.Row(c.Key("tool-float-acts-" + itemID)).Padding(1).Gap(1).Radius(6).
-		AlignItems(ui.Center).Absolute().Top(3).Right(rightInset).ZIndex(5)
-	touch := kit.UsesTouchControls(c)
-	btnSize := float32(22)
-	if touch {
-		btnSize = 36
-	}
-	showActs := touch || cardHovered || actsRow.Hovered() || anyCopied
-	shadowA := float32(0.05)
-	if c.Theme().Dark {
-		shadowA = 0.10
-	}
-	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep)
-	if !kit.UsesTouchControls(c) {
-		actsRow.Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA))
-	}
-	if kit.MotionContextDisabled(c) {
-		if showActs {
-			actsRow.Opacity(1)
-		} else {
-			actsRow.Opacity(0)
-		}
-	} else {
-		pose := ui.Pose{Fade: 1, Y: 2}
-		if showActs {
-			pose = ui.Pose{Fade: 0, Y: 0}
-		}
-		actsRow.AnimatePose(pose, kit.MotionMicroAnim(kit.MotionContextMode(c)))
-	}
-	actsRow.Children(func() {
-		for _, act := range actions {
-			switch act.Kind {
-			case "open":
-				btn := ui.ButtonBase(c.Key("tool-open-"+act.Key)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-					Label(act.Label).Tooltip(act.Tooltip)
-				openCol := tones.Secondary
-				if btn.Pressed() {
-					btn.Background(p.Pressed)
-					openCol = p.Text
-				} else if kit.TouchHover(c, btn) {
-					btn.Background(p.Hover)
-					openCol = p.Text
-				}
-				kit.ApplyHoverColorTransition(c, btn)
-				kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
-				btn.Children(func() {
-					kit.ExternalOpenIcon.StandardView(c, openCol)
-				})
-				if act.OnOpen != nil {
-					onOpen := act.OnOpen
-					btn.OnClick(func() {
-						kit.PlayTouchHapticSelection(c)
-						onOpen()
-					})
-				}
-			case "copy":
-				renderToolCardCopyButton(c, p, tones, sv, act.Key, act.Tooltip, act.Payload)
-			}
-		}
+// RenderToolCard draws what the tool of a step did: the short of it, with a button
+// for the rest where there is more.
+func (ctrl *Controller) RenderToolCard(args CardArgs) {
+	live.From(func() cardID {
+		item := args.Item()
+		kind, _ := ClassifyCommandCard(item)
+		return cardID{item.key(), item.ID, item.Kind == "command" && kind == "command"}
+	}, func(id cardID) {
+		size := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+		card{
+			CardArgs: args, ctrl: ctrl, cardID: id,
+			ct:   ctrl.host.CardColors(args.P, args.Tones),
+			st:   args.Session.ToolCard(id.key),
+			code: ctrl.mono(kit.FontCaption), tiny: ctrl.mono(kit.FontMicro),
+			high: max(16, size*1.45+2),
+		}.draw()
 	})
 }
 
-// RenderToolCard renders a specialized tool card with compact-first disclosure
-// and an optional "Show more" / "Show less" footer.
-func (ctrl *Controller) RenderToolCard(c *ui.Context, args CardArgs) {
-	t, p, tones, tx, blockID, sv, projectRoot, item, image :=
-		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.Session, args.ProjectRoot, args.Item, args.Image
-	ct := ctrl.host.CardColors(t, p, tones)
-	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
-	itemKey := cardItemKey(item)
-	full := sv.IsToolFullExpanded(itemKey, item.ID)
-
-	isShellCard := item.Kind == "command"
-	if isShellCard {
-		if cmdKind, _ := ClassifyCommandCard(item); cmdKind != "command" {
-			isShellCard = false
-		}
-	}
-	cardBg, cardBorder, cardBorderW := tones.CardBg, tones.CardBorder, float32(0.5)
-	if isShellCard {
-		if t.Dark {
-			cardBg = p.Text.Alpha(0.028)
-			cardBorder = p.Text.Alpha(0.11)
-		} else {
-			cardBg = p.Text.Alpha(0.016)
-			cardBorder = p.Text.Alpha(0.08)
-		}
-		cardBorderW = 0.5
-	}
-	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(12).MinHeight(30).FillWidth().
-		Background(cardBg).Border(cardBorderW, cardBorder).MinWidth(0).Shrink(0).Clip()
-	if !t.Dark {
-		card.Shadow(0, 1, 3, 0, ui.RGBA(15, 18, 30, 0.032))
-	}
-	ctrl.host.TrackDisclosureAnchor(blockID, "tool-more:"+itemKey, card)
-	cardHovered := card.Hovered()
-
-	moreProg := ctrl.host.AgentProgress(card, "tool-more", full, c)
-	if (full && moreProg < 0.999) || (!full && moreProg > 0.005) {
-		ctrl.host.SetDisclosureAnimating(blockID)
-	}
-	showFullBody := full || moreProg > 0.005
-
-	card.Children(func() {
-		if strings.TrimSpace(item.ApprovalOutcome) != "" {
-			renderToolOutcomeRow(c, p, tones, ct, tx, item)
-		}
-
-		prepArgs := cardPrepArgs{
-			t: t, p: p, tones: tones, ct: ct, tx: tx,
-			blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
-			image: image, failed: failed, cardHovered: cardHovered, showFullBody: showFullBody,
-		}
-		var prep CardPrep
-		isSecretAnswered := item.ApprovalOutcome == "answered" &&
-			(item.Kind == "user_input" || item.Kind == "userInput" ||
-				strings.Contains(strings.ToLower(item.Query), `"issecret":true`))
-		if !isSecretAnswered {
-			prep = ctrl.prepareToolCardStep(c, prepArgs, args.TraceMdOpts)
-		}
-
-		if prep.RenderHeader != nil {
-			prep.RenderHeader()
-		}
-
-		sessID := ctrl.host.BlockSessionID(blockID)
-		floatInBodyHost := !prep.StickyTop && len(prep.Actions) > 0 && prep.RenderBody != nil
-		if prep.RenderBody != nil {
-			ui.Column(c.Key("tool-body-host-" + itemKey)).FillWidth().MinWidth(0).Shrink(0).Children(func() {
-				ctrl.renderToolBodyArea(c, prepArgs, prep, isShellCard, moreProg)
-				if floatInBodyHost {
-					hasScrollbar := (showFullBody || prep.ScrollAlways) && sv.ToolScrollState(itemKey).MaxY > 2
-					renderToolCardFloatingActions(c, floatActionsOpts{
-						p: p, tones: tones, ct: ct, sv: sv, itemID: itemKey,
-						hasScrollbar: hasScrollbar, cardHovered: cardHovered, actions: prep.Actions,
-					})
-				}
-			})
-		} else if item.DetailTruncated {
-			ui.Box(c.Key("tool-pull-empty-"+itemKey)).Padding(6, 10).FillWidth().MinWidth(0).Children(func() {
-				sv.RenderItemPullStatus(c, PullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Session: sv, Item: item, Key: "tool-empty-" + itemKey})
-			})
-		}
-
-		if item.Completed && !failed && len(item.Media) == 0 && (item.Kind == "command" || item.Kind == "mcp_tool") {
-			ctrl.renderToolOutputMedia(c, card, toolMediaArgs{
-				p: p, tones: tones, tx: tx, blockID: blockID, projectRoot: projectRoot, item: item,
-			})
-		}
-
-		if item.DetailTruncated && prep.RenderBody != nil {
-			ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-			ui.Box(c.Key("tool-pull-foot-"+itemKey)).Padding(3, 10).FillWidth().Background(ct.FooterBg).MinWidth(0).Children(func() {
-				sv.RenderItemPullStatus(c, PullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Session: sv, Item: item, Key: "tool-foot-" + itemKey})
-			})
-		}
-
-		if prep.HasMore {
-			ctrl.renderToolMoreFooter(c, card, toolMoreFooterOpts{
-				p: p, tones: tones, ct: ct, tx: tx,
-				sv: sv, blockID: blockID, sessID: sessID, itemKey: itemKey,
-				item: item, full: full, hiddenLines: prep.HiddenLines,
-			})
-		}
-
-		if !floatInBodyHost && !prep.StickyTop && len(prep.Actions) > 0 {
-			hasScrollbar := showFullBody && sv.ToolScrollState(itemKey).MaxY > 2
-			renderToolCardFloatingActions(c, floatActionsOpts{
-				p: p, tones: tones, ct: ct, sv: sv, itemID: itemKey,
-				hasScrollbar: hasScrollbar, cardHovered: cardHovered, actions: prep.Actions,
-			})
-		}
-	})
+// mono is the look of code of a size.
+func (ctrl *Controller) mono(size float32) s.Attr {
+	return s.Of(s.Font(ctrl.host.MonoFontFamily()), s.FontSize(ctrl.host.ScaledCardMonoFont(size)))
 }
 
-type toolMoreFooterOpts struct {
-	p           kit.Palette
-	tones       kit.AgentTones
-	ct          kit.CardPalette
-	tx          locales.Messages
-	sv          SessionView
-	blockID     string
-	sessID      string
-	itemKey     string
-	item        *Item
-	full        bool
-	hiddenLines int
+func (c card) draw() {
+	p, dark := c.P, kit.IsDark()
+	ground, edge := c.Tones.CardBg, c.Tones.CardBorder
+	if c.shell {
+		ground, edge = p.Text.Alpha(kit.MapBoolFloat(dark, .028, .016)), p.Text.Alpha(kit.MapBoolFloat(dark, .11, .08))
+	}
+	c.box = ui.Column().Key("tool-card-"+c.key).Style(s.Radius(12), s.MinHeight(30), s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Overflow(s.Clip),
+		s.Background(ground), s.BorderWidth(.5), s.BorderColor(edge))
+	if !dark {
+		c.box.Style(s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(15, 18, 30, .032)}))
+	}
+	c.over, c.at = kit.Over(c.box), kit.Progress(c.full)
+	c.box.Children(func() { live.From(c.steady, c.content) })
 }
 
-func (ctrl *Controller) renderToolMoreFooter(c *ui.Context, card ui.Element, o toolMoreFooterOpts) {
-	p, tones, ct, tx := o.p, o.tones, o.ct, o.tx
-	sv, blockID, sessID, itemKey, item, full, hiddenLines := o.sv, o.blockID, o.sessID, o.itemKey, o.item, o.full, o.hiddenLines
-	services := c.Services()
-	ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-	var moreLabel string
+// full reports whether the user opened the card.
+func (c card) full() bool { return c.Session.IsToolFullExpanded(c.key, c.id) }
+
+// opened reports whether it shows all there is, as it does until it is closed again.
+func (c card) opened() bool { return live.Of(c.full)() || c.at.Get() > .005 }
+
+// steady is the step without what its command printed, which the lines of the card
+// follow by themselves while it still runs.
+func (c card) steady() Item {
+	item := c.Item()
+	if c.shell && strings.TrimRight(item.Output, "\r\n") != "" {
+		item.Output = "…"
+	}
+	return item
+}
+
+func (c card) content(item Item) {
+	c.outcome(item)
+	var prep CardPrep
+	if !answeredSecret(item) {
+		prep = c.prepare(item)
+	}
+	if prep.RenderHeader != nil {
+		prep.RenderHeader()
+	}
 	switch {
-	case full:
-		moreLabel = tx.AgentToolShowLess()
-	case hiddenLines > 0:
-		moreLabel = tx.AgentToolShowMoreLines(hiddenLines)
-	default:
-		moreLabel = tx.AgentToolShowMore()
+	case prep.RenderBody != nil:
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() {
+			c.body(prep, prep.RenderHeader == nil && strings.TrimSpace(item.ApprovalOutcome) == "")
+			c.corner(prep)
+		})
+	case item.DetailTruncated:
+		c.pulling("tool-empty-", s.Of(s.Padding(6, 10)))
 	}
-	moreBtn := ui.ButtonBase(c.Key("tool-more-btn-"+itemKey)).Height(kit.WorkspaceControlSize(c, 26)).FillWidth().Padding(0, 10).
-		Gap(5).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).Label(moreLabel)
-	if moreBtn.Pressed() {
-		moreBtn.Background(p.Pressed)
-	} else if moreBtn.Hovered() {
-		moreBtn.Background(p.Hover)
-	} else {
-		moreBtn.Background(ct.FooterBg)
+	if item.Completed && !item.failed() && len(item.Media) == 0 && (item.Kind == "command" || item.Kind == "mcp_tool") {
+		c.outputMedia()
 	}
-	kit.ApplyHoverColorTransition(c, moreBtn)
-	moreBtn.Children(func() {
-		chev := kit.AgentMoreChevDn
-		if full {
-			chev = kit.AgentMoreChevUp
-		}
-		kit.ApplyIconSwapTransition(c, chev.StandardView(c, tones.Secondary)).Shrink(0)
-		kit.ApplyContentMorphTransition(c, ui.Text(c, moreLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).
-			FontFeatures("tnum").SingleLine().Ellipsis("…").MinWidth(0).Shrink(1))
-	})
-	moreBtn.OnClick(func() {
-		next := !full
-		ctrl.host.ArmDisclosureAnchor(blockID, "tool-more:"+itemKey, card, ctrl.host.MotionDisabled(c))
-		sv.SetToolFullExpanded(itemKey, item.ID, next)
-		if next {
-			sv.BumpDisclosureExpandSeq()
-			if item.DetailTruncated && sessID != "" {
-				sv.PullItemDetail(sessID, item.TurnID, item.ID)
-			}
-		} else {
-			sv.CloseToolNavsForItem(itemKey)
-			if item.ID != "" && item.ID != itemKey {
-				sv.CloseToolNavsForItem(item.ID)
-			}
-			ctrl.host.HoldScrollFrames(blockID, 2)
-		}
-		services.Invalidate()
+	if item.DetailTruncated && prep.RenderBody != nil {
+		c.rule()
+		c.pulling("tool-foot-", s.Of(s.Padding(3, 10), s.Background(c.ct.FooterBg)))
+	}
+	if prep.HasMore {
+		c.footer(prep, item)
+	}
+	if prep.RenderBody == nil {
+		c.corner(prep)
+	}
+}
+
+// answeredSecret reports whether a step is of a secret the user typed, which the
+// card does not repeat.
+func answeredSecret(item Item) bool {
+	return item.ApprovalOutcome == "answered" && (item.Kind == "user_input" || item.Kind == "userInput" ||
+		strings.Contains(strings.ToLower(item.Query), `"issecret":true`))
+}
+
+// pulling says that more of the output is on its way.
+func (c card) pulling(key string, look s.Attr) {
+	ui.Box().Style(look, s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		c.Session.RenderItemPullStatus(PullStatusArgs{P: c.P, Tones: c.Tones, Tx: c.Tx, SessionID: c.ctrl.host.BlockSessionID(c.BlockID), Key: key + c.key})
 	})
 }
 
-func (ctrl *Controller) prepareToolCardStep(
-	c *ui.Context, prepArgs cardPrepArgs, traceMdOpts *markdown.Options,
-) CardPrep {
-	t, p, tones, ct, tx := prepArgs.t, prepArgs.p, prepArgs.tones, prepArgs.ct, prepArgs.tx
-	blockID, projectRoot, item := prepArgs.blockID, prepArgs.projectRoot, prepArgs.item
-	var cardMdOpts *markdown.Options
-	switch item.Kind {
-	case "mcp_tool", "web_search", "plan", "collab":
-		cardMdOpts = ctrl.host.CardMarkdownOptions(c, MarkdownOptsArgs{T: t, P: p, Tones: tones, CardPalette: ct, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
-	case "command", "file_change", "image_view":
-	default:
-		cardMdOpts = ctrl.host.CardMarkdownOptions(c, MarkdownOptsArgs{T: t, P: p, Tones: tones, CardPalette: ct, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
-	}
-	_ = traceMdOpts
-	prepArgs.cardMdOpts = cardMdOpts
-	if prepArgs.image != nil {
-		return ctrl.prepareImageViewCard(c, prepArgs)
+func (c card) prepare(item Item) CardPrep {
+	if c.Image != nil {
+		return c.picture(item)
 	}
 	switch item.Kind {
 	case "command":
-		cmdKind, primaryAct := ClassifyCommandCard(item)
-		prepArgs.primaryAct = primaryAct
-		switch cmdKind {
+		switch kind, act := ClassifyCommandCard(item); kind {
 		case "search":
-			return ctrl.prepareSearchCard(c, prepArgs)
+			return c.search(item, act)
 		case "read":
-			return ctrl.prepareReadCard(c, prepArgs)
+			return c.read(item, act)
 		case "list_files":
-			return ctrl.prepareListFilesCard(c, prepArgs)
+			return c.listing(item, act)
 		default:
-			return ctrl.prepareShellCard(c, prepArgs)
+			return c.command(item)
 		}
 	case "file_change":
-		return ctrl.prepareFileChangeCard(c, prepArgs)
+		return c.changes(item)
 	case "mcp_tool":
-		return ctrl.prepareMcpCard(c, prepArgs)
+		return c.mcp(item)
 	case "web_search":
-		return ctrl.prepareWebSearchCard(c, p, tones, ct, tx, cardMdOpts, item)
+		return c.webSearch(item)
 	case "image_view":
-		return ctrl.prepareImageViewCard(c, prepArgs)
+		return CardPrep{}
 	case "plan":
-		return ctrl.preparePlanCard(c, p, tones, tx, cardMdOpts, item)
+		return c.plan(item)
 	case "collab":
-		return ctrl.prepareCollabCard(c, p, tones, ct, tx, cardMdOpts, item)
-	default:
-		rc := TraceStepCardArgs{Palette: p, Tones: tones, CardPalette: ct, Tx: tx, CardMdOpts: cardMdOpts, BlockID: blockID, ProjectRoot: projectRoot, Item: item}
-		if bPrep, ok := ctrl.host.PrepareTraceStepCard(c, rc); ok {
-			return bPrep
-		}
-		return ctrl.PrepareGenericCard(c, tones, cardMdOpts, item)
+		return c.collab(item)
 	}
+	md := c.markdown()
+	args := TraceStepCardArgs{MarkdownOptsArgs: c.markdownArgs(), CardMdOpts: md, Item: item}
+	if prep, ok := c.ctrl.host.PrepareTraceStepCard(args); ok {
+		return prep
+	}
+	return GenericCard(c.Tones, md, item)
 }
 
-func (ctrl *Controller) renderToolBodyArea(
-	c *ui.Context, prepArgs cardPrepArgs, prep CardPrep, isShellCard bool, moreProg float32,
-) {
-	tones, sv, item, showFullBody := prepArgs.tones, prepArgs.sv, prepArgs.item, prepArgs.showFullBody
-	itemKey := cardItemKey(item)
-	bodyClip := ui.Column(c.Key("tool-body-clip-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-	if !prep.HasMore && prep.RenderHeader == nil && strings.TrimSpace(item.ApprovalOutcome) == "" {
-		bodyClip.MinHeight(30).Justify(ui.Center)
+func (c card) markdownArgs() MarkdownOptsArgs {
+	return MarkdownOptsArgs{P: c.P, Tones: c.Tones, CardPalette: c.ct, Tx: c.Tx, BlockID: c.BlockID, ProjectRoot: c.ProjectRoot}
+}
+
+func (c card) markdown() *markdown.Options { return c.ctrl.host.CardMarkdownOptions(c.markdownArgs()) }
+
+// body draws the short body, or all of it in a view that scrolls once the card is
+// opened, and grows from one to the other. A body that is alone in the card stands
+// in its middle.
+func (c card) body(prep CardPrep, alone bool) {
+	clip := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true))
+	if alone && !prep.HasMore {
+		clip.Style(s.MinHeight(30), s.Justify(s.Center))
 	}
-	var bodyInner ui.Element
-	useScrollViewport := showFullBody || prep.ScrollAlways
-	if !useScrollViewport {
-		if st := sv.PeekToolScrollState(itemKey); st != nil {
-			st.X, st.Y = 0, 0
-		}
-		sv.CloseToolNavsForItem(itemKey)
-		bodyClip.Children(func() {
-			bodyInner = ui.Column(c.Key("tool-body-inner-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-			bodyInner.Children(func() {
-				prep.RenderBody(false)
-			})
-		})
-		sv.SetToolCompactHeight(itemKey, bodyInner.LayoutBounds().H)
+	if prep.ScrollAlways {
+		clip.Children(func() { c.scroller(prep) })
 		return
 	}
-	st := sv.ToolScrollState(itemKey)
-	var sc ui.Element
-	bodyClip.Children(func() {
-		maxH := ScrollMaxHeight
-		if isShellCard {
-			maxH = 208
+	high := ui.NewSignal[float32](0)
+	clip.Style(s.Dynamic(func() s.Attr {
+		at, low, high := c.at.Get(), c.st.low.Get(), high.Get()
+		switch {
+		case !c.opened() || at >= .999 || low <= 0 || high > 0 && high <= low:
+			return s.Of()
+		case high <= 0:
+			return s.Of(s.Overflow(s.ClipY), s.Height(low))
+		default:
+			return s.Of(s.Overflow(s.ClipY), s.Height(low+(high-low)*at))
 		}
-		sc = ui.Scroll(c.Key("tool-body-scroll-"+itemKey)).FillWidth().Shrink(0).
-			MaxHeight(maxH).TrackScroll(st).
-			ScrollbarAxes(false, true).KeepScrollbars(true).
-			ScrollbarInsets(4, 1, 4, 0).
-			ScrollbarStyle(ui.ScrollbarStyle{
-				TrackWidth: 9,
-				ThumbWidth: 4,
-				Radius:     2,
-				MinLength:  24,
-				Thumb:      tones.Tertiary.Alpha(0.46),
-				Hover:      tones.Secondary.Alpha(0.72),
-				Active:     tones.Secondary.Alpha(0.92),
-			})
-		// Avoid sc.MaskLinearGradient on scrollable tool cards: gradient clip
-		// masks disable GPU analytic clipping and trigger CPU ClipMask
-		// rasterization for every inner rounded element on every frame.
-		sc.Children(func() {
-			bodyInner = ui.Column(c.Key("tool-body-inner-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-			bodyInner.Children(func() {
-				prep.RenderBody(true)
-			})
+	})).Children(func() {
+		live.Show(c.opened, func() {
+			ui.Watch(c.scroller(prep).Size().Get, func(size, _ ui.Size) { high.Set(size.Height) })
+		}, func() {
+			low := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() { prep.RenderBody(false) })
+			ui.Watch(low.Size().Get, func(size, _ ui.Size) { c.st.low.Set(size.Height) })
 		})
 	})
-	if !prep.ScrollAlways && moreProg < 0.999 {
-		startH := sv.ToolCompactHeight(itemKey)
-		targetH := sc.LayoutBounds().H
-		if startH > 0 {
-			if targetH > startH {
-				bodyClip.ClipY().Height(startH + (targetH-startH)*moreProg)
-			} else if targetH <= 0 {
-				bodyClip.ClipY().Height(startH)
-			}
+}
+
+func (c card) scroller(prep CardPrep) ui.Element {
+	tallest := ScrollMaxHeight
+	if c.shell {
+		tallest = shellMaxHeight
+	}
+	// Its edges do not fade: a mask would have everything round in it drawn by the
+	// processor for every frame.
+	return ui.ScrollView().Key("tool-body-scroll-"+c.key).TrackScroll(&c.st.scroll).
+		ScrollbarAxes(false, true).KeepScrollbars(true).ScrollbarInsets(s.Pad(4, 1, 4, 0)).
+		ScrollbarStyle(ui.ScrollbarStyle{
+			TrackWidth: 9, ThumbWidth: 4, Radius: 2, MinLength: 24,
+			Thumb: c.Tones.Tertiary.Alpha(.46), Hover: c.Tones.Secondary.Alpha(.72), Active: c.Tones.Secondary.Alpha(.92),
+		}).
+		Style(s.Width(s.Fill), s.NoShrink(true), s.MaxHeight(tallest)).
+		Children(func() { prep.RenderBody(true) })
+}
+
+// footer is the button that opens and closes the card.
+func (c card) footer(prep CardPrep, item Item) {
+	c.rule()
+	label := live.Of(func() string {
+		switch {
+		case c.full():
+			return c.Tx.AgentToolShowLess()
+		case prep.HiddenLines > 0:
+			return c.Tx.AgentToolShowMoreLines(prep.HiddenLines)
+		default:
+			return c.Tx.AgentToolShowMore()
 		}
-	}
-}
-
-// ComputeLineWindow computes head/tail slice bounds and hidden line count.
-func ComputeLineWindow(total, headCap, tailCap, minOverflow int) LineWindow {
-	capTotal := headCap + tailCap
-	if capTotal <= 0 || total <= capTotal+minOverflow {
-		return LineWindow{HeadEnd: total, TailStart: total}
-	}
-	if tailCap <= 0 {
-		return LineWindow{
-			HeadEnd:     headCap,
-			TailStart:   total,
-			HiddenCount: total - headCap,
-		}
-	}
-	return LineWindow{
-		HeadEnd:     headCap,
-		TailStart:   total - tailCap,
-		HiddenCount: total - headCap - tailCap,
-	}
-}
-
-// CommandClamped reports whether cmd exceeds a single compact summary line.
-func CommandClamped(cmd string) bool {
-	return strings.Contains(cmd, "\n") || utf8.RuneCountInString(cmd) > 90
-}
-
-// CollectListEntries trims non-empty lines from list_files command output.
-func CollectListEntries(output string) []string {
-	rawLines := kit.SplitLines(output)
-	entries := make([]string, 0, len(rawLines))
-	for _, l := range rawLines {
-		if s := strings.TrimSpace(l); s != "" {
-			entries = append(entries, s)
-		}
-	}
-	return entries
-}
-
-func toolCopyActive(c *ui.Context, sv SessionView, copyKey string) bool {
-	if sv == nil || copyKey == "" {
-		return false
-	}
-	lastKey, lastAt := sv.CopiedToolState()
-	if lastKey != copyKey {
-		return false
-	}
-	rem := 1500*time.Millisecond - c.Now().Sub(lastAt)
-	if rem > 0 {
-		c.After(rem)
-		return true
-	}
-	return false
-}
-
-func renderToolCardCopyButton(c *ui.Context, p kit.Palette, tones kit.AgentTones, sv SessionView, copyKey, tooltip, payload string) {
-	if strings.TrimSpace(payload) == "" {
-		return
-	}
-	services := c.Services()
-	copied := toolCopyActive(c, sv, copyKey)
-	btnSize := float32(22)
-	if kit.UsesTouchControls(c) {
-		btnSize = 36
-	}
-	btn := ui.ButtonBase(c.Key("tool-copy-"+copyKey)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-		Label(tooltip).Tooltip(tooltip)
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, btn)
-	kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
-	ic := kit.CopyIcon
-	col := tones.Secondary
-	if copied {
-		ic = kit.CopiedIcon
-		col = p.Success
-	} else if kit.TouchHover(c, btn) || btn.Pressed() {
-		col = p.Text
-	}
-	btn.Children(func() { kit.ApplyIconSwapTransition(c, ic.StandardView(c, col)) })
-	now := c.Now()
+	})
+	btn := ui.ButtonBase().Key("tool-more-btn-"+c.key).Label(label).Style(s.Height(kit.WorkspaceControlSize(26)), s.Width(s.Fill), s.PaddingX(10), s.Gap(5),
+		s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0), s.Background(c.ct.FooterBg), kit.Hovered(s.Background(c.P.Hover)), s.Pressed(s.Background(c.P.Pressed)))
+	kit.ApplyHoverColorTransition(btn)
+	btn.Children(func() {
+		kit.SwappingIcon(c.full,
+			func() { kit.AgentMoreChevDn.StandardView(c.Tones.Secondary) },
+			func() { kit.AgentMoreChevUp.StandardView(c.Tones.Secondary) })
+		kit.ApplyContentMorphTransition(ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(c.Tones.Secondary),
+			s.FontFeatures("tnum"), s.SingleLine(true), s.MinWidth(0)))
+	})
 	btn.OnClick(func() {
-		kit.PlayTouchHapticSuccess(c)
-		services.WriteClipboard(payload)
-		sv.SetCopiedToolState(copyKey, now)
-		services.Invalidate()
+		opens := !c.full()
+		c.ctrl.host.HoldCard(c.BlockID)
+		c.Session.SetToolFullExpanded(c.key, c.id, opens)
+		c.st.Rest()
+		if sess := c.ctrl.host.BlockSessionID(c.BlockID); opens && item.DetailTruncated && sess != "" {
+			c.Session.PullItemDetail(sess, item.TurnID, item.ID)
+		}
 	})
 }
 
-// ToolItemHasDetailsBelow reports whether an item renders body details below the approval outcome banner.
-func ToolItemHasDetailsBelow(item *Item) bool {
-	if item == nil {
-		return false
-	}
-	if item.ApprovalOutcome == "answered" &&
-		(item.Kind == "user_input" || item.Kind == "userInput" ||
-			strings.Contains(strings.ToLower(item.Query), `"issecret":true`)) {
+// ToolItemHasDetailsBelow reports whether a card says more than how its approval
+// went.
+func ToolItemHasDetailsBelow(item Item) bool {
+	if answeredSecret(item) {
 		return false
 	}
 	switch item.Kind {
@@ -548,109 +289,60 @@ func RanByItself(outcome, attribution string) bool {
 	return attribution == agentproto.HandledByKong && strings.HasPrefix(outcome, "accepted")
 }
 
-func renderToolOutcomeRow(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, ct kit.CardPalette, tx locales.Messages, item *Item,
-) {
-	if item == nil {
-		return
-	}
+// outcome says how the approval of the step went, and who gave it.
+func (c card) outcome(item Item) {
 	outcome := strings.TrimSpace(item.ApprovalOutcome)
 	if outcome == "" || RanByItself(outcome, item.HandlerAttribution) {
 		return
 	}
-	var (
-		label   string
-		bg      ui.Color
-		border  ui.Color
-		fg      ui.Color
-		ic      kit.IconRef
-		icColor ui.Color
-	)
+	p, tx := c.P, c.Tx
+	type look struct {
+		icon                 kit.IconRef
+		mark                 s.Color
+		label                string
+		ground, edge, letter s.Color
+	}
+	accepted := func(label string) look {
+		return look{kit.StatusDoneIcon, p.Success, label, p.SuccessContainer, p.Success.Alpha(.28), p.SuccessOnContainer}
+	}
+	var is look
 	switch outcome {
 	case "accepted":
-		label, bg, border, fg = tx.AgentReqOutcomeAccepted(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-		ic, icColor = kit.StatusDoneIcon, p.Success
+		is = accepted(tx.AgentReqOutcomeAccepted())
 	case "acceptedForSession":
-		label, bg, border, fg = tx.AgentReqOutcomeAcceptedSession(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-		ic, icColor = kit.StatusDoneIcon, p.Success
+		is = accepted(tx.AgentReqOutcomeAcceptedSession())
 	case "acceptedWithRule":
-		label, bg, border, fg = tx.AgentReqOutcomeAcceptedRule(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
-		ic, icColor = kit.StatusDoneIcon, p.Success
+		is = accepted(tx.AgentReqOutcomeAcceptedRule())
 	case "declined":
-		label, bg, border, fg = tx.AgentReqOutcomeDeclined(), p.WarningContainer, p.Warning.Alpha(0.30), p.WarningOnContainer
-		ic, icColor = kit.StatusBlockedIcon, p.Warning
+		is = look{kit.StatusBlockedIcon, p.Warning, tx.AgentReqOutcomeDeclined(), p.WarningContainer, p.Warning.Alpha(.30), p.WarningOnContainer}
 	case "cancelled":
-		label, bg, border, fg = tx.AgentReqOutcomeCancelled(), ct.BadgeBg, ct.BadgeBorder, tones.Secondary
-		ic, icColor = kit.CloseIcon, tones.Secondary
+		is = look{kit.CloseIcon, c.Tones.Secondary, tx.AgentReqOutcomeCancelled(), c.ct.BadgeBg, c.ct.BadgeBorder, c.Tones.Secondary}
 	case "answered":
-		label, bg, border, fg = tx.AgentReqOutcomeAnswered(), p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer
-		ic, icColor = kit.StatusDoneIcon, p.Accent
+		is = look{kit.StatusDoneIcon, p.Accent, tx.AgentReqOutcomeAnswered(), p.AccentContainer, p.Accent.Alpha(.28), p.AccentOnContainer}
 	default:
-		label, bg, border, fg = outcome, ct.BadgeBg, ct.BadgeBorder, tones.Secondary
-		ic, icColor = kit.InfoIcon, tones.Secondary
+		is = look{kit.InfoIcon, c.Tones.Secondary, outcome, c.ct.BadgeBg, c.ct.BadgeBorder, c.Tones.Secondary}
 	}
-
-	ui.Row(c.Key("tool-outcome-row-"+item.ID)).FillWidth().Padding(4, 8).Gap(6).
-		AlignItems(ui.Center).Background(ct.SubHeaderBg).MinWidth(0).Children(func() {
-		ic.StandardView(c, icColor).Shrink(0)
-		kit.RenderToolCardBadge(c, bg, border, fg, label, false)
+	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Background(c.ct.SubHeaderBg), s.MinWidth(0)).Children(func() {
+		is.icon.StandardView(is.mark)
+		kit.RenderToolCardBadge(is.ground, is.edge, is.letter, is.label, false)
 		switch item.HandlerAttribution {
 		case "dispatcher":
-			kit.RenderToolCardBadge(c, p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer, tx.AgentReqAttrByDispatcher(), false)
+			kit.RenderToolCardBadge(p.InfoContainer, p.Info.Alpha(.26), p.InfoOnContainer, tx.AgentReqAttrByDispatcher(), false)
 		case "user":
-			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentReqAttrByUser(), false)
+			kit.RenderToolCardBadge(c.ct.BadgeBg, c.ct.BadgeBorder, c.Tones.Secondary, tx.AgentReqAttrByUser(), false)
 		}
 	})
 	if ToolItemHasDetailsBelow(item) {
-		ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
+		c.rule()
 	}
 }
 
-func (ctrl *Controller) renderToolCardEllipsisRow(c *ui.Context, tones kit.AgentTones) {
-	ui.Row(c).Padding(2, 10).MinWidth(0).Children(func() {
-		ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(tones.Tertiary).SingleLine()
-	})
-}
-
-func renderToolCardSectionTitle(c *ui.Context, tones kit.AgentTones, title string) {
-	ui.Text(c, title).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
-}
-
-func (ctrl *Controller) resolveClickableFile(blockID, projectRoot, rawPath string, line int) (kit.FilePreviewTarget, bool) {
-	tgt, ok := kit.ParseFilePreviewTarget(rawPath, projectRoot)
-	if !ok {
-		return kit.FilePreviewTarget{}, false
-	}
-	exists, _ := ctrl.host.CachedFileExistsForServer(ctrl.host.FileServerID(blockID, tgt.Path), tgt.Path)
-	if !exists {
-		return kit.FilePreviewTarget{}, false
-	}
-	if tgt.Line == 0 && line > 0 {
-		tgt.Line = line
-	}
-	return tgt, true
-}
-
-// ClassifyCommandCard infers a specialized card subtype ("search", "read", "list_files", or "command")
-// from item.Actions.
-func ClassifyCommandCard(item *Item) (string, *agentproto.CommandActionMeta) {
-	if item == nil {
-		return "command", nil
-	}
+// ClassifyCommandCard says what a command did ("search", "read", "list_files", or
+// "command") and with what.
+func ClassifyCommandCard(item Item) (string, *agentproto.CommandActionMeta) {
 	kind := agentproto.CommandStepKind(item.Actions)
 	if kind == "command" {
 		return kind, nil
 	}
 	return kind, &item.Actions[0]
-}
-
-type sectionNavEntry struct {
-	rel     string
-	rawPath string
-	matches int
-	adds    int
-	dels    int
-	kindTag string // "", "add", "delete", "move"
-	target  kit.FilePreviewTarget
-	canOpen bool
 }

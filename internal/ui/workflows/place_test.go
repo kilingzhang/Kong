@@ -213,7 +213,7 @@ func TestTheQuestionWhereAChangeCountsHasRoomBesideAPanel(t *testing.T) {
 		for _, name := range []string{tx.FlowPlaceOnly("Kong"), tx.FlowListAll(), tx.FlowUndo()} {
 			inside := false
 			for _, n := range s.AccessAll() {
-				if r := n.Bounds; n.Name == name && n.Role == ui.RoleButton && r.X >= bar.X && r.X+r.W <= bar.X+bar.W && r.Y >= bar.Y && r.Y+r.H <= bar.Y+bar.H {
+				if r := n.Bounds; n.Name == name && isButton(n) && r.X >= bar.X && r.X+r.W <= bar.X+bar.W && r.Y >= bar.Y && r.Y+r.H <= bar.Y+bar.H {
 					inside = true
 				}
 			}

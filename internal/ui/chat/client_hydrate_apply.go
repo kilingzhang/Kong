@@ -609,7 +609,6 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 	agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session)
 	if force {
 		sv.resetRenderCaches()
-		a.resetSessionPaneRenderCaches(res.Session.ID)
 	}
 	sv.ContentSeq++
 	if !wasHydrated || fromDiskCache || diskOverwrite {

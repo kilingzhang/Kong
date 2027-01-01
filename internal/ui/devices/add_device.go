@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -98,7 +100,7 @@ func (d *Controller) requestAddDeviceLink() {
 }
 
 // copyAddDeviceLink copies the link, making one first when needed.
-func (d *Controller) copyAddDeviceLink(services ui.Services) {
+func (d *Controller) copyAddDeviceLink(services *ui.Context) {
 	st := &d.AddDevice
 	if !st.linkValid() {
 		st.copyWhenReady = services.WriteClipboard
@@ -165,100 +167,109 @@ func accountLine(tx locales.Messages) string {
 }
 
 // RenderAddDeviceSheet renders the Add Device sheet when open.
-func (d *Controller) RenderAddDeviceSheet(c *ui.Context, p kit.Palette) {
+func (d *Controller) RenderAddDeviceSheet(p kit.Palette) {
 	st := &d.AddDevice
-	if !st.Open {
-		return
-	}
-	t := c.Theme()
+	t := kit.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	dismiss := d.CloseAddDevice
-	kit.DialogBase(c.Key("add-device-sheet"), &st.Open, func(backdrop, panel ui.Element) {
-		scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
-		if t.Dark {
-			scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "add-device-sheet", Sheet: sheet, Open: &st.Open, OnDismiss: dismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, dismiss)
-			if st.Connect {
-				d.renderConnectBody(c, p, connectOpts{onDone: dismiss})
-				return
-			}
-			d.renderAddBody(c, p)
-			btnH := d.host.TouchControlSize(c, 30)
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1)
-				kit.SettingsPrimaryButton(c, "add-device-done", p, d.host.Tx(c).DevicesDone()).Height(btnH).OnClick(dismiss)
+	scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
+	if t.Dark {
+		scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18
+	}
+	kit.Dialog(live.Field(func() *bool { return &st.Open }), kit.DialogOpts{
+		Key:   "add-device-room.Sheet",
+		Width: 440, Radius: 14, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+		Ground: popupColor, Edge: s.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: s.BoxShadow{X: 0, Y: 20, Blur: 52, Spread: 0, Color: s.Hex("#000000").Alpha(shadowAlpha)},
+		Shut: dismiss,
+	}, func(_ ui.Element, _ kit.DialogRoom) {
+		ui.Shortcut(0, ui.KeyEscape, dismiss)
+		live.Show(func() bool { return st.Connect }, func() {
+			d.renderConnectBody(p, connectOpts{onDone: dismiss})
+		}, func() {
+			d.renderAddBody(p)
+			btnH := kit.WorkspaceControlSize(30)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Grow(1))
+				kit.SettingsPrimaryButton("add-device-done", p, d.host.Tx().DevicesDone()).Style(s.Height(btnH)).OnClick(dismiss)
 			})
 		})
 	})
+
 }
 
 // renderAddBody is the Add Device sheet: the account line, the devices on
 // this network, and the ways for a device somewhere else.
-func (d *Controller) renderAddBody(c *ui.Context, p kit.Palette) {
-	tx := d.host.Tx(c)
+func (d *Controller) renderAddBody(p kit.Palette) {
+	c := ui.Current()
+	tx := d.host.Tx()
 	st := &d.AddDevice
-	t := c.Theme()
+	t := kit.Theme()
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	btnH := d.host.TouchControlSize(c, 30)
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, tx.DevicesAddDeviceTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-		ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
+	btnH := kit.WorkspaceControlSize(30)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		ui.Text(tx.DevicesAddDeviceTitle()).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+		ui.Text(live.Of(func() string { return accountLine(tx) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
 	})
-	d.renderNearbyAskList(c, p, tx.DevicesOnThisNetwork(), false)
+	d.renderNearbyAskList(p, tx.DevicesOnThisNetwork(), false)
 
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		renderSheetSectionLabel(c, p, tx.DevicesSomewhereElse())
-		services := c.Services()
-		ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			linkLbl := tx.DevicesAddDeviceCopyLink()
-			if time.Now().Before(st.CopiedUntil) {
-				linkLbl = tx.ServerCopied()
-			}
-			kit.SettingsButton(c, "add-device-copy-link", p, linkLbl).Height(btnH).
-				Disabled(st.Loading && st.copyWhenReady != nil).
-				OnClick(func() { d.copyAddDeviceLink(services) })
-			qrLbl := tx.DevicesShowQRCode()
-			if st.ShowQR {
-				qrLbl = tx.DevicesHideQRCode()
-			}
-			kit.SettingsButton(c, "add-device-show-qr", p, qrLbl).Height(btnH).OnClick(d.toggleAddDeviceQR)
-			if d.host.TargetSupportsSSHOutbound(localServerID) {
-				kit.SettingsButton(c, "add-device-ssh", p, tx.DevicesAddDeviceSSH()).Height(btnH).OnClick(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		renderSheetSectionLabel(p, tx.DevicesSomewhereElse())
+		services := c
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+			linkLbl := live.Of(func() string {
+				if time.Now().Before(st.CopiedUntil) {
+					return tx.ServerCopied()
+				}
+				return tx.DevicesAddDeviceCopyLink()
+			})
+			live.View(func() {
+				kit.SettingsButton("add-device-copy-link", p, live.Read(linkLbl)).Style(s.Height(btnH)).
+					Disabled(live.Of(func() bool { return st.Loading && st.copyWhenReady != nil })).
+					OnClick(func() { d.copyAddDeviceLink(services) })
+			})
+			qrLbl := live.Of(func() string {
+				if st.ShowQR {
+					return tx.DevicesHideQRCode()
+				}
+				return tx.DevicesShowQRCode()
+			})
+			live.View(func() {
+				kit.SettingsButton("add-device-show-qr", p, live.Read(qrLbl)).Style(s.Height(btnH)).OnClick(d.toggleAddDeviceQR)
+			})
+			live.Show(func() bool { return d.host.TargetSupportsSSHOutbound(localServerID) }, func() {
+				kit.SettingsButton("add-device-ssh", p, tx.DevicesAddDeviceSSH()).Style(s.Height(btnH)).OnClick(func() {
 					d.CloseAddDevice()
 					d.OpenAddRemoteHostModal()
 				})
-			}
+			})
 		})
-		if st.Err != "" {
-			kit.ServerErrorRow(c, "add-device-err", p, tx, st.Err, func() {
-				st.Err = ""
-				d.host.InvalidateAllWindows()
+		live.Show(func() bool { return st.Err != "" }, func() {
+			live.View(func() {
+				kit.ServerErrorRow("add-device-err", p, tx, live.Read(func() string { return st.Err }), func() {
+					st.Err = ""
+					d.host.InvalidateAllWindows()
+				})
 			})
-		}
-		if st.ShowQR {
-			ui.Column(c.Key("add-device-qr")).FillWidth().Padding(12).Radius(10).Background(trackColor).Gap(10).AlignItems(ui.Center).Children(func() {
-				switch {
-				case st.QR != nil && st.linkValid():
-					ui.Box(c).Padding(10).Radius(12).Background(ui.Hex("#ffffff")).Border(1, t.Text.Alpha(.08)).Children(func() {
-						ui.Image(c, st.QR).Size(168, 168).Radius(6)
-					})
-				case st.Loading:
-					ui.Text(c, tx.DevicesAddDeviceLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				}
-				ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
+		})
+		live.Show(func() bool { return st.ShowQR }, func() {
+			ui.Column().Key("add-device-qr").Style(s.Width(s.Fill), s.Padding(12), s.Radius(10), s.Background(trackColor), s.Gap(10), s.Align(s.Center)).Children(func() {
+				live.View(func() {
+					switch {
+					case live.Read(func() bool { return st.QR != nil && st.linkValid() }):
+						ui.Box().Style(s.Padding(10), s.Radius(12), s.Background(s.Hex("#ffffff")), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.08))).Children(func() {
+							ui.Image(st.QR).Style(s.Width(168), s.Height(168), s.Radius(6))
+						})
+					case live.Read(func() bool { return st.Loading }):
+						ui.Text(tx.DevicesAddDeviceLoading()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+					}
+				})
+				ui.Text(tx.DevicesAddDeviceQRHint()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.TextAlign(s.Center))
 			})
-		} else if st.linkValid() || st.copyWhenReady != nil {
-			ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
-		}
+		}, func() {
+			live.Show(func() bool { return st.linkValid() || st.copyWhenReady != nil }, func() {
+				ui.Text(tx.DevicesAddDeviceQRHint()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+			})
+		})
 	})
 }
 
@@ -275,113 +286,120 @@ type connectOpts struct {
 // renderConnectBody is the Connect panel: a device with nothing yet picks a
 // nearby device and clicks Connect, or pastes or scans a link; once it is
 // connected it lists the devices it reaches.
-func (d *Controller) renderConnectBody(c *ui.Context, p kit.Palette, o connectOpts) {
-	tx := d.host.Tx(c)
-	btnH := d.host.TouchControlSize(c, 32)
-	if d.connected() {
-		d.renderConnected(c, p, o, btnH)
-		return
-	}
-	if !o.inline {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
+func (d *Controller) renderConnectBody(p kit.Palette, o connectOpts) {
+	c := ui.Current()
+	tx := d.host.Tx()
+	btnH := kit.WorkspaceControlSize(32)
+	live.Show(func() bool { return d.connected() }, func() {
+		d.renderConnected(p, o, btnH)
+	}, func() {
+		if !o.inline {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.Text(tx.DevicesConnectTitle()).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+				ui.Text(live.Of(func() string { return accountLine(tx) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+			})
+		} else {
+			ui.Text(live.Of(func() string { return accountLine(tx) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+		}
+		d.renderNearbyAskList(p, tx.DevicesNearbyHeading(), true)
+		services := c
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+			if !d.host.IsDesktopPlatform() {
+				kit.SettingsButton("connect-scan-qr", p, tx.RemoteScanQR()).Style(s.Height(btnH)).OnClick(d.host.OpenMobileQRScanner)
+			}
+			kit.SettingsButton("connect-paste-link", p, tx.DevicesJoinPasteLink()).Style(s.Height(btnH)).
+				OnClick(func() { d.JoinWithLink(services.Clipboard().Text()) })
+			ui.Box().Style(s.Grow(1))
+			if o.onSkip != nil {
+				kit.SettingsButton("connect-skip", p, tx.DevicesConnectSkip()).Style(s.Height(btnH)).OnClick(o.onSkip)
+			} else if o.onDone != nil {
+				kit.SettingsButton("connect-close", p, tx.DevicesClose()).Style(s.Height(btnH)).OnClick(o.onDone)
+			}
 		})
-	} else {
-		ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
-	}
-	d.renderNearbyAskList(c, p, tx.DevicesNearbyHeading(), true)
-	services := c.Services()
-	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-		if !d.host.IsDesktopPlatform() {
-			kit.SettingsButton(c, "connect-scan-qr", p, tx.RemoteScanQR()).Height(btnH).OnClick(d.host.OpenMobileQRScanner)
-		}
-		kit.SettingsButton(c, "connect-paste-link", p, tx.DevicesJoinPasteLink()).Height(btnH).
-			OnClick(func() { d.JoinWithLink(services.ReadClipboard()) })
-		ui.Box(c).Grow(1)
-		if o.onSkip != nil {
-			kit.SettingsButton(c, "connect-skip", p, tx.DevicesConnectSkip()).Height(btnH).OnClick(o.onSkip)
-		} else if o.onDone != nil {
-			kit.SettingsButton(c, "connect-close", p, tx.DevicesClose()).Height(btnH).OnClick(o.onDone)
-		}
 	})
 }
 
 // renderConnected is the Connect panel once this device reaches the user's
 // devices: their names, and Done.
-func (d *Controller) renderConnected(c *ui.Context, p kit.Palette, o connectOpts, btnH float32) {
-	tx := d.host.Tx(c)
-	list := d.host.Devices()
-	ui.Column(c.Key("connect-connected")).FillWidth().Gap(10).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(28, 28).Radius(14).Background(p.Success.Alpha(.16)).Center().Shrink(0).Children(func() {
-				kit.CopiedIcon.StandardView(c, p.Success)
+func (d *Controller) renderConnected(p kit.Palette, o connectOpts, btnH float32) {
+	tx := d.host.Tx()
+	list := live.Of(func() kongproto.DevicesListOutput { return d.host.Devices() })
+	ui.Column().Key("connect-connected").Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(14), s.Background(p.Success.Alpha(.16)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				kit.CopiedIcon.StandardView(p.Success)
 			})
-			ui.Text(c, tx.DevicesConnectedTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(tx.DevicesConnectedTitle()).Role(ui.RoleHeading).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
 		})
-		ui.Text(c, tx.DevicesConnectedBody()).FontSize(kit.FontBody).TextColor(p.Muted)
-		ui.Column(c).FillWidth().Gap(4).Padding(0, 0, 0, 38).Children(func() {
-			for _, e := range list.Devices {
-				if e.Removed || e.Key == list.Self {
-					continue
+		ui.Text(tx.DevicesConnectedBody()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(0, 0, 0, 38)).Children(func() {
+			live.View(func() {
+				for _, e := range live.Read(func() []kongproto.DeviceEntry { return list().Devices }) {
+					if live.Read(func() bool { return e.Removed || e.Key == list().Self }) {
+						return
+					}
+					ui.Text(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), e.Name)).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"))
 				}
-				ui.Text(c, kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), e.Name)).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
-			}
+			})
 		})
 		done := o.onDone
 		if done == nil {
 			done = o.onSkip
 		}
 		if done != nil {
-			ui.Row(c).FillWidth().Children(func() {
-				ui.Box(c).Grow(1)
-				kit.SettingsPrimaryButton(c, "connect-done", p, tx.DevicesDone()).Height(btnH).OnClick(done)
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				ui.Box().Style(s.Grow(1))
+				kit.SettingsPrimaryButton("connect-done", p, tx.DevicesDone()).Style(s.Height(btnH)).OnClick(done)
 			})
 		}
 	})
 }
 
-func renderSheetSectionLabel(c *ui.Context, p kit.Palette, label string) {
-	ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
+func renderSheetSectionLabel(p kit.Palette, label string) {
+	ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true))
 }
 
 // renderNearbyAskList lists the devices on this network with Add (or
 // Connect) each, and in place of the button what the ask is doing: the
 // number to check, the device added, or why it was not.
-func (d *Controller) renderNearbyAskList(c *ui.Context, p kit.Palette, heading string, connect bool) {
-	tx := d.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	d.keepLooking()
-	nearby := d.nearbyAskItems()
-	looking := d.RemoteHosts.Disc.DiscoverLoading
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			renderSheetSectionLabel(c, p, heading)
-			if looking && len(nearby) > 0 {
-				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(kit.FontCaption).TextColor(p.Muted)
-			}
+func (d *Controller) renderNearbyAskList(p kit.Palette, heading string, connect bool) {
+	live.View(func() {
+		tx := d.host.Tx()
+		t := kit.Theme()
+		_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
+		live.Sync(func() {
+			d.keepLooking()
 		})
-		if len(nearby) > 0 {
-			ui.Column(c.Key("nearby-ask-list")).FillWidth().Radius(10).Background(trackColor).Padding(2, 12).Children(func() {
-				for i, item := range nearby {
-					if i > 0 {
-						kit.SettingsRule(c, p)
+		nearby := d.nearbyAskItems()
+		looking := live.Of(func() bool { return d.RemoteHosts.Disc.DiscoverLoading })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				renderSheetSectionLabel(p, heading)
+				live.Show(func() bool { return looking() && len(nearby) > 0 }, func() {
+					kit.RenderPixelOrbitSpinner(10, t.Dark, p, kit.MotionContextDisabled())
+					ui.Text(tx.DevicesNearbyLooking()).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+				})
+			})
+			if len(nearby) > 0 {
+				ui.Column().Key("nearby-ask-list").Style(s.Width(s.Fill), s.Radius(10), s.Background(trackColor), s.Padding(2, 12)).Children(func() {
+					for i, item := range nearby {
+						if i > 0 {
+							kit.SettingsRule(p)
+						}
+						d.renderNearbyAskRow(p, tx, item, connect)
 					}
-					d.renderNearbyAskRow(c, p, tx, item, connect)
-				}
-			})
-		} else if st := d.RemoteHosts.Disc; !looking && (st.DiscoverErr != "" || st.DiscoverTimedOut) {
-			d.renderDiscoverError(c, p, tx)
-		} else {
-			// The list keeps looking while it shows (keepLooking).
-			ui.Row(c.Key("nearby-ask-empty")).FillWidth().Radius(10).Background(trackColor).Padding(14, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-		}
-		ui.Text(c, tx.DevicesNearbyHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
+				})
+			} else if st := live.Read(func() RemoteDiscoveryScanState { return d.RemoteHosts.Disc }); live.Read(func() bool { return !looking() && (st.DiscoverErr != "" || st.DiscoverTimedOut) }) {
+				d.renderDiscoverError(p, tx)
+			} else {
+				// The list keeps looking while it shows (keepLooking).
+				ui.Row().Key("nearby-ask-empty").Style(s.Width(s.Fill), s.Radius(10), s.Background(trackColor), s.Padding(14, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
+					kit.RenderPixelOrbitSpinner(10, t.Dark, p, kit.MotionContextDisabled())
+					ui.Text(tx.DevicesNearbyLooking()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+				})
+			}
+			ui.Text(tx.DevicesNearbyHint()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+		})
 	})
 }
 
@@ -412,60 +430,75 @@ func (d *Controller) nearbyAskItems() []kongproto.DiscoveredHost {
 }
 
 // renderNearbyAskRow is one nearby device and its ask.
-func (d *Controller) renderNearbyAskRow(c *ui.Context, p kit.Palette, tx locales.Messages, item kongproto.DiscoveredHost, connect bool) {
-	t := c.Theme()
-	key := item.LinkCard().DeviceKey()
-	name := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), item.Label)
-	o, asked := d.askFor(key)
-	btnH := d.host.TouchControlSize(c, 28)
-	ui.Column(c.Key("nearby-ask-"+key)).FillWidth().Padding(8, 0).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			switch {
-			case asked && o.State == kongproto.AskAdded:
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					kit.CopiedIcon.StandardView(c, p.Success)
-					ui.Text(c, tx.DevicesAskAdded()).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine()
+func (d *Controller) renderNearbyAskRow(p kit.Palette, tx locales.Messages, item kongproto.DiscoveredHost, connect bool) {
+	live.View(func() {
+		t := kit.Theme()
+		key := live.Of(func() string { return item.LinkCard().DeviceKey() })
+		name := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), item.Label)
+		o, asked := live.Two(func() (kongproto.DevicesAskOutgoing, bool) { return d.askFor(key()) })
+		btnH := kit.WorkspaceControlSize(28)
+		ui.Column().Key("nearby-ask-"+key()).Style(s.Width(s.Fill), s.Padding(8, 0), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(name).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				live.View(func() {
+					switch {
+					case live.Read(func() bool { return asked() && o().State == kongproto.AskAdded }):
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							kit.CopiedIcon.StandardView(p.Success)
+							ui.Text(tx.DevicesAskAdded()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Success), s.SingleLine(true))
+						})
+					case live.Read(func() bool { return asked() && o().State == kongproto.AskWaiting }):
+						live.View(func() {
+							kit.SettingsButton(live.Read(func() string { return "nearby-ask-cancel-" + key() }), p, tx.ServerCancel()).Style(s.MinHeight(btnH)).
+								OnClick(func() { d.CancelAsk(key()) })
+						})
+					case live.Read(func() bool { return asked() && o().Done() && o().State != kongproto.AskCanceled }):
+						live.View(func() {
+							kit.SettingsButton(live.Read(func() string { return "nearby-ask-retry-" + key() }), p, tx.DevicesAskTryAgain()).Style(s.MinHeight(btnH)).
+								OnClick(func() { d.AskNearby(item) })
+						})
+					case item.Vouched && d.host.IsDesktopPlatform():
+						live.View(func() {
+							kit.SettingsButton(live.Read(func() string { return "nearby-add-back-" + key() }), p, tx.DevicesNearbyAddBack()).Style(s.MinHeight(btnH)).
+								OnClick(func() { d.AddBack(item) })
+						})
+					default:
+						label := tx.DevicesNearbyAdd()
+						if connect {
+							label = tx.DevicesConnect()
+						}
+						live.View(func() {
+							kit.SettingsButton(live.Read(func() string { return "nearby-ask-" + key() }), p, label).Style(s.MinHeight(btnH)).
+								OnClick(func() { d.AskNearby(item) })
+						})
+					}
 				})
-			case asked && o.State == kongproto.AskWaiting:
-				kit.SettingsButton(c, "nearby-ask-cancel-"+key, p, tx.ServerCancel()).MinHeight(btnH).
-					OnClick(func() { d.CancelAsk(key) })
-			case asked && o.Done() && o.State != kongproto.AskCanceled:
-				kit.SettingsButton(c, "nearby-ask-retry-"+key, p, tx.DevicesAskTryAgain()).MinHeight(btnH).
-					OnClick(func() { d.AskNearby(item) })
-			case item.Vouched && d.host.IsDesktopPlatform():
-				kit.SettingsButton(c, "nearby-add-back-"+key, p, tx.DevicesNearbyAddBack()).MinHeight(btnH).
-					OnClick(func() { d.AddBack(item) })
-			default:
-				label := tx.DevicesNearbyAdd()
-				if connect {
-					label = tx.DevicesConnect()
+			})
+			live.Show(asked, func() {
+				switch {
+				case live.Read(func() bool { return o().State == kongproto.AskWaiting && o().Number != "" }):
+					ui.Column().Key("nearby-ask-number-"+key()).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						hint := live.Of(func() string {
+							if o().Joining {
+								return tx.DevicesAskClickJoin(name)
+							}
+							return tx.DevicesAskClickAdd(name)
+						})
+						ui.Text(hint).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+						ui.Text(live.Of(func() string { return kongproto.FormatAskNumber(o().Number) })).Style(s.FontSize(kit.FontDisplay), s.FontWeight(kit.WeightStrong), live.Style(func() s.Attr { return s.Font(d.host.MonoFontFamily()) }), s.TextColor(p.Text)).Selectable()
+					})
+				case live.Read(func() bool { return o().State == kongproto.AskWaiting }):
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						kit.RenderPixelOrbitSpinner(10, t.Dark, p, kit.MotionContextDisabled())
+						ui.Text(tx.DevicesAskAsking(name)).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+					})
+				case live.Read(func() bool {
+					return o().Done() && o().State != kongproto.AskAdded && o().State != kongproto.AskCanceled
+				}):
+					ui.Text(live.Of(func() string { return askEndedText(tx, o(), name) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Warning))
 				}
-				kit.SettingsButton(c, "nearby-ask-"+key, p, label).MinHeight(btnH).
-					OnClick(func() { d.AskNearby(item) })
-			}
+			})
 		})
-		if !asked {
-			return
-		}
-		switch {
-		case o.State == kongproto.AskWaiting && o.Number != "":
-			ui.Column(c.Key("nearby-ask-number-" + key)).FillWidth().Gap(2).Children(func() {
-				hint := tx.DevicesAskClickAdd(name)
-				if o.Joining {
-					hint = tx.DevicesAskClickJoin(name)
-				}
-				ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
-				ui.Text(c, kongproto.FormatAskNumber(o.Number)).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
-			})
-		case o.State == kongproto.AskWaiting:
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesAskAsking(name)).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-		case o.Done() && o.State != kongproto.AskAdded && o.State != kongproto.AskCanceled:
-			ui.Text(c, askEndedText(tx, o, name)).FontSize(kit.FontLabel).TextColor(p.Warning)
-		}
 	})
 }
 

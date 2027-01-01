@@ -543,7 +543,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 	// In a window as narrow as a phone the chat of the node is a page of its
 	// own, and going back from it shows the run as a phone does: its small
 	// map and its nodes as a list, with the canvas a press on the map away.
-	tt.SetSize(420, 800)
+	tt.Resize(420, 800)
 	settleTasks(tt)
 	if !layout().InWorkflows() || !tt.HasText("Two PRs are ready for review. Nothing else needs you.") {
 		t.Fatalf("the narrow window shows %v", tt.Texts())
@@ -631,7 +631,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 		clickNamed(t, tt, ui.RoleButton, "Sign in with a passkey")
 		waitTasks(t, tt, "the run as a screen", func() bool { return tt.HasText(tx.FlowPhoneCanvas()) && tt.HasText(tx.FlowPause()) })
 	}
-	tt.SetSize(1280, 820)
+	tt.Resize(1280, 820)
 	settleTasks(tt)
 
 	// A Workflow of Kong is changed on its canvas: a Check from the corner
@@ -642,7 +642,7 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 		t.Helper()
 		for _, n := range tt.AccessAll() {
 			if n.Name == name && (n.Role == ui.RoleButton || n.Role == ui.RoleMenuItem || n.Role == ui.RoleMenuButton) && !n.Disabled && n.Bounds.W > 0 {
-				tt.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 				settleTasks(tt)
 				return
 			}
@@ -707,10 +707,10 @@ drag:
 	for _, dy := range []float32{0, -24, 24, -48, 48} {
 		for x := canvas.X + 150; x < canvas.X+canvas.W-200; x += 60 {
 			y := canvas.Y + canvas.H/2 + dy
-			tt.Press(x, y)
-			tt.Move(x+10, y+40)
-			tt.Move(x+20, y+110)
-			tt.Release(x+20, y+110)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x + 10, Y: y + 40})
+			tt.MoveTo(ui.Point{X: x + 20, Y: y + 110})
+			tt.Release(ui.Point{X: x + 20, Y: y + 110})
 			settleTasks(tt)
 			h.mu.Lock()
 			i := slices.IndexFunc(h.calls, func(s string) bool { return strings.HasPrefix(s, "flow.template.save") })
@@ -775,7 +775,7 @@ drag:
 	if name == nil {
 		t.Fatalf("the sheet has no field for the name; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(name.Bounds.X+name.Bounds.W/2, name.Bounds.Y+name.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: name.Bounds.X + name.Bounds.W/2, Y: name.Bounds.Y + name.Bounds.H/2})
 	tt.Type("Tag build")
 	settleTasks(tt)
 	pressNamed(tx.FlowWriteCode())
@@ -940,7 +940,7 @@ func TestWorkflowListsWhatARunChanged(t *testing.T) {
 		t.Fatalf("the Workflow has no menu: %v", tt.Texts())
 	}
 	at := tt.AccessAll()[more].Bounds
-	tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 	settleTasks(tt)
 	clickNamed(t, tt, ui.RoleMenuItem, tx.FlowVersions())
 	settleTasks(tt)

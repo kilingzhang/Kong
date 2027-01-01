@@ -8,7 +8,6 @@ import (
 	companionui "kong/internal/ui/chat/companion"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	worktreeui "kong/internal/ui/chat/worktree"
-	"time"
 )
 
 type agentProviderStatusState = agentchat.ProviderStatusState
@@ -19,15 +18,9 @@ type agentSidebarShelfState = sidebarui.ShelfState
 
 type agentPaletteNavState struct {
 	sidebarui.PaletteState
-	NavHistory   []WorkspaceNavEntry
-	NavIndex     int
-	navApplying  bool
-	SwipeDir     int // -1 back, +1 forward, 0 idle
-	SwipeDist    float32
-	SwipeY       float32
-	SwipeTime    time.Time
-	SwipeLocked  bool
-	SwipeIgnored bool
+	NavHistory  []WorkspaceNavEntry
+	NavIndex    int
+	navApplying bool
 }
 
 type indexDerivedCache struct {
@@ -100,8 +93,6 @@ type agentFrontendCaches struct {
 type agentWorktreeDraftState = worktreeui.DraftState
 
 type agentWorktreeCleanupState struct {
-	wtCleanupBusy          bool
-	wtLastCleanupReport    *agentproto.WorktreeCleanupReport
 	SelectedReposByProject map[string][]string
 }
 
@@ -118,7 +109,7 @@ type agentMediaOverlayState struct {
 	SideChatDeleteConfirm companionui.SideChatDeleteConfirm
 	OrphanWTConfirm       worktreeui.OrphanConfirm
 	stopTaskConfirmKey    string
-	stopTaskConfirmAt     time.Time
+	stopTaskConfirmOver   func() // calls off the end of the question
 	ImageEditorOriginals  map[string]agentproto.MediaInput
 	StreamHaptics         mobileStreamHapticsState
 }

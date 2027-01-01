@@ -2,7 +2,6 @@ package chat
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"math"
@@ -24,12 +23,9 @@ type agentRestoreDraft struct {
 }
 
 type agentRollbackFile struct {
-	Path       string
-	Rel        string
-	change     agentproto.FileChangeMeta
-	Rows       []kit.DiffRow
-	RowsLoaded bool
-	Truncated  int
+	Path   string
+	Rel    string
+	change agentproto.FileChangeMeta
 }
 
 type AgentRollbackConfirm struct {
@@ -45,8 +41,6 @@ type AgentRollbackConfirm struct {
 	TurnCount      int
 	ExpandedFiles  map[int]bool
 	fileFilter     string
-	fileFilterH    ui.Handle
-	Scroll         ui.ScrollState
 	Err            string
 	Summary        bool // the agent cannot return to this exact point
 	checking       bool // the server has not said yet what is possible
@@ -609,53 +603,4 @@ func AgentTurnEndMsFor(sv *SessionView, item *AgentRenderItem) int64 {
 		return startMs + sum
 	}
 	return 0
-}
-
-var turnActionFadeAnim = ui.Animation{Duration: 120 * time.Millisecond, Ease: kit.PixelEaseOut}
-
-func turnActionVisibility(el ui.Element, key string, target float32, disableMotion bool) float32 {
-	if disableMotion {
-		return el.Jump(key, target)
-	}
-	return el.AnimateTo(key, target, turnActionFadeAnim)
-}
-
-func StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element {
-	switch {
-	case btn.Pressed():
-		if activeAccent {
-			btn.Background(p.Accent.Alpha(0.20))
-		} else {
-			btn.Background(p.Pressed)
-		}
-	case kit.TouchHover(c, btn):
-		if activeAccent {
-			btn.Background(p.Accent.Alpha(0.16))
-		} else {
-			btn.Background(p.Hover)
-		}
-	case activeAccent:
-		btn.Background(p.Accent.Alpha(0.12))
-	}
-	if !disableMotion {
-		kit.ApplyHoverColorTransition(c, btn)
-	}
-
-	pressTarget := float32(1)
-	if btn.Pressed() {
-		pressTarget = 0.94
-		if kit.UsesTouchControls(c) {
-			pressTarget = 0.90
-		}
-	}
-	var pressScale float32
-	if disableMotion {
-		pressScale = btn.Jump("pill-press", pressTarget)
-	} else {
-		pressScale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
-	}
-	if pressScale != 1 && !kit.UsesTouchControls(c) {
-		btn.Scale(pressScale, pressScale)
-	}
-	return btn
 }

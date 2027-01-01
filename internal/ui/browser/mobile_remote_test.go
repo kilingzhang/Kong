@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"kong/internal/ui/live"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -20,8 +21,9 @@ func TestPhoneSessionLinkStaysOnItsMac(t *testing.T) {
 		t.Fatal("expected the session Mac to own the page")
 	}
 	defer c.Destroy(page)
-	tester := ui.NewTesterWith(func(uc *ui.Context) {
-		c.RenderMobilePreview(uc, uc.Theme(), kit.Colors(false), kit.ViewportProfile{SafeTop: 44})
+	tester := ui.NewTesterWith(func() {
+		uc := ui.Current()
+		c.RenderMobilePreview(uc.Theme(), kit.Colors(false), live.Just(kit.ViewportProfile{SafeTop: 44}))
 	}, 390, 844, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tester.Frame()
 	saveRender(t, tester, "phone-remote-opening.png")

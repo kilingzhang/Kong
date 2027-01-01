@@ -87,7 +87,7 @@ func TestAgentMessageImagesPreviewTogether(t *testing.T) {
 		if found.W == 0 {
 			t.Fatalf("no picture named %q: %v", name, tt.AccessAll())
 		}
-		tt.ClickAt(found.X+found.W/2, found.Y+found.H/2)
+		tt.ClickAt(ui.Point{X: found.X + found.W/2, Y: found.Y + found.H/2})
 		tt.Frame()
 	}
 	preview := &a.media().ImagePreview
@@ -106,7 +106,7 @@ func TestAgentMessageImagesPreviewTogether(t *testing.T) {
 	}
 	scrollDown := func() {
 		tt.Advance(time.Second)
-		tt.Wheel(20, 300, 0, 100)
+		tt.Wheel(ui.Point{X: 20, Y: 300}, 0, 100, false, 0)
 	}
 
 	click("Dark")

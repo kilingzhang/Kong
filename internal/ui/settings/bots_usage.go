@@ -2,14 +2,18 @@ package settings
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -81,48 +85,52 @@ func (s *Controller) loadBotsUsage(days int) {
 // botsUsageSeries is one color of the chart: a bot, or a source.
 type botsUsageSeries struct {
 	name  string
-	face  *kit.BotFace
+	bot   bool
+	face  kit.BotFace // of a bot that is still there, else without a look
 	total int64
-	byDay map[string]int64
+	days  []int64 // in the order of the days loaded
 }
 
 // botsUsageSeriesOf groups the rows by bot, the most used first, or by source.
-func (s *Controller) botsUsageSeriesOf(tx locales.Messages, bySource bool) []*botsUsageSeries {
-	b := s.host.Bots()
+func (s *Controller) botsUsageSeriesOf(tx locales.Messages, bySource bool) []botsUsageSeries {
+	b, data := s.host.Bots(), s.Bots.Usage.data
 	byKey := map[string]*botsUsageSeries{}
-	var out []*botsUsageSeries
-	for _, r := range s.Bots.Usage.data.Rows {
+	for _, r := range data.Rows {
 		key := r.Kind
 		if !bySource {
 			key = r.ServerID + "/" + r.BotID
 		}
 		sr := byKey[key]
 		if sr == nil {
-			sr = &botsUsageSeries{byDay: map[string]int64{}}
+			sr = &botsUsageSeries{days: make([]int64, len(data.Days))}
 			if bySource {
 				sr.name = tx.BotsUsageSource(r.Kind)
 			} else if e, ok := b.Find(r.ServerID, r.BotID); ok {
-				sr.name = e.Name
-				sr.face = &kit.BotFace{BotAvatar: e.Avatar, Picture: b.Picture(e), Mood: kit.BotMoodOf(agentproto.BotView{}, e.Offline), Still: true}
+				sr.name, sr.bot = e.Name, true
+				sr.face = kit.BotFace{BotAvatar: e.Avatar, Picture: b.Picture(e), Mood: kit.BotMoodOf(agentproto.BotView{}, e.Offline), Still: true}
 			} else {
 				sr.name = tx.BotsUsageDeleted()
 			}
 			byKey[key] = sr
-			out = append(out, sr)
 		}
 		sr.total += r.Tokens
-		sr.byDay[r.Day] += r.Tokens
+		if day := slices.Index(data.Days, r.Day); day >= 0 {
+			sr.days[day] += r.Tokens
+		}
 	}
+	var out []botsUsageSeries
 	if bySource {
-		out = out[:0]
 		for _, source := range agentproto.BotUsageKinds {
 			if sr := byKey[source]; sr != nil {
-				out = append(out, sr)
+				out = append(out, *sr)
 			}
 		}
 		return out
 	}
-	slices.SortStableFunc(out, func(a, b *botsUsageSeries) int {
+	for _, key := range slices.Sorted(maps.Keys(byKey)) {
+		out = append(out, *byKey[key])
+	}
+	slices.SortStableFunc(out, func(a, b botsUsageSeries) int {
 		return cmp.Or(cmp.Compare(b.total, a.total), cmp.Compare(a.name, b.name))
 	})
 	return out
@@ -137,88 +145,104 @@ func botsUsageDay(day string) string {
 }
 
 // botsUsageColor is the color of the chart's i-th series.
-func botsUsageColor(i int, dark bool) ui.Color {
+func botsUsageColor(i int, dark bool) style.Color {
 	light := []string{"#3b6fe0", "#e08a2e", "#2a9d72", "#a255d6", "#d9527a", "#2f9fb3", "#8a7a2c", "#6b7485"}
 	night := []string{"#6f9bff", "#f0a650", "#4cc394", "#c084f0", "#f07c9c", "#56c2d6", "#c4b254", "#98a2b5"}
 	if dark {
-		return ui.Hex(night[i%len(night)])
+		return style.Hex(night[i%len(night)])
 	}
-	return ui.Hex(light[i%len(light)])
+	return style.Hex(light[i%len(light)])
 }
 
-func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
-	st := &s.Bots.Usage
-	days := 7
-	if st.Month == 1 {
-		days = 30
+func (s *page) renderBotsUsage(p kit.Palette, card style.Color) {
+	tx, st := s.host.Tx(), &s.Bots.Usage
+	days := func() int {
+		if st.Month == 1 {
+			return 30
+		}
+		return 7
 	}
-	if s.host.Bots().AnyLoaded() {
-		s.loadBotsUsage(days)
-	}
-	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
-	anim := kit.MotionControlAnim(kit.MotionMode(*mMotion))
-	kit.SettingsHeading(c, p, tx.BotsUsage(), false)
-	kit.SettingsCard(c, card, func() {
-		ui.Column(c.Key("bots-usage")).FillWidth().Padding(12, 0).Gap(14).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-				by := kit.SegmentedControlBase(c, "bots-usage-by", anim, 10, false, &st.BySource, tx.BotsUsageByBot(), tx.BotsUsageBySource()).Label(tx.BotsUsage())
-				if !kit.IsPhoneWorkspace(c) {
-					ui.Spacer(c)
+	live.Sync(func() {
+		if s.host.Bots().AnyLoaded() {
+			s.loadBotsUsage(days())
+		}
+	})
+	kit.SettingsHeading(p, tx.BotsUsage(), false)
+	kit.SettingsCard(card, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(12, 0), style.Gap(14)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+				choice := func(key string, at func() *int, labels ...string) {
+					seg := kit.SegmentedControlBase(key, kit.MotionControlAnim(kit.MotionContextMode()), 10, false, live.Field(at), labels...).Label(tx.BotsUsage())
+					if kit.IsPhoneWorkspace() {
+						// A phone gives both halves the same width, so they need room.
+						seg.Style(style.Grow(1))
+					}
 				}
-				span := kit.SegmentedControlBase(c, "bots-usage-days", anim, 10, false, &st.Month, tx.BotsUsageDays(7), tx.BotsUsageDays(30)).Label(tx.BotsUsage())
-				if kit.IsPhoneWorkspace(c) {
-					// A phone gives both halves the same width, so they need room.
-					by.Grow(1)
-					span.Grow(1)
+				choice("bots-usage-by", func() *int { return &st.BySource }, tx.BotsUsageByBot(), tx.BotsUsageBySource())
+				if !kit.IsPhoneWorkspace() {
+					ui.Spacer()
 				}
+				choice("bots-usage-days", func() *int { return &st.Month }, tx.BotsUsageDays(7), tx.BotsUsageDays(30))
 			})
-			series := s.botsUsageSeriesOf(tx, st.BySource == 1)
-			if len(series) == 0 {
-				note := tx.BotsUsageEmpty()
-				if st.failed {
-					note = tx.BotsUsageFailed()
-				}
-				ui.Column(c.Key("bots-usage-empty")).FillWidth().Height(120).Center().Gap(10).Busy(st.loading != 0).Children(func() {
-					if st.loaded != 0 {
-						if !st.failed {
-							kit.RenderEmptyMark(c, p)
-						}
-						ui.Text(c, note).FontSize(kit.FontBody).TextColor(p.Muted)
-					}
-					if st.failed {
-						kit.SettingsButton(c, "bots-usage-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading != 0).OnClick(func() {
-							st.at = time.Time{}
-							s.loadBotsUsage(days)
-						})
-					}
-				})
-				return
+			type shown struct {
+				days   []string
+				series []botsUsageSeries
 			}
-			renderBotsUsageChart(c, p, tx, st.data.Days, series)
-			ui.Column(c.Key("bots-usage-legend")).FillWidth().Gap(8).Children(func() {
-				for i, sr := range series {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(8, 8).Radius(2.5).Background(botsUsageColor(i, c.Theme().Dark)).Shrink(0)
-						if sr.face != nil {
-							kit.RenderBotFace(c, *sr.face, 16)
-						}
-						ui.Text(c, sr.name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Text(c, tx.BotsUsageTokens(kit.FormatCompactTokenCount(sr.total))).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+			live.From(func() shown { return shown{st.data.Days, s.botsUsageSeriesOf(tx, st.BySource == 1)} }, func(v shown) {
+				if len(v.series) == 0 {
+					s.renderBotsUsageEmpty(p, func() {
+						st.at = time.Time{}
+						s.loadBotsUsage(days())
 					})
+					return
 				}
+				renderBotsUsageChart(p, tx, v.days, v.series)
+				renderBotsUsageLegend(p, tx, v.series)
 			})
 		})
 	})
 }
 
+// renderBotsUsageEmpty stands where the chart goes while there is nothing to
+// draw.
+func (s *page) renderBotsUsageEmpty(p kit.Palette, again func()) {
+	tx, st := s.host.Tx(), &s.Bots.Usage
+	loading := live.Of(func() bool { return st.loading != 0 })
+	ui.Column().Style(style.Width(style.Fill), style.Height(120), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Busy(loading).Children(func() {
+		live.Show(func() bool { return st.failed }, func() {
+			ui.Text(tx.BotsUsageFailed()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Muted))
+			kit.SettingsButton("bots-usage-again", p, tx.BotsAppsTryAgain()).Disabled(loading).OnClick(again)
+		}, func() {
+			live.Show(func() bool { return st.loaded != 0 }, func() {
+				kit.RenderEmptyMark(p)
+				ui.Text(tx.BotsUsageEmpty()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Muted))
+			})
+		})
+	})
+}
+
+func renderBotsUsageLegend(p kit.Palette, tx locales.Messages, series []botsUsageSeries) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		for i, sr := range series {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
+				ui.Box().Style(style.Width(8), style.Height(8), style.Radius(2.5), style.Background(botsUsageColor(i, kit.IsDark())), style.NoShrink(true))
+				if sr.bot {
+					kit.RenderBotFace(sr.face, 16)
+				}
+				ui.Text(sr.name).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				ui.Text(tx.BotsUsageTokens(kit.FormatCompactTokenCount(sr.total))).Style(style.FontSize(kit.FontLabel), style.FontFeatures("tnum"), style.TextColor(p.Muted), style.SingleLine(true), style.NoShrink(true))
+			})
+		}
+	})
+}
+
 // renderBotsUsageChart draws one bar a day, split by series.
-func renderBotsUsageChart(c *ui.Context, p kit.Palette, tx locales.Messages, days []string, series []*botsUsageSeries) {
+func renderBotsUsageChart(p kit.Palette, tx locales.Messages, days []string, series []botsUsageSeries) {
 	const chartH = float32(110)
-	totals := make([]int64, len(days))
-	most := int64(1)
-	for i, day := range days {
+	totals, most := make([]int64, len(days)), int64(1)
+	for i := range days {
 		for _, sr := range series {
-			totals[i] += sr.byDay[day]
+			totals[i] += sr.days[i]
 		}
 		most = max(most, totals[i])
 	}
@@ -226,25 +250,22 @@ func renderBotsUsageChart(c *ui.Context, p kit.Palette, tx locales.Messages, day
 	if len(days) > 10 {
 		gap = 3
 	}
-	ui.Column(c.Key("bots-usage-chart")).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Height(chartH).Gap(gap).AlignItems(ui.End).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(chartH), style.Gap(gap), style.Align(style.End)).Children(func() {
 			for i, day := range days {
 				label := botsUsageDay(day) + ": " + tx.BotsUsageTokens(kit.FormatCompactTokenCount(totals[i]))
 				// The whole height takes the pointer, so a small bar still has its tooltip.
-				slot := ui.Column(c.Key("bots-usage-day-" + day)).Grow(1).Basis(0).FillHeight().Justify(ui.End).Label(label).Tooltip(label)
-				slot.Children(func() {
-					bar := ui.Column(c).FillWidth().Radius(3).Clip()
-					if slot.Hovered() {
-						bar.Opacity(.8)
-					}
-					bar.Children(func() {
+				ui.Column().Key("bots-usage-day-"+day).Group().Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.Justify(style.End)).Label(label).Tooltip(label).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Radius(3), style.Overflow(style.Clip), style.GroupHover(style.Opacity(.8))).Children(func() {
+						part := func(height float32, color style.Color) {
+							ui.Box().Style(style.Width(style.Fill), style.Height(height), style.Background(color))
+						}
 						if totals[i] == 0 {
-							ui.Box(c).FillWidth().Height(2).Background(p.Text.Alpha(.08))
-							return
+							part(2, p.Text.Alpha(.08))
 						}
 						for n := len(series) - 1; n >= 0; n-- {
-							if v := series[n].byDay[day]; v > 0 {
-								ui.Box(c).FillWidth().Height(max(1.5, chartH*float32(v)/float32(most))).Background(botsUsageColor(n, c.Theme().Dark))
+							if v := series[n].days[i]; v > 0 {
+								part(max(1.5, chartH*float32(v)/float32(most)), botsUsageColor(n, kit.IsDark()))
 							}
 						}
 					})
@@ -252,10 +273,10 @@ func renderBotsUsageChart(c *ui.Context, p kit.Palette, tx locales.Messages, day
 			}
 		})
 		if len(days) > 0 {
-			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, botsUsageDay(days[0])).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
-				ui.Spacer(c)
-				ui.Text(c, botsUsageDay(days[len(days)-1])).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween)).Children(func() {
+				for _, day := range []string{days[0], days[len(days)-1]} {
+					ui.Text(botsUsageDay(day)).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted), style.SingleLine(true))
+				}
 			})
 		}
 	})

@@ -39,7 +39,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentSideChatIcon = kit.AgentSideChatIcon
 )
 
 // codexSessionVisible reports whether any pane currently shows the session, so

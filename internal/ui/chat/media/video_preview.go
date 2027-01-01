@@ -3,15 +3,18 @@ package media
 import (
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -33,7 +36,6 @@ type VideoPreviewState struct {
 	errMsg         string
 	Muted          bool
 	Loop           bool
-	swipe          ui.Point // a finger's swipe back from it
 }
 
 // OpenVideoPreview opens a video in the full-window lightbox / fullscreen overlay.
@@ -128,388 +130,357 @@ func (ctr *Controller) toggleVideoPreviewFullScreen() {
 	ctr.invalidateAll()
 }
 
-func (ctr *Controller) configureVideoDialog(
-	c *ui.Context,
-	backdrop ui.Element,
-	panel ui.Element,
-	togglePlay func(),
-	seekBy func(time.Duration),
-) (left bool) {
-	st := &ctr.VideoPreview
-	tx := ctr.host.Tx(c)
-	vp := ctr.host.Viewport(c)
-	winW, winH := vp.WindowW, vp.WindowH
-	isFull := st.Fullscreen
-	var padTop, padRight, padBot, padLeft, panelW, panelH, panelRadius float32
-	if isFull {
-		panelW = max(float32(320), winW)
-		panelH = max(float32(240), winH)
-	} else {
-		padLeft = max(float32(20), vp.SafeLeft+16)
-		padRight = max(float32(20), vp.SafeRight+16)
-		padTop = max(float32(20), vp.SafeTop+14)
-		padBot = max(float32(20), vp.HWBottom+14)
-		availW := max(float32(320), float32(math.Floor(float64(winW-padLeft-padRight))))
-		availH := max(float32(260), float32(math.Floor(float64(winH-padTop-padBot))))
-		panelW = min(availW, max(float32(360), winW*0.86))
-		panelH = min(availH, max(float32(280), winH*0.82))
-		panelRadius = 12
-	}
-	backdropAlpha := float32(0.84)
-	if isFull {
-		backdropAlpha = 1.0
-	}
-	backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha)).Center().Padding(padTop, padRight, padBot, padLeft)
-	panel.Column().Width(panelW).Height(panelH).Radius(panelRadius).Clip().
-		Background(ui.RGBA(8, 9, 13, 1)).Label(tx.MdVideoPreviewTitle())
-	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
-	if !disableMotion {
-		backdrop.Transition(ui.ElementTransition{
-			Duration: 170 * time.Millisecond, ExitDuration: 120 * time.Millisecond, Ease: kit.MotionEaseOut,
-			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
-		})
-		panelAnim := kit.MotionPopoverAnim(ctr.host.MotionMode())
-		panel.Transition(ui.ElementTransition{
-			Size: true, Position: true, Animation: &panelAnim,
-			ExitDuration: 130 * time.Millisecond, ExitEase: kit.MotionEaseOut,
-			Enter: &ui.Motion{Scale: 0.94, Opacity: 0}, Exit: &ui.Motion{Scale: 0.96, Opacity: 0},
-		})
-	}
-	if !isFull {
-		panel.MaxWidthPercent(96).MaxHeightPercent(94).
-			Border(0.75, ui.RGBA(255, 255, 255, 0.12)).
-			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, 0.58))
-	}
-	left = kit.BackSwipe{Offset: &st.swipe}.FollowOver(c, backdrop, panel, backdropAlpha)
-	if st.Open {
-		player := st.Player
-		panel.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown {
-				return false
-			}
-			switch ev.Key {
-			case ui.KeySpace:
-				togglePlay()
-				return true
-			case ui.KeyLeft:
-				seekBy(-5 * time.Second)
-				return true
-			case ui.KeyRight:
-				seekBy(5 * time.Second)
-				return true
-			case ui.KeyM:
-				if player != nil {
-					st.Muted = !player.Muted()
-					player.SetMuted(st.Muted)
-					c.Services().Invalidate()
-				}
-				return true
-			case ui.KeyF:
-				ctr.toggleVideoPreviewFullScreen()
-				return true
-			}
-			return false
-		})
-	}
-	return left
+// videoRoom is where the video viewer stands in the window as it is.
+type videoRoom struct {
+	around        ui.Insets
+	width, height float32
+	full          bool
 }
 
-func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
-	st := &ctr.VideoPreview
-	vp := ctr.host.Viewport(c)
-	white := ui.RGBA(255, 255, 255, 0.94)
-	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	btnSize := ctr.host.TouchControlSize(c, 28)
-	headPadTop, headPadLeft, headPadRight := float32(8), float32(12), float32(12)
-	if st.Fullscreen {
-		headPadTop = max(float32(10), vp.SafeTop+6)
-		headPadLeft = max(float32(16), vp.SafeLeft+12)
-		headPadRight = max(float32(16), vp.SafeRight+12)
+func (ctr *Controller) videoRoom() videoRoom {
+	vp := ctr.host.Viewport()
+	if ctr.VideoPreview.Fullscreen {
+		return videoRoom{width: max(float32(320), vp.WindowW), height: max(float32(240), vp.WindowH), full: true}
 	}
-	var vw, vh int
-	if st.Player != nil {
-		vw, vh = st.Player.Size()
-	}
-	ui.Row(c.Key("kong-video-preview-head")).FillWidth().Padding(headPadTop, headPadRight, 8, headPadLeft).Gap(8).AlignItems(ui.Center).
-		Background(ui.RGBA(14, 16, 22, 0.92)).BorderWidth(0, 0, 0.5, 0).BorderColor(ui.RGBA(255, 255, 255, 0.08)).
-		Children(func() {
-			kit.FileVideoIcon.StandardView(c, whiteMuted).Shrink(0)
-			ui.Text(c, st.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(white).
-				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			var metaParts []string
-			if vw > 0 && vh > 0 {
-				metaParts = append(metaParts, strconv.Itoa(vw)+"×"+strconv.Itoa(vh))
-			}
-			if st.size > 0 {
-				metaParts = append(metaParts, kit.FormatByteSize(st.size))
-			}
-			if len(metaParts) > 0 {
-				ui.Text(c, strings.Join(metaParts, " · ")).Font(ctr.host.MonoFontFamily()).
-					FontSize(kit.FontCaption).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-			if st.Path != "" && !kit.IsWebAddress(st.Path) && st.blockID != "" && st.BorrowedReturn == nil {
-				imagePreviewControl(c, "kong-video-preview-split", tx.FilePreviewOpenSplit(), btnSize, btnSize, true, func() {
-					pth, blk, base := st.Path, st.blockID, st.baseDir
-					ctr.CloseVideoPreview()
-					ctr.host.OpenFilePreviewInSplit(blk, base, pth)
-					c.Services().Invalidate()
-				}).Children(func() { kit.ExternalOpenIcon.StandardView(c, whiteMuted) })
-			}
-			imagePreviewControl(c, "kong-video-preview-close", tx.AgentImagePreviewClose(), btnSize, btnSize, true,
-				ctr.CloseVideoPreview).Children(func() { kit.CloseIcon.StandardView(c, whiteMuted) })
-		})
+	r := videoRoom{around: ui.Insets{
+		Top: max(float32(20), vp.SafeTop+14), Right: max(float32(20), vp.SafeRight+16),
+		Bottom: max(float32(20), vp.HWBottom+14), Left: max(float32(20), vp.SafeLeft+16),
+	}}
+	mostW := max(float32(320), float32(math.Floor(float64(vp.WindowW-r.around.Left-r.around.Right))))
+	mostH := max(float32(260), float32(math.Floor(float64(vp.WindowH-r.around.Top-r.around.Bottom))))
+	r.width = min(mostW, max(float32(360), vp.WindowW*0.86))
+	r.height = min(mostH, max(float32(280), vp.WindowH*0.82))
+	return r
 }
 
-func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
-	st := &ctr.VideoPreview
-	player := st.Player
-	ready := player != nil && player.Ready()
-	buffering := player != nil && player.Buffering()
-	playing := player != nil && player.Playing()
-	var playErr error
-	if player != nil {
-		playErr = player.Err()
-	}
-	white := ui.RGBA(255, 255, 255, 0.94)
-	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
+var videoMuted = s.RGBA(255, 255, 255, 0.64)
 
-	stage := ui.ButtonBase(c.Key("kong-video-preview-stage")).
-		FillWidth().Grow(1).MinHeight(120).Clip().Background(ui.RGBA(6, 7, 10, 1)).
-		Label(st.Title)
-	stage.OnClick(togglePlay)
-	if stage.DoubleClicked() {
-		ctr.toggleVideoPreviewFullScreen()
-	}
-	stage.Children(func() {
-		if player == nil || playErr != nil {
-			errText := st.errMsg
-			if playErr != nil {
-				errText = playErr.Error()
-			}
-			ui.Column(c).Fill().Center().Gap(10).Padding(20).Selectable().Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.Danger)
-				ui.Text(c, tx.FilePreviewVideoError()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(white)
-				if errText != "" {
-					ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(whiteMuted).MaxWidth(420)
-				}
-				if st.Path != "" && ctr.host.IsRuntimeReady() {
-					openExt := ui.ButtonBase(c.Key("kong-video-preview-ext")).Height(28).Padding(0, 12).Radius(7).Center().
-						Background(ui.RGBA(255, 255, 255, 0.12)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
-						Label(tx.FilePreviewOpenExternal())
-					if openExt.Hovered() {
-						openExt.Background(ui.RGBA(255, 255, 255, 0.18))
-					}
-					openExt.Children(func() {
-						ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(kit.FontLabel).TextColor(white).SingleLine()
-					})
-					openExt.OnClick(func() {
-						open := mygo.Shell.OpenPath
-						if kit.IsWebAddress(st.Path) {
-							open = mygo.Shell.OpenExternal
-						}
-						go func(pth string) { _ = open(pth) }(st.Path)
-					})
-				}
-			})
-			return
-		}
-		ui.Video(c, player).Fill().Fit(ui.Contain)
-		if !ready || buffering {
-			detail := ""
-			if st.waitDetail != nil {
-				detail = st.waitDetail(tx)
-			}
-			kit.RenderVideoWaiting(c, tx, buffering, detail)
-		} else if !playing {
-			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
-				badge := ui.Box(c.Key("kong-video-center-play")).Size(56, 56).Radius(28).Center().
-					Background(ui.RGBA(12, 14, 20, 0.68)).Border(1, ui.RGBA(255, 255, 255, 0.24))
-				if !disableMotion {
-					badge.Transition(ui.ElementTransition{
-						Duration: 140 * time.Millisecond, ExitDuration: 100 * time.Millisecond, Ease: kit.MotionEaseOut,
-						Enter: &ui.Motion{Scale: 0.88, Opacity: 0}, Exit: &ui.Motion{Scale: 0.90, Opacity: 0},
-					})
-				}
-				badge.Children(func() {
-					kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
-				})
-			})
-		}
-	})
-}
-
-func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
-	st := &ctr.VideoPreview
-	player := st.Player
-	if player == nil || player.Err() != nil {
-		return
-	}
-	ready := player.Ready()
-	playing := player.Playing()
-	pos := player.Position()
-	dur := player.Duration()
-	muted := player.Muted()
-	loop := player.Loop()
-	white := ui.RGBA(255, 255, 255, 0.94)
-	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	btnSize := ctr.host.TouchControlSize(c, 28)
-	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
-
-	ui.Row(c.Key("kong-video-preview-controls")).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).
-		Background(ui.RGBA(16, 18, 24, 0.94)).BorderWidth(0.5, 0, 0, 0).BorderColor(ui.RGBA(255, 255, 255, 0.08)).
-		Children(func() {
-			playLabel, playIcon := tx.FilePreviewVideoPlay(), kit.PlayIcon
-			if playing {
-				playLabel, playIcon = tx.FilePreviewVideoPause(), kit.PauseIcon
-			}
-			playBg, playFg := p.Accent, p.AccentOnSolid
-			if !ready {
-				playBg, playFg = ui.RGBA(255, 255, 255, 0.14), whiteMuted
-			}
-			playBtn := ui.ButtonBase(c.Key("kong-video-preview-play")).
-				Size(32, 32).Radius(16).Center().Shrink(0).
-				Background(playBg).Label(playLabel).Tooltip(playLabel).Disabled(!ready)
-			if ready {
-				if playBtn.Pressed() {
-					playBtn.Background(p.Accent.Alpha(0.84))
-				} else if playBtn.Hovered() {
-					playBtn.Background(p.Accent.Alpha(0.92))
-				}
-				kit.ApplyInteractivePressScale(c, playBtn, 0.95, 0.92, disableMotion)
-			}
-			playBtn.Children(func() {
-				iconEl := kit.ApplyIconSwapTransition(c, playIcon.StandardView(c, playFg))
-				if !playing {
-					iconEl.Translate(0.5, 0)
-				}
-			})
-			playBtn.OnClick(togglePlay)
-
-			ui.Text(c, kit.FormatMediaClock(pos)).Font(ctr.host.MonoFontFamily()).FontSize(kit.FontCaption).
-				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-			scrub := ui.ButtonBase(c.Key("kong-video-preview-scrub")).
-				Grow(1).MinWidth(48).Height(22).Radius(6).
-				Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
-			scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
-				player.Seek(time.Duration(float64(dur) * frac))
-			})
-			showThumb := scrub.Hovered() || playing || scrubbing
-			var loaded []kit.LoadedPart
-			if st.loaded != nil {
-				loaded = st.loaded()
-			}
-			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
-				trackH := float32(4.5)
-				ty := r.Y + (r.H-trackH)*0.5
-				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, ui.RGBA(255, 255, 255, 0.18), 2.25)
-				kit.DrawLoaded(pt, ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, ui.RGBA(255, 255, 255, 0.34), loaded)
-				var frac float32
-				if dur > 0 {
-					frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
-				}
-				if frac > 0 {
-					pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2.25)
-				}
-				if showThumb {
-					pt.Fill(ui.Rect{X: r.X + r.W*frac - 5.5, Y: r.Y + r.H*0.5 - 5.5, W: 11, H: 11}, p.Accent, 5.5)
-				}
-			})
-
-			ui.Text(c, kit.FormatMediaClock(dur)).Font(ctr.host.MonoFontFamily()).FontSize(kit.FontCaption).
-				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-			muteLabel, muteIco := tx.FilePreviewVideoMute(), kit.SpeakerLoudIcon
-			if muted {
-				muteLabel, muteIco = tx.FilePreviewVideoUnmute(), kit.SpeakerMutedIcon
-			}
-			muteBtn := imagePreviewControl(c, "kong-video-preview-mute", muteLabel, btnSize, btnSize, true, func() {
-				st.Muted = !player.Muted()
-				player.SetMuted(st.Muted)
-			})
-			if muted {
-				muteBtn.Background(p.Accent.Alpha(0.24))
-			}
-			muteBtn.Children(func() { muteIco.StandardView(c, white) })
-
-			loopBtn := imagePreviewControl(c, "kong-video-preview-loop", tx.FilePreviewVideoLoop(), btnSize, btnSize, true, func() {
-				st.Loop = !player.Loop()
-				player.SetLoop(st.Loop)
-			})
-			if loop {
-				loopBtn.Background(p.Accent.Alpha(0.24))
-			}
-			loopBtn.Children(func() { kit.LoopIcon.StandardView(c, white) })
-
-			fsIcon, fsTip := kit.RDFullScreenIcon, tx.RemoteDesktopFullScreen()
-			if st.Fullscreen {
-				fsIcon, fsTip = kit.RDExitFullIcon, tx.RemoteDesktopExitFullScreen()
-			}
-			imagePreviewControl(c, "kong-video-preview-fs-bottom", fsTip, btnSize, btnSize, true,
-				ctr.toggleVideoPreviewFullScreen).Children(func() { fsIcon.StandardView(c, white) })
-		})
+// videoViewer is what the parts of the video viewer share.
+type videoViewer struct {
+	*Controller
+	p    kit.Palette
+	tx   locales.Messages
+	room func() videoRoom
+	btn  float32
+	mono s.Attr
 }
 
 // RenderVideoPreviewOverlay renders the modal/fullscreen video player overlay when open.
-func (ctr *Controller) RenderVideoPreviewOverlay(c *ui.Context, _ *ui.Theme, p kit.Palette) {
-	if ctr == nil || ctr.host == nil {
-		return
-	}
+func (ctr *Controller) RenderVideoPreviewOverlay(p kit.Palette) {
 	st := &ctr.VideoPreview
-	if !st.Open {
-		return
-	}
-	tx := ctr.host.Tx(c)
-	player := st.Player
-	ready := player != nil && player.Ready()
-	var pos, dur time.Duration
-	if player != nil {
-		pos = player.Position()
-		dur = player.Duration()
-		if !ready || player.Buffering() {
-			c.After(kit.FilePreviewVideoPollDelay)
+	open := overlay(func() bool { return st.Open }, ctr.CloseVideoPreview)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		v := videoViewer{Controller: ctr, p: p, tx: ctr.host.Tx(), room: ui.NewMemo(live.Of(ctr.videoRoom)).Get, btn: kit.WorkspaceControlSize(28), mono: s.Font(ctr.host.MonoFontFamily())}
+		full := func() bool { return v.room().full }
+		aside := kit.BackSwipe{Back: func() {
+			kit.PlayTouchHapticLight()
+			ctr.CloseVideoPreview()
+		}}.FollowOver(backdrop, panel)
+		backdrop.Style(s.Dynamic(func() s.Attr {
+			r, shade := v.room(), float32(0.84)
+			if r.full {
+				shade = 1
+			}
+			return s.Of(s.Background(s.RGBA(0, 0, 0, shade*(1-aside.Gone()))), s.Padding(r.around.Top, r.around.Right, r.around.Bottom, r.around.Left))
+		}))
+		panel.Label(v.tx.MdVideoPreviewTitle()).Style(s.Overflow(s.Clip), s.Background(s.RGB(8, 9, 13)),
+			s.Dynamic(func() s.Attr {
+				r := v.room()
+				return s.Of(s.Width(r.width), s.Height(r.height))
+			}),
+			s.When(func() bool { return !full() }, s.MaxWidth(s.Percent(96)), s.MaxHeight(s.Percent(94)), s.Radius(12), s.BorderWidth(0.75), s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.58)})))
+		if !kit.MotionContextDisabled() {
+			panel.Style(ui.Animate(&ui.Transition{Animation: kit.MotionPopoverAnim(kit.MotionContextMode()), Size: true, Position: true, ExitDuration: 130 * time.Millisecond, ExitEase: kit.MotionEaseOut}),
+				s.Enter(s.Scale(0.94), s.Opacity(0)), s.Exit(s.Scale(0.96), s.Opacity(0)))
 		}
-	}
-	togglePlay := func() {
-		if player == nil || !ready {
-			return
-		}
-		if player.Playing() {
-			player.Pause()
-		} else {
-			ctr.host.StopAudioPlayback()
-			player.Play()
-		}
-		c.Services().Invalidate()
-	}
-	seekBy := func(delta time.Duration) {
-		if player == nil || !ready || dur <= 0 {
-			return
-		}
-		next := pos + delta
-		if next < 0 {
-			next = 0
-		} else if next > dur {
-			next = dur
-		}
-		player.Seek(next)
-		c.Services().Invalidate()
-	}
-
-	left := false
-	dialog := ui.DialogBase(c.Key("kong-video-preview"), &st.Open, func(backdrop, panel ui.Element) {
-		left = ctr.configureVideoDialog(c, backdrop, panel, togglePlay, seekBy)
-		panel.Children(func() {
-			ctr.renderVideoHeader(c, tx)
-			ctr.renderVideoStage(c, p, tx, togglePlay)
-			ctr.renderVideoControls(c, p, tx, togglePlay)
+		panel.OnKey(v.key)
+		// The player may go over to another version of the same video.
+		live.From(func() *ui.VideoPlayer { return st.Player }, func(player *ui.VideoPlayer) {
+			v.header(player)
+			v.stage(player)
+			if player != nil {
+				ui.Show(func() bool { return player.Err() == nil }, func() { v.controls(player) })
+			}
 		})
 	})
-	if left {
-		kit.PlayTouchHapticLight(c)
+}
+
+func (v videoViewer) togglePlay() {
+	player := v.VideoPreview.Player
+	switch {
+	case player == nil || !player.Ready():
+	case player.Playing():
+		player.Pause()
+	default:
+		v.host.StopAudioPlayback()
+		player.Play()
 	}
-	if left || dialog.Dismissed() {
-		ctr.CloseVideoPreview()
+}
+
+func (v videoViewer) seekBy(by time.Duration) {
+	if player := v.VideoPreview.Player; player != nil && player.Ready() && player.Duration() > 0 {
+		player.Seek(max(0, min(player.Duration(), player.Position()+by)))
 	}
+}
+
+func (v videoViewer) toggleMuted() {
+	if st := &v.VideoPreview; st.Player != nil {
+		st.Muted = !st.Player.Muted()
+		st.Player.SetMuted(st.Muted)
+	}
+}
+
+func (v videoViewer) toggleLoop() {
+	if st := &v.VideoPreview; st.Player != nil {
+		st.Loop = !st.Player.Loop()
+		st.Player.SetLoop(st.Loop)
+	}
+}
+
+func (v videoViewer) key(ev ui.KeyEvent) bool {
+	switch ev.Key {
+	case ui.KeySpace:
+		v.togglePlay()
+	case ui.KeyLeft:
+		v.seekBy(-5 * time.Second)
+	case ui.KeyRight:
+		v.seekBy(5 * time.Second)
+	case ui.KeyM:
+		v.toggleMuted()
+	case ui.KeyF:
+		v.toggleVideoPreviewFullScreen()
+	default:
+		return false
+	}
+	return true
+}
+
+func (v videoViewer) header(player *ui.VideoPlayer) {
+	st, tx := &v.VideoPreview, v.tx
+	about := live.Of(func() string {
+		var parts []string
+		if player != nil {
+			if w, h := player.Size(); w > 0 && h > 0 {
+				parts = append(parts, strconv.Itoa(w)+"×"+strconv.Itoa(h))
+			}
+		}
+		if st.size > 0 {
+			parts = append(parts, kit.FormatByteSize(st.size))
+		}
+		return strings.Join(parts, " · ")
+	})
+	ui.Row().Key("kong-video-preview-head").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
+		s.Background(s.RGBA(14, 16, 22, 0.92)), s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(s.RGBA(255, 255, 255, 0.08)), live.Style(func() s.Attr {
+			if !v.room().full {
+				return s.Padding(8, 12, 8, 12)
+			}
+			vp := v.host.Viewport()
+			return s.Padding(max(float32(10), vp.SafeTop+6), max(float32(16), vp.SafeRight+12), 8, max(float32(16), vp.SafeLeft+12))
+		})).Children(func() {
+		kit.FileVideoIcon.StandardView(videoMuted).Style(s.NoShrink(true))
+		ui.Text(live.Of(func() string { return st.Title })).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(imageWhite), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		live.Show(func() bool { return about() != "" }, func() {
+			ui.Text(about).Style(v.mono, s.FontSize(kit.FontCaption), s.TextColor(videoMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		})
+		live.Show(func() bool {
+			return st.Path != "" && !kit.IsWebAddress(st.Path) && st.blockID != "" && st.BorrowedReturn == nil
+		}, func() {
+			control("kong-video-preview-split", live.Just(tx.FilePreviewOpenSplit()), v.btn, v.btn, always, func() {
+				path, block, base := st.Path, st.blockID, st.baseDir
+				v.CloseVideoPreview()
+				v.host.OpenFilePreviewInSplit(block, base, path)
+			}).Children(func() { kit.ExternalOpenIcon.StandardView(videoMuted) })
+		})
+		control("kong-video-preview-close", live.Just(tx.AgentImagePreviewClose()), v.btn, v.btn, always, v.CloseVideoPreview).
+			Children(func() { kit.CloseIcon.StandardView(videoMuted) })
+	})
+}
+
+// stage shows the video. A press plays and pauses it, and a second one right
+// after has it fill the window, or not.
+func (v videoViewer) stage(player *ui.VideoPlayer) {
+	st, tx := &v.VideoPreview, v.tx
+	twice := false
+	stage := ui.ButtonBase().Key("kong-video-preview-stage").Label(live.Of(func() string { return st.Title })).
+		Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120), s.Overflow(s.Clip), s.Background(s.RGB(6, 7, 10))).
+		OnClick(func() {
+			v.togglePlay()
+			if twice {
+				v.toggleVideoPreviewFullScreen()
+			}
+		})
+	stage.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			twice = ev.Clicks == 2
+		}
+	})
+	stage.Children(func() {
+		if player == nil {
+			v.failed(live.Read(func() string { return st.errMsg }))
+			return
+		}
+		ui.DynamicOn(player.Err, func(err error) {
+			if err != nil {
+				v.failed(err.Error())
+				return
+			}
+			ui.Video(player).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+			waits := func() bool { return !player.Ready() || player.Buffering() }
+			// What it says about the wait goes on while the video does not.
+			clock := live.Every(kit.FilePreviewVideoPollDelay, waits)
+			ui.Show(waits, func() {
+				kit.RenderVideoWaiting(tx, player.Buffering, func() string {
+					clock()
+					if st.waitDetail == nil {
+						return ""
+					}
+					return st.waitDetail(tx)
+				})
+			})
+			ui.Show(func() bool { return !waits() && !player.IsPlaying() }, v.pausedMark)
+		})
+	})
+}
+
+// pausedMark is the play mark in the middle of a video that stands still.
+func (v videoViewer) pausedMark() {
+	ui.Box().Key("kong-video-center-play").IgnoreInput(true).Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center),
+		kit.ComesAndGoes(ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.MotionEaseOut}, 100*time.Millisecond),
+		s.Enter(s.Scale(0.88), s.Opacity(0)), s.Exit(s.Scale(0.90), s.Opacity(0))).Children(func() {
+		ui.Box().Style(s.Width(56), s.Height(56), s.Radius(28), s.Align(s.Center), s.Justify(s.Center),
+			s.Background(s.RGBA(12, 14, 20, 0.68)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.24))).Children(func() {
+			kit.PlayIcon.StandardView(s.RGBA(255, 255, 255, 0.96)).Style(s.X(1))
+		})
+	})
+}
+
+// failed says why there is no video to play.
+func (v videoViewer) failed(why string) {
+	st, tx := &v.VideoPreview, v.tx
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(20)).Selectable().Children(func() {
+		kit.StatusErrorIcon.StandardView(v.p.Danger)
+		ui.Text(tx.FilePreviewVideoError()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(imageWhite))
+		if why != "" {
+			ui.Text(pathfmt.ShortenHomeInText(why)).Style(s.FontSize(kit.FontLabel), s.TextColor(videoMuted), s.MaxWidth(420))
+		}
+		live.Show(func() bool { return st.Path != "" && v.host.IsRuntimeReady() }, func() {
+			ui.ButtonBase().Key("kong-video-preview-ext").Label(tx.FilePreviewOpenExternal()).
+				Style(s.Height(28), s.Padding(0, 12), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(0.5), s.BorderColor(s.RGBA(255, 255, 255, 0.18)),
+					s.Background(s.RGBA(255, 255, 255, 0.12)), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.18)))).
+				OnClick(func() {
+					open := mygo.Shell.OpenPath
+					if kit.IsWebAddress(st.Path) {
+						open = mygo.Shell.OpenExternal
+					}
+					go func(path string) { _ = open(path) }(st.Path)
+				}).
+				Children(func() {
+					ui.Text(tx.FilePreviewOpenExternal()).Style(s.FontSize(kit.FontLabel), s.TextColor(imageWhite), s.SingleLine(true))
+				})
+		})
+	})
+}
+
+func (v videoViewer) controls(player *ui.VideoPlayer) {
+	st, tx := &v.VideoPreview, v.tx
+	either := func(on func() bool, yes, no string) func() string {
+		return func() string {
+			if on() {
+				return yes
+			}
+			return no
+		}
+	}
+	clock := func(at func() time.Duration) {
+		ui.Text(func() string { return kit.FormatMediaClock(at()) }).Style(v.mono, s.FontSize(kit.FontCaption), s.TextColor(videoMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+	}
+	ui.Row().Key("kong-video-preview-controls").Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(10), s.Align(s.Center), s.NoShrink(true),
+		s.Background(s.RGBA(16, 18, 24, 0.94)), s.BorderWidth(0.5, 0, 0, 0), s.BorderColor(s.RGBA(255, 255, 255, 0.08))).Children(func() {
+		v.playButton(player, either(player.IsPlaying, tx.FilePreviewVideoPause(), tx.FilePreviewVideoPlay()))
+		clock(player.Position)
+		v.seekBar(player)
+		clock(player.Duration)
+
+		toggle := func(key string, label func() string, on func() bool, icon func() kit.IconRef, click func()) {
+			tint := s.Background(v.p.Accent.Alpha(0.24))
+			control(key, label, v.btn, v.btn, always, click).Style(kit.Holds(on, tint)).Children(func() {
+				ui.DynamicOn(icon, func(icon kit.IconRef) { icon.StandardView(imageWhite) })
+			})
+		}
+		muted, full := live.Of(player.Muted), live.Of(func() bool { return st.Fullscreen })
+		toggle("kong-video-preview-mute", either(muted, tx.FilePreviewVideoUnmute(), tx.FilePreviewVideoMute()), muted, func() kit.IconRef {
+			if muted() {
+				return kit.SpeakerMutedIcon
+			}
+			return kit.SpeakerLoudIcon
+		}, v.toggleMuted)
+		toggle("kong-video-preview-loop", live.Just(tx.FilePreviewVideoLoop()), live.Of(player.Loop), live.Just(kit.LoopIcon), v.toggleLoop)
+		toggle("kong-video-preview-fs-bottom", either(full, tx.RemoteDesktopExitFullScreen(), tx.RemoteDesktopFullScreen()), live.Just(false), func() kit.IconRef {
+			if full() {
+				return kit.RDExitFullIcon
+			}
+			return kit.RDFullScreenIcon
+		}, v.toggleVideoPreviewFullScreen)
+	})
+}
+
+func (v videoViewer) playButton(player *ui.VideoPlayer, label func() string) {
+	p := v.p
+	btn := ui.ButtonBase().Key("kong-video-preview-play").Label(label).Tooltip(label).Disabled(func() bool { return !player.Ready() }).OnClick(v.togglePlay).
+		Style(s.Width(32), s.Height(32), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(p.Accent),
+			s.Hover(s.Background(p.Accent.Alpha(0.92))), s.Pressed(s.Background(p.Accent.Alpha(0.84))), s.Disabled(s.Background(s.RGBA(255, 255, 255, 0.14))))
+	kit.ApplyInteractivePressScale(btn, 0.95, 0.92, false)
+	btn.Children(func() {
+		tone := func() s.Color {
+			if player.Ready() {
+				return p.AccentOnSolid
+			}
+			return videoMuted
+		}
+		kit.SwappingIcon(player.IsPlaying,
+			func() { kit.PlayIcon.StandardView(tone).Style(s.X(0.5)) },
+			func() { kit.PauseIcon.StandardView(tone) })
+	})
+}
+
+// seekBar shows how far the video is, and which parts of it are on this device.
+func (v videoViewer) seekBar(player *ui.VideoPlayer) {
+	st := &v.VideoPreview
+	ready := func() bool { return player.Ready() && player.Duration() > 0 }
+	bar := ui.ButtonBase().Key("kong-video-preview-scrub").Label(v.tx.FilePreviewVideoSeek()).Disabled(func() bool { return !ready() }).
+		Style(s.Grow(1), s.MinWidth(48), s.Height(22), s.Radius(6))
+	dragged := kit.BindScrubberDrag(bar, ready, func(part float64) { player.Seek(time.Duration(float64(player.Duration()) * part)) })
+	over, clock := kit.Over(bar), live.Every(kit.FilePreviewVideoPollDelay, func() bool { return !player.Ready() || player.Buffering() })
+	type look struct {
+		at     float32
+		thumb  bool
+		loaded []kit.LoadedPart
+	}
+	now := live.Memo(func() look {
+		clock()
+		l := look{thumb: over() || dragged() || player.IsPlaying()}
+		if dur := player.Duration(); dur > 0 {
+			l.at = float32(max(0.0, min(1.0, player.Position().Seconds()/dur.Seconds())))
+		}
+		if st.loaded != nil {
+			l.loaded = st.loaded()
+		}
+		return l
+	})
+	ui.WatchFunc(now, func(_, _ look) { bar.Repaint() }, func(a, b look) bool {
+		return a.at == b.at && a.thumb == b.thumb && slices.Equal(a.loaded, b.loaded)
+	})
+	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+		l := ui.Untrack(now)
+		track := ui.Rect{X: r.X, Y: r.Y + (r.H-4.5)*0.5, W: r.W, H: 4.5}
+		pt.Fill(track, s.RGBA(255, 255, 255, 0.18), 2.25)
+		kit.DrawLoaded(pt, track, s.RGBA(255, 255, 255, 0.34), l.loaded)
+		if l.at > 0 {
+			pt.Fill(ui.Rect{X: r.X, Y: track.Y, W: r.W * l.at, H: 4.5}, v.p.Accent, 2.25)
+		}
+		if l.thumb {
+			pt.Fill(ui.Rect{X: r.X + r.W*l.at - 5.5, Y: r.Y + r.H*0.5 - 5.5, W: 11, H: 11}, v.p.Accent, 5.5)
+		}
+	})
 }

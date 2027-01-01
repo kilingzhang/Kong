@@ -58,7 +58,7 @@ func (s *botsScene) runs(r agentproto.BotRoutineView) {
 // routine opens the page of the review and walks through its states.
 func (s *botsScene) routine(t *testing.T, name string) {
 	t.Helper()
-	tx, phone := s.a.msg(), strings.HasPrefix(name, "phone")
+	tx, phone := s.a.tx(), strings.HasPrefix(name, "phone")
 	s.a.botsUI().SetProfileOpen(true)
 	s.frames(4)
 	clickNamed(t, s.tt, ui.RoleButton, "Weekly greenhouse review")
@@ -110,7 +110,7 @@ func (s *botsScene) routine(t *testing.T, name string) {
 }
 
 func TestBotRoutineScenes(t *testing.T) {
-	for name, size := range map[string][2]int{"17-routine": {1180, 720}, "17-routine-narrow": {900, 640}} {
+	for name, size := range map[string][2]float32{"17-routine": {1180, 720}, "17-routine-narrow": {900, 640}} {
 		t.Run(name, func(t *testing.T) {
 			s := newBotsScene(t, size[0], size[1], nil)
 			s.withReview()
@@ -141,7 +141,7 @@ func (s *botsScene) withReview() {
 func TestBotRoutineTriggerScenes(t *testing.T) {
 	states := func(t *testing.T, s *botsScene, name string) {
 		t.Helper()
-		tx := s.a.msg()
+		tx := s.a.tx()
 		r := s.reviewRoutine()
 		r.ID, r.Name, r.Instruction = "rt_kinds", "Greenhouse watch", "Say what changed, in one sentence."
 		r.Triggers = []agentproto.BotTrigger{

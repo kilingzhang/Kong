@@ -13,7 +13,7 @@ import (
 // Enter on an empty field must not send an empty answer.
 func TestQuestionCardTypedAnswerStaysVisible(t *testing.T) {
 	h, a, tt, _, sess, _ := newM2AppHarness(t, nil)
-	tx := a.msg()
+	tx := a.tx()
 
 	option := func(label string) any {
 		return map[string]any{
@@ -62,7 +62,7 @@ func TestQuestionCardTypedAnswerStaysVisible(t *testing.T) {
 		t.Fatalf("typed-answer field must sit fully above the footer: field=%+v submit=%+v", field.Bounds, submit)
 	}
 
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

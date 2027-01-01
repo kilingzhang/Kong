@@ -19,7 +19,7 @@ import (
 func (s *screen) tool(id, do string) {
 	s.t.Helper()
 	x, y := s.at(id, .5, .2)
-	s.Move(x, y)
+	s.MoveTo(ui.Point{X: x, Y: y})
 	s.settle()
 	b := s.ctl.board
 	tools := b.tools(b.node(id))
@@ -89,7 +89,7 @@ func TestWhatSaidNoIsRunAgainOrCountedAsPassed(t *testing.T) {
 		t.Errorf("a node the run has not come to offers %q", got)
 	}
 	x, y := s.at("check", .5, .2)
-	s.Move(x, y)
+	s.MoveTo(ui.Point{X: x, Y: y})
 	s.settle()
 	s.shot("run-bar-on-failed-check")
 

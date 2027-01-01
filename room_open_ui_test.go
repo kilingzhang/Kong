@@ -114,18 +114,18 @@ func (d *devicePair) settle() {
 func (d *devicePair) openCard(i int) person {
 	d.Helper()
 	p := d.team()[i]
-	d.tt.ClickAt(p.bounds.X+p.bounds.W/2, p.bounds.Y+p.bounds.H/2)
+	d.tt.ClickAt(ui.Point{X: p.bounds.X + p.bounds.W/2, Y: p.bounds.Y + p.bounds.H/2})
 	d.settle()
 	return p
 }
 
-func (d *devicePair) press(role ui.Role, name string) {
+func (d *devicePair) press(role ui.AccessRole, name string) {
 	d.Helper()
 	info, ok := d.tt.AccessByRole(role, name)
 	if !ok {
 		d.Fatalf("no %v %q on screen; texts=%v", role, name, d.tt.Texts())
 	}
-	d.tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	d.tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	d.settle()
 }
 
@@ -169,7 +169,7 @@ func with(in map[string]any) string {
 // (docs/specs/hive.md 7.1).
 func TestTheMessageBoxStartsAHive(t *testing.T) {
 	d, opens := hiveStartPair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	ways := 0
 	for _, info := range d.tt.AccessAll() {
@@ -187,6 +187,15 @@ func TestTheMessageBoxStartsAHive(t *testing.T) {
 	if _, ok := d.box(tx.RoomStartPlaceholder()); !ok || !d.tt.HasText(tx.RoomLeadTag()) {
 		t.Fatalf("the box does not say what to write, or who leads; texts=%v", d.tt.Texts())
 	}
+
+	// A press beside the people leaves the keyboard with the message.
+	last := d.team()[1].bounds
+	d.tt.ClickAt(ui.Point{X: last.X + last.W + 160, Y: last.Y + last.H/2})
+	d.tt.Type("x")
+	if said, _ := d.box(tx.RoomStartPlaceholder()); said != "x" {
+		t.Fatalf("a press beside the people took the keyboard away: the box holds %q", said)
+	}
+	d.tt.Key(0, ui.KeyBackspace)
 
 	second := d.openCard(1)
 	if !d.tt.HasText("studio · "+tx.RunElsewhereNeedsAccess()) && !d.tt.HasText(tx.RoomStartOther()) {
@@ -262,7 +271,7 @@ func TestAHiveThatCannotStartGivesTheMessageBack(t *testing.T) {
 	d.gw.Handle("agent.room.open", func(context.Context, string, json.RawMessage) (any, error) {
 		return nil, errors.New("the project's folder is gone")
 	})
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	d.press(ui.RoleTextField, tx.AgentComposerPlaceholder())
 	d.tt.Type("/hive ")
@@ -309,7 +318,7 @@ func TestAHiveSaysWhatKeepsSomebodyOff(t *testing.T) {
 		asked <- node
 		return kongproto.WSFSOpenSettingsOutput{Opened: true}, nil
 	})
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	d.press(ui.RoleButton, tx.RoomOpenTitle())
 	d.until("the row", func() bool { return len(d.team()) == 2 })
@@ -349,7 +358,7 @@ func TestAHiveSaysWhatKeepsSomebodyOff(t *testing.T) {
 func TestAChatGrowsIntoAHive(t *testing.T) {
 	sess := agentproto.Session{ID: "s1", ProjectID: deviceTestProj, Title: "Ledger", Status: "idle", UserSelection: agentproto.NewUserSelectionProfile("claude", "", "", "")}
 	d, opens := hiveStartPair(t, sess)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	d.press(ui.RoleButton, tx.RoomOpenTitle())
 	d.until("the chat's agent and another", func() bool { return d.runs() == "Claude, Codex" })
@@ -390,7 +399,7 @@ func TestAChatGrowsIntoAHive(t *testing.T) {
 // with the text as it was, and the people are there when the person comes back.
 func TestTakingSomebodyOutOfTheRow(t *testing.T) {
 	d, opens := hiveStartPair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	d.press(ui.RoleButton, tx.RoomOpenTitle())
 	d.until("the first two", func() bool { return len(d.team()) == 2 })
@@ -421,7 +430,7 @@ func TestTakingSomebodyOutOfTheRow(t *testing.T) {
 // and asks first only when that stops it in its work.
 func TestAMemberGoesFromTheList(t *testing.T) {
 	d, rooms, h := hiveOnScreen(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	var asked []string
 	d.gw.Handle("agent.room.members", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 		var in struct{ Action, Member string }
@@ -457,7 +466,7 @@ func TestAMemberGoesFromTheList(t *testing.T) {
 // that is known.
 func TestTheRowNeverKeepsAnAgentTheComputerLacks(t *testing.T) {
 	d, opens := hiveStartPair(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	d.settle()
 	d.press(ui.RoleButton, tx.RoomOpenTitle())
 	d.until("the first two", func() bool { return len(d.team()) == 2 })
@@ -518,7 +527,7 @@ func hiveOnScreen(t *testing.T, sessions ...agentproto.Session) (*devicePair, *h
 // hive's computer does not take it (docs/specs/hive.md 7.2).
 func TestWhatThePersonSaysShowsAtOnce(t *testing.T) {
 	d, rooms, h := hiveOnScreen(t)
-	a, gw, tt, tx := d.a, d.gw, d.tt, d.a.msg()
+	a, gw, tt, tx := d.a, d.gw, d.tt, d.a.tx()
 	var refused error
 	gw.Handle("agent.room.say", func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, refused })
 	say := func(text string) {
@@ -531,7 +540,7 @@ func TestWhatThePersonSaysShowsAtOnce(t *testing.T) {
 		tt.Frame()
 		tt.Key(0, ui.KeyEnter)
 		d.settle()
-		if in, _ := tt.Access(tx.RoomComposerLabel()); in.Value != "" || !tt.HasText(text) || !tt.HasText(tx.RoomActivityReading()) {
+		if in, _ := tt.AccessNamed(tx.RoomComposerLabel()); in.Value != "" || !tt.HasText(text) || !tt.HasText(tx.RoomActivityReading()) {
 			t.Fatalf("the message is not in the conversation at once, with who reads it; texts=%v", tt.Texts())
 		}
 	}
@@ -541,7 +550,7 @@ func TestWhatThePersonSaysShowsAtOnce(t *testing.T) {
 	rooms.answer()
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		tt.Frame()
-		if in, _ := tt.Access(tx.RoomComposerLabel()); in.Value == "Keep staging as it is" {
+		if in, _ := tt.AccessNamed(tx.RoomComposerLabel()); in.Value == "Keep staging as it is" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -574,7 +583,7 @@ func TestWhatThePersonSaysShowsAtOnce(t *testing.T) {
 // (docs/specs/hive.md 7.2).
 func TestSomebodyNewJoinsFromTheComposer(t *testing.T) {
 	d, rooms, h := hiveOnScreen(t)
-	tx := d.a.msg()
+	tx := d.a.tx()
 	refused := errors.New("no seat left")
 	var asked map[string]any
 	d.gw.Handle("agent.room.members", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {

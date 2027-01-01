@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/ui"
 	"math"
 	"strings"
 	"testing"
@@ -85,9 +86,9 @@ func TestAnOlderPageLeavesTheViewInPlace(t *testing.T) {
 	c.show(c.many)
 	c.settle()
 	c.a.chatCtrl().State.Sessions[c.many].Truncated = true
-	vp := c.pane().MdLayout.ChatViewportBounds
+	vp := messagesAt(c.pane())
 	for range 6 {
-		c.tt.Scroll(vp.X+vp.W/2, vp.Y+vp.H/2, 0, -90)
+		c.tt.Scroll(ui.Point{X: vp.X + vp.W/2, Y: vp.Y + vp.H/2}, 0, -90)
 		c.tt.Frame()
 	}
 	c.settle()
@@ -203,7 +204,7 @@ func TestManyStepsOpenAndCloseLikeAFew(t *testing.T) {
 	c.show(c.short)
 	c.tt.Advance(time.Second)
 	const list, below = "3,599 updates", "3,000 steps"
-	view := c.pane().MdLayout.ChatViewportBounds
+	view := messagesAt(c.pane())
 	closed, ok := c.tt.Find(below)
 	if !ok {
 		t.Fatalf("no %q in %q", below, c.tt.Texts())
@@ -213,8 +214,8 @@ func TestManyStepsOpenAndCloseLikeAFew(t *testing.T) {
 			t.Fatal(err)
 		}
 		places := map[int]bool{} // where the row below the list is seen on its way
-		for range 60 {
-			c.tt.Advance(16 * time.Millisecond)
+		for range 120 {
+			c.tt.Advance(4 * time.Millisecond)
 			if r, ok := c.tt.Find(below); ok && r.Y > closed.Y+1 && r.Y < view.Y+view.H {
 				places[int(r.Y)] = true
 			}

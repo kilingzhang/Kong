@@ -5,9 +5,11 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -28,7 +30,7 @@ func (c *Controller) pushMobileBrowserSurface(page *PageSurface) {
 		}
 		c.MobilePreviewBack = append(c.MobilePreviewBack, c.MobilePreview)
 	}
-	c.MobilePreview, c.previewSwipe, c.previewAside = page, ui.Point{}, 0
+	c.MobilePreview, c.previewAside = page, false
 }
 
 // swipePages has the web engine's own swipe go through the history of a page
@@ -42,13 +44,13 @@ func (c *Controller) swipePages(s *PageSurface, opts mygo.PageOptions) mygo.Page
 // app, which then need not draw. While a finger takes the page aside it does
 // not.
 func (c *Controller) MobilePreviewHides() bool {
-	return c.previewAside <= 0.5 || len(c.MobilePreviewBack) > 0
+	return !c.previewAside || len(c.MobilePreviewBack) > 0
 }
 
 // CloseMobilePreview closes the fullscreen page and restores the one beneath it.
 func (c *Controller) CloseMobilePreview() {
 	if tab := c.MobilePreview; tab != nil {
-		c.MobilePreview, c.previewSwipe, c.previewAside = nil, ui.Point{}, 0
+		c.MobilePreview, c.previewAside = nil, false
 		if n := len(c.MobilePreviewBack); n > 0 {
 			c.MobilePreview = c.MobilePreviewBack[n-1]
 			c.MobilePreviewBack = c.MobilePreviewBack[:n-1]
@@ -61,130 +63,134 @@ func (c *Controller) CloseMobilePreview() {
 type mobileActionOpts struct {
 	key, label string
 	icon       kit.IconRef
-	tone       ui.Color
+	tone       style.Color
 	click      func()
 }
 
-func renderMobileActionButton(uc *ui.Context, p kit.Palette, opts mobileActionOpts) {
-	b := ui.ButtonBase(uc.Key(opts.key)).Size(38, 38).Shrink(0).Center().Label(opts.label)
-	if kit.TouchHover(uc, b) {
-		b.Background(p.Hover)
-	}
-	b.Children(func() { opts.icon.ActionView(uc, opts.tone) })
+func renderMobileActionButton(p kit.Palette, opts mobileActionOpts) {
+	b := ui.ButtonBase().Key(opts.key).Style(style.Width(38), style.Height(38), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(opts.label)
+	b.Style(kit.Hovered(style.Background(p.Hover)))
+	b.Children(func() { opts.icon.ActionView(opts.tone) })
 	b.OnClick(opts.click)
 }
 
 // RenderMobilePreview draws the edge-to-edge phone browser overlay. A swipe to
 // the right closes a page that has no history to go back through.
-func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Palette, vp kit.ViewportProfile) {
-	tab := c.MobilePreview
-	if tab == nil {
-		return
-	}
-	tx := c.host.MessagesForContext(uc)
-	ui.Overlay(uc, func() {
-		ui.Box(uc.Key("mobile-browser-preview")).Absolute().Fill().Children(func() {
-			page := func(tab *PageSurface) ui.Element {
-				return ui.Box(uc.Key(tab)).Absolute().Fill().Background(p.Canvas).Children(func() {
-					c.renderMobileBrowser(uc, t, p, tx, vp, tab)
+func (c *Controller) RenderMobilePreview(t *ui.Theme, p kit.Palette, vp func() kit.ViewportProfile) {
+	all := style.Of(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill))
+	live.From(func() *PageSurface { return c.MobilePreview }, func(tab *PageSurface) {
+		if tab == nil {
+			return
+		}
+		tx := c.host.MessagesForContext()
+		page := func(tab *PageSurface) ui.Element {
+			return ui.Box().Key(tab).Style(all, style.Background(p.Canvas)).Children(func() {
+				c.renderMobileBrowser(t, p, tx, vp, tab)
+			})
+		}
+		ui.Overlay(func() {
+			ui.Box().Key("mobile-browser-preview").Style(all).Children(func() {
+				front := page(tab).Style(style.ZIndex(1))
+				swiped := kit.BackSwipe{
+					Only: func(x, y float32) bool {
+						if back, _ := tab.navState(); back {
+							return false // the swipe goes through the page's own history
+						}
+						// a page that is a picture takes the finger itself
+						return tab.Remote == nil || y >= vp().SafeTop && x <= vp().SafeLeft+kit.BackSwipeEdge
+					},
+					Back: func() {
+						kit.PlayTouchHapticLight()
+						c.CloseMobilePreview()
+					},
+				}.Follow(front)
+				var under func()
+				if n := len(c.MobilePreviewBack); n > 0 {
+					under = func() { page(c.MobilePreviewBack[n-1]) }
+				}
+				swiped.Beneath(under)
+				ui.Watch(func() bool { return swiped.X() > 0.5 }, func(aside, _ bool) {
+					c.previewAside = aside
+					live.Changed() // for the app to show beneath
 				})
-			}
-			front, x, back := page(tab).ZIndex(1), float32(0), false
-			swipe := kit.BackSwipe{Offset: &c.previewSwipe}
-			if tab.Remote != nil { // the page is a picture that takes the finger
-				swipe.Edge, swipe.Top = kit.BackSwipeEdge, vp.SafeTop
-			}
-			if canBack, _ := tab.navState(); !canBack {
-				x, back = swipe.Follow(uc, front)
-			}
-			var under func()
-			if n := len(c.MobilePreviewBack); n > 0 {
-				under = func() { page(c.MobilePreviewBack[n-1]) }
-			}
-			swipe.Beneath(uc, "mobile-browser", x, under)
-			if x > 0.5 && c.previewAside <= 0.5 {
-				uc.Invalidate() // for the app to show beneath
-			}
-			c.previewAside = x
-			if back {
-				kit.PlayTouchHapticLight(uc)
-				c.CloseMobilePreview()
-			}
+			})
 		})
 	})
 }
 
 func (c *Controller) renderMobileBrowser(
-	uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, vp kit.ViewportProfile, tab *PageSurface,
+	t *ui.Theme, p kit.Palette, tx locales.Messages, vp func() kit.ViewportProfile, tab *PageSurface,
 ) {
-	canBack, canForward := tab.navState()
-	title := strings.TrimSpace(tab.Title)
-	if title == "" {
-		title = strings.TrimSpace(tab.BrowserURL)
-	}
-	ui.Column(uc.Key("mobile-internal-browser-shell")).Absolute().
-		Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(vp.SafeBottom).Children(func() {
-		ui.Column(uc.Key("mobile-internal-browser-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			c.renderPage(uc, t, p, tx, tab, canBack)
+	uc := ui.Current()
+	canBack, canForward := live.Two(func() (bool, bool) { return tab.navState() })
+	title := live.Of(func() string {
+		title := strings.TrimSpace(tab.Title)
+		if title == "" {
+			title = strings.TrimSpace(tab.BrowserURL)
+		}
+		return title
+	})
+	ui.Column().Key("mobile-internal-browser-shell").Style(style.Position(style.Absolute), live.Style(func() style.Attr { return style.Left(vp().SafeLeft) }), live.Style(func() style.Attr { return style.Top(vp().SafeTop) }), live.Style(func() style.Attr { return style.Right(vp().SafeRight) }), live.Style(func() style.Attr { return style.Bottom(vp().SafeBottom) })).Children(func() {
+		ui.Column().Key("mobile-internal-browser-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+			c.renderPage(t, p, tx, tab, canBack)
 		})
-		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
+		ui.Box().Style(style.Width(style.Fill), style.Height(0.5), style.NoShrink(true), style.Background(p.Border))
 		// The buttons stand at the bottom, where the thumb is.
-		ui.Row(uc.Key("mobile-internal-browser-bar")).FillWidth().Height(mobileBrowserBarHeight).Shrink(0).
-			Padding(0, 6).Gap(4).AlignItems(ui.Center).Background(p.Canvas).Children(func() {
-			renderMobileActionButton(uc, p, mobileActionOpts{
+		ui.Row().Key("mobile-internal-browser-bar").Style(style.Width(style.Fill), style.Height(mobileBrowserBarHeight), style.NoShrink(true), style.Padding(0, 6), style.Gap(4), style.Align(style.Center), style.Background(p.Canvas)).Children(func() {
+			renderMobileActionButton(p, mobileActionOpts{
 				key: "mobile-browser-back", label: tx.NavBack(), icon: kit.BackIcon, tone: p.Text,
 				click: func() {
-					if canBack {
+					if canBack() {
 						tab.goBack()
 						return
 					}
 					c.CloseMobilePreview()
 				},
 			})
-			if canForward {
-				renderMobileActionButton(uc, p, mobileActionOpts{
+			live.Show(canForward, func() {
+				renderMobileActionButton(p, mobileActionOpts{
 					key: "mobile-browser-forward", label: tx.NavForward(), icon: kit.ForwardIcon, tone: p.Text,
 					click: tab.goForward,
 				})
-			}
-			if canBack {
-				renderMobileActionButton(uc, p, mobileActionOpts{
+			})
+			live.Show(canBack, func() {
+				renderMobileActionButton(p, mobileActionOpts{
 					key: "mobile-browser-close", label: tx.RpTabClose(), icon: kit.CloseIcon, tone: p.Muted,
 					click: c.CloseMobilePreview,
 				})
-			}
-			if tab.Remote != nil {
-				ui.Column(uc.Key("mobile-browser-title")).Grow(1).MinWidth(0).Padding(0, 4).Children(func() {
-					ui.Text(uc, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
-					ui.Text(uc, tab.RemoteHost).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			})
+			live.Show(func() bool { return tab.Remote != nil }, func() {
+				ui.Column().Key("mobile-browser-title").Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 4)).Children(func() {
+					ui.Text(title).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"))
+					ui.Text(live.Of(func() string { return tab.RemoteHost })).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted), style.SingleLine(true), style.Ellipsis("…"))
 				})
-			} else {
-				ui.Text(uc, title).Padding(0, 4).Grow(1).MinWidth(0).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
-					TextColor(p.Text).SingleLine().Ellipsis("…")
-			}
-			if rp := tab.Remote; rp != nil && rp.Phase() == RemoteStreaming && rp.svc != nil {
-				icon, label := kit.RDKeyboardIcon, tx.RemoteDesktopKeyboard()
-				if rp.keyboardVisible {
-					icon, label = kit.RDKeyboardHideIcon, tx.RemoteDesktopHideKeyboard()
-				}
-				renderMobileActionButton(uc, p, mobileActionOpts{key: "mobile-browser-keyboard", label: label, icon: icon, tone: p.Muted, click: func() {
-					if rp.svc != nil && rp.svc.SetKeyboardVisible(!rp.keyboardVisible) == nil {
-						rp.keyboardVisible = !rp.keyboardVisible
-						c.host.InvalidateAllWindows()
+			}, func() {
+				ui.Text(title).Style(style.Padding(0, 4), style.Grow(1), style.MinWidth(0), style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true), style.Ellipsis("…"))
+			})
+			live.Show(func() bool { rp := tab.Remote; return rp != nil && rp.Phase() == RemoteStreaming && rp.svc != nil }, func() {
+				live.From(func() bool { return tab.Remote != nil && tab.Remote.keyboardVisible }, func(up bool) {
+					icon, label := kit.RDKeyboardIcon, tx.RemoteDesktopKeyboard()
+					if up {
+						icon, label = kit.RDKeyboardHideIcon, tx.RemoteDesktopHideKeyboard()
 					}
-				}})
-			}
-			renderMobileActionButton(uc, p, mobileActionOpts{
+					renderMobileActionButton(p, mobileActionOpts{key: "mobile-browser-keyboard", label: label, icon: icon, tone: p.Muted, click: func() {
+						if rp := tab.Remote; rp != nil && rp.svc != nil && rp.svc.SetKeyboardVisible(!up) == nil {
+							rp.keyboardVisible = !up
+							c.host.InvalidateAllWindows()
+						}
+					}})
+				})
+			})
+			renderMobileActionButton(p, mobileActionOpts{
 				key: "mobile-browser-reload", label: tx.RpBrowserReload(), icon: kit.RefreshIcon, tone: p.Muted,
 				click: func() { c.Reload(tab) },
 			})
-			if c.CanOpenExternal(tab) {
-				services := uc.Services()
-				renderMobileActionButton(uc, p, mobileActionOpts{
+			live.Show(func() bool { return c.CanOpenExternal(tab) }, func() {
+				renderMobileActionButton(p, mobileActionOpts{
 					key: "mobile-browser-external", label: tx.RpBrowserOpenExternal(), icon: kit.ExternalOpenIcon, tone: p.Muted,
-					click: func() { c.openExternal(tab, services) },
+					click: func() { c.openExternal(tab, uc) },
 				})
-			}
+			})
 		})
 	})
 }

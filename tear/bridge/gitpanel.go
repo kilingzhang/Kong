@@ -318,7 +318,7 @@ func (f *modelGitHost) flushDiff() bool {
 // The remaining methods satisfy gitpanel.Host with inert UI behavior; the
 // controller only reaches them from rendering, which these tests never do.
 
-func (f *modelGitHost) Tx(_ *ui.Context) locales.Messages { return locales.In("en") }
+func (f *modelGitHost) Tx() locales.Messages { return locales.In("en") }
 func (f *modelGitHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentChatTones(1, t, p)
 }
@@ -328,37 +328,21 @@ func (f *modelGitHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfac
 func (f *modelGitHost) CardColors(_ *ui.Theme, p kit.Palette, _ kit.AgentTones) gitpanel.CardPalette {
 	return gitpanel.CardPalette{HeaderBg: p.SurfaceRaised, Sep: p.Border}
 }
-func (f *modelGitHost) MotionDisabled(_ *ui.Context) bool { return true }
-func (f *modelGitHost) DisclosureAnim() ui.Animation      { return ui.Animation{} }
-func (f *modelGitHost) AnimateProgress(el ui.Element, key string, open bool, _ *ui.Context) float32 {
-	return el.Jump(key, kit.BoolToFloat(open))
+func (f *modelGitHost) MonoFontFamily() string                  { return "Menlo" }
+func (f *modelGitHost) ScaledCardMonoFont(base float32) float32 { return base }
+func (f *modelGitHost) DockedComposerBottomInset() float32      { return 0 }
+func (f *modelGitHost) Viewport() kit.ViewportProfile           { return kit.ViewportProfile{} }
+func (f *modelGitHost) IsRightPanelSubBlock(_ string) bool      { return false }
+func (f *modelGitHost) AttachSelectable(_ string, _ kit.TextSelectionSource, _ ui.Element) {
 }
-func (f *modelGitHost) UseTouchUI(_ *ui.Context) bool                     { return false }
-func (f *modelGitHost) TouchControlSize(_ *ui.Context, s float32) float32 { return s }
-func (f *modelGitHost) TouchHapticSelection(_ *ui.Context)                {}
-func (f *modelGitHost) TouchHapticLight(_ *ui.Context)                    {}
-func (f *modelGitHost) TouchHapticSuccess(_ *ui.Context)                  {}
-func (f *modelGitHost) MonoFontFamily() string                            { return "Menlo" }
-func (f *modelGitHost) ScaledCardMonoFont(base float32) float32           { return base }
-func (f *modelGitHost) DockedComposerBottomInset() float32                { return 0 }
-func (f *modelGitHost) Msg() locales.Messages                             { return locales.In("en") }
-func (f *modelGitHost) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
-func (f *modelGitHost) IsRightPanelSubBlock(_ string) bool                { return false }
-func (f *modelGitHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelectionSource, _ ui.Element) {
+func (f *modelGitHost) RenderSelectionOverlay(_ ui.Element, _ gitpanel.SelectionOverlayArgs) {
 }
-func (f *modelGitHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ gitpanel.SelectionOverlayArgs) {
-}
-func (f *modelGitHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string, _ bool) {
+func (f *modelGitHost) RenderSummaryActionButton(_ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string) {
 }
 func (f *modelGitHost) OpenFilePreview(_, _, _, _ string) {}
-func (f *modelGitHost) AttachFileMenu(*ui.Context, kit.Palette, ui.Element, string, string, string, string) {
+func (f *modelGitHost) AttachFileMenu(kit.Palette, ui.Element, string, string, string, string) {
 }
-func (f *modelGitHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {
-}
-func (f *modelGitHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool { return false }
-func (f *modelGitHost) BindAdaptiveSheetGesture(_ *ui.Context, _ ui.Element, _ ui.Element, _ gitpanel.AdaptiveSheetGestureOpts) bool {
-	return false
-}
+func (f *modelGitHost) SendReviewCommentsToAgent(_, _ string) bool { return false }
 
 // ---------------------------------------------------------------- server
 

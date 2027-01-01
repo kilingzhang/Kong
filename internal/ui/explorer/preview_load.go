@@ -159,7 +159,7 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 		l.arrival = arriveInPlace
 	}
 	if l.arrival != arriveInPlace || target.Diff != "" && !sameDiff || showedDiff != fp.isShowingDiff() {
-		fp.mediaView.entrancePending, fp.mediaView.entranceAt = true, time.Time{}
+		fp.arrivals++
 	}
 	switch {
 	case l.shown == nil || !l.shown.reaches(target.Line):
@@ -207,11 +207,11 @@ func (fp *filePreviewPane) leaveFile(ex *Controller) {
 	fp.agentContext = nil
 	fp.frontMatter = nil
 	fp.edit = fpEditState{}
-	fp.outline = fpOutlineState{}
+	fp.outline = fpOutlineState{scroll: new(ui.ScrollState)}
 	fp.siblings = fpSiblingState{}
 	fp.mediaView.imgZoom = 0
 	fp.mediaView.imgBackdrop = 0
-	fp.mediaView.imgScroll = ui.ScrollState{}
+	fp.mediaView.imgScroll = new(ui.ScrollState)
 	fp.edState.ReadOnly = true
 	fp.edState.OnInput = nil
 }
@@ -338,13 +338,13 @@ func (fp *filePreviewPane) take(ex *Controller, res fileLoadResult) {
 	l.hushed = l.hushed && res.outcome == cameNoAnswer
 	defer func() { l.arrival = arriveInPlace }()
 	// What the text links to and shows of other files may have changed as well.
-	clear(fp.mdView.mdCodeLinkCache)
+	fp.mdView.codeLinks = nil
 	if again {
-		fp.mdView.mdOptsPath = ""
+		fp.mdView.looks++
 	}
 	if res.outcome == cameNoAnswer {
 		if res.errText == "" {
-			res.errText = ex.host.Msg().RemoteHostNotConnected(ex.host.ServerLabel(res.serverID))
+			res.errText = ex.host.Tx().RemoteHostNotConnected(ex.host.ServerLabel(res.serverID))
 		}
 		l.missed = res.errText
 		if l.shown != nil && l.shown.serverID == res.serverID {
@@ -457,11 +457,10 @@ func (fp *filePreviewPane) show(ex *Controller, f *fileCopy) {
 	case f.kind != fileKindMarkdown:
 		fp.agentContext = nil
 	}
-	fp.mdView.mdAnchor = ""
-	fp.mdView.mdAnchorVer = 0
+	fp.mdView.jump = ""
 	if first {
-		fp.mdView.mdScroll = ui.ScrollState{}
-		fp.mdView.mdVirtual.reset()
+		fp.opened++
+		fp.mdView.mdScroll, fp.mdView.carry = new(ui.ScrollState), -1
 	}
 	if !sameKind {
 		fp.startInPreview()
@@ -475,8 +474,6 @@ func (fp *filePreviewPane) show(ex *Controller, f *fileCopy) {
 		fp.langName = ""
 		fp.edState.Buffer = nil
 		fp.edit = fpEditState{}
-		fp.pendingJumpSeq = 0
-		fp.appliedJumpSeq = 0
 		return
 	}
 	target := lineOf(fp.edState.Buffer, fp.targetLine)
@@ -534,21 +531,21 @@ func (fp *filePreviewPane) showParsed(f *fileCopy, anew bool) {
 		fp.frontMatter = f.frontMatter
 	}
 	if anew {
-		fp.resetCSVState()
+		rv.csvSort, rv.csvScroll = ui.SortOrder{}, new(ui.ScrollState)
 		rv.csvPreviewMode = f.kind == fileKindCSV
-		rv.jsonlUI = jsonlUIState{Expanded: make(map[int]bool)}
-		rv.notebookUI = notebookUIState{}
-		rv.patchUI = patchUIState{SoftWrap: true}
-		rv.sqliteUI = sqliteUIState{}
-		rv.configUI = configUIState{Expanded: make(map[string]bool)}
-		rv.envUI = envUIState{Reveal: make(map[int]bool)}
+		rv.jsonlUI = jsonlUIState{Expanded: make(map[int]bool), Scroll: new(ui.ScrollState)}
+		rv.notebookUI = notebookUIState{Scroll: new(ui.ScrollState)}
+		rv.patchUI = patchUIState{SoftWrap: true, Scroll: new(ui.ScrollState)}
+		rv.sqliteUI = sqliteUIState{Scroll: new(ui.ScrollState)}
+		rv.configUI = configUIState{Expanded: openedAtFirst(f.config), Scroll: new(ui.ScrollState)}
+		rv.envUI = envUIState{Reveal: make(map[int]bool), Scroll: new(ui.ScrollState)}
 	}
 	rv.asset.kind = f.assetKind
 	if f.text == "" {
 		// There is no source to show.
 		rv.asset.previewMode = true
 	}
-	rv.csvData, rv.csvRead, rv.csvSortAppliedOK = f.csv, f.csv, false
+	rv.csvData = f.csv
 	rv.jsonlData = f.jsonl
 	rv.notebookData = f.notebook
 	rv.patchData = f.patch

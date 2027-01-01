@@ -8,33 +8,38 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
-// partHead heads a part of a task, with what adds to it.
-func (v *view) partHead(c *ui.Context, key, label string, count int, add string, open func(anchor ui.Element)) {
-	ui.Row(c.Key(key)).FillWidth().Height(28).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		v.line(c, label, kit.FontLabel, kit.WeightStrong, v.tones.Secondary)
-		n := ""
-		if count > 0 {
-			n = itoa(int64(count))
-		}
-		v.line(c, n, kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).FontFeatures("tnum").Grow(1)
-		if open != nil && !v.fixed() {
-			open(v.iconButton(c, "add", kit.NewTabIcon, 24, 0, add, v.tones.Tertiary))
+// partHead heads a part of a task, with how many things it has and what adds to
+// it. count and open may be nil.
+func (v *view) partHead(label string, count func() int, add string, open func(anchor ui.Element)) {
+	ui.Row().Key(label).Style(wide, s.Height(28), s.Padding(0, 4, 0, 10), s.Gap(6), middle, stays).Children(func() {
+		v.line(label, kit.FontLabel, kit.WeightStrong, v.tones.Secondary)
+		live.Else(&count, 0)
+		v.line(live.Of(func() string {
+			if n := count(); n > 0 {
+				return itoa(int64(n))
+			}
+			return ""
+		}), kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).Style(digits, s.Grow(1))
+		if open != nil {
+			live.Show(func() bool { return !v.fixed() }, func() { open(v.iconButton("add", kit.NewTabIcon, 24, 0, add, v.tones.Tertiary)) })
 		}
 	})
 }
 
 // ---- chats ----
 
-// chatPart lists the chats of the task and the hives that work on it.
-func (v *view) chatPart(c *ui.Context) {
-	chats := v.links(func(l agentproto.ResourceLink) bool { return isChat(l) && !v.inWorkflow(l) })
-	// Those at work come first, then the last ones to have moved.
+// chats are the chats of the task and the hives that work on it: those at work
+// first, then the last ones to have moved.
+func (v *view) chats() []agentproto.ResourceLink {
+	all := v.links(func(l agentproto.ResourceLink) bool { return isChat(l) && !v.inWorkflow(l) })
 	rank := func(l agentproto.ResourceLink) int {
 		switch {
 		case !l.Current():
@@ -46,21 +51,21 @@ func (v *view) chatPart(c *ui.Context) {
 		}
 		return 2
 	}
-	slices.SortStableFunc(chats, func(a, b agentproto.ResourceLink) int {
-		if ra, rb := rank(a), rank(b); ra != rb {
-			return ra - rb
-		}
-		return int(min(1, max(-1, v.chatMoved(b)-v.chatMoved(a))))
+	slices.SortStableFunc(all, func(a, b agentproto.ResourceLink) int {
+		return cmp.Or(rank(a)-rank(b), cmp.Compare(v.chatMoved(b), v.chatMoved(a)))
 	})
-	v.space(c, "gap-chats", 18)
-	v.partHead(c, "chats-head", v.tx.IssueChats(), len(chats), v.tx.IssueAddChat(), func(add ui.Element) {
-		key := v.menuKey("chats")
-		add.OnClick(func() { v.ctl.openMenu(key) })
-		v.picker(c, add, v.chatPicker(c, key, v.t.ID, true))
+	return all
+}
+
+func linkKey(l agentproto.ResourceLink) string { return l.LinkID }
+
+func (v *view) chatPart() {
+	all := live.Memo(v.chats)
+	space(18)
+	v.partHead(v.tx.IssueChats(), func() int { return len(all()) }, v.tx.IssueAddChat(), func(add ui.Element) {
+		v.opener(add, v.chatPicker(v.menuKey("chats"), v.a.IssueID, true))
 	})
-	for _, l := range chats {
-		v.chatLine(c, l)
-	}
+	live.Each(all, linkKey, func(_ string, now func() agentproto.ResourceLink) { v.chatLine(now) })
 }
 
 // chatMoved is when a chat last changed, or since when it has been at work.
@@ -75,109 +80,114 @@ func (v *view) chatMoved(l agentproto.ResourceLink) int64 {
 }
 
 // seenMark is the mark of a chat's state.
-func (v *view) seenMark(c *ui.Context, state string) {
-	ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
+func (v *view) seenMark(state string) {
+	ui.Box().Style(square(16)).Children(func() {
 		switch state {
 		case agentproto.SeenWaiting:
-			kit.RenderStatusDot(c.Key("dot"), 7, v.pen.st.Pending)
+			kit.RenderStatusDot(7, v.pen.st.Pending)
 		case agentproto.SeenRunning:
-			kit.RenderPixelOrbitSpinner(c, 11, v.th.Dark, kit.SidebarStatusSpritePalette(v.pen.st.Running), v.still)
+			kit.RenderPixelOrbitSpinner(11, v.th.Dark, kit.SidebarStatusSpritePalette(v.pen.st.Running), v.still)
 		case agentproto.SeenFailed:
-			kit.RenderStatusDot(c.Key("dot"), 7, v.p.Danger)
+			kit.RenderStatusDot(7, v.p.Danger)
 		case agentproto.SeenGone:
-			trashIcon.DrawView(c, 11, v.tones.Tertiary, sfsymbols.Medium, true)
+			trashIcon.DrawView(11, v.tones.Tertiary, sfsymbols.Medium, true)
 		default:
-			kit.CheckIcon.DrawView(c, 9, v.tones.Tertiary, sfsymbols.Bold, false)
+			kit.CheckIcon.DrawView(9, v.tones.Tertiary, sfsymbols.Bold, false)
 		}
 	})
 }
 
+// chatLook is how a chat of the task shows: session is its ID here, "" for one
+// that this device does not know.
+type chatLook struct {
+	link           agentproto.ResourceLink
+	session, title string
+	here           bool
+	checkout       kit.SessionCheckoutDisplay
+	// device is its computer where that is not the one the task lives on.
+	device string
+}
+
+func (v *view) chatLook(l agentproto.ResourceLink) chatLook {
+	sess, known := v.ctl.session(l)
+	look := chatLook{link: l, title: chatTitle(v.tx, &l), checkout: kit.SessionCheckoutDisplay{Label: l.Branch}}
+	if known {
+		look.session, look.here = sess.ID, sess.ID == v.a.Here()
+		look.checkout = kit.ResolveSessionCheckoutDisplay(sess, l.Branch)
+		_, look.device = v.ctl.host.ChatPlace(sess)
+	} else if l.Device != v.t().Home {
+		look.device = v.ctl.host.DeviceLabel(l.Device)
+	}
+	return look
+}
+
 // chatLine is a chat of the task as one line. A press on it opens the chat
 // beside the task.
-func (v *view) chatLine(c *ui.Context, l agentproto.ResourceLink) {
-	p, tx := v.p, v.tx
-	sess, known := v.ctl.session(l)
-	title := chatTitle(tx, &l)
-	here := known && sess.ID == v.a.Here
-	row := v.lineBox(c, "chat-"+l.LinkID, title, 34)
-	if known && sess.ID == v.a.Beside && v.a.Beside != "" {
-		row.Background(p.Text.Alpha(.065))
-	}
-	row.Children(func() {
-		v.seenMark(c, l.State)
-		tone := p.Text
-		if !l.Current() || l.State == agentproto.SeenGone {
-			tone = v.tones.Secondary
-		}
-		v.line(c, title, kit.FontBody, kit.WeightMedium, tone).Shrink(1).MinWidth(60)
-		ui.Box(c.Key("note")).Grow(1).Shrink(1000).MinWidth(0).Children(func() {
-			if note := chatNote(tx, l); note != "" && !v.compact {
-				v.line(c, note, kit.FontLabel, kit.WeightRegular, v.tones.Tertiary)
+func (v *view) chatLine(now func() agentproto.ResourceLink) {
+	live.From(func() chatLook { return v.chatLook(now()) }, func(look chatLook) {
+		p, tx, l := v.p, v.tx, look.link
+		row := v.lineBox("chat-"+l.LinkID, look.title, 34)
+		row.Style(kit.Holds(func() bool { return look.session != "" && look.session == v.a.Beside() }, s.Background(p.Text.Alpha(.065))))
+		row.Children(func() {
+			v.seenMark(l.State)
+			tone := p.Text
+			if !l.Current() || l.State == agentproto.SeenGone {
+				tone = v.tones.Secondary
 			}
-		})
-		if here {
-			ui.Box(c.Key("here")).Height(16).Padding(0, 5).Radius(4).Center().Shrink(0).Background(p.Accent.Alpha(.12)).Children(func() {
-				v.line(c, tx.IssueThisChat(), kit.FontMicro, kit.WeightMedium, p.Accent)
+			v.line(look.title, kit.FontBody, kit.WeightMedium, tone).Style(s.Shrink(1), s.MinWidth(60))
+			ui.Box().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0)).Children(func() {
+				if note := chatNote(tx, l); note != "" && !v.compact {
+					v.line(note, kit.FontLabel, kit.WeightRegular, v.tones.Tertiary)
+				}
 			})
-		}
-		if !v.compact {
-			display := kit.SessionCheckoutDisplay{Label: l.Branch}
-			if known {
-				display = kit.ResolveSessionCheckoutDisplay(sess, l.Branch)
+			if look.here {
+				v.badge(tx.IssueThisChat())
 			}
-			if display.Label != "" {
-				ui.Row(c.Key("branch")).MaxWidth(200).Shrink(1).MinWidth(0).Children(func() {
-					kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
-						Dark: v.th.Dark, Palette: p, Display: display, FontSize: kit.FontCaption, IconSize: 10, PillHeight: 14, LabelColor: v.side.Meta,
-						Shrink: 1, TextTranslateY: -0.75, Tooltip: kit.SessionCheckoutTooltip(tx, display),
+			if !v.compact && look.checkout.Label != "" {
+				ui.Row().Style(s.MaxWidth(200), gives).Children(func() {
+					kit.RenderSessionCheckoutTag(kit.SessionCheckoutTagOpts{
+						Dark: v.th.Dark, Palette: p, Display: look.checkout, FontSize: kit.FontCaption, IconSize: 10, PillHeight: 14, LabelColor: v.side.Meta,
+						Shrink: 1, TextTranslateY: -0.75, Tooltip: kit.SessionCheckoutTooltip(tx, look.checkout),
 					})
 				})
 			}
-		}
-		v.chatAgent(c, l, sess, known)
-		v.age(c, v.chatMoved(l), l.State == agentproto.SeenRunning)
-	})
-	if known {
-		row.OnClick(func() { v.ctl.host.OpenChat(sess.ID) })
-	} else {
-		row.OnClick(func() { v.openLink(l) })
-	}
-	v.lineMenu(c, row, "chat-"+l.LinkID, title, func() []item {
-		out := []item{{label: tx.IssueOpenChat(), do: func() {
-			if known {
-				v.ctl.host.OpenChat(sess.ID)
+			v.chatAgent(look)
+			v.age(func() int64 { return v.chatMoved(l) }, l.State == agentproto.SeenRunning)
+		})
+		open := func() {
+			if look.session != "" {
+				v.ctl.host.OpenChat(look.session)
+			} else {
+				v.openLink(l)
 			}
-		}, off: !known}}
-		if !v.fixed() {
-			out = append(out, item{line: true}, item{label: tx.IssueUnlink(), danger: true, do: func() { v.ctl.unlink(tx, v.t.ID, l) }})
 		}
-		return out
+		row.OnClick(open)
+		v.lineMenu(row, "chat-"+l.LinkID, look.title, func() []item {
+			out := []item{{label: tx.IssueOpenChat(), do: open, off: look.session == ""}}
+			if !v.fixed() {
+				out = append(out, item{line: true}, item{label: tx.IssueUnlink(), danger: true, do: func() { v.ctl.unlink(tx, v.a.IssueID, l) }})
+			}
+			return out
+		})
 	})
 }
 
 // chatAgent is the agent of a chat, with its computer when that is not the one
 // the task lives on.
-func (v *view) chatAgent(c *ui.Context, l agentproto.ResourceLink, sess agentproto.Session, known bool) {
-	if l.Kind == agentproto.ResourceHive {
-		ui.Box(c.Key("engine")).Size(16, 16).Center().Shrink(0).Children(func() {
-			kit.AgentCollabIcon.DrawView(c, 13, v.side.Meta, sfsymbols.Medium, true)
+func (v *view) chatAgent(look chatLook) {
+	switch l := look.link; {
+	case l.Kind == agentproto.ResourceHive:
+		ui.Box().Style(square(16)).Children(func() {
+			kit.AgentCollabIcon.DrawView(13, v.side.Meta, sfsymbols.Medium, true)
 		})
-		return
+	case look.device == "":
+		v.engine(l.Agent, 13)
+	default:
+		kit.RenderSessionDevices(v.tx, kit.SessionDevicesOpts{
+			Devices: kit.SessionDevices{Files: look.device, Engine: l.Agent, EngineLabel: kit.EngineName(l.Agent)},
+			Dark:    v.th.Dark, FontSize: kit.FontCaption, Color: v.side.Meta, NameMaxWidth: 112, TextOffsetY: -0.75,
+		}).Style(stays)
 	}
-	device := ""
-	if known {
-		_, device = v.ctl.host.ChatPlace(sess)
-	} else if l.Device != v.t.Home {
-		device = v.ctl.host.DeviceLabel(l.Device)
-	}
-	if device == "" {
-		v.engine(c, "engine", l.Agent, 13)
-		return
-	}
-	kit.RenderSessionDevices(c, v.tx, kit.SessionDevicesOpts{
-		Devices: kit.SessionDevices{Files: device, Engine: l.Agent, EngineLabel: kit.EngineName(l.Agent)},
-		Dark:    v.th.Dark, FontSize: kit.FontCaption, Color: v.side.Meta, NameMaxWidth: 112, TextOffsetY: -0.75,
-	}).Shrink(0)
 }
 
 // chatNote says in a few words where a chat stands.
@@ -201,33 +211,31 @@ func chatNote(tx locales.Messages, l agentproto.ResourceLink) string {
 	return ""
 }
 
-func (v *view) age(c *ui.Context, ms int64, running bool) {
-	tone, weight := v.side.Meta, kit.WeightRegular
+// age is how long ago a chat last moved, or how long it has been at work.
+func (v *view) age(since func() int64, running bool) {
+	tone, weight := v.side.Meta, s.Weight(kit.WeightRegular)
 	if running {
 		tone, weight = v.pen.st.Running, kit.WeightMedium
 	}
-	ui.Row(c.Key("age")).Width(34).Shrink(0).Justify(ui.End).Children(func() {
-		v.line(c, kit.FormatRelativeAge(v.tx, v.now, ms), kit.FontCaption, weight, tone).FontFeatures("tnum")
+	ui.Row().Style(s.Width(34), stays, s.Justify(s.End)).Children(func() {
+		v.line(live.Of(func() string { return kit.FormatRelativeAge(v.tx, v.ctl.now(), since()) }), kit.FontCaption, weight, tone).Style(digits)
 	})
 }
 
 // lineBox is the button that a line of a task is.
-func (v *view) lineBox(c *ui.Context, key, label string, h float32) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(v.reach(h)).Padding(0, 10).Radius(8).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
-		KeepFocus().FocusRing(false).Label(label)
-	if m := v.ctl.menus[v.menuKey("line-"+key)]; row.Pressed() || kit.TouchHover(c, row) || m != nil && m.open {
-		row.Background(v.p.Text.Alpha(.04))
-	}
-	return row
+func (v *view) lineBox(key, label string, h float32) ui.Element {
+	over := s.Background(v.p.Text.Alpha(.04))
+	return ui.ButtonBase().Key("line").Style(wide, s.Height(kit.TouchReach(h)), s.Padding(0, 10), s.Radius(8), s.Gap(9), s.Justify(s.Start), middle, stays,
+		lit(over), kit.Holds(func() bool { return v.ctl.menuOpen(v.menuKey("line-" + key)) }, over)).KeepFocus().FocusRing(false).Label(label)
 }
 
 // lineMenu hangs what can be done with a line on it.
-func (v *view) lineMenu(c *ui.Context, row ui.Element, key, title string, items func() []item) {
-	v.hangMenu(c, row, v.menuKey("line-"+key), title, 224, items)
+func (v *view) lineMenu(row ui.Element, key, title string, items func() []item) {
+	v.hangMenu(row, v.menuKey("line-"+key), title, 224, items)
 }
 
 // chatPicker finds a chat to work on a task. withNew offers a new one first.
-func (d *pen) chatPicker(c *ui.Context, key, id string, withNew bool) picker {
+func (d *pen) chatPicker(key, id string, withNew bool) picker {
 	ctl, tx := d.ctl, d.tx
 	o := picker{key: key, title: tx.IssueAddChat(), width: 372, field: tx.IssueChatHint(), end: true}
 	if withNew {
@@ -241,7 +249,7 @@ func (d *pen) chatPicker(c *ui.Context, key, id string, withNew bool) picker {
 		var out []item
 		if withNew {
 			out = append(out, item{
-				mark: func() { kit.NewTabIcon.StandardView(c, d.p.Accent) }, label: tx.IssueNewChat(), accent: true,
+				mark: func() { kit.NewTabIcon.StandardView(d.p.Accent) }, label: tx.IssueNewChat(), accent: true,
 				do: func() { ctl.host.StartChat(e, "") },
 			})
 		}
@@ -261,9 +269,9 @@ func (d *pen) chatPicker(c *ui.Context, key, id string, withNew bool) picker {
 				without = append(without, sess)
 				return true
 			})
-			loose = d.chatItems(c, without, "", 5, has, work)
+			loose = d.chatItems(without, "", 5, has, work)
 		}
-		found := d.chatItems(c, chats, find, 8, has, work)
+		found := d.chatItems(chats, find, 8, has, work)
 		if len(loose) > 0 {
 			out = append(append(out, item{head: tx.IssueLooseChats()}), loose...)
 		}
@@ -279,7 +287,7 @@ func (d *pen) chatPicker(c *ui.Context, key, id string, withNew bool) picker {
 }
 
 // chatItems are the chats among all whose title or project holds what was typed.
-func (d *pen) chatItems(c *ui.Context, all []agentproto.Session, find string, limit int, but func(agentproto.ResourceLink) bool, pick func(agentproto.Session, agentproto.ResourceLink)) []item {
+func (d *pen) chatItems(all []agentproto.Session, find string, limit int, but func(agentproto.ResourceLink) bool, pick func(agentproto.Session, agentproto.ResourceLink)) []item {
 	words := strings.Fields(strings.ToLower(find))
 	var out []item
 	for _, sess := range all {
@@ -300,13 +308,13 @@ func (d *pen) chatItems(c *ui.Context, all []agentproto.Session, find string, li
 			continue
 		}
 		var hint []string
-		for _, s := range []string{project, device, kit.FormatRelativeAge(d.tx, d.now, sess.UpdatedAt)} {
-			if s != "" {
-				hint = append(hint, s)
+		for _, part := range []string{project, device, kit.FormatRelativeAge(d.tx, d.ctl.now(), sess.UpdatedAt)} {
+			if part != "" {
+				hint = append(hint, part)
 			}
 		}
 		out = append(out, item{
-			mark: func() { d.engine(c, "engine", sess.EffectiveEngine(), 13) }, label: title, hint: strings.Join(hint, " · "),
+			mark: func() { d.engine(sess.EffectiveEngine(), 13) }, label: title, hint: strings.Join(hint, " · "),
 			do: func() { pick(sess, l) },
 		})
 	}
@@ -321,21 +329,22 @@ func (ctl *Controller) workOn(tx locales.Messages, sessionID string, ref agentpr
 // ---- links ----
 
 // linkPart lists everything else the task links.
-func (v *view) linkPart(c *ui.Context) {
-	links := v.links(func(l agentproto.ResourceLink) bool { return !isChat(l) && !v.inWorkflow(l) })
-	slices.SortStableFunc(links, func(a, b agentproto.ResourceLink) int { return linkRank(a) - linkRank(b) })
-	v.space(c, "gap-links", 14)
-	v.partHead(c, "links-head", v.tx.IssueLinks(), len(links), v.tx.IssueAddLink(), func(add ui.Element) {
+func (v *view) linkPart() {
+	all := live.Memo(func() []agentproto.ResourceLink {
+		links := v.links(func(l agentproto.ResourceLink) bool { return !isChat(l) && !v.inWorkflow(l) })
+		slices.SortStableFunc(links, func(a, b agentproto.ResourceLink) int { return linkRank(a) - linkRank(b) })
+		return links
+	})
+	space(14)
+	v.partHead(v.tx.IssueLinks(), func() int { return len(all()) }, v.tx.IssueAddLink(), func(add ui.Element) {
 		key := v.menuKey("link")
 		add.OnClick(func() {
-			v.ctl.links = linkState{issue: v.t.ID, relation: agentproto.RelationRelated, files: map[string][]agentproto.ResourceLink{}}
+			v.ctl.links = linkState{issue: v.a.IssueID, relation: agentproto.RelationRelated, files: map[string][]agentproto.ResourceLink{}}
 			v.ctl.openMenu(key)
 		})
-		v.linkPanel(c, add, key)
+		v.linkPanel(add, key)
 	})
-	for _, l := range links {
-		v.linkLine(c, l)
-	}
+	live.Each(all, linkKey, func(_ string, now func() agentproto.ResourceLink) { v.linkLine(now) })
 }
 
 // linkRank puts requests first, then what is not committed, commits, and the
@@ -386,7 +395,7 @@ func (d *pen) linkWords(l agentproto.ResourceLink, compact bool) (title, meta st
 	tx, host := d.tx, d.ctl.host
 	title = l.Title
 	join := func(parts ...string) string {
-		return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
+		return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
 	}
 	device := ""
 	if l.Device != "" {
@@ -412,7 +421,7 @@ func (d *pen) linkWords(l agentproto.ResourceLink, compact bool) (title, meta st
 		return title, join(short(siteName(l.ID)+" "+name, name), state)
 	case agentproto.ResourceCommit:
 		title = strings.TrimSpace(l.ID[:min(7, len(l.ID))] + " " + l.Title)
-		when := d.ctl.ago(tx, cmp.Or(l.SeenAtMs, l.AtMs, d.now.UnixMilli()))
+		when := d.ctl.ago(tx, cmp.Or(l.SeenAtMs, l.AtMs, d.ctl.now().UnixMilli()))
 		return title, short(join(l.Branch, when), when)
 	case agentproto.ResourceIssue:
 		return title, join(relationLabel(tx, l.Relation), d.ctl.linkedName(l))
@@ -455,43 +464,61 @@ func repoName(address string) string {
 	return address
 }
 
-func (v *view) linkLine(c *ui.Context, l agentproto.ResourceLink) {
-	p, tx := v.p, v.tx
-	title, meta := v.linkWords(l, v.compact)
-	row := v.lineBox(c, "link-"+l.LinkID, title, 32)
-	if why := v.linkWhy(l); why != "" {
-		row.Tooltip(why)
+// linkLook is how a link shows, with the mark of the task where it names one.
+type linkLook struct {
+	link             agentproto.ResourceLink
+	title, meta, why string
+	task             bool
+	ring             ring
+}
+
+func (v *view) linkLook(l agentproto.ResourceLink) linkLook {
+	look := linkLook{link: l, why: v.linkWhy(l)}
+	look.title, look.meta = v.linkWords(l, v.compact)
+	if l.Kind == agentproto.ResourceIssue {
+		if t := v.ctl.known(v.tx, l.ID); t != nil {
+			look.task, look.ring = true, v.ctl.ringOf(t)
+		}
 	}
-	row.Children(func() {
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
-			if l.Kind == agentproto.ResourceIssue {
-				if o, ok := v.ctl.look.byID[l.ID]; ok {
-					v.ring(c, "ring", o, 15)
-					return
+	return look
+}
+
+func (v *view) linkLine(now func() agentproto.ResourceLink) {
+	live.From(func() linkLook { return v.linkLook(now()) }, func(look linkLook) {
+		p, tx, l := v.p, v.tx, look.link
+		row := v.lineBox("link-"+l.LinkID, look.title, 32)
+		if look.why != "" {
+			row.Tooltip(look.why)
+		}
+		row.Children(func() {
+			ui.Box().Style(square(16)).Children(func() {
+				if look.task {
+					v.ring(look.ring, 15)
+				} else {
+					linkIcon(l.Kind).StandardView(v.tones.Secondary)
+				}
+			})
+			v.line(look.title, kit.FontBody, kit.WeightMedium, p.Text).Style(s.Shrink(1), s.MinWidth(60))
+			ui.Spacer()
+			if len(l.ChangedSince) > 0 {
+				v.line(tx.IssueChangedSince(), kit.FontCaption, kit.WeightRegular, v.pen.st.Pending).Style(stays)
+			}
+			if l.Kind == agentproto.ResourceRequest && (l.State == agentproto.SeenOpen || l.State == agentproto.SeenDraft) {
+				word := map[string]string{
+					agentproto.SeenPassed: tx.IssueChecksPassed(), agentproto.SeenBroken: tx.IssueChecksFailed(), agentproto.SeenPending: tx.IssueChecksRunning(),
+				}[l.Checks]
+				if tone, ok := v.checksTone(l.Checks); ok {
+					v.line(word, kit.FontCaption, kit.WeightMedium, tone).Style(stays)
 				}
 			}
-			linkIcon(l.Kind).StandardView(c, v.tones.Secondary)
-		})
-		v.line(c, title, kit.FontBody, kit.WeightMedium, p.Text).Shrink(1).MinWidth(60)
-		ui.Box(c.Key("grow")).Grow(1).MinWidth(0)
-		if len(l.ChangedSince) > 0 {
-			v.line(c, tx.IssueChangedSince(), kit.FontCaption, kit.WeightRegular, v.pen.st.Pending).Shrink(0)
-		}
-		if l.Kind == agentproto.ResourceRequest && (l.State == agentproto.SeenOpen || l.State == agentproto.SeenDraft) {
-			word := map[string]string{
-				agentproto.SeenPassed: tx.IssueChecksPassed(), agentproto.SeenBroken: tx.IssueChecksFailed(), agentproto.SeenPending: tx.IssueChecksRunning(),
-			}[l.Checks]
-			if tone, ok := v.checksTone(l.Checks); ok {
-				v.line(c, word, kit.FontCaption, kit.WeightMedium, tone).Shrink(0)
+			if l.CloseWhenMerged {
+				v.line(tx.IssueClosesIt(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Style(stays)
 			}
-		}
-		if l.CloseWhenMerged {
-			v.line(c, tx.IssueClosesIt(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Shrink(0)
-		}
-		v.line(c, meta, kit.FontCaption, kit.WeightRegular, v.side.Meta).Shrink(0).MaxWidth(240)
+			v.line(look.meta, kit.FontCaption, kit.WeightRegular, v.side.Meta).Style(stays, s.MaxWidth(240))
+		})
+		row.OnClick(func() { v.openLink(l) })
+		v.lineMenu(row, "link-"+l.LinkID, look.title, func() []item { return v.linkMenu(l) })
 	})
-	row.OnClick(func() { v.openLink(l) })
-	v.lineMenu(c, row, "link-"+l.LinkID, title, func() []item { return v.linkMenu(l) })
 }
 
 // openLink shows what a link names. Another task opens in place of this one on
@@ -502,7 +529,7 @@ func (v *view) openLink(l agentproto.ResourceLink) {
 			if v.a.Place == "page" {
 				v.ctl.show(l.ID)
 			} else {
-				v.ctl.host.OpenBeside(v.a.Here, l.ID)
+				v.ctl.host.OpenBeside(v.a.Here(), l.ID)
 			}
 			return
 		}
@@ -547,8 +574,8 @@ func webPage(l agentproto.ResourceLink) string {
 	return ""
 }
 
-func isAddress(s string) bool {
-	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+func isAddress(text string) bool {
+	return strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "http://")
 }
 
 func (v *view) linkMenu(l agentproto.ResourceLink) []item {
@@ -578,10 +605,10 @@ func (v *view) linkMenu(l agentproto.ResourceLink) []item {
 		}
 		return rels
 	}})
-	if l.Kind == agentproto.ResourceRequest && l.State != agentproto.SeenMerged && v.t.Open() {
+	if l.Kind == agentproto.ResourceRequest && l.State != agentproto.SeenMerged && v.t().Open() {
 		out = append(out, item{label: tx.IssueCloseWhenMerged(), check: l.CloseWhenMerged, do: again(func(n *agentproto.ResourceLink) { n.CloseWhenMerged = !l.CloseWhenMerged })})
 	}
-	return append(out, item{line: true}, item{label: tx.IssueUnlink(), danger: true, do: func() { v.ctl.unlink(tx, v.t.ID, l) }})
+	return append(out, item{line: true}, item{label: tx.IssueUnlink(), danger: true, do: func() { v.ctl.unlink(tx, v.a.IssueID, l) }})
 }
 
 // relationsOf are the relations a kind of thing can have to a task.
@@ -643,75 +670,70 @@ const linkPause = 350 * time.Millisecond
 
 // linkPanel is what the plus of Links opens: an address is recognized as it is
 // pasted, and other things are picked.
-func (v *view) linkPanel(c *ui.Context, anchor ui.Element, key string) {
-	p, tx := v.p, v.tx
-	menu := v.ctl.menu(key)
-	st := &v.ctl.links
-	if !menu.open && !kit.PhoneSheetShown(c, key) || st.issue != v.t.ID {
-		return
-	}
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: key, Open: &menu.open, Title: tx.IssueAddLink(), SheetBg: v.surf.PopoverBg, BorderCol: v.surf.PopoverBorder,
+func (v *view) linkPanel(anchor ui.Element, key string) {
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: key, Open: v.ctl.opens(key), Title: v.tx.IssueAddLink(), SheetBg: v.surf.PopoverBg, BorderCol: v.surf.PopoverBorder,
+		Place: ui.Placement{Align: s.End, Offset: 6, EdgeMargin: 10},
 	}, func(panel ui.Element, sheet bool) {
-		if !sheet {
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(6, 0, 0, 0).AttachEdgeMargin(10).Label(tx.IssueAddLink())
-			v.menuPanel(panel, min(452, v.a.W-24)).Gap(4)
-		}
-		sep := func(key string) { ui.Box(c.Key(key)).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0) }
-		body := func() {
-			hint := map[string]string{
-				"": tx.IssueLinkHint(), agentproto.ResourceCommit: tx.IssueCommitHint(), agentproto.ResourceFile: tx.IssueFileHint(),
-				agentproto.ResourceIssue: tx.IssueDuplicateHint(), agentproto.ResourceSession: tx.IssueChatHint(),
-			}[st.kind]
-			ui.Row(c.Key("field")).FillWidth().Height(v.reach(32)).Padding(0, 10).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.TextInputBase(c.Key("text"), &st.text).Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(p.Text).
-					Placeholder(hint).PlaceholderColor(v.tones.Tertiary).Label(hint).AutoFocus().
-					OnTextKey(func(k ui.TextKey) bool {
-						if k.Key != ui.KeyEnter || st.found == nil {
-							return false
-						}
-						v.addLink(*st.found, menu)
-						return true
-					})
-				if st.busy {
-					kit.RenderPixelOrbitSpinner(c, 13, v.th.Dark, p, v.still)
-				}
-			})
-			sep("s0")
-			if st.kind == "" {
-				v.linkFound(c, menu)
-			} else {
-				v.linkChoices(c)
-			}
-			sep("s1")
-			v.linkKinds(c)
-		}
+		live.Sync(v.lookUp)
 		if sheet {
-			ui.Column(c.Key("body")).FillWidth().Padding(4, 0, 12, 0).Gap(6).Children(body)
+			ui.Column().Style(wide, s.Padding(4, 0, 12, 0), s.Gap(6)).Children(v.linkForm)
 			return
 		}
-		panel.Children(body)
+		v.menuPanel(panel, min(452, v.a.W()-24)).Style(s.Gap(4)).Label(v.tx.IssueAddLink()).Children(v.linkForm)
 	})
-	v.lookUp(c)
+}
+
+func (v *view) linkForm() {
+	p, tx, st := v.p, v.tx, &v.ctl.links
+	sep := func() { ui.Box().Style(wide, s.Height(.5), s.Background(p.Text.Alpha(.10)), stays) }
+	hint := live.Of(func() string {
+		switch st.kind {
+		case agentproto.ResourceCommit:
+			return tx.IssueCommitHint()
+		case agentproto.ResourceFile:
+			return tx.IssueFileHint()
+		case agentproto.ResourceIssue:
+			return tx.IssueDuplicateHint()
+		case agentproto.ResourceSession:
+			return tx.IssueChatHint()
+		}
+		return tx.IssueLinkHint()
+	})
+	ui.Row().Style(wide, s.Height(kit.TouchReach(32)), s.Padding(0, 10), s.Gap(8), middle, stays).Children(func() {
+		ui.TextInputBase(live.Field(func() *string { return &st.text })).Placeholder(hint).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || st.found == nil {
+				return false
+			}
+			v.addLink(*st.found)
+			return true
+		}).Key("text").Label(hint).AutoFocus().
+			Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(v.tones.Tertiary))
+		live.Show(func() bool { return st.busy }, func() { kit.RenderPixelOrbitSpinner(13, v.th.Dark, p, v.still) })
+	})
+	sep()
+	live.Show(func() bool { return st.kind == "" }, v.linkFound, v.linkChoices)
+	sep()
+	v.linkKinds()
 }
 
 // lookUp finds what stands in the field, once the user pauses.
-func (v *view) lookUp(c *ui.Context) {
-	ctl, st, tx := v.ctl, &v.ctl.links, v.tx
+func (v *view) lookUp() {
+	ctl, st, tx, now := v.ctl, &v.ctl.links, v.tx, v.ctl.now()
 	text, kind := strings.TrimSpace(st.text), st.kind
 	want := kind + "\x00" + text
 	if want == st.asked || kind == agentproto.ResourceIssue || kind == agentproto.ResourceSession {
 		return
 	}
 	if st.at.IsZero() || want != st.waits {
-		st.at, st.waits = v.now, want
+		st.at, st.waits = now, want
 	}
 	wait := linkPause
 	if kind == "" && isAddress(text) || kind != "" && text == "" {
 		wait = 0
 	}
-	if left := wait - v.now.Sub(st.at); left > 0 {
-		c.After(left)
+	if left := wait - now.Sub(st.at); left > 0 {
+		live.Again(left)
 		return
 	}
 	st.asked, st.at = want, time.Time{}
@@ -721,7 +743,7 @@ func (v *view) lookUp(c *ui.Context) {
 			return
 		}
 		st.busy = true
-		ctl.issues().Resolve(v.t.ServerID, agentproto.IssueResolveInput{Text: text, Project: v.t.Project}, func(out agentproto.IssueResolveOutput, err error) {
+		ctl.issues().Resolve(v.t().ServerID, agentproto.IssueResolveInput{Text: text, Project: v.t().Project}, func(out agentproto.IssueResolveOutput, err error) {
 			if st.asked != want {
 				return
 			}
@@ -734,12 +756,12 @@ func (v *view) lookUp(c *ui.Context) {
 		})
 		return
 	}
-	if v.t.Project == nil {
+	if v.t().Project == nil {
 		st.err = tx.IssueNeedsProject()
 		return
 	}
 	st.busy = true
-	ctl.issues().Offers(v.t.ServerID, agentproto.IssueOffersInput{Project: v.t.Project, Kind: kind, Text: text}, func(all []agentproto.ResourceLink, err error) {
+	ctl.issues().Offers(v.t().ServerID, agentproto.IssueOffersInput{Project: v.t().Project, Kind: kind, Text: text}, func(all []agentproto.ResourceLink, err error) {
 		if st.asked != want {
 			return
 		}
@@ -752,64 +774,81 @@ func (v *view) lookUp(c *ui.Context) {
 	})
 }
 
-// addLink links what was found.
-func (v *view) addLink(l agentproto.ResourceLink, menu *menuState) {
-	l.Relation = v.ctl.links.relation
-	if !slices.Contains(relationsOf(l.Kind), l.Relation) {
-		l.Relation = relationsOf(l.Kind)[0]
+// relationTo is how what is being linked belongs to the task: what the user
+// chose, where such a thing can be that.
+func (st *linkState) relationTo(kind string) string {
+	if all := relationsOf(kind); !slices.Contains(all, st.relation) {
+		return all[0]
 	}
-	menu.open = false
-	v.ctl.link(v.tx, v.t.ID, l)
+	return st.relation
+}
+
+// addLink links what was found.
+func (v *view) addLink(l agentproto.ResourceLink) {
+	l.Relation = v.ctl.links.relationTo(l.Kind)
+	v.ctl.closeMenu(v.menuKey("link"))
+	v.ctl.link(v.tx, v.a.IssueID, l)
 }
 
 // linkFound shows what an address or a name is, and asks for its relation.
-func (v *view) linkFound(c *ui.Context, menu *menuState) {
+func (v *view) linkFound() {
 	p, tx, st := v.p, v.tx, &v.ctl.links
-	if st.found == nil {
-		text, tone := tx.IssueLinkHelp(), v.tones.Tertiary
-		switch {
-		case st.err != "":
-			text, tone = st.err, v.tones.Secondary
-		case st.busy:
-			text = tx.IssueLooking()
-		}
-		ui.Box(c.Key("help")).FillWidth().Padding(6, 10).Shrink(0).Children(func() {
-			v.text(c, text, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.5)
-		})
-		return
+	type finding struct {
+		link           *agentproto.ResourceLink
+		note, err      string
+		title, details string
+		busy           bool
 	}
-	l := *st.found
-	title, _ := v.linkWords(l, false)
-	ui.Row(c.Key("found")).FillWidth().Padding(8, 10).Radius(8).Gap(10).AlignItems(ui.Center).Shrink(0).Background(p.Text.Alpha(.05)).Children(func() {
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { linkIcon(l.Kind).StandardView(c, v.tones.Secondary) })
-		ui.Column(c.Key("words")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			v.line(c, title, kit.FontBody, kit.WeightMedium, p.Text)
-			v.line(c, v.foundNote(l), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary)
-			if st.note != "" {
-				v.text(c, st.note, kit.FontCaption, kit.WeightRegular, v.pen.st.Pending).LineHeight(1.45)
+	live.From(func() finding {
+		out := finding{link: st.found, note: st.note, err: st.err, busy: st.busy}
+		if l := st.found; l != nil {
+			out.title, _ = v.linkWords(*l, false)
+			out.details = v.foundNote(*l)
+		}
+		return out
+	}, func(got finding) {
+		if got.link == nil {
+			text, tone := tx.IssueLinkHelp(), v.tones.Tertiary
+			switch {
+			case got.err != "":
+				text, tone = got.err, v.tones.Secondary
+			case got.busy:
+				text = tx.IssueLooking()
 			}
+			ui.Box().Style(wide, s.Padding(6, 10), stays).Children(func() {
+				v.text(text, kit.FontLabel, kit.WeightRegular, tone).Style(s.LineHeight(1.5))
+			})
+			return
+		}
+		l := *got.link
+		ui.Row().Style(wide, s.Padding(8, 10), s.Radius(8), s.Gap(10), middle, stays, s.Background(p.Text.Alpha(.05))).Children(func() {
+			ui.Box().Style(square(16)).Children(func() { linkIcon(l.Kind).StandardView(v.tones.Secondary) })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				v.line(got.title, kit.FontBody, kit.WeightMedium, p.Text)
+				v.line(got.details, kit.FontCaption, kit.WeightRegular, v.tones.Tertiary)
+				if got.note != "" {
+					v.text(got.note, kit.FontCaption, kit.WeightRegular, v.pen.st.Pending).Style(s.LineHeight(1.45))
+				}
+			})
 		})
-	})
-	ui.Row(c.Key("relation")).FillWidth().Height(v.reach(36)).Padding(0, 4, 0, 10).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		v.line(c, tx.IssueItsRelation(), kit.FontLabel, kit.WeightRegular, v.tones.Secondary).Grow(1)
-		v.relationChoice(c, l.Kind)
-		v.solid(c, "link", tx.IssueLink(), 28, kit.FontLabel, false).OnClick(func() { v.addLink(l, menu) })
+		ui.Row().Style(wide, s.Height(kit.TouchReach(36)), s.Padding(0, 4, 0, 10), s.Gap(8), middle, stays).Children(func() {
+			v.line(tx.IssueItsRelation(), kit.FontLabel, kit.WeightRegular, v.tones.Secondary).Style(s.Grow(1))
+			v.relationChoice(l.Kind)
+			v.solid("link", tx.IssueLink(), 28, kit.FontLabel, false).OnClick(func() { v.addLink(l) })
+		})
 	})
 }
 
 // relationChoice picks the relation of what is being linked.
-func (v *view) relationChoice(c *ui.Context, kind string) {
-	st, key := &v.ctl.links, v.menuKey("relation")
-	all := relationsOf(kind)
-	if !slices.Contains(all, st.relation) {
-		st.relation = all[0]
-	}
-	b := v.value(c, "relation", v.tx.IssueRelation(), func() { v.line(c, relationLabel(v.tx, st.relation), kit.FontLabel, kit.WeightMedium, v.p.Text) })
-	b.OnClick(func() { v.ctl.openMenu(key) })
-	v.picker(c, b, picker{key: key, title: v.tx.IssueRelation(), width: 200, end: true, items: func(string) []item {
+func (v *view) relationChoice(kind string) {
+	st := &v.ctl.links
+	now := func() string { return st.relationTo(kind) }
+	v.opener(v.value("relation", v.tx.IssueRelation(), func() {
+		v.line(live.Of(func() string { return relationLabel(v.tx, now()) }), kit.FontLabel, kit.WeightMedium, v.p.Text)
+	}), picker{key: v.menuKey("relation"), title: v.tx.IssueRelation(), width: 200, end: true, items: func(string) []item {
 		var out []item
-		for _, r := range all {
-			out = append(out, item{label: relationLabel(v.tx, r), check: r == st.relation, do: func() { st.relation = r }})
+		for _, r := range relationsOf(kind) {
+			out = append(out, item{label: relationLabel(v.tx, r), check: r == now(), do: func() { st.relation = r }})
 		}
 		return out
 	}})
@@ -819,9 +858,9 @@ func (v *view) relationChoice(c *ui.Context, kind string) {
 func (v *view) foundNote(l agentproto.ResourceLink) string {
 	tx := v.tx
 	var parts []string
-	add := func(s string) {
-		if s != "" {
-			parts = append(parts, s)
+	add := func(part string) {
+		if part != "" {
+			parts = append(parts, part)
 		}
 	}
 	switch l.Kind {
@@ -833,7 +872,7 @@ func (v *view) foundNote(l agentproto.ResourceLink) string {
 		}
 		if u, err := url.Parse(l.ID); err == nil {
 			path := strings.Split(strings.Trim(u.Path, "/"), "/")
-			if i := slices.IndexFunc(path, func(s string) bool { return slices.Contains([]string{"-", "pull", "issues"}, s) }); i > 0 {
+			if i := slices.IndexFunc(path, func(part string) bool { return slices.Contains([]string{"-", "pull", "issues"}, part) }); i > 0 {
 				add(strings.Join(path[:i], "/"))
 			}
 		}
@@ -876,9 +915,9 @@ func kindLabel(tx locales.Messages, kind string) string {
 	return tx.IssueKindWeb()
 }
 
-// linkChoices lists the things of the kind being picked. A press takes one to
-// the relation.
-func (v *view) linkChoices(c *ui.Context) {
+// linkItems are the things of the kind being picked. A press takes one to the
+// relation.
+func (v *view) linkItems() []item {
 	tx, st := v.tx, &v.ctl.links
 	take := func(l agentproto.ResourceLink) {
 		found := l
@@ -890,11 +929,11 @@ func (v *view) linkChoices(c *ui.Context) {
 	var items []item
 	switch st.kind {
 	case agentproto.ResourceIssue:
-		items = v.taskItems(c, find, 7, func(t *task) bool { return t.ID == v.t.ID }, func(t *task) {
-			take(agentproto.ResourceLink{Resource: issueResource(t.IssueEntry), ResourceSeen: t.Seen(v.now.UnixMilli())})
+		items = v.taskItems(find, 7, func(t *task) bool { return t.ID == v.a.IssueID }, func(t *task) {
+			take(agentproto.ResourceLink{Resource: issueResource(t.IssueEntry), ResourceSeen: t.Seen(v.ctl.now().UnixMilli())})
 		})
 	case agentproto.ResourceSession:
-		items = v.chatItems(c, v.ctl.host.Chats(), find, 7, nil, func(_ agentproto.Session, l agentproto.ResourceLink) {
+		items = v.chatItems(v.ctl.host.Chats(), find, 7, nil, func(_ agentproto.Session, l agentproto.ResourceLink) {
 			st.relation = agentproto.RelationWorksOn
 			take(l)
 		})
@@ -904,7 +943,7 @@ func (v *view) linkChoices(c *ui.Context) {
 			if st.kind == agentproto.ResourceFile {
 				meta = ""
 			}
-			items = append(items, item{mark: func() { linkIcon(l.Kind).StandardView(c, v.tones.Secondary) }, label: title, hint: meta, do: func() { take(l) }})
+			items = append(items, item{mark: func() { linkIcon(l.Kind).StandardView(v.tones.Secondary) }, label: title, hint: meta, do: func() { take(l) }})
 		}
 	}
 	if len(items) == 0 {
@@ -917,44 +956,37 @@ func (v *view) linkChoices(c *ui.Context) {
 		}
 		items = append(items, item{head: word})
 	}
-	ui.Scroll(c.Key("choices")).FillWidth().MaxHeight(pickerMaxH).Gap(2).Children(func() {
-		for i, it := range items {
-			row := v.entry(c, i, it, false)
-			if row == (ui.Element{}) {
-				continue
-			}
-			if row.Hovered() {
-				row.Background(v.p.Text.Alpha(.065))
-			}
-			row.OnClick(it.do)
-		}
+	return items
+}
+
+func (v *view) linkChoices() {
+	ui.ScrollView().Style(wide, s.MaxHeight(pickerMaxH), s.Gap(2)).Children(func() {
+		v.each(func() []numbered { return between(v.linkItems(), 0, 1<<30) }, func(_ int, row ui.Element, _ item, now func() item) {
+			row.Style(kit.Hovered(s.Background(v.p.Text.Alpha(.065)))).OnClick(func() { now().do() })
+		})
 	})
 }
 
 // linkKinds are the things that are picked in place of an address.
-func (v *view) linkKinds(c *ui.Context) {
+func (v *view) linkKinds() {
 	p, tx, st := v.p, v.tx, &v.ctl.links
-	ui.Row(c.Key("kinds")).FillWidth().MinHeight(34).Padding(0, 6).Gap(4).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
-		v.line(c, tx.IssueOrPick(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Margin(0, 6, 0, 4)
+	ui.Row().Style(wide, s.MinHeight(34), s.Padding(0, 6), s.Gap(4), s.Wrap(true), middle, stays).Children(func() {
+		v.line(tx.IssueOrPick(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Style(s.Margin(0, 6, 0, 4))
 		for _, k := range []struct{ kind, label string }{
 			{agentproto.ResourceCommit, tx.IssueKindCommit()}, {agentproto.ResourceFile, tx.IssueKindFile()},
 			{agentproto.ResourceIssue, tx.IssueAnotherTask()}, {agentproto.ResourceSession, tx.IssueKindChat()},
 		} {
-			on := st.kind == k.kind
-			b := ui.ButtonBase(c.Key(k.kind)).Height(v.reach(24)).Padding(0, 8, 0, 6).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(0).
-				KeepFocus().FocusRing(false).Label(k.label).AccessSelected(on).Border(.5, p.Text.Alpha(.16))
-			tone := v.tones.Secondary
-			if on || kit.TouchHover(c, b) {
-				tone = p.Text
-				b.Background(p.Text.Alpha(.05))
-			}
-			b.Children(func() {
-				linkIcon(k.kind).DrawView(c, 12, tone, sfsymbols.Medium, true).Shrink(0)
-				v.line(c, k.label, kit.FontCaption, kit.WeightMedium, tone)
-			})
-			b.OnClick(func() {
-				if st.kind = k.kind; on {
+			on := live.Of(func() bool { return st.kind == k.kind })
+			lights := s.Of(s.TextColor(p.Text), s.Background(p.Text.Alpha(.05)))
+			ui.ButtonBase().Key(k.kind).Style(s.Height(kit.TouchReach(24)), s.Padding(0, 8, 0, 6), s.Radius(7), s.Gap(5), middle, stays, s.BorderWidth(.5), s.BorderColor(p.Text.Alpha(.16)), s.TextColor(v.tones.Secondary),
+				kit.Hovered(lights), s.When(on, lights)).KeepFocus().FocusRing(false).Label(k.label).AccessSelected(on).Children(func() {
+				linkIcon(k.kind).DrawView(12, s.Color{}, sfsymbols.Medium, true).Style(stays)
+				v.line(k.label, kit.FontCaption, kit.WeightMedium, s.Color{})
+			}).OnClick(func() {
+				if on() {
 					st.kind = ""
+				} else {
+					st.kind = k.kind
 				}
 				st.text, st.found, st.note, st.err, st.asked = "", nil, "", "", "\x00"
 			})

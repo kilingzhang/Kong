@@ -5,11 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -170,22 +169,34 @@ func (ctl *Controller) madeNotice(e *entry) {
 
 // undoNotice says at the bottom of its parent what was just done, with the step
 // that goes with it.
-func (d *pen) undoNotice(c *ui.Context, inset float32) {
+func (d *pen) undoNotice(inset func() float32) {
 	u := &d.ctl.undo
-	left := u.till.Sub(d.now)
-	if u.text == nil || left <= 0 {
-		*u = undoState{}
-		return
+	live.Sync(func() {
+		if left := u.till.Sub(d.ctl.now()); u.text != nil && left > 0 {
+			live.Again(left)
+		} else {
+			*u = undoState{}
+		}
+	})
+	type notice struct {
+		text, word string
+		inset      float32
 	}
-	c.After(left)
-	kit.UndoOver{
-		Key: "issues-undo", Message: u.text(d.tx), Action: u.word(d.tx), Inset: inset,
-		OnAction: func() {
+	live.From(func() notice {
+		if u.text == nil {
+			return notice{}
+		}
+		return notice{u.text(d.tx), u.word(d.tx), inset()}
+	}, func(n notice) {
+		if n.text == "" {
+			return
+		}
+		kit.UndoOver{Key: "issues-undo", Message: n.text, Action: n.word, Inset: n.inset, OnAction: func() {
 			back := u.back
 			*u = undoState{}
 			back(d.tx)
-		},
-	}.Render(c)
+		}}.Render()
+	})
 }
 
 // shared is the value that all of some tasks have, and whether they do.
@@ -202,23 +213,23 @@ func shared(all []*agentchat.IssueEntry, of func(*agentchat.IssueEntry) string) 
 }
 
 // stageItems are the stages some tasks can be moved to. pick gets the chosen one.
-func (d *pen) stageItems(c *ui.Context, stages []string, now string, known bool, pick func(string)) []item {
+func (d *pen) stageItems(stages []string, now string, known bool, pick func(string)) []item {
 	tone := d.p.Text.Alpha(.55)
 	var out []item
 	for i, s := range append([]string{""}, stages...) {
 		out = append(out, item{
-			mark: func() { d.stageMark(c, s, stages, tone) }, label: stageLabel(d.tx, s), check: known && now == s,
+			mark: func() { d.stageMark(s, stages, tone) }, label: stageLabel(d.tx, s), check: known && now == s,
 			key: digit(i), do: func() { pick(s) },
 		})
 	}
 	if known && now != "" && !slices.Contains(stages, now) {
 		// A stage the task kept from a list that has changed since.
-		out = append(out, item{mark: func() { d.stageMark(c, now, stages, tone) }, label: stageLabel(d.tx, now), check: true, do: func() {}})
+		out = append(out, item{mark: func() { d.stageMark(now, stages, tone) }, label: stageLabel(d.tx, now), check: true, do: func() {}})
 	}
 	return out
 }
 
-func (d *pen) stageItemsOf(c *ui.Context, ids []string) []item {
+func (d *pen) stageItemsOf(ids []string) []item {
 	ctl := d.ctl
 	all := ctl.get(ids)
 	stages := agentproto.DefaultIssueStages
@@ -228,14 +239,14 @@ func (d *pen) stageItemsOf(c *ui.Context, ids []string) []item {
 		stages = ctl.stagesOf(project)
 	}
 	now, known := shared(all, func(e *agentchat.IssueEntry) string { return e.Stage })
-	return append(d.stageItems(c, stages, now, known, func(s string) { ctl.setStage(d.tx, ids, s) }), d.editStagesItem(c, project)...)
+	return append(d.stageItems(stages, now, known, func(s string) { ctl.setStage(d.tx, ids, s) }), d.editStagesItem(project)...)
 }
 
-func (d *pen) priorityItems(c *ui.Context, now string, known bool, pick func(string)) []item {
+func (d *pen) priorityItems(now string, known bool, pick func(string)) []item {
 	var out []item
 	add := func(p string) {
 		out = append(out, item{
-			mark: func() { d.bars(c, "bars", p) }, label: priorityLabel(d.tx, p), check: known && now == p,
+			mark: func() { d.bars(p) }, label: priorityLabel(d.tx, p), check: known && now == p,
 			key: digit(len(out)), do: func() { pick(p) },
 		})
 	}
@@ -248,9 +259,9 @@ func (d *pen) priorityItems(c *ui.Context, now string, known bool, pick func(str
 	return out
 }
 
-func (d *pen) priorityItemsOf(c *ui.Context, ids []string) []item {
+func (d *pen) priorityItemsOf(ids []string) []item {
 	now, known := shared(d.ctl.get(ids), func(e *agentchat.IssueEntry) string { return e.Priority })
-	return d.priorityItems(c, now, known, func(p string) { d.ctl.edit(d.tx, ids, agentproto.IssueEdit{Priority: &p}) })
+	return d.priorityItems(now, known, func(p string) { d.ctl.edit(d.tx, ids, agentproto.IssueEdit{Priority: &p}) })
 }
 
 // labelsInUse lists the labels of all tasks with how many carry each, the most
@@ -273,7 +284,7 @@ func (ctl *Controller) labelsInUse(tx locales.Messages) (names []string, count m
 
 // labelItems are the labels in use that hold what was typed, each with a box,
 // and a new one for a name nobody has used yet.
-func (d *pen) labelItems(c *ui.Context, find string, has func(string) bool, set func(label string, on bool)) []item {
+func (d *pen) labelItems(find string, has func(string) bool, set func(label string, on bool)) []item {
 	names, count := d.ctl.labelsInUse(d.tx)
 	var out []item
 	exact := find == ""
@@ -287,7 +298,7 @@ func (d *pen) labelItems(c *ui.Context, find string, has func(string) bool, set 
 	}
 	if !exact {
 		out = append(out, item{
-			mark: func() { kit.NewTabIcon.StandardView(c, d.tones.Secondary) }, label: d.tx.IssueNewLabel(find), keep: true,
+			mark: func() { kit.NewTabIcon.StandardView(d.tones.Secondary) }, label: d.tx.IssueNewLabel(find), keep: true,
 			do: func() { set(find, true) },
 		})
 	}
@@ -297,20 +308,20 @@ func (d *pen) labelItems(c *ui.Context, find string, has func(string) bool, set 
 	return out
 }
 
-func (d *pen) labelItemsOf(c *ui.Context, ids []string, find string) []item {
+func (d *pen) labelItemsOf(ids []string, find string) []item {
 	all := d.ctl.get(ids)
-	return d.labelItems(c, find, func(l string) bool {
+	return d.labelItems(find, func(l string) bool {
 		return len(all) > 0 && !slices.ContainsFunc(all, func(e *agentchat.IssueEntry) bool {
 			return !slices.ContainsFunc(e.Labels, func(o string) bool { return strings.EqualFold(o, l) })
 		})
 	}, func(l string, on bool) { d.ctl.setLabel(d.tx, ids, l, on) })
 }
 
-func (d *pen) projectItems(c *ui.Context, find string, now *agentproto.IssueProject, pick func(*agentproto.IssueProject)) []item {
+func (d *pen) projectItems(find string, now *agentproto.IssueProject, pick func(*agentproto.IssueProject)) []item {
 	out := []item{}
 	if find == "" {
 		out = append(out, item{label: d.tx.IssuesNoProject(), check: now == nil, mark: func() {
-			kit.AgentFolderIcon.StandardView(c, d.tones.Tertiary)
+			kit.AgentFolderIcon.StandardView(d.tones.Tertiary)
 		}, do: func() { pick(nil) }})
 	}
 	for _, pr := range d.ctl.host.Projects() {
@@ -319,7 +330,7 @@ func (d *pen) projectItems(c *ui.Context, find string, now *agentproto.IssueProj
 		}
 		p := pr.IssueProject
 		out = append(out, item{
-			mark: func() { d.monogram(c, p.Name, 14) }, label: p.Name, hint: d.ctl.host.DeviceLabel(p.Device),
+			mark: func() { d.monogram(p.Name, 14) }, label: p.Name, hint: d.ctl.host.DeviceLabel(p.Device),
 			check: now != nil && now.Device == p.Device && now.ID == p.ID, do: func() { pick(&p) },
 		})
 	}
@@ -331,19 +342,19 @@ func (d *pen) projectItems(c *ui.Context, find string, now *agentproto.IssueProj
 
 // closeItems are the ways to close some tasks, or to open them again. dup names
 // the menu that asks which task one of them repeats.
-func (d *pen) closeItems(c *ui.Context, ids []string, dup string) []item {
+func (d *pen) closeItems(ids []string, dup string) []item {
 	ctl := d.ctl
 	all := ctl.get(ids)
 	if len(all) > 0 && !slices.ContainsFunc(all, (*agentchat.IssueEntry).Open) {
-		return []item{{mark: func() { d.actMark(c, "mark", agentproto.IssueNotStarted) }, label: d.tx.IssueReopen(), key: "1", do: func() { ctl.reopen(d.tx, ids) }}}
+		return []item{{mark: func() { d.actMark(agentproto.IssueNotStarted) }, label: d.tx.IssueReopen(), key: "1", do: func() { ctl.reopen(d.tx, ids) }}}
 	}
 	out := []item{{head: d.tx.IssueCloseAs()}}
 	for i, as := range []string{agentproto.IssueCompleted, agentproto.IssueNotPlanned} {
-		out = append(out, item{mark: func() { d.actMark(c, "mark", as) }, label: endingLabel(d.tx, as), key: digit(i + 1), do: func() { ctl.close(d.tx, ids, as) }})
+		out = append(out, item{mark: func() { d.actMark(as) }, label: endingLabel(d.tx, as), key: digit(i + 1), do: func() { ctl.close(d.tx, ids, as) }})
 	}
 	if len(ids) == 1 && dup != "" {
 		out = append(out, item{
-			mark: func() { d.actMark(c, "mark", agentproto.IssueDuplicate) }, label: d.tx.IssueDuplicateOf(), key: "3",
+			mark: func() { d.actMark(agentproto.IssueDuplicate) }, label: d.tx.IssueDuplicateOf(), key: "3",
 			do: func() { ctl.openMenu(dup) },
 		})
 	}
@@ -352,7 +363,7 @@ func (d *pen) closeItems(c *ui.Context, ids []string, dup string) []item {
 
 // taskItems are the tasks whose number or title holds what was typed, and the
 // last changed ones before anything is.
-func (d *pen) taskItems(c *ui.Context, find string, limit int, but func(*task) bool, pick func(*task)) []item {
+func (d *pen) taskItems(find string, limit int, but func(*task) bool, pick func(*task)) []item {
 	words := strings.Fields(strings.ToLower(find))
 	var out []item
 	for _, t := range d.ctl.tasks(d.tx) {
@@ -367,17 +378,17 @@ func (d *pen) taskItems(c *ui.Context, find string, limit int, but func(*task) b
 		if slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 			continue
 		}
-		out = append(out, item{mark: func() { d.ring(c, "ring", t, 16) }, label: t.Title, hint: name, do: func() { pick(t) }})
+		out = append(out, item{mark: func() { d.ring(d.ctl.ringOf(t), 16) }, label: t.Title, hint: name, do: func() { pick(t) }})
 	}
 	return out
 }
 
 // duplicatePicker asks which task another one repeats.
-func (d *pen) duplicatePicker(c *ui.Context, key, id string) picker {
+func (d *pen) duplicatePicker(key, id string) picker {
 	return picker{
 		key: key, title: d.tx.IssueDuplicateOf(), width: 350, field: d.tx.IssueDuplicateHint(),
 		items: func(find string) []item {
-			found := d.taskItems(c, find, 6, func(t *task) bool { return t.ID == id || t.act == agentproto.IssueDuplicate }, func(t *task) {
+			found := d.taskItems(find, 6, func(t *task) bool { return t.ID == id || t.act == agentproto.IssueDuplicate }, func(t *task) {
 				d.ctl.closeAsDuplicate(d.tx, id, t.IssueEntry)
 			})
 			var out []item

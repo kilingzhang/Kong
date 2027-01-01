@@ -121,7 +121,7 @@ func TestWorktreeScopeOptionsExcludeCreationAndRemote(t *testing.T) {
 		{ID: "@remote/p3", Name: "RemoteProj", RootPath: "/tmp/remote"},
 	}
 	ctrl := New(host)
-	opts := ctrl.WorktreeScopeProjects(locales.In("en"))
+	opts := ctrl.worktreeScopes(locales.In("en"), kit.LocalServerID)
 	if len(opts) != 2 || opts[0].Value != "" || opts[1].Value != "p1" {
 		t.Fatalf("unexpected worktree scope options: %+v", opts)
 	}
@@ -134,7 +134,7 @@ func TestHistoryImportProjectOptionsSkipSystemProjects(t *testing.T) {
 		{ID: "p2", Name: "Creation", Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation}},
 	}
 	ctrl := New(host)
-	opts := ctrl.HistoryImportProjectOptions(locales.In("en"))
+	opts := ctrl.historyImportProjects(locales.In("en"), kit.LocalServerID)
 	if len(opts) != 1 || opts[0].Value != "p1" {
 		t.Fatalf("unexpected import project options: %+v", opts)
 	}

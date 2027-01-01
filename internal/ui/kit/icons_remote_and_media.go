@@ -6,25 +6,6 @@ import (
 )
 
 var (
-	RDTouchIcon = IconRef{
-		Symbol: "hand.point.up.left",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M6.25 8.5V3.75a1.25 1.25 0 0 1 2.5 0V7.5M8.75 7.5a1.15 1.15 0 0 1 2.3 0v1M11.05 8.2a1.1 1.1 0 0 1 2.2 0v2.3a4 4 0 0 1-4 4H8a3.8 3.8 0 0 1-3.1-1.6l-1.6-2.3a1.15 1.15 0 0 1 1.75-1.45l1.2 1.1"/>` +
-				`</svg>`,
-		)),
-	}
-	RDRightClickIcon = IconRef{
-		Symbol: "cursorarrow.click.2",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="4" y="2" width="8" height="12" rx="4"/>` +
-				`<path d="M8 2v4.75M4 6.75h8M10 3.75v1.5"/>` +
-				`</svg>`,
-		)),
-	}
 	RDZoomInIcon = IconRef{
 		Symbol: "plus.magnifyingglass",
 		Weight: sfsymbols.Medium,

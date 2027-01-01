@@ -41,10 +41,9 @@ type phoneScene struct {
 	answers map[string]any
 	sent    <-chan map[string]any
 	events  []kongproto.RemoteHostInputEvent // sent, and not looked at yet
-	picture ui.Rect                          // where the whole picture lies, also under the bars
 }
 
-func newPhoneScene(t *testing.T, w, h int, inApp bool) *phoneScene {
+func newPhoneScene(t *testing.T, w, h float32, inApp bool) *phoneScene {
 	t.Helper()
 	_, base := newTestController(t)
 	base.desktop, base.phone, base.chatBehind = false, true, true
@@ -92,10 +91,9 @@ func newPhoneScene(t *testing.T, w, h int, inApp bool) *phoneScene {
 		st.decoder.jpeg = makeMockRemoteMacScreen(720, 405)
 		st.decoder.frameW, st.decoder.frameH = 2880, 1620
 	}
-	s.tt = ui.NewTesterWith(func(c *ui.Context) {
-		s.h.ViewportSize(c)
-		s.r.RenderGlobalOverlays(c, kit.Colors(true), false, false)
-		s.picture = st.cursorClip.canvasHandle.Bounds(c)
+	s.tt = ui.NewTesterWith(func() {
+		s.h.follow()
+		overlay(s.r)
 	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
 	if w < h {
 		s.tt.SetInsets(59, 0, 34, 0)
@@ -144,7 +142,7 @@ func (s *phoneScene) click(label string) {
 
 func (s *phoneScene) at(label string) ui.Rect {
 	s.t.Helper()
-	n, ok := s.tt.Access(label)
+	n, ok := s.tt.AccessNamed(label)
 	if !ok {
 		s.t.Fatalf("no %q; on the screen: %v", label, s.tt.Texts())
 	}
@@ -246,7 +244,7 @@ func TestPhoneBarKeepsItsPlaces(t *testing.T) {
 // Every everyday action is on the screen itself, and the picture has most of it.
 func TestPhoneScreenHasOneBar(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, true)
-	m := s.h.Msg()
+	m := s.h.Tx()
 	for _, label := range []string{
 		m.RemoteDesktopPhoneChat(), m.RemoteDesktopDisconnect(), m.RemoteDesktopPhoneComputer(), "Terminal", "Kong", "Safari",
 		m.RemoteDesktopAppTabAll(), m.RemoteDesktopPhoneType(), m.RemoteDesktopPhoneVoice(), m.RemoteDesktopPhoneMore(),
@@ -281,7 +279,7 @@ func TestHoldingAnIconOpensOneOfItsWindows(t *testing.T) {
 	hold := &s.st.phone.hold
 	press := func() {
 		x, y := middle(s.at("Terminal"))
-		s.tt.FingerDown(x, y)
+		s.tt.FingerDown(ui.Point{X: x, Y: y})
 		s.tt.Advance(rdPhoneHoldAfter + 50*time.Millisecond)
 		s.draw()
 	}
@@ -290,15 +288,15 @@ func TestHoldingAnIconOpensOneOfItsWindows(t *testing.T) {
 		s.at(title)
 	}
 	x, y := middle(s.at("server"))
-	s.tt.FingerMove(x, y)
+	s.tt.FingerMove(ui.Point{X: x, Y: y})
 	s.draw()
 	if hold.picked != 2 {
 		t.Fatalf("the finger is on the third window, marked is %d", hold.picked)
 	}
 	x, y = middle(s.at("api logs"))
-	s.tt.FingerMove(x, y)
+	s.tt.FingerMove(ui.Point{X: x, Y: y})
 	s.draw()
-	s.tt.FingerUp(x, y)
+	s.tt.FingerUp(ui.Point{X: x, Y: y})
 	s.draw()
 	if s.st.phone.panel != rdPhoneNoPanel {
 		t.Fatal("letting go on a window left the windows open")
@@ -312,8 +310,8 @@ func TestHoldingAnIconOpensOneOfItsWindows(t *testing.T) {
 	s = newPhoneScene(t, 390, 844, true)
 	hold = &s.st.phone.hold
 	press()
-	s.tt.FingerMove(200, 300)
-	s.tt.FingerUp(200, 300)
+	s.tt.FingerMove(ui.Point{X: 200, Y: 300})
+	s.tt.FingerUp(ui.Point{X: 200, Y: 300})
 	s.draw()
 	if s.st.phone.panel != rdPhoneWindows {
 		t.Fatal("the windows went away as the finger let go beside them")
@@ -322,18 +320,18 @@ func TestHoldingAnIconOpensOneOfItsWindows(t *testing.T) {
 	// A short tap opens the app and not its windows.
 	s = newPhoneScene(t, 390, 844, true)
 	x, y = middle(s.at("Terminal"))
-	s.tt.FingerDown(x, y)
+	s.tt.FingerDown(ui.Point{X: x, Y: y})
 	s.tt.Advance(rdPhoneHoldAfter / 3)
 	if s.st.phone.panel != rdPhoneNoPanel {
 		t.Fatal("a tap opened the windows")
 	}
-	s.tt.FingerUp(x, y)
+	s.tt.FingerUp(ui.Point{X: x, Y: y})
 
 	// A finger that slides off the icon at once meant something else.
 	s = newPhoneScene(t, 390, 844, true)
 	x, y = middle(s.at("Terminal"))
-	s.tt.FingerDown(x, y)
-	s.tt.FingerMove(x, y-80)
+	s.tt.FingerDown(ui.Point{X: x, Y: y})
+	s.tt.FingerMove(ui.Point{X: x, Y: y - 80})
 	s.tt.Advance(time.Second)
 	s.draw()
 	if s.st.phone.panel != rdPhoneNoPanel {
@@ -385,9 +383,9 @@ func TestWholeComputerShowsTwice(t *testing.T) {
 
 	s := newPhoneScene(t, 390, 844, false)
 	before := s.st.softKB.panX
-	b := s.at(s.h.Msg().RemoteDesktopSurfaceLabel())
-	s.tt.FingerDown(b.X+340, b.Y+60)
-	s.tt.FingerUp(b.X+340, b.Y+60)
+	b := s.at(s.h.Tx().RemoteDesktopSurfaceLabel())
+	s.tt.FingerDown(ui.Point{X: b.X + 340, Y: b.Y + 60})
+	s.tt.FingerUp(ui.Point{X: b.X + 340, Y: b.Y + 60})
 	s.draw()
 	if s.st.softKB.panX >= before {
 		t.Fatalf("a tap on the small picture did not look there: pan %v, was %v", s.st.softKB.panX, before)
@@ -403,9 +401,9 @@ func TestWholeComputerShowsTwice(t *testing.T) {
 
 func TestQuestionOnTheComputerShowsOnTheBar(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, true)
-	m := s.h.Msg()
+	m := s.h.Tx()
 	asking := m.RemoteDesktopPhoneComputer() + ", " + m.RemoteDesktopPhoneAsking()
-	if _, ok := s.tt.Access(asking); ok {
+	if _, ok := s.tt.AccessNamed(asking); ok {
 		t.Fatal("the bar tells of a question that nobody asks")
 	}
 	s.st.windows = append(s.st.windows, kongproto.RemoteHostWindow{ID: 90, PID: 9, AppName: "UserNotificationCenter", X: 560, Y: 214, Width: 230, Height: 165, IsOnScreen: true, Asking: true})
@@ -419,31 +417,33 @@ func TestQuestionOnTheComputerShowsOnTheBar(t *testing.T) {
 	if whole.st.phone.askingSeen != 90 || whole.st.softKB.panX >= 0 {
 		t.Fatalf("the part did not go to the question: seen %d, pan %v", whole.st.phone.askingSeen, whole.st.softKB.panX)
 	}
-	if _, ok := whole.tt.Access(asking); ok {
+	if _, ok := whole.tt.AccessNamed(asking); ok {
 		t.Fatal("the dot stays although the question shows")
 	}
 }
 
 func TestKeyboardOpensInATextField(t *testing.T) {
 	tap := func(s *phoneScene) {
-		b := s.at(s.h.Msg().RemoteDesktopSurfaceLabel())
-		s.tt.FingerDown(b.X+100, b.Y+400)
-		s.tt.FingerUp(b.X+100, b.Y+400)
+		b := s.at(s.h.Tx().RemoteDesktopSurfaceLabel())
+		s.tt.FingerDown(ui.Point{X: b.X + 100, Y: b.Y + 400})
+		s.tt.FingerUp(ui.Point{X: b.X + 100, Y: b.Y + 400})
 		s.draw()
 	}
 	s := newPhoneScene(t, 390, 844, true)
 	s.answer("remotehost.text_field", kongproto.RemoteHostTextField{Editable: true, HasSpot: true, X: 0.4, Y: 0.9})
 	tap(s)
 	s.until("the keyboard", func() bool { return s.st.softKB.keyboardOpen })
-	whole := s.picture
-	s.tt.SetInsets(59, 0, 336, 0)
+	whole := s.at(s.h.Tx().RemoteDesktopSurfaceLabel())
+	safe := ui.Insets{Top: 59, Bottom: 336}
+	s.tt.SetInsets(safe.Top, safe.Right, safe.Bottom, safe.Left)
 	s.draw()
-	lifted := s.picture
-	if lifted.W != whole.W || lifted.H != whole.H {
-		t.Fatalf("the picture changed its size for the keyboard: %+v, was %+v", lifted, whole)
+	// The picture goes up under the strip and keeps its size.
+	if hud := s.st.viewportHUD; hud.lastCanvasW != whole.W || hud.lastCanvasH != whole.H {
+		t.Fatalf("the picture changed its size for the keyboard: %v by %v, was %+v", hud.lastCanvasW, hud.lastCanvasH, whole)
 	}
-	keys := s.at(s.h.Msg().TerminalKeyPaste())
-	if spot := lifted.Y + lifted.H*0.9; spot > keys.Y || spot < 59 {
+	lift, _ := s.r.phoneLift(s.st, s.r.phoneRoom(s.st, false, ui.Size{Width: 390, Height: 844}, safe))
+	keys := s.at(s.h.Tx().TerminalKeyPaste())
+	if spot := whole.Y - lift + whole.H*0.9; spot > keys.Y || spot < 59 {
 		t.Fatalf("the next letter is at %v, the keys begin at %v", spot, keys.Y)
 	}
 
@@ -458,7 +458,7 @@ func TestKeyboardOpensInATextField(t *testing.T) {
 
 func TestKeysOverTheKeyboard(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, true)
-	m := s.h.Msg()
+	m := s.h.Tx()
 	s.click(m.RemoteDesktopPhoneType())
 	s.tt.SetInsets(59, 0, 336, 0)
 	s.draw()
@@ -478,7 +478,7 @@ func TestKeysOverTheKeyboard(t *testing.T) {
 	}
 	// A held arrow goes on after a while, not at once.
 	x, y := middle(s.at("◀"))
-	s.tt.FingerDown(x, y)
+	s.tt.FingerDown(ui.Point{X: x, Y: y})
 	s.tt.Advance(rdPhoneRepeatAfter / 2)
 	keys := &s.st.phone.keys
 	if first := keys.next; keys.held != "arrowleft" || !first.After(s.tt.Now()) {
@@ -486,7 +486,7 @@ func TestKeysOverTheKeyboard(t *testing.T) {
 	} else if s.tt.Advance(rdPhoneRepeatAfter); !keys.next.After(first) {
 		t.Fatal("a held arrow does not go on")
 	}
-	s.tt.FingerUp(x, y)
+	s.tt.FingerUp(ui.Point{X: x, Y: y})
 	s.draw()
 	s.click(m.RemoteDesktopHideKeyboard())
 	if s.st.softKB.keyboardOpen || s.st.phone.keys.row != rdPhoneNoKeyRow {
@@ -501,14 +501,14 @@ func TestSpokenWordsGoToTheComputer(t *testing.T) {
 		want  []string
 	}
 	for _, c := range []words{
-		{"only typed", func(s *phoneScene) string { return s.h.Msg().RemoteDesktopPhoneTypeOnly() }, []string{"run the tests"}},
-		{"with return", func(s *phoneScene) string { return s.h.Msg().RemoteDesktopPhoneTypeAndReturn() }, []string{"run the tests", "<return>"}},
+		{"only typed", func(s *phoneScene) string { return s.h.Tx().RemoteDesktopPhoneTypeOnly() }, []string{"run the tests"}},
+		{"with return", func(s *phoneScene) string { return s.h.Tx().RemoteDesktopPhoneTypeAndReturn() }, []string{"run the tests", "<return>"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newPhoneScene(t, 390, 844, true)
-			s.click(s.h.Msg().RemoteDesktopPhoneVoice())
+			s.click(s.h.Tx().RemoteDesktopPhoneVoice())
 			ears := s.h.dictation
-			if n, _ := s.tt.Access(c.click(s)); !n.Disabled {
+			if n, _ := s.tt.AccessNamed(c.click(s)); !n.Disabled {
 				t.Fatal("nothing was said, and it can be sent")
 			}
 			ears.on(DictationUpdate{Words: "run the", Level: 0.6})
@@ -536,7 +536,7 @@ func TestSpokenWordsGoToTheComputer(t *testing.T) {
 
 func TestListeningCanEndWithoutWords(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, true)
-	m := s.h.Msg()
+	m := s.h.Tx()
 	s.click(m.RemoteDesktopPhoneVoice())
 	first := s.h.dictation
 	s.click(m.RemoteDesktopAppConfirmCancel())
@@ -597,10 +597,10 @@ func TestScreenIsCoveredByItselfAndByHand(t *testing.T) {
 
 	s := scene(t, nil)
 	s.until("the cover", func() bool { return phoneCovered(s.st) })
-	s.at(s.h.Msg().RemoteDesktopPhoneCovered())
+	s.at(s.h.Tx().RemoteDesktopPhoneCovered())
 	// The user takes it away, and it stays away.
-	s.click(s.h.Msg().RemoteDesktopPhoneMore())
-	s.click(s.h.Msg().RemoteDesktopPhoneCover())
+	s.click(s.h.Tx().RemoteDesktopPhoneMore())
+	s.click(s.h.Tx().RemoteDesktopPhoneCover())
 	s.until("the screen shows again", func() bool { return !phoneCovered(s.st) })
 	before := s.asked(auto)
 	s.st.phone.cover.asked = time.Time{}
@@ -653,8 +653,8 @@ func TestAComputerThatLockedMeanwhileOpensCovered(t *testing.T) {
 	}
 	s.until("the cover shows", func() bool { return phoneCovered(s.st) })
 	s.st.phase = remoteDesktopStreaming
-	s.click(s.h.Msg().RemoteDesktopPhoneMore())
-	if words := s.h.Msg().RemoteDesktopCoverLocks(); !s.tt.HasText(words) {
+	s.click(s.h.Tx().RemoteDesktopPhoneMore())
+	if words := s.h.Tx().RemoteDesktopCoverLocks(); !s.tt.HasText(words) {
 		t.Fatalf("no %q; on the screen: %v", words, s.tt.Texts())
 	}
 
@@ -690,7 +690,7 @@ func TestALockedComputerOpensFromTheListOfApps(t *testing.T) {
 	s.st.status.ScreenLocked, s.st.status.RemoteDesktopControl = true, true
 	s.draw()
 	unlock := locales.Catalog.Format("en", "remoteHostUnlockNow", nil)
-	if tabs, button := s.at(s.h.Msg().RemoteDesktopAppTabAll()), s.at(unlock); button.Y < tabs.Y+tabs.H {
+	if tabs, button := s.at(s.h.Tx().RemoteDesktopAppTabAll()), s.at(unlock); button.Y < tabs.Y+tabs.H {
 		t.Errorf("the button at %+v lies over the list's head at %+v", button, tabs)
 	}
 	s.click(unlock)
@@ -705,7 +705,7 @@ func TestMoreHasFourLines(t *testing.T) {
 	ps.mu.Lock()
 	ps.supportedModes = []kongproto.RemoteHostPrivacyMode{kongproto.RemoteHostPrivacyCurtain}
 	ps.mu.Unlock()
-	m := s.h.Msg()
+	m := s.h.Tx()
 	s.click(m.RemoteDesktopPhoneMore())
 	last := float32(0)
 	for _, label := range []string{m.RemoteDesktopPhoneCover(), m.RemoteDesktopPhoneSound(), m.RemoteDesktopPhoneLock(), m.RemoteDesktopPhoneAllSettings()} {
@@ -726,7 +726,7 @@ func TestClockComesBack(t *testing.T) {
 	if !s.h.clockHidden {
 		t.Fatal("the clock shows under the buttons")
 	}
-	s.click(s.h.Msg().RemoteDesktopPhoneChat())
+	s.click(s.h.Tx().RemoteDesktopPhoneChat())
 	if s.h.clockHidden {
 		t.Fatal("the clock is gone in the chat")
 	}
@@ -810,13 +810,13 @@ func TestTheAppIsBackOnANewScreen(t *testing.T) {
 // Control goes away for a moment while the picture changes. Nothing asks for it then.
 func TestNothingAsksForControlWhileThePictureChanges(t *testing.T) {
 	s := newPhoneScene(t, 390, 844, false)
-	take := s.h.Msg().RemoteDesktopAcquire()
+	take := s.h.Tx().RemoteDesktopAcquire()
 	s.st.leaseID, s.st.detail = "", "refused"
 	s.draw()
 	s.at(take)
 	s.st.busy = true
 	s.draw()
-	if _, ok := s.tt.Access(take); ok {
+	if _, ok := s.tt.AccessNamed(take); ok {
 		t.Error("it asks for control although the picture is just changing")
 	}
 }
@@ -828,7 +828,7 @@ func TestTheWordsStandAboveTakeControl(t *testing.T) {
 	s.st.localLeaseClear()
 	s.r.remoteDesktopControlEndedAtHost(s.st)
 	s.draw()
-	words, take := s.at(s.h.Msg().RemoteDesktopControlEndedThere()), s.at(s.h.Msg().RemoteDesktopAcquire())
+	words, take := s.at(s.h.Tx().RemoteDesktopControlEndedThere()), s.at(s.h.Tx().RemoteDesktopAcquire())
 	if words.Y+words.H > take.Y {
 		t.Errorf("the words at %+v lie under the button at %+v", words, take)
 	}
@@ -840,7 +840,7 @@ func TestThePillsStandLevelWithTheCamera(t *testing.T) {
 	for inset, middle := range map[float32]float32{59: 29, 62: 32} {
 		s.tt.SetInsets(inset, 0, 34, 0)
 		s.draw()
-		if b := s.at(s.h.Msg().RemoteDesktopDisconnect()); b.Y+b.H/2 != middle {
+		if b := s.at(s.h.Tx().RemoteDesktopDisconnect()); b.Y+b.H/2 != middle {
 			t.Errorf("with a strip of %v the pill's middle is at %v, the camera's at %v", inset, b.Y+b.H/2, middle)
 		}
 	}

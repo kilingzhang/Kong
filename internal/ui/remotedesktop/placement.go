@@ -3,10 +3,9 @@ package remotedesktop
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The remote screen is in one place at a time: a side panel tab, its own app
@@ -83,7 +82,7 @@ func (r *Controller) embedInPanel(st *remoteDesktopState) bool {
 	}
 	title := strings.TrimSpace(st.label)
 	if title == "" {
-		title = r.host.Msg().RpSurfaceRemoteDesktop()
+		title = r.host.Tx().RpSurfaceRemoteDesktop()
 	}
 	rpID, surfID, ok := r.host.EnsureEmbeddedTab(anchorID, title)
 	if !ok {
@@ -176,21 +175,29 @@ func (r *Controller) closeOwnWindow() {
 }
 
 // renderRDAwayTab is the side panel tab while the screen is somewhere of its own.
-func (r *Controller) renderRDAwayTab(c *ui.Context, opts EmbeddedSurfaceOpts) {
+func (r *Controller) renderRDAwayTab(opts EmbeddedSurfaceOpts) {
 	p, tx := opts.Palette, opts.Tx
-	st := r.remoteDesktopState()
-	show := func() { r.restoreSessionVisibility(st) }
-	dock := r.dockRemoteDesktopToRightPanel
-	if a := r.apps.byKey[r.apps.away]; a != nil {
-		show = a.app.Show
-		dock = func() { r.TakeIntoPanel(a.app) }
+	app := func() *rdScreenApp { return r.apps.byKey[r.apps.away] }
+	title := func() string {
+		title, _ := r.awayScreen()
+		return kit.FirstNonEmptyString(title, tx.RpSurfaceRemoteDesktop())
 	}
-	title, _ := r.awayScreen()
-	if title == "" {
-		title = tx.RpSurfaceRemoteDesktop()
-	}
-	kit.RenderFilePreviewEmptyCard(c, p, kit.WSRemoteDesktopIcon, title, tx.RemoteDesktopInWindowDetail(), func() {
-		kit.SettingsButton(c, "rd-away-show", p, tx.RemoteDesktopShowWindow()).OnClick(show)
-		kit.SettingsPrimaryButton(c, "rd-away-dock", p, tx.RemoteDesktopBringBack()).OnClick(dock)
+	live.From(title, func(title string) {
+		kit.RenderFilePreviewEmptyCard(p, kit.WSRemoteDesktopIcon, title, tx.RemoteDesktopInWindowDetail(), func() {
+			kit.SettingsButton("rd-away-show", p, tx.RemoteDesktopShowWindow()).OnClick(func() {
+				if a := app(); a != nil {
+					a.app.Show()
+				} else {
+					r.restoreSessionVisibility(r.remoteDesktopState())
+				}
+			})
+			kit.SettingsPrimaryButton("rd-away-dock", p, tx.RemoteDesktopBringBack()).OnClick(func() {
+				if a := app(); a != nil {
+					r.TakeIntoPanel(a.app)
+				} else {
+					r.dockRemoteDesktopToRightPanel()
+				}
+			})
+		})
 	})
 }

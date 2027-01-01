@@ -4,12 +4,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 // Notification sources the bot chat projection produces. They never come from
@@ -406,37 +404,6 @@ func botCardRow(it *AgentRenderItem) *AgentRenderItem {
 		ID: "bot-card-" + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: agentproto.TurnItemKindNotification,
 		Source: botCardSource, Status: "completed", Completed: true, SchedulerEvent: it.SchedulerEvent,
 	}
-}
-
-type botTimelineRowArgs struct {
-	T       *ui.Theme
-	P       kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	Session agentproto.Session
-	Item    *AgentRenderItem
-}
-
-// renderBotTimelineRow draws the rows the bot chat projection produced and
-// reports whether the item was one.
-func (a *Controller) renderBotTimelineRow(c *ui.Context, args botTimelineRowArgs) bool {
-	switch args.Item.Source {
-	case botOfferSource:
-		a.renderBotOffer(c, args)
-	case botConnectSource:
-		a.renderBotConnect(c, args)
-	case botDraftSource:
-		a.renderBotDraft(c, args)
-	case botSecretSource:
-		a.renderBotSecret(c, args)
-	case botDeviceSource:
-		a.renderBotDevice(c, args)
-	case botHandoverSource:
-		a.renderBotHandover(c, args)
-	default:
-		return false
-	}
-	return true
 }
 
 // botOfferState is an offer as it stands now. The event in the chat keeps how

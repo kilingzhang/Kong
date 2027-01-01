@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -34,7 +36,7 @@ func (r *Controller) sendFiles(paths []string, at *rdSpot) {
 	if st.client == nil {
 		return
 	}
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	if len(paths) == 0 {
 		r.toastFor(st, tx.RemoteDesktopFilesFailed(), rdFilesNewsFor)
 		return
@@ -95,18 +97,18 @@ func (r *Controller) dropsIntoWindows(st *remoteDesktopState) bool {
 
 // renderDropHint says where dragged files go. The windows stay in view, since
 // one of them may be meant.
-func (r *Controller) renderDropHint(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	words := tx.RemoteDesktopDropOnDesktop()
-	if r.dropsIntoWindows(st) {
-		words = tx.RemoteDesktopDropIntoWindow()
-	}
-	ui.Box(c.Key("rd-drop-overlay")).Absolute().Fill().IgnoreInput(true).Border(2, ch.accent).Children(func() {
-		ui.Row(c).Absolute().Top(12).Left(12).Right(12).Justify(ui.Center).Children(func() {
-			ui.Row(c).Padding(10, 16).Gap(8).Radius(14).AlignItems(ui.Center).
-				Background(ui.RGBA(17, 19, 27, 0.92)).Border(1, ch.accent.Alpha(0.65)).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
-				kit.RDDropFileIcon.StandardView(c, ch.accent).Shrink(0)
-				ui.Text(c, words).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary)
+func (r *Controller) renderDropHint(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	words := live.Of(func() string {
+		if r.dropsIntoWindows(st) {
+			return tx.RemoteDesktopDropIntoWindow()
+		}
+		return tx.RemoteDesktopDropOnDesktop()
+	})
+	ui.Box().Key("rd-drop-overlay").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(2), s.BorderColor(ch.accent)).IgnoreInput(true).Children(func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Top(12), s.Left(12), s.Right(12), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.Radius(14), s.Align(s.Center), s.Background(s.RGBA(17, 19, 27, 0.92)), s.BorderWidth(1), s.BorderColor(ch.accent.Alpha(0.65)), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: s.RGBA(0, 0, 0, 0.45)})).Children(func() {
+				kit.RDDropFileIcon.StandardView(ch.accent).Style(s.NoShrink(true))
+				ui.Text(words).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(ch.fgPrimary))
 			})
 		})
 	})

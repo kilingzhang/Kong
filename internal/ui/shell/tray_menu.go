@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/live"
 )
 
 func (ctl *Controller) VersionClipboardText(notStarted string) string {
@@ -34,7 +35,7 @@ func serverLocalEndpointFrom(snap TrayServerSnapshot) string {
 
 // TrayMenu builds the fallback/context native menu attached to the status bar icon.
 func (ctl *Controller) TrayMenu() *mygo.Menu {
-	m := ctl.host.Messages(nil)
+	m := ctl.host.Tx()
 	snap := ctl.host.TrayServerSnapshot()
 	busy := snap.Transition != ""
 	running := snap.Connected && snap.Running
@@ -131,11 +132,12 @@ func (ctl *Controller) SyncTrayMenu() {
 	}
 	if runtime.GOOS == "darwin" {
 		ctl.syncTrayResources()
-		ctl.refreshTrayPanel()
+		if ctl.TrayPanel.win != nil {
+			live.Changed()
+		}
 		return
 	}
 	if ctl.host.RuntimeReady() && ctl.AppIcon.Tray != nil {
 		ctl.AppIcon.Tray.SetMenu(ctl.TrayMenu())
 	}
-	ctl.refreshTrayPanel()
 }

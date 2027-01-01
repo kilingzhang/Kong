@@ -4,9 +4,11 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -26,6 +28,9 @@ type ownSaid struct {
 
 // written reports whether the sheet has a node to read by now.
 func (st *ownState) written() bool {
+	if st.b == nil {
+		return false
+	}
 	n := st.b.node(draftNode)
 	return n != nil && n.Script != nil && strings.TrimSpace(n.Script.Code) != ""
 }
@@ -92,63 +97,80 @@ func (st *ownState) fill(ctl *Controller, k agentproto.FlowKind, words string, t
 
 // ownSay is the field over the sheet: what the node is to do, or what is to be
 // otherwise about it.
-func (d *pen) ownSay(c *ui.Context) {
+func (d *pen) ownSay() {
 	ctl, st := d.ctl, &d.ctl.own
-	if st.said.now != "" {
-		doing := d.tx.FlowOwnWriting()
-		if st.written() {
-			doing = d.tx.FlowSaying(plainLine(st.said.now))
-		}
-		ui.Row(c.Key("busy")).FillWidth().MinHeight(34).Padding(3, 4, 3, 11).Radius(9).Gap(8).AlignItems(ui.Center).Shrink(0).Background(d.p.Text.Alpha(.05)).Children(func() {
-			kit.RenderPixelStateDot(c, 7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
-			d.line(c, doing, kit.FontBody, kit.WeightRegular, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-			d.iconButton(c, "off", crossIcon, 26, 9, d.tx.FlowSayStop(), d.tones.Secondary).OnClick(func() { st.said.now, st.said.text = "", st.said.now })
-		})
-		return
+	type say struct {
+		now, why string
+		written  bool
 	}
-	hint := d.tx.FlowOwnSay()
-	if st.written() {
-		hint = d.tx.FlowOwnSayMore()
-	}
-	ui.Column(c.Key("own-say")).FillWidth().Gap(7).Shrink(0).Children(func() {
-		if st.said.why != "" {
-			d.text(c, st.said.why, kit.FontLabel, kit.WeightRegular, d.p.Danger.Mix(d.p.Text, .35)).LineHeight(1.45).MaxLines(6).Selectable()
+	live.From(func() say { return say{st.said.now, st.said.why, st.written()} }, func(at say) {
+		if at.now != "" {
+			doing := d.tx.FlowOwnWriting()
+			if at.written {
+				doing = d.tx.FlowSaying(plainLine(at.now))
+			}
+			ui.Row().Style(wide, s.MinHeight(34), s.Padding(3, 4, 3, 11), s.Radius(9), s.Gap(8), middle, stays, s.Background(d.p.Text.Alpha(.05))).Children(func() {
+				kit.RenderPixelStateDot(7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
+				d.line(doing, kit.FontBody, kit.WeightRegular, d.p.Text).Style(takesRest)
+				d.iconButton("off", crossIcon, 26, 9, d.tx.FlowSayStop(), d.tones.Secondary).OnClick(func() { st.said.now, st.said.text = "", st.said.now })
+			})
+			return
 		}
-		d.wordsField(c, wordsField{
-			draft: &st.said.draft, hint: hint, off: st.locked(), auto: !d.touch && !st.written(),
-			send: func() { ctl.sayOwn(d.tx, st.said.text) },
+		hint := d.tx.FlowOwnSay()
+		if at.written {
+			hint = d.tx.FlowOwnSayMore()
+		}
+		ui.Column().Style(wide, s.Gap(7), stays).Children(func() {
+			if at.why != "" {
+				d.text(at.why, kit.FontLabel, kit.WeightRegular, d.p.Danger.Mix(d.p.Text, .35)).Style(s.LineHeight(1.45), s.MaxLines(6)).Selectable()
+			}
+			d.wordsField(wordsField{
+				draft: &st.said.draft, hint: hint, off: live.Of(st.locked), auto: !kit.UsesTouchControls() && !at.written,
+				send: func() { ctl.sayOwn(d.tx, st.said.text) },
+			})
 		})
 	})
 }
 
 // ownBody is what the sheet holds under its title.
-func (d *pen) ownBody(c *ui.Context, n *node) {
+func (d *pen) ownBody(b *board) {
 	st := &d.ctl.own
 	parts := func() {
-		d.formCode(c, st.b, n)
-		d.ownFields(c)
-		d.formExits(c, st.b, n)
+		script := func(form func(b *board, n *node)) {
+			d.board(b, func() {
+				if n := b.node(draftNode); n != nil {
+					form(b, n)
+				}
+			})
+		}
+		script(d.formCode)
+		d.ownFields()
+		script(d.formExits)
 	}
-	if !d.ctl.writes(st.b) {
-		d.ownNames(c)
-		parts()
-		return
-	}
-	d.ownSay(c)
-	if st.said.now != "" && !st.written() {
-		return
-	}
-	if st.written() {
-		d.ownNames(c)
-	}
-	key := placeKey(draftNode, "details")
-	open := d.fold(c, st.b, key, d.tx.FlowOwnDetails(), "", false)
-	d.under(c, key, open && st.said.now == "", func() {
-		ui.Column(c.Key("details")).FillWidth().Gap(14).Children(func() {
-			if !st.written() {
-				d.ownNames(c)
-			}
+	// said tells of a sentence, which writes all of it where there is a model.
+	type body struct{ said, written, writing bool }
+	live.From(func() body { return body{d.ctl.writes(b), st.written(), st.said.now != ""} }, func(now body) {
+		if !now.said {
+			// A new one is named first. A sheet of a phone raises no keyboard as
+			// it opens.
+			d.ownNames(!kit.UsesTouchControls() && st.name == "" && st.kind.ID == "")
 			parts()
+			return
+		}
+		d.ownSay()
+		if now.writing && !now.written {
+			return
+		}
+		if now.written {
+			d.ownNames(false)
+		}
+		d.fold(b, folding{key: placeKey(draftNode, "details"), label: d.tx.FlowOwnDetails(), gap: 14, hides: live.Just(now.writing)}, func() {
+			ui.Column().Style(wide, s.Gap(14)).Children(func() {
+				if !now.written {
+					d.ownNames(false)
+				}
+				parts()
+			})
 		})
 	})
 }

@@ -85,9 +85,7 @@ func TestRepliesComeInWithoutFlickering(t *testing.T) {
 					frames = append(frames, g)
 				}
 			}
-			// Each build sees the frame before it, those a settled test skips
-			// too.
-			tt = ui.NewTester(func(c *ui.Context) { grab(); a.view(c) }, 1000, 900)
+			tt = newClockTester(filmed(a.inWindow(), grab), 1000, 900)
 			a.chatCtrl().BindActivePaneToSession(s.ID)
 			sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 			sv.Hydration.Hydrated = true

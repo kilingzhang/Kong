@@ -6,11 +6,13 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -28,13 +30,13 @@ type FlowStart interface {
 	FlowOffer(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentchat.FlowOffer, bool)
 	// FlowFit is what Auto picks for what stands in the message box of a pane,
 	// and FlowFitNow what it picks for a message that is sent.
-	FlowFit(c *ui.Context, tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit
+	FlowFit(tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit
 	FlowFitNow(tx locales.Messages, pane string, at agentchat.FlowPlace, text string) agentchat.FlowFit
 	// FlowBegin names the Workflow in a start, and reports whether it can
 	// start now: one that another computer keeps is read first.
 	FlowBegin(tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick) (agentproto.FlowBegin, bool)
 	// RenderFlowCarry says what comes along with a Workflow of another computer.
-	RenderFlowCarry(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, at agentchat.FlowPlace, pick agentchat.FlowPick)
+	RenderFlowCarry(t *ui.Theme, p kit.Palette, tx locales.Messages, now func() (at agentchat.FlowPlace, pick agentchat.FlowPick))
 	// FlowBegan takes in a run that a message started.
 	FlowBegan(at agentchat.FlowPlace, pick agentchat.FlowPick, run agentproto.Flow)
 	// HasFlows reports whether a chat, as its own computer calls it, has
@@ -42,8 +44,8 @@ type FlowStart interface {
 	HasFlows(chatID string) bool
 	// FlowAsk says which question of a run the next message of a chat answers.
 	// It takes what stands in the message box of a pane, so that the question
-	// can say what sending it does.
-	FlowAsk(c *ui.Context, tx locales.Messages, pane, chatID, text string) (agentchat.FlowAsk, bool)
+	// can say what sending it does. Like FlowFit it is asked as that changes.
+	FlowAsk(tx locales.Messages, pane, chatID, text string) (agentchat.FlowAsk, bool)
 	// FlowReply is what a message does that is sent under a question, and
 	// FlowReplied hears what came of it.
 	FlowReply(tx locales.Messages, pane, run, text string) agentchat.FlowReply
@@ -57,7 +59,6 @@ type FlowDraft struct {
 	// InProject has the run of a chat that goes on work in the project's
 	// folder. A new chat says that with its Worktree chip.
 	InProject bool
-	menu      flowMenuState
 	// fit is what Auto picked for what stands in the box, as last drawn.
 	fit agentchat.FlowFit
 }
@@ -82,10 +83,6 @@ func (f *composerFlow) starts() agentchat.FlowOffer {
 	}
 	return f.offer
 }
-
-// takesOver reports whether the next message goes to something else than the
-// chat's own agent.
-func (fc *composerRenderCtx) takesOver() bool { return fc.hive.on || fc.flow.on }
 
 // flowPlace is where the message box of blk would start a run. A side chat, a
 // chat that is part of another or does a node, a Bot's chat, a chat about a
@@ -125,13 +122,14 @@ func (a *Controller) putFlowOn(blk *kit.UIBlock, pv *PaneView) {
 		a.Host.HiveStart().LeaveHiveStart(at)
 	}
 	pv.Flow.On = true
-	pv.CompFocus.ComposerHandle.Focus()
+	pv.FocusComposer()
 	a.Host.InvalidateAllWindows()
 }
 
 func (a *Controller) putFlowOff(pv *PaneView) {
 	pv.Flow = FlowDraft{Pick: pv.Flow.Pick}
-	pv.CompFocus.ComposerHandle.Focus()
+	pv.flowMenu.open.Set(false)
+	pv.FocusComposer()
 	a.Host.InvalidateAllWindows()
 }
 
@@ -146,13 +144,13 @@ func (a *Controller) leaveFlow(blk *kit.UIBlock, pv *PaneView) {
 		a.keepFlow(key, pv.Flow)
 	}
 	pv.Flow = FlowDraft{}
+	pv.flowMenu.open.Set(false)
 }
 
 func (a *Controller) keepFlow(key string, flow FlowDraft) {
 	if a.flowsLeft == nil {
 		a.flowsLeft = make(map[string]FlowDraft)
 	}
-	flow.menu = flowMenuState{}
 	a.flowsLeft[key] = flow
 }
 
@@ -169,7 +167,7 @@ func (a *Controller) bringFlow(blk *kit.UIBlock, pv *PaneView) {
 func (a *Controller) flowToTake(blk *kit.UIBlock, pv *PaneView) FlowDraft {
 	flow := pv.Flow
 	if at, ok := a.flowPlace(blk, pv); ok && flow.On {
-		if offer, ok := a.Host.FlowStart().FlowOffer(a.Host.Msg(), at, flow.Pick); ok {
+		if offer, ok := a.Host.FlowStart().FlowOffer(a.Host.Tx(), at, flow.Pick); ok {
 			flow.Pick = offer.FlowPick
 		}
 	}
@@ -178,40 +176,39 @@ func (a *Controller) flowToTake(blk *kit.UIBlock, pv *PaneView) FlowDraft {
 
 // syncFlow turns a /workflow the user typed into the button that is on, and
 // says whether the next message starts a Workflow, and which.
-func (a *Controller) syncFlow(c *ui.Context, fc *composerRenderCtx) {
-	pv := fc.Pv
+func (b composer) syncFlow() {
+	pv, flow, start := b.Pv, &b.now.Flow, b.Host.FlowStart()
 	pv.WtPicker.Default = ""
-	a.takeWorkflowCommand(fc.Blk, pv)
-	at, ok := a.flowPlace(fc.Blk, pv)
+	b.takeWorkflowCommand(b.Blk, pv)
+	at, ok := b.flowPlace(b.Blk, pv)
 	if !ok {
 		return
 	}
-	if fc.hive.on {
+	if b.now.Hive.on {
 		pv.Flow.On = false
 	}
-	fc.flow.at = at
-	fc.flow.offer, fc.flow.can = a.Host.FlowStart().FlowOffer(fc.Tx, at, pv.Flow.Pick)
-	fc.flow.on = pv.Flow.On
-	if pv.Flow.fit = (agentchat.FlowFit{}); fc.flow.on && fc.flow.can && fc.flow.offer.Auto() {
-		fc.flow.fit = a.Host.FlowStart().FlowFit(c, fc.Tx, fc.Blk.ID, at, pv.Draft)
-		pv.Flow.fit = fc.flow.fit
-		if fc.flow.fit.Go {
-			a.sendWhenKnown(fc, func() bool { return pv.Flow.On })
+	flow.at = at
+	flow.offer, flow.can = start.FlowOffer(b.Tx, at, pv.Flow.Pick)
+	flow.on = pv.Flow.On
+	if pv.Flow.fit = (agentchat.FlowFit{}); flow.on && flow.can && flow.offer.Auto() {
+		flow.fit = start.FlowFit(b.Tx, b.Blk.ID, at, pv.Draft)
+		pv.Flow.fit = flow.fit
+		if flow.fit.Go {
+			b.sendWhenKnown(func() bool { return pv.Flow.On })
 		}
 	}
-	if fc.flow.on && fc.Blk.SessionID == "" && !a.AgentProjectLacksGit(fc.Proj) {
+	if flow.on && b.sid() == "" && !b.AgentProjectLacksGit(b.now.Proj) {
 		// A run gets a worktree until the user picks something else.
 		pv.WtPicker.Default = agentproto.WorkspaceStrategyWorktree
 	}
 }
 
-// sendWhenKnown sends what stands in the message box after the frame: it was
-// sent before Kong knew what it does.
-func (a *Controller) sendWhenKnown(fc *composerRenderCtx, still func() bool) {
-	pv, fire := fc.Pv, fc.fireSend
-	a.AgentRunMain(func() {
-		if still() && AgentHasSendableComposerContent(pv.Draft, pv) {
-			fire(pv.Draft)
+// sendWhenKnown sends what stands in the message box as soon as this change is
+// through: it was sent before Kong knew what it does.
+func (b composer) sendWhenKnown(still func() bool) {
+	b.AgentRunMain(func() {
+		if still() && AgentHasSendableComposerContent(b.Pv.Draft, b.Pv) {
+			b.send(b.Pv.Draft)
 		}
 	})
 }
@@ -243,138 +240,136 @@ func (a *Controller) useWorkflowCommand(blk *kit.UIBlock, pv *PaneView) bool {
 }
 
 // flowReady reports whether what the message box holds can start the Workflow.
-func (a *Controller) flowReady(fc *composerRenderCtx, text string) bool {
-	starts := fc.flow.starts()
-	if !fc.flow.can || starts.Broken != "" || fc.Pv.Creating.CreatingSession || !AgentHasSendableComposerContent(text, fc.Pv) {
+func (b composer) flowReady(text string) bool {
+	flow := &b.now.Flow
+	starts := flow.starts()
+	if !flow.can || starts.Broken != "" || b.Pv.Creating.CreatingSession || !AgentHasSendableComposerContent(text, b.Pv) {
 		return false
 	}
 	if starts.ID == "" {
 		return true // Return has it picked, and goes when it is
 	}
-	_, ready := a.Host.FlowStart().FlowBegin(fc.Tx, fc.flow.at, starts.FlowPick)
+	_, ready := b.Host.FlowStart().FlowBegin(b.Tx, flow.at, starts.FlowPick)
 	return ready
 }
 
-// flowPlaceholder says what to write where the message starts a Workflow.
-func (a *Controller) flowPlaceholder(fc *composerRenderCtx) string {
-	name := fc.flow.offer.Name
+// flowPlaceholder says what to write where the message starts a Workflow, or
+// words where there is none to start.
+func (b composer) flowPlaceholder(words string) string {
+	flow, touch := &b.now.Flow, kit.UsesTouchControls()
 	switch {
-	case !fc.flow.can:
-		return fc.basePlaceholder
-	case fc.flow.offer.Auto() && fc.vpFlags.touchTargets:
-		return fc.Tx.FlowAutoPlaceholderTouch()
-	case fc.flow.offer.Auto():
-		return fc.Tx.FlowAutoPlaceholder()
-	case fc.vpFlags.touchTargets:
-		return fc.Tx.FlowBoxPlaceholderTouch(name)
+	case !flow.can:
+		return words
+	case flow.offer.Auto() && touch:
+		return b.Tx.FlowAutoPlaceholderTouch()
+	case flow.offer.Auto():
+		return b.Tx.FlowAutoPlaceholder()
+	case touch:
+		return b.Tx.FlowBoxPlaceholderTouch(flow.offer.Name)
 	}
-	return fc.Tx.FlowBoxPlaceholder(name)
+	return b.Tx.FlowBoxPlaceholder(flow.offer.Name)
 }
 
-// renderComposerFlowToggle draws the button that has the next message start a
-// Workflow. While it is on, it says which one, and opens the others. A new
-// chat says what it is; in a chat that goes on it is as quiet as the buttons
-// beside it until it is on.
-func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.flow.can || fc.hive.on {
-		return
-	}
-	p, tx, blk, pv := fc.P, fc.Tx, fc.Blk, fc.Pv
-	on := fc.flow.on
-	word := on || fc.isDraft && !fc.row.wordless
-	text, tip := tx.FlowTitle(), tx.FlowBoxHint()
-	key := "composer-flow-"
-	if on {
-		text, tip, key = fc.flow.offer.Name, tx.FlowBoxPick(), "composer-flow-on-"
-	}
-	btn := ui.ButtonBase(c.Key(key + blk.ID)).Height(fc.iconTarget).MinWidth(fc.iconTarget).Center().Shrink(1).Label(text).Tooltip(tip)
-	btn.KeepFocus()
-	kit.ApplyTouchPressScale(c, btn, .96, fc.DisableMotion)
-	btn.Children(func() {
-		side := min(fc.iconTarget, 34)
-		tile := ui.Row(c.Key("tile")).Height(side).MinWidth(side).Radius(side / 4).Gap(6).AlignItems(ui.Center).Justify(ui.Center)
-		size := kit.FontBody
-		switch {
-		case word && !on && !a.composerRoomy(c):
-			// The row of a phone is just wide enough for the word.
-			tile.Padding(0, composerStarterPadX).Gap(composerStarterWordGap)
-			size = kit.FontLabel
-		case word:
-			tile.Padding(0, 10, 0, 8)
-		}
-		tone, ink := fc.Tones.Secondary, fc.Tones.Secondary
-		switch {
-		case btn.Pressed():
-			tile.Background(p.Pressed)
-		case on && pv.Flow.menu.open:
-			tile.Background(p.Accent.Alpha(.22))
-		case on:
-			tile.Background(p.Accent.Alpha(.14))
-		case kit.TouchHover(c, btn):
-			tile.Background(fc.Surf.RowHover)
-		}
-		if on {
-			tone, ink = p.Accent, p.AccentOnContainer
-		}
-		kit.ApplyHoverColorTransition(c, tile)
-		tile.Children(func() {
-			kit.WorkflowIcon.DrawView(c, 15, tone, sfsymbols.Medium, true).Shrink(0)
-			if word {
-				kit.FadeIn(c, ui.Text(c.Key("word"), text).FontSize(size).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(180), fc.DisableMotion)
-			}
+// flowToggle draws the button that has the next message start a Workflow. While
+// it is on, it says which one, and opens the others. A new chat says what it is.
+func (b composer) flowToggle() {
+	shown := func() bool { return b.now.Flow.can && !b.now.Hive.on }
+	live.Show(shown, func() {
+		live.From(func() bool { return b.now.Flow.on }, func(on bool) {
 			if on {
-				kit.RenderDisclosureChevron(c, 12, .8, 90, tone)
+				b.flowOn()
+				return
 			}
+			tx := b.Tx
+			word := live.Of(func() bool { return b.Draft && !b.row().wordless })
+			btn := b.starter(starterButton{
+				key: "composer-flow-", label: tx.FlowTitle, tip: tx.FlowBoxHint, on: live.Just(false), open: live.Just(false), shrink: 1,
+				roomy: func() bool { return word() && b.composerRoomy() },
+			}, func() {
+				live.Show(word, func() {
+					if b.composerRoomy() {
+						b.flowWord(live.Of(tx.FlowTitle), kit.FontBody, b.Tones.Secondary)
+						return
+					}
+					// The row of a phone is just wide enough for the word.
+					ui.Row().Style(s.PaddingX(composerStarterPadX), s.Gap(composerStarterWordGap)).Children(func() {
+						b.flowWord(live.Of(tx.FlowTitle), kit.FontLabel, b.Tones.Secondary)
+					})
+				}, func() { b.flowIcon(b.Tones.Secondary) })
+			})
+			kit.BindTouchClick(btn, func() {
+				kit.PlayTouchHapticSelection()
+				b.putFlowOn(b.Blk, b.Pv)
+			})
 		})
 	})
-	if on {
-		btn.Role(ui.RolePopUpButton).Expanded(pv.Flow.menu.open)
-		kit.BindTouchClick(c, btn, func() { a.toggleFlowMenu(c, fc) })
-		a.renderFlowMenu(c, fc, btn)
-		return
+}
+
+func (b composer) flowIcon(tone s.Color) {
+	kit.WorkflowIcon.DrawView(15, tone, sfsymbols.Medium, true).Style(s.NoShrink(true))
+}
+
+// flowWord is the button's icon with what it says.
+func (b composer) flowWord(text func() string, size float32, ink s.Color) {
+	tone := ink
+	if ink == b.P.AccentOnContainer {
+		tone = b.P.Accent
 	}
-	kit.BindTouchClick(c, btn, func() {
-		a.Host.TouchHapticSelection(c)
-		a.putFlowOn(blk, pv)
+	b.flowIcon(tone)
+	word := ui.Text(text).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.MaxWidth(180))
+	kit.FadeIn(word, kit.MotionContextDisabled())
+}
+
+// flowOn is the button while the next message starts a Workflow.
+func (b composer) flowOn() {
+	open := b.Pv.flowMenu.open.Get
+	name := live.Of(func() string { return b.now.Flow.offer.Name })
+	btn := b.starter(starterButton{
+		key: "composer-flow-on-", label: name, tip: b.Tx.FlowBoxPick, on: live.Just(true), open: open, shrink: 1, roomy: live.Just(true),
+	}, func() {
+		b.flowWord(name, kit.FontBody, b.P.AccentOnContainer)
+		kit.RenderDisclosureChevron(12, .8, 90, b.P.Accent)
+	})
+	btn.Role(ui.RolePopUpButton).Expanded(open)
+	kit.BindTouchClick(btn, b.toggleFlowMenu)
+	b.flowMenu(btn)
+}
+
+// flowNote says why Send waits: the Workflow does not add up, or what it brings
+// along from another computer.
+func (b composer) flowNote() {
+	flow := func() *composerFlow { return &b.now.Flow }
+	live.Show(func() bool { return flow().on && flow().can }, func() {
+		if !b.Draft { // a new chat has that under its message box
+			live.Show(func() bool { return flow().offer.Auto() }, func() { b.flowFit(s.Start) })
+		}
+		starts := live.Of(func() agentchat.FlowOffer { return flow().starts() })
+		live.Show(func() bool { return starts().ID != "" }, func() {
+			live.Show(func() bool { return starts().Broken != "" }, func() {
+				ui.Text(live.Of(func() string { return starts().Broken })).Key("composer-flow-broken-"+b.Blk.ID).
+					Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(b.P.Warning), s.MinWidth(0))
+			}, func() {
+				b.Host.FlowStart().RenderFlowCarry(b.T, b.P, b.Tx, func() (agentchat.FlowPlace, agentchat.FlowPick) { return flow().at, starts().FlowPick })
+			})
+		})
 	})
 }
 
-// renderComposerFlowNote says why Send waits: the Workflow does not add up, or
-// what it brings along from another computer.
-func (a *Controller) renderComposerFlowNote(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.flow.on || !fc.flow.can {
-		return
-	}
-	starts := fc.flow.starts()
-	if fc.flow.offer.Auto() && !fc.isDraft {
-		// A new chat has that under its message box.
-		a.renderFlowFit(c, fc.P, fc.Tx, fc.Blk, fc.Pv, ui.Start)
-	}
-	if starts.ID == "" {
-		return
-	}
-	if starts.Broken != "" {
-		ui.Text(c.Key("composer-flow-broken-"+fc.Blk.ID), starts.Broken).FontSize(kit.FontBody).LineHeight(1.4).TextColor(fc.P.Warning).MinWidth(0)
-		return
-	}
-	a.Host.FlowStart().RenderFlowCarry(c, fc.T, fc.P, fc.Tx, fc.flow.at, starts.FlowPick)
-}
-
-// handleComposerFlowKey is what Return and Escape do while the next message
-// starts a Workflow. The picker of Workflows has them first while it is open.
-func (a *Controller) handleComposerFlowKey(fc *composerRenderCtx, k ui.TextKey) bool {
+// flowKey is what Return and Escape do while the next message starts a Workflow.
+// The picker of Workflows has them first while it is open.
+func (b composer) flowKey(k ui.TextKey) bool {
 	switch {
-	case k.Mods == 0 && a.handleFlowMenuKey(fc, k.Key):
+	case k.Mods == 0 && b.flowMenuKey(k.Key):
 		return true
 	case k.Key == ui.KeyEscape:
 		if k.Mods != 0 {
 			return false
 		}
-		a.putFlowOff(fc.Pv)
+		b.putFlowOff(b.Pv)
 		return true
-	case agentComposerSubmitKey(k, fc.vpFlags.touchTargets), AgentComposerAlternateSubmitKey(k, fc.vpFlags.touchTargets):
-		if a.flowReady(fc, k.Text()) {
-			fc.fireSend(k.Text())
+	case composerSends(k):
+		if b.flowReady(k.Text()) {
+			b.send(k.Text())
 		}
 		return true
 	}
@@ -394,7 +389,7 @@ func (a *Controller) submitFlow(blk *kit.UIBlock, prompt string) bool {
 	if !ok || !pv.Flow.On {
 		return false
 	}
-	start, tx := a.Host.FlowStart(), a.Host.Msg()
+	start, tx := a.Host.FlowStart(), a.Host.Tx()
 	offer, ok := start.FlowOffer(tx, at, pv.Flow.Pick)
 	if !ok || pv.Creating.CreatingSession {
 		return true
@@ -484,6 +479,7 @@ func (a *Controller) startFlowInChat(req AgentTurnSubmitRequest) {
 	pv := a.State.EnsurePaneView(req.BlockID)
 	kept := pv.Flow
 	pv.Flow = FlowDraft{Pick: kept.Pick}
+	pv.flowMenu.open.Set(false)
 	a.sendToFlow(flowPost{
 		req: req, source: agentproto.TurnItemSourceFlowStart, method: "agent.flow.begin_in_chat",
 		with: func(string) (string, any) { return "workflow", req.Workflow.Begin },

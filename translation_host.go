@@ -4,15 +4,12 @@ import (
 	"context"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	chat "kong/internal/ui/chat"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -88,12 +85,6 @@ func (h *translationHost) TranslationPrefs(serverID string) prefs.TranslationPlu
 func (h *translationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
 	return h.a.gwMgr().NodeConfigFor(target)
 }
-func (h *translationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig) {
-	h.a.gwMgr().StoreNodeConfig(target, nc)
-}
-func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
-	h.a.profileSync().PushNodeConfigAsync(target, nc, apiKey, clearAPIKey, onDone)
-}
 func (h *translationHost) MutateNodeConfigAsync(target string, mutate func(*kongproto.NodeConfig), apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
 	h.a.profileSync().MutateNodeConfigAsync(target, mutate, apiKey, clearAPIKey, onDone)
 }
@@ -118,38 +109,18 @@ func (h *translationHost) NavigateSubpage(sub string) { h.a.settings.NavigateSub
 func (h *translationHost) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
 	h.a.settingsCtrl().OpenDeviceSettingsSubpage(serverID, categoryID, subpage)
 }
-func (h *translationHost) PostHubUIUpdate(fn func())         { h.a.postHubUIUpdate(fn) }
-func (h *translationHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
-func (h *translationHost) InvalidateSettingsViews()          { h.a.invalidateSettingsViews() }
-func (h *translationHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *translationHost) Messages() locales.Messages        { return h.a.msg() }
-func (h *translationHost) IsDesktopPlatform() bool           { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *translationHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
+func (h *translationHost) InvalidateAllWindows()     { h.a.invalidateAllWindows() }
+func (h *translationHost) Tx() locales.Messages      { return h.a.tx() }
+func (h *translationHost) IsDesktopPlatform() bool   { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *translationHost) CompactDockedComposer() bool {
 	return h.a.viewport.DockedComposer && h.a.viewport.IsCompact()
 }
-func (h *translationHost) UseGlassMaterial() bool { return h.a.material == 0 }
 func (h *translationHost) UseAdaptiveSheetViewport() bool {
 	return h.a.viewport.IsCompactOrShort() || h.a.viewport.KeyboardOpen
 }
-func (h *translationHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *translationHost) ContentFontSize() float32          { return h.a.contentFontSize() }
-func (h *translationHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
-func (h *translationHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *translationHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, sheet bool, borderColor ui.Color) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet: sheet, BorderColor: borderColor, DesktopRadius: 12,
-		TopPad: 12, HorizPad: 12, BottomPad: 12,
-	})
-}
-func (h *translationHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, key string, sheet bool, onDismiss func(), borderColor ui.Color) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key: key, Sheet: sheet, OnDismiss: onDismiss, BaseAlpha: 0.36, BorderColor: borderColor,
-		DragHeaderHeight: 56, TrackUnderlay: true,
-	})
-}
-func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *translationHost) ContentFontSize() float32 { return h.a.contentFontSize() }
+func (h *translationHost) ProseLineHeight() float32 { return h.a.proseLineHeight() }
 func (h *translationHost) IsSubagentSession(sessionID string) bool {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
 	return ok && sess.IsProviderNativeSubagent()
@@ -249,21 +220,10 @@ func (h *translationHost) PromptReferenceSpans(text string) []translationui.Text
 	}
 	return out
 }
-func (h *translationHost) KeepFollowing(blockID string) {
-	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
-		pv.ScrollAnchor.StreamRevealFrames = 2
-	}
-}
-func (h *translationHost) TurnFooterActionSize(c *ui.Context) (float32, float32) {
-	return chat.TurnFooterActionSize(c)
-}
-func (h *translationHost) StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element {
-	return chat.StyleTurnGhostAction(c, btn, p, activeAccent, disableMotion)
-}
 func (h *translationHost) IsTextSpeakable(text string) bool { return voiceui.HasSpeakableText(text) }
 func (h *translationHost) IsSpeakingText(text string) bool  { return h.a.voice().IsSpeakingText(text) }
-func (h *translationHost) ToggleSpeakText(c *ui.Context, text, lang string) {
-	h.a.voice().ToggleSpeakText(c, text, lang)
+func (h *translationHost) ToggleSpeakText(text, lang string) {
+	h.a.voice().ToggleSpeakText(text, lang)
 }
 
 func (h *companionHost) TranslationInheritSessionOverride(fromSessionID, toSessionID string) {

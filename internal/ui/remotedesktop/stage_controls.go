@@ -3,360 +3,412 @@ package remotedesktop
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
-type rdDesktopStageArgs struct {
-	p            kit.Palette
-	tx           locales.Messages
-	nativeWindow bool
-	embedded     bool
-	paneW        float32
-	closePanel   func()
-	popOut       func()
+// The bar above the picture on a computer: which computer it is, what of it
+// shows, and what can be done with it.
+
+// rdBar is what every part of the bar is given.
+type rdBar struct {
+	rdDesktopStageArgs
+	ch  rdChromePalette
+	fit func() rdBarFit
 }
 
-// rdToolbarFit is how much of itself the toolbar can afford to show.
-type rdToolbarFit struct{ compact, tight, nameless bool }
+// rdBarFit is how much of itself the bar can afford to show.
+type rdBarFit struct {
+	// compact drops the codec readout, so that the computer's name stays whole.
+	compact bool
+	// tight shrinks the choice of the display and the zoom to their icons.
+	tight bool
+	// nameless drops the name that the tab around it already shows.
+	nameless bool
+	// dockWords has room for what the way back into the panel is called.
+	dockWords bool
+	left, gap float32
+}
 
-func (r *Controller) renderRDDesktopInfoAndTarget(
-	c *ui.Context,
-	ch rdChromePalette,
-	st *remoteDesktopState,
-	tx locales.Messages,
-	fit rdToolbarFit,
-	controlling bool,
-) (infoAnchor ui.Element, hasInfo bool, targetAnchor ui.Element, hasTarget bool) {
-	dotColor := ch.fgFaint
+func (r *Controller) barFit(a rdDesktopStageArgs, window float32) rdBarFit {
+	if a.embedded {
+		w, f := a.paneW(), rdBarFit{left: 8, gap: 5}
+		f.compact = w < 640 // also while the width is not known yet
+		if w > 0 {
+			f.nameless = w < 500
+			if w < 560 {
+				f.gap = 3
+			}
+		}
+		f.tight = f.nameless
+		return f
+	}
+	f := rdBarFit{left: 12, gap: 7}
+	if !a.nativeWindow {
+		return f
+	}
+	if a.st.zoom > 1.01 {
+		window -= 80 // what the steps of the zoom take
+	}
+	f.compact, f.tight, f.dockWords = window < 1060, window < 900, window >= 1140
+	if f.tight {
+		f.gap = 3
+	}
+	if runtime.GOOS == "darwin" && !r.host.IsDedicatedFullScreen() {
+		f.left = 78 // clear of the window's own buttons
+	}
+	return f
+}
+
+// inControl reports whether what the user does reaches the computer.
+func (st *remoteDesktopState) inControl() bool {
+	return st.phase == remoteDesktopStreaming && st.leaseID != "" && st.hasVisualFrameReady()
+}
+
+// toggleMenu opens a menu of the bar, which closes the others, or closes it.
+func (st *remoteDesktopState) toggleMenu(open *bool) {
+	next := !*open
+	st.closeMenus()
+	*open = next
+}
+
+func rdPill(ch rdChromePalette, pad float32) s.Attr {
+	return s.Of(s.Height(26), s.Padding(0, pad), s.Radius(13), s.Gap(5), rdCenter(), s.Background(ch.pillBg), rdRim(ch.pillBorder))
+}
+
+// rdIconBtn is a button of the bar without words.
+type rdIconBtn struct {
+	key  string
+	icon kit.IconRef
+	tip  string
+	on   func() bool
+	// ends is set for one that ends something.
+	ends  bool
+	press func()
+}
+
+func (o rdIconBtn) render(ch rdChromePalette) ui.Element {
+	live.Else(&o.on, false)
+	on := live.Of(o.on)
+	over := s.Of(s.Background(ch.pillBg), s.TextColor(ch.fgPrimary))
+	if o.ends {
+		over = s.Of(s.Background(ch.dangerBg), s.TextColor(ch.danger))
+	}
+	return ui.ButtonBase().Key(o.key).Label(o.tip).Tooltip(o.tip).AccessSelected(on).Style(rdSize(28, 28), s.Radius(7), rdCenter(), s.NoShrink(true), s.TextColor(ch.fgMuted),
+		s.BorderWidth(.5), s.BorderColor(s.Transparent), kit.Hovered(over), s.Pressed(s.Background(ch.pillHover), s.TextColor(ch.fgPrimary)),
+		kit.Holds(on, s.Background(ch.pillHover), s.BorderColor(ch.pillBorder), s.TextColor(ch.fgPrimary))).
+		OnClick(o.press).Children(func() { o.icon.StandardView(s.Color{}) })
+}
+
+// renderRDInfoPill names the computer and how its picture comes, and opens the
+// menu with the rest.
+func (r *Controller) renderRDInfoPill(b rdBar) {
+	ch, tx, st, open := b.ch, b.tx, b.st, &b.st.menusA.infoMenuOpen
+	dot := func() s.Color {
+		switch {
+		case st.inControl():
+			return ch.emerald
+		case st.phase == remoteDesktopStreaming && st.hasVisualFrameReady():
+			return ch.info
+		case st.phase == remoteDesktopStreaming || st.phase == remoteDesktopConnecting:
+			return ch.amber
+		case st.phase == remoteDesktopError || st.phase == remoteDesktopPermissionNeeded || st.phase == remoteDesktopRemoteDisabled:
+			return ch.danger
+		}
+		return ch.fgFaint
+	}
+	about := func() string {
+		if st.phase == remoteDesktopConnecting {
+			return tx.RemoteDesktopConnecting()
+		}
+		return st.streamText()
+	}
+	pill := ui.ButtonBase().Key("rd-info-btn").Label(tx.RemoteDesktopConnectionInfo()).Tooltip(tx.RemoteDesktopConnectionInfo()).AccessSelected(live.Of(func() bool { return *open })).
+		Style(rdPill(ch, 9), s.Gap(6), s.MinWidth(0), s.NoShrink(func() bool { return b.fit().nameless }), kit.Hovered(s.Background(ch.pillHover)),
+			kit.Holds(func() bool { return *open }, s.Background(ch.pillHover))).
+		OnClick(func() { st.toggleMenu(open) }).Children(func() {
+		kit.RenderStatusDot(7, live.Of(dot))
+		ui.Show(func() bool { return !b.fit().nameless }, func() {
+			ui.Text(live.Of(func() string { return kit.FirstNonEmptyString(st.label, tx.RemoteDesktopTitle()) })).Style(rdWords(kit.FontBody, kit.WeightStrong, ch.fgPrimary), s.Ellipsis("…"),
+				s.MaxWidth(func() float32 {
+					if b.fit().compact {
+						return 104
+					}
+					return 180
+				}))
+		})
+		live.Show(func() bool { return !b.fit().compact && about() != "" }, func() {
+			ui.Text(live.Of(func() string { return "· " + about() })).Style(s.FontSize(kit.FontCaption), s.FontFeatures("tnum"), s.SingleLine(true), s.MaxWidth(150), s.Ellipsis("…"),
+				s.TextColor(live.Of(func() s.Color {
+					if st.phase == remoteDesktopConnecting {
+						return ch.amber
+					}
+					return ch.fgMuted
+				})))
+		})
+		kit.WSChevronDownIcon.StandardView(ch.fgMuted).Style(s.NoShrink(true))
+	})
+	r.renderDesktopInfoMenu(ch, tx, st, pill)
+}
+
+// streamText says in short how the picture comes, as "H264 60fps".
+func (st *remoteDesktopState) streamText() string {
+	if st.phase != remoteDesktopStreaming {
+		return ""
+	}
+	codec, fps := strings.ToUpper(string(st.codec)), st.decoder.measuredFPS
+	if codec == "" && st.isAppleShare() {
+		codec = "RFB"
+	}
+	if fps <= 0 && (st.decoder.hasDecodedFrame || st.stream == nil && !st.isAppleShare()) {
+		fps = st.decoder.streamFPS
+	}
+	if fps <= 0 {
+		return codec
+	}
+	return strings.TrimSpace(fmt.Sprintf("%s %dfps", codec, fps))
+}
+
+// renderRDTargetPill says which display or window shows, and opens the choice.
+func (r *Controller) renderRDTargetPill(b rdBar) {
+	ch, tx, st, open := b.ch, b.tx, b.st, &b.st.menusA.targetMenuOpen
+	name := live.Of(func() string { return r.remoteDesktopActiveTargetLabel(tx) })
+	tight := func() bool { return b.fit().tight }
+	pill := ui.ButtonBase().Key("rd-target-btn").Label(tx.RemoteDesktopSwitchTarget()).Tooltip(func() string {
+		if tight() {
+			return tx.RemoteDesktopSwitchTarget() + " · " + name()
+		}
+		return tx.RemoteDesktopSwitchTarget()
+	}).AccessSelected(live.Of(func() bool { return *open })).
+		Style(rdPill(ch, 9), s.MinWidth(0), s.NoShrink(tight), kit.Hovered(s.Background(ch.pillHover)), kit.Holds(func() bool { return *open }, s.Background(ch.pillHover)),
+			s.MaxWidth(func() float32 {
+				if b.fit().compact {
+					return 116
+				}
+				return 210
+			})).
+		OnClick(func() { st.toggleMenu(open) }).Children(func() {
+		kit.RDTargetIcon.StandardView(ch.fgMuted).Style(s.NoShrink(true))
+		ui.Show(func() bool { return !tight() }, func() {
+			ui.Text(name).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgPrimary), s.Shrink(1), s.MinWidth(0), s.Ellipsis("…"))
+		})
+		kit.WSChevronDownIcon.StandardView(ch.fgMuted).Style(s.NoShrink(true))
+	})
+	r.renderDesktopTargetMenu(ch, tx, st, pill)
+}
+
+// rdGrip is who has the computer's keyboard and mouse.
+type rdGrip uint8
+
+const (
+	rdMayTake  rdGrip = iota // offered to this device
+	rdOnlyLook               // a single window can only be looked at
+	rdTaking                 // control is there, the picture not yet
+	rdHolds
+)
+
+func (st *remoteDesktopState) grip() rdGrip {
 	switch {
-	case controlling:
-		dotColor = ch.emerald
-	case st.phase == remoteDesktopStreaming && !st.hasVisualFrameReady():
-		dotColor = ch.amber
-	case st.phase == remoteDesktopStreaming:
-		dotColor = ch.info
-	case st.phase == remoteDesktopConnecting:
-		dotColor = ch.amber
-	case st.phase == remoteDesktopError || st.phase == remoteDesktopPermissionNeeded || st.phase == remoteDesktopRemoteDisabled:
-		dotColor = ch.danger
+	case st.target.Kind == "window":
+		return rdOnlyLook
+	case st.inControl():
+		return rdHolds
+	case st.leaseID != "":
+		return rdTaking
 	}
-	hostTitle := st.label
-	if hostTitle == "" {
-		hostTitle = tx.RemoteDesktopTitle()
-	}
-	infoAnchor = ui.ButtonBase(c.Key("rd-info-btn")).
-		Height(26).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
-		Background(ch.pillBg).Border(0.5, ch.pillBorder).
-		Label(tx.RemoteDesktopConnectionInfo()).Tooltip(tx.RemoteDesktopConnectionInfo()).
-		AccessSelected(st.menusA.infoMenuOpen)
-	hasInfo = true
-	if st.menusA.infoMenuOpen || infoAnchor.Hovered() {
-		infoAnchor.Background(ch.pillHover)
-	}
-	hostMaxW := float32(180)
-	if fit.compact {
-		hostMaxW = 104
-	}
-	if fit.nameless {
-		infoAnchor.Shrink(0)
-	}
-	infoAnchor.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.RenderStatusDot(c, 7, dotColor)
-			if !fit.nameless {
-				ui.Text(c, hostTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
-			}
-			if !fit.compact && st.phase == remoteDesktopStreaming {
-				fps := st.decoder.measuredFPS
-				if fps <= 0 && (st.decoder.hasDecodedFrame || (st.stream == nil && !st.isAppleShare())) {
-					fps = st.decoder.streamFPS
-				}
-				codecTag := strings.ToUpper(string(st.codec))
-				if codecTag == "" && st.isAppleShare() {
-					codecTag = "RFB"
-				}
-				shortMeta := ""
-				if codecTag != "" && fps > 0 {
-					shortMeta = fmt.Sprintf("%s %dfps", codecTag, fps)
-				} else if codecTag != "" {
-					shortMeta = codecTag
-				} else if fps > 0 {
-					shortMeta = fmt.Sprintf("%dfps", fps)
-				}
-				if shortMeta != "" {
-					ui.Text(c, "· "+shortMeta).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
-				}
-			} else if !fit.compact && st.phase == remoteDesktopConnecting {
-				ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(kit.FontCaption).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
-			}
-			kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
-		})
-	})
-	infoAnchor.OnClick(func() {
-		next := !st.menusA.infoMenuOpen
-		st.closeMenus()
-		st.menusA.infoMenuOpen = next
-		r.host.InvalidateAllWindows()
-	})
-
-	if (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) && (len(st.displays) > 0 || len(st.windows) > 0) {
-		targetLbl := r.remoteDesktopActiveTargetLabel(tx)
-		targetMaxW, targetShrink, tip := float32(210), float32(1), tx.RemoteDesktopSwitchTarget()
-		if fit.compact {
-			targetMaxW = 116
-		}
-		if fit.tight {
-			targetShrink, tip = 0, tip+" · "+targetLbl
-		}
-		targetAnchor = ui.ButtonBase(c.Key("rd-target-btn")).
-			Height(26).MaxWidth(targetMaxW).Padding(0, 9).Radius(13).Center().Shrink(targetShrink).MinWidth(0).
-			Background(ch.pillBg).Border(0.5, ch.pillBorder).
-			Label(tx.RemoteDesktopSwitchTarget()).Tooltip(tip).
-			AccessSelected(st.menusA.targetMenuOpen)
-		hasTarget = true
-		if st.menusA.targetMenuOpen || targetAnchor.Hovered() {
-			targetAnchor.Background(ch.pillHover)
-		}
-		targetAnchor.Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				kit.RDTargetIcon.StandardView(c, ch.fgMuted).Shrink(0)
-				if !fit.tight {
-					ui.Text(c, targetLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-				}
-				kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
-			})
-		})
-		targetAnchor.OnClick(func() {
-			next := !st.menusA.targetMenuOpen
-			st.closeMenus()
-			st.menusA.targetMenuOpen = next
-			r.host.InvalidateAllWindows()
-		})
-	}
-	return infoAnchor, hasInfo, targetAnchor, hasTarget
+	return rdMayTake
 }
 
-func (r *Controller) renderRDDesktopStreamActions(
-	c *ui.Context,
-	ch rdChromePalette,
-	st *remoteDesktopState,
-	tx locales.Messages,
-	tight bool,
-	controlling bool,
-) (clipAnchor ui.Element, hasClip bool, cmdAnchor ui.Element, hasCmd bool) {
-	if st.target.Kind == "window" {
-		ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				kit.RDEyeIcon.StandardView(c, ch.fgMuted)
-				ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
+func (r *Controller) renderRDGrip(b rdBar) {
+	ch, tx, st := b.ch, b.tx, b.st
+	live.From(st.grip, func(grip rdGrip) {
+		switch grip {
+		case rdOnlyLook:
+			ui.Row().Style(rdPill(ch, 10), s.NoShrink(true)).Children(func() {
+				kit.RDEyeIcon.StandardView(ch.fgMuted)
+				ui.Text(tx.RemoteDesktopViewOnly()).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgMuted))
 			})
-		})
-	} else if controlling {
-		relBtn := ui.ButtonBase(c.Key("remote-desktop-release")).
-			Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-			Background(ch.emeraldBg).Border(0.5, ch.emeraldRim).
-			Label(tx.RemoteDesktopRelease()).Tooltip(tx.RemoteDesktopRelease())
-		if relBtn.Hovered() {
-			relBtn.Background(ch.dangerBg).Border(0.5, ch.dangerBorder)
-		}
-		relBtn.Children(func() {
-			fg := ch.emerald
-			lbl := tx.RemoteDesktopControlling()
-			if relBtn.Hovered() {
-				fg = ch.danger
-				lbl = tx.RemoteDesktopRelease()
+		case rdTaking:
+			ui.Row().Key("rd-starting-pill").Style(rdPill(ch, 10), s.NoShrink(true)).Children(func() {
+				kit.RenderStatusDot(6, ch.amber)
+				ui.Text(tx.RemoteDesktopConnecting()).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgMuted))
+			})
+		case rdHolds:
+			// Under the pointer it says what a press does.
+			release := ui.ButtonBase().Key("remote-desktop-release").Label(tx.RemoteDesktopRelease()).Tooltip(tx.RemoteDesktopRelease()).OnClick(r.remoteDesktopReleaseControl)
+			over := kit.Over(release)
+			fg := func() s.Color {
+				if over() {
+					return ch.danger
+				}
+				return ch.emerald
 			}
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				kit.RenderStatusDot(c, 6, fg)
-				ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
-			})
-		})
-		relBtn.OnClick(func() { r.remoteDesktopReleaseControl() })
-	} else if st.leaseID != "" {
-		ui.Box(c.Key("rd-starting-pill")).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				kit.RenderStatusDot(c, 6, ch.amber)
-				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
-			})
-		})
-	} else {
-		acqBtn := ui.ButtonBase(c.Key("remote-desktop-acquire")).
-			Height(26).Padding(0, 11).Radius(13).Center().Shrink(0).
-			Background(ch.accent).Label(tx.RemoteDesktopAcquire()).Tooltip(tx.RemoteDesktopAcquire()).
-			Disabled(st.busy || st.sessionID == "")
-		acqBtn.Children(func() {
-			ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-		})
-		acqBtn.OnClick(func() { r.remoteDesktopAcquireControl() })
-	}
-
-	if !r.host.IsToolbarItemHidden("scale") {
-		if st.zoom > 1.01 {
-			pct := strconv.Itoa(int(st.zoom*100 + 0.5))
-			ui.Row(c).Height(26).Radius(13).Background(ch.pillBg).Border(0.5, ch.pillBorder).
-				AlignItems(ui.Center).Shrink(0).Clip().Children(func() {
-				if !tight {
-					zOut := ui.ButtonBase(c.Key("rd-zoom-out")).Size(24, 26).Center().Label(tx.RemoteDesktopZoomOut()).Tooltip(tx.RemoteDesktopZoomOut())
-					if zOut.Hovered() {
-						zOut.Background(ch.pillHover)
+			release.Style(rdPill(ch, 10), s.NoShrink(true), s.Background(ch.emeraldBg), s.BorderColor(ch.emeraldRim), rdInk(kit.FontLabel, kit.WeightStrong, fg),
+				kit.Hovered(s.Background(ch.dangerBg), s.BorderColor(ch.dangerBorder))).Children(func() {
+				kit.RenderStatusDot(6, fg)
+				rdLabel(func() string {
+					if over() {
+						return tx.RemoteDesktopRelease()
 					}
-					zOut.Children(func() { kit.RDZoomOutIcon.StandardView(c, ch.fgPrimary) })
-					zOut.OnClick(func() { r.remoteDesktopStepZoom(-0.25) })
-				}
-
-				zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(26).Padding(0, 7).Center().
-					Label(tx.RemoteDesktopResetZoom(pct)).Tooltip(tx.RemoteDesktopFitWindow())
-				if zReset.Hovered() {
-					zReset.Background(ch.pillHover)
-				}
-				zReset.Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						kit.RDScaleFitIcon.StandardView(c, ch.fgMuted)
-						ui.Text(c, pct+"%").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-					})
+					return tx.RemoteDesktopControlling()
 				})
-				zReset.OnClick(func() { r.remoteDesktopToggleScale() })
-
-				if !tight {
-					zIn := ui.ButtonBase(c.Key("rd-zoom-in")).Size(24, 26).Center().Label(tx.RemoteDesktopZoomIn()).Tooltip(tx.RemoteDesktopZoomIn()).Disabled(st.zoom >= 3.99)
-					if zIn.Hovered() {
-						zIn.Background(ch.pillHover)
-					}
-					zIn.Children(func() { kit.RDZoomInIcon.StandardView(c, ch.fgPrimary) })
-					zIn.OnClick(func() { r.remoteDesktopStepZoom(0.25) })
-				}
 			})
-		} else {
-			r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-scale-btn", ch: ch, icon: kit.RDScaleActualIcon, tip: tx.RemoteDesktopActualSize(), onClick: func() {
-				r.remoteDesktopToggleScale()
-			}})
+		default:
+			ui.ButtonBase().Key("remote-desktop-acquire").Label(tx.RemoteDesktopAcquire()).Tooltip(tx.RemoteDesktopAcquire()).Disabled(live.Of(func() bool { return st.busy || st.sessionID == "" })).
+				Style(s.Height(26), s.Padding(0, 11), s.Radius(13), rdCenter(), s.NoShrink(true), s.Background(ch.accent), rdInk(kit.FontLabel, kit.WeightStrong, rdWhite)).
+				OnClick(func() { r.remoteDesktopAcquireControl() }).Children(func() { rdLabel(tx.RemoteDesktopAcquire()) })
 		}
-	}
-
-	if !r.host.IsToolbarItemHidden("zoom_mode") {
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-zoom-mode-btn", ch: ch, icon: kit.RDZoomInIcon, tip: tx.RemoteDesktopZoomMode(), active: st.viewportHUD.zoomMode, onClick: func() {
-			st.viewportHUD.zoomMode = !st.viewportHUD.zoomMode
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
-		}})
-	}
-
-	if !r.host.IsToolbarItemHidden("pointer_lock") && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && controlling && st.target.Kind == "display" {
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-pointer-lock-btn", ch: ch, icon: kit.RDPointerLockIcon, tip: tx.RemoteDesktopPointerLock(), active: st.viewportHUD.pointerLockDesired, onClick: func() {
-			st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
-			if st.viewportHUD.pointerLockDesired {
-				st.viewportHUD.zoomMode = false
-			}
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
-		}})
-	}
-
-	if (!st.isAppleShare() || st.appleShareSupportsAudio()) && !r.host.IsToolbarItemHidden("audio") && st.target.Kind == "display" {
-		auIcon := kit.RDAudioOffIcon
-		auTip := tx.RemoteDesktopAudioOff()
-		if st.avDisplay.audioEnabled {
-			auIcon = kit.RDAudioOnIcon
-			auTip = tx.RemoteDesktopAudioOn()
-		}
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-audio-btn", ch: ch, icon: auIcon, tip: auTip, active: st.avDisplay.audioEnabled, onClick: func() {
-			r.remoteDesktopToggleAudio()
-		}})
-	}
-
-	if !st.isAppleShare() && !r.host.IsToolbarItemHidden("privacy") && st.target.Kind == "display" {
-		r.renderRDDesktopPrivacyControl(c, ch, st, tx)
-	}
-
-	if !r.host.IsToolbarItemHidden("clipboard") {
-		clipAnchor = r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-clip-btn", ch: ch, icon: kit.RDClipboardIcon, tip: tx.RemoteDesktopClipboard(), active: st.menusA.clipMenuOpen, onClick: func() {
-			next := !st.menusA.clipMenuOpen
-			st.closeMenus()
-			st.menusA.clipMenuOpen = next
-			r.host.InvalidateAllWindows()
-		}})
-		hasClip = true
-	}
-
-	if !r.host.IsToolbarItemHidden("commands") {
-		cmdAnchor = r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-cmd-btn", ch: ch, icon: kit.RDCommandIcon, tip: tx.RemoteDesktopCommands(), active: st.menusA.cmdMenuOpen, onClick: func() {
-			next := !st.menusA.cmdMenuOpen
-			st.closeMenus()
-			st.menusA.cmdMenuOpen = next
-			r.host.InvalidateAllWindows()
-		}})
-		hasCmd = true
-	}
-
-	if !r.host.IsToolbarItemHidden("mini_monitor") {
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-mini-monitor-btn", ch: ch, icon: kit.RDPiPIcon, tip: tx.RemoteDesktopMiniMonitor(), active: st.appLib.miniMonitor.active, onClick: func() {
-			r.remoteDesktopToggleMiniMonitor()
-		}})
-	}
-
-	if !r.host.IsToolbarItemHidden("debug") {
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-debug-hud-btn", ch: ch, icon: kit.RDGaugeIcon, tip: tx.RemoteDesktopDebugPanel(), active: st.unlockUI.showDebugHUD, onClick: func() {
-			st.unlockUI.showDebugHUD = !st.unlockUI.showDebugHUD
-			st.syncTelemetryFlags()
-			if st.stream != nil {
-				st.stream.SetTelemetryEnabled(st.unlockUI.showDebugHUD)
-				if st.unlockUI.showDebugHUD {
-					s := st.stream
-					go func() { _ = s.Ping(time.Now().UnixMicro()) }()
-				}
-			}
-			r.host.InvalidateAllWindows()
-		}})
-	}
-	return clipAnchor, hasClip, cmdAnchor, hasCmd
+	})
 }
 
-func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopStageArgs, ch rdChromePalette) {
-	tx := args.tx
-	st := r.remoteDesktopState()
-	if args.nativeWindow {
-		if dock := r.dockAction(); dock != nil {
-			if rdToolbarRoom(c, st) >= 1140 {
-				r.renderRDDockPill(c, ch, tx, dock)
-			} else {
-				r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: kit.WSChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: dock})
+// renderRDZoom steps the size of a picture larger than its room, or offers its
+// actual size.
+func (r *Controller) renderRDZoom(b rdBar) {
+	ch, tx, st := b.ch, b.tx, b.st
+	live.Show(func() bool { return st.zoom <= 1.01 }, func() {
+		rdIconBtn{key: "rd-scale-btn", icon: kit.RDScaleActualIcon, tip: tx.RemoteDesktopActualSize(), press: r.remoteDesktopToggleScale}.render(ch)
+	}, func() {
+		step := func(key, tip string, icon kit.IconRef, by float64, most bool) {
+			ui.Show(func() bool { return !b.fit().tight }, func() {
+				ui.ButtonBase().Key(key).Label(tip).Tooltip(tip).Disabled(live.Of(func() bool { return most && st.zoom >= 3.99 })).Style(rdSize(24, 26), rdCenter(), kit.Hovered(s.Background(ch.pillHover))).
+					OnClick(func() { r.remoteDesktopStepZoom(by) }).Children(func() { icon.StandardView(ch.fgPrimary) })
+			})
+		}
+		percent := live.Of(func() string { return strconv.Itoa(int(st.zoom*100 + 0.5)) })
+		ui.Row().Style(rdPill(ch, 0), s.Gap(0), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+			step("rd-zoom-out", tx.RemoteDesktopZoomOut(), kit.RDZoomOutIcon, -0.25, false)
+			ui.ButtonBase().Key("remote-desktop-reset-zoom").Label(func() string { return tx.RemoteDesktopResetZoom(percent()) }).Tooltip(tx.RemoteDesktopFitWindow()).
+				Style(s.Height(26), s.Padding(0, 7), s.Gap(4), rdCenter(), kit.Hovered(s.Background(ch.pillHover))).
+				OnClick(r.remoteDesktopToggleScale).Children(func() {
+				kit.RDScaleFitIcon.StandardView(ch.fgMuted)
+				ui.Text(func() string { return percent() + "%" }).Style(rdWords(kit.FontCaption, kit.WeightStrong, ch.fgPrimary), s.FontFeatures("tnum"))
+			})
+			step("rd-zoom-in", tx.RemoteDesktopZoomIn(), kit.RDZoomInIcon, 0.25, true)
+		})
+	})
+}
+
+// renderRDActions are the bar's buttons for a computer that shows. The user
+// chooses which of them the bar keeps.
+func (r *Controller) renderRDActions(b rdBar) {
+	ch, tx, st := b.ch, b.tx, b.st
+	r.renderRDGrip(b)
+	part := func(id string, also func() bool, content func()) {
+		live.Else(&also, true)
+		live.Show(func() bool { return !r.host.IsToolbarItemHidden(id) && also() }, content)
+	}
+	screen := func() bool { return st.target.Kind == "display" }
+	menu := func(key, tip string, icon kit.IconRef, open *bool) ui.Element {
+		return rdIconBtn{key: key, icon: icon, tip: tip, on: func() bool { return *open }, press: func() { st.toggleMenu(open) }}.render(ch)
+	}
+
+	part("scale", nil, func() { r.renderRDZoom(b) })
+	part("zoom_mode", nil, func() {
+		rdIconBtn{key: "rd-zoom-mode-btn", icon: kit.RDZoomInIcon, tip: tx.RemoteDesktopZoomMode(), on: func() bool { return st.viewportHUD.zoomMode }, press: func() { r.toggleZoomMode(st) }}.render(ch)
+	})
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		part("pointer_lock", func() bool { return st.inControl() && screen() }, func() {
+			rdIconBtn{key: "rd-pointer-lock-btn", icon: kit.RDPointerLockIcon, tip: tx.RemoteDesktopPointerLock(), on: func() bool { return st.viewportHUD.pointerLockDesired }, press: func() {
+				st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
+				if st.viewportHUD.pointerLockDesired {
+					st.viewportHUD.zoomMode = false
+				}
+				r.syncRemoteDesktopNativeInteraction()
+			}}.render(ch)
+		})
+	}
+	part("audio", func() bool { return screen() && (!st.isAppleShare() || st.appleShareSupportsAudio()) }, func() {
+		live.From(func() bool { return st.avDisplay.audioEnabled }, func(on bool) {
+			o := rdIconBtn{key: "rd-audio-btn", icon: kit.RDAudioOffIcon, tip: tx.RemoteDesktopAudioOff(), on: live.Just(on), press: r.remoteDesktopToggleAudio}
+			if on {
+				o.icon, o.tip = kit.RDAudioOnIcon, tx.RemoteDesktopAudioOn()
 			}
+			o.render(ch)
+		})
+	})
+	part("privacy", func() bool { return screen() && !st.isAppleShare() }, func() { r.renderRDPrivacy(ch, tx, st) })
+	part("clipboard", nil, func() {
+		r.renderDesktopClipboardPopover(ch, tx, st, menu("rd-clip-btn", tx.RemoteDesktopClipboard(), kit.RDClipboardIcon, &st.menusA.clipMenuOpen))
+	})
+	part("commands", nil, func() {
+		r.renderDesktopCommandsPopover(ch, tx, st, menu("rd-cmd-btn", tx.RemoteDesktopCommands(), kit.RDCommandIcon, &st.menusA.cmdMenuOpen))
+	})
+	part("mini_monitor", nil, func() {
+		rdIconBtn{key: "rd-mini-monitor-btn", icon: kit.RDPiPIcon, tip: tx.RemoteDesktopMiniMonitor(), press: r.remoteDesktopToggleMiniMonitor}.render(ch)
+	})
+	part("debug", nil, func() {
+		rdIconBtn{key: "rd-debug-hud-btn", icon: kit.RDGaugeIcon, tip: tx.RemoteDesktopDebugPanel(), on: func() bool { return st.unlockUI.showDebugHUD }, press: func() { toggleFigures(st) }}.render(ch)
+	})
+}
+
+// toggleZoomMode has the pointer zoom into the picture in place of clicking on
+// it.
+func (r *Controller) toggleZoomMode(st *remoteDesktopState) {
+	st.viewportHUD.zoomMode = !st.viewportHUD.zoomMode
+	r.syncRemoteDesktopNativeInteraction()
+}
+
+// toggleFigures shows the connection's figures over the picture, which the
+// computer measures only while they are seen.
+func toggleFigures(st *remoteDesktopState) {
+	on := !st.unlockUI.showDebugHUD
+	st.unlockUI.showDebugHUD = on
+	st.syncTelemetryFlags()
+	if stream := st.stream; stream != nil {
+		stream.SetTelemetryEnabled(on)
+		if on {
+			go func() { _ = stream.Ping(time.Now().UnixMicro()) }()
 		}
-		fsIcon := kit.RDFullScreenIcon
-		fsTip := tx.RemoteDesktopFullScreen()
-		if r.host.IsDedicatedFullScreen() {
-			fsIcon = kit.RDExitFullIcon
-			fsTip = tx.RemoteDesktopExitFullScreen()
-		}
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-fullscreen-btn", ch: ch, icon: fsIcon, tip: fsTip, onClick: func() {
-			r.host.ToggleDedicatedFullScreen()
-		}})
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-disconnect-btn", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), dangerHover: true, onClick: func() {
-			r.DisconnectSession(st.connMeta.sessionKey, true)
-		}})
-		return
 	}
-	if args.embedded {
-		if args.popOut != nil && r.host.IsDesktopPlatform() {
-			r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-popout-btn", ch: ch, icon: kit.ExternalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), onClick: args.popOut})
-		}
-		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-disconnect-btn", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), dangerHover: true, onClick: func() {
-			r.DisconnectSession(st.connMeta.sessionKey, true)
-		}})
-		return
+}
+
+// renderRDWindowButtons move the screen elsewhere, and end it.
+func (r *Controller) renderRDWindowButtons(b rdBar) {
+	ch, tx, st := b.ch, b.tx, b.st
+	if b.nativeWindow {
+		live.Show(func() bool { return r.dockAction() != nil }, func() {
+			label, icon, dock := tx.RemoteDesktopDockInSidebar(), kit.WSChangesPanelIcon, func() {
+				if dock := r.dockAction(); dock != nil {
+					dock()
+				}
+			}
+			ui.Show(func() bool { return b.fit().dockWords }, func() {
+				ui.ButtonBase().Key("rd-dock-sidebar-btn").Label(label).Style(rdPill(ch, 10), s.Gap(6), s.NoShrink(true), kit.Hovered(s.Background(ch.pillHover)), s.Pressed(s.Background(ch.pillHover))).
+					OnClick(dock).Children(func() {
+					icon.StandardView(ch.fgMuted)
+					ui.Text(label).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgPrimary))
+				})
+			}, func() { rdIconBtn{key: "rd-dock-sidebar-btn", icon: icon, tip: label, press: dock}.render(ch) })
+		})
+		live.From(r.host.IsDedicatedFullScreen, func(full bool) {
+			o := rdIconBtn{key: "rd-fullscreen-btn", icon: kit.RDFullScreenIcon, tip: tx.RemoteDesktopFullScreen(), press: r.host.ToggleDedicatedFullScreen}
+			if full {
+				o.icon, o.tip = kit.RDExitFullIcon, tx.RemoteDesktopExitFullScreen()
+			}
+			o.render(ch)
+		})
 	}
-	r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "remote-desktop-close", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopClose(), dangerHover: true, onClick: args.closePanel})
+	if b.embedded && b.popOut != nil && r.host.IsDesktopPlatform() {
+		rdIconBtn{key: "rd-popout-btn", icon: kit.ExternalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), press: b.popOut}.render(ch)
+	}
+	end := rdIconBtn{key: "rd-disconnect-btn", icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), ends: true, press: func() { r.DisconnectSession(st.connMeta.sessionKey, true) }}
+	if !b.nativeWindow && !b.embedded {
+		end.key, end.tip, end.press = "remote-desktop-close", tx.RemoteDesktopClose(), b.closePanel
+	}
+	end.render(ch)
 }
 
 // dockAction moves the screen in this window back to the main window's side
@@ -369,21 +421,6 @@ func (r *Controller) dockAction() func() {
 		return r.dockRemoteDesktopToRightPanel
 	}
 	return nil
-}
-
-func (r *Controller) renderRDDockPill(c *ui.Context, ch rdChromePalette, tx locales.Messages, dock func()) {
-	btn := ui.ButtonBase(c.Key("rd-dock-sidebar-btn")).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-		Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopDockInSidebar())
-	if btn.Hovered() || btn.Pressed() {
-		btn.Background(ch.pillHover)
-	}
-	btn.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.WSChangesPanelIcon.StandardView(c, ch.fgMuted)
-			ui.Text(c, tx.RemoteDesktopDockInSidebar()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-		})
-	})
-	btn.OnClick(dock)
 }
 
 type rdPrivacyUIState struct {
@@ -405,156 +442,89 @@ func (r *Controller) privacyUIState() *rdPrivacyUIState {
 	return r.remoteDesktopState().ensurePrivacyUIState()
 }
 
-func (r *Controller) renderRDDesktopPrivacyControl(
-	c *ui.Context,
-	ch rdChromePalette,
-	st *remoteDesktopState,
-	tx locales.Messages,
-) {
-	ps := r.privacyUIState()
-	if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
-		ps.menuOpen = false
-	}
-
-	ps.mu.Lock()
-	needFetch := st.phase == remoteDesktopStreaming && st.client != nil &&
-		(ps.fetchedForClient != st.client || ps.fetchedSessionID != st.sessionID)
-	if needFetch {
-		ps.fetchedForClient = st.client
-		ps.fetchedSessionID = st.sessionID
-	}
-	active := (ps.mode != "" && ps.mode != kongproto.RemoteHostPrivacyOff) || ps.hostMuted
-	ps.mu.Unlock()
-
-	if needFetch {
-		r.remoteDesktopRefreshPrivacyStatus()
-	}
-
-	title := tx.RemoteDesktopPrivacyTitle()
-	anchor := r.rdChromeIconBtn(c, rdChromeIconBtnOpts{
-		key:    "rd-privacy-btn",
-		ch:     ch,
-		icon:   kit.RDEyeIcon,
-		tip:    title,
-		active: active || ps.menuOpen,
-		onClick: func() {
-			next := !ps.menuOpen
-			st.closeMenus()
-			ps.menuOpen = next
-			if next {
-				r.remoteDesktopRefreshPrivacyStatus()
-			}
-			r.host.InvalidateAllWindows()
-		},
-	})
-	r.renderDesktopPrivacyPopover(c, ch, tx, ps, anchor)
+// rdPrivacyLook is what the menu of the cover shows.
+type rdPrivacyLook struct {
+	mode         kongproto.RemoteHostPrivacyMode
+	modes        []kongproto.RemoteHostPrivacyMode
+	ends         kongproto.RemoteHostCoverEnd
+	muted, fixed bool // fixed while the computer can not be asked
 }
 
-func (r *Controller) renderDesktopPrivacyPopover(
-	c *ui.Context,
-	ch rdChromePalette,
-	tx locales.Messages,
-	ps *rdPrivacyUIState,
-	anchor ui.Element,
-) {
+func (st *remoteDesktopState) privacyLook() rdPrivacyLook {
+	ps := st.ensurePrivacyUIState()
 	ps.mu.Lock()
-	curMode := ps.mode
-	hostMuted := ps.hostMuted
-	loading := ps.loading
-	ends := ps.ends
-	supported := append([]kongproto.RemoteHostPrivacyMode(nil), ps.supportedModes...)
-	ps.mu.Unlock()
+	defer ps.mu.Unlock()
+	look := rdPrivacyLook{mode: ps.mode, modes: slices.Clone(ps.supportedModes), ends: ps.ends, muted: ps.hostMuted, fixed: st.client == nil || ps.loading}
+	if look.mode == "" {
+		look.mode = kongproto.RemoteHostPrivacyOff
+	}
+	if len(look.modes) == 0 {
+		look.modes = []kongproto.RemoteHostPrivacyMode{kongproto.RemoteHostPrivacyOff, kongproto.RemoteHostPrivacyCurtain, kongproto.RemoteHostPrivacyScreenOff}
+	}
+	return look
+}
 
+// renderRDPrivacy is the button and the menu of the cover over the computer's
+// own screen and of its sound.
+func (r *Controller) renderRDPrivacy(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	ps := st.ensurePrivacyUIState()
+	live.Sync(func() {
+		ps.mu.Lock()
+		ask := st.phase == remoteDesktopStreaming && st.client != nil && (ps.fetchedForClient != st.client || ps.fetchedSessionID != st.sessionID)
+		if ask {
+			ps.fetchedForClient, ps.fetchedSessionID = st.client, st.sessionID
+		}
+		ps.mu.Unlock()
+		if ask {
+			r.remoteDesktopRefreshPrivacyStatus()
+		}
+	})
 	title := tx.RemoteDesktopPrivacyTitle()
-	st := r.remoteDesktopState()
-	canMutate := st.client != nil && !loading
-
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key:       "rd-privacy-sheet",
-		Open:      &ps.menuOpen,
-		Title:     title,
-		SheetBg:   ch.popBg,
-		BorderCol: ch.popBorder,
-	}, func(panel ui.Element, sheet bool) {
-		renderContent := func() {
-			ui.Text(c, title).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
-			modes := supported
-			if len(modes) == 0 {
-				modes = []kongproto.RemoteHostPrivacyMode{
-					kongproto.RemoteHostPrivacyOff,
-					kongproto.RemoteHostPrivacyCurtain,
-					kongproto.RemoteHostPrivacyScreenOff,
+	btn := rdIconBtn{key: "rd-privacy-btn", icon: kit.RDEyeIcon, tip: title, on: func() bool {
+		look := st.privacyLook()
+		return ps.menuOpen || rdCovers(look.mode) || look.muted
+	}, press: func() {
+		st.toggleMenu(&ps.menuOpen)
+		if ps.menuOpen {
+			r.remoteDesktopRefreshPrivacyStatus()
+		}
+	}}.render(ch)
+	r.rdBarMenu(ch, btn, rdBarMenu{key: "rd-privacy-sheet", title: title, open: &ps.menuOpen, width: 220, pad: 10, gap: 6}, func(bool) {
+		rdSmallHeading(ch, title)
+		live.From(st.privacyLook, func(look rdPrivacyLook) {
+			line := func(key, label string, icon *kit.IconRef, on bool, press func()) {
+				b := ui.ButtonBase().Key(key).Label(label).AccessSelected(on).Disabled(look.fixed).Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(6), s.Gap(6),
+					rdCenter(), rdInk(kit.FontLabel, kit.WeightMedium, ch.fgPrimary))
+				if icon != nil {
+					b.Style(s.Justify(s.Start))
 				}
-			}
-			for _, m := range modes {
-				mode := m
-				lbl := rdPrivacyModeLabel(tx, mode)
-				selected := curMode == mode || (curMode == "" && mode == kongproto.RemoteHostPrivacyOff)
-				btn := ui.ButtonBase(c.Key("rd-privacy-mode-"+string(mode))).
-					FillWidth().Height(28).Padding(0, 8).Radius(6).
-					AlignItems(ui.Center).AccessSelected(selected).Disabled(!canMutate)
-				if selected {
-					btn.Background(ch.accent)
-				} else if btn.Hovered() {
-					btn.Background(ch.pillHover)
+				if on {
+					b.Style(s.Background(ch.accent), s.TextColor(rdWhite))
 				} else {
-					btn.Background(ch.pillBg)
+					b.Style(s.Background(ch.pillBg), kit.Hovered(s.Background(ch.pillHover)))
 				}
-				fg := ch.fgPrimary
-				if selected {
-					fg = ui.Hex("#FFFFFF")
-				}
-				btn.Children(func() {
-					ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+				b.OnClick(press).Children(func() {
+					if icon != nil {
+						icon.StandardView(s.Color{})
+					}
+					rdLabel(label)
 				})
-				btn.OnClick(func() {
+			}
+			for _, mode := range look.modes {
+				line("rd-privacy-mode-"+string(mode), rdPrivacyModeLabel(tx, mode), nil, look.mode == mode, func() {
 					ps.menuOpen = false
 					r.chooseCover(st, mode)
 				})
 			}
-			if words := coverEndText(tx, ends); words != "" && rdCovers(curMode) {
-				ui.Text(c, words).Padding(0, 4).FontSize(kit.FontCaption).TextColor(ch.fgMuted)
+			if words := coverEndText(tx, look.ends); words != "" && rdCovers(look.mode) {
+				ui.Text(words).Style(s.Padding(0, 4), s.FontSize(kit.FontCaption), s.TextColor(ch.fgMuted))
 			}
-
-			muteLbl := tx.RemoteDesktopHostAudioMute()
-			if hostMuted {
-				muteLbl = tx.RemoteDesktopHostAudioUnmute()
+			label, icon := tx.RemoteDesktopHostAudioMute(), &kit.RDAudioOnIcon
+			if look.muted {
+				label, icon = tx.RemoteDesktopHostAudioUnmute(), &kit.RDAudioOffIcon
 			}
-			muteBtn := ui.ButtonBase(c.Key("rd-privacy-host-mute")).
-				FillWidth().Height(28).Padding(0, 8).Radius(6).
-				AlignItems(ui.Center).AccessSelected(hostMuted).Disabled(!canMutate)
-			if hostMuted {
-				muteBtn.Background(ch.accent)
-			} else if muteBtn.Hovered() {
-				muteBtn.Background(ch.pillHover)
-			} else {
-				muteBtn.Background(ch.pillBg)
-			}
-			muteFg := ch.fgPrimary
-			if hostMuted {
-				muteFg = ui.Hex("#FFFFFF")
-			}
-			muteBtn.Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					icon := kit.RDAudioOnIcon
-					if hostMuted {
-						icon = kit.RDAudioOffIcon
-					}
-					icon.StandardView(c, muteFg)
-					ui.Text(c, muteLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(muteFg).SingleLine().Ellipsis("…")
-				})
-			})
-			muteBtn.OnClick(func() {
-				r.remoteDesktopSetHostAudioMute(!hostMuted)
-			})
-		}
-		if sheet {
-			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(6).Children(renderContent)
-			return
-		}
-		panel.Margin(6, 0, 0, 0).Width(220).Padding(10).Gap(6).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
+			line("rd-privacy-host-mute", label, icon, look.muted, func() { r.remoteDesktopSetHostAudioMute(!look.muted) })
+		})
 	})
 }
 

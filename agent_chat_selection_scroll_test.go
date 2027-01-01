@@ -29,7 +29,7 @@ func TestAgentChatDoubleClickSelectionKeepsTimelineStill(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1180, 780)
+	tt.Resize(1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
@@ -37,8 +37,7 @@ func TestAgentChatDoubleClickSelectionKeepsTimelineStill(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	pv.Creating.PinnedBottom = false
-	pv.Scroll.Y = pv.Scroll.MaxY / 2
+	pv.Scroll.ScrollTo(0, pv.Scroll.MaxY()/2)
 	for range 3 {
 		tt.Frame()
 	}
@@ -46,24 +45,20 @@ func TestAgentChatDoubleClickSelectionKeepsTimelineStill(t *testing.T) {
 	var target ui.AccessInfo
 	found := false
 	for _, info := range tt.AccessAll() {
-		if len(info.Name) > 40 && info.Bounds.W > 50 && info.Bounds.X > 200 &&
-			info.Bounds.Y > 100 && info.Bounds.Y < 700 &&
-			strings.Contains(info.Name, "answer referencing") {
+		if info.Bounds.X > 200 && info.Bounds.Y > 100 && info.Bounds.Y < 700 && info.Bounds.W > 0 && strings.HasPrefix(info.Name, "Turn ") &&
+			(!found || info.Bounds.H < target.Bounds.H) { // the text, not its message
 			target, found = info, true
-			break
 		}
 	}
 	if !found {
 		t.Fatalf("no visible answer text; texts=%v", tt.Texts())
 	}
-	y0, scroll0, max0 := target.Bounds.Y, pv.Scroll.Y, pv.Scroll.MaxY
+	y0, scroll0, max0 := target.Bounds.Y, pv.Scroll.Y(), pv.Scroll.MaxY()
 
 	x := target.Bounds.X + 6
 	y := target.Bounds.Y + target.Bounds.H/2
-	tt.Press(x, y)
-	tt.Release(x, y)
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	tt.Frame()
 	tt.Frame()
 
@@ -77,13 +72,13 @@ func TestAgentChatDoubleClickSelectionKeepsTimelineStill(t *testing.T) {
 	if y1 < 0 {
 		t.Fatalf("selected text disappeared after double click; target=%q", target.Name)
 	}
-	if pv.Scroll.Y != scroll0 || y1 != y0 || pv.Scroll.MaxY != max0 {
+	if pv.Scroll.Y() != scroll0 || y1 != y0 || pv.Scroll.MaxY() != max0 {
 		t.Fatalf(
 			"double-click shifted the timeline: scroll %.2f -> %.2f, textY %.2f -> %.2f, maxY %.2f -> %.2f",
-			scroll0, pv.Scroll.Y, y0, y1, max0, pv.Scroll.MaxY,
+			scroll0, pv.Scroll.Y(), y0, y1, max0, pv.Scroll.MaxY(),
 		)
 	}
-	selected := tt.SelectedTexts(pv.MdLayout.ChatColID)
+	selected := pv.Messages.SelectedTexts()
 	if len(selected) == 0 {
 		t.Fatal("double click selected no text")
 	}
@@ -96,11 +91,11 @@ func TestAgentChatDoubleClickSelectionKeepsTimelineStill(t *testing.T) {
 		otherTurn = selectedTurn - 6
 	}
 
-	pv.Scroll.Y = 0
+	pv.Scroll.ScrollTo(0, 0)
 	for range 3 {
 		tt.Frame()
 	}
-	if got := tt.SelectedTexts(pv.MdLayout.ChatColID); len(got) == 0 {
+	if got := pv.Messages.SelectedTexts(); len(got) == 0 {
 		t.Fatalf("selection dropped after scrolling away; selected before=%q", selected[0].Text)
 	}
 	if !hasAccessContaining(tt, fmt.Sprintf("Turn %02d answer referencing", selectedTurn)) {

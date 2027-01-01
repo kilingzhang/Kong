@@ -28,7 +28,7 @@ func TestAgentMessageDeclinesShownApproval(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	a.prefs.Interface.FollowUpBehavior = "queue"
-	tx := a.msg()
+	tx := a.tx()
 
 	reply := make(chan string, 1)
 	go func() {

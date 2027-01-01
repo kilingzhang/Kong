@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -47,12 +48,15 @@ func TestRenderAgentConnectionBannerUsesSingleNonDismissibleSurface(t *testing.T
 		if dark {
 			name = "agent-connection-banner-dark.png"
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			p := kit.Colors(dark)
-			ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
-				ctrl.renderAgentConnectionBanner(c, p, "connection", "正在重连（2/5）…", "连接问题：waiting for network", false)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(12)).Children(func() {
+				ctrl.lookHere().notice("connection", func() notice {
+					return notice{Status: "warning", Text: "正在重连（2/5）…", Hint: "连接问题：waiting for network", OneLine: true, Lasts: true}
+				})
 			})
 		}, 520, 64)
+		defer tt.Close()
 		tt.SetDark(dark)
 		tt.Frame()
 

@@ -175,7 +175,7 @@ func (ctl *Controller) showPendingCrash(found *PendingCrashReport) {
 	}
 	capture.PendingCrash = found
 	capture.CrashBannerVisible = true
-	tx := ctl.host.Messages(nil)
+	tx := ctl.host.Tx()
 	ctl.QueueToast("warning", tx.FeedbackCrashDetectedTitle(), tx.FeedbackCrashDetectedDetail())
 	ctl.host.InvalidateAllWindows()
 }

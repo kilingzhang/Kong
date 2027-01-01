@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"kong/internal/ui/live"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -27,10 +28,10 @@ func newPanelSession(t *testing.T) (*Controller, *fakeHost, *remoteDesktopState)
 }
 
 func rdAwayTester(r *Controller, rpID, surfID string) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		r.RenderEmbeddedSurface(c, EmbeddedSurfaceOpts{
-			Palette: kit.Colors(true), Tx: r.host.Tx(c), RightPanelID: rpID, SurfaceID: surfID,
-			ContentPaneW: 460, OnClose: func() {}, OnPopOut: r.PopOutToWindow,
+	return ui.NewTester(func() {
+		r.RenderEmbeddedSurface(EmbeddedSurfaceOpts{
+			Palette: kit.Colors(true), Tx: r.host.Tx(), RightPanelID: rpID, SurfaceID: surfID,
+			ContentPaneW: live.Just(float32(460)), OnClose: func() {}, OnPopOut: r.PopOutToWindow,
 		})
 	}, 460, 600)
 }

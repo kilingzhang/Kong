@@ -3,34 +3,32 @@ package explorer
 import (
 	"github.com/egoist/mygo/ui"
 
-	"kong/locales"
-
 	"kong/internal/ui/kit"
 )
 
-// selectionSource describes a selection made in blockID's preview.
-func (ex *Controller) selectionSource(blockID, kind string) kit.TextSelectionSource {
-	fp := ex.ensureFilePreviewPane(blockID)
-	return kit.TextSelectionSource{Kind: kind, FilePath: fp.path, ServerID: fp.serverID}
+// reads lets the text of el be selected, and taken over into the chat.
+func (d *preview) reads(el ui.Element, kind string) {
+	d.ex.host.AttachPanelSelectable(d.host, d.source(kind), el.Selectable())
 }
 
-func (ex *Controller) addPreviewFileToChat(c *ui.Context, blockID string, fp *filePreviewPane) {
-	hostID := previewHostBlockID(blockID)
-	src := ex.selectionSource(blockID, "file")
-	src.IsDir = fp.kind == fileKindDirectory
-	ex.host.AddToChat(c, hostID, src, "")
+// source describes a selection made in the preview.
+func (d *preview) source(kind string) kit.TextSelectionSource {
+	return kit.TextSelectionSource{Kind: kind, FilePath: d.fp.path, ServerID: d.fp.serverID}
 }
 
-// appendAddToChatMenu offers the selection, when there is one, and the file.
-func (ex *Controller) appendAddToChatMenu(c *ui.Context, menu *ui.Menu, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	hostID := previewHostBlockID(blockID)
-	if !ex.host.CanAddToChat(hostID) {
+func (d *preview) addFileToChat() {
+	src := d.source("file")
+	src.IsDir = d.fp.kind == fileKindDirectory
+	d.ex.host.AddToChat(d.host, src, "")
+}
+
+// addToChatItems offers the selection, when there is one, and the file.
+func (d *preview) addToChatItems(menu *ui.Menu) {
+	if !d.ex.host.CanAddToChat(d.host) {
 		return
 	}
-	if src, text, ok := ex.host.PanelSelection(hostID); ok && menu.Item(tx.FilePreviewAddSelectionToChat()).Chosen() {
-		ex.host.AddToChat(c, hostID, src, text)
+	if src, text, ok := d.ex.host.PanelSelection(d.host); ok {
+		menu.Item(d.tx.FilePreviewAddSelectionToChat()).OnClick(func() { d.ex.host.AddToChat(d.host, src, text) })
 	}
-	if menu.Item(tx.FilePreviewAddFileToChat()).Chosen() {
-		ex.addPreviewFileToChat(c, hostID, fp)
-	}
+	menu.Item(d.tx.FilePreviewAddFileToChat()).OnClick(d.addFileToChat)
 }

@@ -6,10 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -86,35 +88,47 @@ func agentRowViewOf(tx locales.Messages, st agentproto.ProviderBinaryState, acct
 	}
 }
 
-// agentAccountFor reads the account of an installed agent, and asks for it when
-// the computer has not said yet.
+// loadAgentAccount asks a computer for the account of an agent it has, unless
+// it told already.
+func (s *Controller) loadAgentAccount(sid, driver string) {
+	if !s.cliRuntime(sid, driver).State.Installed || !s.host.HasControlBackendFor(sid) {
+		return
+	}
+	switch driver {
+	case agentproto.EngineCodex:
+		if _, loaded := s.host.CodexStatusForServer(sid); !loaded {
+			s.host.RefreshCodexStatusForServerAsync(sid)
+		}
+	case agentproto.EngineClaude:
+		if _, loaded := s.ClaudeStatusForServer(sid); !loaded {
+			s.followClaude(sid)
+		}
+	case agentproto.EngineAntigravity:
+		if _, loaded := s.host.AntigravityStatusForServer(sid); !loaded && !s.host.AntigravityLoadingForServer(sid) {
+			s.host.RefreshAntigravityStatusForServerAsync(sid)
+		}
+	}
+}
+
+// agentAccountFor is the account of an installed agent, as far as its computer
+// has told.
 func (s *Controller) agentAccountFor(tx locales.Messages, sid, driver string, st agentproto.ProviderBinaryState) agentAccount {
-	reachable := st.Installed && s.host.HasControlBackendFor(sid)
 	switch driver {
 	case agentproto.EngineCodex:
 		cst, loaded := s.host.CodexStatusForServer(sid)
 		if !loaded {
-			if reachable {
-				s.host.RefreshCodexStatusForServerAsync(sid)
-			}
 			return agentAccount{}
 		}
 		return codexAgentAccount(cst)
 	case agentproto.EngineClaude:
 		cst, loaded := s.ClaudeStatusForServer(sid)
 		if !loaded {
-			if reachable {
-				s.syncClaudeSettingsForm(sid)
-			}
 			return agentAccount{}
 		}
 		return s.claudeAgentAccount(tx, sid, cst)
 	case agentproto.EngineAntigravity:
 		ast, loaded := s.host.AntigravityStatusForServer(sid)
 		if !loaded {
-			if reachable && !s.host.AntigravityLoadingForServer(sid) {
-				s.host.RefreshAntigravityStatusForServerAsync(sid)
-			}
 			return agentAccount{}
 		}
 		phase := ast.AuthState.Phase
@@ -228,178 +242,188 @@ func (s *Controller) signInAgent(sid, driver string) {
 
 // agentsSection lists the agents this computer has, offers the others, and
 // holds the one setting that keeps them up to date.
-func (s *Controller) agentsSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	sid := s.SettingsPreviewServerID()
-	s.ensurePiProviderStatusFor(sid)
-
-	var listed, offered []string
-	for i, driver := range append(append([]string(nil), mainAgents...), moreAgents...) {
-		st := s.cliRowSpec(tx, driver).state
-		waiting := i < len(mainAgents) && !s.cliRuntimeBinarySnapshotForServer(sid, driver).Loaded
-		changing := kit.BinaryPhaseActive(st.Phase) && st.Phase != agentproto.BinaryPhaseChecking
-		if st.Installed || waiting || changing || kit.BinaryInstallFailed(st) {
-			listed = append(listed, driver)
-		} else {
-			offered = append(offered, driver)
-		}
-	}
-
-	kit.SettingsHeadingRow(c, p, tx.AgentsMainHeading(), nil, true)
-	kit.SettingsCard(c, card, func() {
-		for i, driver := range listed {
-			if i > 0 {
-				kit.SettingsRule(c, p)
+func (s *page) agentsSection(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	live.Sync(func() { s.ensurePiProviderStatusFor(s.target) })
+	agents := append(append([]string(nil), mainAgents...), moreAgents...)
+	listed, offered := live.Two(func() (listed, offered []string) {
+		for i, driver := range agents {
+			snap := s.cliRuntime(s.target, driver)
+			waiting := i < len(mainAgents) && !snap.Loaded
+			changing := kit.BinaryPhaseActive(snap.State.Phase) && snap.State.Phase != agentproto.BinaryPhaseChecking
+			if snap.State.Installed || waiting || changing || kit.BinaryInstallFailed(snap.State) {
+				listed = append(listed, driver)
+			} else {
+				offered = append(offered, driver)
 			}
-			s.agentRow(c, p, sid, driver)
 		}
-		if len(offered) == 0 {
-			return
-		}
-		if len(listed) > 0 {
-			kit.SettingsRule(c, p)
-		}
-		s.addAgentRows(c, p, offered, len(listed) == 0)
+		return listed, offered
 	})
+	none := live.Of(func() bool { return len(listed()) == 0 })
+	name := func(driver string) string { return driver }
 
-	kit.SettingsCardGap(c)
-	kit.SettingsCard(c, card, func() { s.keepAgentsUpdatedRow(c, p, sid) })
-}
-
-func agentLogo(c *ui.Context, p kit.Palette, icon kit.IconRef) {
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	ui.Box(c).Size(30, 30).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0).Center().Children(func() {
-		icon.StandardView(c, p.Text)
-	})
-}
-
-func (s *Controller) agentRow(c *ui.Context, p kit.Palette, sid, driver string) {
-	tx := s.host.Tx(c)
-	spec := s.cliRowSpec(tx, driver)
-	st := spec.state
-	name := s.EngineDisplayLabel(tx, driver)
-	connected := s.host.HasControlBackendFor(sid)
-	openPage := func() { s.NavigateSubpage(agentPagePrefix + driver) }
-
-	var view agentRowView
-	switch {
-	case s.cliRuntimeBinarySnapshotForServer(sid, driver).Loaded || st.Installed:
-		view = agentRowViewOf(tx, st, s.agentAccountFor(tx, sid, driver, st))
-	case connected:
-		view.detail = tx.AgentRowChecking()
-	default:
-		view.detail = tx.ServerDisconnected()
-	}
-
-	ui.Row(c.Key("agent-row-"+driver)).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		agentLogo(c, p, spec.icon)
-		// The text opens the page too, which a row with its own action needs.
-		info := ui.ButtonBase(c.Key("agent-open-" + driver)).Label(name).
-			Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).OnClick(openPage)
-		info.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				color := p.Muted
-				if view.danger {
-					color = p.Danger
+	kit.SettingsHeading(p, tx.AgentsMainHeading(), true)
+	kit.SettingsCard(card, func() {
+		live.Each(listed, name, func(driver string, _ func() string) {
+			live.Show(func() bool { l := listed(); return len(l) > 0 && l[0] != driver }, func() { kit.SettingsRule(p) })
+			s.agentRow(p, driver)
+		})
+		live.Show(func() bool { return len(offered()) != 0 }, func() {
+			live.From(none, func(first bool) {
+				if !first {
+					kit.SettingsRule(p)
 				}
-				ui.Text(c, view.detail).FontSize(kit.FontLabel).TextColor(color).SingleLine().Ellipsis("…")
-				if st.Phase == agentproto.BinaryPhaseDownloading && st.TotalBytes > 0 {
-					frac := clamp01(float32(st.DownloadedBytes) / float32(st.TotalBytes))
-					kit.RenderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{
-						Height: 5, Frac: frac, Dark: c.Theme().Dark, DisableMotion: s.host.MotionDisabled(c),
-					})
-				}
+				s.addAgentRows(p, offered, first)
 			})
 		})
-		switch view.action {
-		case agentRowSignIn:
-			kit.SettingsPrimaryButton(c, "agent-signin-"+driver, p, view.label).
-				Disabled(!connected).OnClick(func() { s.signInAgent(sid, driver) })
-		case agentRowRetry:
-			run := spec.onUpdate
-			if !st.Installed {
-				run = spec.onInstall
-			}
-			kit.SettingsPrimaryButton(c, "agent-retry-"+driver, p, view.label).
-				Disabled(!connected || spec.reqBusy).OnClick(run)
-		default:
-			agentManageButton(c, p, driver, tx.AgentsManageAction(), openPage).Label(tx.AgentRowManageFmt(name))
+	})
+
+	kit.SettingsCardGap()
+	kit.SettingsCard(card, func() { s.keepAgentsUpdatedRow(p) })
+}
+
+func agentLogo(p kit.Palette, icon kit.IconRef) {
+	_, _, _, _, _, track, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	ui.Box().Style(style.Width(30), style.Height(30), style.Radius(8), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center),
+		style.Background(track), style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(.08))).Children(func() { icon.StandardView(p.Text) })
+}
+
+func (s *page) agentRow(p kit.Palette, driver string) {
+	tx := s.host.Tx()
+	w := runtimeWords(tx, driver)
+	snap := live.Memo(func() CLIRuntimeBinarySnapshot { return s.cliRuntime(s.target, driver) })
+	st := func() agentproto.ProviderBinaryState { return snap().State }
+	name := live.Of(func() string { return s.EngineDisplayLabel(tx, driver) })
+	connected := live.Of(func() bool { return s.host.HasControlBackendFor(s.target) })
+	openPage := func() { s.NavigateSubpage(agentPagePrefix + driver) }
+	live.Sync(func() { s.loadAgentAccount(s.target, driver) })
+	view := live.Memo(func() agentRowView {
+		switch {
+		case snap().Loaded || st().Installed:
+			return agentRowViewOf(tx, st(), s.agentAccountFor(tx, s.target, driver, st()))
+		case connected():
+			return agentRowView{detail: tx.AgentRowChecking()}
 		}
+		return agentRowView{detail: tx.ServerDisconnected()}
+	})
+
+	ui.Row().Key("agent-row-"+driver).Style(style.Padding(10, 0), style.Gap(10)).Children(func() {
+		agentLogo(p, w.icon)
+		// The text opens the page too, which a row with its own action needs.
+		ui.ButtonBase().Key("agent-open-"+driver).Label(name).Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start)).OnClick(openPage).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text(name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
+				ui.Text(func() string { return view().detail }).Style(style.FontSize(kit.FontLabel), style.SingleLine(true), style.TextColor(func() style.Color {
+					if view().danger {
+						return p.Danger
+					}
+					return p.Muted
+				}))
+				ui.Show(func() bool { return st().Phase == agentproto.BinaryPhaseDownloading && st().TotalBytes > 0 }, func() {
+					kit.RenderHD2DDitherProgressBar(w.key+"-progress-bar", p, pixelart.DitherProgressBarSpec{
+						Height: 5, Dark: kit.IsDark(), DisableMotion: kit.MotionContextDisabled(),
+						Frac: func() float32 { return clamp01(float32(st().DownloadedBytes) / float32(max(1, st().TotalBytes))) },
+					})
+				})
+			})
+		})
+		type does struct {
+			action agentRowAction
+			label  string
+		}
+		live.From(func() does { return does{view().action, view().label} }, func(do does) {
+			switch do.action {
+			case agentRowSignIn:
+				kit.SettingsPrimaryButton("agent-signin-"+driver, p, do.label).
+					Disabled(func() bool { return !connected() }).OnClick(func() { s.signInAgent(s.target, driver) })
+			case agentRowRetry:
+				kit.SettingsPrimaryButton("agent-retry-"+driver, p, do.label).
+					Disabled(func() bool { return !connected() || snap().ReqBusy }).OnClick(func() {
+					action := "install"
+					if st().Installed {
+						action = "update"
+					}
+					s.runBinaryRPC(driver, action, 15*time.Second)
+				})
+			default:
+				agentManageButton(p, driver, tx.AgentsManageAction(), openPage).Label(func() string { return tx.AgentRowManageFmt(name()) })
+			}
+		})
 	})
 }
 
 // agentManageButton is a quiet text button, so that a row asking for something
 // stands out.
-func agentManageButton(c *ui.Context, p kit.Palette, driver, label string, onClick func()) ui.Element {
-	h := kit.WorkspaceControlSize(c, 26)
-	if kit.UsesTouchControls(c) {
+func agentManageButton(p kit.Palette, driver, label string, onClick func()) ui.Element {
+	h := kit.WorkspaceControlSize(26)
+	if kit.UsesTouchControls() {
 		h = max(h, 34)
 	}
-	b := ui.ButtonBase(c.Key("agent-manage-"+driver)).Label(label).Height(h).Padding(0, 8).Margin(0, -8, 0, 0).Radius(7).Center().Shrink(0)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, b)
-	b.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine() })
-	b.OnClick(onClick)
-	return b
+	b := ui.ButtonBase().Key("agent-manage-"+driver).Label(label).Style(style.Height(h), style.Padding(0, 8), style.Margin(0, -8, 0, 0), style.Radius(7), style.NoShrink(true),
+		kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed)))
+	kit.ApplyHoverColorTransition(b)
+	return b.OnClick(onClick).Children(func() {
+		ui.Text(label).Style(style.FontSize(kit.FontBody), style.TextColor(p.Muted), style.SingleLine(true))
+	})
 }
 
-func (s *Controller) addAgentRows(c *ui.Context, p kit.Palette, offered []string, first bool) {
-	tx := s.host.Tx(c)
-	title := func(detail string) {
-		agentLogo(c, p, kit.AddIcon)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, tx.AgentsAddTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
+// addAgentRows offers the agents the computer does not have. They are folded
+// away, unless it has none at all (first).
+func (s *page) addAgentRows(p kit.Palette, offered func() []string, first bool) {
+	tx := s.host.Tx()
+	title := func(detail func() string) {
+		agentLogo(p, kit.AddIcon)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(tx.AgentsAddTitle()).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
+			ui.Text(detail).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true))
 		})
 	}
-	open := first || s.CLIRuntimes.AddExpanded
+	open := live.Of(func() bool { return first || s.CLIRuntimes.AddExpanded })
 	if first {
-		ui.Row(c).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() { title(tx.AgentsAddFirst()) })
+		ui.Row().Style(style.Padding(10, 0), style.Gap(10)).Children(func() { title(tx.AgentsAddFirst) })
 	} else {
-		kit.SettingsExpandCustomRow(c, "agents-add", p, tx.AgentsAddTitle(), open, func() {
-			s.CLIRuntimes.AddExpanded = !s.CLIRuntimes.AddExpanded
-			s.host.InvalidateAllWindows()
-		}, func() { title(tx.AgentsAddMoreFmt(len(offered))) })
+		kit.SettingsExpandCustomRow("agents-add", p, tx.AgentsAddTitle(), open, func() { s.CLIRuntimes.AddExpanded = !s.CLIRuntimes.AddExpanded },
+			func() { title(func() string { return tx.AgentsAddMoreFmt(len(offered())) }) })
 	}
-	if !open {
-		return
-	}
-	connected := s.host.HasControlBackendFor(s.SettingsPreviewServerID())
-	for _, driver := range offered {
-		spec := s.cliRowSpec(tx, driver)
-		kit.SettingsRule(c, p)
-		ui.Row(c.Key("agent-offer-"+driver)).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentLogo(c, p, spec.icon)
-			ui.Text(c, s.EngineDisplayLabel(tx, driver)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
-			kit.SettingsButton(c, "agent-install-"+driver, p, tx.AgentRowInstall()).Label(spec.installLabel).
-				Disabled(!connected || spec.reqBusy || spec.loading || !spec.state.CanInstallManaged).
-				OnClick(spec.onInstall)
+	live.Show(open, func() {
+		live.Each(offered, func(driver string) string { return driver }, func(driver string, _ func() string) {
+			w := runtimeWords(tx, driver)
+			snap := live.Memo(func() CLIRuntimeBinarySnapshot { return s.cliRuntime(s.target, driver) })
+			kit.SettingsRule(p)
+			ui.Row().Key("agent-offer-"+driver).Style(style.Padding(10, 0), style.Gap(10)).Children(func() {
+				agentLogo(p, w.icon)
+				ui.Text(live.Of(func() string { return s.EngineDisplayLabel(tx, driver) })).
+					Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				kit.SettingsButton("agent-install-"+driver, p, tx.AgentRowInstall()).Label(w.install).
+					Disabled(live.Of(func() bool {
+						return !s.host.HasControlBackendFor(s.target) || snap().ReqBusy || snap().Loading || !snap().State.CanInstallManaged
+					})).
+					OnClick(func() { s.runBinaryRPC(driver, "install", 15*time.Second) })
+			})
 		})
-	}
+	})
 }
 
-func (s *Controller) keepAgentsUpdatedRow(c *ui.Context, p kit.Palette, sid string) {
-	tx := s.host.Tx(c)
-	policy, interval := s.cliRuntimeUpdatePolicyForServer(sid)
-	if interval <= 0 {
-		interval = agentproto.DefaultBinaryCheckIntervalHours
-	}
-	on := policy != agentproto.BinaryUpdatePolicyManual
-	detail := tx.AgentsKeepUpdatedOn()
-	if !on {
-		detail = tx.AgentsKeepUpdatedOff()
-	}
-	kit.SettingsRow(c, p, tx.AgentsKeepUpdated(), detail, func() {
-		kit.SettingsSwitchKeyed(c.Key("agents-keep-updated"), &on).Label(tx.AgentsKeepUpdated()).OnChange(func() {
+func (s *page) keepAgentsUpdatedRow(p kit.Palette) {
+	tx := s.host.Tx()
+	on := live.Copy(func() bool {
+		policy, _ := s.cliRuntimeUpdatePolicyForServer(s.target)
+		return policy != agentproto.BinaryUpdatePolicyManual
+	})
+	kit.SettingsRow(p, tx.AgentsKeepUpdated(), func() string {
+		if on.Get() {
+			return tx.AgentsKeepUpdatedOn()
+		}
+		return tx.AgentsKeepUpdatedOff()
+	}, func() {
+		kit.SettingsSwitch(on).Key("agents-keep-updated").Label(tx.AgentsKeepUpdated()).OnChange(func() {
 			policy := agentproto.BinaryUpdatePolicyManual
-			if on {
+			if on.Peek() {
 				policy = agentproto.BinaryUpdatePolicyAuto
+			}
+			_, interval := s.cliRuntimeUpdatePolicyForServer(s.target)
+			if interval <= 0 {
+				interval = agentproto.DefaultBinaryCheckIntervalHours
 			}
 			s.ConfigureRuntimeUpdatePolicyForTargets(policy, interval)
 		})

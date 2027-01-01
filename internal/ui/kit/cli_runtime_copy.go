@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
@@ -120,10 +121,9 @@ func KongCLIErrorMessage(tx locales.Messages, st agentproto.KongCLICommandState,
 	}
 }
 
-func CodexBinBadge(c *ui.Context, _ Palette, label string, bg, fg ui.Color) {
-	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
-		Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(FontCaption).FontWeight(WeightMedium).TextColor(fg).SingleLine()
+func CodexBinBadge(_ Palette, label string, bg, fg s.Color) {
+	ui.Row().Style(s.Height(18), s.Padding(0, 6), s.Radius(5), s.Align(s.Center), s.NoShrink(true), s.Background(bg)).Children(func() {
+		ui.Text(label).Style(s.FontSize(FontCaption), s.FontWeight(s.Weight(WeightMedium)), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 
@@ -158,7 +158,7 @@ func CodexBinSourceLabel(tx locales.Messages, source string) string {
 	}
 }
 
-func CodexBinStatusDotColor(p Palette, st agentproto.ProviderBinaryState) ui.Color {
+func CodexBinStatusDotColor(p Palette, st agentproto.ProviderBinaryState) s.Color {
 	switch {
 	case st.ErrorKind != "" && st.ErrorKind != "cancelled" && !st.Installed:
 		return p.Danger

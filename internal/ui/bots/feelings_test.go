@@ -105,7 +105,9 @@ func TestFaceComesToRest(t *testing.T) {
 	ctl := New(app)
 	var face kit.BotFace
 	start := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
-	tt := ui.NewTesterWith(func(c *ui.Context) { face = ctl.Face(c, app.bots.All()[0]) }, 60, 60, ui.TesterOptions{Now: start})
+	tt := ui.NewTesterWith(func() {
+		ctl.ShowFace(func() agentchat.BotEntry { return app.bots.All()[0] }, func(f kit.BotFace) { face = f })
+	}, 60, 60, ui.TesterOptions{Now: start})
 	tt.Frame()
 	if want := start.Add(movesFor); !face.RestAt.Equal(want) {
 		t.Fatalf("it rests at %v, not %v", face.RestAt, want)
@@ -115,7 +117,6 @@ func TestFaceComesToRest(t *testing.T) {
 		t.Errorf("settling in sets it moving: mood %d until %v", face.Mood, face.RestAt)
 	}
 	app.now.Typing = true
-	tt.SetSize(61, 60)
 	tt.Frame()
 	if face.Mood != pixelart.BotListening || face.RestAt.Before(tt.Now()) {
 		t.Errorf("writing does not wake it: mood %d until %v", face.Mood, face.RestAt)

@@ -15,11 +15,14 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/netimage"
 
 	"kong/internal/genui/answerui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -69,89 +72,27 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 		return answerui.PreviewResult{}, err
 	}
 	warnings, console := answerui.Check(norm.Source)
-	sess := answerui.NewSession(previewHost{}, answerui.DefaultBudgets)
-	defer sess.Close()
-	sess.Update(norm.Source, false)
+	pg := newPreviewPage(norm)
+	defer pg.close()
+	pg.settle()
 
-	state := &State{}
-	var cut []string
-	var height float32
-	pictures := map[string]error{}
-	view := func(c *ui.Context) {
-		clear(pictures)
-		// The app's theme takes Kong's palette, as main.go sets it.
-		th := *c.Theme()
-		p := kit.Colors(th.Dark)
-		th.Accent, th.AccentHover, th.AccentPressed, th.AccentText, th.Focus = p.Accent, p.Accent, p.Accent, p.AccentOnSolid, p.Accent
-		th.Text, th.Surface, th.Background = p.Text, p.Pane, p.Canvas
-		c.SetTheme(&th)
-		tones := kit.AgentChatTones(1, &th, p)
-		snap := sess.Snapshot()
-		ui.Column(c.Key("page")).FillWidth().Background(p.Pane).Padding(previewPad).Children(func() {
-			col := ui.Column(c.Key("answer")).FillWidth().MinWidth(0).Gap(14)
-			if b := col.Bounds(); b.H > 0 {
-				height = b.H
-			}
-			col.Children(func() {
-				if snap.Render == nil {
-					return
-				}
-				Draw(c, View{
-					Host: previewHost{}, State: state, T: &th, P: p, Tones: tones, Tx: locales.In("en"),
-					MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(&th)}, Width: float32(norm.Width),
-					Surface: p.Pane, Scale: 1, KeyPfx: "pv",
-					OnFullscreen: func(string) {},
-					Dispatch:     func(id int, arg any) { sess.Dispatch(id, arg) },
-					Warn: func(w string) {
-						if !slices.Contains(cut, w) {
-							cut = append(cut, w)
-						}
-					},
-					Pictures: func(src string, came bool, err error) {
-						switch {
-						case came || !kit.IsWebAddress(src): // answerui.Check warns of the others
-						case err != nil:
-							pictures[src] = err
-						default:
-							pictures[src] = errPictureComing
-						}
-					},
-				}, snap.Render.Nodes)
-			})
-		})
-	}
-	tt := ui.NewTesterWith(view, norm.Width+2*previewPad, previewMaxHeight, ui.TesterOptions{Dark: norm.Dark})
-	// Layout settles over a few frames (sizes measured in one are used in
-	// the next), and animations end once the clock moves on.
-	for range 4 {
-		tt.Frame()
-	}
-	for start := time.Now(); picturesComing(pictures) && time.Since(start) < previewPictureWait; {
-		time.Sleep(20 * time.Millisecond)
-		tt.Frame()
-	}
-	tt.Advance(time.Second)
-	cut = nil
-	tt.Frame()
-	tt.Frame()
-
-	slices.Sort(cut)
-	warnings = append(warnings, cut...)
-	for _, src := range slices.Sorted(maps.Keys(pictures)) {
-		why := strings.ReplaceAll(strings.TrimPrefix(pictures[src].Error(), "netimage: "), src+": ", "")
+	warnings = append(warnings, slices.Sorted(maps.Keys(pg.cut))...)
+	for _, src := range slices.Sorted(maps.Keys(pg.pictures)) {
+		why := strings.ReplaceAll(strings.TrimPrefix(pg.pictures[src].Error(), "netimage: "), src+": ", "")
 		warnings = append(warnings, fmt.Sprintf("The picture %s did not load: %s.", src, why))
 	}
 	if warnings == nil {
 		warnings = []string{}
 	}
+	height := pg.answer.LayoutBounds().H
 	res := answerui.PreviewResult{
 		Available: true, Width: norm.Width, ContentHeight: int(height + 0.5),
 		Warnings: warnings, Console: console,
 	}
-	if int(height) > previewMaxHeight-2*previewPad {
-		res.Note = fmt.Sprintf("The block is %d tall; the screenshot shows its first %d.", int(height), previewMaxHeight-2*previewPad)
+	if room := previewMaxHeight - 2*previewPad; int(height) > room {
+		res.Note = fmt.Sprintf("The block is %d tall; the screenshot shows its first %d.", int(height), room)
 	}
-	shot, err := screenshot(tt.Image(), int(height)+2*previewPad)
+	shot, err := screenshot(pg.window.Image(), int(height)+2*previewPad)
 	if err != nil {
 		return answerui.PreviewResult{}, err
 	}
@@ -159,18 +100,105 @@ func Preview(req answerui.PreviewRequest) (answerui.PreviewResult, error) {
 	return res, nil
 }
 
-// errPictureComing is how a picture still on its way went, once the preview
-// stops waiting for it.
-var errPictureComing = fmt.Errorf("it took longer than %v", previewPictureWait)
+// previewPage is a window nobody sees, showing a block.
+type previewPage struct {
+	req    answerui.PreviewRequest
+	sess   *answerui.Session
+	window *ui.Tester
+	answer ui.Element
+	// cut are what the block says of its text cut short.
+	cut map[string]bool
+	// pictures are those from the web that did not come.
+	pictures map[string]error
+}
 
-func picturesComing(pictures map[string]error) bool {
-	for _, err := range pictures {
+func newPreviewPage(req answerui.PreviewRequest) *previewPage {
+	pg := &previewPage{req: req, cut: map[string]bool{}, pictures: map[string]error{}}
+	pg.sess = answerui.NewSession(previewHost{}, answerui.DefaultBudgets)
+	pg.sess.Update(req.Source, false)
+	pg.window = ui.NewTesterWith(func() {
+		kit.InLook(func() { kit.SetMotionContext(kit.MotionOff) }, pg.draw)
+	}, float32(req.Width+2*previewPad), previewMaxHeight, ui.TesterOptions{Dark: req.Dark})
+	return pg
+}
+
+func (pg *previewPage) close() {
+	pg.window.Close()
+	pg.sess.Close()
+}
+
+// settle waits for the block's pictures, and for its look to come to rest.
+func (pg *previewPage) settle() {
+	pg.window.Frame()
+	for start := time.Now(); pg.coming() && time.Since(start) < previewPictureWait; {
+		time.Sleep(20 * time.Millisecond)
+		pg.window.Frame()
+	}
+	pg.window.Advance(time.Second)
+}
+
+func (pg *previewPage) coming() bool {
+	for _, err := range pg.pictures {
 		if errors.Is(err, errPictureComing) {
 			return true
 		}
 	}
 	return false
 }
+
+func (pg *previewPage) draw() {
+	th, p := appTheme()
+	ui.Themed(th).Style(s.Width(s.Fill), s.Background(p.Pane), s.Padding(previewPad)).Children(func() {
+		pg.answer = ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(14)).Children(func() {
+			Draw(View{
+				Host: previewHost{}, T: th, P: p, Tones: kit.AgentChatTones(1, th, p), Tx: locales.In("en"),
+				MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(th)}, Width: live.Just(float32(pg.req.Width)),
+				Surface: p.Pane, Scale: 1, KeyPfx: "pv",
+				OnFullscreen: func(string) {},
+				Dispatch:     func(id int, arg any) { pg.sess.Dispatch(id, arg) },
+				Warn:         pg.warn,
+				Pictures:     pg.picture,
+			}, func() []answerui.Node {
+				if r := pg.sess.Snapshot().Render; r != nil {
+					return r.Nodes
+				}
+				return nil
+			})
+		})
+	})
+}
+
+// appTheme is the app's theme, which takes Kong's palette, as main.go sets it.
+func appTheme() (*ui.Theme, kit.Palette) {
+	th := *kit.Theme()
+	p := kit.Colors(th.Dark)
+	th.Accent, th.AccentHover, th.AccentPressed, th.AccentText, th.Focus = p.Accent, p.Accent, p.Accent, p.AccentOnSolid, p.Accent
+	th.Text, th.Surface, th.Background = p.Text, p.Pane, p.Canvas
+	return &th, p
+}
+
+func (pg *previewPage) warn(what string, on bool) {
+	if on {
+		pg.cut[what] = true
+	} else {
+		delete(pg.cut, what)
+	}
+}
+
+func (pg *previewPage) picture(src string, now *netimage.Picture) {
+	switch {
+	case now == nil || now.Source != nil || !kit.IsWebAddress(src): // answerui.Check warns of the others
+		delete(pg.pictures, src)
+	case now.Err != nil:
+		pg.pictures[src] = now.Err
+	default:
+		pg.pictures[src] = errPictureComing
+	}
+}
+
+// errPictureComing is how a picture still on its way went, once the preview
+// stops waiting for it.
+var errPictureComing = fmt.Errorf("it took longer than %v", previewPictureWait)
 
 // screenshot is the PNG of img's first h rows, the block and its margin.
 func screenshot(img *image.RGBA, h int) ([]byte, error) {
@@ -187,17 +215,13 @@ func screenshot(img *image.RGBA, h int) ([]byte, error) {
 // a preview is not in a conversation.
 type previewHost struct{}
 
-func (previewHost) Invalidate()                                  {}
-func (previewHost) HapticSelection(*ui.Context)                  {}
-func (previewHost) HapticSuccess(*ui.Context)                    {}
-func (previewHost) ControlSize(_ *ui.Context, b float32) float32 { return b }
-func (previewHost) GlideAnim() ui.Animation                      { return ui.Animation{} }
-func (previewHost) MotionDisabled(*ui.Context) bool              { return true }
-func (previewHost) FollowUp(string)                              {}
-func (previewHost) CardHeader(c *ui.Context, key, title, subtitle string, onFullscreen func()) {
-	p := kit.Colors(c.Theme().Dark)
-	DrawCardHeader(c, CardHeader{
-		P: p, Tones: kit.AgentChatTones(1, c.Theme(), p), Tx: locales.In("en"),
+func (previewHost) Invalidate()     {}
+func (previewHost) FollowUp(string) {}
+func (previewHost) CardHeader(key, title, subtitle string, onFullscreen func()) {
+	th := kit.Theme()
+	p := kit.Colors(th.Dark)
+	DrawCardHeader(CardHeader{
+		P: p, Tones: kit.AgentChatTones(1, th, p), Tx: locales.In("en"),
 		Key: key, Title: title, Subtitle: subtitle, OnFullscreen: onFullscreen,
 	})
 }

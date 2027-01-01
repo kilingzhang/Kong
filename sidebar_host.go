@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	roomui "kong/internal/ui/room"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
@@ -30,30 +32,18 @@ type sidebarHost struct {
 	a *app
 }
 
-func (h *sidebarHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
-func (h *sidebarHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *sidebarHost) IsDesktopPlatform() bool              { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *sidebarHost) UseTouchUI(c *ui.Context) bool        { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *sidebarHost) UsesPhoneSessionRoot() bool           { return h.a.wsCtrl().UsesPhoneSessionRoot() }
-func (h *sidebarHost) PhoneBottomDockActive() bool          { return h.a.wsCtrl().UsesPhoneSessionRoot() }
-func (h *sidebarHost) PhoneWorkspace() bool                 { return h.a.wsCtrl().NavA.PhoneWorkspace }
-func (h *sidebarHost) TouchControlSize(c *ui.Context, d float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, d)
-}
-func (h *sidebarHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *sidebarHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *sidebarHost) Material() int                      { return h.a.material }
-func (h *sidebarHost) SetMaterial(m int)                  { h.a.material = m }
-func (h *sidebarHost) Motion() int                        { return h.a.motion }
-func (h *sidebarHost) Viewport() kit.ViewportProfile      { return h.a.viewport }
-func (h *sidebarHost) EffectiveSidebarWidth(winW float32) float32 {
-	return h.a.wsCtrl().EffectiveSidebarWidth(winW)
-}
+func (h *sidebarHost) Tx() locales.Messages          { return h.a.tx() }
+func (h *sidebarHost) EffectiveLocale() string       { return h.a.currentLocale() }
+func (h *sidebarHost) IsDesktopPlatform() bool       { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *sidebarHost) UsesPhoneSessionRoot() bool    { return h.a.wsCtrl().UsesPhoneSessionRoot() }
+func (h *sidebarHost) PhoneWorkspace() bool          { return h.a.wsCtrl().NavA.PhoneWorkspace }
+func (h *sidebarHost) Material() int                 { return h.a.material }
+func (h *sidebarHost) SetMaterial(m int)             { h.a.material = m }
+func (h *sidebarHost) Viewport() kit.ViewportProfile { return h.a.viewport }
 func (h *sidebarHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }
 func (h *sidebarHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
-func (h *sidebarHost) CompactSidebarOpen() bool        { return h.a.wsCtrl().NavA.CompactSidebarOpen }
 func (h *sidebarHost) SetCompactSidebarOpen(open bool) { h.a.wsCtrl().NavA.CompactSidebarOpen = open }
 func (h *sidebarHost) SetPreferencesScheme(scheme int) { h.a.prefs.Interface.Scheme = scheme }
 func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
@@ -172,8 +162,8 @@ func (h *sidebarHost) ActiveGitBranchForProject(p agentproto.Project) (string, b
 func (h *sidebarHost) GitBranchCacheRev() uint64 {
 	return h.a.chatCtrl().GitBranchCacheRev()
 }
-func (h *sidebarHost) SyncPending(c *ui.Context, projectID string) bool {
-	return h.a.chatCtrl().AgentPendingOpActive(c, chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
+func (h *sidebarHost) SyncPending(projectID string) bool {
+	return h.a.chatCtrl().AgentPendingOpActive(chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
 }
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
 	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
@@ -230,14 +220,18 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
 	return h.a.chatCtrl().AgentSessionPreviewInfo(sessionID)
 }
-func (h *sidebarHost) RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
-	return h.a.chatCtrl().AgentPreviewMarkdown(c, t, sess, src, maxLines, textColor)
+func (h *sidebarHost) RenderSessionPreviewMarkdown(sess agentproto.Session, src string, maxLines int, textColor style.Color) ui.Element {
+	return ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+		h.a.chatCtrl().AgentPreviewMarkdown(sess, src, maxLines, textColor)
+	})
 }
-func (h *sidebarHost) RenderSessionTitleMarkdown(c *ui.Context, opts sidebarui.SessionTitleMarkdownOpts) ui.Element {
-	return h.a.chatCtrl().AgentSessionTitleMarkdown(c, chat.AgentSessionTitleMarkdownOpts{
-		Theme: opts.Theme, Session: opts.Session, Source: opts.Source,
-		FontSize: opts.FontSize, FontWeight: opts.FontWeight,
-		MaxLines: opts.MaxLines, TextColor: opts.TextColor,
+func (h *sidebarHost) RenderSessionTitleMarkdown(opts sidebarui.SessionTitleMarkdownOpts) ui.Element {
+	return ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+		h.a.chatCtrl().AgentSessionTitleMarkdown(chat.AgentSessionTitleMarkdownOpts{
+			Session: opts.Session, Source: live.Just(opts.Source),
+			FontSize: opts.FontSize, FontWeight: style.Weight(opts.FontWeight),
+			MaxLines: opts.MaxLines, TextColor: opts.TextColor,
+		})
 	})
 }
 
@@ -289,7 +283,7 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 		if e.Home == "" {
 			continue
 		}
-		tx := h.a.msg()
+		tx := h.a.tx()
 		r := sidebarui.RoomRow{Key: e.Key, Home: e.Home, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
 			Done: e.DoneCount(), Total: len(e.Tasks), ChangedMs: e.ChangedMs,
 			Waiting: h.a.roomUI().NeedsYou(e, tx), Status: h.a.roomUI().SidebarStatus(e, tx)}
@@ -339,7 +333,7 @@ func (h *sidebarHost) PaletteCacheKey() (windowCount, blockCount int, activeWinI
 
 func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 	wl := h.a.wsCtrl().EnsureLayout()
-	tx := h.a.msg()
+	tx := h.a.tx()
 	ws := sidebarui.PaletteWorkspaceState{
 		WindowCount:    len(wl.SessionWindows()),
 		BlockCount:     len(wl.Blocks),
@@ -680,13 +674,12 @@ func (h *sidebarHost) ConnectionsMonitorIndicator() sidebarui.ConnectionsIndicat
 	}
 	return ind
 }
-func (h *sidebarHost) RenderDevicesStatusPopover(c *ui.Context, p kit.Palette, anchor ui.Element, open *bool) {
-	h.a.subsystems.devices.RenderStatusPopover(c, p, anchor, open)
+func (h *sidebarHost) RenderDevicesStatusPopover(p kit.Palette, anchor ui.Element, open *ui.Signal[bool]) {
+	h.a.subsystems.devices.RenderStatusPopover(p, anchor, open)
 }
 func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().Open(localServerID, "") }
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }
-func (h *sidebarHost) DrainCreationMain()                { h.a.creation.DrainMain() }
 func (h *sidebarHost) OpenRemoteDesktop(chatID string)   { h.a.remoteDesktop().OpenForBlock(chatID) }
 func (h *sidebarHost) ResidentRemoteDesktops() []sidebarui.ResidentRemoteDesktopItem {
 	src := h.a.remoteDesktop().ResidentSessions()
@@ -766,7 +759,7 @@ func (h *sidebarHost) OpenFolderForWorkbench(serverID string) {
 	if !h.a.wsCtrl().IsDesktopPlatform() {
 		return
 	}
-	tx := h.a.msg()
+	tx := h.a.tx()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:            h.a.win,
@@ -798,11 +791,11 @@ func (h *sidebarHost) ConnectedRemoteHostsForWorkbench() []sidebarui.WorkbenchHo
 	}
 	return out
 }
-func (h *sidebarHost) OpenWorkspaceGitAction(c *ui.Context, chatID, action string) {
-	h.a.threadDetails().OpenWorkspaceGitAction(c, chatID, action)
+func (h *sidebarHost) OpenWorkspaceGitAction(chatID, action string) {
+	h.a.threadDetails().OpenWorkspaceGitAction(chatID, action)
 }
-func (h *sidebarHost) OpenWorkspaceBranchPopover(c *ui.Context, chatID string) {
-	h.a.threadDetails().OpenWorkspacePopover(c, chatID, "branches")
+func (h *sidebarHost) OpenWorkspaceBranchPopover(chatID string) {
+	h.a.threadDetails().OpenWorkspacePopover(chatID, "branches")
 }
 func (h *sidebarHost) StartSideChat(chatID string)        { h.a.companion().StartSideChat(chatID, "") }
 func (h *sidebarHost) ShowActionBlockedToast(t, r string) { h.a.shell().ActionBlockedToast(t, r) }
@@ -811,8 +804,8 @@ func (h *sidebarHost) QueueToast(kind, title, detail string) {
 }
 func (h *sidebarHost) ReopenOnboarding() { h.a.shell().ReopenOnboarding() }
 func (h *sidebarHost) StartScreensaver() { h.a.shell().StartScreensaver() }
-func (h *sidebarHost) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	h.a.shell().RenderSidebarUpdateButton(c, t, p, tx)
+func (h *sidebarHost) RenderSidebarUpdateButton(p kit.Palette) {
+	h.a.shell().RenderSidebarUpdateButton(p)
 }
 func (h *sidebarHost) OpenFeedbackDialog(hasPendingCrash bool) {
 	h.a.shell().OpenFeedbackDialogWithTrigger(hasPendingCrash, false, "sidebar")
@@ -822,20 +815,8 @@ func (h *sidebarHost) FeedbackState() (open bool, hasPendingCrash bool) {
 	return sh.Feedback.Open, sh.Feedback.Capture.PendingCrash != nil
 }
 
-func (h *sidebarHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenu(c, p, el, key, title, items)
-}
-func (h *sidebarHost) AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
-}
-func (h *sidebarHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
-}
-func (h *sidebarHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
-}
-func (h *sidebarHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
+func (h *sidebarHost) AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, build)
 }
 func (h *sidebarHost) RespondPendingQuick(req sidebarui.QuickRespondRequest) {
 	h.a.chatCtrl().AgentQuickRespondPending(req)
@@ -890,7 +871,7 @@ func (a *app) triggerSidebarPullRefresh() {
 
 	if len(targets) == 0 {
 		shelves.SidebarRefreshInFlight = false
-		shelves.SidebarRefresh.Refreshing = false
+		a.chatCtrl().State.SidebarShelves.SidebarRefreshing = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -934,7 +915,7 @@ func (a *app) triggerSidebarPullRefresh() {
 			// A newer pull owns the indicator; an older fetch must not clear it.
 			if a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq == seq {
 				a.chatCtrl().State.SidebarShelves.SidebarRefreshInFlight = false
-				a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
+				a.chatCtrl().State.SidebarShelves.SidebarRefreshing = false
 			}
 			a.invalidateAllWindows()
 		})

@@ -30,7 +30,7 @@ func TestBotsTodayScenes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
-			tx := s.a.msg()
+			tx := s.a.tx()
 			s.gw.Handle("agent.bots.today", func(context.Context, string, json.RawMessage) (any, error) {
 				return agentproto.BotTodayResult{
 					Running: 1,
@@ -123,7 +123,7 @@ func TestBotFaceScenes(t *testing.T) {
 			}
 			openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()...)
 			s.shot(t, "21-face-"+name)
-			patted, at := s.a.msg().BotsPatted("Assistant"), []int(nil)
+			patted, at := s.a.tx().BotsPatted("Assistant"), []int(nil)
 			for i, text := range s.tt.Texts() {
 				if text == patted {
 					at = append(at, i)
@@ -142,7 +142,7 @@ func TestBotFaceScenes(t *testing.T) {
 			}}
 			openDesktopBotChat(s.a, s.gw, s.tt, "t3", append(s.morning(), writes)...)
 			s.shot(t, "21-writes-"+name)
-			if texts := s.tt.Texts(); slices.ContainsFunc(texts, func(x string) bool { return strings.Contains(x, "He is com") }) || !s.tt.HasText(s.a.msg().BotsPresenceTyping()) {
+			if texts := s.tt.Texts(); slices.ContainsFunc(texts, func(x string) bool { return strings.Contains(x, "He is com") }) || !s.tt.HasText(s.a.tx().BotsPresenceTyping()) {
 				t.Fatalf("a half written answer shows: %q", texts)
 			}
 		})
@@ -182,7 +182,7 @@ func TestBotTripScenes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t, func(v *agentproto.BotView) { v.Mood, v.Awake, v.Folder = "excited", agentproto.BotAwake, folder })
-			tx := s.a.msg()
+			tx := s.a.tx()
 			took := func(id, file, path string) agentproto.TurnItem {
 				it := botUses(id, "bot_photo", "completed", map[string]any{"action": "take", "scene": "x"}, s.at(9, 6))
 				raw, _ := json.Marshal(map[string]any{"file": file, "path": path, "shown": true})
@@ -259,7 +259,7 @@ func TestBotVoiceScenes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t, func(v *agentproto.BotView) { v.Mood, v.Awake = "warm", agentproto.BotAwake })
-			tx := s.a.msg()
+			tx := s.a.tx()
 			mine := userWrites("t3-user", "I just got home. Long day.", s.at(21, 5))
 			mine.Media = []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalAudio, Path: note, Name: "voice-1-1.wav", DurationMs: 6000, MimeType: "audio/wav"}}
 			read := botShows("t3-voice", agentproto.BotEventVoice, s.at(21, 6), agentproto.BotEventDetail{

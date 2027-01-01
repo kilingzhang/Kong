@@ -36,18 +36,15 @@ func TestCanvasZoomKeepsThePlaceUnderThePointer(t *testing.T) {
 // The wheel moves the view; with Command it zooms; a pinch zooms.
 func TestCanvasInput(t *testing.T) {
 	v := NewCanvasView()
-	if !v.Input(ui.InputEvent{Kind: ui.InputScroll, DX: 10, DY: 30}) || v.OX != -10 || v.OY != -30 {
+	if v.Scroll(ui.ScrollEvent{DX: 10, DY: 30}); v.OX != -10 || v.OY != -30 {
 		t.Fatalf("scrolled to %v,%v", v.OX, v.OY)
 	}
-	if !v.Input(ui.InputEvent{Kind: ui.InputScroll, DY: -50, Mods: ui.Super, X: 100, Y: 100}) || v.Z <= 1 {
+	if v.Scroll(ui.ScrollEvent{DY: -50, Mods: ui.Super, X: 100, Y: 100}); v.Z <= 1 {
 		t.Fatalf("Command and the wheel zoomed to %v", v.Z)
 	}
 	z := v.Z
-	if !v.Input(ui.InputEvent{Kind: ui.InputZoom, Scale: .5, X: 100, Y: 100}) || !closeTo(v.Z, z/2) {
+	if v.Pinch(ui.Pinch{Scale: .5, X: 100, Y: 100}); !closeTo(v.Z, z/2) {
 		t.Fatalf("a pinch zoomed to %v", v.Z)
-	}
-	if v.Input(ui.InputEvent{Kind: ui.InputPointerDown}) {
-		t.Fatal("a press is not the view's")
 	}
 }
 

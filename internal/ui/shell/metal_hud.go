@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -22,12 +24,8 @@ var (
 
 // MetalHUDState tracks sampled GPU/UI performance metrics and HUD layout selection.
 type MetalHUDState struct {
-	LayoutSeg     int
 	MainEnabled   bool
 	AppliedLayout string
-	sampledAt     time.Time
-	sampledLayout string
-	sampled       ui.PerfMetrics
 }
 
 // MetalHUDSupported reports whether Kong can render its in-process performance HUD.
@@ -162,149 +160,146 @@ func (ctrl *Controller) SyncMetalHUDWindows() {
 	}
 }
 
-// SyncMetalPerfMonitor updates the UI context's frame performance monitor flag.
-func (ctrl *Controller) SyncMetalPerfMonitor(c *ui.Context) {
-	enabled := ctrl.host.IsDesktopPlatform() && MetalHUDSupported() && ctrl.host.Prefs().Developer.MetalHUD
-	ctrl.resolveMetalHUDMainState()
-	c.SetPerfMonitor(enabled)
+// showsHUD reports whether the window shows Kong's performance HUD.
+func (ctrl *Controller) showsHUD() bool {
+	return ctrl.host.IsDesktopPlatform() && MetalHUDSupported() && ctrl.host.Prefs().Developer.MetalHUD
 }
 
-// RenderMetalDebugHUD draws Kong's in-process Metal/UI performance overlay.
-func (ctrl *Controller) RenderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff float32) {
-	pr := ctrl.host.Prefs()
-	if !ctrl.host.IsDesktopPlatform() || !MetalHUDSupported() || !pr.Developer.MetalHUD {
-		return
-	}
-	rawPM := c.PerfMetrics()
-	layout := prefs.NormalizeMetalHUDLayout(pr.Developer.MetalHUDLayout)
-	now := c.Now()
-	const hudSampleInterval = 200 * time.Millisecond
-	if ctrl.MetalHUD.sampledAt.IsZero() ||
-		ctrl.MetalHUD.sampledLayout != layout ||
-		ctrl.MetalHUD.sampled.Backend != rawPM.Backend ||
-		(ctrl.MetalHUD.sampled.FPS == 0) != (rawPM.FPS == 0) ||
-		now.Sub(ctrl.MetalHUD.sampledAt) >= hudSampleInterval {
-		ctrl.MetalHUD.sampled = rawPM
-		ctrl.MetalHUD.sampledAt = now
-		ctrl.MetalHUD.sampledLayout = layout
-	}
-	pm := ctrl.MetalHUD.sampled
-	fgPrimary := ui.RGBA(255, 255, 255, 0.94)
-	fgMuted := ui.RGBA(255, 255, 255, 0.58)
-	emerald := ui.Hex("#34d399")
-	amber := ui.Hex("#fbbf24")
+// The performance HUD is dark whatever the theme.
+var (
+	hudText  = s.RGBA(255, 255, 255, 0.94)
+	hudMuted = s.RGBA(255, 255, 255, 0.58)
+	hudGood  = s.Hex("#34d399")
+	hudWarn  = s.Hex("#fbbf24")
+)
 
-	backendLabel, backendCol := "Metal", emerald
-	if pm.Backend == "Software" {
-		backendLabel, backendCol = tx.MetalHudSoftwareBackend(), amber
-	} else if pm.DeviceName != "" {
-		backendLabel = "Metal · " + pm.DeviceName
-	}
-
-	fpsText, fpsCol := fmt.Sprintf("%d fps", pm.FPS), fgPrimary
-	switch {
-	case pm.FPS == 0:
-		fpsCol = fgMuted
-	case pm.FPS < 20:
-		fpsCol = amber
-	}
-
-	if layout == prefs.MetalHUDLayoutFPS {
-		renderCompactMetalHUD(c, tx, topOff, pm.Backend, backendCol, fpsText, fpsCol)
-		return
-	}
-	renderFullMetalHUD(c, tx, topOff, pm, fullMetalHUDStyle{
-		backendLabel: backendLabel, backendCol: backendCol,
-		fpsText: fpsText, fpsCol: fpsCol,
-		fgPrimary: fgPrimary, fgMuted: fgMuted, amber: amber,
+// RenderMetalDebugHUD draws Kong's performance HUD, top below the window's top,
+// and has the window measure its frames while it shows.
+func (ctrl *Controller) RenderMetalDebugHUD(top func() float32) {
+	c, tx := ui.Current(), ctrl.host.Tx()
+	live.Sync(func() {
+		ctrl.resolveMetalHUDMainState()
+		c.SetPerfMonitor(ctrl.showsHUD())
 	})
-}
-
-type fullMetalHUDStyle struct {
-	backendLabel string
-	backendCol   ui.Color
-	fpsText      string
-	fpsCol       ui.Color
-	fgPrimary    ui.Color
-	fgMuted      ui.Color
-	amber        ui.Color
-}
-
-func renderCompactMetalHUD(c *ui.Context, tx locales.Messages, topOff float32, backend string, backendCol ui.Color, fpsText string, fpsCol ui.Color) {
-	ui.Column(c.Key("metal-debug-hud")).Absolute().Top(topOff).Right(10).MinWidth(116).
-		Padding(6, 10).Radius(9).IgnoreInput(true).
-		Background(ui.RGBA(0, 0, 0, 0.82)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
-		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-		shortLabel := "Metal"
-		if backend == "Software" {
-			shortLabel = tx.MetalHudSoftwareBackend()
-		}
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, shortLabel).Grow(1).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(backendCol).SingleLine()
-			ui.Text(c, fpsText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(fpsCol).SingleLine()
+	live.Show(ctrl.showsHUD, func() {
+		live.From(func() string { return prefs.NormalizeMetalHUDLayout(ctrl.host.Prefs().Developer.MetalHUDLayout) }, func(layout string) {
+			hud := metalHUD{tx: tx, now: c.PerfMetrics().Get}
+			box := ui.Column().Key("metal-debug-hud").IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(live.Of(top)), s.Right(10), s.Radius(9),
+				s.Background(s.RGBA(0, 0, 0, 0.82)), s.BorderWidth(0.5), s.BorderColor(s.RGBA(255, 255, 255, 0.14)),
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.5)}))
+			if layout == prefs.MetalHUDLayoutFPS {
+				box.Style(s.MinWidth(116), s.Padding(6, 10)).Children(hud.compact)
+				return
+			}
+			box.Style(s.Width(218), s.Padding(7, 10), s.Gap(3)).Children(hud.full)
 		})
 	})
 }
 
-func renderFullMetalHUD(c *ui.Context, tx locales.Messages, topOff float32, pm ui.PerfMetrics, st fullMetalHUDStyle) {
-	backendLabel, backendCol, fpsText, fpsCol := st.backendLabel, st.backendCol, st.fpsText, st.fpsCol
-	fgPrimary, fgMuted, amber := st.fgPrimary, st.fgMuted, st.amber
-	hz := pm.RefreshRate
-	hzText := "—"
-	if hz > 0 {
-		hzText = fmt.Sprintf("%.0f Hz", hz)
-	} else {
-		hz = 60
-	}
-	budget := time.Duration(float64(time.Second) / hz)
+// metalHUD tells what the frames of the window cost, as measured last.
+type metalHUD struct {
+	tx  locales.Messages
+	now func() ui.PerfMetrics
+}
 
-	resText := "—"
-	if pm.DrawableWidth > 0 && pm.DrawableHeight > 0 {
-		resText = fmt.Sprintf("%dx%d", pm.DrawableWidth, pm.DrawableHeight)
-	}
-	gpuText, gpuCol := formatMetalHUDDuration(pm.GPUTime, budget, fgPrimary, fgMuted, amber)
-	cpuText, cpuCol := formatMetalHUDDuration(pm.CPUTime, budget, fgPrimary, fgMuted, amber)
+// said is a word of the HUD in its color.
+type said struct {
+	text string
+	tone s.Color
+}
 
-	intervalText, intervalCol := tx.MetalHudIdle(), fgMuted
-	if pm.FrameInterval > 0 {
-		intervalText, intervalCol = formatMetalPerfMs(pm.FrameInterval), fgPrimary
-	}
-	issues := pm.SlowFrames + pm.DroppedFrames
-	issueCol := fgPrimary
-	if issues > 0 {
-		issueCol = amber
-	}
+func (h metalHUD) word(of func() said, attrs ...s.Attr) {
+	ui.Text(func() string { return of().text }).Style(s.FontSize(kit.FontCaption), s.FontFeatures("tnum"), s.SingleLine(true),
+		s.TextColor(func() s.Color { return of().tone })).Style(attrs...)
+}
 
-	ui.Column(c.Key("metal-debug-hud")).Absolute().Top(topOff).Right(10).Width(218).
-		Padding(7, 10).Gap(3).Radius(9).IgnoreInput(true).
-		Background(ui.RGBA(0, 0, 0, 0.82)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
-		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-		pair := func(left string, leftCol ui.Color, right string, rightCol ui.Color) {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, left).Grow(1).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
-				ui.Text(c, right).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(rightCol).SingleLine()
-			})
-		}
-		pair(backendLabel, backendCol, hzText, fgPrimary)
-		pair(resText, fgMuted, fpsText, fpsCol)
-		ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(ui.RGBA(255, 255, 255, 0.12))
-		pair(tx.MetalHudGPUTime(), fgMuted, gpuText, gpuCol)
-		pair(tx.MetalHudCPUTime(), fgMuted, cpuText, cpuCol)
-		pair(tx.MetalHudFrameInterval(), fgMuted, intervalText, intervalCol)
-		pair(tx.MetalHudFrames(), fgMuted, strconv.FormatUint(pm.TotalFrames, 10), fgPrimary)
-		pair(tx.MetalHudSlowDropped(), fgMuted, strconv.FormatUint(issues, 10), issueCol)
+// line is a line of the HUD, with a word at each end.
+func (h metalHUD) line(left, right func() said) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		h.word(left, s.Grow(1), s.Ellipsis("…"))
+		h.word(right, s.FontWeight(kit.WeightMedium))
 	})
 }
 
-func formatMetalHUDDuration(d, budget time.Duration, fgPrimary, fgMuted, amber ui.Color) (string, ui.Color) {
-	if d <= 0 {
-		return "—", fgMuted
+func (h metalHUD) backend() said {
+	switch m := h.now(); {
+	case m.Backend == "Software":
+		return said{h.tx.MetalHudSoftwareBackend(), hudWarn}
+	case m.DeviceName != "":
+		return said{"Metal · " + m.DeviceName, hudGood}
 	}
-	col := fgPrimary
-	if d > budget {
-		col = amber
+	return said{"Metal", hudGood}
+}
+
+func (h metalHUD) fps() said {
+	fps, tone := h.now().FPS, hudText
+	switch {
+	case fps == 0:
+		tone = hudMuted
+	case fps < 20:
+		tone = hudWarn
 	}
-	return formatMetalPerfMs(d), col
+	return said{fmt.Sprintf("%d fps", fps), tone}
+}
+
+func (h metalHUD) compact() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		h.word(func() said {
+			if b := h.backend(); h.now().Backend == "Software" {
+				return b
+			}
+			return said{"Metal", hudGood}
+		}, s.Grow(1), s.FontWeight(kit.WeightMedium))
+		h.word(h.fps, s.FontWeight(kit.WeightMedium))
+	})
+}
+
+func (h metalHUD) full() {
+	named := func(name string) func() said { return func() said { return said{name, hudMuted} } }
+	h.line(h.backend, func() said {
+		if hz := h.now().RefreshRate; hz > 0 {
+			return said{fmt.Sprintf("%.0f Hz", hz), hudText}
+		}
+		return said{"—", hudText}
+	})
+	h.line(func() said {
+		if m := h.now(); m.DrawableWidth > 0 && m.DrawableHeight > 0 {
+			return said{fmt.Sprintf("%dx%d", m.DrawableWidth, m.DrawableHeight), hudMuted}
+		}
+		return said{"—", hudMuted}
+	}, h.fps)
+	ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.MarginY(2), s.Background(s.RGBA(255, 255, 255, 0.12)))
+	h.line(named(h.tx.MetalHudGPUTime()), func() said { return h.took(h.now().GPUTime) })
+	h.line(named(h.tx.MetalHudCPUTime()), func() said { return h.took(h.now().CPUTime) })
+	h.line(named(h.tx.MetalHudFrameInterval()), func() said {
+		if d := h.now().FrameInterval; d > 0 {
+			return said{formatMetalPerfMs(d), hudText}
+		}
+		return said{h.tx.MetalHudIdle(), hudMuted}
+	})
+	h.line(named(h.tx.MetalHudFrames()), func() said { return said{strconv.FormatUint(h.now().TotalFrames, 10), hudText} })
+	h.line(named(h.tx.MetalHudSlowDropped()), func() said {
+		if n := h.now().SlowFrames + h.now().DroppedFrames; n > 0 {
+			return said{strconv.FormatUint(n, 10), hudWarn}
+		}
+		return said{"0", hudText}
+	})
+}
+
+// took tells a time, which is too long once it is more than the display takes to
+// refresh.
+func (h metalHUD) took(d time.Duration) said {
+	hz := h.now().RefreshRate
+	if hz <= 0 {
+		hz = 60
+	}
+	switch {
+	case d <= 0:
+		return said{"—", hudMuted}
+	case d > time.Duration(float64(time.Second)/hz):
+		return said{formatMetalPerfMs(d), hudWarn}
+	}
+	return said{formatMetalPerfMs(d), hudText}
 }
 
 func formatMetalPerfMs(d time.Duration) string {

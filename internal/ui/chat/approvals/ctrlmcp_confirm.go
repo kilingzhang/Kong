@@ -5,9 +5,11 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -124,135 +126,88 @@ func controlMCPConfirmationTitle(tx locales.Messages, req agentproto.PendingRequ
 	}
 }
 
-func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderCtx) {
-	dark, p, tones, surf, tx, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	toolName, ok := normalizeConfirmControlTool(req.ServerName, req.ToolNamespace, req.ToolName)
+// confirm asks before an agent deletes something of the user's, or gives itself
+// more rights.
+func (cd card) confirm() (yes, no func()) {
+	p, tones, tx, req := cd.p, cd.tones, cd.tx, cd.req
+	tool, ok := normalizeConfirmControlTool(req.ServerName, req.ToolNamespace, req.ToolName)
 	if !ok {
-		toolName = strings.ToLower(strings.TrimSpace(req.ToolName))
+		tool = strings.ToLower(strings.TrimSpace(req.ToolName))
 	}
 	args := parseControlMCPConfirmArgs(req.ToolArguments)
-	monoFont := ctrl.host.MonoFontFamily()
-	monoSmall := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-
-	confirmLabel := tx.AgentReqAllowOnce()
-	isDangerAction := false
-	switch toolName {
-	case "session_delete":
-		confirmLabel = tx.CtrlConfirmDeleteSessionsButton()
-		isDangerAction = true
-	case "schedule_delete":
-		confirmLabel = tx.CtrlConfirmDeleteScheduleButton()
-		isDangerAction = true
-	case "session_update":
-		confirmLabel = tx.CtrlConfirmRaiseModeButton()
-	case agentproto.CtrlMCPToolRemoteControl:
-		confirmLabel = tx.CtrlConfirmRemoteControlButton()
+	size := cd.host.ScaledCardMonoFont(kit.FontCaption)
+	chips := func(content func()) {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(content)
 	}
-
-	ui.Column(c.Key("req-ctrlmcp-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		ctrl.renderApprovalReason(c, rc, "req-ctrlmcp-reason-"+req.ID, kit.FontLabel)
-
-		switch toolName {
+	chip := func(ground, edge s.Color, text string, look ...s.Attr) {
+		ui.Box().Style(s.Padding(3, 8), s.Radius(6), s.Background(ground), s.BorderWidth(0.5), s.BorderColor(edge), s.NoShrink(true)).Children(func() {
+			ui.Text(text).Style(s.FontWeight(kit.WeightMedium), s.SingleLine(true)).Style(look...)
+		})
+	}
+	gone := func(id string) {
+		chip(p.DangerContainer, p.Danger.Alpha(0.28), id, s.Font(cd.mono), s.FontSize(size), s.TextColor(p.DangerOnContainer))
+	}
+	label, deletes := tx.AgentReqAllowOnce(), false
+	body(8, func() {
+		cd.reason(kit.FontLabel)
+		switch tool {
 		case agentproto.CtrlMCPToolRemoteControl:
-			ui.Text(c, tx.CtrlConfirmRemoteControlBody()).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).
-				TextColor(tones.Secondary).FillWidth().MinWidth(0)
-
+			label = tx.CtrlConfirmRemoteControlButton()
+			ui.Text(tx.CtrlConfirmRemoteControlBody()).Style(s.FontSize(cd.host.ScaledDocFont(kit.FontLabel)), s.TextColor(tones.Secondary), s.Width(s.Fill), s.MinWidth(0))
 		case "session_delete":
-			ids := confirmArgStringSlice(args, "session_ids")
-			if len(ids) > 0 {
-				ui.Row(c.Key("ctrlmcp-del-ids-"+req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					limit := min(len(ids), 6)
-					for i := 0; i < limit; i++ {
-						ui.Box(c.Key("ctrlmcp-del-id-"+strconv.Itoa(i))).Padding(3, 8).Radius(6).
-							Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.28)).Shrink(0).Children(func() {
-							ui.Text(c, ids[i]).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
-								TextColor(p.DangerOnContainer).SingleLine()
-						})
+			label, deletes = tx.CtrlConfirmDeleteSessionsButton(), true
+			if ids := confirmArgStringSlice(args, "session_ids"); len(ids) > 0 {
+				chips(func() {
+					for _, id := range ids[:min(len(ids), 6)] {
+						gone(id)
 					}
-					if len(ids) > limit {
-						ui.Box(c.Key("ctrlmcp-del-more")).Padding(3, 8).Radius(6).
-							Background(surf.SegmentTrackBg).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
-							ui.Text(c, "+"+strconv.Itoa(len(ids)-limit)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
-						})
+					if more := len(ids) - 6; more > 0 {
+						chip(cd.surf.SegmentTrackBg, tones.CardBorder, "+"+strconv.Itoa(more), s.FontSize(kit.FontCaption), s.FontWeight(s.Weight(400)), s.TextColor(tones.Secondary))
 					}
 				})
 			}
-			if forceWT, _ := args["force_worktree_cleanup"].(bool); forceWT {
-				ui.Row(c.Key("ctrlmcp-del-wt-warn-"+req.ID)).Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
-					kit.InfoIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-					ui.Text(c, tx.CtrlConfirmDeleteWorktreeWarn()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-						TextColor(p.WarningOnContainer).FillWidth().MinWidth(0)
+			if force, _ := args["force_worktree_cleanup"].(bool); force {
+				ui.Row().Style(s.Padding(4, 8), s.Radius(6), s.Gap(6), s.Align(s.Center),
+					s.Background(p.WarningContainer), s.BorderWidth(0.5), s.BorderColor(p.Warning.Alpha(0.32))).Children(func() {
+					kit.InfoIcon.StandardView(p.WarningOnContainer).Style(s.NoShrink(true))
+					ui.Text(tx.CtrlConfirmDeleteWorktreeWarn()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.WarningOnContainer), s.Width(s.Fill), s.MinWidth(0))
 				})
 			}
-
 		case "schedule_delete":
-			if taskID, _ := args["scheduled_task_id"].(string); strings.TrimSpace(taskID) != "" {
-				ui.Row(c.Key("ctrlmcp-sched-id-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
-					ui.Box(c).Padding(3, 8).Radius(6).
-						Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.28)).Shrink(0).Children(func() {
-						ui.Text(c, strings.TrimSpace(taskID)).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
-							TextColor(p.DangerOnContainer).SingleLine()
-					})
-				})
+			label, deletes = tx.CtrlConfirmDeleteScheduleButton(), true
+			if id, _ := args["scheduled_task_id"].(string); strings.TrimSpace(id) != "" {
+				chips(func() { gone(strings.TrimSpace(id)) })
 			}
-
 		case "session_update":
+			label = tx.CtrlConfirmRaiseModeButton()
 			if mode, _ := args["runtime_mode"].(string); strings.TrimSpace(mode) != "" {
-				ui.Row(c.Key("ctrlmcp-mode-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
-					ui.Box(c).Padding(3, 8).Radius(6).
-						Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
-						ui.Text(c, tx.CtrlConfirmTargetModeFmt(strings.TrimSpace(mode))).
-							FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.WarningOnContainer).SingleLine()
-					})
+				chips(func() {
+					chip(p.WarningContainer, p.Warning.Alpha(0.32), tx.CtrlConfirmTargetModeFmt(strings.TrimSpace(mode)), s.FontSize(kit.FontLabel), s.TextColor(p.WarningOnContainer))
 				})
 			}
 		}
-
-		ui.Row(c.Key("req-ctrlmcp-footer-"+req.ID)).FillWidth().Margin(3, 0, 0, 0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-			decBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "ctrlmcp-decline-" + req.ID, Label: tx.AgentReqDecline(),
-				Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-						Action:             "decline",
-						HandlerAttribution: "user",
-					})
-				},
-			}).Margin(0, 0, 0, -7)
-			decBtn.Children(func() {
-				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
-			})
-
-			ui.Box(c).Grow(1).MinWidth(4)
-
-			confirmBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "ctrlmcp-confirm-" + req.ID, Label: confirmLabel,
-				Primary: !isDangerAction, Danger: isDangerAction,
-				Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					if st != nil {
-						st.triggerBurst(c, disableMotion)
-					}
-					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-						Action:             "accept",
-						HandlerAttribution: "user",
-					})
-				},
-			})
-			confirmFg := p.AccentOnSolid
-			if isDangerAction {
-				confirmBtn.Background(p.Danger)
-				confirmFg = p.AccentOnSolid
-			}
-			confirmBtn.Children(func() {
-				ui.Text(c, confirmLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(confirmFg).SingleLine()
-				ctrl.renderReturnKeycap(c, rc)
+		yes = func() { cd.allow(agentproto.RequestDecision{Action: "accept"}) }
+		live.From(live.Of(cd.busy), func(busy bool) {
+			ui.Row().Style(s.Width(s.Fill), s.Margin(3, 0, 0, 0), s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+				kit.AgentReqActionButton(kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: cd.surf, Label: tx.AgentReqDecline(), Disabled: busy, OnClick: cd.decline,
+				}).Style(s.Margin(0, 0, 0, -7)).Children(func() {
+					ui.Text(tx.AgentReqDecline()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tones.Secondary), s.SingleLine(true))
+					cd.escapeKey()
+				})
+				ui.Box().Style(s.Grow(1), s.MinWidth(4))
+				btn := kit.AgentReqActionButton(kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: cd.surf, Label: label, Primary: !deletes, Danger: deletes, Disabled: busy, OnClick: yes,
+				}).Children(func() {
+					ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.AccentOnSolid), s.SingleLine(true))
+					cd.returnKey()
+				})
+				if deletes {
+					btn.Style(s.Background(p.Danger), s.Hover(s.Background(p.Danger)), s.Pressed(s.Background(p.Danger)))
+				}
+				cd.isPrimary(btn)
 			})
 		})
 	})
+	return yes, cd.decline
 }

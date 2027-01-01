@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -22,7 +25,7 @@ type OwnerArgs struct {
 	Owner agentproto.FlowOwner
 	// Fixed says that nothing can be started here, and Compact that the room
 	// is narrow: a line leaves out what it can do without.
-	Fixed, Compact bool
+	Fixed, Compact func() bool
 	// Fold says that the part is a line over a message box for each run that
 	// is under way. A line opens to the small map and the nodes, and keeps a
 	// node that asks in sight while it is shut. A run that is over leaves it.
@@ -113,9 +116,9 @@ func (d *pen) linkItems(e *agentchat.FlowEntry) []menuItem {
 }
 
 // linkTags are the same as tags in a row.
-func (d *pen) linkTags(c *ui.Context, e *agentchat.FlowEntry) {
+func (d *pen) linkTags(e *agentchat.FlowEntry) {
 	for _, l := range d.links(e) {
-		kit.LinkTag(c, l.key, d.p, l.icon, l.name, l.tip).Disabled(l.gone).OnClick(l.show)
+		kit.LinkTag(l.key, d.p, l.icon, l.name, l.tip).Disabled(l.gone).OnClick(l.show)
 	}
 }
 
@@ -188,80 +191,137 @@ func (ctl *Controller) lead(at shown, node string) {
 	ctl.host.ShowSide()
 }
 
-// RenderOwner draws what its owner shows of a Workflow: the run that is
-// under way as a small map and its nodes, the runs that are over as a line
-// each, and what hands the owner to a Workflow while none runs.
-func (ctl *Controller) RenderOwner(c *ui.Context, a OwnerArgs) {
-	var runs, over []*agentchat.FlowEntry
-	for _, e := range ctl.flows().Of(a.Owner.Kind, a.Owner.ID) {
+// partOf makes a part that shows the canvas of a run, nil while its home has not
+// sent it, and makes it anew once that is another.
+func (d *pen) partOf(id string, view func(b *board)) {
+	live.Sync(func() {
+		if e, ok := d.ctl.flows().Get(id); ok {
+			d.ctl.part(d.tx, e)
+		}
+	})
+	live.From(func() *board { return d.ctl.parts[id] }, func(b *board) {
+		if b == nil {
+			view(nil)
+			return
+		}
+		d.board(b, func() { view(b) })
+	})
+}
+
+// ofRun makes a part that shows where a run stands, and makes it anew once that
+// is another.
+func (d *pen) ofRun(id string, view func(e *agentchat.FlowEntry)) {
+	live.From(func() *agentchat.FlowEntry {
+		e, _ := d.ctl.flows().Get(id)
+		return e
+	}, func(e *agentchat.FlowEntry) {
+		if e != nil {
+			view(e)
+		}
+	})
+}
+
+// ownerRuns are the runs of an owner by their IDs: those under way, and those
+// that are over.
+func (ctl *Controller) ownerRuns(o agentproto.FlowOwner) (runs, over []*agentchat.FlowEntry) {
+	for _, e := range ctl.flows().Of(o.Kind, o.ID) {
 		if e.Over() {
 			over = append(over, e)
 		} else {
 			runs = append(runs, e)
 		}
 	}
+	return runs, over
+}
+
+// RenderOwner draws what its owner shows of a Workflow: the run that is
+// under way as a small map and its nodes, the runs that are over as a line
+// each, and what hands the owner to a Workflow while none runs.
+func (ctl *Controller) RenderOwner(a OwnerArgs) {
+	d := ctl.pen(a.Theme, a.Palette, a.Tx)
+	d.clock = live.Every(20*time.Second, nil)
 	if a.Fold {
-		if len(runs) > 0 {
-			ctl.pen(c, a.Theme, a.Palette, a.Tx).ownerFolds(c, a, runs)
-		}
+		d.ownerFolds(a)
 		return
 	}
-	var live *agentchat.FlowEntry
-	if len(runs) > 0 {
-		live = runs[0]
+	// going is the run under way, "" for none, and over the last that are over.
+	type runs struct {
+		going string
+		over  []string
+		fixed bool
 	}
-	if live == nil && len(over) == 0 && a.Fixed {
-		return
-	}
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	ui.Column(c.Key("flow-part")).FillWidth().Padding(20, 0, 0, 0).Shrink(0).Children(func() {
-		d.ownerHead(c, a, live)
-		switch {
-		case live != nil:
-			d.ownerRun(c, a, live)
-		case !a.Fixed:
-			d.ownerOffer(c, a)
+	live.From(func() (now runs) {
+		going, over := ctl.ownerRuns(a.Owner)
+		if now.fixed = a.Fixed(); len(going) > 0 {
+			now.going = going[0].ID
 		}
-		for i, e := range over[:min(ownerOver, len(over))] {
-			d.ownerOver(c, e)
-			if i == 0 && live == nil {
-				d.ownerMade(c, a, e)
+		for _, e := range over[:min(ownerOver, len(over))] {
+			now.over = append(now.over, e.ID)
+		}
+		return now
+	}, func(now runs) {
+		if now.going == "" && len(now.over) == 0 && now.fixed {
+			return
+		}
+		ui.Column().Style(wide, s.Padding(20, 0, 0, 0), stays).Children(func() {
+			d.ownerHead(a, now.going)
+			switch {
+			case now.going != "":
+				d.ownerRun(a, now.going)
+			case !now.fixed:
+				d.ownerOffer(a)
 			}
-		}
+			for i, id := range now.over {
+				d.ofRun(id, d.ownerOver)
+				if i == 0 && now.going == "" {
+					d.ownerMade(a, id)
+				}
+			}
+		})
 	})
 }
 
 // ownerHead heads the part: the Workflow that runs, how long it has, and
 // what can be done with all of it.
-func (d *pen) ownerHead(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
-	tx, ctl := d.tx, d.ctl
-	ui.Row(c.Key("head")).FillWidth().Height(28).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		d.line(c, tx.FlowTitle(), kit.FontLabel, kit.WeightStrong, d.tones.Secondary).Shrink(0)
-		if e == nil {
-			return
-		}
-		name := d.templateName(e)
-		if name == "" {
-			name = say(tx, e.Name)
-		}
-		d.line(c, name, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(1).MinWidth(0)
-		ui.Spacer(c)
-		if !ctl.flows().Reachable(e) {
-			d.line(c, tx.FlowHomeAway(ctl.host.ServerLabel(e.ServerID)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(1).MinWidth(0)
-			return
-		}
-		var words []string
-		if e.Round > 1 {
-			words = append(words, tx.FlowChipRound(e.Round))
-		}
-		if e.State == agentproto.FlowPaused {
-			words = append(words, tx.FlowRunPaused())
-		} else if !a.Compact && e.StartedAtMs > 0 {
-			words = append(words, d.took(d.now.UnixMilli()-e.StartedAtMs))
-		}
-		d.line(c, strings.Join(words, " · "), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Margin(0, 4, 0, 0).Shrink(0)
-		d.ownerActs(c, a, e)
+func (d *pen) ownerHead(a OwnerArgs, id string) {
+	tx := d.tx
+	ui.Row().Style(wide, s.Height(28), s.Padding(0, 4, 0, 10), s.Gap(6), middle, stays).Children(func() {
+		d.line(tx.FlowTitle(), kit.FontLabel, kit.WeightStrong, d.tones.Secondary).Style(stays)
+		d.ofRun(id, func(e *agentchat.FlowEntry) {
+			d.line(cmp.Or(d.templateName(e), say(tx, e.Name)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(gives)
+			ui.Spacer()
+			if d.ownerAway(e) {
+				return
+			}
+			var words []string
+			if e.Round > 1 {
+				words = append(words, tx.FlowChipRound(e.Round))
+			}
+			lasts := live.Just("")
+			switch {
+			case e.State == agentproto.FlowPaused:
+				words = append(words, tx.FlowRunPaused())
+			case e.StartedAtMs > 0:
+				lasts = d.lasts(e.StartedAtMs)
+			}
+			d.line(func() string {
+				if last := lasts(); last != "" && !a.Compact() {
+					return strings.Join(append(slices.Clone(words), last), " · ")
+				}
+				return strings.Join(words, " · ")
+			}, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits, s.Margin(0, 4, 0, 0), stays)
+			d.ownerActs(a, e)
+		})
 	})
+}
+
+// ownerAway says that the home of a run cannot be reached, where that is so.
+func (d *pen) ownerAway(e *agentchat.FlowEntry) bool {
+	if live.Read(func() bool { return d.ctl.flows().Reachable(e) }) {
+		return false
+	}
+	d.line(d.tx.FlowHomeAway(d.ctl.host.ServerLabel(e.ServerID)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(gives)
+	return true
 }
 
 // doRun does something to all of a run.
@@ -275,16 +335,16 @@ func (ctl *Controller) doRun(tx locales.Messages, id, what string) {
 
 // ownerActs are what can be done with all of a run from its owner: pause or
 // go on, and a menu with its canvas and its end.
-func (d *pen) ownerActs(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
+func (d *pen) ownerActs(a OwnerArgs, e *agentchat.FlowEntry) {
 	tx, ctl, id := d.tx, d.ctl, e.ID
 	do := func(what string) func() { return func() { ctl.doRun(tx, id, what) } }
 	if e.State == agentproto.FlowPaused {
-		d.iconButton(c, "resume", playIcon, 24, 11, tx.FlowResume(), d.tones.Secondary).OnClick(do(agentproto.FlowDoResume))
+		d.iconButton("resume", playIcon, 24, 11, tx.FlowResume(), d.tones.Secondary).OnClick(do(agentproto.FlowDoResume))
 	} else {
-		d.iconButton(c, "pause", pauseIcon, 24, 11, tx.FlowPause(), d.tones.Tertiary).OnClick(do(agentproto.FlowDoPause))
+		d.iconButton("pause", pauseIcon, 24, 11, tx.FlowPause(), d.tones.Tertiary).OnClick(do(agentproto.FlowDoPause))
 	}
-	more := d.iconButton(c, "more", moreIcon, 24, 0, tx.FlowMore(), d.tones.Tertiary)
-	d.menu(c, more, "flow-part:"+a.Place+":"+a.Owner.ID, tx.FlowTitle(), func() []menuItem {
+	more := d.iconButton("more", moreIcon, 24, 0, tx.FlowMore(), d.tones.Tertiary)
+	d.menu(more, "flow-part:"+a.Place+":"+a.Owner.ID, tx.FlowTitle(), func() []menuItem {
 		return []menuItem{
 			{icon: &kit.WorkflowIcon, label: tx.FlowPhoneCanvas(), run: func() { ctl.showRun(id, "") }},
 			{line: true},
@@ -307,25 +367,32 @@ func sortFolds(runs []*agentchat.FlowEntry) {
 	})
 }
 
-// ownerFolds are the runs under way over a message box, a line each. What finds no room is one
-// more line that leads to the Workflow side.
-func (d *pen) ownerFolds(c *ui.Context, a OwnerArgs, runs []*agentchat.FlowEntry) {
-	sortFolds(runs)
-	shown := runs[:min(ownerFolds, len(runs))]
-	ui.Column(c.Key("flow-lines")).FillWidth().Gap(4).Shrink(0).Children(func() {
-		for _, e := range shown {
-			d.ownerFold(c, a, e)
+// ownerFolds are the runs under way over a message box, a line each. What finds
+// no room is one more line that leads to the Workflow side.
+func (d *pen) ownerFolds(a OwnerArgs) {
+	shown := live.Memo(func() []string {
+		runs, _ := d.ctl.ownerRuns(a.Owner)
+		sortFolds(runs)
+		ids := make([]string, len(runs))
+		for i, e := range runs {
+			ids[i] = e.ID
 		}
-		if rest := len(runs) - len(shown); rest > 0 {
-			word := d.tx.FlowOwnerMore(rest)
-			more := ui.ButtonBase(c.Key("flow-more")).Height(kit.TouchReach(c, 24)).Padding(0, 10).Radius(8).AlignSelf(ui.Start).KeepFocus().FocusRing(false).Label(word)
-			if more.Pressed() || kit.TouchHover(c, more) {
-				more.Background(d.p.Text.Alpha(.04))
-			}
-			more.OnClick(d.ctl.host.ShowSide).Children(func() {
-				d.line(c, word, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
+		return ids
+	})
+	live.Show(func() bool { return len(shown()) > 0 }, func() {
+		ui.Column().Style(wide, s.Gap(4), stays).Children(func() {
+			live.Each(func() []string { return shown()[:min(ownerFolds, len(shown()))] }, func(id string) string { return id }, func(id string, _ func() string) { d.ownerFold(a, id) })
+			live.From(func() int { return len(shown()) - ownerFolds }, func(rest int) {
+				if rest <= 0 {
+					return
+				}
+				word := d.tx.FlowOwnerMore(rest)
+				ui.ButtonBase().Key("flow-more").Style(s.Height(kit.TouchReach(24)), s.Padding(0, 10), s.Radius(8), s.AlignSelf(s.Start), lit(s.Background(d.p.Text.Alpha(.04)))).
+					KeepFocus().FocusRing(false).Label(word).OnClick(d.ctl.host.ShowSide).Children(func() {
+					d.line(word, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
+				})
 			})
-		}
+		})
 	})
 }
 
@@ -338,105 +405,118 @@ func (d *pen) lineName(e *agentchat.FlowEntry) string {
 	return say(d.tx, e.Name)
 }
 
+// foldLine is what that line of a run says.
+type foldLine struct {
+	name string
+	told
+	// asks says that the user can answer it here.
+	asks bool
+}
+
+func (d *pen) foldLine(id string) foldLine {
+	e, ok := d.ctl.flows().Get(id)
+	if !ok {
+		return foldLine{}
+	}
+	now := foldLine{name: d.lineName(e)}
+	now.words, now.tone = d.runWords(e)
+	if b := d.ctl.parts[id]; b != nil && b.run != nil {
+		if now.asks = b.asks && d.ctl.flows().Reachable(e); now.asks {
+			now.words = d.asksWords(b)
+		} else {
+			now.words = b.lineWords(d, now.words)
+		}
+	}
+	return now
+}
+
 // ownerFold is a run that is under way as one line over a message box:
 // which Workflow, where it stands, and what can be done with all of it. A
 // press opens it to the small map and the nodes. While it is shut, what the
 // run asks shows under it.
-func (d *pen) ownerFold(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
+func (d *pen) ownerFold(a OwnerArgs, id string) {
 	tx, ctl := d.tx, d.ctl
-	key := a.Place + ":" + e.ID
-	open := ctl.unfolded[key]
-	name := d.lineName(e)
-	words, tone := d.runWords(e)
-	b := ctl.part(tx, e)
-	asks := b != nil && b.asks && ctl.flows().Reachable(e)
-	if asks {
-		words = d.asksWords(b)
-	} else if b != nil {
-		words = b.lineWords(d, words)
-	}
-	ui.Column(c.Key("flow-line:"+e.ID)).FillWidth().Padding(2, 4).Radius(12).Shrink(0).
-		Background(d.p.Text.Alpha(.028)).Border(.5, d.p.Text.Alpha(.09)).Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-			fold := ui.ButtonBase(c.Key("fold")).Grow(1).Basis(0).MinWidth(0).Height(kit.TouchReach(c, 30)).Padding(0, 6).Radius(8).Gap(7).
-				Justify(ui.Start).AlignItems(ui.Center).KeepFocus().FocusRing(false).Label(tx.FlowTitle() + " " + name)
-			if fold.Pressed() || kit.TouchHover(c, fold) {
-				fold.Background(d.p.Text.Alpha(.04))
-			}
-			fold.OnClick(func() {
+	key := a.Place + ":" + id
+	open := live.Of(func() bool { return ctl.unfolded[key] })
+	line := live.Memo(func() foldLine { return d.foldLine(id) })
+	ui.Column().Style(wide, s.Padding(2, 4), s.Radius(12), stays, s.Background(d.p.Text.Alpha(.028)), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.09))).Children(func() {
+		ui.Row().Style(wide, s.Gap(2), middle, stays).Children(func() {
+			ui.ButtonBase().Key("fold").Style(takesRest, s.Height(kit.TouchReach(30)), s.Padding(0, 6), s.Radius(8), s.Gap(7), s.Justify(s.Start), middle, lit(s.Background(d.p.Text.Alpha(.04)))).
+				KeepFocus().FocusRing(false).Label(func() string { return tx.FlowTitle() + " " + line().name }).Expanded(open).OnClick(func() {
+				if ctl.unfolded[key] {
+					delete(ctl.unfolded, key)
+					return
+				}
 				if ctl.unfolded == nil {
 					ctl.unfolded = map[string]bool{}
 				}
-				if ctl.unfolded[key] = !open; open {
-					delete(ctl.unfolded, key)
+				ctl.unfolded[key] = true
+			}).Children(func() {
+				d.ofRun(id, d.runMark)
+				d.line(tx.FlowTitle(), kit.FontLabel, kit.WeightStrong, d.tones.Secondary).Style(stays)
+				d.line(func() string { return line().name }, kit.FontLabel, kit.WeightMedium, d.p.Text).Style(gives)
+				d.line(func() string { return line().words }, kit.FontLabel, kit.WeightRegular, func() s.Color { return line().tone }).Style(takesRest, digits)
+				ui.Show(open, func() {
+					downIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+				}, func() {
+					goIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+				})
+			})
+			d.ofRun(id, func(e *agentchat.FlowEntry) {
+				if !d.ownerAway(e) {
+					d.ownerActs(a, e)
 				}
 			})
-			fold.Children(func() {
-				d.runMark(c, e)
-				d.line(c, tx.FlowTitle(), kit.FontLabel, kit.WeightStrong, d.tones.Secondary).Shrink(0)
-				d.line(c, name, kit.FontLabel, kit.WeightMedium, d.p.Text).Shrink(1).MinWidth(0)
-				d.line(c, words, kit.FontLabel, kit.WeightRegular, tone).Grow(1).Basis(0).MinWidth(0).FontFeatures("tnum")
-				mark := goIcon
-				if open {
-					mark = downIcon
-				}
-				mark.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-			})
-			if !ctl.flows().Reachable(e) {
-				d.line(c, tx.FlowHomeAway(ctl.host.ServerLabel(e.ServerID)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(1).MinWidth(0).Margin(0, 6, 0, 0)
-				return
-			}
-			d.ownerActs(c, a, e)
 		})
-		if open {
+		live.Show(open, func() {
 			// Over a message box the whole of a long Workflow scrolls in a
 			// room of its own, so that the chat keeps most of the pane.
-			ui.Scroll(c.Key("all")).FillWidth().MaxHeight(ownerFoldH).Shrink(0).Children(func() {
-				ui.Column(c.Key("col")).FillWidth().Padding(2, 2, 4, 2).Children(func() { d.ownerRun(c, a, e) })
+			ui.ScrollView().Style(wide, s.MaxHeight(ownerFoldH), stays).Children(func() {
+				ui.Column().Style(wide, s.Padding(2, 2, 4, 2)).Children(func() { d.ownerRun(a, id) })
 			})
-		}
-		if !asks {
-			return
-		}
-		o := askPlace{place: a.Place, w: a.W - 33, chat: true, foot: true}
-		if !open {
-			ui.Scroll(c.Key("asks")).FillWidth().MaxHeight(ownerFoldH).Shrink(0).Children(func() {
-				ui.Box(c.Key("col")).FillWidth().Padding(2, 12, 2, 12).Children(func() { d.question(c, b, o) })
+		})
+		d.partOf(id, func(b *board) {
+			if !live.Read(func() bool { return line().asks }) || b == nil || !b.asks {
+				return
+			}
+			o := askPlace{place: a.Place, w: live.Read(a.W) - 33, chat: true, foot: true}
+			live.Show(func() bool { return !open() }, func() {
+				ui.ScrollView().Style(wide, s.MaxHeight(ownerFoldH), stays).Children(func() {
+					ui.Box().Style(wide, s.Padding(2, 12, 2, 12)).Children(func() { d.question(b, o) })
+				})
 			})
-		}
-		// The answers stay in sight below a long plan.
-		q := ctl.questionOf(b)
-		ui.Column(c.Key("answers")).FillWidth().Padding(8, 12, 10, 12).Gap(10).Shrink(0).Children(func() {
-			d.questionAnswers(c, b, o, q, q.reply(a.Place))
+			// The answers stay in sight below a long plan.
+			q := ctl.questionOf(b)
+			ui.Column().Style(wide, s.Padding(8, 12, 10, 12), s.Gap(10), stays).Children(func() {
+				d.questionAnswers(b, o, q, q.reply(a.Place))
+			})
 		})
 	})
 }
 
 // ownerLine is the button that a line of the part is.
-func (d *pen) ownerLine(c *ui.Context, key, label string) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(kit.TouchReach(c, ownerRowH)).Padding(0, 10).Radius(8).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
+func (d *pen) ownerLine(key, label string) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(wide, s.Height(kit.TouchReach(ownerRowH)), s.Padding(0, 10), s.Radius(8), s.Gap(9), s.Justify(s.Start), middle, stays).
 		KeepFocus().FocusRing(false).Label(label)
-	if row.Pressed() || kit.TouchHover(c, row) {
-		row.Background(d.p.Text.Alpha(.04))
-	}
+	row.Style(lit(s.Background(d.p.Text.Alpha(.04))))
 	return row
 }
 
 // ownerOffer is the line that hands a task to a Workflow.
-func (d *pen) ownerOffer(c *ui.Context, a OwnerArgs) {
+func (d *pen) ownerOffer(a OwnerArgs) {
 	word := d.tx.FlowHandOver()
-	d.ownerLine(c, "hand-over", word).OnClick(func() { d.ctl.host.StartTask(a.Owner.ID) }).Children(func() {
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { playIcon.DrawView(c, 11, d.p.Accent, sfsymbols.Medium, true) })
-		d.line(c, word, kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(0)
-		if !a.Compact {
-			d.line(c, d.tx.FlowHandOverHint(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Basis(0).MinWidth(0)
-		}
+	d.ownerLine("hand-over", word).OnClick(func() { d.ctl.host.StartTask(a.Owner.ID) }).Children(func() {
+		d.mark(16, 16, playIcon, 11, d.p.Accent)
+		d.line(word, kit.FontBody, kit.WeightMedium, d.p.Text).Style(stays)
+		live.Show(func() bool { return !a.Compact() }, func() {
+			d.line(d.tx.FlowHandOverHint(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(takesRest)
+		})
 	})
 }
 
 // ownerOver is a run that is over, as a line: the Workflow it ran, how it
 // ended, and when. A press shows it on the Workflow side.
-func (d *pen) ownerOver(c *ui.Context, e *agentchat.FlowEntry) {
+func (d *pen) ownerOver(e *agentchat.FlowEntry) {
 	name := d.templateName(e)
 	if name == "" {
 		name = say(d.tx, e.Name)
@@ -448,76 +528,65 @@ func (d *pen) ownerOver(c *ui.Context, e *agentchat.FlowEntry) {
 		}
 	}
 	id := e.ID
-	d.ownerLine(c, "over:"+id, name).OnClick(func() { d.ctl.showRun(id, "") }).Children(func() {
-		d.runMark(c, e)
-		d.line(c, name, kit.FontBody, kit.WeightMedium, d.tones.Secondary).Shrink(1).MinWidth(40)
-		d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Basis(0).MinWidth(0)
-		ui.Row(c.Key("age")).Width(ownerAgeW).Shrink(0).Justify(ui.End).Children(func() {
-			d.line(c, d.ago(max(e.EndedAtMs, e.UpdatedAtMs)), kit.FontCaption, kit.WeightRegular, d.side.Meta).FontFeatures("tnum")
+	d.ownerLine("over:"+id, name).OnClick(func() { d.ctl.showRun(id, "") }).Children(func() {
+		d.runMark(e)
+		d.line(name, kit.FontBody, kit.WeightMedium, d.tones.Secondary).Style(s.Shrink(1), s.MinWidth(40))
+		d.line(words, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(takesRest)
+		ui.Row().Style(s.Width(ownerAgeW), stays, s.Justify(s.End)).Children(func() {
+			d.line(d.age(max(e.EndedAtMs, e.UpdatedAtMs)), kit.FontCaption, kit.WeightRegular, d.side.Meta).Style(digits)
 		})
 	})
 }
 
 // ownerRun is the run that is under way: its small map, then its nodes in
 // the order the work takes.
-func (d *pen) ownerRun(c *ui.Context, a OwnerArgs, e *agentchat.FlowEntry) {
-	b := d.ctl.part(d.tx, e)
-	if b == nil {
-		// Its home has not sent it yet: where it stands is known already.
-		words, tone := d.runWords(e)
-		id := e.ID
-		d.ownerLine(c, "run:"+id, words).OnClick(func() { d.ctl.showRun(id, "") }).Children(func() {
-			d.runMark(c, e)
-			d.line(c, words, kit.FontBody, kit.WeightMedium, tone).Grow(1).Basis(0).MinWidth(0)
-		})
-		return
-	}
-	if !b.sized || !b.placed {
-		c.Invalidate() // the map measures and places the nodes; the order follows
-	}
-	if b.pausedWhy() {
-		d.whyPaused(c, b).Background(d.p.Text.Alpha(.035))
-	}
-	d.ownerMap(c, a, b)
-	var order []*node
-	for _, n := range b.inOrder() {
-		if !n.small() {
-			order = append(order, n)
+func (d *pen) ownerRun(a OwnerArgs, id string) {
+	d.partOf(id, func(b *board) {
+		if b == nil {
+			// Its home has not sent it yet: where it stands is known already.
+			d.ofRun(id, func(e *agentchat.FlowEntry) {
+				words, tone := d.runWords(e)
+				d.ownerLine("run:"+id, words).OnClick(func() { d.ctl.showRun(id, "") }).Children(func() {
+					d.runMark(e)
+					d.line(words, kit.FontBody, kit.WeightMedium, tone).Style(takesRest)
+				})
+			})
+			return
 		}
-	}
-	for i, n := range order {
-		d.ownerNode(c, a, b, n, i == len(order)-1)
-	}
+		d.mapped(b)
+		if b.pausedWhy() {
+			d.whyPaused(b).Style(s.Background(d.p.Text.Alpha(.035)))
+		}
+		d.ownerMap(a, b)
+		order := slices.DeleteFunc(b.inOrder(), (*node).small)
+		for i, n := range order {
+			d.ownerNode(a, b, n, i == len(order)-1)
+		}
+	})
 }
 
 // ownerMap is all of the run's drawing, small. A press opens its canvas.
-func (d *pen) ownerMap(c *ui.Context, a OwnerArgs, b *board) {
-	id, h := b.key.run, ownerMapH
-	if a.Compact {
-		h = 84
-	}
-	card := ui.ButtonBase(c.Key("map")).FillWidth().Height(h).Margin(2, 0, 6, 0).Radius(12).Shrink(0).Clip().FocusRing(false).Label(d.tx.FlowPhoneCanvas()).
-		Background(d.p.Text.Alpha(.028)).Border(.5, d.p.Text.Alpha(.09))
-	if card.Pressed() || kit.TouchHover(c, card) {
-		card.Background(d.p.Text.Alpha(.05))
-	}
-	card.OnClick(func() { d.ctl.showRun(id, "") })
-	card.Children(func() {
-		ui.Box(c.Key("ink")).Absolute().Fill().IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) { d.drawMap(p, r, b, true) })
-		ui.Row(c.Key("open")).Absolute().Right(10).Top(8).Gap(2).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-			d.line(c, d.tx.FlowOwnerCanvas(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
-			goIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+func (d *pen) ownerMap(a OwnerArgs, b *board) {
+	id := b.key.run
+	ui.ButtonBase().Key("map").Style(wide, s.Height(ownerMapH), s.When(a.Compact, s.Height(84)), s.Margin(2, 0, 6, 0), s.Radius(12), stays, s.Overflow(s.Clip), s.Background(d.p.Text.Alpha(.028)), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.09)), lit(s.Background(d.p.Text.Alpha(.05)))).
+		FocusRing(false).Label(d.tx.FlowPhoneCanvas()).OnClick(func() { d.ctl.showRun(id, "") }).Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), wide, s.Height(s.Fill)).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) { d.drawMap(p, r, b, true) })
+		ui.Row().Style(s.Position(s.Absolute), s.Right(10), s.Top(8), s.Gap(2), middle).IgnoreInput(true).Children(func() {
+			d.line(d.tx.FlowOwnerCanvas(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
+			goIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
 		})
 	})
 }
 
 // ownerMark is the mark of where a node stands in the run.
-func (d *pen) ownerMark(c *ui.Context, b *board, n *node) {
-	ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
-		mark := func(svg *ui.SVG, size float32, tone ui.Color) { ui.Image(c, svg).Size(size, size).TextColor(tone) }
+func (d *pen) ownerMark(b *board, n *node) {
+	ui.Box().Style(square(16, 16)).Children(func() {
+		mark := func(svg *ui.SVG, size float32, tone s.Color) {
+			ui.Image(svg).Style(s.Width(size), s.Height(size), s.TextColor(tone))
+		}
 		switch b.state(n) {
 		case agentproto.FlowNodeRunning:
-			kit.RenderPixelOrbitSpinner(c, 12, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
+			kit.RenderPixelOrbitSpinner(12, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
 		case agentproto.FlowNodeAsking:
 			mark(askMark, 16, d.st.Pending)
 		case agentproto.FlowNodeIdle, stateHeld:
@@ -537,51 +606,51 @@ func (d *pen) ownerMark(c *ui.Context, b *board, n *node) {
 // ownerWords is the line beside a node's name: what it asks, what it waits
 // for, or what came of it. A node the run has not reached says nothing. asks
 // says that its question stands under it.
-func (d *pen) ownerWords(b *board, n *node, asks bool) (string, ui.Color) {
+func (d *pen) ownerWords(b *board, n *node, asks bool) told {
 	if asks {
-		return d.asksWords(b), d.st.Pending.Mix(d.p.Text, .35)
+		return told{d.asksWords(b), d.st.Pending.Mix(d.p.Text, .35)}
 	}
 	switch b.state(n) {
 	case agentproto.FlowNodeRunning:
-		return b.doing(d, n), d.tones.Secondary
+		return told{b.doing(d, n), d.tones.Secondary}
 	case stateHeld:
-		return d.tx.FlowRunPaused(), d.tones.Secondary
+		return told{d.tx.FlowRunPaused(), d.tones.Secondary}
 	case agentproto.FlowNodeAsking:
+		words := b.waitWords(n, d)
 		if n.Kind == agentproto.FlowNodeAsk && n.Work != "" {
-			return plainLine(say(d.tx, n.Work)), d.st.Pending.Mix(d.p.Text, .35)
+			words = plainLine(say(d.tx, n.Work))
+		} else if w := b.asked(n); w != nil {
+			words = plainLine(kit.FlowWhy(d.tx, w.Text))
 		}
-		if w := b.asked(n); w != nil {
-			return plainLine(kit.FlowWhy(d.tx, w.Text)), d.st.Pending.Mix(d.p.Text, .35)
-		}
-		return b.waitWords(n, d), d.st.Pending.Mix(d.p.Text, .35)
+		return told{words, d.st.Pending.Mix(d.p.Text, .35)}
 	case agentproto.FlowNodeIdle:
-		return b.waitWords(n, d), d.tones.Secondary
+		return told{b.waitWords(n, d), d.tones.Secondary}
 	case agentproto.FlowNodeFailed:
-		return b.result(n, d), d.st.Pending.Mix(d.p.Text, .45)
+		return told{b.result(n, d), d.st.Pending.Mix(d.p.Text, .45)}
 	case agentproto.FlowNodeDone, agentproto.FlowNodeKept, agentproto.FlowNodeStale:
-		return b.result(n, d), d.tones.Tertiary
+		return told{b.result(n, d), d.tones.Tertiary}
 	case agentproto.FlowNodePassed:
-		return d.tx.FlowSkippedHere(), d.tones.Tertiary
+		return told{d.tx.FlowSkippedHere(), d.tones.Tertiary}
 	case agentproto.FlowNodeOff:
-		return d.tx.FlowLeftOut(), d.tones.Tertiary
+		return told{d.tx.FlowLeftOut(), d.tones.Tertiary}
 	}
-	return "", d.tones.Tertiary
+	return told{}
 }
 
 // ownerNode is a node of the run as a line: where it stands, its name, a few
 // words, who does it, and how long it took. A node that asks has its question
 // under it. A press shows the node on the canvas of the run.
-func (d *pen) ownerNode(c *ui.Context, a OwnerArgs, b *board, n *node, last bool) {
+func (d *pen) ownerNode(a OwnerArgs, b *board, n *node, last bool) {
 	name, id, run := say(d.tx, n.Name), n.ID, b.key.run
-	h := kit.TouchReach(c, ownerRowH)
+	h := kit.TouchReach(ownerRowH)
 	asks := b.asks && b.ask.Node == n.ID && d.ctl.flows().Reachable(b.entry)
-	ui.Column(c.Key("node:" + id)).FillWidth().Shrink(0).Children(func() {
+	ui.Column().Key("node:"+id).Style(wide, stays).Children(func() {
 		if !last {
 			// The line that joins the marks of the nodes.
-			ui.Box(c.Key("rail")).Absolute().Left(17.5).Top(h/2 + 10).Bottom(-(h/2 - 10)).Width(1).Background(d.p.Text.Alpha(.12)).IgnoreInput(true)
+			ui.Box().Style(s.Position(s.Absolute), s.Left(17.5), s.Top(h/2+10), s.Bottom(-(h/2 - 10)), s.Width(1), s.Background(d.p.Text.Alpha(.12))).IgnoreInput(true)
 		}
-		d.ownerLine(c, "open", name).OnClick(func() { d.ctl.showRun(run, id) }).Children(func() {
-			d.ownerMark(c, b, n)
+		d.ownerLine("open", name).OnClick(func() { d.ctl.showRun(run, id) }).Children(func() {
+			d.ownerMark(b, n)
 			tone := d.p.Text
 			switch n.state {
 			case agentproto.FlowNodeTodo, agentproto.FlowNodeStale:
@@ -589,38 +658,40 @@ func (d *pen) ownerNode(c *ui.Context, a OwnerArgs, b *board, n *node, last bool
 			case agentproto.FlowNodePassed, agentproto.FlowNodeOff:
 				tone = d.tones.Tertiary
 			}
-			d.line(c, name, kit.FontBody, kit.WeightMedium, tone).Shrink(1).MinWidth(48)
-			ui.Box(c.Key("note")).Grow(1).Shrink(1000).MinWidth(0).Children(func() {
-				if words, tone := d.ownerWords(b, n, asks); words != "" {
-					d.line(c, words, kit.FontLabel, kit.WeightRegular, tone)
-				}
+			d.line(name, kit.FontBody, kit.WeightMedium, tone).Style(s.Shrink(1), s.MinWidth(48))
+			ui.Box().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0)).Children(func() {
+				live.From(func() told { return d.ownerWords(b, n, asks) }, func(now told) {
+					if now.words != "" {
+						d.line(now.words, kit.FontLabel, kit.WeightRegular, now.tone)
+					}
+				})
 			})
-			if n.round > 1 && !a.Compact {
-				d.line(c, d.tx.FlowChipRound(n.round), kit.FontCaption, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
+			if n.round > 1 && !live.Read(a.Compact) {
+				d.line(d.tx.FlowChipRound(n.round), kit.FontCaption, kit.WeightRegular, d.side.Meta).Style(digits, stays)
 			}
-			d.nodeFace(c, b, n, 16)
-			ui.Row(c.Key("age")).Width(ownerAgeW).Shrink(0).Justify(ui.End).Children(func() {
+			d.nodeFace(b, n, 16)
+			ui.Row().Style(s.Width(ownerAgeW), stays, s.Justify(s.End)).Children(func() {
 				v := n.visit
 				if v == nil || v.EnteredMs <= 0 {
 					return
 				}
-				tone, weight, till := d.side.Meta, kit.WeightRegular, v.LeftMs
+				tone, weight, took := d.side.Meta, kit.WeightRegular, live.Just(d.took(v.LeftMs-v.EnteredMs))
+				if v.LeftMs <= 0 {
+					took = d.lasts(v.EnteredMs)
+				}
 				if n.state == agentproto.FlowNodeRunning {
 					tone, weight = d.st.Running, kit.WeightMedium
 				}
-				if till <= 0 {
-					till = d.now.UnixMilli()
-				}
-				d.line(c, d.took(till-v.EnteredMs), kit.FontCaption, weight, tone).FontFeatures("tnum")
+				d.line(took, kit.FontCaption, s.Weight(weight), tone).Style(digits)
 			})
 		})
 		if asks {
-			in, room := ownerIn, a.W
+			in, room := ownerIn, live.Read(a.W)
 			if a.Fold {
 				room -= 13 // the frame of the line it is opened under
 			}
-			ui.Box(c.Key("say")).FillWidth().Padding(2, 10, 10, in).Shrink(0).Children(func() {
-				d.question(c, b, askPlace{place: a.Place, w: room - in - 10, chat: a.Fold, foot: a.Fold})
+			ui.Box().Style(wide, s.Padding(2, 10, 10, in), stays).Children(func() {
+				d.question(b, askPlace{place: a.Place, w: room - in - 10, chat: a.Fold, foot: a.Fold})
 			})
 		}
 	})

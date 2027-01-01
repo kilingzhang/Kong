@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // saveItems are the ways to save the file on screen to the device in hand, also
@@ -20,47 +20,27 @@ func (ex *Controller) saveItems(fp *filePreviewPane) []kit.ActionSheetItem {
 	return ex.host.FileSaveItems(kit.NormalizeServerID(fp.serverID), fp.path)
 }
 
-func addSaveItems(menu *ui.Menu, items []kit.ActionSheetItem) {
+func listItems(menu *ui.Menu, items []kit.ActionSheetItem) {
 	for _, item := range items {
-		if menu.Item(item.Label).Chosen() {
-			item.Run()
+		menu.Item(item.Label).OnClick(item.Run)
+	}
+}
+
+// saveButton is a button that saves the file: at once where there is one way
+// to, and else from a menu. It shows only for a file that can be saved. button
+// makes it with the name of that way, or a name for all of them.
+func (d *preview) saveButton(key string, button func(name string) ui.Element) {
+	live.From(func() int { return len(d.ex.saveItems(d.fp)) }, func(ways int) {
+		switch ways {
+		case 0:
+		case 1:
+			button(d.ex.saveItems(d.fp)[0].Label).OnClick(func() {
+				if items := d.ex.saveItems(d.fp); len(items) > 0 {
+					items[0].Run()
+				}
+			})
+		default:
+			d.menu(button(d.tx.SaveFileDownload()), key, d.tx.SaveFileDownload(), func() []kit.ActionSheetItem { return d.ex.saveItems(d.fp) })
 		}
-	}
-}
-
-// saveMenuItems are saveItems for the menu of the bar.
-func (ex *Controller) saveMenuItems(fp *filePreviewPane) []filePreviewOverflowItem {
-	var items []filePreviewOverflowItem
-	for _, item := range ex.saveItems(fp) {
-		items = append(items, filePreviewOverflowItem{label: item.Label, run: item.Run})
-	}
-	return items
-}
-
-// renderSaveAction is the bar's button that saves the file: at once where there
-// is one way to, and else from a menu.
-func (ex *Controller) renderSaveAction(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	key, items := "fp-save-copy-"+blockID, ex.saveMenuItems(fp)
-	switch len(items) {
-	case 0:
-	case 1:
-		kit.LeafAction(c, p, p.Muted, key, kit.SaveIcon, items[0].label, items[0].run)
-	default:
-		btn := ex.previewMenuButton(c, p, key, kit.SaveIcon, tx.SaveFileDownload())
-		ex.attachPreviewMenu(c, p, btn, key, tx.SaveFileDownload(), items)
-	}
-}
-
-// renderSaveButton offers to save the file where the view shows nothing of it.
-func (ex *Controller) renderSaveButton(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	key, items := "fp-save-shown-"+blockID, ex.saveMenuItems(fp)
-	if len(items) == 0 {
-		return
-	}
-	btn := kit.PreviewShellButton(c, p, key, kit.SaveIcon, tx.SaveFileDownload())
-	if len(items) == 1 {
-		btn.OnClick(items[0].run)
-		return
-	}
-	ex.attachPreviewMenu(c, p, btn, key, tx.SaveFileDownload(), items)
+	})
 }

@@ -3,6 +3,7 @@ package creation
 import (
 	"context"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -33,7 +34,7 @@ type fakeHost struct {
 	savedSnapPath    string
 	activities       []string
 	cleared          []string
-	agentMarkdown    func(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+	agentMarkdown    func(opts AgentMarkdownOpts) ui.Element
 }
 
 func newFakeHost() *fakeHost {
@@ -71,8 +72,7 @@ func (f *fakeHost) CallLocalNode(ctx context.Context, method string, params, out
 
 func (f *fakeHost) RunOnMain(fn func())                                     { fn() }
 func (f *fakeHost) ConnectServerAsync()                                     {}
-func (f *fakeHost) Tx(*ui.Context) locales.Messages                         { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                                   { return locales.In("en") }
+func (f *fakeHost) Tx() locales.Messages                                    { return locales.In("en") }
 func (f *fakeHost) InvalidateAllWindows()                                   { f.invalidated++ }
 func (f *fakeHost) RecordLocalMutationAgentIndex(*agentproto.IndexSnapshot) {}
 func (f *fakeHost) SwitchToWorkspaceSession(string, string)                 {}
@@ -100,19 +100,19 @@ func (f *fakeHost) AllowQuitAndExit()                    { f.allowedQuit++ }
 func (f *fakeHost) AgentSurfaces(_ *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaceSpec{PopoverBg: p.SurfaceRaised, PopoverBorder: p.Border}
 }
-func (f *fakeHost) ChatTones(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Color, ui.Color) {
+func (f *fakeHost) ChatTones(_ *ui.Theme, p kit.Palette) (s.Color, s.Color, s.Color) {
 	return p.Muted, p.Muted, p.Border
 }
-func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                                 { return true }
-func (f *fakeHost) HD2DEnergyScale(*ui.Context) float32                                 { return 1 }
-func (f *fakeHost) MonoFontFamily() string                                              { return "monospace" }
-func (f *fakeHost) ScaledCardMonoFont(base float32) float32                             { return base }
-func (f *fakeHost) RenderNoticeBanner(*ui.Context, kit.Palette, string, string, string) {}
-func (f *fakeHost) StyleTrayFieldSurface(*ui.Context, ui.Element, bool, kit.Palette)    {}
-func (f *fakeHost) RenderPopoverActionButton(*ui.Context, PopoverButtonOpts)            {}
-func (f *fakeHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+func (f *fakeHost) PillMotionDisabled() bool                               { return true }
+func (f *fakeHost) HD2DEnergyScale() float32                               { return 1 }
+func (f *fakeHost) MonoFontFamily() string                                 { return "monospace" }
+func (f *fakeHost) ScaledCardMonoFont(base float32) float32                { return base }
+func (f *fakeHost) RenderNoticeBanner(kit.Palette, string, string, string) {}
+func (f *fakeHost) StyleTrayFieldSurface(ui.Element, bool, kit.Palette)    {}
+func (f *fakeHost) RenderPopoverActionButton(PopoverButtonOpts)            {}
+func (f *fakeHost) RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element {
 	if f.agentMarkdown != nil {
-		return f.agentMarkdown(c, opts)
+		return f.agentMarkdown(opts)
 	}
-	return ui.Text(c, opts.Source)
+	return ui.Text(opts.Source)
 }

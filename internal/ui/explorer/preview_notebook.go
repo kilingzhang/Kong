@@ -4,13 +4,15 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+
 	"kong/internal/previewfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
-	"kong/locales"
 )
 
 type (
@@ -18,154 +20,118 @@ type (
 	notebookUIState     = previewfmt.NotebookUIState
 )
 
-const (
-	notebookPreviewMaxText  = previewfmt.NotebookMaxText
-	notebookPreviewMaxImage = previewfmt.NotebookMaxImage
-)
-
 func parseNotebookPreview(text string) *notebookPreviewData { return previewfmt.ParseNotebook(text) }
 
-type notebookPreviewViewArgs struct {
-	t        *ui.Theme
-	p        kit.Palette
-	tx       locales.Messages
-	blockID  string
-	serverID string
-	path     string
-	data     *notebookPreviewData
-	state    *notebookUIState
-}
-
-func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPreviewViewArgs) {
-	t, p, tx, blockID, serverID, path, data, state :=
-		args.t, args.p, args.tx, args.blockID, args.serverID, args.path, args.data, args.state
-	if data == nil || len(data.Cells) == 0 {
-		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
-		return
-	}
-	if state == nil {
-		return
-	}
-	// Keep notebook options independent of the pane's standalone Markdown state.
-	remoteFS := ex.host.UsesGatewayFS(serverID)
-	nbDir := kit.RemotePathDir(path)
-	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
-		Font: ex.host.UIFontFamily(), CodeFont: ex.host.MonoFontFamily(), FontSize: ex.host.ContentFontSize(), LineHeight: ex.host.ProseLineHeight(),
-	}, LoadImage: ex.host.NewMarkdownImageLoader(serverID, nbDir, remoteFS)}
-	ex.host.ConfigureMarkdownMediaBlock(&options, serverID, blockID, nbDir, remoteFS, nil)
-	nbServices := c.Services()
-	ex.host.ConfigureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
-	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
-		sc := ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
-		scViewH := kit.ScrollViewH(c, sc)
-		sc.Children(func() {
-			nbCol := ui.Column(c.Key("fp-notebook-col-" + blockID)).FillWidth().MinWidth(0).Padding(13).Gap(13).Selectable()
-			ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), nbCol)
-			nbCol.Children(func() {
-				sectionY := float32(13)
-				if data.Title != "" {
-					ui.Text(c, data.Title).Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-					sectionY += 32
+// notebook shows the cells of a notebook with what they put out.
+func (d *preview) notebook() {
+	p, tx, fp := d.p, d.tx, d.fp
+	live.View(func() {
+		data := live.Which(func() *notebookPreviewData { return fp.richView.notebookData })
+		if data == nil || len(data.Cells) == 0 {
+			kit.RenderFilePreviewEmptyCard(p, kit.FileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
+			return
+		}
+		opts := d.notebookMarkdown()
+		// The title, when there is one, is a row above the first cell.
+		const title = -1
+		var rows []int
+		if data.Title != "" {
+			rows = append(rows, title)
+		}
+		for i := range data.Cells {
+			rows = append(rows, i)
+		}
+		ui.Column().Key("fp-notebook-"+d.id).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+			list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				if i == title {
+					ui.Text(data.Title).Style(d.uiFont(), s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Muted))
+					return
 				}
-				renderCell := func(cellIdx int) {
-					cell := data.Cells[cellIdx]
-					key := "fp-notebook-cell-" + blockID + strconv.Itoa(cell.Index)
-					ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(8).Children(func() {
-						kind := tx.FilePreviewNotebookRaw()
-						switch cell.Kind {
-						case "code":
-							kind = tx.FilePreviewNotebookCode()
-						case "markdown":
-							kind = tx.FilePreviewNotebookMarkdown()
-						}
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, strconv.Itoa(cell.Index)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary)
-							kit.RenderToolCardBadge(c, p.SurfaceSubtle, p.Border, p.Muted, kind, false)
-						})
-						ui.Box(c.Key(key+"-source")).FillWidth().MinWidth(0).Padding(13).Radius(8).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-							if cell.Kind == "markdown" {
-								workbench.RenderMarkdown(c, cell.Source, &options, false)
-							} else {
-								ex.renderNotebookCode(c, t, p, cell.Source, data.Language)
-							}
-						})
-						for i, output := range cell.Outputs {
-							tone := p.Muted
-							bg := p.SurfaceSubtle
-							if output.Error {
-								tone = p.Danger
-								bg = p.Danger.Alpha(0.06)
-							}
-							ui.Column(c.Key(key+"-output-"+strconv.Itoa(i))).FillWidth().MinWidth(0).Padding(13).Gap(8).Radius(8).Background(bg).Border(0.5, p.Border).Children(func() {
-								ui.Text(c, tx.FilePreviewNotebookOutput()).Font(ex.host.UIFontFamily()).FontSize(kit.FontCaption).TextColor(tone)
-								if output.Text != "" {
-									ui.Text(c, output.Text).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(tone)
-								}
-								if output.Image != nil {
-									w, h := ui.ImageSize(output.Image)
-									dispW, dispH := kit.FitMediaBoxSize(w, h, 640, 460)
-									img := ui.Image(c, output.Image).Radius(8).Fit(ui.Contain)
-									if dispW > 0 && dispH > 0 {
-										img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(w / h)
-									} else {
-										img.MaxWidthPercent(100).MaxHeight(460)
-									}
-								}
-							})
-						}
-					})
-				}
-				if len(data.Cells) > 16 {
-					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
-						CacheKey:  "nb-vchunk-" + blockID,
-						KeySig:    path + "-" + strconv.Itoa(len(data.Cells)),
-						Total:     len(data.Cells),
-						ChunkSize: 4,
-						Scroll:    &state.Scroll,
-						ListY:     sectionY,
-						ViewH:     scViewH,
-						Gap:       13,
-						FillWidth: true,
-						EstRowH: func(cellIdx int) float32 {
-							cell := data.Cells[cellIdx]
-							lines := max(1, strings.Count(cell.Source, "\n")+1)
-							h := float32(60) + float32(min(lines, 40))*18
-							for _, o := range cell.Outputs {
-								if o.Text != "" {
-									h += float32(36) + float32(min(strings.Count(o.Text, "\n")+1, 20))*17
-								}
-								if o.Image != nil {
-									h += 220
-								}
-							}
-							return min(h, 1200)
-						},
-						RenderRow: renderCell,
-					})
-				} else {
-					for idx := range data.Cells {
-						renderCell(idx)
-					}
-				}
-			})
+				d.notebookCell(data, i, opts)
+			}).EstimatedRowHeight(180).RowStyle(s.PaddingBottom(13)).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Padding(13, 13, 0, 13))
+			d.reads(list.Key("fp-notebook-scroll-"+d.id).TrackScroll(fp.richView.notebookUI.Scroll), "file")
+			ui.Text(tx.FilePreviewStatusCells(len(data.Cells))).Style(d.uiFont(), s.FontSize(kit.FontCaption), s.TextColor(p.Tertiary), s.Padding(5, 13), s.NoShrink(true))
 		})
-		ui.Text(c, tx.FilePreviewStatusCells(len(data.Cells))).Font(ex.host.UIFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).Padding(5, 13)
 	})
 }
 
-func (ex *Controller) renderNotebookCode(c *ui.Context, t *ui.Theme, p kit.Palette, source, language string) {
-	extension := map[string]string{"python": "py", "javascript": "js", "typescript": "ts", "julia": "jl", "ruby": "rb", "rust": "rs", "bash": "sh", "shell": "sh"}[strings.ToLower(language)]
-	if extension == "" {
-		extension = strings.ToLower(language)
+// notebookMarkdown is how the written cells look.
+func (d *preview) notebookMarkdown() *markdown.Options {
+	host, server, dir := d.ex.host, d.fp.serverID, kit.RemotePathDir(d.fp.path)
+	remote := host.UsesGatewayFS(server)
+	theme := &markdown.Theme{
+		Font: host.UIFontFamily(), CodeFont: host.MonoFontFamily(), FontSize: host.ContentFontSize(), LineHeight: host.ProseLineHeight(),
+		Headings: markdown.DefaultTheme(d.t).Headings,
 	}
-	lang := editor.LanguageFor("cell." + extension)
-	theme := kit.AppEditorTheme(t, p)
-	var lexState uint64
-	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		for _, line := range strings.Split(source, "\n") {
-			spans, next := kit.TokenizeLine(lang, theme, lexState, line, p.Text)
-			lexState = next
-			ui.RichText(c, spans...).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).LineHeight(1.5).MinWidth(0)
+	kit.HeadingLines(theme)
+	opts := &markdown.Options{Theme: theme, LoadImage: host.NewMarkdownImageLoader(server, dir, remote)}
+	host.ConfigureMarkdownMediaBlock(opts, server, d.id, dir, remote, nil)
+	host.ConfigureMarkdownRichTokens(opts)
+	return opts
+}
+
+func (d *preview) notebookCell(data *notebookPreviewData, i int, opts *markdown.Options) {
+	p, tx, cell := d.p, d.tx, data.Cells[i]
+	box := func(bg s.Color) ui.Element {
+		return ui.Column().Style(s.MinWidth(0), s.Padding(13), s.Gap(8), s.Radius(8), s.Background(bg), s.BorderWidth(0.5), s.BorderColor(p.Border))
+	}
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		kind := tx.FilePreviewNotebookRaw()
+		switch cell.Kind {
+		case "code":
+			kind = tx.FilePreviewNotebookCode()
+		case "markdown":
+			kind = tx.FilePreviewNotebookMarkdown()
+		}
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Text(strconv.Itoa(cell.Index)).Style(d.monoFont(), s.FontSize(kit.FontCaption), s.TextColor(p.Tertiary))
+			kit.RenderToolCardBadge(p.SurfaceSubtle, p.Border, p.Muted, kind, false)
+		})
+		box(p.SurfaceSubtle).Children(func() {
+			if cell.Kind == "markdown" {
+				workbench.ShowMarkdown(func() string { return cell.Source }, opts)
+			} else {
+				d.notebookCode(cell.Source, data.Language)
+			}
+		})
+		for _, out := range cell.Outputs {
+			tone, bg := p.Muted, p.SurfaceSubtle
+			if out.Error {
+				tone, bg = p.Danger, p.Danger.Alpha(0.06)
+			}
+			box(bg).Children(func() {
+				ui.Text(tx.FilePreviewNotebookOutput()).Style(d.uiFont(), s.FontSize(kit.FontCaption), s.TextColor(tone))
+				if out.Text != "" {
+					ui.Text(out.Text).Style(d.monoFont(), s.FontSize(kit.FontLabel), s.LineHeight(1.5), s.TextColor(tone))
+				}
+				if out.Image == nil {
+					return
+				}
+				w, h := ui.ImageSize(out.Image)
+				img := ui.Image(func() ui.ImageSource { return out.Image }).Fit(ui.Contain).Style(s.Radius(8), s.MaxWidth(s.Percent(100)), s.MaxHeight(460), s.AlignSelf(s.Start))
+				if showW, showH := kit.FitMediaBoxSize(w, h, 640, 460); showW > 0 && showH > 0 {
+					img.Style(s.Width(showW), s.Height(s.Auto), s.MaxHeight(showH), s.AspectRatio(w/h))
+				}
+			})
+		}
+	})
+}
+
+// notebookLanguages are the endings of files in the languages that notebooks
+// name.
+var notebookLanguages = map[string]string{
+	"python": "py", "javascript": "js", "typescript": "ts", "julia": "jl", "ruby": "rb", "rust": "rs", "bash": "sh", "shell": "sh",
+}
+
+func (d *preview) notebookCode(source, language string) {
+	language = strings.ToLower(language)
+	lang := editor.LanguageFor("cell." + kit.FirstNonEmptyString(notebookLanguages[language], language))
+	theme, state := kit.AppEditorTheme(d.t, d.p), uint64(0)
+	ui.Column().Style(s.MinWidth(0)).Children(func() {
+		for text := range strings.SplitSeq(source, "\n") {
+			var spans []ui.Span
+			spans, state = kit.TokenizeLine(lang, theme, state, text, d.p.Text)
+			ui.Spans(spans).Style(d.monoFont(), s.FontSize(kit.FontLabel), s.LineHeight(1.5), s.MinWidth(0))
 		}
 	})
 }

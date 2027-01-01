@@ -64,7 +64,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 	a.prefs.Interface.FollowUpBehavior = "queue" // this test covers the queued path
 	h.pump(a, tt)
 	pv := a.chatCtrl().State.EnsurePaneView(blockID)
-	tx := a.msg()
+	tx := a.tx()
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Check 中文")
 
@@ -76,8 +76,8 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 			t.Fatal("missing target composer")
 		}
 		x, y := to.Bounds.X+to.Bounds.W/2, to.Bounds.Y+to.Bounds.H/2
-		tt.Press(from.X+from.W/2, from.Y+from.H/2)
-		tt.Move(x, y)
+		tt.Press(ui.Point{X: from.X + from.W/2, Y: from.Y + from.H/2}, 0)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		if !tt.HasText(tx.AgentDropSessionHint()) {
 			t.Fatal("missing session drop feedback")
 		}
@@ -86,12 +86,12 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 
 	x, y := startDrag()
 	tt.Key(0, ui.KeyEscape)
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	if pv.Draft != "Check 中文" {
 		t.Fatalf("cancelled drag changed the draft: %q", pv.Draft)
 	}
 	x, y = startDrag()
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	ref := a.chatCtrl().BuildAgentSessionReference(source, proj.Name)
 	want := "Check 中文 " + ref.PromptText() + " "
 	if pv.Draft != want || a.wsCtrl().EnsureLayout().Blocks[blockID].SessionID != target.ID {
@@ -111,7 +111,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 		t.Fatalf("undo did not restore the draft: %q", pv.Draft)
 	}
 	x, y = startDrag()
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Type("and follow up")
 	want += "and follow up"
 	if pv.Draft != want || len(h.svc.QueuedTurns(target.ID)) != 0 {
@@ -258,16 +258,16 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 	h.pump(a, tt)
 
-	tx := a.msg()
+	tx := a.tx()
 	from := requireButtonByAccessOrText(t, tt, source.Title)
 	to, ok := tt.AccessByRole(ui.RoleTextField, tx.AgentComposerPlaceholder())
 	if !ok {
 		t.Fatal("missing target composer")
 	}
 	x, y := to.Bounds.X+to.Bounds.W/2, to.Bounds.Y+to.Bounds.H/2
-	tt.Press(from.X+from.W/2, from.Y+from.H/2)
-	tt.Move(x, y)
-	tt.Release(x, y)
+	tt.Press(ui.Point{X: from.X + from.W/2, Y: from.Y + from.H/2}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	tt.Release(ui.Point{X: x, Y: y})
 
 	pv := a.chatCtrl().State.EnsurePaneView(blockID)
 	refs := chat.CollectAgentPromptReferences(pv.Draft)
@@ -285,8 +285,8 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 		t.Fatalf("expected rendered session reference chip %q, got %+v", label, link)
 	}
 	cx, cy := link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2
-	tt.Press(cx, cy)
-	tt.Release(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if got := a.wsCtrl().EnsureLayout().Blocks[blockID].SessionID; got != source.ID {
 		t.Fatalf("clicking chip focused session %q, want %q", got, source.ID)

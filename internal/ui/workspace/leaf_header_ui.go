@@ -1,431 +1,434 @@
 package workspace
 
 import (
+	"slices"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
+
 	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"kong/locales"
-	"slices"
-	"strings"
+	"kong/internal/ui/live"
 )
 
-type leafHeaderGeoFlags struct {
-	isTiled         bool
-	isTopLeft       bool
-	isTopRight      bool
-	isTopRow        bool
-	isSingleInLayer bool
-	isActivePane    bool
+// header is the bar at the top of a pane, with its title and its buttons.
+type header struct {
+	*leaf
+	chatPane
+	// docked is a chat beside a workbench, and regular any other that is no
+	// companion of one and not Kong's own.
+	docked, regular bool
+	// tone is the color of the buttons.
+	tone s.Color
+	// creationBar is what of Kong's work on itself fits in.
+	creationBar func() kit.CreationHeader
 }
 
-type leafHeaderVisFlags struct {
-	fadeContent       bool
-	showHeaderActions bool
-	isCreationPane    bool
-	isSideChatPane    bool
+// among are the panes of the window, and the first of them, where there are more
+// than this one.
+func (l *leaf) among() (ids []string, primary string) {
+	if l.stack == nil || l.alone() {
+		return nil, ""
+	}
+	a := l.stack.now()
+	return a.ids, a.primary
 }
 
-type leafHeaderModeFlags struct {
-	includesSidebarToggle bool
-	isRegularAgentChat    bool
-	isDockedWBChat        bool
-	wsPopoverOpen         bool
-}
+// inactive reports whether the pane waits while the user is in another one.
+func (l *leaf) inactive() bool { return !l.active() && !l.talkIsPartOf(l.win) }
 
-type leafHeaderCtx struct {
-	t                  *ui.Theme
-	p                  kit.Palette
-	m                  kit.UIMetrics
-	tx                 locales.Messages
-	wl                 *kit.WorkspaceLayout
-	win                *kit.WorkspaceWindow
-	layer              *kit.WindowLayer
-	blk                *kit.UIBlock
-	companionSess      agentproto.Session
-	creationHdr        any
-	creationStatusPill bool
-	hdrIconColor       ui.Color
-	hdrTextColor       ui.Color
-	headerActionTone   ui.Color
-	h                  float32
-	titleRoom          float32
-	availW             float32
-	leafW              float32
-	creationW          float32
-	hdrHeight          float32
-	geo                leafHeaderGeoFlags
-	vis                leafHeaderVisFlags
-	mode               leafHeaderModeFlags
-}
-
-type paneOverflowAction struct {
-	label string
-	run   func()
-}
-
-func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
-	if hc == nil || hc.blk == nil || hc.blk.Kind == kit.BlockKindRightPanel {
-		return
+func (l *leaf) renderHeader() {
+	type what struct {
+		chatPane
+		docked, hidden bool
 	}
-	if w.UsesPhoneSessionRoot() && hc.geo.isTiled && !hc.vis.isCreationPane && !hc.vis.isSideChatPane {
-		return
-	}
-	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
-	wl, win, layer, blk := hc.wl, hc.win, hc.layer, hc.blk
-	isTiled, isTopLeft, isTopRight := hc.geo.isTiled, hc.geo.isTopLeft, hc.geo.isTopRight
-	isTopRow, isSingleInLayer, isActivePane := hc.geo.isTopRow, hc.geo.isSingleInLayer, hc.geo.isActivePane
-	fadeContent := hc.vis.fadeContent
-	showHeaderActions, isCreationPane, isSideChatPane := hc.vis.showHeaderActions, hc.vis.isCreationPane, hc.vis.isSideChatPane
-	companionSess := hc.companionSess
-	h, titleRoom, availW, leafW := hc.h, hc.titleRoom, hc.availW, hc.leafW
-
-	includesSidebarToggle := blk.ID == w.NavA.CompactTogglePane
-	bar := c.TitleBar()
-	left := float32(14)
-	if !isTiled {
-		left = 10
-	}
-	if isTiled && isTopLeft {
-		left = 16 + titleRoom
-	}
-	if includesSidebarToggle {
-		left = 4
-		if w.IsDesktopPlatform() && bar.Left > 0 {
-			left = float32(bar.Left) + 8
-		}
-	}
-	right := float32(7)
-	if leafW > 0 && leafW < 180 {
-		left = min(left, 8)
-		right = 5
-	}
-	if isTiled && isTopRow && isTopRight && w.IsDesktopPlatform() && bar.Right > 0 {
-		right = max(right, float32(bar.Right)+8)
-	}
-	hdrHeight := m.PaneHeaderHeight
-	if isTiled && isTopRow {
-		hdrHeight = max(h, m.PaneHeaderHeight)
-	}
-	creationW := leafW
-	if isTiled && availW > 0 && win.CanvasHandle.Bounds(c).W > 0 {
-		creationW = availW
-	}
-	if isCreationPane {
-		hc.creationHdr, hc.creationStatusPill = w.host.CreationHeaderState(creationW, showHeaderActions, isSingleInLayer)
-	}
-	isDockedWBChat := kit.IsWorkbenchDockedChatBlock(blk)
-	isRegularAgentChat := blk.Kind == kit.BlockKindAgentChat && !isSideChatPane && !isCreationPane && !isDockedWBChat
-	wsPopoverOpen := false
-	if isRegularAgentChat {
-		if _, wsOpen, _, _, _ := w.host.ChatPaneUIState(blk.ID); wsOpen {
-			wsPopoverOpen = true
-		}
-		if w.host.InterfacePrefs().ThreadDetailsOpen || w.FindOwnedRightPanelBlock(win, blk) != nil {
-			wsPopoverOpen = true
-		}
-	}
-	hc.creationW = creationW
-	hc.hdrHeight = hdrHeight
-	hc.mode = leafHeaderModeFlags{
-		includesSidebarToggle: includesSidebarToggle,
-		isRegularAgentChat:    isRegularAgentChat,
-		isDockedWBChat:        isDockedWBChat,
-		wsPopoverOpen:         wsPopoverOpen,
-	}
-
-	hdrIconColor := p.Muted
-	hdrTextColor := p.Text
-	headerActionTone := p.Muted
-	if w.host.Material() == 0 {
-		hdrIconColor = p.Text
-		hdrTextColor = p.Text
-		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
-	}
-	if !isSingleInLayer {
-		if isActivePane {
-			if w.host.Material() != 0 {
-				hdrIconColor = p.Accent
-			}
-		} else if fadeContent {
-			hdrTextColor = p.Muted
-			hdrIconColor = p.Tertiary
-		}
-	}
-	hc.hdrIconColor = hdrIconColor
-	hc.hdrTextColor = hdrTextColor
-	hc.headerActionTone = headerActionTone
-
-	w.ReconcilePaneProjectPicker(blk)
-	surf := w.host.AgentSurfaces(t, p)
-	hdr := ui.Row(c.Key("leaf-hdr-"+blk.ID)).Height(hdrHeight).Shrink(0).Padding(0, right, 0, left).Gap(6).AlignItems(ui.Center).Clip()
-	if isRegularAgentChat {
-		w.AttachAgentHeaderContextMenu(c, hdr, AgentHeaderContextMenuArgs{Pal: p, Tx: tx, Layout: wl, Win: win, Layer: layer, Blk: blk, IsTiled: isTiled, IsSingleInLayer: isSingleInLayer})
-	}
-	if isTiled && w.IsDesktopPlatform() {
-		hdr.DragWindow()
-	} else if w.NavA.PhoneWorkspace && w.UseTouchUI(c) && isTiled && !isSingleInLayer && layer != nil && layer.Layout != nil {
-		w.bindPhoneLeafHeaderSwipe(c, hdr, hc)
-	}
-	if fadeContent {
-		kit.DimPane(c, hdr, 0.75)
-	}
-	hdr.Children(func() {
-		phonePrimaryID := ""
-		var tiledPaneIDs []string
-		if isTiled && !isSingleInLayer && layer.Layout != nil {
-			kit.CollectLeafBlockIDs(layer.Layout, &tiledPaneIDs)
-			phonePrimaryID = w.PhonePrimaryBlockID(win, layer)
-		}
-		inSlideInspector := w.host.Viewport().SlideOverInspector && isTiled && len(tiledPaneIDs) > 1 && win.ZoomedBlockID == "" && phonePrimaryID != "" && blk.ID != phonePrimaryID
-		if includesSidebarToggle {
-			if w.NavA.PhoneWorkspace && phonePrimaryID != "" && phonePrimaryID != blk.ID {
-				w.renderPhonePaneBack(c, p, win, phonePrimaryID, blk.ID)
-			} else if w.UsesPhoneSessionRoot() {
-				w.renderPhoneSessionListBack(c, p, blk.ID)
-			} else {
-				w.CompactSidebarToggle(c, p, false)
-			}
-		} else if inSlideInspector && phonePrimaryID != "" {
-			w.renderPhonePaneBack(c, p, win, phonePrimaryID, blk.ID)
-		}
-		proj, hasProj := w.host.PaneProject(blk)
-		if !(isSideChatPane && len(blk.SideChatTabs) > 1) {
-			// The line crosses the whole desktop window, also over an empty chat.
-			wide := w.IsDesktopPlatform() && !w.UsesPhoneSessionRoot()
-			if blk.Kind == kit.BlockKindAgentChat && (wide || hasProj || blk.SessionID != "") && surf.HeaderHairline.A > 0 {
-				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
-			} else if blk.Kind == kit.BlockKindTerminal && surf.HeaderHairline.A > 0 {
-				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
-			} else if blk.Kind == kit.BlockKindGitChanges {
-				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(p.Border.Alpha(0.85))
-			}
-		}
-		if isSideChatPane {
-			showClose := isTiled || !isSingleInLayer
-			showUnzoom := win.ZoomedBlockID == blk.ID && (leafW <= 0 || leafW >= 110)
-			w.host.RenderSideChatHeader(c, SideChatHeaderOpts{
-				Theme: t, Pal: p, Tx: tx, Blk: blk, Sess: companionSess,
-				LeafW: leafW, ActionTone: headerActionTone, ShowUnzoom: showUnzoom, ShowClose: showClose,
-			})
+	live.From(func() what {
+		w := what{chatPane: l.chatPane(), docked: kit.IsWorkbenchDockedChatBlock(l.blk)}
+		w.hidden = l.UsesPhoneSessionRoot() && l.tiled && !w.creation && !w.companion
+		return w
+	}, func(w what) {
+		if w.hidden {
 			return
 		}
-		w.renderLeafHeaderTitleRow(c, hc, proj, hasProj)
-		w.renderLeafHeaderRightChrome(c, hdr, hc, tiledPaneIDs, phonePrimaryID)
+		h := &header{leaf: l, chatPane: w.chatPane, docked: w.docked, tone: l.p.Muted}
+		h.regular = l.blk.Kind == kit.BlockKindAgentChat && !w.companion && !w.creation && !w.docked
+		if l.host.Material() == 0 {
+			h.tone = l.p.Text.Alpha(kit.ChromeFaintAlpha)
+		}
+		h.creationBar = live.Of(func() kit.CreationHeader { return l.host.CreationHeaderState(l.width(), l.busy(), l.alone()) })
+		h.render()
 	})
 }
 
-func (w *Controller) bindPhoneLeafHeaderSwipe(c *ui.Context, hdr ui.Element, hc *leafHeaderCtx) {
-	win, layer, blk := hc.win, hc.layer, hc.blk
-	var hdrTiledIDs []string
-	kit.CollectLeafBlockIDs(layer.Layout, &hdrTiledIDs)
-	if len(hdrTiledIDs) > 1 {
-		hdr.Draggable(&w.NavB.CompactHeaderSwipeOffset, ui.DraggableOptions{
-			Axis:   ui.Horizontal,
-			Bounds: &ui.Rect{X: -96, W: 192},
-			Snap: func(pt ui.Point) ui.Point {
-				curIdx := max(0, slices.Index(hdrTiledIDs, blk.ID))
-				if pt.X <= -kit.GestureHeaderSwipeStep {
-					nextID := hdrTiledIDs[(curIdx+1)%len(hdrTiledIDs)]
-					win.FocusedBlockID = nextID
-					if win.ZoomedBlockID != "" && win.ZoomedBlockID != nextID {
-						win.ZoomedBlockID = ""
-					}
-					w.host.RecordWorkspaceNav()
-					w.TouchHapticSelection(c)
-					c.Invalidate()
-				} else if pt.X >= kit.GestureHeaderSwipeStep {
-					prevID := hdrTiledIDs[(curIdx-1+len(hdrTiledIDs))%len(hdrTiledIDs)]
-					win.FocusedBlockID = prevID
-					if win.ZoomedBlockID != "" && win.ZoomedBlockID != prevID {
-						win.ZoomedBlockID = ""
-					}
-					w.host.RecordWorkspaceNav()
-					w.TouchHapticSelection(c)
-					c.Invalidate()
-				}
-				return ui.Point{}
-			},
-			Animation: w.GestureDragAnim(c),
+// room is what the header keeps free at its ends.
+func (h *header) room() (left, right float32) {
+	left, right = 14, 7
+	switch {
+	case h.hasSidebarToggle():
+		left = h.headerLeft()
+	case !h.tiled:
+		left = 10
+	case h.at().left:
+		left = 16 + h.titleRoom()
+	}
+	if h.width() < 180 {
+		left, right = min(left, 8), 5
+	}
+	if buttons := h.headerRight(); h.tiled && h.at().top && buttons > 0 {
+		right = max(right, buttons+8)
+	}
+	return left, right
+}
+
+// barHeight is the height of the header, the one of the window's title bar at the
+// top of it.
+func (h *header) barHeight() float32 {
+	if h.tiled && h.at().top {
+		return max(h.barH(), h.m.PaneHeaderHeight)
+	}
+	return h.m.PaneHeaderHeight
+}
+
+func (h *header) render() {
+	p, blk := h.p, h.blk
+	row := ui.Row().Key("leaf-hdr-"+blk.ID).Style(s.NoShrink(true), s.Gap(6), s.Overflow(s.Clip), live.Style(func() s.Attr {
+		left, right := h.room()
+		return s.Of(s.Height(h.barHeight()), s.Padding(0, right, 0, left))
+	}))
+	if h.regular {
+		h.attachContextMenu(p, row, "agent-header-menu-"+blk.ID, func() string { return h.BlockTitle(h.tx, blk) }, h.menu)
+	}
+	if h.tiled && h.IsDesktopPlatform() {
+		row.DragWindow()
+	} else if h.tiled && h.touch && h.NavA.PhoneWorkspace {
+		h.swipeBetweenPanes(row)
+	}
+	kit.DimPane(row, 0.75)
+	row.Children(func() {
+		h.renderLead()
+		h.renderHairline()
+		if h.companion {
+			h.renderCompanion()
+			return
+		}
+		ui.Row().Key("leaf-hdr-title-"+blk.ID).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(5), s.Overflow(s.Clip)).Children(h.renderTitle)
+		h.renderActions(row)
+	})
+}
+
+// renderCompanion draws the header of a side chat or a helper.
+func (h *header) renderCompanion() {
+	live.View(func() {
+		sess := live.Read(func() SideChatHeaderOpts {
+			sess, _ := h.session()
+			return SideChatHeaderOpts{Sess: sess, ShowClose: h.tiled || !h.alone()}
 		})
-		hdr.Translate(-hdr.DragOffset().X*0.85, 0)
+		h.host.RenderSideChatHeader(SideChatHeaderOpts{
+			Theme: h.t, Pal: h.p, Tx: h.tx, Blk: h.blk, Sess: sess.Sess, LeafW: live.Of(h.width), ActionTone: h.tone,
+			ShowUnzoom: live.Of(func() bool { return h.win.ZoomedBlockID == h.blk.ID && h.width() >= 110 }), ShowClose: sess.ShowClose,
+		})
+	})
+}
+
+// renderLead draws the button at the left: back to the first pane or to the list
+// of a phone, or the one of the sidebar.
+func (h *header) renderLead() {
+	const (
+		nothing = iota
+		toFirstPane
+		toList
+		sidebar
+	)
+	live.From(func() int {
+		_, primary := h.among()
+		other := primary != "" && primary != h.blk.ID
+		switch {
+		case !h.hasSidebarToggle() && other && h.at().role == paneAside:
+			return toFirstPane
+		case !h.hasSidebarToggle():
+			return nothing
+		case h.NavA.PhoneWorkspace && other:
+			return toFirstPane
+		case h.UsesPhoneSessionRoot():
+			return toList
+		}
+		return sidebar
+	}, func(lead int) {
+		switch lead {
+		case toFirstPane:
+			h.renderPaneBack(h.blk.ID)
+		case toList:
+			h.renderSessionListBack(h.blk.ID)
+		case sidebar:
+			h.renderSidebarToggle(false)
+		}
+	})
+}
+
+// renderHairline draws the line under the header, which crosses the whole window
+// of a computer, also over an empty chat.
+func (h *header) renderHairline() {
+	line := h.host.AgentSurfaces(h.t, h.p).HeaderHairline
+	if h.blk.Kind == kit.BlockKindGitChanges {
+		line = h.p.Border.Alpha(0.85)
+	}
+	live.Show(func() bool {
+		switch h.blk.Kind {
+		case kit.BlockKindAgentChat:
+			_, known := h.host.PaneProject(h.blk)
+			tabs := h.companion && len(h.blk.SideChatTabs) > 1
+			return !tabs && (h.IsDesktopPlatform() && !h.UsesPhoneSessionRoot() || known || h.blk.SessionID != "")
+		case kit.BlockKindTerminal, kit.BlockKindGitChanges:
+			return true
+		}
+		return false
+	}, func() {
+		ui.Box().Key("leaf-hdr-hairline-"+h.blk.ID).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(0.5), s.Background(line)).IgnoreInput(true)
+	})
+}
+
+// swipeBetweenPanes lets a finger on the header go to the pane before or after
+// this one.
+func (h *header) swipeBetweenPanes(row ui.Element) {
+	var way int
+	var shown ui.Signal[ui.Point]
+	row.Draggable(ui.NewSignal(ui.Point{}), ui.DraggableOptions{
+		Axis: s.Horizontal, Bounds: &ui.Rect{X: -96, W: 192}, Animation: gestureDragAnim(), Shown: &shown,
+		Where: func(_, _ float32) bool { ids, _ := h.among(); return len(ids) > 1 },
+		Snap: func(at ui.Point) ui.Point {
+			way = 0
+			if at.X <= -kit.GestureHeaderSwipeStep {
+				way = 1
+			} else if at.X >= kit.GestureHeaderSwipeStep {
+				way = -1
+			}
+			return ui.Point{}
+		},
+		OnDragEnd: func(ui.Point) {
+			ids, _ := h.among()
+			if way == 0 || len(ids) < 2 {
+				return
+			}
+			h.goToPane(ids[(max(0, slices.Index(ids, h.blk.ID))+way+len(ids))%len(ids)])
+			kit.PlayTouchHapticSelection()
+		},
+	})
+	row.Style(s.X(func() float32 { return -shown.Get().X * 0.85 }))
+}
+
+// goToPane shows another pane of the window.
+func (v *canvas) goToPane(id string) {
+	v.win.FocusedBlockID = id
+	if v.win.ZoomedBlockID != id {
+		v.win.ZoomedBlockID = ""
+	}
+	v.host.RecordWorkspaceNav()
+}
+
+// textColor and iconColor are those of the title.
+func (h *header) textColor() s.Color {
+	if h.inactive() {
+		return h.p.Muted
+	}
+	return h.p.Text
+}
+
+func (h *header) iconColor() s.Color {
+	glass := h.host.Material() == 0
+	switch {
+	case h.inactive():
+		return h.p.Tertiary
+	case glass:
+		return h.p.Text
+	case !h.alone() && h.active():
+		return h.p.Accent
+	}
+	return h.p.Muted
+}
+
+// title is a line of text in the header that gives way to the buttons.
+func (h *header) title(text func() string) ui.Element {
+	return ui.Text(live.Of(text)).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(live.Of(h.textColor)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+}
+
+// slash stands between the parts of a title.
+func (h *header) slash() {
+	ui.Text("/").Style(s.FontSize(kit.FontBody), s.TextColor(h.p.Tertiary), s.SingleLine(true), s.NoShrink(true))
+}
+
+// crumb is a part of the title that is a button.
+func (h *header) crumb(key string, open func() bool) ui.Element {
+	el := ui.ButtonBase().Key(key).Style(s.Height(kit.WorkspaceControlSize(22)), s.Padding(0, 4), s.Radius(6), s.Gap(5), s.Shrink(1), s.MinWidth(0), s.Justify(s.Start),
+		kit.Hovered(s.Background(h.p.Hover)), s.Pressed(s.Background(h.p.Pressed)))
+	if open != nil {
+		el.Style(s.When(live.Of(open), s.Background(h.p.Hover)))
+	}
+	kit.ApplyTouchPressScale(el, 0.96, h.still)
+	return el
+}
+
+func (h *header) renderTitle() {
+	type what struct{ project, session bool }
+	live.From(func() what {
+		_, known := h.host.PaneProject(h.blk)
+		return what{known, h.blk.SessionID != ""}
+	}, func(w what) {
+		switch {
+		case h.blk.Kind == kit.BlockKindTerminal:
+			h.renderTerminalTitle()
+		case h.docked:
+			h.renderDockedTitle()
+		case h.blk.Kind == kit.BlockKindAgentChat && w.project:
+			h.renderProjectCrumb()
+			h.renderSessionCrumb()
+			h.host.RenderTaskChip(h.t, h.p, h.blk, live.Of(h.width), kit.WorkspaceControlSize(22))
+		case h.blk.Kind == kit.BlockKindGitChanges || w.session:
+			live.From(func() kit.IconRef { return h.BlockIcon(h.blk) }, func(icon kit.IconRef) {
+				icon.StandardView(live.Of(h.iconColor)).Style(s.NoShrink(true))
+			})
+			h.title(func() string { return h.BlockTitle(h.tx, h.blk) })
+		}
+	})
+	if h.creation {
+		_, _, _, _, open := h.host.ChatPaneUIState(h.blk.ID)
+		if open != nil {
+			h.host.RenderCreationHeaderStatusPill(CreationHeaderStatusPillOpts{Theme: h.t, Pal: h.p, Tx: h.tx, BlockID: h.blk.ID, PopoverOpen: open, Layout: h.creationBar})
+		}
 	}
 }
 
-func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj agentproto.Project, hasProj bool) {
-	t, p, tx := hc.t, hc.p, hc.tx
-	blk := hc.blk
-	leafW, creationW := hc.leafW, hc.creationW
-	hdrIconColor, hdrTextColor := hc.hdrIconColor, hc.hdrTextColor
-	showHeaderActions, isCreationPane := hc.vis.showHeaderActions, hc.vis.isCreationPane
-	ui.Row(c.Key("leaf-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip().Children(func() {
-		if blk.Kind == kit.BlockKindTerminal {
-			unreadBell := w.host.TerminalHasUnreadBell(blk.ID)
-			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-				kit.TerminalIcon.StandardView(c, hdrIconColor)
-			})
-			termTitle := w.host.TerminalBlockTitle(tx, blk)
-			ui.Text(c, termTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			liveCwd := w.host.TerminalLiveCwd(blk)
-			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && !pathfmt.TitleShowsCwd(termTitle, liveCwd) && (leafW <= 0 || leafW >= 240) {
-				shownCwd := cwdShort
-				if w.NavA.PhoneWorkspace {
-					if base := kit.RemotePathBase(liveCwd); base != "" && base != "." && base != "/" {
-						shownCwd = base
-					}
-				}
-				cwdBg := p.SurfaceSubtle
-				if w.host.Material() == 0 {
-					cwdBg = p.Text.Alpha(0.08)
-				}
-				ui.Box(c.Key("term-cwd-"+blk.ID)).Height(18).Padding(0, 6).Radius(5).Center().Shrink(0).
-					Background(cwdBg).Children(func() {
-					ui.Text(c, shownCwd).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().MaxWidth(150).Ellipsis("…")
-				})
-			}
-			if unreadBell {
-				ui.Box(c.Key("term-bell-dot-" + blk.ID)).Center().Shrink(0).Children(func() {
-					kit.RenderPixelPendingBeacon(c, 8, kit.WaitingColor(t.Dark))
-				})
-			}
-		} else if hc.mode.isDockedWBChat {
-			w.renderDockedWorkbenchChatHeaderTitle(c, hc, proj, hasProj)
-		} else if blk.Kind == kit.BlockKindAgentChat && hasProj {
-			showBadge := leafW <= 0 || leafW >= 95
-			showName := !(w.NavA.PhoneWorkspace || (leafW > 0 && (leafW < 180 || (showHeaderActions && leafW < 280) || (isCreationPane && creationW > 0 && creationW < 460))))
-			if showBadge || showName {
-				// The project crumb keeps a readable minimum so a long
-				// session title truncates first instead of reducing the
-				// project to a single letter.
-				crumbNameMinW := float32(0)
-				if showName && !isCreationPane {
-					nameW, _ := c.MeasureText(0, ui.Span{Text: proj.Name, Size: kit.FontBody})
-					crumbNameMinW = min(nameW+1, 84)
-				}
-				crumbMinW := float32(8)
-				if showBadge {
-					crumbMinW += 20
-					if crumbNameMinW > 0 {
-						crumbMinW += 5
-					}
-				}
-				crumbMinW += crumbNameMinW
-				crumbChildren := func() {
-					if showBadge {
-						badgeBg, badgeFg := kit.ProjectBadgeColors(t.Dark, p, proj.Name)
-						badge := ui.Box(c.Key("hdr-proj-badge-"+blk.ID)).Size(20, 20).Radius(5).Center().Shrink(0).
-							Background(badgeBg)
-						if w.host.Material() == 0 {
-							badge.Border(0.5, p.Border)
-						}
-						badge.Children(func() {
-							ui.Text(c, kit.ProjectMonogram(proj.Name)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(badgeFg).SingleLine()
-						})
-					}
-					if showName {
-						name := proj.Name
-						if isCreationPane {
-							// Creation Mode is the fixed leading crumb; keep it
-							// whole and let the session title take the truncation.
-							name = tx.CreationSessionTitle()
-						}
-						ui.Text(c, name).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(crumbNameMinW)
-					}
-				}
-				if isCreationPane {
-					crumb := ui.ButtonBase(c.Key("hdr-mode-crumb-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
-						AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(tx.CreationSessionTitle()).
-						Tooltip(tx.CreationOpenWorkshop())
-					if crumb.Pressed() {
-						crumb.Background(p.Pressed)
-					} else if kit.TouchHover(c, crumb) {
-						crumb.Background(p.Hover)
-					}
-					kit.ApplyTouchPressScale(c, crumb, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-					crumb.Children(crumbChildren)
-					crumb.OnClick(func() {
-						w.TouchHapticSelection(c)
-						w.host.OpenCreationWorkshop()
-					})
-				} else {
-					open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: "hdr-project-sheet-" + blk.ID}, func() bool { return false })
-					crumb := ui.ButtonBase(c.Key("hdr-proj-crumb-"+blk.ID)).
-						Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
-						AlignItems(ui.Center).Shrink(1).MinWidth(crumbMinW).
-						Role(ui.RolePopUpButton).
-						Label(tx.AgentHeaderProjectCrumb(kit.ProjectDisplayName(tx, proj))).
-						Tooltip(pathfmt.ShortenHome(proj.RootPath))
-					if crumb.Pressed() {
-						crumb.Background(p.Pressed)
-					} else if *open || kit.TouchHover(c, crumb) {
-						crumb.Background(p.Hover)
-					}
-					kit.ApplyTouchPressScale(c, crumb, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-					crumb.Children(crumbChildren)
-					crumb.OnClick(func() {
-						w.TouchHapticSelection(c)
-						*open = !*open
-					})
-					w.host.RenderProjectPickerPopover(c, crumb, ProjectPickerPopoverOpts{
-						Theme: t, Pal: p, Tones: w.host.AgentChatTones(t, p), Tx: tx,
-						BlockID: blk.ID, CurrentProjID: proj.ID, Open: open,
-					})
-				}
-				if showName {
-					ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine().Shrink(0)
-				}
-			}
-			sessTitle := tx.AgentUntitledSession()
-			agentTitle := false
-			if blk.RoomID != "" {
-				sessTitle = w.BlockTitle(tx, blk)
-			} else if blk.SessionID != "" {
-				if sess, ok := w.host.FindSession(blk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
-					sessTitle = citation.PromptDisplayText(sess.Title)
-					agentTitle = true
-				}
-			}
-			sessBtn := ui.ButtonBase(c.Key("hdr-sess-crumb-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(4).
-				AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(cleanAgentLabel(sessTitle))
-			if sessBtn.Pressed() {
-				sessBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, sessBtn) {
-				sessBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, sessBtn, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-			sessBtn.Children(func() {
-				if agentTitle {
-					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: blk.ID, Source: sessTitle, Title: true,
-						FontSize: kit.FontBody, FontWeight: kit.WeightMedium, MaxLines: 1,
-						Tone: hdrTextColor, ToneOverride: true,
-					}); ok {
-						md.Shrink(1).MinWidth(0)
-					} else {
-						ui.Text(c, cleanAgentLabel(sessTitle)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
-					}
-				} else {
-					ui.Text(c, sessTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
-				}
-			})
-			sessBtn.OnClick(func() {
-				w.TouchHapticSelection(c)
-				w.host.OpenQuickPalette(false)
-				c.Services().Invalidate()
-			})
-			w.host.RenderTaskChip(c, t, p, blk, leafW, kit.WorkspaceControlSize(c, 22))
-		} else if blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
-			hdrIcon := w.BlockIcon(blk)
-			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)
-			ui.Text(c, w.BlockTitle(tx, blk)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+func (h *header) renderTerminalTitle() {
+	blk, p := h.blk, h.p
+	title := func() string { return h.host.TerminalBlockTitle(h.tx, blk) }
+	ui.Box().Style(s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+		kit.TerminalIcon.StandardView(live.Of(h.iconColor))
+	})
+	h.title(title)
+	// The folder it is in, unless the title says so.
+	folder := live.Of(func() string {
+		cwd := h.host.TerminalLiveCwd(blk)
+		short := pathfmt.ShortenHome(cwd)
+		if short == "" || pathfmt.TitleShowsCwd(title(), cwd) || h.width() < 240 {
+			return ""
 		}
-		if isCreationPane && hc.creationStatusPill {
-			if _, _, _, _, popOpen := w.host.ChatPaneUIState(blk.ID); popOpen != nil {
-				w.host.RenderCreationHeaderStatusPill(c, CreationHeaderStatusPillOpts{
-					Theme: t, Pal: p, Tx: tx, BlockID: blk.ID, PopoverOpen: popOpen, Layout: hc.creationHdr,
-				})
+		if h.NavA.PhoneWorkspace {
+			if base := kit.RemotePathBase(cwd); base != "" && base != "." && base != "/" {
+				return base
 			}
 		}
+		return short
+	})
+	ground := p.SurfaceSubtle
+	if h.host.Material() == 0 {
+		ground = p.Text.Alpha(0.08)
+	}
+	ui.Show(func() bool { return folder() != "" }, func() {
+		ui.Box().Key("term-cwd-"+blk.ID).Style(s.Height(18), s.Padding(0, 6), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(ground)).Children(func() {
+			ui.Text(folder).Style(s.FontSize(kit.FontCaption), s.TextColor(p.Muted), s.SingleLine(true), s.MaxWidth(150))
+		})
+	})
+	live.Show(func() bool { return h.host.TerminalHasUnreadBell(blk.ID) }, func() {
+		ui.Box().Key("term-bell-dot-"+blk.ID).Style(s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+			kit.RenderPixelPendingBeacon(8, kit.WaitingColor(h.t.Dark))
+		})
+	})
+}
+
+// renderProjectCrumb draws the project of a chat, a button that picks another, or
+// the name of Kong's work on itself.
+func (h *header) renderProjectCrumb() {
+	blk, p, tx := h.blk, h.p, h.tx
+	type what struct {
+		id, name, label, root string
+		badge, named          bool
+	}
+	live.From(func() what {
+		proj, _ := h.host.PaneProject(blk)
+		w := h.width()
+		return what{
+			id: proj.ID, name: proj.Name, label: kit.ProjectDisplayName(tx, proj), root: proj.RootPath, badge: w >= 95,
+			named: !h.NavA.PhoneWorkspace && w >= 180 && (w >= 280 || !h.busy()) && (w >= 460 || !h.creation),
+		}
+	}, func(w what) {
+		if !w.badge && !w.named {
+			return
+		}
+		// The project keeps a readable minimum: a long title of the chat gives way
+		// first, before a project comes down to a letter.
+		least, name := float32(0), w.name
+		if h.creation {
+			name = tx.CreationSessionTitle()
+		} else if w.named {
+			least = min(ui.ShapeText(name, s.FontSize(kit.FontBody), 0).Width+1, 84)
+		}
+		parts := func() {
+			if w.badge {
+				ground, letters := kit.ProjectBadgeColors(h.t.Dark, p, w.name)
+				badge := ui.Box().Key("hdr-proj-badge-"+blk.ID).Style(s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(ground))
+				if h.host.Material() == 0 {
+					badge.Style(s.BorderWidth(0.5), s.BorderColor(p.Border))
+				}
+				badge.Children(func() {
+					ui.Text(kit.ProjectMonogram(w.name)).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(letters), s.SingleLine(true))
+				})
+			}
+			if w.named {
+				ui.Text(name).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(least))
+			}
+		}
+		if h.creation {
+			h.crumb("hdr-mode-crumb-"+blk.ID, nil).Label(tx.CreationSessionTitle()).Tooltip(tx.CreationOpenWorkshop()).Children(parts).OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				h.host.OpenCreationWorkshop()
+			})
+		} else {
+			room := 8 + least
+			if w.badge {
+				room += 20
+				if least > 0 {
+					room += 5
+				}
+			}
+			open := kit.SheetOpen("hdr-project-sheet-" + blk.ID)
+			crumb := h.crumb("hdr-proj-crumb-"+blk.ID, open.Get).Style(s.MinWidth(room)).Role(ui.RolePopUpButton).
+				Label(tx.AgentHeaderProjectCrumb(w.label)).Tooltip(pathfmt.ShortenHome(w.root)).Children(parts)
+			crumb.OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				open.Update(func(on bool) bool { return !on })
+			})
+			h.host.RenderProjectPickerPopover(crumb, ProjectPickerPopoverOpts{
+				Pal: p, BlockID: blk.ID, Open: open, Pick: func(value string) { h.PickProject(blk, value) },
+				CurrentProjID: func() string { proj, _ := h.host.PaneProject(blk); return proj.ID },
+			})
+		}
+		if w.named {
+			h.slash()
+		}
+	})
+}
+
+// renderSessionCrumb draws the title of the chat, a button that looks for another.
+func (h *header) renderSessionCrumb() {
+	blk := h.blk
+	// written tells a title an agent or the user wrote, with its Markdown.
+	title, written := live.Two(func() (string, bool) {
+		if blk.RoomID != "" {
+			return h.BlockTitle(h.tx, blk), false
+		}
+		if sess, ok := h.session(); ok && strings.TrimSpace(sess.Title) != "" {
+			return citation.PromptDisplayText(sess.Title), true
+		}
+		return h.tx.AgentUntitledSession(), false
+	})
+	btn := h.crumb("hdr-sess-crumb-"+blk.ID, nil).Label(live.Of(func() string { return cleanAgentLabel(title()) }))
+	btn.Children(func() {
+		live.Show(written, func() {
+			h.renderAgentTitle(AgentMarkdownOpts{BlockID: blk.ID, Source: title, FontSize: kit.FontBody, FontWeight: kit.WeightMedium, Tone: live.Of(h.textColor)})
+		}, func() { h.title(title) })
+	}).OnClick(func() {
+		kit.PlayTouchHapticSelection()
+		h.host.OpenQuickPalette(false)
 	})
 }

@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -90,7 +92,6 @@ func (ctrl *Controller) CloseFind(blockID string) {
 	if v.Term != nil {
 		v.Term.EndSearch()
 	}
-	v.Staging.FindStatus = SearchStatus{}
 	v.PendingFocus = true
 	ctrl.host.InvalidateAllWindows()
 }
@@ -116,183 +117,175 @@ func (ctrl *Controller) HandleFindShortcut(blockID, op string) bool {
 
 // RenderBlock renders the terminal viewport, staged input handshake, find
 // overlay, exited action strip, and mobile touch bar.
-func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, meta BlockMeta, fadeContent bool) {
-	tx := ctrl.host.Tx(c)
-	v := ctrl.EnsureView(meta.BlockID)
-	ctrl.mu.Lock()
-	v.built = true
-	termInfo, termHasInfo := v.Info, v.HasInfo
-	ctrl.mu.Unlock()
-	if v.Term == nil && !v.Attaching && v.ErrMsg == "" {
-		ctrl.AttachClient(meta, v)
-	}
-
-	if ctrl.host.IsBlockFocusedAndActive(meta.BlockID) {
-		v.UnreadBell = false
-	}
-
-	root := ui.Column(c.Key("term-root-" + meta.BlockID)).Grow(1).MinHeight(0).MinWidth(0)
-	if fadeContent {
-		kit.DimPane(c, root, 0.68)
-	}
-
-	root.Children(func() {
-		area := ui.Box(c.Key("term-area-" + meta.BlockID)).Grow(1).MinHeight(0).FillWidth().Clip()
-
-		area.Children(func() {
-			switch {
-			case v.Term != nil:
-				termEl := ctrl.renderSurface(c.Key("term-view-"+meta.BlockID), p, v)
-				wallNow := time.Now()
-				if !v.Staging.SurfaceSized {
-					v.Staging.SurfaceSized = true
-					v.Staging.surfaceSizedAt = wallNow
-				}
-				v.StepKeyboardFocus(c)
-				if v.Staging.PendingInput != "" && !(termHasInfo && termInfo.Exited) {
-					waited := wallNow.Sub(v.Staging.surfaceSizedAt)
-					if waited >= 25*time.Millisecond && readyForStagedInput(v.Term, termInfo.Shell, v.Staging.pendingStale, waited) {
-						staged := v.Staging.PendingInput
-						submit := v.Staging.PendingSubmit
-						v.Staging.PendingInput = ""
-						v.Staging.PendingSubmit = false
-						v.Staging.pendingStale = ""
-						v.Term.Paste(staged)
-						if submit {
-							v.Term.Send([]byte("\r"))
-						}
-						v.viewHandle.Focus(c)
-					} else {
-						c.After(30 * time.Millisecond)
-					}
-				}
-				if termEl.Clicked() {
-					v.RequestKeyboardFocus(c)
-				}
-				if v.Staging.FindOpen {
-					ctrl.renderFindOverlay(c, p, m, tx, meta.BlockID, v)
-				}
-			case v.ErrMsg != "":
-				ui.Column(c.Key("term-err-" + meta.BlockID)).Fill().Center().Padding(24).Gap(10).Selectable().Children(func() {
-					kit.TerminalIcon.StandardView(c, p.Muted)
-					ui.Text(c, tx.TerminalErrorTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-					ui.Text(c, pathfmt.ShortenHomeInText(v.ErrMsg)).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
-					kit.SettingsButton(c, "term-retry-"+meta.BlockID, p, tx.TerminalRestartButton()).
-						OnClick(func() {
-							v.ErrMsg = ""
-							ctrl.ReattachView(meta.BlockID, v)
-						})
-				})
-			default:
-				ui.Column(c.Key("term-loading-" + meta.BlockID)).Fill().Center().Gap(8).Children(func() {
-					kit.TerminalIcon.StandardView(c, p.Muted)
-					ui.Text(c, tx.TerminalConnecting()).FontSize(kit.FontBody).TextColor(p.Muted)
-				})
+func (ctrl *Controller) RenderBlock(p kit.Palette, meta func() BlockMeta) {
+	live.View(func() {
+		id := live.Read(func() string { return meta().BlockID })
+		v := live.Read(func() *BlockView { return ctrl.EnsureView(id) })
+		ctrl.noteShown(v, 1)
+		ui.OnCleanup(func() { ctrl.noteShown(v, -1) })
+		live.Sync(func() {
+			if v.Term == nil && !v.Attaching && v.ErrMsg == "" {
+				ctrl.AttachClient(meta(), v)
+			}
+			if ctrl.host.IsBlockFocusedAndActive(id) {
+				v.UnreadBell = false
 			}
 		})
 
-		if termHasInfo && termInfo.Exited {
-			ctrl.renderExitedStrip(c, p, tx, meta.BlockID, termInfo)
-		}
-		if kit.PlatformDesktop && (!ctrl.host.DesktopPlatform() || ctrl.host.UseTouchUI(c)) && v.Term != nil {
-			ctrl.renderSimulatedMobileTouchBar(c, p, v)
-		}
+		tx := ctrl.host.Tx()
+		root := ui.Column().Key("term-root-"+id).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
+		kit.DimPane(root, 0.68)
+		root.Children(func() {
+			ui.Box().Key("term-area-"+id).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+				live.View(func() {
+					switch {
+					case live.Read(func() *PaneTerminal { return v.Term }) != nil:
+						ctrl.renderSurface(p, v).OnClick(v.RequestKeyboardFocus)
+						c := ui.Current()
+						live.Sync(func() { v.step(c.Now()) })
+						live.Show(func() bool { return v.Staging.FindOpen }, func() { ctrl.renderFindOverlay(p, tx, id, v) })
+					case live.Read(func() bool { return v.ErrMsg != "" }):
+						ui.Column().Key("term-err-"+id).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(10)).Selectable().Children(func() {
+							kit.TerminalIcon.StandardView(p.Muted)
+							ui.Text(tx.TerminalErrorTitle()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+							ui.Text(live.Of(func() string { return pathfmt.ShortenHomeInText(v.ErrMsg) })).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.TextAlign(s.Center))
+							kit.SettingsButton("term-retry-"+id, p, tx.TerminalRestartButton()).OnClick(func() {
+								v.ErrMsg = ""
+								ctrl.ReattachView(id, v)
+							})
+						})
+					default:
+						ui.Column().Key("term-loading-"+id).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+							kit.TerminalIcon.StandardView(p.Muted)
+							ui.Text(tx.TerminalConnecting()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+						})
+					}
+				})
+			})
+
+			live.Show(v.exited, func() { ctrl.renderExitedStrip(p, tx, id, live.Read(func() int { return v.Info.ExitCode })) })
+			live.Show(func() bool {
+				return kit.PlatformDesktop && (!ctrl.host.DesktopPlatform() || kit.UsesTouchControls()) && v.Term != nil
+			}, func() { ctrl.renderSimulatedMobileTouchBar(p, v) })
+		})
 	})
 }
 
-func (ctrl *Controller) renderFindOverlay(c *ui.Context, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blockID string, v *BlockView) {
-	status := v.Staging.FindStatus
-	if v.Term != nil {
-		status = v.Term.SearchStatus()
-		v.Staging.FindStatus = status
+func (v *BlockView) exited() bool { return v.HasInfo && v.Info.Exited }
+
+// step does what waits for the terminal to be on the screen: it takes the
+// keyboard, and the command staged for it once its shell is ready.
+func (v *BlockView) step(now time.Time) {
+	st := &v.Staging
+	if !st.SurfaceSized {
+		st.SurfaceSized, st.surfaceSizedAt = true, now
+	}
+	if v.PendingFocus {
+		v.RequestKeyboardFocus()
+	}
+	if st.PendingInput == "" || v.exited() {
+		return
+	}
+	waited := now.Sub(st.surfaceSizedAt)
+	if waited < 25*time.Millisecond || !readyForStagedInput(v.Term, v.Info.Shell, st.pendingStale, waited) {
+		live.Again(30 * time.Millisecond)
+		return
+	}
+	cmd, submit := st.PendingInput, st.PendingSubmit
+	st.PendingInput, st.PendingSubmit, st.pendingStale = "", false, ""
+	v.Term.Paste(cmd)
+	if submit {
+		v.Term.Send([]byte("\r"))
+	}
+	v.view.Focus()
+}
+
+func (ctrl *Controller) renderFindOverlay(p kit.Palette, tx locales.Messages, blockID string, v *BlockView) {
+	status := live.Of(func() SearchStatus {
+		if v.Term == nil {
+			return SearchStatus{}
+		}
+		return v.Term.SearchStatus()
+	})
+	next := func() {
+		if v.Term != nil {
+			v.Term.SearchNext()
+		}
+	}
+	previous := func() {
+		if v.Term != nil {
+			v.Term.SearchPrevious()
+		}
 	}
 
-	bar := ui.Row(c.Key("term-find-bar-"+blockID)).
-		Absolute().Top(10).Right(12).
-		Height(34).Padding(0, 8, 0, 10).Gap(6).
-		AlignItems(ui.Center).Radius(9).
-		Background(p.SurfaceRaised).Border(1, p.BorderStrong)
-
-	bar.Children(func() {
-		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
-		in := ui.TextInputBase(c.Key("term-find-input-"+blockID), &v.Staging.FindQuery).
-			Bind(&v.Staging.findHandle).
-			Width(170).FontSize(kit.FontBody).
-			TextColor(p.Text).PlaceholderColor(p.Muted).
+	ui.Row().Key("term-find-bar-"+blockID).Style(s.Position(s.Absolute), s.Top(10), s.Right(12), s.Height(34), s.Padding(0, 8, 0, 10), s.Gap(6), s.Align(s.Center),
+		s.Radius(9), s.Background(p.SurfaceRaised), s.BorderWidth(1), s.BorderColor(p.BorderStrong)).Children(func() {
+		kit.SearchIcon.StandardView(p.Muted).Style(s.NoShrink(true))
+		in := ui.TextInputBase(live.Field(func() *string { return &v.Staging.FindQuery })).
 			Placeholder(tx.TerminalFindPlaceholder()).
-			Label(tx.TerminalFindPlaceholder())
-		if v.Staging.findPendingFocus {
-			v.Staging.findPendingFocus = false
-			v.Staging.findHandle.Focus(c)
-		}
-		in.OnChange(func() {
-			if v.Term != nil {
-				v.Term.Search(v.Staging.FindQuery)
-			}
-		})
-		in.OnTextKey(func(k ui.TextKey) bool {
-			switch k.Key {
-			case ui.KeyEscape:
-				ctrl.CloseFind(blockID)
-				return true
-			case ui.KeyEnter:
+			OnChange(func() {
 				if v.Term != nil {
-					if k.Mods&ui.Shift != 0 {
-						v.Term.SearchPrevious()
-					} else {
-						v.Term.SearchNext()
+					v.Term.Search(v.Staging.FindQuery)
+				}
+			}).
+			OnTextKey(func(k ui.TextKey) bool {
+				switch {
+				case k.Key == ui.KeyEscape:
+					ctrl.CloseFind(blockID)
+				case k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0:
+					previous()
+				case k.Key == ui.KeyEnter:
+					next()
+				default:
+					return false
+				}
+				return true
+			}).
+			Key("term-find-input-"+blockID).Label(tx.TerminalFindPlaceholder()).
+			Style(s.Width(170), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(p.Muted))
+		live.Sync(func() {
+			if v.Staging.findPendingFocus {
+				v.Staging.findPendingFocus = false
+				in.Focus()
+			}
+		})
+
+		count := live.Of(func() string {
+			switch st := status(); {
+			case strings.TrimSpace(v.Staging.FindQuery) == "":
+				return ""
+			case st.Total > 0:
+				return tx.TerminalFindMatches(strconv.Itoa(st.Selected), strconv.Itoa(st.Total))
+			case !st.Searching:
+				return tx.TerminalFindNoMatches()
+			}
+			return ""
+		})
+		ui.Show(func() bool { return count() != "" }, func() {
+			ui.Text(count).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Muted), s.SingleLine(true), s.NoShrink(true))
+		})
+
+		button := func(key string, glyph kit.IconRef, tip string, off func() bool, fn func()) {
+			btn := ui.ButtonBase().Key(key).Style(s.Width(22), s.Height(22), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+				s.Hover(s.Background(p.Hover)), s.Pressed(s.Background(p.Pressed)), s.Disabled(s.Background(s.Transparent))).
+				KeepFocus().Label(tip).Tooltip(tip).Disabled(off).OnClick(fn)
+			over, down := kit.Over(btn), kit.Down(btn)
+			btn.Children(func() {
+				glyph.StandardView(func() s.Color {
+					switch {
+					case off():
+						return p.Tertiary
+					case over() || down():
+						return p.Text
 					}
-					return true
-				}
-			}
-			return false
-		})
-
-		countText := ""
-		if strings.TrimSpace(v.Staging.FindQuery) != "" {
-			if status.Total > 0 {
-				countText = tx.TerminalFindMatches(strconv.Itoa(status.Selected), strconv.Itoa(status.Total))
-			} else if !status.Searching {
-				countText = tx.TerminalFindNoMatches()
-			}
+					return p.Muted
+				})
+			})
 		}
-		if countText != "" {
-			ui.Text(c, countText).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
-		}
-
-		navBtn := func(key string, glyph kit.IconRef, tip string, disabled bool, fn func()) {
-			btn := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(5).Center().KeepFocus().Label(tip).Tooltip(tip).Disabled(disabled)
-			if !disabled {
-				if btn.Pressed() {
-					btn.Background(p.Pressed)
-				} else if btn.Hovered() {
-					btn.Background(p.Hover)
-				}
-			}
-			tone := p.Muted
-			if disabled {
-				tone = p.Tertiary
-			} else if btn.Hovered() || btn.Pressed() {
-				tone = p.Text
-			}
-			btn.Children(func() { glyph.StandardView(c, tone) })
-			btn.OnClick(fn)
-		}
-
-		noMatches := status.Total == 0
-		navBtn("term-find-prev-"+blockID, upChevronIcon(), tx.ShortcutActionClientFindPrevious(), noMatches, func() {
-			if v.Term != nil {
-				v.Term.SearchPrevious()
-			}
-		})
-		navBtn("term-find-next-"+blockID, downChevronIcon(), tx.ShortcutActionClientFindNext(), noMatches, func() {
-			if v.Term != nil {
-				v.Term.SearchNext()
-			}
-		})
-		navBtn("term-find-close-"+blockID, kit.CloseIcon, tx.TerminalFindClose(), false, func() {
-			ctrl.CloseFind(blockID)
-		})
+		noMatches := func() bool { return status().Total == 0 }
+		button("term-find-prev-"+blockID, upChevronIcon(), tx.ShortcutActionClientFindPrevious(), noMatches, previous)
+		button("term-find-next-"+blockID, downChevronIcon(), tx.ShortcutActionClientFindNext(), noMatches, next)
+		button("term-find-close-"+blockID, kit.CloseIcon, tx.TerminalFindClose(), live.Just(false), func() { ctrl.CloseFind(blockID) })
 	})
 }
 
@@ -300,29 +293,27 @@ func upChevronIcon() kit.IconRef { return kit.IconRef{Symbol: "chevron.up"} }
 
 func downChevronIcon() kit.IconRef { return kit.IconRef{Symbol: "chevron.down"} }
 
-func (ctrl *Controller) renderExitedStrip(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, info kongproto.SessionInfo) {
+func (ctrl *Controller) renderExitedStrip(p kit.Palette, tx locales.Messages, blockID string, exitCode int) {
 	statusText := tx.TerminalExitedClean()
-	if info.ExitCode != 0 {
-		statusText = tx.TerminalExitedWithCode(strconv.Itoa(info.ExitCode))
+	if exitCode != 0 {
+		statusText = tx.TerminalExitedWithCode(strconv.Itoa(exitCode))
 	}
 
-	bar := ui.Row(c.Key("term-exited-"+blockID)).
-		FillWidth().MinHeight(36).Shrink(0).
-		Padding(4, 12).Gap(8).AlignItems(ui.Center).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border)
+	bar := ui.Row().Key("term-exited-"+blockID).
+		Style(s.Width(s.Fill), s.MinHeight(36), s.NoShrink(true), s.Padding(4, 12), s.Gap(8), s.Align(s.Center), s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(p.Border))
 
 	bar.Children(func() {
-		kit.RenderStatusDot(c, 7, p.Muted)
-		ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		kit.SettingsButton(c, "term-restart-"+blockID, p, tx.TerminalRestartButton()).
+		kit.RenderStatusDot(7, p.Muted)
+		ui.Text(statusText).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		kit.SettingsButton("term-restart-"+blockID, p, tx.TerminalRestartButton()).
 			OnClick(func() { ctrl.RestartBlock(blockID) })
-		if ctrl.host.CanCloseAnyBlock() {
-			kit.SettingsButton(c, "term-exit-close-"+blockID, p, tx.LayoutClosePane()).
+		live.Show(func() bool { return ctrl.host.CanCloseAnyBlock() }, func() {
+			kit.SettingsButton("term-exit-close-"+blockID, p, tx.LayoutClosePane()).
 				OnClick(func() {
 					ctrl.host.CloseBlock(blockID)
 					ctrl.host.RecordWorkspaceNav()
 				})
-		}
+		})
 	})
 }
 

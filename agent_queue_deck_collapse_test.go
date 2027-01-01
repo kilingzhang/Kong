@@ -23,8 +23,8 @@ func TestDesktopQueuedTurnsDeckManualCollapseExpand(t *testing.T) {
 				a.motion = int(kit.MotionOff)
 				a.prefs.Interface.Motion = int(kit.MotionOff)
 			}
-			tx := a.msg()
-			tt := testpreview.NewTester(t, a.view, 1280, 860)
+			tx := a.tx()
+			tt := testpreview.NewTester(t, a.inWindow(), 1280, 860)
 
 			longPrompt := strings.Join([]string{
 				"自动审查的实际表现只在协议层验证过，先保留这套处理。",
@@ -166,9 +166,9 @@ func TestMobileTallPortraitQueuedDeckManualCollapseExpand(t *testing.T) {
 	a, _, _, blk, sv, _ := seedLongStreamingMobileApp(t, "en")
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Motion = int(kit.MotionOff)
-	tx := a.msg()
+	tx := a.tx()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{

@@ -617,8 +617,8 @@ func (ctrl *Controller) invite(tx locales.Messages, s *starter, done func()) {
 	})
 }
 
-// bringIn is a team about to join e, with somebody in it already.
-func (ctrl *Controller) bringIn(e *agentchat.RoomEntry) *starter {
+// bringIn is a team about to join e from a block, with somebody in it already.
+func (ctrl *Controller) bringIn(e *agentchat.RoomEntry, blockID string) *starter {
 	ctrl.host.LoadAgents(e.ServerID)
-	return &starter{at: kit.HivePlace{ProjectID: e.ProjectID}, roomID: e.ID, seed: e.NameSeed(), invite: e.Key, filled: true, since: ctrl.now()}
+	return &starter{at: kit.HivePlace{BlockID: blockID, ProjectID: e.ProjectID}, roomID: e.ID, seed: e.NameSeed(), invite: e.Key, filled: true, since: ctrl.now()}
 }

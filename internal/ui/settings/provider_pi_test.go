@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -44,17 +45,18 @@ func TestPiAccountPageRendersSafeStatus(t *testing.T) {
 
 	s.Navigate(CategoryIndex("agents"))
 	s.NavigateSubpage("agent_pi")
-	tx := host.Msg()
-	if got := s.subpageTitle(tx, "agent_pi"); got != tx.PiBinTitle() {
+	tx := host.Tx()
+	if got := s.pageTitle(tx, s.currentPage()); got != tx.PiBinTitle() {
 		t.Fatalf("Pi subpage title = %q, want %q", got, tx.PiBinTitle())
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 24).Children(func() {
-				s.RenderBody(c, p, card)
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(18, 24)).Children(func() {
+				s.showPage(p, card)
 			})
 		})
 	}, 920, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -89,13 +91,14 @@ func TestPiAccountPageRendersSafeStatus(t *testing.T) {
 }
 
 func settingsBodyTester(host *fakeHost, s *Controller) *ui.Tester {
-	return ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	return ui.NewTesterWith(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		c.Root().Background(content)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 24).Children(func() {
-				s.RenderBody(c, p, card)
+		c.Root().Style(style.Background(content))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(18, 24)).Children(func() {
+				s.showPage(p, card)
 			})
 		})
 	}, 920, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})

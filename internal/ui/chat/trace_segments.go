@@ -1,16 +1,16 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/locales"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
 )
@@ -36,14 +36,8 @@ type AgentTimelineGroupState struct {
 	Override     int8
 	activeItemID string
 	started      time.Time
-	nextTick     time.Time
-	Scroll       *ui.ScrollState
-	// ScrollRef resolves the group's inner scroll viewport while its disclosure
-	// is rendered. Citation jumps need it to scroll a long thought to the quote.
-	ScrollRef      ui.Handle
-	thoughtItemIDs map[string]struct{}
-	followPhase    uint8 // 0 = unprimed, 1 = following, 2 = settled
-	PinnedBottom   bool
+	// Scroll is where a box that scrolls on its own stands.
+	Scroll *ui.ScrollState
 }
 
 type AgentAnsweredUserInput = agentchat.AnsweredUserInput
@@ -460,82 +454,6 @@ func agentCommandStepTarget(projectRoot string, item *AgentRenderItem) (string, 
 	return "", ""
 }
 
-func agentToolStepMonoTarget(projectRoot string, item *AgentRenderItem) string {
-	if item == nil {
-		return ""
-	}
-	switch item.Kind {
-	case "command":
-		_, target := agentCommandStepTarget(projectRoot, item)
-		return target
-	case "file_change":
-		if len(item.Changes) == 1 {
-			ch := item.Changes[0]
-			return kit.FirstNonEmptyString(kit.RelPath(projectRoot, ch.Path), kit.RelPath(projectRoot, ch.MovePath))
-		}
-	case "mcp_tool":
-		if _, isCtrl := NormalizeControlMCPToolName(item.ToolServer, item.ToolName); isCtrl {
-			return ""
-		}
-		name := strings.TrimSpace(item.ToolName)
-		if item.ToolServer != "" && name != "" {
-			return item.ToolServer + "." + name
-		}
-		return kit.FirstNonEmptyString(name, strings.TrimSpace(item.ToolServer))
-	case "image_view":
-		return kit.RelPath(projectRoot, item.Query)
-	}
-	if mono, matched := agentTraceStepMonoTarget(projectRoot, item); matched {
-		return mono
-	}
-	return ""
-}
-
-func agentToolStepLabelParts(tx locales.Messages, projectRoot string, item *AgentRenderItem) (string, string) {
-	return AgentToolStepLabel(tx, projectRoot, item), agentToolStepMonoTarget(projectRoot, item)
-}
-
-func (a *Controller) renderStepInlineMetaSummary(
-	c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	projectRoot string, item *AgentRenderItem,
-) {
-	if item == nil {
-		return
-	}
-	ct := a.Host.AgentCardColors(t, p, tones)
-	switch item.Kind {
-	case "command":
-		tcItem := ToToolCardItem(item)
-		cmdKind, primaryAct := toolcards.ClassifyCommandCard(tcItem)
-		tcCtrl := a.Host.ToolCards()
-		switch cmdKind {
-		case "search":
-			if n := tcCtrl.FoundCount(tcItem); n > 0 {
-				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
-					FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-		case "list_files":
-			if n := tcCtrl.FoundCount(tcItem); n > 0 {
-				ui.Text(c, tx.AgentToolItemCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
-					FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-		case "read":
-			_, _, langName, _ := tcCtrl.ReadActionMetaMemo(projectRoot, tcItem, primaryAct)
-			if langName != "" {
-				kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, langName, false)
-			}
-		}
-	case "plan":
-		if item.Source == "proposed" && toolcards.ProposedPlanTitle(item.Text) != "" {
-			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentToolPlanBadge(), false)
-		}
-	case "collab":
-		if modelName := strings.TrimSpace(item.Query); modelName != "" {
-			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, modelName, false)
-		}
-	}
-}
-
 func AgentToolStepLabel(tx locales.Messages, projectRoot string, item *AgentRenderItem) string {
 	running := !item.Completed || item.Status == "running"
 	switch item.Kind {
@@ -832,146 +750,4 @@ func agentAllocateTraceKey(seg AgentTurnSegment, curIdx int, seenTraceKeys map[s
 		seenTraceKeys[traceKey] = 1
 	}
 	return traceKey
-}
-
-func agentRenderItemSettled(it *AgentRenderItem) bool {
-	if it == nil {
-		return true
-	}
-	if !it.Completed || it.Status == "running" || it.DetailMeta.DetailLoading {
-		return false
-	}
-	for _, ov := range it.ExtensionOverlays {
-		if ov != nil && gateway.TransientOverlayStatus(ov.Status) {
-			return false
-		}
-	}
-	return true
-}
-
-func agentKeyMatchesIndexedBase(k, base string) bool {
-	if base == "" {
-		return false
-	}
-	if k == base {
-		return true
-	}
-	if len(k) <= len(base)+1 || !strings.HasPrefix(k, base) || k[len(base)] != '-' {
-		return false
-	}
-	for i := len(base) + 1; i < len(k); i++ {
-		if k[i] < '0' || k[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func agentTurnHasCompletedTraceGlint(completed map[string]time.Time, turn []AgentTurnSegment) bool {
-	for k := range completed {
-		for _, seg := range turn {
-			if agentKeyMatchesIndexedBase(k, seg.TurnID) {
-				return true
-			}
-			if len(seg.TraceItems) > 0 && seg.TraceItems[0] != nil && agentKeyMatchesIndexedBase(k, agentchat.ItemKey(seg.TraceItems[0])) {
-				return true
-			}
-			if seg.TurnID == "" && len(seg.TraceItems) == 0 && strings.HasPrefix(k, "idx-") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func agentItemMatchesID(it *AgentRenderItem, itemID string) bool {
-	if it == nil || itemID == "" {
-		return false
-	}
-	return it.ID == itemID || agentchat.ItemKey(it) == itemID
-}
-
-func agentTurnContainsItemID(turn []AgentTurnSegment, itemID string) bool {
-	if itemID == "" {
-		return false
-	}
-	for _, seg := range turn {
-		if agentItemMatchesID(seg.UserItem, itemID) ||
-			agentItemMatchesID(seg.CompactionItem, itemID) ||
-			agentItemMatchesID(seg.NotificationItem, itemID) ||
-			agentItemMatchesID(seg.AnswerItem, itemID) {
-			return true
-		}
-		for _, it := range seg.TraceItems {
-			if agentItemMatchesID(it, itemID) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func agentDisplayTurnSettledMode(sv *SessionView, turn []AgentTurnSegment, requireUserMsgMeasured bool) bool {
-	if sv != nil {
-		if len(sv.Disclosures.TraceCompletedAt) > 0 && agentTurnHasCompletedTraceGlint(sv.Disclosures.TraceCompletedAt, turn) {
-			return false
-		}
-		if sv.Disclosures.CopiedItemID != "" && agentTurnContainsItemID(turn, sv.Disclosures.CopiedItemID) {
-			return false
-		}
-	}
-	for _, seg := range turn {
-		if seg.IsActive {
-			return false
-		}
-		if seg.UserItem != nil {
-			it := seg.UserItem
-			if !agentRenderItemSettled(it) || it.Optimistic {
-				return false
-			}
-			if requireUserMsgMeasured && sv != nil && agentUserMessageMeasureCandidate(it.Text) {
-				uKey := agentchat.ItemKey(it)
-				if !sv.Disclosures.UserMsgMeasured[uKey] && (it.ID == "" || !sv.Disclosures.UserMsgMeasured[it.ID]) {
-					return false
-				}
-			}
-		}
-		if !agentRenderItemSettled(seg.CompactionItem) ||
-			!agentRenderItemSettled(seg.NotificationItem) ||
-			!agentRenderItemSettled(seg.AnswerItem) {
-			return false
-		}
-		for _, it := range seg.TraceItems {
-			if !agentRenderItemSettled(it) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func agentAdvanceCollapsedTurnBookkeeping(sv *SessionView, turn []AgentTurnSegment, seenTraceKeys map[string]int, segIdx *int, seenAnswered map[string]bool) {
-	for _, seg := range turn {
-		curIdx := *segIdx
-		*segIdx = curIdx + 1
-		if seg.UserItem != nil || seg.CompactionItem != nil || seg.NotificationItem != nil {
-			continue
-		}
-		_ = agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
-		for _, it := range seg.TraceItems {
-			if it != nil && it.Kind == agentproto.TurnItemKindAnsweredInput {
-				markAnsweredInputItemSeen(seenAnswered, it)
-			}
-		}
-		if sv != nil && len(sv.Disclosures.AnsweredUserInputs) > 0 {
-			for id, rec := range sv.Disclosures.AnsweredUserInputs {
-				if seenAnswered[id] {
-					continue
-				}
-				if rec.TurnID == seg.TurnID {
-					seenAnswered[id] = true
-				}
-			}
-		}
-	}
 }

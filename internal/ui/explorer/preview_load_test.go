@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,6 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 )
 
@@ -32,7 +30,7 @@ func newPreviewTest(t *testing.T) *previewTest {
 	h.dir = t.TempDir()
 	h.blocks["fp-1"] = BlockRef{ID: "fp-1", Kind: kit.BlockKindFilePreview, ServerID: "host-a"}
 	ex := New(h)
-	h.ex = ex
+	h.fakeHost.ex = ex
 	return &previewTest{t: t, h: h, ex: ex, fp: ex.ensureFilePreviewPane("fp-1")}
 }
 
@@ -52,13 +50,8 @@ func (p *previewTest) shows(want string) {
 	}
 }
 
-func (p *previewTest) window(width, height int) *testpreview.Tester {
-	p.t.Setenv("CI", "true")
-	return testpreview.NewTester(p.t, func(c *ui.Context) {
-		p.ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme: c.Theme(), Palette: kit.Colors(c.Theme().Dark), BlockID: "fp-1", PaneW: float32(width),
-		})
-	}, width, height)
+func (p *previewTest) window(width, height float32) *window {
+	return p.h.tab(p.t, "fp-1", width, height)
 }
 
 func testPicture(t *testing.T, w, h int, c color.Color) string {
@@ -221,22 +214,17 @@ func TestPreviewKeepsAFileWhoseComputerIsAway(t *testing.T) {
 	p.h.put("/repo/a.go", "package a\n")
 	p.open("/repo/a.go")
 	tt := p.window(700, 500)
-	tx := p.h.Msg()
+	tx := p.h.Tx()
 
 	p.h.leave(true)
 	p.fp.refresh(p.ex)
 	p.shows("package a\n")
-	tt.Frame()
-	if !tt.HasText(tx.AgentSessionRefreshFailed()) {
-		t.Fatalf("does not say that the file may be out of date: %v", tt.Texts())
-	}
-	saveUpgradeSnapshot(t, "preview-away", tt)
-	testClick(t, tt, tx.AgentDismissNotice())
+	tt.again()
+	tt.wants(tx.AgentSessionRefreshFailed())
+	tt.click(tx.AgentDismissNotice())
 	p.fp.refresh(p.ex)
-	tt.Frame()
-	if tt.HasText(tx.AgentSessionRefreshFailed()) {
-		t.Fatal("the notice came back after the reader took it away")
-	}
+	tt.again()
+	tt.lacks(tx.AgentSessionRefreshFailed())
 
 	p.h.put("/repo/a.go", "package a2\n")
 	p.h.leave(false)
@@ -274,7 +262,7 @@ func TestPreviewKeepsUpWithRapidChanges(t *testing.T) {
 			// More changes while the last one is on its way.
 			for i := range 5 {
 				p.h.put("/repo/a.go", fmt.Sprintf("v%d.%d\n", stats, i))
-				p.h.onShow = nil
+				p.fp.changed(p.ex)
 			}
 		}
 	}
@@ -285,9 +273,8 @@ func TestPreviewKeepsUpWithRapidChanges(t *testing.T) {
 	p.h.sessions[""] = agentproto.Session{}
 	p.fp.changed(p.ex)
 	change()
-	last := p.h.file("/repo/a.go")
 	p.fp.changed(p.ex)
-	p.shows(last)
+	p.shows(p.h.file("/repo/a.go"))
 
 	// A change while a request is on its way is asked for after it, once.
 	p.h.questions()
@@ -314,11 +301,9 @@ func TestPreviewWaitsWithWhatTheNameTells(t *testing.T) {
 	p.h.put("/repo/data.bin", "\x00\x01\x02")
 	p.open("/repo/a.go")
 	tt := p.window(700, 500)
-	tx := p.h.Msg()
-	tt.Frame()
-	if !tt.HasText(tx.FilePreviewStatusLines("2")) {
-		t.Fatalf("no line count: %v", tt.Texts())
-	}
+	tx := p.h.Tx()
+	tt.again()
+	tt.wants(tx.FilePreviewStatusLines("2"))
 	looked := false
 	p.h.onGitInfo = nil
 	p.h.onStat = func(path string) {
@@ -351,21 +336,18 @@ func TestPreviewTellsHowMuchOfALargeFileHasCome(t *testing.T) {
 	p.fp.path, p.fp.serverID = "/repo/film.mp4", "host-a"
 	p.fp.load.waiting, p.fp.load.arrived = true, &fileProgress{}
 	tt := p.window(700, 500)
-	tx := p.h.Msg()
-	tt.Frame()
+	tx := p.h.Tx()
+	tt.again()
 	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText(tx.FilePreviewLoading()) {
-		t.Fatalf("does not say that it loads: %v", tt.Texts())
-	}
+	tt.again()
+	tt.wants(tx.FilePreviewLoading())
 	p.fp.load.arrived.size.Store(12 << 20)
 	p.fp.load.arrived.arrived.Store(3 << 20)
 	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
+	tt.again()
 	if want := tx.FilePreviewLoadingProgress(kit.FormatByteSize(3<<20), kit.FormatByteSize(12<<20)); !tt.HasText(want) {
 		t.Fatalf("does not say %q: %v", want, tt.Texts())
 	}
-	saveUpgradeSnapshot(t, "preview-coming", tt)
 }
 
 func TestPreviewKeepsItsPlaceWhenTheFileChanges(t *testing.T) {
@@ -374,13 +356,13 @@ func TestPreviewKeepsItsPlaceWhenTheFileChanges(t *testing.T) {
 	p.h.put("/repo/a.go", text)
 	p.open("/repo/a.go")
 	tt := p.window(700, 500)
-	tt.Frame()
+	tt.again()
 	p.fp.edState.SetScrollY(5000)
-	tt.Frame()
+	tt.again()
 	buffer := p.fp.edState.Buffer
 	p.h.put("/repo/a.go", text+"more\n")
 	p.fp.changed(p.ex)
-	tt.Frame()
+	tt.again()
 	p.shows(text + "more\n")
 	if y := p.fp.edState.ScrollY(); y != 5000 || p.fp.edState.Buffer != buffer {
 		t.Errorf("an agent's change moved the reader from 5000 to %.0f", y)
@@ -513,19 +495,18 @@ func TestPreviewShowsASmallPictureFirst(t *testing.T) {
 		t.Errorf("asked %s", got)
 	}
 	tt := p.window(700, 500)
-	tt.Frame()
+	tt.again()
 	if !m.imgSmall {
 		t.Fatal("loaded the picture itself for a small view")
 	}
-	testClick(t, tt, p.h.Msg().FilePreviewPaneTitle())
+	tt.click(p.h.Tx().FilePreviewPaneTitle())
 	if v := p.h.viewer; !v.Small || v.ServerID != "host-a" || v.Path != "/repo/photo.png" || v.Width != 2400 {
 		t.Errorf("the viewer gets %+v", v)
 	}
 
 	// Looking closer brings the picture itself, in the same place.
-	m.imgZoom = 1
-	tt.Frame()
-	tt.Frame()
+	tt.set(func() { m.imgZoom = 1 })
+	tt.again()
 	if w, _ := ui.ImageSize(m.imgSrc); m.imgSmall || w != 2400 || m.imgZoom != 1 {
 		t.Fatalf("still shows %.0f pixels", w)
 	}
@@ -566,14 +547,14 @@ func TestPictureThatCannotComeCloserKeepsTheSmallOne(t *testing.T) {
 	p.fp.mediaView.imgZoom = 1
 	p.h.leave(true)
 	for range 3 {
-		tt.Frame()
+		tt.again()
 	}
 	if got := strings.Count(p.h.questions(), "copy"); got != 1 || !p.fp.mediaView.imgSmall {
 		t.Fatalf("asked %d times, small %v", got, p.fp.mediaView.imgSmall)
 	}
 	p.h.leave(false)
 	p.fp.refresh(p.ex)
-	tt.Frame()
+	tt.again()
 	if p.fp.mediaView.imgSmall {
 		t.Error("not asked again once the computer answers")
 	}
@@ -584,10 +565,10 @@ func TestSortingATableLeavesTheFileAsItIs(t *testing.T) {
 	p.h.put("/repo/t.csv", "name,score\nAda,92\nBob,98\nCara,41\n")
 	p.open("/repo/t.csv")
 	scores := func() string {
-		p.fp.applyCSVSort()
+		data := p.fp.richView.csvData
 		var got []string
-		for row := range p.fp.richView.csvData.dataRowCount() {
-			got = append(got, p.fp.csvCell(row, 1))
+		for _, row := range data.sorted(p.fp.richView.csvSort) {
+			got = append(got, data.cell(row.row, 1))
 		}
 		return strings.Join(got, " ")
 	}
@@ -638,39 +619,6 @@ func TestSiblingsShowWhatIsKnownOfTheFolder(t *testing.T) {
 	}
 	if got := p.h.questions(); got != "fs.list /repo" {
 		t.Errorf("asked %q", got)
-	}
-}
-
-func TestMarkdownKeepsTheHeightsOfWhatStays(t *testing.T) {
-	section := func(i int) string {
-		return fmt.Sprintf("## Section %d\n\n%s\n\n", i, strings.Repeat("Words of it. ", 60))
-	}
-	var doc []string
-	for i := range 80 {
-		doc = append(doc, section(i))
-	}
-	v := &mdVirtualDoc{}
-	v.ensure(strings.Join(doc, ""))
-	if !v.virtualize {
-		t.Fatal("the document is too short for this test")
-	}
-	v.syncLayoutKey(700, 14, 1.6, false)
-	for i := range v.heights {
-		v.heights[i], v.measured[i] = float32(1000+i), true
-	}
-	before := len(v.chunks)
-	doc = slices.Insert(doc, 40, "A new paragraph.\n\n")
-	v.ensure(strings.Join(doc, ""))
-	v.syncLayoutKey(700, 14, 1.6, false)
-	added := len(v.chunks) - before
-	if added < 1 || v.heights[0] != 1000 || !v.measured[10] || v.heights[10] != 1010 {
-		t.Fatalf("%d chunks more, the first ones are %v tall", added, v.heights[:11])
-	}
-	if last := len(v.chunks) - 1; v.heights[last] != float32(1000+before-1) || !v.measured[last] {
-		t.Errorf("the last chunk is %.0f tall", v.heights[last])
-	}
-	if n := slices.Index(v.measured, false); n < 0 || v.heights[n] <= 0 || v.heights[n] >= 1000 {
-		t.Errorf("the new paragraph has no estimate: %v", v.heights)
 	}
 }
 

@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -28,7 +30,7 @@ const (
 
 // lead is the member that leads the hive.
 func (v *view) lead() (agentproto.RoomMember, bool) {
-	m, ok := v.e.Member(v.e.Lead)
+	m, ok := v.e().Member(v.e().Lead)
 	return m, ok && !m.Left
 }
 
@@ -41,7 +43,7 @@ type question struct {
 
 // questionsOpen are the questions that wait for the person, the latest last.
 func (v *view) questionsOpen() []question {
-	e := v.e
+	e := v.e()
 	if !e.Live() {
 		return nil
 	}
@@ -78,10 +80,10 @@ func (v *view) hears(text string) hearers {
 		return hearers{to: toEveryone, who: v.activeMembers()}
 	}
 	list := v.questionsOpen()
-	if named := agentproto.MentionedMembers(text, v.e.Members); len(named) > 0 {
+	if named := agentproto.MentionedMembers(text, v.e().Members); len(named) > 0 {
 		h := hearers{to: named[0]}
 		for _, id := range named {
-			if m, ok := v.e.Member(id); ok {
+			if m, ok := v.e().Member(id); ok {
 				h.who = append(h.who, m)
 			}
 		}
@@ -99,7 +101,7 @@ func (v *view) hears(text string) hearers {
 		q := list[len(list)-1]
 		return hearers{to: q.m.ID, task: q.task, who: []agentproto.RoomMember{q.m}, answers: true}
 	}
-	if m, ok := v.e.Member(v.e.StandIn); ok {
+	if m, ok := v.e().Member(v.e().StandIn); ok {
 		return hearers{to: m.ID, who: []agentproto.RoomMember{m}, standsIn: true}
 	}
 	if m, ok := v.lead(); ok {
@@ -113,10 +115,10 @@ func (v *view) hears(text string) hearers {
 func (v *view) talkTo(m agentproto.RoomMember) {
 	st := v.st
 	st.composer.card, st.composer.focus, st.shown.tasks = false, true, false
-	if !v.beside {
+	if !v.beside() {
 		st.shown.details = false
 	}
-	if !slices.Contains(agentproto.MentionedMembers(st.composer.draft, v.e.Members), m.ID) {
+	if !slices.Contains(agentproto.MentionedMembers(st.composer.draft, v.e().Members), m.ID) {
 		st.composer.write("@" + m.Name + " " + strings.TrimLeft(st.composer.draft, " "))
 	}
 }
@@ -139,13 +141,12 @@ type sentWords struct {
 func (v *view) send() {
 	st := v.st
 	text := strings.TrimSpace(st.composer.draft)
-	if text == "" || st.composer.sending || v.e.Starting {
+	if text == "" || st.composer.sending || v.e().Starting {
 		return
 	}
 	to := v.hears(text)
 	// A goal is set on the chat the room lives in, which is the lead's.
-	if (to.to == "" || to.standsIn) && v.ctrl.host.RunGoalCommand(v.args.BlockID, v.e.Home, text) {
-		st.composer.draft = ""
+	if (to.to == "" || to.standsIn) && v.ctrl.host.RunGoalCommand(v.args.BlockID, v.e().Home, text) {
 		st.composer.write("")
 		return
 	}
@@ -153,7 +154,6 @@ func (v *view) send() {
 		text = leadingMention(text, to.who[0].Name)
 	}
 	if v.say(text, to) {
-		st.composer.draft = ""
 		st.composer.write("")
 	}
 }
@@ -161,17 +161,19 @@ func (v *view) send() {
 // say puts text into the conversation and on its way to the hive's computer.
 // When it does not get there, the words go back to the composer.
 func (v *view) say(text string, to hearers) bool {
-	st, e, tx := v.st, v.e, v.tx
+	st, e, tx := v.st, v.e(), v.tx
 	if st.composer.sending {
 		return false
 	}
 	st.composer.sending = true
-	sent := &sentWords{text: text, after: e.ReadSeq, at: v.now}
+	sent := &sentWords{text: text, after: e.ReadSeq, at: v.now()}
 	for _, m := range to.who {
 		sent.who = append(sent.who, m.ID)
 	}
 	st.composer.sent = sent
-	st.feed.list.ScrollToEnd()
+	if st.feed.list != nil {
+		st.feed.list.ScrollToEnd()
+	}
 	done := func(err error) {
 		st.composer.sending = false
 		if err == nil {
@@ -192,52 +194,61 @@ func (v *view) say(text string, to hearers) bool {
 	return true
 }
 
-// sent is what the person said that has no record here yet.
-func (v *view) sent(c *ui.Context) *sentWords {
+// sentLands takes what the person just said off the end of the conversation once
+// it has a record there, or when none comes.
+func (v *view) sentLands() {
 	st := v.st
 	s := st.composer.sent
 	if s == nil {
-		return nil
+		return
 	}
-	for _, rec := range slices.Backward(v.e.Records) {
+	for _, rec := range slices.Backward(v.e().Records) {
 		if rec.Seq <= s.after {
 			break
 		}
 		if rec.Author == agentproto.RoomAuthorPerson && (rec.Say != nil || rec.Task != nil && rec.Task.Answer != "") {
 			// Its row takes the place of the bubble, without coming in again.
 			st.composer.sent, st.composer.landed = nil, rec.Seq
-			return nil
+			return
 		}
 	}
-	if s.taken {
-		left := landsWithin - v.now.Sub(s.at)
-		if left <= 0 {
-			st.composer.sent = nil
-			return nil
-		}
-		c.After(left)
+	if !s.taken {
+		return
 	}
-	return s
+	if left := landsWithin - v.now().Sub(s.at); left > 0 {
+		live.Again(left)
+	} else {
+		st.composer.sent = nil
+	}
 }
 
 // sentBubble is what the person just said, while the hive's computer takes it.
-func (v *view) sentBubble(c *ui.Context, s *sentWords, last feedRow) {
-	now := v.now.UnixMilli()
-	r := feedRow{kind: rowPerson, author: agentproto.RoomAuthorPerson, atMs: now, text: s.text, show: keepLines(boldMentions(v.tx, s.text, v.e.Members), true)}
-	after, top := follows(last, r), float32(12)
-	if after {
-		top = kit.BotBubbleGap
-	}
-	if last.seq > 0 && kit.ChatTimeShows(last.atMs, now) {
-		top = 0
-		kit.RenderChatTime(c, v.tx, now, v.now, v.tones.Tertiary)
-	}
-	box := ui.Box(c.Key("sent-"+strconv.FormatInt(s.after, 10))).FillWidth().MinWidth(0).Margin(top, 0, 0, 0)
-	if !v.still(c) {
-		anim := kit.MotionSelectionGlideAnim(kit.MotionContextMode(c))
-		box.Transition(ui.ElementTransition{Position: true, Animation: &anim, Enter: &ui.Motion{Y: 26, Scale: .96, Opacity: 0}})
-	}
-	box.Children(func() { v.personBubble(c, "sent", r, after, false, false) })
+func (v *view) sentBubble(s *sentWords) {
+	at := s.at.UnixMilli()
+	r := feedRow{kind: rowPerson, author: agentproto.RoomAuthorPerson, atMs: at, text: s.text, show: keepLines(boldMentions(v.tx, s.text, v.e().Members), true)}
+	live.From(func() line {
+		l, last := line{row: r, top: 12}, feedRow{}
+		if lines := v.lines(); len(lines) > 0 {
+			last = lines[len(lines)-2].row
+		}
+		switch {
+		case last.seq > 0 && kit.ChatTimeShows(last.atMs, at):
+			l.timed, l.top = true, 0
+		case follows(last, r):
+			l.after, l.top = true, kit.BotBubbleGap
+		}
+		return l
+	}, func(l line) {
+		if l.timed {
+			v.when(at)
+		}
+		box := ui.Box().Key("sent-"+strconv.FormatInt(s.after, 10)).Style(style.Width(style.Fill), style.MinWidth(0), style.Margin(l.top, 0, 0, 0))
+		if !v.still() {
+			box.Style(ui.Animate(&ui.Transition{Position: true, Pose: true, Opacity: true, Animation: kit.MotionSelectionGlideAnim(kit.MotionContextMode())}),
+				style.Enter(style.Y(26), style.Scale(.96), style.Opacity(0)))
+		}
+		box.Children(func() { v.personSays("sent", l, nil) })
+	})
 }
 
 // ---- Who is looking at it ----
@@ -252,9 +263,9 @@ func (v *view) reading() map[string]bool {
 		}
 		return out
 	}
-	since := v.now.Add(-readsFor).UnixMilli()
+	since := v.now().Add(-readsFor).UnixMilli()
 	spoke := map[string]bool{}
-	for _, rec := range slices.Backward(v.e.Records) {
+	for _, rec := range slices.Backward(v.e().Records) {
 		if rec.AtMs < since {
 			return out
 		}
@@ -284,45 +295,43 @@ func (v *view) heard(rec agentproto.RoomRecord) ([]string, bool) {
 		return ids
 	}
 	switch {
-	case rec.Open != nil && v.e.Mode == agentproto.RoomModeEach:
+	case rec.Open != nil && v.e().Mode == agentproto.RoomModeEach:
 		return all(), true
 	case rec.Open != nil:
-		return []string{v.e.Lead}, true
+		return []string{v.e().Lead}, true
 	case rec.Say != nil && rec.Say.Opening:
 		return nil, false
 	case rec.Say != nil && rec.Say.All:
 		return all(), true
 	case rec.Say != nil:
-		ids := agentproto.MentionedMembers(rec.Say.Text, v.e.Members)
+		ids := agentproto.MentionedMembers(rec.Say.Text, v.e().Members)
 		if to := rec.Say.To; to != "" && !slices.Contains(ids, to) {
 			ids = append(ids, to)
 		}
 		if len(ids) == 0 {
-			ids = []string{v.e.Lead}
+			ids = []string{v.e().Lead}
 		}
 		return ids, true
 	case rec.Task != nil && rec.Task.Answer != "":
-		t, _ := v.e.Task(rec.Task.Task)
+		t, _ := v.e().Task(rec.Task.Task)
 		return []string{t.Holder}, true
 	}
 	return nil, false
 }
 
-// startsSoon reports a member that has the person's words but has not started
-// on them yet, as its session wakes.
-func (v *view) startsSoon(c *ui.Context) bool {
+// startsIn is how long a member that has the person's words but has not started
+// on them yet, as its session wakes, takes to at most; 0 when nobody does.
+func (v *view) startsIn() time.Duration {
+	if v.st == nil {
+		return 0
+	}
 	if v.st.composer.sent != nil {
-		return true
+		return startsWithin
 	}
-	for _, rec := range slices.Backward(v.e.Records) {
-		if _, said := v.heard(rec); rec.Author != agentproto.RoomAuthorPerson || !said {
-			continue
+	for _, rec := range slices.Backward(v.e().Records) {
+		if _, said := v.heard(rec); rec.Author == agentproto.RoomAuthorPerson && said {
+			return max(0, startsWithin-v.now().Sub(time.UnixMilli(rec.AtMs)))
 		}
-		left := startsWithin - v.now.Sub(time.UnixMilli(rec.AtMs))
-		if left > 0 {
-			c.After(left)
-		}
-		return left > 0
 	}
-	return false
+	return 0
 }

@@ -29,7 +29,7 @@ func (a *app) pickDesktopAttachmentImages(parent *mygo.Window, title string, rec
 }
 
 func (a *app) agentPickImages(blockID string, _ bool) {
-	a.pickDesktopAttachmentImages(a.win, a.msg().AgentAttachPhotos(), func(paths []string) {
+	a.pickDesktopAttachmentImages(a.win, a.tx().AgentAttachPhotos(), func(paths []string) {
 		a.chatCtrl().AgentAttachFiles(blockID, paths...)
 	})
 }
@@ -39,7 +39,7 @@ func (a *app) feedbackPickImages(_ bool) {
 	if a.shell().Feedback.OpenInSettings && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 		parent = a.winLifecycle.settingsWin
 	}
-	a.pickDesktopAttachmentImages(parent, a.msg().AgentAttachPhotos(), func(paths []string) {
+	a.pickDesktopAttachmentImages(parent, a.tx().AgentAttachPhotos(), func(paths []string) {
 		a.shell().AddFeedbackAttachments(paths...)
 	})
 }
@@ -51,7 +51,7 @@ func (a *app) pickPhotos(what string, receive func([]string)) {
 
 // pickBotPicture asks for one picture from this computer.
 func (a *app) pickBotPicture(onPick func(data []byte)) {
-	title := a.msg().BotsPictureUpload()
+	title := a.tx().BotsPictureUpload()
 	options := mygo.OpenDialogOptions{
 		Parent: a.win, Title: title,
 		Filters: []mygo.FileFilter{{Name: title, Extensions: []string{"png", "jpg", "jpeg"}}},

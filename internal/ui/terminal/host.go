@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 
@@ -43,7 +42,7 @@ type BlockMeta struct {
 // and OSC notifications.
 type ActivityEvent struct {
 	ID          string
-	Title       string
+	Title       func() string
 	Body        string
 	Status      string
 	ActionLabel string
@@ -53,16 +52,10 @@ type ActivityEvent struct {
 // Host bridges internal/ui/terminal to root workspace layout, preferences,
 // themes, shortcuts, gateway RPCs, and file-preview links.
 type Host interface {
-	MainWindow() *mygo.Window
 	DesktopPlatform() bool
-	UseTouchUI(c *ui.Context) bool
-	MotionDisabled(c *ui.Context) bool
-	TouchHapticLight(c *ui.Context)
-	TouchHapticSelection(c *ui.Context)
-	BlurFocusedInputs(c *ui.Context)
+	BlurFocusedInputs()
 
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	Material() int
 	TerminalPrefs() prefs.TerminalPreferences
 	// CodeFontChoice is the font the person picked for code, "" for the

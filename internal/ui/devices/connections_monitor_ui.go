@@ -5,11 +5,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -25,77 +27,71 @@ type connMonitorAggregate struct {
 
 // RenderConnectionsMonitorDialog renders the on-demand Connections Monitor
 // dialog: one link per device, its path, delay, loss, and traffic.
-func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette) {
-	if !d.ConnMonitor.Open {
-		return
-	}
-	tx := d.host.Tx(c)
-	t := c.Theme()
+func (d *Controller) RenderConnectionsMonitorDialog(p kit.Palette) {
+	tx := d.host.Tx()
+	t := kit.Theme()
 	_, cardColor, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	dismiss := func() { d.CloseConnectionsMonitor() }
-	kit.DialogBase(c.Key("connections-monitor-dialog"), &d.ConnMonitor.Open, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.13)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 660)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 0, BottomPad: 0,
+	scrimAlpha := float32(.30)
+	shadowAlpha := float32(.26)
+	borderAlpha := float32(.13)
+	if t.Dark {
+		scrimAlpha = .58
+		shadowAlpha = .54
+		borderAlpha = .18
+	}
+	kit.Dialog(live.Field(func() *bool { return &d.ConnMonitor.Open }), kit.DialogOpts{
+		Key:   "connections-monitor-dialog",
+		Width: 660, Radius: 14, Top: 18, Side: 0, Bottom: 0, Gap: 12,
+		Ground: popupColor, Edge: style.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: style.BoxShadow{X: 0, Y: 20, Blur: 52, Spread: 0, Color: style.Hex("#000000").Alpha(shadowAlpha)},
+		Shut: dismiss,
+	}, func(_ ui.Element, room kit.DialogRoom) {
+		ui.Shortcut(0, ui.KeyEscape, dismiss)
+		agg := live.Of(func() connMonitorAggregate { return d.computeConnMonitorAggregate(tx) })
+		live.View(func() {
+			d.renderConnMonitorHeader(p, tx, live.Read(func() bool { return agg().anyOnline }), dismiss)
+			d.renderConnMonitorSummaryStrip(p, tx, cardColor, live.Read(agg))
 		})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: "connections-monitor-dialog", Sheet: sheet, Open: &d.ConnMonitor.Open, OnDismiss: dismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
-		}) {
-			return
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, dismiss)
-			agg := d.computeConnMonitorAggregate(tx)
-			d.renderConnMonitorHeader(c, p, tx, agg.anyOnline, dismiss)
-			d.renderConnMonitorSummaryStrip(c, p, tx, cardColor, agg)
-			scrollMaxH := float32(518)
-			if bodyMaxH > 0 {
-				scrollMaxH = min(float32(518), max(float32(180), bodyMaxH-92))
+		scrollMaxH := live.Of(func() float32 {
+			if room.Height() > 0 {
+				return min(float32(518), max(float32(180), room.Height()-92))
 			}
-			d.renderConnMonitorBody(c, p, tx, cardColor, scrollMaxH)
+			return 518
 		})
+		d.renderConnMonitorBody(p, tx, cardColor, scrollMaxH)
 	})
+
 }
 
-func (d *Controller) renderConnMonitorHeader(c *ui.Context, p kit.Palette, tx locales.Messages, anyOnline bool, dismiss func()) {
-	disableMotion := d.host.MotionDisabled(c)
-	ui.Row(c).FillWidth().Padding(0, 18).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+func (d *Controller) renderConnMonitorHeader(p kit.Palette, tx locales.Messages, anyOnline bool, dismiss func()) {
+	disableMotion := kit.MotionContextDisabled()
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 18), style.Align(style.Center), style.Gap(8), style.NoShrink(true)).Children(func() {
 		dotCol := p.Muted
 		if anyOnline {
 			dotCol = p.Success
 		}
-		kit.RenderPixelStateDot(c, 8, dotCol, dotCol.Mix(ui.Hex("#ffffff"), .28), anyOnline, disableMotion).Shrink(0)
-		ui.Text(c, tx.ConnMonitorTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-		ui.Spacer(c)
+		kit.RenderPixelStateDot(8, dotCol, dotCol.Mix(style.Hex("#ffffff"), .28), anyOnline, disableMotion).Style(style.NoShrink(true))
+		ui.Text(tx.ConnMonitorTitle()).Style(style.FontSize(kit.FontHeading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true), style.NoShrink(true))
+		ui.Spacer()
 
 		// Keep the button enabled while a fetch is in flight. Disabling it
 		// drops the hover state and makes its background flash on every
 		// automatic poll. RefreshConnectionsMonitorOnce already ignores
 		// overlapping calls.
-		kit.SettingsButton(c, "conn-monitor-refresh", p, tx.ConnMonitorRefresh()).
+		kit.SettingsButton("conn-monitor-refresh", p, tx.ConnMonitorRefresh()).
 			OnClick(d.RefreshConnectionsMonitorOnce)
-		kit.SettingsButton(c, "conn-monitor-check-network", p, tx.DevicesCheckNetwork()).
+		kit.SettingsButton("conn-monitor-check-network", p, tx.DevicesCheckNetwork()).
 			OnClick(func() {
 				d.CloseConnectionsMonitor()
 				d.OpenNetworkCheck()
 			})
-		kit.SettingsPrimaryButton(c, "conn-monitor-done", p, tx.DevicesDone()).
+		kit.SettingsPrimaryButton("conn-monitor-done", p, tx.DevicesDone()).
 			OnClick(dismiss)
 	})
 }
 
-func (d *Controller) renderConnMonitorSummaryStrip(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, agg connMonitorAggregate) {
+func (d *Controller) renderConnMonitorSummaryStrip(p kit.Palette, tx locales.Messages, cardColor style.Color, agg connMonitorAggregate) {
 	topoVal := tx.ConnMonitorSummaryOffline()
 	topoColor := p.Muted
 	switch {
@@ -113,174 +109,211 @@ func (d *Controller) renderConnMonitorSummaryStrip(c *ui.Context, p kit.Palette,
 	trafficVal := fmt.Sprintf("↑ %s  ↓ %s", kit.FormatBytesIEC(agg.totalTx), kit.FormatBytesIEC(agg.totalRx))
 
 	if !d.host.IsDesktopPlatform() {
-		ui.Column(c).FillWidth().Padding(0, 18).Gap(6).Shrink(0).Children(func() {
-			renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, false)
-			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
-				renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTraffic(), trafficVal, p.Text, true)
+		ui.Column().Style(style.Width(style.Fill), style.Padding(0, 18), style.Gap(6), style.NoShrink(true)).Children(func() {
+			renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, false)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+				renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
+				renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummaryTraffic(), trafficVal, p.Text, true)
 			})
 		})
 		return
 	}
-	ui.Row(c).FillWidth().Padding(0, 18).Gap(8).Shrink(0).Children(func() {
-		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, true)
-		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
-		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTraffic(), trafficVal, p.Text, true)
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 18), style.Gap(8), style.NoShrink(true)).Children(func() {
+		renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, true)
+		renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
+		renderConnSummaryCard(p, cardColor, tx.ConnMonitorSummaryTraffic(), trafficVal, p.Text, true)
 	})
 }
 
-func renderConnSummaryCard(c *ui.Context, p kit.Palette, cardColor ui.Color, title, value string, valColor ui.Color, grow bool) {
-	box := ui.Column(c).Padding(9, 11).Radius(8).Background(cardColor).Border(1, p.Border).Gap(3)
+func renderConnSummaryCard(p kit.Palette, cardColor style.Color, title, value string, valColor style.Color, grow bool) {
+	box := ui.Column().Style(style.Padding(9, 11), style.Radius(8), style.Background(cardColor), style.BorderWidth(1), style.BorderColor(p.Border), style.Gap(3))
 	if grow {
-		box.Grow(1).MinWidth(0)
+		box.Style(style.Grow(1), style.MinWidth(0))
 	} else {
-		box.FillWidth()
+		box.Style(style.Width(style.Fill))
 	}
 	box.Children(func() {
-		ui.Text(c, title).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		ui.Text(c, value).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(valColor).SingleLine().Ellipsis("…")
+		ui.Text(title).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted), style.SingleLine(true), style.Ellipsis("…"))
+		ui.Text(value).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.FontFeatures("tnum"), style.TextColor(valColor), style.SingleLine(true), style.Ellipsis("…"))
 	})
 }
 
-func (d *Controller) renderConnMonitorBody(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, scrollMaxH float32) {
-	peers := sortedConnMonitorPeers(d.ConnMonitor.Snapshot.Peers, d.ConnMonitor.FocusHostID)
-	hasContent := d.ConnMonitor.IngressLink.Connected || len(peers) > 0 || len(d.ConnMonitor.MediaLinks) > 0
+func (d *Controller) renderConnMonitorBody(p kit.Palette, tx locales.Messages, cardColor style.Color, scrollMaxH func() float32) {
+	peers := live.Of(func() []kongrpc.MeshPeerLinkStats {
+		return sortedConnMonitorPeers(d.ConnMonitor.Snapshot.Peers, d.ConnMonitor.FocusHostID)
+	})
+	hasContent := live.Of(func() bool {
+		return d.ConnMonitor.IngressLink.Connected || len(peers()) > 0 || len(d.ConnMonitor.MediaLinks) > 0
+	})
 
-	scroll := ui.Scroll(c.Key("conn-monitor-scroll")).Vertical().TrackScroll(&d.ConnMonitor.Scroll).FillWidth().MaxHeight(scrollMaxH).ScrollbarInsets(0, 2, 12, 0)
+	scroll := ui.ScrollView().Key("conn-monitor-scroll").TrackScroll(&d.ConnMonitor.Scroll).Style(style.Width(style.Fill), style.MaxHeight(scrollMaxH)).ScrollbarInsets(style.Pad(0, 2, 12, 0))
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Padding(0, 18, 18, 18).Children(func() {
-			if d.ConnMonitor.Err != "" {
-				kit.ServerErrorRow(c, "conn-monitor-err", p, tx, d.ConnMonitor.Err, func() {
-					d.ConnMonitor.Err = ""
-					d.host.InvalidateAllWindows()
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10), style.Padding(0, 18, 18, 18)).Children(func() {
+			live.Show(func() bool { return d.ConnMonitor.Err != "" }, func() {
+				live.View(func() {
+					kit.ServerErrorRow("conn-monitor-err", p, tx, live.Read(func() string { return d.ConnMonitor.Err }), func() {
+						d.ConnMonitor.Err = ""
+						d.host.InvalidateAllWindows()
+					})
 				})
-			}
-			if !hasContent {
-				d.renderConnMonitorEmptyState(c, p, tx, cardColor)
-				return
-			}
-			if d.ConnMonitor.IngressLink.Connected {
-				d.renderConnIngressCard(c, p, tx, cardColor)
-			}
-			mediaByPeer := indexMediaLinksByPeer(d.ConnMonitor.MediaLinks)
-			matchedMediaKeys := make(map[string]bool)
-			for _, peer := range peers {
-				matchedMedia := matchingPeerMediaLinks(peer, d.ConnMonitor.MediaLinks, mediaByPeer)
-				for _, ml := range matchedMedia {
-					matchedMediaKeys[ml.Key] = true
+			})
+			live.Show(func() bool { return !hasContent() }, func() {
+				d.renderConnMonitorEmptyState(p, tx, cardColor)
+			}, func() {
+				if live.Read(func() bool { return d.ConnMonitor.IngressLink.Connected }) {
+					d.renderConnIngressCard(p, tx, cardColor)
 				}
-				d.renderConnPeerCard(c, p, tx, cardColor, peer, matchedMedia)
-			}
-			for _, ml := range d.ConnMonitor.MediaLinks {
-				if !matchedMediaKeys[ml.Key] {
-					d.renderConnOrphanMediaCard(c, p, tx, cardColor, ml)
+				mediaByPeer := live.Of(func() map[string][]MediaLinkInfo { return indexMediaLinksByPeer(d.ConnMonitor.MediaLinks) })
+				matchedMediaKeys := make(map[string]bool)
+				for _, peer := range live.Read(peers) {
+					matchedMedia := live.Of(func() []MediaLinkInfo { return matchingPeerMediaLinks(peer, d.ConnMonitor.MediaLinks, mediaByPeer()) })
+					live.Sync(func() {
+						for _, ml := range matchedMedia() {
+							matchedMediaKeys[ml.Key] = true
+						}
+					})
+					live.View(func() {
+						d.renderConnPeerCard(p, tx, cardColor, peer, live.Read(matchedMedia))
+					})
 				}
-			}
+				for _, ml := range live.Read(func() []MediaLinkInfo { return d.ConnMonitor.MediaLinks }) {
+					if !matchedMediaKeys[ml.Key] {
+						d.renderConnOrphanMediaCard(p, tx, cardColor, ml)
+					}
+				}
+			})
 		})
 	})
 }
 
-func (d *Controller) renderConnMonitorEmptyState(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color) {
-	ui.Column(c).FillWidth().Padding(24, 18).Radius(10).Background(cardColor).Border(1, p.Border).AlignItems(ui.Center).Gap(8).Children(func() {
-		kit.RenderEmptyMark(c, p)
-		ui.Text(c, tx.ConnMonitorEmptyTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		ui.Text(c, tx.ConnMonitorEmptyDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
+func (d *Controller) renderConnMonitorEmptyState(p kit.Palette, tx locales.Messages, cardColor style.Color) {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(24, 18), style.Radius(10), style.Background(cardColor), style.BorderWidth(1), style.BorderColor(p.Border), style.Align(style.Center), style.Gap(8)).Children(func() {
+		kit.RenderEmptyMark(p)
+		ui.Text(tx.ConnMonitorEmptyTitle()).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true))
+		ui.Text(tx.ConnMonitorEmptyDetail()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 	})
 }
 
-func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color) {
-	ing := d.ConnMonitor.IngressLink
-	label := kit.FirstDisplayHostLabel(
-		d.host.IngressGatewayDisplayLabel(),
-		d.ConnMonitor.Snapshot.IngressLabel,
-	)
-	if label == "" {
-		label = tx.DevicesUnnamed()
-	}
-	rate := d.ConnMonitor.Rates.Latest("ingress")
-	pts := d.ConnMonitor.Rates.History("ingress")
-
-	ui.Column(c.Key("conn-ingress-card")).FillWidth().Padding(11, 13).Radius(10).
-		Background(cardColor).Border(1, p.Border).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			dotColor := p.Success
-			if _, isRelay := connLinkBadge(tx, ing); isRelay {
-				dotColor = p.Warning
-			}
-			kit.RenderStatusDot(c, 7, dotColor)
-			ui.Text(c, tx.ConnMonitorIngressTitle()+": "+label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if ing.RTTMs > 0 {
-				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", ing.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
-			}
-			if ing.ConnectedAtMs > 0 {
-				up := kit.FormatUptimeAt(time.UnixMilli(ing.ConnectedAtMs), time.Now())
-				ui.Text(c, up).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
-			}
-		})
-		d.renderConnLinkRow(c, p, tx, ing, rate)
-		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
-			Pts:       pts,
-			TotalTx:   ing.TxBytes,
-			TotalRx:   ing.RxBytes,
-			TechItems: connLinkTechItems(tx, ing),
-		})
-	})
-}
-
-func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, peer kongrpc.MeshPeerLinkStats, media []MediaLinkInfo) {
-	focus := strings.ToLower(strings.TrimSpace(d.ConnMonitor.FocusHostID))
-	focused := focus != "" && (strings.EqualFold(peer.ID, focus) || strings.EqualFold(peer.HostID, focus))
-	borderColor := p.Border
-	if focused {
-		borderColor = p.Accent.Alpha(.50)
-	}
-	dotColor := connPeerDotColor(p, tx, peer)
-	link := peer.Link
-	var peerTx, peerRx uint64
-	if link.Connected {
-		peerTx, peerRx = link.TxBytes, link.RxBytes
-	}
-	for _, ml := range media {
-		peerTx += ml.TxBytes
-		peerRx += ml.RxBytes
-	}
-	pts := d.ConnMonitor.Rates.History(peerTotalRateKey(peer.ID))
-
-	ui.Column(c.Key("conn-peer-card-"+peer.ID)).FillWidth().Padding(11, 13).Radius(10).
-		Background(cardColor).Border(1, borderColor).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			kit.RenderStatusDot(c, 7, dotColor)
-			name := d.connMonitorPeerDisplayName(peer)
-			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if link.Connected && link.RTTMs > 0 {
-				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", link.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
-			}
-			if link.Connected && link.ConnectedAtMs > 0 {
-				up := kit.FormatUptimeAt(time.UnixMilli(link.ConnectedAtMs), time.Now())
-				ui.Text(c, up).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
-			}
-		})
-
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
-			d.renderConnLinkRow(c, p, tx, link, d.ConnMonitor.Rates.Latest(peerLinkRateKey(peer.ID)))
-			for _, ml := range media {
-				mRate := d.ConnMonitor.Rates.Latest(mediaRateKey(ml))
-				if mRate.RxBps == 0 && ml.BitrateBps > 0 {
-					mRate.RxBps = ml.BitrateBps
-				}
-				d.renderConnMediaRow(c, p, tx, ml, mRate)
-			}
-		})
-
-		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
-			Pts:       pts,
-			TotalTx:   peerTx,
-			TotalRx:   peerRx,
-			TechItems: connLinkTechItems(tx, link),
-		})
-		if peer.LastError != "" && !peer.Online {
-			ui.Text(c, peer.LastError).FontSize(kit.FontCaption).TextColor(p.Warning).SingleLine().Ellipsis("…")
+func (d *Controller) renderConnIngressCard(p kit.Palette, tx locales.Messages, cardColor style.Color) {
+	ing := live.Of(func() kongrpc.MeshLinkStats { return d.ConnMonitor.IngressLink })
+	label := live.Of(func() string {
+		label := kit.FirstDisplayHostLabel(
+			d.host.IngressGatewayDisplayLabel(),
+			d.ConnMonitor.Snapshot.IngressLabel,
+		)
+		if label == "" {
+			label = tx.DevicesUnnamed()
 		}
+		return label
+	})
+	rate := live.Of(func() ConnRatePoint { return d.ConnMonitor.Rates.Latest("ingress") })
+	pts := live.Of(func() []ConnRatePoint { return d.ConnMonitor.Rates.History("ingress") })
+
+	ui.Column().Key("conn-ingress-card").Style(style.Width(style.Fill), style.Padding(11, 13), style.Radius(10), style.Background(cardColor), style.BorderWidth(1), style.BorderColor(p.Border), style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+			dotColor := live.Of(func() style.Color {
+				dotColor := p.Success
+				if _, isRelay := connLinkBadge(tx, ing()); isRelay {
+					dotColor = p.Warning
+				}
+				return dotColor
+			})
+			kit.RenderStatusDot(7, dotColor)
+			ui.Text(live.Of(func() string { return tx.ConnMonitorIngressTitle() + ": " + label() })).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+			live.Show(func() bool { return ing().RTTMs > 0 }, func() {
+				live.View(func() {
+					renderConnMetaPill(p, live.Read(func() string { return fmt.Sprintf("%d ms", ing().RTTMs) }), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
+				})
+			})
+			live.Show(func() bool { return ing().ConnectedAtMs > 0 }, func() {
+				up := live.Of(func() string { return kit.FormatUptimeAt(time.UnixMilli(ing().ConnectedAtMs), time.Now()) })
+				ui.Text(up).Style(style.FontSize(kit.FontCaption), style.FontFeatures("tnum"), style.TextColor(p.Muted), style.SingleLine(true), style.NoShrink(true))
+			})
+		})
+		live.View(func() {
+			d.renderConnLinkRow(p, tx, live.Read(ing), live.Read(rate))
+			renderConnCardTrafficFooter(p, tx, live.Read(func() connTrafficFooterSpec {
+				return connTrafficFooterSpec{
+					Pts:       pts(),
+					TotalTx:   ing().TxBytes,
+					TotalRx:   ing().RxBytes,
+					TechItems: connLinkTechItems(tx, ing()),
+				}
+			}))
+		})
+	})
+}
+
+func (d *Controller) renderConnPeerCard(p kit.Palette, tx locales.Messages, cardColor style.Color, peer kongrpc.MeshPeerLinkStats, media []MediaLinkInfo) {
+	live.View(func() {
+		focus := live.Of(func() string { return strings.ToLower(strings.TrimSpace(d.ConnMonitor.FocusHostID)) })
+		focused := live.Of(func() bool {
+			return focus() != "" && (strings.EqualFold(peer.ID, focus()) || strings.EqualFold(peer.HostID, focus()))
+		})
+		borderColor := live.Of(func() style.Color {
+			if focused() {
+				return p.Accent.Alpha(.50)
+			}
+			return p.Border
+		})
+		dotColor := live.Read(func() style.Color { return connPeerDotColor(p, tx, peer) })
+		link := peer.Link
+		var peerTx, peerRx uint64
+		if link.Connected {
+			peerTx, peerRx = link.TxBytes, link.RxBytes
+		}
+		for _, ml := range media {
+			peerTx += ml.TxBytes
+			peerRx += ml.RxBytes
+		}
+		pts := live.Of(func() []ConnRatePoint { return d.ConnMonitor.Rates.History(peerTotalRateKey(peer.ID)) })
+
+		ui.Column().Key("conn-peer-card-"+peer.ID).Style(style.Width(style.Fill), style.Padding(11, 13), style.Radius(10), style.Background(cardColor), style.BorderWidth(1), style.BorderColor(borderColor), style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+				kit.RenderStatusDot(7, dotColor)
+				name := live.Of(func() string { return d.connMonitorPeerDisplayName(peer) })
+				ui.Text(name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				if link.Connected && link.RTTMs > 0 {
+					renderConnMetaPill(p, fmt.Sprintf("%d ms", link.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
+				}
+				if link.Connected && link.ConnectedAtMs > 0 {
+					up := kit.FormatUptimeAt(time.UnixMilli(link.ConnectedAtMs), time.Now())
+					ui.Text(up).Style(style.FontSize(kit.FontCaption), style.FontFeatures("tnum"), style.TextColor(p.Muted), style.SingleLine(true), style.NoShrink(true))
+				}
+			})
+
+			ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+				live.View(func() {
+					d.renderConnLinkRow(p, tx, link, live.Read(func() ConnRatePoint { return d.ConnMonitor.Rates.Latest(peerLinkRateKey(peer.ID)) }))
+				})
+				for _, ml := range media {
+					mRate := live.Of(func() ConnRatePoint {
+						mRate := d.ConnMonitor.Rates.Latest(mediaRateKey(ml))
+						if mRate.RxBps == 0 && ml.BitrateBps > 0 {
+							mRate.RxBps = ml.BitrateBps
+						}
+						return mRate
+					})
+					live.View(func() {
+						d.renderConnMediaRow(p, tx, ml, live.Read(mRate))
+					})
+				}
+			})
+
+			live.View(func() {
+				renderConnCardTrafficFooter(p, tx, live.Read(func() connTrafficFooterSpec {
+					return connTrafficFooterSpec{
+						Pts:       pts(),
+						TotalTx:   peerTx,
+						TotalRx:   peerRx,
+						TechItems: connLinkTechItems(tx, link),
+					}
+				}))
+			})
+			if peer.LastError != "" && !peer.Online {
+				ui.Text(peer.LastError).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Warning), style.SingleLine(true), style.Ellipsis("…"))
+			}
+		})
 	})
 }
 
@@ -315,95 +348,117 @@ func (d *Controller) connMonitorPeerDisplayName(peer kongrpc.MeshPeerLinkStats) 
 	return name
 }
 
-func (d *Controller) renderConnOrphanMediaCard(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, ml MediaLinkInfo) {
-	mRate := d.ConnMonitor.Rates.Latest(mediaRateKey(ml))
-	if mRate.RxBps == 0 && ml.BitrateBps > 0 {
-		mRate.RxBps = ml.BitrateBps
-	}
-	pts := d.ConnMonitor.Rates.History(mediaRateKey(ml))
-	_, isRelay := connMediaBadge(tx, ml)
-	dotColor := p.Success
-	if isRelay {
-		dotColor = p.Warning
-	}
+func (d *Controller) renderConnOrphanMediaCard(p kit.Palette, tx locales.Messages, cardColor style.Color, ml MediaLinkInfo) {
+	mRate := live.Of(func() ConnRatePoint {
+		mRate := d.ConnMonitor.Rates.Latest(mediaRateKey(ml))
+		if mRate.RxBps == 0 && ml.BitrateBps > 0 {
+			mRate.RxBps = ml.BitrateBps
+		}
+		return mRate
+	})
+	pts := live.Of(func() []ConnRatePoint { return d.ConnMonitor.Rates.History(mediaRateKey(ml)) })
+	isRelay := live.Of(func() bool {
+		_, isRelay := connMediaBadge(tx, ml)
+		return isRelay
+	})
+	dotColor := live.Of(func() style.Color {
+		if isRelay() {
+			return p.Warning
+		}
+		return p.Success
+	})
 	title := kit.FirstDisplayHostLabel(ml.Label)
 	if title == "" {
 		title = kit.FirstNonEmptyString(ml.HostID, ml.RecordID, tx.ConnMonitorDirMedia())
 	}
-	ui.Column(c.Key("conn-media-card-"+ml.Key)).FillWidth().Padding(11, 13).Radius(10).
-		Background(cardColor).Border(1, p.Border).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			kit.RenderStatusDot(c, 7, dotColor)
-			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+	ui.Column().Key("conn-media-card-"+ml.Key).Style(style.Width(style.Fill), style.Padding(11, 13), style.Radius(10), style.Background(cardColor), style.BorderWidth(1), style.BorderColor(p.Border), style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+			kit.RenderStatusDot(7, dotColor)
+			ui.Text(title).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			if ml.RTTMs > 0 {
-				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", ml.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
+				renderConnMetaPill(p, fmt.Sprintf("%d ms", ml.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
 			}
 		})
-		d.renderConnMediaRow(c, p, tx, ml, mRate)
-		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
-			Pts:     pts,
-			TotalTx: ml.TxBytes,
-			TotalRx: ml.RxBytes,
+		live.View(func() {
+			d.renderConnMediaRow(p, tx, ml, live.Read(mRate))
+			renderConnCardTrafficFooter(p, tx, live.Read(func() connTrafficFooterSpec {
+				return connTrafficFooterSpec{
+					Pts:     pts(),
+					TotalTx: ml.TxBytes,
+					TotalRx: ml.RxBytes,
+				}
+			}))
 		})
 	})
 }
 
 // renderConnLinkRow renders the one link to a device: its path, where it
 // runs, and its live speed.
-func (d *Controller) renderConnLinkRow(c *ui.Context, p kit.Palette, tx locales.Messages, link kongrpc.MeshLinkStats, rate ConnRatePoint) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
-		ui.Text(c, "⇄").FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(14).Shrink(0)
-		ui.Text(c, tx.ConnMonitorDirLink()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted).Shrink(0)
+func (d *Controller) renderConnLinkRow(p kit.Palette, tx locales.Messages, link kongrpc.MeshLinkStats, rate ConnRatePoint) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
+		ui.Text("⇄").Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightStrong), style.TextColor(p.Muted), style.Width(14), style.NoShrink(true))
+		ui.Text(tx.ConnMonitorDirLink()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted), style.NoShrink(true))
 
 		if !link.Connected {
-			renderConnMetaPill(c, p, tx.ConnMonitorNotConnected(), p.Text.Alpha(.05), p.Text.Alpha(.08), p.Muted)
-			ui.Spacer(c)
+			renderConnMetaPill(p, tx.ConnMonitorNotConnected(), p.Text.Alpha(.05), p.Text.Alpha(.08), p.Muted)
+			ui.Spacer()
 			return
 		}
-		badgeLbl, isRelay := connLinkBadge(tx, link)
-		bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
-		if isRelay {
-			bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
-		}
-		if badgeLbl != "" {
-			renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
-		}
+		badgeLbl, isRelay := live.Two(func() (string, bool) { return connLinkBadge(tx, link) })
+		bg, bd, fg := live.Three(func() (style.Color, style.Color, style.Color) {
+			bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
+			if isRelay() {
+				bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
+			}
+			return bg, bd, fg
+		})
+		live.Show(func() bool { return badgeLbl() != "" }, func() {
+			live.View(func() {
+				renderConnMetaPill(p, live.Read(badgeLbl), live.Read(bg), live.Read(bd), live.Read(fg))
+			})
+		})
 
-		if ep := connLinkTargetSummary(tx, link); ep != "" {
-			ui.Text(c, ep).FontSize(kit.FontCaption).Font(d.host.MonoFontFamily()).FontFeatures("tnum").
-				TextColor(p.Tertiary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		} else {
-			ui.Spacer(c)
-		}
+		live.View(func() {
+			if ep := live.Read(func() string { return connLinkTargetSummary(tx, link) }); ep != "" {
+				ui.Text(ep).Style(style.FontSize(kit.FontCaption), live.Style(func() style.Attr { return style.Font(d.host.MonoFontFamily()) }), style.FontFeatures("tnum"), style.TextColor(p.Tertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+			} else {
+				ui.Spacer()
+			}
+		})
 
 		speed := fmt.Sprintf("↑%s ↓%s", kit.FormatBytesRate(rate.TxBps), kit.FormatBytesRate(rate.RxBps))
-		ui.Text(c, speed).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(speed).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.FontFeatures("tnum"), style.TextColor(p.Text), style.SingleLine(true), style.NoShrink(true))
 	})
 }
 
-func (d *Controller) renderConnMediaRow(c *ui.Context, p kit.Palette, tx locales.Messages, ml MediaLinkInfo, rate ConnRatePoint) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
-		ui.Text(c, "▣").FontSize(kit.FontCaption).TextColor(p.Accent).Width(14).Shrink(0)
-		ui.Text(c, tx.ConnMonitorDirMedia()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted).Shrink(0)
+func (d *Controller) renderConnMediaRow(p kit.Palette, tx locales.Messages, ml MediaLinkInfo, rate ConnRatePoint) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
+		ui.Text("▣").Style(style.FontSize(kit.FontCaption), style.TextColor(p.Accent), style.Width(14), style.NoShrink(true))
+		ui.Text(tx.ConnMonitorDirMedia()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted), style.NoShrink(true))
 
-		badgeLbl, isRelay := connMediaBadge(tx, ml)
-		bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
-		if isRelay {
-			bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
-		}
-		if badgeLbl != "" {
-			renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
-		}
+		badgeLbl, isRelay := live.Two(func() (string, bool) { return connMediaBadge(tx, ml) })
+		bg, bd, fg := live.Three(func() (style.Color, style.Color, style.Color) {
+			bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
+			if isRelay() {
+				bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
+			}
+			return bg, bd, fg
+		})
+		live.Show(func() bool { return badgeLbl() != "" }, func() {
+			live.View(func() {
+				renderConnMetaPill(p, live.Read(badgeLbl), live.Read(bg), live.Read(bd), live.Read(fg))
+			})
+		})
 
 		meta := formatMediaMetaSummary(ml)
 		if meta != "" {
-			ui.Text(c, meta).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Tertiary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(meta).Style(style.FontSize(kit.FontCaption), style.FontFeatures("tnum"), style.TextColor(p.Tertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 		} else {
-			ui.Spacer(c)
+			ui.Spacer()
 		}
 
 		speed := fmt.Sprintf("↑%s ↓%s", kit.FormatBytesRate(rate.TxBps), kit.FormatBytesRate(rate.RxBps))
-		ui.Text(c, speed).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(speed).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.FontFeatures("tnum"), style.TextColor(p.Text), style.SingleLine(true), style.NoShrink(true))
 	})
 }
 
@@ -417,28 +472,28 @@ type connTrafficFooterSpec struct {
 // renderConnCardTrafficFooter draws a card's speed history, then its
 // technical details and total traffic on one line. The live speed is on the
 // rows above it and is not repeated here.
-func renderConnCardTrafficFooter(c *ui.Context, p kit.Palette, tx locales.Messages, spec connTrafficFooterSpec) {
-	ui.Column(c).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
-		renderConnSparkline(c, p, spec.Pts)
+func renderConnCardTrafficFooter(p kit.Palette, tx locales.Messages, spec connTrafficFooterSpec) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(4, 0, 0, 0)).Children(func() {
+		renderConnSparkline(p, spec.Pts)
 		// The line keeps a fixed height and clips its details instead of
 		// wrapping them: they appear and disappear as packet counters change,
 		// and a wrap would change the card height and shift every card below.
-		ui.Row(c).FillWidth().Height(21).AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).GapX(6).ClipX().Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(21), style.Align(style.Center), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.GapX(6), style.Overflow(style.ClipX)).Children(func() {
 				for _, item := range spec.TechItems {
-					ui.Box(c).Padding(2, 7).Radius(4).Background(p.Text.Alpha(.045)).Shrink(0).Children(func() {
-						ui.Text(c, item).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					ui.Box().Style(style.Padding(2, 7), style.Radius(4), style.Background(p.Text.Alpha(.045)), style.NoShrink(true)).Children(func() {
+						ui.Text(item).Style(style.FontSize(kit.FontCaption), style.FontFeatures("tnum"), style.TextColor(p.Muted), style.SingleLine(true))
 					})
 				}
 			})
 			totStr := fmt.Sprintf("%s ↑%s ↓%s", tx.ConnMonitorTotalPrefix(), kit.FormatBytesIEC(spec.TotalTx), kit.FormatBytesIEC(spec.TotalRx))
-			ui.Text(c, totStr).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).Shrink(0).SingleLine()
+			ui.Text(totStr).Style(style.FontSize(kit.FontCaption), style.FontFeatures("tnum"), style.TextColor(p.Muted), style.NoShrink(true), style.SingleLine(true))
 		})
 	})
 }
 
-func renderConnSparkline(c *ui.Context, p kit.Palette, pts []ConnRatePoint) {
-	ui.Box(c).Height(22).FillWidth().Radius(5).Background(p.SurfaceSubtle).Padding(2, 4).Draw(func(pt *ui.Painter, r ui.Rect) {
+func renderConnSparkline(p kit.Palette, pts []ConnRatePoint) {
+	ui.Box().Style(style.Height(22), style.Width(style.Fill), style.Radius(5), style.Background(p.SurfaceSubtle), style.Padding(2, 4)).Draw(func(pt *ui.Painter, r ui.Rect) {
 		baseY := r.Y + r.H - 1
 		pt.Line(r.X, baseY, r.X+r.W, baseY, 1, p.Border)
 		if len(pts) == 0 || r.W <= 8 || r.H <= 4 {
@@ -469,9 +524,9 @@ func renderConnSparkline(c *ui.Context, p kit.Palette, pts []ConnRatePoint) {
 	})
 }
 
-func renderConnMetaPill(c *ui.Context, _ kit.Palette, label string, bg, border, fg ui.Color) {
-	ui.Box(c).Height(19).Padding(0, 6).Radius(5).Background(bg).Border(1, border).Center().Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(fg).SingleLine()
+func renderConnMetaPill(_ kit.Palette, label string, bg, border, fg style.Color) {
+	ui.Box().Style(style.Height(19), style.Padding(0, 6), style.Radius(5), style.Background(bg), style.BorderWidth(1), style.BorderColor(border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(label).Style(style.FontSize(kit.FontCaption), style.FontWeight(kit.WeightMedium), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
 	})
 }
 
@@ -524,7 +579,7 @@ func connMediaBadge(tx locales.Messages, ml MediaLinkInfo) (string, bool) {
 	return kit.TransportBadgeText(tx, kind), kit.IsRelayPath(ml.PathKind)
 }
 
-func connPeerDotColor(p kit.Palette, tx locales.Messages, peer kongrpc.MeshPeerLinkStats) ui.Color {
+func connPeerDotColor(p kit.Palette, tx locales.Messages, peer kongrpc.MeshPeerLinkStats) style.Color {
 	if !peer.Link.Connected {
 		if peer.Online {
 			return p.Success

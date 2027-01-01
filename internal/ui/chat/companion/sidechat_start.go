@@ -169,7 +169,7 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 	if !ok || !blk.IsDraftSideChat {
 		return
 	}
-	tx := ctrl.host.Msg()
+	tx := ctrl.host.Tx()
 	restoreFailed := func(atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
 		ctrl.host.RestoreDraftSideChatFailed(RestoreDraftOpts{
 			BlockID:     req.BlockID,

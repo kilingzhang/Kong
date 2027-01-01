@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -21,6 +22,7 @@ import (
 	companionui "kong/internal/ui/chat/companion"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	"kong/internal/workshopslot"
@@ -56,13 +58,13 @@ func (h *creationHost) CreationModeEnabled() bool { return h.a.creationModeEnabl
 func (h *creationHost) SetCreationModeEnabled(enabled bool, done func(error)) {
 	nc, ok := h.a.gwMgr().NodeConfigFor(localServerID)
 	if !ok || h.a.gateway() == nil {
-		done(errors.New(h.a.msg().SidebarNotConnected()))
+		done(errors.New(h.a.tx().SidebarNotConnected()))
 		return
 	}
 	nc.CreationModeEnabled = enabled
 	h.a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, func(saved kongproto.NodeConfig, err error) {
 		if err == nil && saved.CreationModeEnabled != enabled {
-			err = errors.New(h.a.msg().CreationModeSaveFailed())
+			err = errors.New(h.a.tx().CreationModeSaveFailed())
 		}
 		if err == nil && !enabled {
 			h.a.chatCtrl().ForgetDisabledCreationSelection()
@@ -86,10 +88,9 @@ func (h *creationHost) CallLocalNode(ctx context.Context, method string, params,
 
 func (h *creationHost) RunOnMain(fn func()) { mygo.RunOnMain(fn) }
 func (h *creationHost) ConnectServerAsync() { h.a.gwMgr().ConnectServerAsync() }
-func (h *creationHost) Tx(c *ui.Context) locales.Messages {
-	return h.a.tx(c)
+func (h *creationHost) Tx() locales.Messages {
+	return h.a.tx()
 }
-func (h *creationHost) Msg() locales.Messages { return h.a.msg() }
 func (h *creationHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *creationHost) RecordLocalMutationAgentIndex(idx *agentproto.IndexSnapshot) {
 	h.a.gwMgr().RecordLocalMutationAgentIndex(idx)
@@ -209,17 +210,17 @@ func (h *creationHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfac
 	return h.a.agentSurfaces(t, p)
 }
 
-func (h *creationHost) ChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary, cardBorder ui.Color) {
+func (h *creationHost) ChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary, cardBorder mygostyle.Color) {
 	tones := h.a.agentChatTones(t, p)
 	return tones.Secondary, tones.Tertiary, tones.CardBorder
 }
 
-func (h *creationHost) PillMotionDisabled(c *ui.Context) bool {
-	return h.a.agentMotionDisabled(c)
+func (h *creationHost) PillMotionDisabled() bool {
+	return h.a.agentMotionDisabled()
 }
 
-func (h *creationHost) HD2DEnergyScale(c *ui.Context) float32 {
-	return h.a.hd2dEnergyScale(c)
+func (h *creationHost) HD2DEnergyScale() float32 {
+	return h.a.hd2dEnergyScale()
 }
 
 func (h *creationHost) MonoFontFamily() string {
@@ -230,50 +231,39 @@ func (h *creationHost) ScaledCardMonoFont(base float32) float32 {
 	return h.a.scaledCardMonoFont(base)
 }
 
-func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string) {
-	h.a.chatCtrl().RenderAgentNoticeBanner(c, p, key, status, msg)
+func (h *creationHost) RenderNoticeBanner(_ kit.Palette, key, status, msg string) {
+	h.a.chatCtrl().RenderNotice(key, status, msg)
 }
 
-func (h *creationHost) RenderAgentMarkdown(c *ui.Context, opts creationui.AgentMarkdownOpts) ui.Element {
-	style := chat.AgentMarkdownChatStyle
-	if opts.Preview {
-		style = chat.AgentMarkdownPreviewStyle
-	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+func (h *creationHost) RenderAgentMarkdown(opts creationui.AgentMarkdownOpts) ui.Element {
+	return h.a.agentMarkdownBox(chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: agentMarkdownStyle(opts.Preview),
 		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
-		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+		Title: opts.Title, FontSize: opts.FontSize, FontWeight: mygostyle.Weight(opts.FontWeight),
 	})
 }
 
-func (h *creationHost) StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette) {
-	tones := h.a.agentChatTones(c.Theme(), p)
-	kit.AgentTrayFieldSurface(el, dark, p, tones, false, false)
+func (h *creationHost) StyleTrayFieldSurface(el ui.Element, dark bool, p kit.Palette) {
+	kit.AgentTrayFieldSurface(el, dark, p, h.a.agentChatTones(kit.Theme(), p))
 }
 
-func (h *creationHost) RenderPopoverActionButton(c *ui.Context, o creationui.PopoverButtonOpts) {
-	t := c.Theme()
-	tones := h.a.agentChatTones(t, o.Palette)
-	surf := h.a.agentSurfaces(t, o.Palette)
-	btn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-		Palette:       o.Palette,
-		Tones:         tones,
-		Surface:       surf,
-		Key:           o.Key,
-		Label:         o.Label,
-		Primary:       o.Primary,
-		Disabled:      o.Disabled,
-		DisableMotion: o.DisableMotion,
-		OnClick:       o.OnClick,
-	})
-	fg := o.Palette.Text
-	if o.Primary {
-		fg = o.Palette.AccentOnSolid
-	} else if o.Disabled {
-		fg = tones.Tertiary
-	}
-	btn.Children(func() {
-		ui.Text(c, o.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+func (h *creationHost) RenderPopoverActionButton(o creationui.PopoverButtonOpts) {
+	t := kit.Theme()
+	tones, surf := h.a.agentChatTones(t, o.Palette), h.a.agentSurfaces(t, o.Palette)
+	live.From(o.Disabled, func(disabled bool) {
+		btn := kit.AgentReqActionButton(kit.AgentReqButtonOpts{
+			Palette: o.Palette, Tones: tones, Surface: surf, Key: o.Key, Primary: o.Primary, Disabled: disabled, OnClick: o.OnClick,
+		}).Label(o.Label)
+		ink := o.Palette.Text
+		switch {
+		case o.Primary:
+			ink = o.Palette.AccentOnSolid
+		case disabled:
+			ink = tones.Tertiary
+		}
+		btn.Children(func() {
+			ui.Text(o.Label).Style(mygostyle.FontSize(kit.FontLabel), mygostyle.FontWeight(kit.WeightMedium), mygostyle.TextColor(ink), mygostyle.SingleLine(true))
+		})
 	})
 }
 
@@ -416,7 +406,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 	}
 	for blockID, d := range snap.PaneDrafts {
 		pv := a.chatCtrl().State.EnsurePaneView(blockID)
-		pv.ScrollAnchor.LastSessionID = d.SessionID
+		pv.Shown = d.SessionID
 		pv.Draft = d.Draft
 		pv.PickerUI.EngineOverride = d.EngineOverride
 		pv.PickerUI.ModelOverride = d.ModelOverride
@@ -462,8 +452,8 @@ func (h *externalThreadsHost) CallAgentRPC(ctx context.Context, sid, method stri
 	return h.a.gwMgr().CallAgentRPC(ctx, sid, method, params, out)
 }
 func (h *externalThreadsHost) RunOnMain(fn func())    { h.a.agentRunOnMain(fn) }
-func (h *externalThreadsHost) InterruptedErr() string { return h.a.msg().HistoryImportInterrupted() }
-func (h *externalThreadsHost) BusyErr() string        { return h.a.msg().HistoryImportBusy() }
+func (h *externalThreadsHost) InterruptedErr() string { return h.a.tx().HistoryImportInterrupted() }
+func (h *externalThreadsHost) BusyErr() string        { return h.a.tx().HistoryImportBusy() }
 func (h *externalThreadsHost) BeginPendingSync(projectID string, timeout time.Duration) (string, bool) {
 	opKey := chat.AgentPendingOpKey(chat.AgentPendingSync, projectID)
 	if opKey != "" && !h.a.chatCtrl().BeginAgentPendingOp(opKey, timeout, "") {
@@ -608,8 +598,8 @@ func (h *companionHost) BeginPendingAction(kind, sessionID string, timeout time.
 	key := kind + ":" + sessionID
 	return key, h.a.chatCtrl().BeginAgentPendingOp(key, timeout, "")
 }
-func (h *companionHost) IsPendingAction(c *ui.Context, kind, sessionID string) bool {
-	return h.a.chatCtrl().AgentPendingOpActive(c, kind+":"+sessionID)
+func (h *companionHost) IsPendingAction(kind, sessionID string) bool {
+	return h.a.chatCtrl().AgentPendingOpActive(kind + ":" + sessionID)
 }
 func (h *companionHost) FinishPendingOp(opKey string) { h.a.chatCtrl().FinishAgentPendingOp(opKey) }
 func (h *companionHost) PanePickerOverrides(blockID string) (engine, model, effort, sandbox string) {
@@ -717,9 +707,7 @@ func (h *companionHost) PrepareDraftSideChatStart(opts companionui.DraftStartOpt
 		},
 	}
 	pv.Creating.CreatingSessionView.IndexRenderItem(optItem)
-	pv.Creating.PinnedBottom = true
-	pv.ScrollAnchor.HoldScrollFrames = 0
-	pv.Scroll.Y = math.MaxFloat32
+	pv.OpenAtNewest()
 	return companionui.DraftStartPrepared{
 		Started: true, Attachments: cleanAtts, Media: cleanMedia, Skills: cleanSkills, Mentions: cleanMentions, OptItemHandle: optItem,
 	}

@@ -1,40 +1,37 @@
 package shell
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (ctl *Controller) renderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := ctl.host.Messages(c)
-	ids := ctl.host.FakeAgentSessionIDs()
-
-	desc := tx.DevSandboxDesc()
-	if len(ids) > 0 {
-		desc = tx.DevSandboxActiveFmt(len(ids))
-	}
-
-	kit.SettingsHeading(c, p, tx.DevSandboxHeading(), true)
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.DevSandboxTitle(), desc, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if len(ids) > 0 {
-					kit.SettingsDangerButton(c, "dev-sandbox-reset", p, tx.DevSandboxResetAction()).
-						OnClick(func() {
-							ctl.host.ResetFakeAgentSessions()
-						})
-				}
-				kit.SettingsSwitchKeyed(c.Key("dev-fake-agent-sandbox-switch"), ctl.host.FakeAgentSandboxFlag()).
-					Label(tx.DevSandboxTitle()).
-					OnChange(func() {
-						if *ctl.host.FakeAgentSandboxFlag() {
-							ctl.host.PreferencesChanged()
-							ctl.host.RefreshFakeProviderStatusAsync()
-						} else {
-							ctl.host.ClearFakeEngineComposerOverrides()
-							ctl.host.PreferencesChanged()
-						}
-					})
+func (ctl *Controller) renderDeveloperSandboxSection(p kit.Palette, card s.Color) {
+	tx := ctl.host.Tx()
+	running := func() int { return len(ctl.host.FakeAgentSessionIDs()) }
+	kit.SettingsHeading(p, tx.DevSandboxHeading(), true)
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.DevSandboxTitle(), live.Of(func() string {
+			if n := running(); n > 0 {
+				return tx.DevSandboxActiveFmt(n)
+			}
+			return tx.DevSandboxDesc()
+		}), func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				live.Show(func() bool { return running() > 0 }, func() {
+					kit.SettingsDangerButton("dev-sandbox-reset", p, tx.DevSandboxResetAction()).OnClick(ctl.host.ResetFakeAgentSessions)
+				})
+				kit.SettingsSwitch(live.Field(ctl.host.FakeAgentSandboxFlag)).Label(tx.DevSandboxTitle()).OnChange(func() {
+					on := *ctl.host.FakeAgentSandboxFlag()
+					if !on {
+						ctl.host.ClearFakeEngineComposerOverrides()
+					}
+					ctl.host.PreferencesChanged()
+					if on {
+						ctl.host.RefreshFakeProviderStatusAsync()
+					}
+				})
 			})
 		})
 	})

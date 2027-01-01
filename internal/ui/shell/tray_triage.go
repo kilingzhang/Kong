@@ -1,12 +1,15 @@
 package shell
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -46,177 +49,136 @@ func (ctl *Controller) trayTriageExtraHeight() int {
 	if ctl == nil || ctl.host == nil {
 		return 0
 	}
-	items, _ := ctl.host.TrayTriageItems(trayTriageMaxItems)
+	items := ctl.trayTriage()
 	if len(items) == 0 {
 		return 0
 	}
 	return trayTriageHeaderHeight + len(items)*trayTriageItemHeight + trayDividerHeight
 }
 
-func (ctl *Controller) trayServerRowBoundsY() (float32, float32) {
-	off := float32(ctl.trayTriageExtraHeight())
-	return off + trayPanelPadding, off + float32(trayServerDividerY)
+// trayTriage are the chats that need the user most.
+func (ctl *Controller) trayTriage() []TrayTriageItem {
+	items, _ := ctl.host.TrayTriageItems(trayTriageMaxItems)
+	return items
 }
 
-func (ctl *Controller) renderTrayTriageSection(c *ui.Context, fc *trayPanelFrameCtx) bool {
-	items, total := ctl.host.TrayTriageItems(trayTriageMaxItems)
-	if len(items) == 0 {
-		return false
-	}
-	p, tx := fc.p, fc.tx
-	ui.Column(c.Key("tray-triage-section")).FillWidth().Gap(0).Shrink(0).Children(func() {
-		ui.Row(c.Key("tray-triage-hdr")).FillWidth().Height(trayTriageHeaderHeight).
-			Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TrayTriageSection(total)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-				TextColor(p.Warning).SingleLine().Grow(1).MinWidth(0)
-			deckBtn := ui.ButtonBase(c.Key("tray-triage-open-deck")).Height(18).Padding(0, 7).
-				Radius(4.5).Center().Shrink(0).Background(p.Hover).
-				Label(tx.TrayTriageOpenDeck()).Tooltip(tx.DecisionDeckTitle())
-			if deckBtn.Pressed() {
-				deckBtn.Background(p.Pressed)
-			} else if deckBtn.Hovered() {
-				deckBtn.Background(p.AccentContainer)
-			}
-			deckBtn.Children(func() {
-				ui.Text(c, tx.TrayTriageOpenDeck()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-					TextColor(p.Accent).SingleLine()
-			})
-			deckBtn.OnClick(func() {
+// renderTrayTriage shows them, each with what can be decided about it here.
+func (ctl *Controller) renderTrayTriage(p kit.Palette, tx locales.Messages) {
+	ui.Column().Key("tray-triage-section").Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(trayTriageHeaderHeight), s.Padding(0, 8), s.Gap(6)).Children(func() {
+			ui.Text(live.Of(func() string {
+				_, total := ctl.host.TrayTriageItems(trayTriageMaxItems)
+				return tx.TrayTriageSection(total)
+			})).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Warning), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.ButtonBase().Key("tray-triage-open-deck").Label(tx.TrayTriageOpenDeck()).Tooltip(tx.DecisionDeckTitle()).Style(
+				s.Height(18), s.Padding(0, 7), s.Radius(4.5), s.NoShrink(true), s.Background(p.Hover),
+				kit.Hovered(s.Background(p.AccentContainer)), s.Pressed(s.Background(p.Pressed)),
+			).OnClick(func() {
 				ctl.CloseTrayPanel()
 				ctl.host.OpenDecisionDeckFromTray()
+			}).Children(func() {
+				ui.Text(tx.TrayTriageOpenDeck()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
 			})
 		})
-		for _, item := range items {
-			ctl.renderTrayTriageItemRow(c, fc, item)
-		}
+		live.Each(ctl.trayTriage, func(it TrayTriageItem) string { return it.SessionID }, func(_ string, item func() TrayTriageItem) {
+			ui.Box().Style(s.Width(s.Fill), s.Height(trayTriageItemHeight), s.Padding(2, 4, 0, 4), s.NoShrink(true)).Children(func() {
+				live.From(item, func(it TrayTriageItem) { ctl.trayTriageCard(p, tx, it) })
+			})
+		})
 	})
-	return true
 }
 
-func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrameCtx, it TrayTriageItem) {
-	p, tx := fc.p, fc.tx
-	dotCol := p.Warning
+func (ctl *Controller) trayTriageCard(p kit.Palette, tx locales.Messages, it TrayTriageItem) {
+	tone := p.Warning
 	switch {
 	case it.StatusKind == "error" || (it.StatusKind == "pending" && it.RiskLevel == "high"):
-		dotCol = p.Danger
+		tone = p.Danger
 	case it.StatusKind == "plan_ready" || (it.StatusKind == "pending" && !it.CanQuickApprove):
-		dotCol = p.Accent
+		tone = p.Accent
 	case it.StatusKind == "idle":
-		dotCol = p.Success
+		tone = p.Success
 	}
 	title := strings.TrimSpace(it.Title)
-	agentTitle := title != ""
-	if title == "" {
-		title = tx.AgentUntitledSession()
-	}
-	titleLabel := cleanAgentLabel(title)
-	openItem := func() {
-		ctl.CloseTrayPanel()
-		ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "open"})
-	}
-	actionBtn := func(keySuffix, label string, fg, bg, border ui.Color, run func()) {
-		btn := ui.ButtonBase(c.Key("tray-triage-"+keySuffix+"-"+it.SessionID)).
-			Height(18).Padding(0, 6).Radius(4.5).Center().Shrink(0).
-			Background(bg).Label(label).Tooltip(titleLabel + " · " + label)
-		if border.A > 0 {
-			btn.Border(0.5, border)
-		}
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			if bg == p.Accent {
-				btn.Opacity(0.9)
-			} else {
-				btn.Background(p.Hover)
+	name := cmp.Or(cleanAgentLabel(title), tx.AgentUntitledSession())
+	act := func(kind string) func() {
+		return func() {
+			if kind == "open" {
+				ctl.CloseTrayPanel()
 			}
+			ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: kind, RequestID: it.RequestID})
 		}
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-		})
-		btn.OnClick(run)
 	}
-
-	ui.Box(c.Key("tray-triage-slot-"+it.SessionID)).FillWidth().Height(trayTriageItemHeight).
-		Padding(2, 4, 0, 4).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().Height(trayTriageItemHeight-2).Radius(6).
-			Padding(4, 7).Gap(3).Background(p.Hover.Alpha(0.55)).Border(0.5, p.Border.Alpha(0.35)).
-			Children(func() {
-				ui.Row(c).FillWidth().Height(15).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					titleBtn := ui.ButtonBase(c.Key("tray-triage-title-" + it.SessionID)).
-						Grow(1).MinWidth(0).Height(15).Gap(5).AlignItems(ui.Center).
-						Label(titleLabel).Tooltip(it.StatusLabel)
-					titleBtn.Children(func() {
-						kit.RenderStatusDot(c, 6, dotCol)
-						if agentTitle {
-							if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
-								Source: title, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightStrong,
-								MaxLines: 1, Tone: p.Text, ToneOverride: true,
-							}); ok {
-								md.Grow(1).MinWidth(0)
-							} else {
-								ui.Text(c, titleLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).
-									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							}
-						} else {
-							ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						}
+	line := s.Of(s.Width(s.Fill), s.MinWidth(0))
+	words := s.Of(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+	ui.Column().Style(line, s.Height(trayTriageItemHeight-2), s.Radius(6), s.Padding(4, 7), s.Gap(3),
+		s.Background(p.Hover.Alpha(0.55)), s.BorderWidth(0.5), s.BorderColor(p.Border.Alpha(0.35))).Children(func() {
+		ui.Row().Style(line, s.Height(15), s.Gap(5)).Children(func() {
+			ui.ButtonBase().Key("tray-triage-title").Label(name).Tooltip(it.StatusLabel).
+				Style(s.Grow(1), s.MinWidth(0), s.Height(15), s.Gap(5), s.Justify(s.Start)).OnClick(act("open")).Children(func() {
+				kit.RenderStatusDot(6, tone)
+				if title == "" {
+					ui.Text(name).Style(words, s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+					return
+				}
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ctl.host.RenderAgentMarkdown(AgentMarkdownOpts{
+						Source: title, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightStrong, MaxLines: 1, Tone: p.Text,
 					})
-					titleBtn.OnClick(openItem)
-					if it.DiffSummary != "" {
-						ui.Text(c, it.DiffSummary).FontSize(kit.FontMicro).FontFeatures("tnum").
-							TextColor(p.Muted).SingleLine().Shrink(0)
-					} else if it.StatusLabel != "" {
-						ui.Text(c, it.StatusLabel).FontSize(kit.FontMicro).TextColor(dotCol).SingleLine().Shrink(0)
-					}
-				})
-				ui.Row(c).FillWidth().Height(18).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					snippet := strings.TrimSpace(it.Snippet)
-					if snippet == "" {
-						snippet = it.StatusLabel
-					}
-					if mdSource := strings.TrimSpace(it.SnippetMarkdown); mdSource != "" {
-						if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
-							Source: mdSource, Tone: p.Muted, ToneOverride: true, Preview: true, MaxLines: 1,
-						}); ok {
-							md.Grow(1).MinWidth(0)
-						} else {
-							ui.Text(c, snippet).FontSize(kit.FontCaption).TextColor(p.Muted).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						}
-					} else {
-						ui.Text(c, snippet).FontSize(kit.FontCaption).TextColor(p.Muted).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					}
-					switch {
-					case it.StatusKind == "pending" && it.CanQuickApprove:
-						actionBtn("allow", tx.TrayTriageApprove(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
-							ctl.host.ExecuteTrayTriageAction(TrayTriageAction{
-								SessionID: it.SessionID, Kind: "approve", RequestID: it.RequestID,
-							})
-						})
-						actionBtn("deny", tx.TrayTriageDeny(), p.Danger, p.Canvas.Alpha(0.5), p.Danger.Alpha(0.35), func() {
-							ctl.host.ExecuteTrayTriageAction(TrayTriageAction{
-								SessionID: it.SessionID, Kind: "deny", RequestID: it.RequestID,
-							})
-						})
-					case it.StatusKind == "pending" && !it.CanQuickApprove:
-						actionBtn("open", tx.TrayTriageOpen(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, openItem)
-					case it.StatusKind == "error" && it.CanRetry:
-						actionBtn("retry", tx.TrayTriageRetry(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
-							ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "retry"})
-						})
-						actionBtn("open", tx.TrayTriageOpen(), p.Text, p.Canvas.Alpha(0.5), p.Border.Alpha(0.4), openItem)
-					case it.CanSettle:
-						actionBtn("settle", tx.TrayTriageSettle(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
-							ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "settle"})
-						})
-						actionBtn("open", tx.TrayTriageOpen(), p.Text, p.Canvas.Alpha(0.5), p.Border.Alpha(0.4), openItem)
-					default:
-						actionBtn("open", tx.TrayTriageOpen(), p.Text, p.Canvas.Alpha(0.5), p.Border.Alpha(0.4), openItem)
-					}
 				})
 			})
+			small := s.Of(s.FontSize(kit.FontMicro), s.SingleLine(true), s.NoShrink(true))
+			if it.DiffSummary != "" {
+				ui.Text(it.DiffSummary).Style(small, s.FontFeatures("tnum"), s.TextColor(p.Muted))
+			} else if it.StatusLabel != "" {
+				ui.Text(it.StatusLabel).Style(small, s.TextColor(tone))
+			}
+		})
+		ui.Row().Style(line, s.Height(18), s.Gap(4)).Children(func() {
+			if source := strings.TrimSpace(it.SnippetMarkdown); source != "" {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ctl.host.RenderAgentMarkdown(AgentMarkdownOpts{Source: source, Tone: p.Muted, Preview: true, MaxLines: 1})
+				})
+			} else {
+				ui.Text(cmp.Or(strings.TrimSpace(it.Snippet), it.StatusLabel)).Style(words, s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+			}
+			first := func(label, kind string) {
+				trayTriageButton(p, name, label, s.RGBA(255, 255, 255, 1), p.Accent, s.Color{}, act(kind))
+			}
+			second := func(label, kind string, ink, edge s.Color) {
+				trayTriageButton(p, name, label, ink, p.Canvas.Alpha(0.5), edge, act(kind))
+			}
+			open := func() { second(tx.TrayTriageOpen(), "open", p.Text, p.Border.Alpha(0.4)) }
+			switch {
+			case it.StatusKind == "pending" && it.CanQuickApprove:
+				first(tx.TrayTriageApprove(), "approve")
+				second(tx.TrayTriageDeny(), "deny", p.Danger, p.Danger.Alpha(0.35))
+			case it.StatusKind == "pending":
+				first(tx.TrayTriageOpen(), "open")
+			case it.StatusKind == "error" && it.CanRetry:
+				first(tx.TrayTriageRetry(), "retry")
+				open()
+			case it.CanSettle:
+				first(tx.TrayTriageSettle(), "settle")
+				open()
+			default:
+				open()
+			}
+		})
+	})
+}
+
+// trayTriageButton decides about the chat called name. One without an edge is
+// the first to consider.
+func trayTriageButton(p kit.Palette, name, label string, ink, ground, edge s.Color, do func()) {
+	btn := ui.ButtonBase().Key(label).Label(label).Tooltip(name+" · "+label).OnClick(do).
+		Style(s.Height(18), s.Radius(4.5), s.NoShrink(true), s.Background(ground))
+	if edge.IsSet() {
+		btn.Style(s.Padding(0, 6), s.BorderWidth(0.5), s.BorderColor(edge), kit.Hovered(s.Background(p.Hover)))
+	} else {
+		btn.Style(s.Padding(0, 6), kit.Hovered(s.Opacity(0.9)))
+	}
+	btn.Style(s.Pressed(s.Background(p.Pressed), s.Opacity(1))).Children(func() {
+		ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 	})
 }
 

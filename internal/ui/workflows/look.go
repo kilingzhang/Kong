@@ -4,8 +4,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -55,8 +57,8 @@ var (
 	endMark   = markSVG(`<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.8 5.8L10.2 10.2M10.2 5.800L5.800 10.200" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`)
 )
 
-// pen has the app's look for one frame. What draws with it is given the
-// frame's context.
+// pen has the look of the window. What draws with it is made anew with that, so
+// all of it stays as it is.
 type pen struct {
 	ctl   *Controller
 	th    *ui.Theme
@@ -66,59 +68,72 @@ type pen struct {
 	side  kit.AgentSidebarTones
 	surf  kit.AgentSurfaceSpec
 	st    kit.SidebarSessionColors
-	now   time.Time
 	// still leaves out motion, phone says the page is a screen of a phone, and
 	// nested that it is drawing the list that is open under a button.
 	still  bool
-	touch  bool
 	phone  bool
 	nested bool
+	// clock tells the time every now and then, for what says how long ago
+	// something was. Without it that is said once.
+	clock func() time.Time
 }
 
-func (ctl *Controller) pen(c *ui.Context, th *ui.Theme, p kit.Palette, tx locales.Messages) *pen {
+func (ctl *Controller) pen(th *ui.Theme, p kit.Palette, tx locales.Messages) *pen {
 	return &pen{
 		ctl: ctl, th: th, p: p, tx: tx, tones: ctl.host.AgentTones(th, p),
 		side: kit.AgentSidebarTextTones(th, p), surf: kit.AgentSurfaces(ctl.host.Material(), th, p), st: kit.SidebarSessionStatusColors(th.Dark),
-		now: ctl.now(), still: kit.MotionDisabled(ctl.host.Motion(), c), touch: kit.UsesTouchControls(c),
+		still: kit.MotionDisabled(ctl.host.Motion()),
 	}
 }
 
-func (d *pen) text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, s).FontSize(size).FontWeight(weight).TextColor(col)
+// text is words of a size, a weight and a colour. What changes while it shows is
+// given as a function.
+func (d *pen) text[T ui.StringValue, C s.ColorValue](words T, size float32, weight s.Weight, col C) ui.Element {
+	return ui.Text(words).Style(s.FontSize(size), s.FontWeight(weight), s.TextColor(col))
 }
 
-func (d *pen) line(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return d.text(c, s, size, weight, col).SingleLine().Ellipsis("…")
+// line is text that is cut where its line ends.
+func (d *pen) line[T ui.StringValue, C s.ColorValue](words T, size float32, weight s.Weight, col C) ui.Element {
+	return d.text(words, size, weight, col).Style(s.SingleLine(true), s.Ellipsis("…"))
 }
 
 // ground is the colour under the canvas.
-func (d *pen) ground() ui.Color { return d.p.Canvas.Mix(d.p.Text, .026) }
+func (d *pen) ground() s.Color { return d.p.Canvas.Mix(d.p.Text, .026) }
 
 // float gives something that lies over the canvas its surface.
 func (d *pen) float(e ui.Element) ui.Element {
-	return e.Background(d.p.SurfaceRaised).Border(.5, d.p.Text.Alpha(.13)).Shadow(0, 3, 14, 0, ui.RGBA(15, 18, 30, .10))
+	return e.Style(s.Background(d.p.SurfaceRaised), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.13)), s.Shadow(s.BoxShadow{Y: 3, Blur: 14, Color: s.RGBA(15, 18, 30, .10)}))
+}
+
+// comesUp has something that floats come in from a little way below.
+func (d *pen) comesUp(e ui.Element, by float32, in time.Duration) ui.Element {
+	if d.still {
+		return e
+	}
+	return e.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: in, Ease: kit.MotionEaseOut}, Pose: true, Opacity: true, ExitDuration: -1}),
+		s.Enter(s.Opacity(0), s.Y(by)))
 }
 
 // iconButton is a small button with an icon alone, named by label.
-func (d *pen) iconButton(c *ui.Context, key any, ic kit.IconRef, size, glyph float32, label string, tone ui.Color) ui.Element {
-	return kit.PageIconButton(c, key, d.p, kit.PageIcon{Icon: ic, Size: size, Glyph: glyph, Tone: tone}, label)
+func (d *pen) iconButton(key any, ic kit.IconRef, size, glyph float32, label string, tone s.Color) ui.Element {
+	return kit.PageIconButton(key, d.p, kit.PageIcon{Icon: ic, Size: size, Glyph: glyph, Tone: tone}, label)
 }
 
 // ghost is a quiet button with an icon and a word.
-func (d *pen) ghost(c *ui.Context, key string, ic kit.IconRef, label string, tone ui.Color) ui.Element {
-	return kit.PageGhostButton(c, key, d.p, label, func() {
-		ic.DrawView(c, 12, tone, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, label, kit.FontLabel, kit.WeightMedium, tone)
+func (d *pen) ghost(key string, ic kit.IconRef, label string, tone s.Color) ui.Element {
+	return kit.PageGhostButton(key, d.p, label, func() {
+		ic.DrawView(12, tone, sfsymbols.Medium, true).Style(s.NoShrink(true))
+		d.line(label, kit.FontLabel, kit.WeightMedium, tone)
 	})
 }
 
 // rule is a thin line across.
-func (d *pen) rule(c *ui.Context, key any) {
-	ui.Box(c.Key(key)).FillWidth().Height(0.5).Background(d.p.Text.Alpha(.08)).Shrink(0)
+func (d *pen) rule() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(.5), s.Background(d.p.Text.Alpha(.08)), s.NoShrink(true))
 }
 
-func (d *pen) monogram(c *ui.Context, name string, size float32) {
-	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: name, Size: size, Radius: 3.5})
+func (d *pen) monogram(name string, size float32) {
+	kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: d.th.Dark, P: d.p, Name: name, Size: size, Radius: 3.5})
 }
 
 // ago says how long ago a moment was, in a few characters.
@@ -126,7 +141,17 @@ func (d *pen) ago(ms int64) string {
 	if ms <= 0 {
 		return ""
 	}
-	return kit.FormatRelativeAge(d.tx, d.now, ms)
+	return kit.FormatRelativeAge(d.tx, d.ctl.now(), ms)
+}
+
+// age says that of a moment for as long as it shows.
+func (d *pen) age(ms int64) func() string {
+	return func() string {
+		if d.clock != nil {
+			d.clock()
+		}
+		return d.ago(ms)
+	}
 }
 
 // took says how long something lasted.
@@ -139,4 +164,38 @@ func (d *pen) took(ms int64) string {
 		return d.tx.FlowMinutes(int(sec / 60))
 	}
 	return d.tx.FlowHours(int(sec / 3600))
+}
+
+// lasts says how long something that goes on has lasted by now, and goes on
+// saying it.
+func (d *pen) lasts(since int64) func() string {
+	now := live.Every(time.Second, nil)
+	return func() string {
+		now()
+		return d.took(d.ctl.now().UnixMilli() - since)
+	}
+}
+
+// Attributes that stand in many places here.
+var (
+	// takesRest gives a line what room the others leave.
+	takesRest = s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0))
+	// gives lets a line get shorter than its words.
+	gives  = s.Of(s.Shrink(1), s.MinWidth(0))
+	stays  = s.NoShrink(true)
+	middle = s.Align(s.Center)
+	centre = s.Of(s.Align(s.Center), s.Justify(s.Center))
+	wide   = s.Width(s.Fill)
+	digits = s.FontFeatures("tnum")
+)
+
+// lit is what something wears while the pointer is over it or presses it.
+func lit(attrs ...s.Attr) s.Attr { return s.Of(kit.Hovered(attrs...), s.Pressed(attrs...)) }
+
+// square is the room of a mark.
+func square(w, h float32) s.Attr { return s.Of(s.Width(w), s.Height(h), centre, stays) }
+
+// mark is an icon in the middle of a room of its own.
+func (d *pen) mark(w, h float32, ic kit.IconRef, glyph float32, tone s.Color) ui.Element {
+	return ui.Box().Style(square(w, h)).Children(func() { ic.DrawView(glyph, tone, sfsymbols.Medium, true) })
 }

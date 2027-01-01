@@ -1,9 +1,11 @@
 package remotedesktop
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -21,18 +23,27 @@ const (
 	rdPhoneSideBarW = float32(56)
 )
 
+// rdPhoneArgs is what every part of the phone's screen is given.
 type rdPhoneArgs struct {
 	p        kit.Palette
 	ch       rdChromePalette
 	tx       locales.Messages
 	embedded bool
-	// w and h are the whole space the screen has.
-	w, h                     float32
-	top, right, bottom, left float32
 	// leave goes back to the chat and keeps the computer; end disconnects.
 	leave func()
 	end   func()
+	// sideways is how the phone is held, for the parts that are made anew as it
+	// turns.
+	sideways bool
+	room     func() rdPhoneRoom
+}
 
+// rdPhoneRoom is the space the phone's screen has, and what takes of it.
+type rdPhoneRoom struct {
+	w, h                     float32
+	top, right, bottom, left float32
+	// home is what the system keeps at the bottom while no keyboard is up.
+	home        float32
 	sideways    bool
 	controlling bool
 	// typing is set while the phone's keyboard is up, and keysFloat where the
@@ -44,38 +55,37 @@ type rdPhoneArgs struct {
 	keyboardUp bool
 }
 
-func (r *Controller) phoneArgs(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) rdPhoneArgs {
-	a.ch = remoteDesktopChrome(a.p)
-	a.top, a.right, a.bottom, a.left = c.SafeArea()
-	if a.embedded {
-		a.top = 0
+func (r *Controller) phoneRoom(st *remoteDesktopState, embedded bool, size ui.Size, safe ui.Insets) rdPhoneRoom {
+	m := rdPhoneRoom{w: size.Width, h: size.Height, top: safe.Top, right: safe.Right, bottom: safe.Bottom, left: safe.Left, home: safe.Bottom}
+	if embedded {
+		m.top = 0
 	}
-	a.keyboardUp = a.bottom >= kit.KeyboardIMEThreshold
-	if !a.keyboardUp {
-		st.phone.homeLine = a.bottom
+	m.keyboardUp = m.bottom >= kit.KeyboardIMEThreshold
+	if m.keyboardUp {
+		m.home = st.phone.homeLine
 	}
-	a.sideways = !a.embedded && a.w > a.h && a.h < rdPhoneSideH
-	a.controlling = st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display" && st.hasVisualFrameReady()
-	a.typing = a.controlling && st.softKB.keyboardOpen
-	a.keysFloat = st.surface != nil && st.nativeKeyboard()
-	return a
+	m.sideways = !embedded && m.w > m.h && m.h < rdPhoneSideH
+	m.controlling = st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display" && st.hasVisualFrameReady()
+	m.typing = m.controlling && st.softKB.keyboardOpen
+	m.keysFloat = st.surface != nil && st.nativeKeyboard()
+	return m
 }
 
 // stripH is the height of the strip beside the camera.
-func (a rdPhoneArgs) stripH() float32 { return max(rdPhoneStripH, a.top) }
+func (m rdPhoneRoom) stripH() float32 { return max(rdPhoneStripH, m.top) }
 
-// stage is the size of the computer's picture's space.
-func (r *Controller) phoneStageSize(st *remoteDesktopState, a rdPhoneArgs) (float32, float32) {
-	if !a.sideways {
-		return a.w, max(120, a.h-a.stripH()-r.phoneKeysRowH(st, a)-rdPhoneBarH-st.phone.homeLine)
+// phoneStageSize is the size of the computer's picture's space.
+func (r *Controller) phoneStageSize(st *remoteDesktopState, m rdPhoneRoom) (float32, float32) {
+	if !m.sideways {
+		return m.w, max(120, m.h-m.stripH()-r.phoneKeysRowH(st, m)-rdPhoneBarH-m.home)
 	}
-	end := max(rdPhoneEndW, a.left)
-	most := max(200, a.w-end-rdPhoneSideBarW-max(8, a.right))
+	end := max(rdPhoneEndW, m.left)
+	most := max(200, m.w-end-rdPhoneSideBarW-max(8, m.right))
 	fw, fh := st.decoder.frameW, st.decoder.frameH
 	if r.remoteDesktopIsAppMode(st) || fw <= 0 || fh <= 0 {
-		return most, a.h
+		return most, m.h
 	}
-	return min(most, a.h*float32(fw)/float32(fh)), a.h
+	return min(most, m.h*float32(fw)/float32(fh)), m.h
 }
 
 // phoneHasBar reports whether the bar has something to act on: a computer that
@@ -90,157 +100,208 @@ func phoneHasBar(st *remoteDesktopState) bool {
 	return false
 }
 
-func (r *Controller) renderRDPhone(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	w, h := r.phoneStageSize(st, a)
-	st.phone.upright = !a.sideways && w < rdPhoneSideH && h > w
+// followPhone keeps what follows from the phone's screen: the shape of the
+// computer's screen made for apps, the apps on the bar, and how much of the
+// picture is covered.
+func (r *Controller) followPhone(st *remoteDesktopState, m rdPhoneRoom) {
+	st.phone.homeLine = m.home
+	w, h := r.phoneStageSize(st, m)
+	st.phone.upright = !m.sideways && w < rdPhoneSideH && h > w
 	if r.remoteDesktopIsAppMode(st) {
 		// Known before the picture is laid out, so that the display made for
 		// apps has the phone's shape from the start.
 		st.appStage.appStageW, st.appStage.appStageH = max(200, w), max(200, h)
 	}
+	if !st.isAppleShare() { // Screen Sharing knows no apps
+		st.phone.room = rdDockSize
+		if !m.sideways && m.w < 360 {
+			st.phone.room = rdDockSize - 1
+		}
+		st.phone.syncDock(rdOpenApps(st))
+	}
 	r.keepPhoneFresh(st)
-	bar := phoneHasBar(st)
 	st.phone.keysRoom = 0
 	if r.phoneKeysApp(st) == "" {
-		st.phone.keysRoom = r.phoneKeysRowH(st, a)
-	}
-
-	line := ui.Column
-	if a.sideways {
-		line = ui.Row
-	}
-	line(c.Key("rd-phone")).Fill().Background(a.ch.barBg).Children(func() {
-		if a.sideways {
-			r.renderPhoneEndColumn(c, st, a)
-		} else {
-			r.renderPhoneStrip(c, st, a)
-		}
-		stage := ui.Box(c.Key("rd-phone-stage")).Shrink(1).MinWidth(0).MinHeight(0).Clip().Background(a.ch.stageBg)
-		if a.sideways {
-			stage.FillHeight()
-			if bar {
-				stage.Width(w).Shrink(0)
-			} else {
-				stage.Grow(1)
-			}
-		} else {
-			stage.FillWidth().Grow(1)
-		}
-		stage.Children(func() { r.renderPhoneStage(c, st, a) })
-		switch {
-		case a.sideways && bar:
-			r.renderPhoneSideBar(c, st, a)
-		case a.sideways:
-		case a.typing && !a.keysFloat:
-			// The picture gives the keyboard its room.
-			r.renderRDMobileKBInput(c, a.ch, a.tx, st, false)
-			r.renderPhoneKeys(c, st, a)
-			ui.Box(c.Key("rd-phone-keyboard")).FillWidth().Height(a.bottom).Shrink(0)
-		case a.typing && a.keyboardUp:
-			// The keyboard lies over the bar, which would shine through it.
-			ui.Box(c.Key("rd-phone-under-keyboard")).FillWidth().Height(r.phoneKeysRowH(st, a) + rdPhoneBarH + st.phone.homeLine).Shrink(0)
-		case bar:
-			r.renderPhoneAppKeys(c, st, a)
-			r.renderPhoneBar(c, st, a)
-		default:
-			ui.Box(c.Key("rd-phone-home-line")).FillWidth().Height(st.phone.homeLine).Shrink(0)
-		}
-	})
-	if a.typing && (a.keysFloat || a.sideways) {
-		up := float32(0)
-		switch {
-		case a.keyboardUp:
-			up = a.bottom
-		case !a.sideways:
-			up = rdPhoneBarH + st.phone.homeLine
-		}
-		ui.Column(c.Key("rd-phone-keys-float")).Absolute().Left(0).Right(0).Bottom(up).Children(func() {
-			r.renderRDMobileKBInput(c, a.ch, a.tx, st, true)
-			r.renderPhoneKeys(c, st, a)
-		})
+		st.phone.keysRoom = r.phoneKeysRowH(st, m)
 	}
 	covered := float32(0)
 	if st.phone.panel == rdPhoneTalk {
-		r.renderPhoneTalk(c, st, a)
-		covered = st.phone.talk.at.Bounds(c).H
-		if !a.sideways {
-			covered = max(0, covered-r.phoneKeysRowH(st, a)-rdPhoneBarH-st.phone.homeLine)
+		covered = st.phone.talk.h
+		if !m.sideways {
+			covered = max(0, covered-r.phoneKeysRowH(st, m)-rdPhoneBarH-m.home)
 		}
 	}
 	if kit.AbsF(covered-st.phone.coveredBottom) > 0.5 {
 		st.phone.coveredBottom = covered
-		r.syncRemoteDesktopNativeInteraction()
 	}
-	r.renderMobileControlSheet(c, a.ch, a.tx)
-	r.renderRDUnlockModal(c, a.p, a.ch, a.tx)
-	r.renderKeyForm(c, a.p, a.tx)
+	r.syncRemoteDesktopNativeInteraction()
+}
+
+// rdPhoneFoot is what stands beside or under the picture.
+type rdPhoneFoot uint8
+
+const (
+	rdFootNothing rdPhoneFoot = iota
+	rdFootSideBar
+	rdFootKeys          // the keyboard and its keys take their room from the picture
+	rdFootUnderKeyboard // the keyboard lies over the bar, which would shine through it
+	rdFootBar
+	rdFootHomeLine
+)
+
+func phoneFoot(st *remoteDesktopState, m rdPhoneRoom) rdPhoneFoot {
+	bar := phoneHasBar(st)
+	switch {
+	case m.sideways && bar:
+		return rdFootSideBar
+	case m.sideways:
+		return rdFootNothing
+	case m.typing && !m.keysFloat:
+		return rdFootKeys
+	case m.typing && m.keyboardUp:
+		return rdFootUnderKeyboard
+	case bar:
+		return rdFootBar
+	}
+	return rdFootHomeLine
+}
+
+func (r *Controller) renderRDPhone(st *remoteDesktopState, a rdPhoneArgs, size func() ui.Size) {
+	c := ui.Current()
+	a.ch = remoteDesktopChrome(a.p)
+	a.room = live.Memo(func() rdPhoneRoom { return r.phoneRoom(st, a.embedded, size(), c.SafeArea().Get()) })
+	follow := func() { r.followPhone(st, a.room()) }
+	live.Sync(follow)
+	ui.Watch(a.room, func(now, before rdPhoneRoom) {
+		if now != before {
+			follow()
+			live.Changed()
+		}
+	})
+
+	room := func(h func(m rdPhoneRoom) float32) {
+		ui.Box().Style(s.Width(s.Fill), s.Height(func() float32 { return h(a.room()) }), s.NoShrink(true))
+	}
+	ui.Box().Key("rd-phone").Style(rdFill(), s.Background(a.ch.barBg), live.Style(func() s.Attr {
+		if a.room().sideways {
+			return s.Direction(s.Horizontal)
+		}
+		return s.Direction(s.Vertical)
+	})).Children(func() {
+		live.Show(func() bool { return a.room().sideways }, func() { r.renderPhoneEndColumn(st, a) }, func() { r.renderPhoneStrip(st, a) })
+		ui.Box().Key("rd-phone-stage").Style(s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip), s.Background(a.ch.stageBg), live.Style(func() s.Attr {
+			m := a.room()
+			switch {
+			case !m.sideways:
+				return s.Of(s.Width(s.Fill), s.Grow(1))
+			case !phoneHasBar(st):
+				return s.Of(s.Height(s.Fill), s.Grow(1))
+			}
+			w, _ := r.phoneStageSize(st, m)
+			return s.Of(rdSize(w, m.h), s.NoShrink(true))
+		})).Children(func() { r.renderPhoneStage(st, a) })
+		live.From(func() rdPhoneFoot { return phoneFoot(st, a.room()) }, func(foot rdPhoneFoot) {
+			switch foot {
+			case rdFootSideBar:
+				r.renderPhoneSideBar(st, a)
+			case rdFootKeys:
+				r.renderRDMobileKBInput(a.ch, a.tx, st, false)
+				r.renderPhoneKeys(st, a)
+				room(func(m rdPhoneRoom) float32 { return m.bottom })
+			case rdFootUnderKeyboard:
+				room(func(m rdPhoneRoom) float32 { return r.phoneKeysRowH(st, m) + rdPhoneBarH + m.home })
+			case rdFootBar:
+				r.renderPhoneAppKeys(st, a)
+				r.renderPhoneBar(st, a)
+			case rdFootHomeLine:
+				room(func(m rdPhoneRoom) float32 { return m.home })
+			}
+		})
+	})
+	live.Show(func() bool {
+		m := a.room()
+		return m.typing && (m.keysFloat || m.sideways)
+	}, func() {
+		ui.Column().Key("rd-phone-keys-float").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(func() float32 {
+			switch m := a.room(); {
+			case m.keyboardUp:
+				return m.bottom
+			case !m.sideways:
+				return rdPhoneBarH + m.home
+			}
+			return 0
+		})).Children(func() {
+			r.renderRDMobileKBInput(a.ch, a.tx, st, true)
+			r.renderPhoneKeys(st, a)
+		})
+	})
+	live.Show(func() bool { return st.phone.panel == rdPhoneTalk }, func() { r.renderPhoneTalk(st, a) })
+	r.renderMobileControlSheet(a.ch, a.tx, st)
+	r.renderRDUnlockModal(a.p, a.ch, st)
+	r.renderKeyForm(a.p, a.tx, st)
 }
 
 // renderPhoneStage draws the computer's picture and what lies over it.
-func (r *Controller) renderPhoneStage(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	live := st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady
-	inApp := r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome
-	free := st.phone.panel == rdPhoneNoPanel && !st.menusA.mobileSheetOpen && !st.unlockUI.unlockModalOpen && !st.phone.appKeys.form.open
-	picture := ui.Column(c.Key("rd-phone-picture")).Absolute().Left(0).Right(0)
-	if lift, h := r.phoneLift(st, a); h > 0 {
-		picture.Top(-lift).Height(h)
-	} else {
-		picture.Top(0).Bottom(0)
+func (r *Controller) renderPhoneStage(st *remoteDesktopState, a rdPhoneArgs) {
+	shows := func() bool { return st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady }
+	inApp := func() bool { return r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome }
+	library := func() bool { return r.remoteDesktopShouldShowAppLibrary(st) }
+	free := func() bool {
+		return st.phone.panel == rdPhoneNoPanel && !st.menusA.mobileSheetOpen && !st.unlockUI.unlockModalOpen && !st.phone.appKeys.form.open
 	}
-	picture.Children(func() {
-		if live {
-			r.renderRDVideoCanvas(c, a.p, a.ch, a.tx, true)
-		} else {
-			r.renderDesktopMainStage(c, a.p, a.ch, a.tx, a.end)
+	ui.Column().Key("rd-phone-picture").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), live.Style(func() s.Attr {
+		if lift, h := r.phoneLift(st, a.room()); h > 0 {
+			return s.Of(s.Top(-lift), s.Height(h))
+		}
+		return s.Of(s.Top(0), s.Bottom(0))
+	})).Children(func() { r.renderDesktopMainStage(a.p, a.ch, a.tx, st, true, a.end) })
+	live.Show(library, func() { r.renderRDAppLibrary(a.p, a.tx, st) })
+	live.Show(free, func() { r.renderRDLockScreenBanner(a.ch, st, 12) })
+	live.Show(func() bool { return free() && shows() && !st.appShot.appShotCropping && r.phoneOffersControl(st) }, func() {
+		r.renderPhoneTakeControl(a)
+	})
+	live.Show(func() bool { return inApp() && shows() && (free() || st.appShot.appShotCropping) }, func() {
+		r.renderRDShot(a.p, a.tx, st)
+	})
+	live.Show(func() bool {
+		return free() && shows() && st.appStage.appNoticeTitle != "" && !library() && !st.appShot.appShotCropping
+	}, func() {
+		ui.Box().Key("rd-app-stage-notice-wrap").PassThrough(true).Style(s.Position(s.Absolute), s.Top(10), s.Left(12), s.Right(12)).Children(func() {
+			r.renderSnugNoticeBanner(rdAppModeColors(a.p, true), a.tx, st)
+		})
+	})
+	r.renderRDAppBusyOverlay(a.p, a.tx, st)
+	live.From(func() rdPhonePanel { return st.phone.panel }, func(panel rdPhonePanel) {
+		switch panel {
+		case rdPhoneWindows:
+			r.renderPhoneWindows(st, a)
+		case rdPhoneMore:
+			r.renderPhoneMore(st, a)
+		case rdPhoneKeyMenu:
+			r.renderPhoneKeyMenu(st, a)
 		}
 	})
-	if r.remoteDesktopShouldShowAppLibrary(st) {
-		r.renderRDAppLibrary(c, a.p, a.tx)
-	}
-	if free {
-		r.renderRDLockScreenBanner(c, a.ch, 12)
-	}
-	if free && live && !st.appShot.appShotCropping {
-		r.renderPhoneTakeControl(c, st, a)
-	}
-	if inApp && live && (free || st.appShot.appShotCropping) {
-		r.renderRDSnugScreenshotOverlays(c, rdSnugOverlayArgs{p: a.p, ch: a.ch, tx: a.tx, safeTop: 10})
-	}
-	if free && live && st.appStage.appNoticeTitle != "" && !r.remoteDesktopShouldShowAppLibrary(st) && !st.appShot.appShotCropping {
-		ui.Box(c.Key("rd-app-stage-notice-wrap")).Absolute().PassThrough().Top(10).Left(12).Right(12).Children(func() {
-			r.renderSnugNoticeBanner(c, rdAppModeColors(a.p, c.Theme().Dark), a.tx, st)
-		})
-	}
-	r.renderRDAppBusyOverlay(c, a.p, a.tx, st)
-	switch st.phone.panel {
-	case rdPhoneWindows:
-		r.renderPhoneWindows(c, st, a)
-	case rdPhoneMore:
-		r.renderPhoneMore(c, st, a)
-	case rdPhoneKeyMenu:
-		r.renderPhoneKeyMenu(c, st, a)
-	}
-	r.renderRDHUDToast(c, a.ch, st)
+	r.renderRDHUDToast(a.ch, st)
 }
 
 // phoneLift is how far a picture drawn by Kong itself moves up to keep the place
 // of the next letter over the keyboard or the voice panel, and the height it
 // keeps meanwhile. The iPhone's video layer does the same by itself, and the
 // whole computer's part at reading size takes the room that is left instead.
-func (r *Controller) phoneLift(st *remoteDesktopState, a rdPhoneArgs) (lift, h float32) {
+func (r *Controller) phoneLift(st *remoteDesktopState, m rdPhoneRoom) (lift, h float32) {
 	const margin = float32(28)
 	covered := st.phone.coveredBottom
-	if a.typing {
-		covered = a.bottom + st.phone.keys.height()
-		if !a.sideways {
+	if m.typing {
+		covered = m.bottom + st.phone.keys.height()
+		if !m.sideways {
 			// Nothing is covered yet while the keyboard only begins to come.
-			covered = max(0, covered-r.phoneKeysRowH(st, a)-rdPhoneBarH-st.phone.homeLine)
+			covered = max(0, covered-r.phoneKeysRowH(st, m)-rdPhoneBarH-m.home)
 		}
 	}
-	if a.keysFloat || covered <= 0 && !a.typing || r.lookWanted(st) {
+	if m.keysFloat || covered <= 0 && !m.typing || r.lookWanted(st) {
 		return 0, 0
 	}
-	w, h := r.phoneStageSize(st, a)
+	w, h := r.phoneStageSize(st, m)
 	x, y := st.phone.field.x, st.phone.field.y
 	if !st.phone.field.known {
 		x, y = st.cursorClip.cursorNX, st.cursorClip.cursorNY // the last tap
@@ -274,48 +335,55 @@ func (r *Controller) noticeFloor(st *remoteDesktopState) float32 {
 	return 14
 }
 
-func (r *Controller) renderPhoneTakeControl(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	if !r.phoneOffersControl(st) {
-		return
-	}
-	ui.Row(c.Key("rd-phone-take")).Absolute().PassThrough().Bottom(16).Left(16).Right(16).Justify(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("remote-desktop-acquire")).Height(44).Padding(0, 22).Radius(22).Center().
-			Background(a.ch.accent).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).
-			Label(a.tx.RemoteDesktopAcquire())
-		b.Children(func() {
-			ui.Text(c, a.tx.RemoteDesktopAcquire()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-		})
-		b.OnClick(func() {
-			kit.PlayTouchHapticLight(c)
-			r.remoteDesktopAcquireControl()
-		})
+func (r *Controller) renderPhoneTakeControl(a rdPhoneArgs) {
+	label := a.tx.RemoteDesktopAcquire()
+	ui.Row().Key("rd-phone-take").PassThrough(true).Style(s.Position(s.Absolute), s.Bottom(16), s.Left(16), s.Right(16), s.Justify(s.Center)).Children(func() {
+		ui.ButtonBase().Key("remote-desktop-acquire").Label(label).Style(s.Height(44), s.Padding(0, 22), s.Radius(22), rdCenter(),
+			s.Background(a.ch.accent), s.Shadow(s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.5)}), rdInk(kit.FontReading, kit.WeightStrong, rdWhite)).
+			OnClick(func() {
+				kit.PlayTouchHapticLight()
+				r.remoteDesktopAcquireControl()
+			}).Children(func() { rdLabel(label) })
 	})
 }
 
 // rdPhoneEnd is one of the two buttons beside the camera: the way back, and
 // the end.
 type rdPhoneEnd struct {
-	key, label string
-	access     string // what it is called for somebody who listens
-	icon       *kit.IconRef
-	col        ui.Color
-	onClick    func()
+	key    string
+	label  func() string
+	access func() string // what it is called for somebody who listens
+	icon   *kit.IconRef
+	col    func() s.Color
+	press  func()
 }
 
-func rdPhonePill(c *ui.Context, a rdPhoneArgs, o rdPhoneEnd) {
-	b := ui.ButtonBase(c.Key(o.key)).Height(34).Padding(0, 13).Radius(17).Center().Shrink(0).Background(a.ch.pillBg).Label(o.access)
-	if b.Pressed() {
-		b.Background(a.ch.pillHover)
-	}
-	b.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			if o.icon != nil {
-				o.icon.StandardView(c, o.col)
+// phoneEnds are the way back, which says where it leads, and the end.
+func (r *Controller) phoneEnds(a rdPhoneArgs) (back, end rdPhoneEnd) {
+	arrow, power := kit.NavBackIcon, kit.DevPowerIcon
+	back = rdPhoneEnd{
+		key: "rd-phone-back", icon: &arrow, col: live.Just(a.ch.fgPrimary),
+		label: live.Of(func() string {
+			label, _ := r.phoneBack(a)
+			return label
+		}),
+		access: live.Of(func() string {
+			label, news := r.phoneBack(a)
+			if news {
+				return a.tx.MobileRDReturnAgentReplied()
 			}
-			ui.Text(c, o.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(o.col).SingleLine()
-		})
-	})
-	b.OnClick(o.onClick)
+			return label
+		}),
+		press: func() {
+			kit.PlayTouchHapticSelection()
+			a.leave()
+		},
+	}
+	end = rdPhoneEnd{
+		key: "remote-desktop-close", icon: &power, col: live.Just(a.ch.danger),
+		label: live.Just(a.tx.RemoteDesktopPhoneEnd()), access: live.Just(a.tx.RemoteDesktopDisconnect()), press: a.end,
+	}
+	return back, end
 }
 
 // phoneBack names what the way back leads to, and whether something new
@@ -338,131 +406,128 @@ func phoneCovered(st *remoteDesktopState) bool {
 	return rdCovers(st.privacy.mode)
 }
 
-func (r *Controller) renderPhoneStrip(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	h := a.stripH()
-	side := float32(12)
-	pad := (h - 34) / 2
-	if h >= 55 {
-		// The pills stand level with the camera, clear of the round corners. A
-		// phone with a taller strip has its camera lower by as much.
-		side, pad = 22, 12+max(0, h-59)
+func (r *Controller) renderPhoneStrip(st *remoteDesktopState, a rdPhoneArgs) {
+	pill := func(o rdPhoneEnd, icon bool) {
+		ui.ButtonBase().Key(o.key).Label(o.access).Style(s.Height(34), s.Padding(0, 13), s.Radius(17), s.Gap(5), rdCenter(), s.NoShrink(true),
+			s.Background(a.ch.pillBg), s.Pressed(s.Background(a.ch.pillHover)), rdInk(kit.FontReading, kit.WeightMedium, o.col)).
+			OnClick(o.press).Children(func() {
+			if icon {
+				o.icon.StandardView(s.Color{})
+			}
+			rdLabel(o.label)
+		})
 	}
-	ui.Row(c.Key("rd-phone-strip")).FillWidth().Height(h).Shrink(0).Padding(pad, side, h-34-pad, side).AlignItems(ui.Center).Children(func() {
+	back, end := r.phoneEnds(a)
+	ui.Row().Key("rd-phone-strip").Style(s.Width(s.Fill), s.NoShrink(true), live.Style(func() s.Attr {
+		h := a.room().stripH()
+		side, pad := float32(12), (h-34)/2
+		if h >= 55 {
+			// The pills stand level with the camera, clear of the round corners. A
+			// phone with a taller strip has its camera lower by as much.
+			side, pad = 22, 12+max(0, h-59)
+		}
+		return s.Of(s.Height(h), s.Padding(pad, side, h-34-pad, side))
+	})).Children(func() {
 		if a.embedded {
 			// The page around it has its own way back.
-			ui.Text(c, kit.FirstDisplayHostLabelOr(a.tx.RemoteDesktopTitle(), st.label)).Shrink(1).MinWidth(0).
-				FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(a.ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(live.Of(func() string { return kit.FirstDisplayHostLabelOr(a.tx.RemoteDesktopTitle(), st.label) })).
+				Style(s.Shrink(1), s.MinWidth(0), rdWords(kit.FontReading, kit.WeightMedium, a.ch.fgPrimary), s.Ellipsis("…"))
 		} else {
-			label, news := r.phoneBack(a)
-			back := kit.NavBackIcon
-			access := label
-			if news {
-				access = a.tx.MobileRDReturnAgentReplied()
-			}
-			ui.Box(c).Shrink(0).Children(func() {
-				rdPhonePill(c, a, rdPhoneEnd{key: "rd-phone-back", label: label, access: access, icon: &back, col: a.ch.fgPrimary, onClick: func() {
-					kit.PlayTouchHapticSelection(c)
-					a.leave()
-				}})
-				if news {
-					kit.RenderBadgeDot(c.Key("rd-phone-news"), 7, 2, a.ch.emerald, a.ch.barBg).Absolute().Right(0).Top(0)
-				}
+			ui.Box().Style(s.NoShrink(true)).Children(func() {
+				pill(back, true)
+				live.Show(func() bool {
+					_, news := r.phoneBack(a)
+					return news
+				}, func() {
+					kit.RenderBadgeDot(7, 2, a.ch.emerald, a.ch.barBg).Key("rd-phone-news").Style(s.Position(s.Absolute), s.Right(0), s.Top(0))
+				})
 			})
 		}
-		ui.Box(c).Grow(1)
-		if phoneCovered(st) {
-			r.renderPhoneCoveredMark(c, st, a).Margin(0, 5, 0, 0)
-		}
-		rdPhonePill(c, a, rdPhoneEnd{key: "remote-desktop-close", label: a.tx.RemoteDesktopPhoneEnd(), access: a.tx.RemoteDesktopDisconnect(), col: a.ch.danger, onClick: a.end})
+		ui.Box().Style(s.Grow(1))
+		live.Show(func() bool { return phoneCovered(st) }, func() {
+			// The crossed eye of a computer whose screen is covered leads to the
+			// switch.
+			ui.ButtonBase().Key("rd-phone-covered").Label(a.tx.RemoteDesktopPhoneCovered()).Style(rdSize(28, 34), s.Margin(0, 5, 0, 0), rdCenter(), s.NoShrink(true)).
+				OnClick(func() { r.openPhonePanel(st, rdPhoneMore) }).
+				Children(func() { kit.EyeSlashIcon.DrawView(17, a.ch.fgMuted, kit.EyeSlashIcon.Weight, true) })
+		})
+		pill(end, false)
 	})
-}
-
-// renderPhoneCoveredMark is the crossed eye of a computer whose screen is
-// covered. It leads to the switch.
-func (r *Controller) renderPhoneCoveredMark(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) ui.Element {
-	b := ui.ButtonBase(c.Key("rd-phone-covered")).Size(28, 34).Center().Shrink(0).Label(a.tx.RemoteDesktopPhoneCovered())
-	b.Children(func() {
-		kit.EyeSlashIcon.DrawView(c, 17, a.ch.fgMuted, kit.EyeSlashIcon.Weight, true)
-	})
-	b.OnClick(func() { r.openPhonePanel(st, rdPhoneMore) })
-	return b
 }
 
 // renderPhoneEndColumn is the strip of a phone on its side: the way back above
 // the camera and the end below it.
-func (r *Controller) renderPhoneEndColumn(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
+func (r *Controller) renderPhoneEndColumn(st *remoteDesktopState, a rdPhoneArgs) {
 	btn := func(o rdPhoneEnd) {
-		b := ui.ButtonBase(c.Key(o.key)).Size(52, 62).Radius(13).Center().Shrink(0).Label(o.access)
-		if b.Pressed() {
-			b.Background(a.ch.pillHover)
-		}
-		b.Children(func() {
-			ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				o.icon.DrawView(c, 19, o.col, o.icon.Weight, true)
-				ui.Text(c, o.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(o.col).SingleLine()
-			})
+		ui.ButtonBase().Key(o.key).Label(o.access).Style(rdSize(52, 62), s.Radius(13), s.Direction(s.Vertical), s.Gap(4), rdCenter(), s.NoShrink(true),
+			s.Pressed(s.Background(a.ch.pillHover)), rdInk(kit.FontLabel, kit.WeightMedium, o.col)).
+			OnClick(o.press).Children(func() {
+			o.icon.DrawView(19, s.Color{}, o.icon.Weight, true)
+			rdLabel(o.label)
 		})
-		b.OnClick(o.onClick)
 	}
-	ui.Column(c.Key("rd-phone-end")).Width(max(rdPhoneEndW, a.left)).FillHeight().Shrink(0).Padding(26, 0).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		label, news := r.phoneBack(a)
-		access, col := label, a.ch.fgPrimary
-		if news {
-			access, col = a.tx.MobileRDReturnAgentReplied(), a.ch.emerald
+	back, end := r.phoneEnds(a)
+	back.col = live.Of(func() s.Color {
+		if _, news := r.phoneBack(a); news {
+			return a.ch.emerald
 		}
-		back, power := kit.NavBackIcon, kit.DevPowerIcon
-		btn(rdPhoneEnd{key: "rd-phone-back", label: label, access: access, icon: &back, col: col, onClick: func() {
-			kit.PlayTouchHapticSelection(c)
-			a.leave()
-		}})
-		btn(rdPhoneEnd{key: "remote-desktop-close", label: a.tx.RemoteDesktopPhoneEnd(), access: a.tx.RemoteDesktopDisconnect(), icon: &power, col: a.ch.danger, onClick: a.end})
+		return a.ch.fgPrimary
+	})
+	ui.Column().Key("rd-phone-end").Style(s.Width(func() float32 { return max(rdPhoneEndW, a.room().left) }), s.Height(s.Fill), s.NoShrink(true), s.Padding(26, 0),
+		s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		btn(back)
+		btn(end)
 	})
 }
 
 // remoteDesktopMobileStage shows the computer on the whole phone.
-func (r *Controller) remoteDesktopMobileStage(c *ui.Context, tx locales.Messages, closePanel func()) {
-	st := r.remoteDesktopState()
-	r.ensureRemoteDesktopDefaultViewMode(c)
-	theme, p := r.rdDarkTheme(c)
-	w, h := r.host.ViewportSize(c)
-	a := r.phoneArgs(c, st, rdPhoneArgs{p: p, tx: tx, w: w, h: h, end: closePanel, leave: func() { r.enterRDFloatingPiP(st) }})
-	r.phoneShown = true
-	ui.DialogBase(c.Key("remote-desktop"), &st.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(a.ch.stageBg).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
-		panel.Column().Fill().Background(a.ch.stageBg).Padding(0).Gap(0).Clip()
-		panel.Children(func() {
-			// Anchor modal focus on a neutral sibling so dismissing the iOS soft
-			// keyboard cannot bounce focus back into rd-mobile-kb-input.
-			kit.RenderModalFocusAnchor(c, "rd-mobile-focus-anchor")
-			if !a.controlling {
-				c.OnShortcut(0, ui.KeyEscape, closePanel)
-			}
-			ui.Themed(c, theme).Fill().Children(func() { r.renderRDPhone(c, st, a) })
+func (r *Controller) remoteDesktopMobileStage(tx locales.Messages, st *remoteDesktopState, closePanel func()) {
+	c := ui.Current()
+	theme, p := r.rdDarkTheme()
+	phone := kit.IsPhoneWorkspace()
+	live.Sync(func() { r.ensureRemoteDesktopDefaultViewMode(phone) })
+	a := rdPhoneArgs{p: p, tx: tx, end: closePanel, leave: func() { r.enterRDFloatingPiP(st) }}
+	ui.Overlay(func() {
+		page := ui.Themed(theme).Key("remote-desktop").Style(rdCover(), s.Background(remoteDesktopChrome(p).stageBg), s.Overflow(s.Clip))
+		// The page itself takes the focus: with the keyboard put away, nothing
+		// may give it back to the field that holds it.
+		page.TabStop(false).FocusRing(false)
+		page.Modal()
+		page.Focus()
+		page.Children(func() {
+			live.Show(func() bool {
+				return st.phase != remoteDesktopStreaming || st.leaseID == "" || st.target.Kind != "display" || !st.hasVisualFrameReady()
+			}, func() { ui.Shortcut(0, ui.KeyEscape, closePanel) })
+			r.renderRDPhone(st, a, c.Size().Get)
 		})
 	})
 }
 
 // renderRDMobileEmbeddedStage shows the computer in a page of the workspace.
-func (r *Controller) renderRDMobileEmbeddedStage(c *ui.Context, tx locales.Messages, paneW float32, closePanel func()) {
-	st := r.remoteDesktopState()
-	r.ensureRemoteDesktopDefaultViewMode(c)
-	bindRemoteDesktopClipboardServices(st, c.Services())
-	theme, p := r.rdDarkTheme(c)
-	r.syncRemoteDesktopNativeInteraction()
-	if st.appLib.miniMonitor.active {
-		r.renderRDFloatingPiPStage(c, rdDesktopStageArgs{p: p, tx: tx, embedded: true, closePanel: closePanel}, remoteDesktopChrome(p), st)
-		return
-	}
-	w, h := r.host.ViewportSize(c)
-	if paneW > 0 {
-		w = paneW
-	}
-	if b := st.phone.pageAt.Bounds(c); b.W > 0 && b.H > 0 {
-		w, h = b.W, b.H
-	}
-	a := r.phoneArgs(c, st, rdPhoneArgs{p: p, tx: tx, embedded: true, w: w, h: h, end: closePanel})
-	ui.Themed(c, theme).Fill().Children(func() {
-		ui.Box(c.Key("rd-mobile-embedded-root")).Bind(&st.phone.pageAt).Fill().Children(func() { r.renderRDPhone(c, st, a) })
+func (r *Controller) renderRDMobileEmbeddedStage(tx locales.Messages, st *remoteDesktopState, paneW func() float32, closePanel func()) {
+	c := ui.Current()
+	theme, p := r.rdDarkTheme()
+	phone := kit.IsPhoneWorkspace()
+	live.Sync(func() {
+		r.ensureRemoteDesktopDefaultViewMode(phone)
+		r.syncRemoteDesktopNativeInteraction()
+	})
+	live.Show(func() bool { return st.appLib.miniMonitor.active }, func() {
+		r.renderRDFloatingPiPStage(rdDesktopStageArgs{p: p, tx: tx, st: st, embedded: true, closePanel: closePanel}, remoteDesktopChrome(p))
+	}, func() {
+		ui.Themed(theme).Style(rdFill()).Children(func() {
+			page := ui.Box().Key("rd-mobile-embedded-root").Style(rdFill())
+			size := func() ui.Size {
+				if at := page.Size().Get(); at.Width > 0 && at.Height > 0 {
+					return at
+				}
+				window := c.Size().Get()
+				if w := paneW(); w > 0 {
+					window.Width = w
+				}
+				return window
+			}
+			page.Children(func() { r.renderRDPhone(st, rdPhoneArgs{p: p, tx: tx, embedded: true, end: closePanel}, size) })
+		})
 	})
 }

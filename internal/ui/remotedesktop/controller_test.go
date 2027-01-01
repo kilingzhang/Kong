@@ -2,6 +2,7 @@ package remotedesktop
 
 import (
 	"context"
+	"kong/internal/ui/live"
 	"net"
 	"reflect"
 	"testing"
@@ -12,7 +13,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
-	"kong/internal/ui/kit"
 )
 
 func TestRemoteDesktopPanelStates(t *testing.T) {
@@ -108,8 +108,8 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			st.label = "Studio Mac"
 			st.softKB.modifiers = map[string]bool{}
 			tc.setup(st)
-			tt := ui.NewTester(func(c *ui.Context) {
-				r.remoteDesktopDialog(c, kit.Colors(false))
+			tt := ui.NewTester(func() {
+				overlay(r)
 			}, 1000, 760)
 			tt.Frame()
 			if !tt.HasText("Studio Mac") {
@@ -274,23 +274,23 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 	st.decoder.frameW, st.decoder.frameH = 1920, 1080
 	st.softKB.modifiers = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopDesktopStage(c, kit.Colors(true), h.Tx(c), true, func() {})
+	tt := ui.NewTester(func() {
+		r.renderRDDesktop(rdDesktopStageArgs{tx: h.Tx(), st: st, nativeWindow: true, closePanel: func() {}})
 	}, 1200, 760)
 	tt.Frame()
 	tt.Frame()
 
-	tt.Move(600, 400)
-	tt.ClickAt(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.ClickAt(ui.Point{X: 600, Y: 400})
 	if st.cursorClip.cursorNX <= 0.45 || st.cursorClip.cursorNX >= 0.55 || st.cursorClip.cursorNY <= 0.45 || st.cursorClip.cursorNY >= 0.55 {
 		t.Fatalf("expected click at canvas center to update cursorNX/Y near (0.5, 0.5), got (%v, %v)", st.cursorClip.cursorNX, st.cursorClip.cursorNY)
 	}
-	tt.RightClickAt(620, 410)
-	tt.Press(500, 350)
-	tt.Move(580, 420)
-	tt.Release(580, 420)
-	tt.Scroll(600, 400, 0, -24)
-	tt.Pinch(600, 400, 1.25)
+	tt.RightClickAt(ui.Point{X: 620, Y: 410})
+	tt.Press(ui.Point{X: 500, Y: 350}, 0)
+	tt.MoveTo(ui.Point{X: 580, Y: 420})
+	tt.Release(ui.Point{X: 580, Y: 420})
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -24)
+	tt.Pinch(ui.Point{X: 600, Y: 400}, 1.25)
 	tt.Key(0, ui.KeyA)
 	tt.Type("hello")
 	tt.Frame()
@@ -415,11 +415,11 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "DELL P2422H", Width: 1920, Height: 1080}}
 	st.softKB.modifiers = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: kit.Colors(true), tx: h.Tx(c), embedded: true, paneW: 760})
+	tt := ui.NewTester(func() {
+		r.renderRDDesktop(rdDesktopStageArgs{tx: h.Tx(), st: st, embedded: true, paneW: live.Just(float32(760))})
 	}, 760, 620)
 	tt.Frame()
-	if !tt.HasText(h.Msg().RemoteDesktopStageStarting()) {
+	if !tt.HasText(h.Tx().RemoteDesktopStageStarting()) {
 		t.Fatalf("expected awaiting-first-frame indicator before any frame decodes; texts=%v", tt.Texts())
 	}
 	if tt.HasText("HEVC 60fps") {
@@ -455,7 +455,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 			confOK, decOK, st.decoder.hasDecodedFrame, svc.decoded)
 	}
 	tt.Frame()
-	if tt.HasText(h.Msg().RemoteDesktopStageStarting()) {
+	if tt.HasText(h.Tx().RemoteDesktopStageStarting()) {
 		t.Fatalf("awaiting-first-frame overlay should clear after first decoded frame; texts=%v", tt.Texts())
 	}
 	if !tt.HasText("· HEVC 60fps") {

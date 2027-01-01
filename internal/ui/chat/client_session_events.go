@@ -340,7 +340,7 @@ func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.S
 	if a.State.ReplayingEvents == 0 {
 		a.SetAgentSessionStatus(ev.SessionID, "running", "")
 	}
-	if shouldNotifyWorking && a.Host.NotifyAgentTurnStarted(ev.SessionID, a.Host.Msg().NotifStatusWorking()) {
+	if shouldNotifyWorking && a.Host.NotifyAgentTurnStarted(ev.SessionID, a.Host.Tx().NotifStatusWorking()) {
 		sv.WorkingNotified = true
 	}
 	for _, it := range sv.Items {

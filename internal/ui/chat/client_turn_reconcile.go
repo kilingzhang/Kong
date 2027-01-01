@@ -119,7 +119,7 @@ func AgentAttachmentOpenFilters(tx locales.Messages, desktop bool) []mygo.FileFi
 }
 
 func (a *Controller) AgentOpenAttachmentPicker(blockID string) {
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	defaultPath := ""
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
 		if p, ok := a.AgentPaneProject(blk); ok {

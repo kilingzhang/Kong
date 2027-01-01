@@ -1,48 +1,24 @@
 package chat
 
 import (
-	"sort"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
-	"kong/locales"
 )
-
-// answerUITestHost runs what the app runs on its main thread between the
-// test's frames, as the app does between its own.
-type answerUITestHost struct {
-	*nativeCardTestHost
-	mu   sync.Mutex
-	main []func()
-}
-
-func (h *answerUITestHost) AgentRunOnMain(fn func()) {
-	h.mu.Lock()
-	h.main = append(h.main, fn)
-	h.mu.Unlock()
-}
-
-func (h *answerUITestHost) drain() {
-	h.mu.Lock()
-	fns := h.main
-	h.main = nil
-	h.mu.Unlock()
-	for _, fn := range fns {
-		fn()
-	}
-}
 
 // answerUIHarness renders one answer of the chat, through its Markdown, as
 // the timeline does: shown, or scrolled out of the tree.
 type answerUIHarness struct {
 	ctrl      *Controller
-	host      *answerUITestHost
+	host      *nativeCardTestHost
 	pv        *PaneView
 	tt        *ui.Tester
 	text      string
@@ -54,28 +30,27 @@ type answerUIHarness struct {
 func newAnswerUIHarness(t *testing.T, w, h float32) *answerUIHarness {
 	t.Helper()
 	fake := newFakeChatHost()
-	host := &answerUITestHost{nativeCardTestHost: newNativeCardTestHost(fake, true, w, h)}
+	host := newNativeCardTestHost(fake, true, w, h)
 	ctrl, _ := newTestChatController(fake)
 	ctrl.Host = host
 	blk := &kit.UIBlock{ID: "blk-answer-ui", SessionID: "sess-answer-ui"}
 	pv := ctrl.State.EnsurePaneView(blk.ID)
-	tx := locales.In("en")
 	hr := &answerUIHarness{ctrl: ctrl, host: host, pv: pv, shown: true}
-	render := func(c *ui.Context) {
-		th := c.Theme()
-		opts := ctrl.AgentMarkdownOptions(c, th, pv, blk.ID, "", tx, AgentMarkdownChatStyle)
-		ui.Scroll(c.Key("timeline")).Fill().Children(func() {
-			ui.Column(c.Key("turns")).FillWidth().Padding(12).Gap(12).Children(func() {
-				ui.Text(c, "Earlier turn").FontSize(13)
-				if hr.shown {
-					ui.Column(c.Key("item-answer-1")).FillWidth().MinWidth(0).Children(func() {
-						workbench.RenderMarkdown(c, hr.text, opts, hr.streaming)
+	hr.tt = ui.NewTester(func() {
+		cp := testPane(ctrl, blk, w)
+		opts := cp.answerMarkdown(cp.place())
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(12)).Children(func() {
+				ui.Text("Earlier turn").Style(s.FontSize(13))
+				live.Show(func() bool { return hr.shown }, func() {
+					ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+						workbench.RenderMarkdown(live.Of(func() string { return hr.text }), opts, live.Of(func() bool { return hr.streaming }))
 					})
-				}
+				})
 			})
 		})
-	}
-	hr.tt = ui.NewTester(render, int(w), int(h))
+	}, w, h)
+	t.Cleanup(hr.tt.Close)
 	t.Cleanup(func() {
 		ctrl.answerUI.mu.Lock()
 		for _, b := range ctrl.answerUI.blocks {
@@ -89,14 +64,15 @@ func newAnswerUIHarness(t *testing.T, w, h float32) *answerUIHarness {
 func (h *answerUIHarness) frame() {
 	h.host.drain()
 	start := time.Now()
+	tells()
 	h.tt.Frame()
 	h.frameTime = append(h.frameTime, time.Since(start))
 }
 
-// exact reports whether some text of the last frame is exactly s.
-func (h *answerUIHarness) exact(s string) bool {
+// exact reports whether some text of the last frame is exactly text.
+func (h *answerUIHarness) exact(text string) bool {
 	for _, x := range h.tt.Texts() {
-		if x == s {
+		if x == text {
 			return true
 		}
 	}
@@ -156,7 +132,7 @@ func TestAnswerUIBlockRendersReactsAndKeepsStateOutOfView(t *testing.T) {
 	if !ok {
 		t.Fatalf("no slider label; texts=%v", h.tt.Texts())
 	}
-	h.tt.ClickAt(lbl.X+600, lbl.Y+lbl.H+14)
+	h.tt.ClickAt(ui.Point{X: lbl.X + 600, Y: lbl.Y + lbl.H + 14})
 	h.frame()
 	moved := ""
 	for _, x := range h.tt.Texts() {
@@ -220,10 +196,10 @@ func TestAnswerUIBlockStreamsTokenByToken(t *testing.T) {
 		// faster.
 		time.Sleep(4 * time.Millisecond)
 		h.frame()
-		for _, s := range h.tt.Texts() {
+		for _, shown := range h.tt.Texts() {
 			for _, raw := range []string{"<Card", "<Row", "<Box", "<Metric", "<script", "useState", "onPress", "</", "**"} {
-				if strings.Contains(s, raw) {
-					t.Fatalf("token %d shows raw source %q in %q", i, raw, s)
+				if strings.Contains(shown, raw) {
+					t.Fatalf("token %d shows raw source %q in %q", i, raw, shown)
 				}
 			}
 		}
@@ -265,9 +241,8 @@ func TestAnswerUIBlockStreamsTokenByToken(t *testing.T) {
 }
 
 func percentiles(d []time.Duration) (p50, p95, maxD time.Duration) {
-	s := append([]time.Duration(nil), d...)
-	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-	return s[len(s)/2], s[len(s)*95/100], s[len(s)-1]
+	sorted := slices.Sorted(slices.Values(d))
+	return sorted[len(sorted)/2], sorted[len(sorted)*95/100], sorted[len(sorted)-1]
 }
 
 // tokenize cuts text into pieces of a few characters, as a model streams.
@@ -287,21 +262,23 @@ func tokenize(text string) []string {
 
 func TestAnswerUIStoreLetsGoOfOldBlocks(t *testing.T) {
 	h := newAnswerUIHarness(t, 400, 400)
-	var s answerUIStore
-	for i := 0; i < answerUIKeep+5; i++ {
-		b := s.block(h.ctrl, uint64(i), "blk")
+	var store answerUIStore
+	at := func(i int) answerUIPlace { return answerUIPlace{block: "blk", line: i} }
+	for i := range answerUIKeep + 5 {
+		b := store.show(h.ctrl, at(i))
+		b.leave()
 		b.mu.Lock()
-		b.drawn = time.Now().Add(-time.Minute)
+		b.left = time.Now().Add(-time.Minute)
 		b.mu.Unlock()
 	}
-	if n := len(s.blocks); n > answerUIKeep {
+	if n := len(store.blocks); n > answerUIKeep {
 		t.Fatalf("%d blocks run, want at most %d", n, answerUIKeep)
 	}
-	fresh := s.block(h.ctrl, 9999, "blk")
-	if fresh == nil || len(s.blocks) > answerUIKeep {
-		t.Fatalf("blocks = %d", len(s.blocks))
+	fresh := store.show(h.ctrl, at(9999))
+	if fresh == nil || len(store.blocks) > answerUIKeep {
+		t.Fatalf("blocks = %d", len(store.blocks))
 	}
-	for _, b := range s.blocks {
+	for _, b := range store.blocks {
 		b.close()
 	}
 }

@@ -205,7 +205,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 		t.Fatalf("expected root companion parent %q, got %q", parent.ID, gotRoot)
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
@@ -232,7 +232,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected clickable subagent row access label, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
+	tt.ClickAt(ui.Point{X: rowR.X + rowR.W/2, Y: rowR.Y + rowR.H/2})
 	tt.Frame()
 
 	compBlkID := a.companion().FindCompanionSplitInWindow(wl.ActiveWindow().ID, parentBlockID, parent.ID)
@@ -242,15 +242,15 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	}
 	companionBlockID := compBlk.ID
 	// Verify subagent companion pane chrome: Spawned by + ProviderSubagentBar ("Runs on its own") + no regular composer.
-	if !tt.HasText(a.msg().AgentSubagentSpawnedBy()) {
+	if !tt.HasText(a.tx().AgentSubagentSpawnedBy()) {
 		t.Fatalf("expected Spawned by banner in companion pane, texts=%v", tt.Texts())
 	}
-	if !tt.HasText(a.msg().AgentSubagentRunsOnItsOwn()) {
+	if !tt.HasText(a.tx().AgentSubagentRunsOnItsOwn()) {
 		t.Fatalf("expected ProviderSubagentBar read-only copy, texts=%v", tt.Texts())
 	}
 	composerCount := 0
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleTextField && info.Name == a.msg().AgentComposerPlaceholder() {
+		if info.Role == ui.RoleTextField && info.Name == a.tx().AgentComposerPlaceholder() {
 			composerCount++
 		}
 	}
@@ -289,7 +289,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 
-	badgeLabel := a.msg().AgentSubagentAttributionBadge("Layout Pass")
+	badgeLabel := a.tx().AgentSubagentAttributionBadge("Layout Pass")
 	if !tt.HasText(badgeLabel) {
 		t.Fatalf("expected bubbled approval attribution badge %q, texts=%v", badgeLabel, tt.Texts())
 	}
@@ -350,7 +350,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			}
 			ssv.ContentSeq++
 
-			tt := testpreview.NewTester(t, a.view, 1380, 780)
+			tt := testpreview.NewTester(t, a.inWindow(), 1380, 780)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
 			a.chatCtrl().BindActivePaneToSession(parent.ID)
 			tt.Frame()
@@ -364,68 +364,68 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.Frame()
 
 			// With all subagents settled and disclosures settled, there must be ZERO idle redraw timers.
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("%s: expected 0 pending timers/frames when all subagents are settled", motionName)
 			}
 
 			pv := a.chatCtrl().State.EnsurePaneView(compID)
-			if !pv.Creating.PinnedBottom || pv.Scroll.MaxY < 600 {
-				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.Creating.PinnedBottom, pv.Scroll.MaxY)
+			if !pv.Follows() || pv.Scroll.MaxY() < 600 {
+				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.Follows(), pv.Scroll.MaxY())
 			}
-			vp := pv.MdLayout.ChatViewportBounds
+			vp := messagesAt(pv)
 			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 			// 1. Mouse wheel up unpins cleanly, wheel down re-pins.
-			tt.Move(cx, cy)
-			tt.Wheel(cx, cy, 0, -140)
+			tt.MoveTo(ui.Point{X: cx, Y: cy})
+			tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -140, false, 0)
 			tt.Advance(220 * time.Millisecond)
-			if pv.Creating.PinnedBottom {
+			if pv.Follows() {
 				t.Fatalf("%s: wheel up did not unpin subagent pane", motionName)
 			}
-			savedY := pv.Scroll.Y
+			savedY := pv.Scroll.Y()
 			ssv.ContentSeq++
 			tt.Frame()
-			if math.Abs(float64(pv.Scroll.Y-savedY)) > 1 {
-				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.Scroll.Y)
+			if math.Abs(float64(pv.Scroll.Y()-savedY)) > 1 {
+				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.Scroll.Y())
 			}
-			tt.Wheel(cx, cy, 0, 500)
+			tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 500, false, 0)
 			tt.Advance(250 * time.Millisecond)
-			if !pv.Creating.PinnedBottom {
+			if !pv.Follows() {
 				t.Fatalf("%s: wheel down did not re-pin subagent pane", motionName)
 			}
 
 			// 2. Phased trackpad swipe up unpins cleanly, swipe down re-pins.
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollBegan})
 			for range 5 {
-				tt.ScrollPhase(cx, cy, 0, -12, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+				tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: -12, Precise: true, Phase: ui.ScrollMoved})
 			}
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollEnded})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollNoPhase, Momentum: true})
 			tt.Frame()
-			if pv.Creating.PinnedBottom {
+			if pv.Follows() {
 				t.Fatalf("%s: trackpad swipe up did not unpin subagent pane", motionName)
 			}
-			tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 260, Precise: true, Phase: ui.ScrollBegan})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollEnded})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollNoPhase, Momentum: true})
 			tt.Frame()
-			if !pv.Creating.PinnedBottom {
+			if !pv.Follows() {
 				t.Fatalf("%s: trackpad swipe down did not re-pin subagent pane", motionName)
 			}
 
 			// 3. Scrollbar thumb drag up unpins.
 			barX := vp.X + vp.W - 7
 			thumbY := vp.Y + vp.H - 42
-			tt.Move(barX, thumbY)
+			tt.MoveTo(ui.Point{X: barX, Y: thumbY})
 			tt.Frame()
-			tt.Press(barX, thumbY)
+			tt.Press(ui.Point{X: barX, Y: thumbY}, 0)
 			tt.Frame()
-			tt.Move(barX, thumbY-110)
+			tt.MoveTo(ui.Point{X: barX, Y: thumbY - 110})
 			tt.Frame()
-			tt.Release(barX, thumbY-110)
+			tt.Release(ui.Point{X: barX, Y: thumbY - 110})
 			tt.Frame()
-			if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-40 {
-				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.Scroll.Y, pv.Scroll.MaxY)
+			if pv.Follows() || pv.Scroll.Y() >= pv.Scroll.MaxY()-40 {
+				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 		})
 	}
@@ -434,7 +434,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	dir := os.Getenv("KONG_RENDER_DIR")
 	_, a, _, parent, subAlpha, _, _, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
-	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
@@ -446,7 +446,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 
 	// Hover single subagent row to capture lazy TooltipBase popover.
 	if rowR, ok := tt.Find("Shared Markup Entry · Completed"); ok {
-		tt.Move(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
+		tt.MoveTo(ui.Point{X: rowR.X + rowR.W/2, Y: rowR.Y + rowR.H/2})
 		tt.Advance(700 * time.Millisecond)
 		tt.Frame()
 		if !tt.HasText("gpt-5.4-mini") {
@@ -455,7 +455,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 		if dir != "" {
 			writeRender(t, dir, "subagent-tooltip.png", tt)
 		}
-		tt.Move(4, 4)
+		tt.MoveTo(ui.Point{X: 4, Y: 4})
 		tt.Frame()
 	}
 
@@ -464,7 +464,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected multi-subagent group header, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(grpR.X+grpR.W/2, grpR.Y+grpR.H/2)
+	tt.ClickAt(ui.Point{X: grpR.X + grpR.W/2, Y: grpR.Y + grpR.H/2})
 	tt.Frame()
 	if !tt.HasText("Layout Pass") || !tt.HasText("I18n Audit") {
 		t.Fatalf("expected expanded subagent rows, texts=%v", tt.Texts())
@@ -486,7 +486,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 
 func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 	_, a, _, parent, _, _, _, _ := seedSubagentUIApp(t, int(kit.MotionOff), "en")
-	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt := testpreview.NewTester(t, a.inWindow(), 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
 	promptLines := []string{
@@ -526,7 +526,7 @@ func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected long-prompt subagent row, texts=%v", tt.Texts())
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
 
@@ -583,7 +583,7 @@ func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 	if expandedCard.Bounds.H < 500 || expandedCard.Bounds.H > 620 {
 		t.Fatalf("expected the expanded card to sit between its scroll cap and the window, got %.1f", expandedCard.Bounds.H)
 	}
-	tt.Scroll(expandedCard.Bounds.X+expandedCard.Bounds.W/2, expandedCard.Bounds.Y+expandedCard.Bounds.H/2, 0, 600)
+	tt.Scroll(ui.Point{X: expandedCard.Bounds.X + expandedCard.Bounds.W/2, Y: expandedCard.Bounds.Y + expandedCard.Bounds.H/2}, 0, 600)
 	tt.Frame()
 	tt.Frame()
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
@@ -600,7 +600,7 @@ func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 	if collapsed.Bounds.H >= expandedCard.Bounds.H-40 {
 		t.Fatalf("expected the card to shrink back, expanded=%.1f collapsed=%.1f", expandedCard.Bounds.H, collapsed.Bounds.H)
 	}
-	tt.Move(4, 4)
+	tt.MoveTo(ui.Point{X: 4, Y: 4})
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
@@ -614,7 +614,7 @@ func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected the subagent row in dark mode, texts=%v", tt.Texts())
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry"); !ok {
@@ -628,7 +628,7 @@ func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
 func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	h, a, proj, parentA, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	tt := newTester(t, a)
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 
 	parentB, _, err := h.svc.CreateSession(proj.ID, "Session Beta", "gpt-5.4", "medium")
 	if err != nil {
@@ -680,8 +680,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 		t.Fatalf("expected 62:38 right companion split, got %+v", split)
 	}
 	compPane := a.chatCtrl().State.EnsurePaneView(compBlockID)
-	compPane.Creating.PinnedBottom = false
-	compPane.Scroll.Y = 42
+	compPane.Scroll.ScrollTo(0, 42)
 
 	// Switch to Session Beta even while focus is inside the right companion pane.
 	win.FocusedBlockID = compBlockID
@@ -826,7 +825,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			}
 			ssv.ContentSeq++
 
-			tt := testpreview.NewTester(t, a.view, 1360, 840)
+			tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 			tt.SetScale(2)
 			tt.SetVibrancy(cfg.material == 0)
 			tt.SetPreferences(ui.Preferences{NoHover: true, ReduceMotion: true, TextScale: 1})
@@ -843,18 +842,18 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("%s: expected 0 pending frames when settled with ReduceMotion", cfg.name)
 			}
 			if dir != "" {
 				writeRender(t, dir, cfg.snapName, tt)
 			}
 
-			leftClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().LayoutClosePane())
+			leftClose, ok := tt.AccessByRole(ui.RoleButton, a.tx().LayoutClosePane())
 			if !ok {
 				t.Fatalf("%s: missing left pane close button", cfg.name)
 			}
-			rightClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane())
+			rightClose, ok := tt.AccessByRole(ui.RoleButton, a.tx().MenuClosePane())
 			if !ok {
 				t.Fatalf("%s: missing right companion close button", cfg.name)
 			}
@@ -864,7 +863,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 				t.Fatalf("%s: close buttons misaligned vertically: leftY=%.2f rightY=%.2f", cfg.name, leftCloseCenterY, rightCloseCenterY)
 			}
 
-			badgeR, ok := tt.Find(a.msg().AgentSubagentLabel())
+			badgeR, ok := tt.Find(a.tx().AgentSubagentLabel())
 			if !ok {
 				t.Fatalf("%s: missing Subagent badge", cfg.name)
 			}
@@ -910,7 +909,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			}
 
 			// Open single SideChat in Right Panel and verify side chat header renders inside the tab.
-			if err := tt.Click(a.msg().MenuClosePane()); err != nil {
+			if err := tt.Click(a.tx().MenuClosePane()); err != nil {
 				t.Fatalf("%s: close subagent split: %v", cfg.name, err)
 			}
 			tt.Frame()
@@ -923,10 +922,10 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 
 			// A side chat in the Right Panel names the session it came from
 			// instead of showing the standalone Side chat badge.
-			if _, ok := tt.Find(a.msg().AgentSideChatFromParent(parent.Title)); !ok {
+			if _, ok := tt.Find(a.tx().AgentSideChatFromParent(parent.Title)); !ok {
 				t.Fatalf("%s: missing Side chat parent context in Right Panel header; texts=%v", cfg.name, tt.Texts())
 			}
-			for _, label := range []string{a.msg().AgentSideChatBringBack(), a.msg().AgentSideChatDelete(), a.msg().AgentSideChatPromote()} {
+			for _, label := range []string{a.tx().AgentSideChatBringBack(), a.tx().AgentSideChatDelete(), a.tx().AgentSideChatPromote()} {
 				if !tt.HasText(label) {
 					t.Fatalf("%s: missing Side chat action %q in Right Panel header", cfg.name, label)
 				}
@@ -941,18 +940,18 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			zoomBadgeR, ok := tt.Find(a.msg().AgentSubagentLabel())
+			zoomBadgeR, ok := tt.Find(a.tx().AgentSubagentLabel())
 			if !ok {
 				t.Fatalf("%s: missing Subagent badge while zoomed", cfg.name)
 			}
 			if zoomBadgeR.X < 74+8 {
 				t.Fatalf("%s: zoomed Subagent badge X=%.2f overlaps macOS traffic lights (< 82)", cfg.name, zoomBadgeR.X)
 			}
-			restoreBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().LayoutUnzoom())
+			restoreBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().LayoutUnzoom())
 			if !ok {
 				t.Fatalf("%s: missing Restore (unzoom) button on zoomed companion pane", cfg.name)
 			}
-			tt.ClickAt(restoreBtn.Bounds.X+restoreBtn.Bounds.W/2, restoreBtn.Bounds.Y+restoreBtn.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: restoreBtn.Bounds.X + restoreBtn.Bounds.W/2, Y: restoreBtn.Bounds.Y + restoreBtn.Bounds.H/2})
 			tt.Frame()
 			if wl.ActiveWindow().ZoomedBlockID != "" || len(wl.Blocks) != 2 {
 				t.Fatalf("%s: Restore did not unzoom back to 2-pane split: zoomed=%q blocks=%d", cfg.name, wl.ActiveWindow().ZoomedBlockID, len(wl.Blocks))
@@ -968,14 +967,14 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			wl.CloseBlock(compID)
 			tt.Frame()
 			tt.Frame()
-			if openParentBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSubagentOpenParent()); !ok {
+			if openParentBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentSubagentOpenParent()); !ok {
 				t.Fatalf("%s: floating single companion pane lost Open parent action", cfg.name)
-			} else if badgeFloatR, ok := tt.Find(a.msg().AgentSubagentLabel()); !ok {
+			} else if badgeFloatR, ok := tt.Find(a.tx().AgentSubagentLabel()); !ok {
 				t.Fatalf("%s: floating single companion pane lost Subagent badge", cfg.name)
 			} else if math.Abs(float64((openParentBtn.Bounds.Y+openParentBtn.Bounds.H/2)-(badgeFloatR.Y+badgeFloatR.H/2))) > 2.0 {
 				t.Fatalf("%s: floating companion header Open parent not aligned with Subagent badge: btn=%+v badge=%+v", cfg.name, openParentBtn.Bounds, badgeFloatR)
 			}
-			if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane()); ok {
+			if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().MenuClosePane()); ok {
 				t.Fatalf("%s: floating single companion pane rendered duplicate inner close button", cfg.name)
 			}
 		})
@@ -1055,7 +1054,7 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 
@@ -1106,10 +1105,10 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	if hasTextFragment(tt, "Message Type: NEW_TASK") {
 		t.Fatalf("envelope metadata leaked into rendered subagent prompt, texts=%v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyUserMessage()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCopyUserMessage()); !ok {
 		t.Fatal("expected Copy message button on subagent input bubble")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentTurnRollbackAction()); ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentTurnRollbackAction()); ok {
 		t.Fatal("subagent input bubble should not expose interactive Rollback action")
 	}
 
@@ -1197,7 +1196,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	)
 	a.chatCtrl().ApplyAgentIndex(snap)
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -1316,12 +1315,12 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		t.Fatalf("expected settled Worked for label with 3 subagents, access=%+v texts=%v", tt.AccessAll(), tt.Texts())
 	}
 
-	tt.ClickAt(workedBtn.Bounds.X+workedBtn.Bounds.W/2, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: workedBtn.Bounds.X + workedBtn.Bounds.W/2, Y: workedBtn.Bounds.Y + workedBtn.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
 	cmd1Loc, okC1 := tt.Find("Ran echo step1")
-	s1Exp, okS1Exp := findAccessContaining(tt, "Keepalive25")
+	s1Exp, okS1Exp := tt.AccessNamed("Keepalive25")
 	cmd2Loc, okC2 := tt.Find("Ran probe_live --check")
 	if !okC1 || !okS1Exp || !okC2 {
 		t.Fatalf("expected expanded worked-for steps and subagents visible, ok1=%v s1=%v ok2=%v texts=%v", okC1, okS1Exp, okC2, tt.Texts())

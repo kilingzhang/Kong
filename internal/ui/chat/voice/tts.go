@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/speech"
 )
 
@@ -93,7 +92,7 @@ func (c *Controller) IsSpeakingText(raw string) bool {
 }
 
 // StopSpeech stops any active text-to-speech utterance.
-func (c *Controller) StopSpeech(ctx *ui.Context) {
+func (c *Controller) StopSpeech() {
 	if c == nil {
 		return
 	}
@@ -106,9 +105,6 @@ func (c *Controller) StopSpeech(ctx *ui.Context) {
 
 	if svc != nil {
 		_ = svc.Stop()
-	}
-	if ctx != nil {
-		ctx.Services().Invalidate()
 	}
 	c.invalidateWindows()
 }
@@ -133,7 +129,7 @@ func (c *Controller) CloseSpeechRuntime() {
 }
 
 // ToggleSpeakText starts speaking raw (or stops it if already speaking the same text).
-func (c *Controller) ToggleSpeakText(ctx *ui.Context, raw, langHint string) {
+func (c *Controller) ToggleSpeakText(raw, langHint string) {
 	if c == nil {
 		return
 	}
@@ -145,7 +141,7 @@ func (c *Controller) ToggleSpeakText(ctx *ui.Context, raw, langHint string) {
 	c.Speech.mu.Lock()
 	if c.Speech.active && c.Speech.activeText == clean {
 		c.Speech.mu.Unlock()
-		c.StopSpeech(ctx)
+		c.StopSpeech()
 		return
 	}
 	svc, err := c.ensureSpeechServiceLocked()
@@ -158,17 +154,10 @@ func (c *Controller) ToggleSpeakText(ctx *ui.Context, raw, langHint string) {
 	c.Speech.active = true
 	c.Speech.activeText = clean
 	c.Speech.mu.Unlock()
-
-	var services ui.Services
-	hasServices := false
-	if ctx != nil {
-		services = ctx.Services()
-		hasServices = true
-		services.Invalidate()
-	}
 	c.invalidateWindows()
 
-	sErr := svc.Speak(clean, langHint, func() {
+	// over is the end of these words, unless others came after them.
+	over := func() {
 		c.Speech.mu.Lock()
 		changed := c.Speech.seq == mySeq && c.Speech.active
 		if changed {
@@ -177,22 +166,10 @@ func (c *Controller) ToggleSpeakText(ctx *ui.Context, raw, langHint string) {
 		}
 		c.Speech.mu.Unlock()
 		if changed {
-			if hasServices {
-				services.Invalidate()
-			}
 			c.invalidateWindows()
 		}
-	})
-	if sErr != nil {
-		c.Speech.mu.Lock()
-		if c.Speech.seq == mySeq {
-			c.Speech.active = false
-			c.Speech.activeText = ""
-		}
-		c.Speech.mu.Unlock()
-		if hasServices {
-			services.Invalidate()
-		}
-		c.invalidateWindows()
+	}
+	if err := svc.Speak(clean, langHint, over); err != nil {
+		over()
 	}
 }

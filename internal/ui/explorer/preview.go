@@ -4,9 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
+
 	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
 )
@@ -92,8 +91,6 @@ type filePreviewPane struct {
 	targetLine        int
 	targetEndLine     int
 	targetCol         int
-	pendingJumpSeq    uint64
-	appliedJumpSeq    uint64
 	load              fpLoadState
 	kind              fileContentKind
 	errText           string
@@ -101,41 +98,42 @@ type filePreviewPane struct {
 	modTime           time.Time
 	truncated         bool
 	// readOnly marks text that saving would change the encoding of.
-	readOnly        bool
-	lineCount       int
-	langName        string
-	textContent     string
-	frontMatter     *markdownFrontMatter
-	agentContext    *agentContextPreview
-	tokenEstimate   int
-	git             previewfs.GitFileInfo
-	contextCopiedAt time.Time
-	gitDiffLoading  bool
-	gitDiffErr      string
-	edState         editor.State
-	mdView          fpMarkdownViewState
-	mdOptsLight     *markdown.Options
-	mdOptsDark      *markdown.Options
-	richView        fpStructuredViewState
-	mediaView       fpMediaViewState
-	softWrap        bool
-	copiedAt        time.Time
-	diffView        fpDiffViewState
-	edit            fpEditState
-	outline         fpOutlineState
-	siblings        fpSiblingState
-	translation     docTranslation
+	readOnly       bool
+	lineCount      int
+	langName       string
+	textContent    string
+	frontMatter    *markdownFrontMatter
+	agentContext   *agentContextPreview
+	tokenEstimate  int
+	git            previewfs.GitFileInfo
+	gitDiffLoading bool
+	gitDiffErr     string
+	edState        editor.State
+	mdView         fpMarkdownViewState
+	richView       fpStructuredViewState
+	mediaView      fpMediaViewState
+	softWrap       bool
+	// opened tells the file on screen from the one before, and arrivals how
+	// often the pane went to what it shows; the last one seen came in softly.
+	opened, arrivals, arrivalSeen int
+	diffView                      fpDiffViewState
+	edit                          fpEditState
+	outline                       fpOutlineState
+	siblings                      fpSiblingState
+	translation                   docTranslation
 }
 
 func newFilePreviewPane() *filePreviewPane {
-	return &filePreviewPane{
+	fp := &filePreviewPane{
 		serverID: kit.LocalServerID,
 		softWrap: true,
 		edState: editor.State{
 			ReadOnly:    true,
 			LineNumbers: editor.LineNumbersOn,
 			LineHeight:  1.55,
-			Font:        ui.Font{Size: 12.5},
+			Font:        editor.Font{Size: 12.5},
 		},
 	}
+	fp.clearDiff()
+	return fp
 }

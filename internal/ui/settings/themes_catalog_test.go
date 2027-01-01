@@ -3,13 +3,12 @@ package settings
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 )
 
 func TestBundledThemesAndCatalog(t *testing.T) {
-	t.Parallel()
 	themes, err := BundledThemes()
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +32,6 @@ func TestBundledThemesAndCatalog(t *testing.T) {
 }
 
 func TestThemeCacheSelectionDeletionAndPalette(t *testing.T) {
-	t.Parallel()
 	var tc ThemeCache
 	tp := prefs.DefaultThemePreferences()
 	src, ok := tc.FindTheme(tp, "paper-harbor")
@@ -60,7 +58,7 @@ func TestThemeCacheSelectionDeletionAndPalette(t *testing.T) {
 	if tp.DeletedIDs[custom.ID] <= 0 {
 		t.Fatalf("DeleteTheme did not record tombstone for %q: %+v", custom.ID, tp.DeletedIDs)
 	}
-	if got := ThemeCSSColor(prefs.AppTheme{CSSVariables: map[string]string{"--super-bg": "rgb(17 34 51)"}}, "--super-bg", ui.Color{}); got != ui.Hex("#112233") {
+	if got := ThemeCSSColor(prefs.AppTheme{CSSVariables: map[string]string{"--super-bg": "rgb(17 34 51)"}}, "--super-bg", s.Color{}); got != s.Hex("#112233") {
 		t.Fatalf("ThemeCSSColor mismatch: got %v", got)
 	}
 }

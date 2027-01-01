@@ -5,10 +5,13 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 // checkInState changes when a Bot checks in on the user.
@@ -83,38 +86,57 @@ func (ctl *Controller) saveCheckIn() {
 	})
 }
 
-func (ctl *Controller) renderCheckIn(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
+func (ctl *Controller) renderCheckIn(p kit.Palette, tx locales.Messages) {
 	st := &ctl.checkIn
-	ctl.dialog(c, dialogSpec{key: "bots-checkin", open: &st.open, width: 380, close: ctl.closeCheckIn, body: func(float32) {
-		dialogTitle(c, p, tx.BotsCheckIns(), tx.BotsCheckInsDesc(st.bot.Name))
-		ui.Row(c.Key("bots-checkin-on")).FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 32)).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.BotsCheckInsOn()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(0)
-			kit.SettingsSwitchKeyed(c.Key("bots-checkin-switch"), &st.on).Label(tx.BotsCheckInsOn()).Disabled(st.busy)
+	busy := live.Of(func() bool { return st.busy })
+	ctl.dialog(dialogSpec{key: "bots-checkin", open: func() *bool { return &st.open }, width: 380, close: ctl.closeCheckIn, body: func(func() float32) {
+		live.From(func() string { return st.bot.Name }, func(name string) { dialogTitle(p, tx.BotsCheckIns(), tx.BotsCheckInsDesc(name)) })
+		ui.Row().Key("bots-checkin-on").Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(32)), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Text(tx.BotsCheckInsOn()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.Grow(1), s.MinWidth(0))
+			kit.SettingsSwitch(live.Field(func() *bool { return &st.on })).Key("bots-checkin-switch").Label(tx.BotsCheckInsOn()).Disabled(busy)
 		})
-		if st.on {
-			formField(c, p, tx.BotsCheckInsTimes(), func() {
-				ui.Row(c.Key("bots-checkin-times")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-					for i := range st.times {
-						key := "bots-checkin-" + strconv.Itoa(i)
-						ui.Row(c.Key(key)).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-							timeLook(c, p, ui.TimeInput(c.Key(key+"-at"), &st.times[i])).Label(tx.BotsCheckInsTime(i + 1)).Disabled(st.busy)
-							if len(st.times) > 1 {
-								ctl.quietButton(c, p, key+"-remove", tx.BotsCheckInsRemove(st.times[i].Format("15:04")), kit.CloseIcon).Disabled(st.busy).OnClick(func() { st.times = slices.Delete(slices.Clone(st.times), i, i+1) })
-							}
-						})
-					}
-					if len(st.times) < agentproto.MaxBotCheckInTimes {
-						kit.SettingsButton(c, "bots-checkin-add", p, tx.BotsCheckInsAdd()).Disabled(st.busy).OnClick(st.addTime)
-					}
+		live.Show(func() bool { return st.on }, func() {
+			formField(p, tx.BotsCheckInsTimes(), func() {
+				ui.Row().Key("bots-checkin-times").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+					live.From(func() int { return len(st.times) }, func(n int) {
+						for i := range n {
+							ctl.checkInTime(p, tx, i, n > 1)
+						}
+						if n < agentproto.MaxBotCheckInTimes {
+							kit.SettingsButton("bots-checkin-add", p, tx.BotsCheckInsAdd()).Disabled(busy).OnClick(st.addTime)
+						}
+					})
 				})
 			})
-		}
-		dialogError(c, p, "bots-checkin-err", st.err)
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-checkin-cancel", p, tx.BotsCancel()).Disabled(st.busy).OnClick(ctl.closeCheckIn),
-				kit.SettingsPrimaryButton(c, "bots-checkin-ok", p, tx.BotsSave()).Disabled(st.busy).OnClick(ctl.saveCheckIn))
+		})
+		dialogError(p, "bots-checkin-err", func() string { return st.err })
+		dialogButtons(func() (no, yes ui.Element) {
+			no = kit.SettingsButton("bots-checkin-cancel", p, tx.BotsCancel()).Disabled(busy).OnClick(ctl.closeCheckIn)
+			yes = kit.SettingsPrimaryButton("bots-checkin-ok", p, tx.BotsSave()).Disabled(busy).OnClick(ctl.saveCheckIn)
+			return no, yes
 		})
 	}})
+}
+
+// checkInTime is one time of the day in the dialog, which more than one lets
+// the user take out.
+func (ctl *Controller) checkInTime(p kit.Palette, tx locales.Messages, i int, more bool) {
+	st := &ctl.checkIn
+	busy := live.Of(func() bool { return st.busy })
+	gone := clockOf("00:00") // for a field on its way out
+	at := live.Field(func() *time.Time {
+		if i < len(st.times) {
+			return &st.times[i]
+		}
+		return &gone
+	})
+	key := "bots-checkin-" + strconv.Itoa(i)
+	ui.Row().Key(key).Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		timeLook(p, ui.TimeInput(at).Key(key+"-at")).Label(tx.BotsCheckInsTime(i + 1)).Disabled(busy)
+		if more {
+			live.From(func() string { return at.Get().Format("15:04") }, func(clock string) {
+				quietButton(p, key+"-remove", tx.BotsCheckInsRemove(clock), kit.CloseIcon).Disabled(busy).OnClick(func() { st.times = slices.Delete(slices.Clone(st.times), i, i+1) })
+			})
+		}
+	})
 }

@@ -3,10 +3,11 @@ package media
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // PictureState says whether a picture of a gallery can be shown.
@@ -47,16 +48,16 @@ type galleryPager struct {
 	last  time.Time
 }
 
-// step returns -1 or 1 when ev moves to the previous or next picture.
-func (p *galleryPager) step(ev ui.InputEvent) int {
-	if ev.Momentum || ev.MomentumPhase != ui.ScrollPhaseNone {
+// step returns -1 or 1 when ev, at now, moves to the previous or next picture.
+func (p *galleryPager) step(ev ui.ScrollEvent, now time.Time) int {
+	if ev.Momentum {
 		return 0
 	}
 	switch ev.Phase {
-	case ui.ScrollPhaseMayBegin, ui.ScrollPhaseEnded, ui.ScrollPhaseCanceled:
+	case ui.ScrollEnded, ui.ScrollCanceled:
 		p.travel, p.moved = 0, false
 		return 0
-	case ui.ScrollPhaseBegan:
+	case ui.ScrollBegan:
 		p.travel, p.moved = 0, false
 	}
 	// Up and down, or left and right: whichever way the scroll mostly goes.
@@ -71,18 +72,18 @@ func (p *galleryPager) step(ev ui.InputEvent) int {
 	if moved < 0 {
 		direction = -1
 	}
-	if ev.Phase == ui.ScrollPhaseNone {
+	if ev.Phase == ui.ScrollNoPhase {
 		if !ev.Precise {
-			if !p.last.IsZero() && ev.Time.Sub(p.last) < galleryNotchInterval {
+			if !p.last.IsZero() && now.Sub(p.last) < galleryNotchInterval {
 				return 0
 			}
-			p.last = ev.Time
+			p.last = now
 			return direction
 		}
-		if ev.Time.Sub(p.last) > galleryGestureGap {
+		if now.Sub(p.last) > galleryGestureGap {
 			p.travel, p.moved = 0, false
 		}
-		p.last = ev.Time
+		p.last = now
 	}
 	if p.moved {
 		return 0
@@ -95,7 +96,7 @@ func (p *galleryPager) step(ev ui.InputEvent) int {
 	return direction
 }
 
-func sidewaysScroll(ev ui.InputEvent) bool {
+func sidewaysScroll(ev ui.ScrollEvent) bool {
 	return max(ev.DX, -ev.DX) > max(ev.DY, -ev.DY)
 }
 
@@ -152,70 +153,90 @@ func (ctr *Controller) showGalleryPicture(index, direction int, opts ImagePrevie
 	st.pager, st.direction = pager, direction
 }
 
-// handleGalleryKeys moves through the gallery with the arrow and page keys.
-func (ctr *Controller) handleGalleryKeys(backdrop ui.Element) {
-	for _, key := range [...]ui.Key{ui.KeyDown, ui.KeyRight, ui.KeyPageDown} {
-		if backdrop.OverlayShortcut(0, key) {
-			ctr.StepImagePreview(1)
+// scrolls has scrolling anywhere, the dimmed surroundings included, move to the
+// next picture, except over one zoomed past its view that way, which it pans.
+func (lb lightbox) scrolls(backdrop, view ui.Element) {
+	c, st := ui.Current(), &lb.ImagePreview
+	backdrop.OnScroll(func(ev ui.ScrollEvent) bool {
+		if st.gallery.Open == nil || ev.Mods&ui.Ctrl != 0 {
+			return false
 		}
+		r := lb.room()
+		pans := r.height > r.viewHeight
+		if sidewaysScroll(ev) {
+			pans = r.width > r.viewWidth
+		}
+		if pans && view.LayoutBounds().Contains(ui.Point{X: ev.X, Y: ev.Y}) {
+			return false
+		}
+		if delta := st.pager.step(ev, c.Now()); delta != 0 {
+			lb.StepImagePreview(delta)
+		}
+		return true
+	})
+}
+
+// keys moves through the gallery with the arrow and page keys.
+func (lb lightbox) keys(backdrop ui.Element) {
+	for _, key := range [...]ui.Key{ui.KeyDown, ui.KeyRight, ui.KeyPageDown} {
+		backdrop.OverlayShortcut(0, key, func() { lb.StepImagePreview(1) })
 	}
 	for _, key := range [...]ui.Key{ui.KeyUp, ui.KeyLeft, ui.KeyPageUp} {
-		if backdrop.OverlayShortcut(0, key) {
-			ctr.StepImagePreview(-1)
-		}
+		backdrop.OverlayShortcut(0, key, func() { lb.StepImagePreview(-1) })
 	}
 }
 
-// swipeGalleryPicture lets a finger drag the picture aside to the next or the
-// previous one, as in a photo viewer.
-func (ctr *Controller) swipeGalleryPicture(c *ui.Context, picture ui.Element) {
+// swipes lets a finger drag the picture aside to the next or the previous one,
+// as in a photo viewer.
+func (lb lightbox) swipes(picture ui.Element) {
 	const far = float32(60)
-	st := &ctr.ImagePreview
-	index, count := st.gallery.Index, st.gallery.Count
-	picture.Draggable(&st.swipe, ui.DraggableOptions{
-		Axis: ui.Horizontal,
+	c, st := ui.Current(), &lb.ImagePreview
+	offset, held := ui.NewSignal(ui.Point{}), ui.NewSignal(false)
+	picture.Draggable(offset, ui.DraggableOptions{
+		Axis: s.Horizontal, Dragging: held, Animation: kit.MobileSheetAnim(),
+		Where: func(_, _ float32) bool { return st.Zoom() <= imageFitted },
 		Snap: func(at ui.Point) ui.Point {
 			switch {
-			case at.X <= -far && index < count-1:
+			case at.X <= -far && st.gallery.Index < st.gallery.Count-1:
 				return ui.Point{X: -far}
-			case at.X >= far && index > 0:
+			case at.X >= far && st.gallery.Index > 0:
 				return ui.Point{X: far}
 			}
 			return ui.Point{}
 		},
-		Animation: ctr.host.GestureSheetAnim(c),
 	})
-	if at := st.swipe.X; !picture.Dragging() && max(at, -at) >= far {
-		st.swipe = ui.Point{}
-		delta := 1
-		if at > 0 {
-			delta = -1
+	ui.Watch(func() int {
+		at := offset.Get().X
+		switch {
+		case held.Get():
+		case at <= -far:
+			return 1
+		case at >= far:
+			return -1
 		}
-		ctr.StepImagePreview(delta)
-	}
+		return 0
+	}, func(step, _ int) {
+		if step != 0 {
+			lb.StepImagePreview(step)
+			live.Changed()
+			// A picture still on its way leaves this one in its place.
+			c.Post(func() { offset.Set(ui.Point{}) })
+		}
+	})
 }
 
-// renderGalleryArrows puts the previous and next buttons at previousX and nextX,
-// either side of the picture, centered in the window's height.
-func (ctr *Controller) renderGalleryArrows(c *ui.Context, tx locales.Messages, size, previousX, nextX, windowH float32) {
-	st := &ctr.ImagePreview
-	index, count := st.gallery.Index, st.gallery.Count
-	top := (windowH - size) / 2
-	arrow := func(key, label string, delta, turn int, enabled bool) ui.Element {
-		btn := imagePreviewControl(c, key, label, size, size, enabled, func() { ctr.StepImagePreview(delta) }).
-			Absolute().Top(top).Radius(size/2).Border(0.5, ui.RGBA(255, 255, 255, 0.14))
-		// The control's own shade shows hovering and pressing.
-		if !btn.Pressed() && !kit.TouchHover(c, btn) {
-			btn.Background(ui.RGBA(18, 18, 22, 0.72))
-		}
-		if !enabled {
-			btn.Opacity(0.35)
-		}
-		btn.Children(func() {
-			kit.WSChevronRightIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.94)).Rotate(float32(turn))
-		})
-		return btn
+// arrows puts the previous and next buttons either side of the picture, centered
+// in the window's height.
+func (lb lightbox) arrows() {
+	st := &lb.ImagePreview
+	arrow := func(key, label string, delta, turn int, x func() float32, on func() bool) {
+		control(key, live.Just(label), arrowSize, arrowSize, on, func() { lb.StepImagePreview(delta) }).
+			Style(s.Position(s.Absolute), s.Left(x), s.Top(func() float32 { return (lb.room().winH - arrowSize) / 2 }), s.Radius(arrowSize/2),
+				s.BorderWidth(0.5), s.BorderColor(imageLine), s.Background(imagePill), s.Disabled(s.Opacity(0.175))).
+			Children(func() {
+				kit.WSChevronRightIcon.StandardView(imageWhite).Style(s.Rotate(float32(turn)))
+			})
 	}
-	arrow("codex-image-preview-previous", tx.AgentImagePreviewPrevious(), -1, 180, index > 0).Left(previousX)
-	arrow("codex-image-preview-next", tx.AgentImagePreviewNext(), 1, 0, index < count-1).Left(nextX)
+	arrow("codex-image-preview-previous", lb.tx.AgentImagePreviewPrevious(), -1, 180, func() float32 { return lb.room().previousX }, func() bool { return st.gallery.Index > 0 })
+	arrow("codex-image-preview-next", lb.tx.AgentImagePreviewNext(), 1, 0, func() float32 { return lb.room().nextX }, func() bool { return st.gallery.Index < st.gallery.Count-1 })
 }

@@ -312,7 +312,7 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 	sv.LatestTurnID = "long-t15"
 	sv.ContentSeq++
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 	return a, proj, sess, blk, sv
 }
 
@@ -405,7 +405,7 @@ func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentproto.Pro
 	sess.Status = "running"
 
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.Creating.PinnedBottom = true
+	pv.OpenAtNewest()
 	pv.Draft = ""
 	return a, proj, sess, blk, sv, streamAns
 }

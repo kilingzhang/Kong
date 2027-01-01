@@ -5,11 +5,14 @@ import (
 	"slices"
 )
 
-// overviewFrame is what one frame draws.
+// overviewFrame is what the wall shows, looked at again whenever state changed
+// (lay).
 type overviewFrame struct {
-	args   RenderArgs
-	style  wallStyle
-	counts map[StatusFilter]int
+	args  RenderArgs
+	style wallStyle
+	// sessions are all there are.
+	sessions []SessionCard
+	counts   map[StatusFilter]int
 	// wall is every session on the wall, page those in view, rest the others.
 	wall, page, rest []SessionCard
 	pages            int
@@ -85,17 +88,18 @@ func cardIDs(cards []SessionCard) []string {
 	return ids
 }
 
-func (ctrl *Controller) prepareFrame(args RenderArgs) overviewFrame {
-	f := overviewFrame{args: args, style: newWallStyle(args)}
-	f.left, f.right, f.top = overviewHeaderInsets(args.TitleBar)
+// lay brings f in line with the state.
+func (ctrl *Controller) lay(f *overviewFrame) {
+	*f = overviewFrame{args: f.args, style: f.style, sessions: f.args.Sessions()}
+	f.left, f.right, f.top = overviewHeaderInsets(f.args.TitleBar())
 	f.pillLeft = f.right > 0 && f.left <= 0
-	f.w, f.h = max(0, args.WindowW), max(0, args.WindowH-f.top)
+	f.w, f.h = max(0, f.args.WindowW()), max(0, f.args.WindowH()-f.top)
 
-	if ctrl.Project != "" && len(filterByProject(args.Sessions, ctrl.Project)) == 0 {
+	if ctrl.Project != "" && len(filterByProject(f.sessions, ctrl.Project)) == 0 {
 		ctrl.Project = ""
 	}
-	f.counts = filterCounts(filterByProject(args.Sessions, ctrl.Project))
-	f.wall, f.rest = ctrl.choose(args.Sessions, wallCapacity(f.w, f.h))
+	f.counts = filterCounts(filterByProject(f.sessions, ctrl.Project))
+	f.wall, f.rest = ctrl.choose(f.sessions, wallCapacity(f.w, f.h))
 
 	rows, size := wallShape(f.w, f.h, len(f.wall))
 	f.pages = max(1, (len(f.wall)+size-1)/size)
@@ -126,10 +130,10 @@ func (ctrl *Controller) prepareFrame(args RenderArgs) overviewFrame {
 		view += fmt.Sprintf(" %d of %d", ctrl.Page, size)
 	}
 	ctrl.arrange(view, ids, rows, f.w, f.h)
-	f.still = args.MotionDisabled || f.w != ctrl.wall.w || f.h != ctrl.wall.h || ctrl.seam != nil
+	f.still = f.args.MotionDisabled() || f.w != ctrl.wall.w || f.h != ctrl.wall.h || ctrl.seam != nil
 	ctrl.wall.w, ctrl.wall.h = f.w, f.h
 	f.place(ctrl)
-	return f
+	f.pillW = ctrl.pillWidth(f)
 }
 
 // arrange gives the tiles their places: anew when the view or the shape of the

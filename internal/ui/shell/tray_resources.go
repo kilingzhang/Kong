@@ -1,15 +1,19 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/resourcediag"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 const trayResourceInterval = time.Second
@@ -58,7 +62,7 @@ func (ctl *Controller) syncTrayResources() {
 		mygo.RunOnMain(func() {
 			if panel.resources == monitor && !w.IsDestroyed() {
 				monitor.readout = readout
-				w.Invalidate()
+				live.Changed()
 			}
 		})
 	})
@@ -120,43 +124,37 @@ func formatTrayProcessUsage(previous, current resourcediag.Process, elapsed time
 	return reading
 }
 
-func (ctl *Controller) renderTrayResources(c *ui.Context, fc *trayPanelFrameCtx) {
-	p, tx := fc.p, fc.tx
-	var readout trayResourceReadout
-	if monitor := ctl.TrayPanel.resources; monitor != nil {
-		readout = monitor.readout
-	}
-	ui.Column(c.Key("tray-resources")).FillWidth().Height(trayResourceBlockHeight).Shrink(0).
-		Padding(3, 9).Gap(3).Justify(ui.Center).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TrayResourceTitle()).Grow(1).MinWidth(0).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().TextColor(p.Muted)
-			ui.Text(c, tx.TrayResourceCPU()).Width(56).Shrink(0).TextAlign(ui.End).FontSize(kit.FontCaption).TextColor(p.Muted).
-				Tooltip(tx.TrayResourceCPUDetail())
-			ui.Text(c, tx.TrayResourceMemory()).Width(78).Shrink(0).TextAlign(ui.End).FontSize(kit.FontCaption).TextColor(p.Muted).
-				Tooltip(tx.TrayResourceMemoryDetail())
+// renderTrayResources shows how much of the processor and the memory the app and
+// the server take.
+func (ctl *Controller) renderTrayResources(p kit.Palette, tx locales.Messages) {
+	const cpuW, memoryW = 56, 78
+	number := s.Of(s.NoShrink(true), s.TextAlign(s.End), s.SingleLine(true))
+	ui.Column().Key("tray-resources").Style(s.Width(s.Fill), s.Height(trayResourceBlockHeight), s.NoShrink(true), s.Padding(3, 9), s.Gap(3), s.Justify(s.Center)).Children(func() {
+		line := s.Of(s.Width(s.Fill), s.Gap(8))
+		ui.Row().Style(line).Children(func() {
+			head := s.Of(s.FontSize(kit.FontCaption), s.TextColor(p.Muted))
+			ui.Text(tx.TrayResourceTitle()).Style(s.Grow(1), s.MinWidth(0), head, s.FontWeight(kit.WeightMedium), s.SingleLine(true))
+			ui.Text(tx.TrayResourceCPU()).Style(number, head, s.Width(cpuW)).Tooltip(tx.TrayResourceCPUDetail())
+			ui.Text(tx.TrayResourceMemory()).Style(number, head, s.Width(memoryW)).Tooltip(tx.TrayResourceMemoryDetail())
 		})
-		for _, row := range []struct {
-			name    string
-			reading trayProcessReadout
-		}{
-			{name: tx.AppName(), reading: readout.app},
-			{name: tx.ServerTitle(), reading: readout.server},
-		} {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, row.name).Grow(1).MinWidth(0).FontSize(kit.FontLabel).SingleLine().TextColor(p.Text)
-				trayResourceValue(c, row.reading.cpu, 56, fc)
-				trayResourceValue(c, row.reading.memory, 78, fc)
+		process := func(name string, of func(trayResourceReadout) trayProcessReadout) {
+			reads := live.Of(func() trayProcessReadout {
+				if monitor := ctl.TrayPanel.resources; monitor != nil {
+					return of(monitor.readout)
+				}
+				return trayProcessReadout{}
+			})
+			value := func(width float32, of func(trayProcessReadout) string) {
+				ui.Text(func() string { return cmp.Or(of(reads()), "–") }).Style(number, s.Width(width), s.FontSize(kit.FontLabel), s.FontFeatures("tnum"),
+					s.TextColor(p.Text), s.When(func() bool { return of(reads()) == "" }, s.TextColor(p.Muted)))
+			}
+			ui.Row().Style(line).Children(func() {
+				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontLabel), s.SingleLine(true), s.TextColor(p.Text))
+				value(cpuW, func(r trayProcessReadout) string { return r.cpu })
+				value(memoryW, func(r trayProcessReadout) string { return r.memory })
 			})
 		}
+		process(tx.AppName(), func(r trayResourceReadout) trayProcessReadout { return r.app })
+		process(tx.ServerTitle(), func(r trayResourceReadout) trayProcessReadout { return r.server })
 	})
-}
-
-func trayResourceValue(c *ui.Context, value string, width float32, fc *trayPanelFrameCtx) {
-	color := fc.p.Text
-	if value == "" {
-		value = "–"
-		color = fc.p.Muted
-	}
-	ui.Text(c, value).Width(width).Shrink(0).TextAlign(ui.End).
-		FontSize(kit.FontLabel).FontFeatures("tnum").SingleLine().TextColor(color)
 }

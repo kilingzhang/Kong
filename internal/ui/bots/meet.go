@@ -4,10 +4,12 @@ import (
 	"math/rand/v2"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -43,6 +45,7 @@ func (ctl *Controller) MeetNew() {
 // the user asked for, or the main Bot while there is none.
 func (ctl *Controller) Meeting() bool { return ctl.meeting() != nil }
 
+// meeting is the Bot to be. It is made and forgotten as someone asks for it.
 func (ctl *Controller) meeting() *meeting {
 	b := ctl.host.Bots()
 	if !b.AnyLoaded() {
@@ -55,7 +58,7 @@ func (ctl *Controller) meeting() *meeting {
 	case ctl.meet != nil && !ctl.meet.main && !ctl.meet.saving && ctl.host.ShownChat() != "":
 		ctl.meet = nil
 	case ctl.meet == nil && !hasMain:
-		ctl.meet = &meeting{main: true, look: look{name: ctl.host.Tx(nil).BotsAssistantName(), avatar: mainAvatar}}
+		ctl.meet = &meeting{main: true, look: look{name: ctl.host.Tx().BotsAssistantName(), avatar: mainAvatar}}
 	}
 	m := ctl.meet
 	if m == nil {
@@ -81,28 +84,41 @@ func (m *meeting) title(tx locales.Messages) string {
 	return tx.BotsNewBot()
 }
 
-func (m *meeting) face(ctl *Controller, c *ui.Context) kit.BotFace {
-	return kit.BotFace{BotAvatar: m.avatar, Picture: m.picture, ID: "meeting", Still: kit.MotionDisabled(ctl.host.Motion(), c)}
+func (m *meeting) face() kit.BotFace {
+	return kit.BotFace{BotAvatar: m.avatar, Picture: m.picture, ID: "meeting"}
 }
 
 // renderMeetTile stands in for the main Bot until there is one.
-func (r *roster) renderMeetTile(c *ui.Context) {
-	m := r.ctl.meeting()
-	if m == nil || !m.main {
-		return
+func (r *roster) renderMeetTile() {
+	type tile struct {
+		shows, chosen bool
+		title         string
 	}
-	tile := ui.ButtonBase(c.Key("bots-tile-meet")).Column().Width(r.size.tile).Radius(14).Padding(8, 2, 7, 2).Gap(7).AlignItems(ui.Center).Shrink(0).Label(m.title(r.tx))
-	r.paint(c, tile, r.shown == "")
-	tile.Children(func() {
-		kit.RenderBotPicture(c, m.face(r.ctl, c), r.size.tilePicture)
-		r.renderTileName(c, m.title(r.tx), false)
-		if r.phone {
-			r.renderPill(c, r.tx.BotsSayHello())
+	live.From(func() tile {
+		m := r.ctl.meeting()
+		if m == nil || !m.main {
+			return tile{}
 		}
-	})
-	kit.BindTouchClick(c, tile, func() {
-		r.ctl.host.TouchHapticSelection(c)
-		r.ctl.MeetNew()
+		return tile{shows: true, chosen: r.shown() == "", title: m.title(r.tx)}
+	}, func(t tile) {
+		if !t.shows {
+			return
+		}
+		el := ui.ButtonBase().Key("bots-tile-meet").Style(r.tileStyle()).Label(t.title)
+		r.paint(el, t.chosen)
+		el.Children(func() {
+			live.From(func() kit.BotFace {
+				if m := r.ctl.meeting(); m != nil {
+					return m.face()
+				}
+				return kit.BotFace{}
+			}, func(f kit.BotFace) { kit.RenderBotPicture(f, r.size.tilePicture) })
+			r.renderTileName(t.title, false)
+			if r.phone {
+				r.renderPill(r.tx.BotsSayHello())
+			}
+		})
+		press(el, r.ctl.MeetNew)
 	})
 }
 
@@ -121,101 +137,115 @@ func (ctl *Controller) cancelMeeting(m *meeting) {
 }
 
 // RenderMeeting draws the chat of a Bot to be.
-func (ctl *Controller) RenderMeeting(c *ui.Context, p kit.Palette) {
-	m := ctl.meeting()
-	if m == nil {
-		return
+func (ctl *Controller) RenderMeeting(p kit.Palette) {
+	c, tx, phone := ui.Current(), ctl.host.Tx(), kit.IsPhoneWorkspace()
+	side := float32(22)
+	if phone {
+		side = 16 // as in the chat it becomes
 	}
-	tx := ctl.host.Tx(c)
-	phone := kit.IsPhoneWorkspace(c)
-	_, winH := c.Size()
-	minH := winH - 140
-	ui.Scroll(c.Key("bots-meet")).TrackScroll(&ctl.meetScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		side := float32(22)
-		if phone {
-			side = 16 // as in the chat it becomes
+	live.View(func() {
+		m := live.Which(ctl.meeting)
+		if m == nil {
+			return
 		}
-		ui.Row(c).FillWidth().MinHeight(max(0, minH)).Justify(ui.Center).AlignItems(ui.End).Padding(20, side, 26, side).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(kit.BotChatColumn).MinWidth(0).Children(func() {
-				hello, ask := tx.BotsMeetHello(), tx.BotsMeetAsk()
-				if m.main {
-					hello, ask = tx.BotsMeetMainHello(), tx.BotsMeetMainAsk()
-				}
-				// The picture beside what it says follows what the user picks.
-				face := m.face(ctl, c)
-				face.Still = true
-				kit.RenderSpeaker(c, false, func() { kit.RenderBotPicture(c, face, kit.SpeakerSide) }, func() {
-					ctl.say(c, "hello", hello, false, true)
-					ctl.say(c, "ask", ask, true, false)
+		ui.ScrollView().Key("bots-meet").TrackScroll(&ctl.meetScroll).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(func() float32 { return max(0, c.Size().Get().Height-140) }), s.Justify(s.Center), s.Align(s.End), s.Padding(20, side, 26, side)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(kit.BotChatColumn), s.MinWidth(0)).Children(func() {
+					hello, ask := tx.BotsMeetHello(), tx.BotsMeetAsk()
+					if m.main {
+						hello, ask = tx.BotsMeetMainHello(), tx.BotsMeetMainAsk()
+					}
+					// The picture beside what it says follows what the user picks.
+					kit.RenderSpeaker(false, func() {
+						live.From(m.face, func(f kit.BotFace) {
+							f.Still = true
+							kit.RenderBotPicture(f, kit.SpeakerSide)
+						})
+					}, func() {
+						ctl.say("hello", hello, false, true)
+						ctl.say("ask", ask, true, false)
+					})
+					ctl.renderMeetCard(p, tx, m, phone)
 				})
-				ctl.renderMeetCard(c, p, tx, m, phone)
 			})
 		})
 	})
 }
 
 // say draws one of a Bot's bubbles outside its real chat.
-func (ctl *Controller) say(c *ui.Context, key, text string, after, before bool) {
-	_, tone := kit.BubbleColors(c.Theme().Dark, false)
-	b := kit.RenderChatBubble(c, "bots-meet-"+key, kit.ChatBubble{After: after, Before: before, Glass: ctl.glass(c)})
+func (ctl *Controller) say(key, text string, after, before bool) {
+	_, tone := kit.BubbleColors(kit.IsDark(), false)
+	b := kit.RenderChatBubble("bots-meet-"+key, kit.ChatBubble{After: after, Before: before, Glass: ctl.glass()})
 	if after {
-		b.Margin(kit.BotBubbleGap, 0, 0, 0)
+		b.Style(s.Margin(kit.BotBubbleGap, 0, 0, 0))
 	}
 	font := kit.FontReading
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		font = kit.FontHeading
 	}
-	b.Children(func() { ui.Text(c, text).FontSize(font).LineHeight(1.43).TextColor(tone).Selectable() })
+	b.Children(func() {
+		ui.Text(text).Style(s.FontSize(font), s.LineHeight(1.43), s.TextColor(tone)).Selectable()
+	})
 }
 
-func (ctl *Controller) renderMeetCard(c *ui.Context, p kit.Palette, tx locales.Messages, m *meeting, phone bool) {
-	width := float32(301)
-	if phone {
-		winW, _ := c.Size()
-		width = min(width, winW-60)
+func (ctl *Controller) renderMeetCard(p kit.Palette, tx locales.Messages, m *meeting, phone bool) {
+	c := ui.Current()
+	width := func() float32 {
+		if phone {
+			return min(301, c.Size().Get().Width-60)
+		}
+		return 301
 	}
-	kit.RenderBotCard(c, "bots-meet-card").Margin(kit.BotTurnGap, 0, 0, 0).Padding(20, 16, 18, 16).Gap(14).AlignItems(ui.Center).Children(func() {
-		ctl.renderLook(c, p, tx, lookEditor{key: "bots-meet-look", look: &m.look, width: width, disabled: m.saving, err: &m.err, submit: func() { ctl.finishMeeting(tx) }})
-		ids := ctl.host.ConnectedServerIDs()
-		if len(ids) > 1 {
+	saving := live.Of(func() bool { return m.saving })
+	kit.RenderBotCard("bots-meet-card").Style(s.Margin(kit.BotTurnGap, 0, 0, 0), s.Padding(20, 16, 18, 16), s.Gap(14), s.Align(s.Center)).Children(func() {
+		lookEditor{ctl: ctl, p: p, tx: tx, key: "bots-meet-look", look: &m.look, width: width, disabled: saving, err: &m.err, submit: func() { ctl.finishMeeting(tx) }}.render()
+		live.Show(func() bool { return len(ctl.host.ConnectedServerIDs()) > 1 }, func() {
 			// The user decides which computer it lives on, since one that
 			// stays on makes the better home.
-			ui.Row(c.Key("bots-meet-home")).Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.BotsFieldHome()).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine()
-				ctl.hostPicker(c, tx, "bots-meet-host", &m.serverID, ids).MinWidth(150).Disabled(m.saving)
-			})
-		}
-		if len(ids) == 0 {
-			ui.Text(c, tx.BotsIntroNoComputer()).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center)
-		}
-		dialogError(c, p, "bots-meet-err", m.err)
-		label := tx.BotsMeetDone()
-		if m.saving {
-			label = tx.BotsMeetSaving()
-		}
-		ui.Row(c.Key("bots-meet-buttons")).Gap(8).Children(func() {
-			// The phone has its back button for this.
-			if !m.main && !phone {
-				kit.ChatButton(c, "bots-meet-cancel", tx.BotsCancel(), false).Disabled(m.saving).OnClick(func() { ctl.cancelMeeting(m) })
-			}
-			kit.ChatButton(c, "bots-meet-done", label, true).Disabled(m.saving || m.serverID == "").OnClick(func() {
-				ctl.host.TouchHapticSelection(c)
-				ctl.finishMeeting(tx)
+			ui.Row().Key("bots-meet-home").Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+				ui.Text(tx.BotsFieldHome()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.SingleLine(true))
+				kit.SettingsSelect(live.Field(func() *string { return &m.serverID }), ctl.homes).Key("bots-meet-host").Label(tx.BotsFieldHome()).Style(s.MinWidth(150)).Disabled(saving)
 			})
 		})
-		if m.main && len(ctl.host.Bots().All()) > 0 {
-			kit.ChatButton(c, "bots-meet-choose", tx.BotsIntroChoose(), false).Disabled(m.saving).OnClick(ctl.OpenChooseMain)
+		live.Show(func() bool { return len(ctl.host.ConnectedServerIDs()) == 0 }, func() {
+			ui.Text(tx.BotsIntroNoComputer()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.TextAlign(s.Center))
+		})
+		dialogError(p, "bots-meet-err", func() string { return m.err })
+		ui.Row().Key("bots-meet-buttons").Style(s.Gap(8)).Children(func() {
+			// The phone has its back button for this.
+			if !m.main && !phone {
+				kit.ChatButton("bots-meet-cancel", tx.BotsCancel(), false).Disabled(saving).OnClick(func() { ctl.cancelMeeting(m) })
+			}
+			live.From(saving, func(busy bool) {
+				label := tx.BotsMeetDone()
+				if busy {
+					label = tx.BotsMeetSaving()
+				}
+				kit.ChatButton("bots-meet-done", label, true).Disabled(live.Of(func() bool { return busy || m.serverID == "" })).OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					ctl.finishMeeting(tx)
+				})
+			})
+		})
+		if m.main {
+			live.Show(func() bool { return len(ctl.host.Bots().All()) > 0 }, func() {
+				kit.ChatButton("bots-meet-choose", tx.BotsIntroChoose(), false).Disabled(saving).OnClick(ctl.OpenChooseMain)
+			})
 		}
 	})
 }
 
-// hostPicker chooses the computer a new Bot lives on.
-func (ctl *Controller) hostPicker(c *ui.Context, tx locales.Messages, key string, value *string, ids []string) ui.Element {
-	opts := make([]kit.SelectOption, 0, len(ids))
+// homes are the computers a new Bot can live on.
+func (ctl *Controller) homes() []kit.SelectOption {
+	return ctl.computers(ctl.host.ConnectedServerIDs())
+}
+
+func (ctl *Controller) computers(ids []string) []kit.SelectOption {
+	var opts []kit.SelectOption
 	for _, sid := range ids {
 		opts = append(opts, kit.SelectOption{Value: sid, Label: ctl.host.ServerLabel(sid)})
 	}
-	return kit.SettingsSelect(c.Key(key), value, opts).Label(tx.BotsFieldHome())
+	return opts
 }
 
 // finishMeeting creates the Bot as the user made it and opens its chat, where

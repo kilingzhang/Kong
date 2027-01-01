@@ -213,7 +213,7 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 		},
 	}
 	tt := newTester(t, a)
-	tt.SetSize(1120, 740)
+	tt.Resize(1120, 740)
 	tt.SetDark(true)
 
 	proj, snap, err := h.svc.AddProject("M2-Workspace", h.repoDir)
@@ -264,7 +264,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(h.repoDir, "README.md"), []byte("# Original\nline 2\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(h.repoDir, "old.go"), []byte("package main\nfunc oldFn() {}\n"), 0o644)
 
-	tx := a.msg()
+	tx := a.tx()
 	type rpcResp struct {
 		resp agentsvc.MockJSONRPCResponse
 		err  error
@@ -355,7 +355,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		if !hasStepBtn {
 			for _, info := range tt.AccessAll() {
 				if info.Role == ui.RoleButton && (strings.Contains(info.Name, "step") || strings.Contains(info.Name, "步")) {
-					tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+					tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 					tt.Advance(250 * time.Millisecond)
 					tt.Frame()
 					break
@@ -364,7 +364,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		}
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && strings.Contains(info.Name, "npm test") && !strings.Contains(info.Name, "step") && !strings.Contains(info.Name, "步") {
-				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				tt.Advance(250 * time.Millisecond)
 				tt.Frame()
 				break
@@ -443,7 +443,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected View diff button in FileChange card, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(viewDiffRect.X+viewDiffRect.W/2, viewDiffRect.Y+viewDiffRect.H/2)
+	tt.ClickAt(ui.Point{X: viewDiffRect.X + viewDiffRect.W/2, Y: viewDiffRect.Y + viewDiffRect.H/2})
 	tt.Frame()
 
 	var previewBlk *UIBlock
@@ -565,7 +565,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	pv.Draft = ""
 	tt.Frame()
 	if r, ok := tt.Find("Select environment"); ok {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	tt.Key(0, ui.Key1)
@@ -592,7 +592,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !hasOtherIn {
 		t.Fatalf("expected write-in TextInput %q, texts=%v", tx.AgentOtherAnswer(), tt.Texts())
 	}
-	tt.ClickAt(otherInfo.Bounds.X+otherInfo.Bounds.W/2, otherInfo.Bounds.Y+otherInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: otherInfo.Bounds.X + otherInfo.Bounds.W/2, Y: otherInfo.Bounds.Y + otherInfo.Bounds.H/2})
 	tt.Type("custom-canary")
 	tt.Frame()
 
@@ -612,7 +612,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !hasSecret {
 		t.Fatalf("expected secret TextInput with placeholder %q, texts=%v", tx.AgentReqSecretPlaceholder(), tt.Texts())
 	}
-	tt.ClickAt(secretInfo.Bounds.X+secretInfo.Bounds.W/2, secretInfo.Bounds.Y+secretInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: secretInfo.Bounds.X + secretInfo.Bounds.W/2, Y: secretInfo.Bounds.Y + secretInfo.Bounds.H/2})
 	tt.Type(secretVal)
 	tt.Frame()
 
@@ -779,7 +779,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		if !hasGoStep {
 			for _, info := range tt.AccessAll() {
 				if info.Role == ui.RoleButton && (strings.Contains(info.Name, "step") || strings.Contains(info.Name, "步")) {
-					tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+					tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 					tt.Frame()
 					tt.Advance(350 * time.Millisecond)
 					tt.Frame()
@@ -789,7 +789,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		}
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && strings.Contains(info.Name, "go test") && !strings.Contains(info.Name, "step") && !strings.Contains(info.Name, "步") {
-				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				tt.Frame()
 				tt.Advance(350 * time.Millisecond)
 				tt.Frame()
@@ -804,7 +804,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 
 func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-	tx := a.msg()
+	tx := a.tx()
 
 	inputLabel := tx.AgentComposerPlaceholder()
 	inRectClosed, ok := tt.Find(inputLabel)
@@ -908,7 +908,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	_ = blkID
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected zero idle RequestFrame pending once deck closed and turn settled")
 	}
 }
@@ -934,7 +934,7 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	a.prefs.Interface.FollowUpBehavior = "queue" // this test queues first, then steers from the deck
-	tx := a.msg()
+	tx := a.tx()
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	svHist := a.chatCtrl().State.Sessions[sess.ID]
 
@@ -1067,12 +1067,12 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		t.Fatal("post-steer trailing trace MUST be isActive while turn runs")
 	}
 
-	if pv.Scroll.MaxY < 60 {
-		t.Fatalf("expected scrollable timeline MaxY >= 60 for 3-input test, got %.1f", pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() < 60 {
+		t.Fatalf("expected scrollable timeline MaxY >= 60 for 3-input test, got %.1f", pv.Scroll.MaxY())
 	}
-	if pv.Creating.PinnedBottom || pv.ScrollAnchor.PinnedTopStageKey == "" || !pv.ScrollAnchor.PinnedTopFollow {
-		t.Fatalf("expected steer message pinned at top before user scroll inputs, bottomPinned=%v topKey=%q topFollow=%v Y=%.1f MaxY=%.1f",
-			pv.Creating.PinnedBottom, pv.ScrollAnchor.PinnedTopStageKey, pv.ScrollAnchor.PinnedTopFollow, pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Reading.Held == "" || !pv.Follows() {
+		t.Fatalf("expected steer message pinned at top before user scroll inputs, held=%q follows=%v Y=%.1f MaxY=%.1f",
+			pv.Reading.Held, pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	paneRect := ui.Rect{X: 280, Y: 60, W: 700, H: 460}
@@ -1089,12 +1089,12 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	midX := paneRect.X + paneRect.W*0.5
 	midY := paneRect.Y + paneRect.H*0.5
 
-	tt.Wheel(midX, midY, 0, -120)
+	tt.Wheel(ui.Point{X: midX, Y: midY}, 0, -120, false, 0)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected mouse wheel up to unpin cleanly, keepsUp=%v Y=%.1f MaxY=%.1f", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Follows() || pv.Scroll.Y() >= pv.Scroll.MaxY()-5 {
+		t.Fatalf("expected mouse wheel up to unpin cleanly, keepsUp=%v Y=%.1f MaxY=%.1f", pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	h.tr.emitNotify(context.Background(), "item/reasoning/summaryTextDelta", map[string]any{
@@ -1105,61 +1105,61 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		"delta":        " and continuing unpinned stream",
 	})
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
-	if keepsUp(pv) {
+	if pv.Follows() {
 		t.Fatal("streaming delta snapped unpinned user scroll back to bottom")
 	}
 
-	tt.Wheel(midX, midY, 0, pv.Scroll.MaxY+400)
+	tt.Wheel(ui.Point{X: midX, Y: midY}, 0, pv.Scroll.MaxY()+400, false, 0)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !keepsUp(pv) {
-		t.Fatalf("expected scrolling back to bottom via wheel to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected scrolling back to bottom via wheel to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	for step := 0; step < 5; step++ {
-		tt.Scroll(midX, midY, 0, -8)
+		tt.Scroll(ui.Point{X: midX, Y: midY}, 0, -8)
 		tt.Frame()
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected small-step trackpad swipes up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Follows() || pv.Scroll.Y() >= pv.Scroll.MaxY()-5 {
+		t.Fatalf("expected small-step trackpad swipes up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f", pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
-	tt.Scroll(midX, midY, 0, pv.Scroll.MaxY+400)
+	tt.Scroll(ui.Point{X: midX, Y: midY}, 0, pv.Scroll.MaxY()+400)
 	tt.Frame()
-	if !keepsUp(pv) {
-		t.Fatalf("expected trackpad scroll to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected trackpad scroll to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
-	tt.Move(midX, midY)
+	tt.MoveTo(ui.Point{X: midX, Y: midY})
 	tt.Frame()
-	viewport := pv.MdLayout.ChatViewportBounds
+	viewport := messagesAt(pv)
 	trackX := winW - 7
 	thumbStartY := viewport.Y + viewport.H - 20
-	tt.Move(trackX, thumbStartY)
+	tt.MoveTo(ui.Point{X: trackX, Y: thumbStartY})
 	tt.Frame()
-	tt.Press(trackX, thumbStartY)
+	tt.Press(ui.Point{X: trackX, Y: thumbStartY}, 0)
 	tt.Frame()
-	tt.Move(trackX, thumbStartY-120)
+	tt.MoveTo(ui.Point{X: trackX, Y: thumbStartY - 120})
 	tt.Frame()
-	tt.Release(trackX, thumbStartY-120)
+	tt.Release(ui.Point{X: trackX, Y: thumbStartY - 120})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected scrollbar thumb drag up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY, trackX, thumbStartY)
+	if pv.Follows() || pv.Scroll.Y() >= pv.Scroll.MaxY()-5 {
+		t.Fatalf("expected scrollbar thumb drag up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY(), trackX, thumbStartY)
 	}
 
-	tt.Move(trackX, thumbStartY-120)
+	tt.MoveTo(ui.Point{X: trackX, Y: thumbStartY - 120})
 	tt.Frame()
-	tt.Press(trackX, thumbStartY-120)
+	tt.Press(ui.Point{X: trackX, Y: thumbStartY - 120}, 0)
 	tt.Frame()
-	tt.Move(trackX, viewport.Y+viewport.H)
+	tt.MoveTo(ui.Point{X: trackX, Y: viewport.Y + viewport.H})
 	tt.Frame()
-	tt.Release(trackX, viewport.Y+viewport.H)
+	tt.Release(ui.Point{X: trackX, Y: viewport.Y + viewport.H})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !keepsUp(pv) {
-		t.Fatalf("expected dragging scrollbar back to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected dragging scrollbar back to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }

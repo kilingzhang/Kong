@@ -1,438 +1,298 @@
 package sidebar
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"strconv"
 	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
-func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
-	return kit.EngineBrandColor(engine, dark, fallback, emphasized, compactRest)
-}
-
-func (s *Controller) AnySessionRunning() bool {
-	for _, s := range s.h.IndexSessions() {
-		if kit.SessionHasActiveWork(s) {
+func (ctl *Controller) AnySessionRunning() bool {
+	for _, sess := range ctl.h.IndexSessions() {
+		if kit.SessionHasActiveWork(sess) {
 			return true
 		}
 	}
 	return false
 }
 
-type sidebarHeaderLayoutSpec struct {
-	searchH       float32
-	btnSize       float32
-	fieldRadius   float32
-	headerPadH    float32
-	headerGap     float32
-	disableMotion bool
+// header has the search, what the list leaves out, and the buttons of the list.
+func (d *pen) header() {
+	row := ui.Row().Style(wide, stays, s.Padding(0, 2), s.Gap(6), s.MinWidth(0))
+	row.Children(func() {
+		d.searchField()
+		d.scopeChip()
+		ui.Row().Style(stays, s.Gap(2)).Children(func() { d.headerButtons(row) })
+	})
 }
 
-type sidebarHeaderActionsArgs struct {
-	t              *ui.Theme
-	p              kit.Palette
-	tones          kit.AgentTones
-	sideTones      kit.AgentSidebarTones
-	surf           kit.AgentSurfaceSpec
-	tx             locales.Messages
-	scopedProjects []agentproto.Project
-	spec           sidebarHeaderLayoutSpec
-}
-
-// sidebarToggleOnTone marks a sidebar icon toggle as switched on with an
-// accent wash, so it never reads like a hover.
-func sidebarToggleOnTone(p kit.Palette, btn ui.Element) ui.Color {
-	wash := float32(0.14)
-	if btn.Hovered() || btn.Pressed() {
-		wash = 0.20
+// searchField looks for chats as the user writes.
+func (d *pen) searchField() {
+	ctl, p := d.ctl, d.p
+	rest, over, focus := p.Text.Alpha(.045), p.Text.Alpha(.075), d.surf.RowHover
+	if d.t.Dark && d.glass {
+		rest = p.Text.Alpha(.06)
 	}
-	btn.Background(p.Accent.Alpha(wash))
-	return p.Accent
-}
-
-func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
-	var tone ui.Color
-	if active {
-		tone = sidebarToggleOnTone(p, btn)
-	} else {
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(surf.RowHover)
-		}
-		tone = kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed())
+	if d.touch {
+		rest = over
 	}
-	kit.ApplyHoverColorTransition(c, btn)
-	kit.ApplyTouchPressScale(c, btn, 0.94, spec.disableMotion)
-	return tone
-}
-
-func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
-	t, p, surf, tx, sideTones, spec := args.t, args.p, args.surf, args.tx, args.sideTones, args.spec
-	searchFocused := s.search.SearchHandle.Focused(c)
-	if searchFocused {
-		s.h.SessionSearchWarmUp()
+	if !d.t.Dark {
+		focus = p.SurfaceRaised
+		if d.glass {
+			focus = s.RGBA(255, 255, 255, .78)
+		}
 	}
-	searchBox := ui.Row(c.Key("sidebar-search-box")).
-		Grow(1).MinWidth(0).Height(spec.searchH).Radius(spec.fieldRadius).
-		Gap(7).AlignItems(ui.Center)
-	searchBox.Padding(0, 7)
-	searchHovered := searchBox.Hovered()
-	if searchFocused {
-		focusBg := surf.RowHover
-		if !t.Dark {
-			if s.h.Material() == 0 {
-				focusBg = ui.RGBA(255, 255, 255, 0.78)
-			} else {
-				focusBg = p.SurfaceRaised
-			}
-		}
-		searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
-	} else {
-		fieldBg := p.Text.Alpha(0.045)
-		if t.Dark && s.h.Material() == 0 {
-			fieldBg = p.Text.Alpha(0.06)
-		}
-		if searchHovered || kit.UsesTouchControls(c) {
-			fieldBg = p.Text.Alpha(0.075)
-		}
-		searchBox.Background(fieldBg).Border(0.5, p.Border.Alpha(0.55))
-	}
-	kit.ApplyHoverColorTransition(c, searchBox)
-	searchBox.Children(func() {
-		iconTone := sideTones.Meta
-		if searchFocused || searchHovered {
-			iconTone = p.Text
-		}
-		kit.AgentSearchIcon.StandardView(c, iconTone).Shrink(0)
-		in := ui.TextInputBase(c.Key("sidebar-search-in"), s.searchQuery).
-			Bind(&s.search.SearchHandle).
-			Grow(1).FillHeight().MinWidth(0).
-			FontSize(kit.FontReading).FontWeight(kit.WeightMedium).
-			TextColor(p.Text).PlaceholderColor(sideTones.Meta).
-			Placeholder(tx.SidebarSearchPlaceholder()).
-			Label(tx.SidebarSearchLabel())
-		if s.search.SearchPendingFocus {
-			s.search.SearchPendingFocus = false
-			s.search.SearchHandle.Focus()
-		}
+	lit := []s.Attr{s.Background(focus), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.55)), s.TextColor(p.Text)}
+	box := ui.Row().Style(
+		s.Grow(1), s.MinWidth(0), s.Height(kit.WorkspaceControlSize(HeaderHeight)), s.Radius(6), s.Gap(7), s.Padding(0, 7),
+		s.Background(rest), s.BorderWidth(.5), s.BorderColor(p.Border.Alpha(.55)), s.TextColor(d.tones.Meta),
+	)
+	kit.ApplyHoverColorTransition(box)
+	box.Children(func() {
+		kit.AgentSearchIcon.StandardView(s.Color{}).Style(stays)
+		query := live.Field(func() *string { return ctl.searchQuery })
+		in := ui.TextInputBase(query).Placeholder(d.tx.SidebarSearchPlaceholder())
 		in.OnChange(func() {
-			s.search.SearchHighlightIdx = 0
-			s.h.SessionSearchQueryChanged(*s.searchQuery, in.Composing())
+			ctl.search.SearchHighlightIdx = 0
+			ctl.h.SessionSearchQueryChanged(query.Peek(), in.Composing())
 		})
-		in.OnTextKey(func(k ui.TextKey) bool {
-			matches := s.h.MatchingSessions(*s.searchQuery)
-			switch k.Key {
-			case ui.KeyDown:
-				if len(matches) > 0 {
-					s.search.SearchHighlightIdx = (s.search.SearchHighlightIdx + 1) % len(matches)
-					return true
-				}
-			case ui.KeyUp:
-				if len(matches) > 0 {
-					s.search.SearchHighlightIdx = (s.search.SearchHighlightIdx - 1 + len(matches)) % len(matches)
-					return true
-				}
-			case ui.KeyEnter:
-				if k.Mods == 0 && len(matches) > 0 {
-					idx := s.search.SearchHighlightIdx
-					if idx < 0 || idx >= len(matches) {
-						idx = 0
-					}
-					s.h.SetCompactSidebarOpen(false)
-					s.h.OpenSessionFromSearch(matches[idx].ID)
-					return true
-				}
-			case ui.KeyEscape:
-				if *s.searchQuery != "" {
-					*s.searchQuery = ""
-					s.search.SearchHighlightIdx = 0
-					s.h.SessionSearchQueryChanged("", false)
-					return true
-				}
+		in.OnTextKey(ctl.searchKey)
+		in.Label(d.tx.SidebarSearchLabel()).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.PlaceholderColor(d.tones.Meta))
+		box.Style(kit.Hovered(s.Background(over), s.TextColor(p.Text)), kit.Holds(in.Focused, lit...))
+		in.OnFocus(func(on bool) {
+			if on {
+				ctl.h.SessionSearchWarmUp()
 			}
+		})
+		live.Sync(func() {
+			if ctl.search.SearchPendingFocus {
+				ctl.search.SearchPendingFocus = false
+				in.Focus()
+			}
+		})
+		live.Show(func() bool { return *ctl.searchQuery != "" }, func() {
+			size := kit.WorkspaceControlSize(18)
+			btn := ui.ButtonBase().KeepFocus().Label(d.tx.SidebarSearchClear()).Tooltip(d.tx.SidebarSearchClear()).Style(s.Width(size), s.Height(size), s.Radius(4), centre, stays)
+			d.lit(btn, kit.SidebarChromeIconTone(ctl.h.Material(), d.t, p, false), p.Hover)
+			btn.Children(func() { kit.CloseIcon.StandardView(s.Color{}) })
+			kit.BindTouchClick(btn, func() {
+				ctl.endSearch()
+				in.Focus()
+			})
+		})
+	})
+}
+
+func (ctl *Controller) endSearch() {
+	*ctl.searchQuery = ""
+	ctl.search.SearchHighlightIdx = 0
+	ctl.h.SessionSearchQueryChanged("", false)
+}
+
+// searchKey has the arrows choose among the chats that a search found, and Return
+// open one.
+func (ctl *Controller) searchKey(k ui.TextKey) bool {
+	switch k.Key {
+	case ui.KeyDown, ui.KeyUp, ui.KeyEnter:
+		found := ctl.h.MatchingSessions(*ctl.searchQuery)
+		n := len(found)
+		if n == 0 || k.Key == ui.KeyEnter && k.Mods != 0 {
 			return false
-		})
-
-		if *s.searchQuery != "" {
-			clearSize := kit.WorkspaceControlSize(c, 18)
-			clr := ui.ButtonBase(c.Key("sidebar-search-clear")).Size(clearSize, clearSize).Radius(4).Center().Shrink(0).
-				KeepFocus().Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
-			if clr.Pressed() {
-				clr.Background(p.Pressed)
-			} else if clr.Hovered() {
-				clr.Background(p.Hover)
-			}
-			clr.Children(func() {
-				kit.CloseIcon.StandardView(c, kit.SidebarChromeIconTone(s.h.Material(), t, p, clr.Hovered() || clr.Pressed()))
-			})
-			kit.BindTouchClick(c, clr, func() {
-				*s.searchQuery = ""
-				s.search.SearchHighlightIdx = 0
-				s.h.SessionSearchQueryChanged("", false)
-				s.search.SearchHandle.Focus()
-			})
 		}
+		switch k.Key {
+		case ui.KeyDown:
+			ctl.search.SearchHighlightIdx = (ctl.search.SearchHighlightIdx + 1) % n
+		case ui.KeyUp:
+			ctl.search.SearchHighlightIdx = (ctl.search.SearchHighlightIdx - 1 + n) % n
+		default:
+			ctl.h.SetCompactSidebarOpen(false)
+			ctl.h.OpenSessionFromSearch(found[ctl.foundAt(n)].ID)
+		}
+		return true
+	case ui.KeyEscape:
+		if *ctl.searchQuery != "" {
+			ctl.endSearch()
+			return true
+		}
+	}
+	return false
+}
+
+// scopeChip names whose chats the list shows, and has it show them all again. It is
+// not there without a filter.
+func (d *pen) scopeChip() {
+	ctl := d.ctl
+	text := live.Of(func() string { return strings.Join(ctl.filterScope(d.tx), " · ") })
+	live.Show(func() bool { return text() != "" }, func() {
+		label := func() string { return d.tx.SidebarClearFilterScope(text()) }
+		ui.ButtonBase().KeepFocus().Label(label).Tooltip(label).Style(
+			s.MaxWidth(s.Percent(30)), gives, s.Height(kit.WorkspaceControlSize(24)), s.Padding(0, 4, 0, 6), s.Gap(2), s.Radius(6),
+			s.Background(d.p.Text.Alpha(.07)), kit.Hovered(s.Background(d.p.Hover)), s.Pressed(s.Background(d.p.Pressed)),
+		).OnClick(ctl.h.ClearSidebarFilters).Children(func() {
+			d.line(text, kit.FontCaption, kit.WeightMedium, d.tones.Section)
+			kit.CloseIcon.StandardView(d.tones.Section).Style(stays)
+		})
 	})
 }
 
-func (s *Controller) renderSidebarFilterButtonContent(c *ui.Context, args sidebarHeaderActionsArgs, filterIconTone ui.Color, machineFiltered bool) {
-	t, p, scopedProjects, spec := args.t, args.p, args.scopedProjects, args.spec
-	syncPending := s.h.SyncPending(c, s.search.SelectedProjectID)
+// filterScope names whose chats the list shows, nothing for all of them.
+func (ctl *Controller) filterScope(tx locales.Messages) (scope []string) {
+	switch n := len(ctl.search.MachineFilterIDs); {
+	case n == 1:
+		scope = append(scope, ctl.deviceName(tx, ctl.h.SingleMachineFilterID()))
+	case n > 1:
+		scope = append(scope, tx.SidebarFilterDeviceCount(n))
+	}
+	if n := len(ctl.search.ProjectFilterIDs); n > 0 {
+		if projects := ctl.h.ScopedFilterProjects(); n == 1 && len(projects) == 1 {
+			return append(scope, kit.ProjectDisplayName(tx, projects[0]))
+		}
+		scope = append(scope, tx.SidebarFilterProjectCount(n))
+	}
+	return scope
+}
+
+// filterLabel says whose chats the list shows, and whether that leaves any out.
+func (ctl *Controller) filterLabel(tx locales.Messages) (label string, on bool) {
+	projects, chosen, machines := ctl.h.ScopedFilterProjects(), len(ctl.search.ProjectFilterIDs), len(ctl.search.MachineFilterIDs)
 	switch {
-	case syncPending:
-		kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, spec.disableMotion)
-	case len(scopedProjects) == 1:
-		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 16, Radius: 4})
-	case len(scopedProjects) >= 2:
-		cutoutBg := p.SurfaceSubtle
-		if s.h.Material() == 0 {
-			if t.Dark {
-				cutoutBg = p.Canvas
-			} else {
-				cutoutBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.55)
-			}
-			cutoutBg.A = 255
-		}
-		ui.Box(c).Size(22, 16).Shrink(0).Children(func() {
-			ui.Box(c).Absolute().Left(0).Top(1).Size(14, 14).Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 14, Radius: 3.5})
-			})
-			ui.Box(c).Absolute().Left(6).Top(0).Size(16, 16).Radius(4.5).
-				Background(cutoutBg).Center().Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[1].Name, Size: 14, Radius: 3.5})
-			})
-		})
-	case machineFiltered:
-		kit.SidebarMachineIcon.StandardView(c, filterIconTone)
-	default:
-		kit.AgentListFilterIcon.StandardView(c, filterIconTone)
-	}
-}
-
-func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sidebarHeaderActionsArgs) {
-	t, p, surf, tx, spec := args.t, args.p, args.surf, args.tx, args.spec
-	btnSize, fieldRadius, disableMotion := spec.btnSize, spec.fieldRadius, spec.disableMotion
-
-	hideIdle := s.isHideIdle()
-	hideIdleTip := tx.SidebarPulseOnlyTooltip()
-	if hideIdle {
-		hideIdleTip = tx.SidebarPulseOnlyOnTooltip()
-	}
-	hideIdleBtn := ui.ButtonBase(c.Key("sidebar-hide-idle-toggle")).
-		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-		AccessSelected(hideIdle).Label(tx.SidebarPulseOnly()).Tooltip(hideIdleTip)
-	hideIdleTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, hideIdleBtn, spec, hideIdle)
-	kit.ApplyTouchPressScale(c, hideIdleBtn, 0.92, disableMotion)
-	hideIdleBtn.Children(func() {
-		kit.SidebarFocusActiveIcon.StandardView(c, hideIdleTone)
-	})
-	kit.BindTouchClick(c, hideIdleBtn, func() {
-		s.h.TouchHapticSelection(c)
-		s.toggleHideIdle()
-	})
-
-	compact := s.isCompactRows()
-	densityLabel := tx.SidebarRowsCompact()
-	densityIcon := kit.UnzoomIcon
-	if compact {
-		densityLabel = tx.SidebarRowsComfortable()
-		densityIcon = kit.ZoomIcon
-	}
-	densityBtn := ui.ButtonBase(c.Key("sidebar-density-toggle")).
-		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-		Label(densityLabel).Tooltip(densityLabel)
-	densityTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, densityBtn, spec, compact)
-	kit.ApplyTouchPressScale(c, densityBtn, 0.92, disableMotion)
-	densityBtn.Children(func() {
-		densityIcon.StandardView(c, densityTone)
-	})
-	kit.BindTouchClick(c, densityBtn, func() {
-		s.h.TouchHapticSelection(c)
-		s.toggleCompactRows()
-	})
-}
-
-func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
-	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
-	spec := args.spec
-	btnSize, fieldRadius := spec.btnSize, spec.fieldRadius
-	hasProjects := len(s.h.IndexProjects()) > 0 || s.h.HasRemoteHosts()
-	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-		if kit.UsesTouchControls(c) {
-			palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
-				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-				Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
-			palTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, palBtn, spec, false)
-			palBtn.Children(func() {
-				vis := ui.Box(c).Center()
-				kit.ApplyTouchPressScaleTarget(c, palBtn, vis, 0.88, spec.disableMotion)
-				vis.Children(func() {
-					kit.AgentBoltOutlineIcon.StandardView(c, palTone)
-				})
-			})
-			kit.BindTouchClick(c, palBtn, func() {
-				s.h.TouchHapticLight(c)
-				s.h.SetCompactSidebarOpen(false)
-				s.OpenQuickPalette(false)
-			})
-		}
-		if hasProjects {
-			s.renderSidebarHeaderDesktopToggles(c, args)
-			filterLabel, filtered := s.filterLabel(tx)
-			machineFiltered := len(s.search.MachineFilterIDs) > 0
-			filterBtn := ui.ButtonBase(c.Key("sidebar-project-filter")).
-				Bind(&s.search.ProjectFilterBtnHandle).
-				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-				Label(filterLabel).Tooltip(filterLabel)
-			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, filtered || s.search.ProjectFilterOpen)
-			filterBtn.Children(func() {
-				vis := ui.Box(c).Center()
-				kit.ApplyTouchPressScaleTarget(c, filterBtn, vis, 0.88, spec.disableMotion)
-				vis.Children(func() {
-					s.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
-				})
-			})
-			kit.BindTouchClick(c, filterBtn, func() { s.toggleProjectFilter(c) })
-			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, tx: tx}, filterBtn, headerRow)
-		}
-
-		if !s.h.UseTouchUI(c) {
-			newTip := tx.AgentNewSession()
-			sc := s.h.ShortcutDisplayFor("session.new")
-			if kit.UsesTouchControls(c) {
-				sc = ""
-			}
-			if sc != "" {
-				newTip += "  " + sc
-			}
-			newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
-				Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-				Label(tx.SidebarNewChat()).Tooltip(newTip)
-			newTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, newBtn, spec, false)
-			newBtn.Children(func() {
-				kit.AgentSquarePenIcon.StandardView(c, newTone)
-			})
-			newBtn.OnClick(func() {
-				s.h.SetCompactSidebarOpen(false)
-				s.search.ProjectFilterOpen = false
-				s.h.TriggerShortcutNewSession()
-			})
-		}
-	})
-}
-
-// filterLabel says whose sessions the list shows, and whether that leaves any
-// out.
-func (s *Controller) filterLabel(tx locales.Messages) (label string, on bool) {
-	projects := s.h.ScopedFilterProjects()
-	label = tx.SidebarProjectFilter()
-	if len(projects) == 1 {
+	case len(projects) == 1:
 		label = tx.SidebarProjectFilterActive(kit.ProjectDisplayName(tx, projects[0]))
-	} else if len(projects) > 1 {
+	case len(projects) > 1:
 		label = tx.SidebarProjectFilterMulti(strconv.Itoa(len(projects)))
-	} else if len(s.search.ProjectFilterIDs) > 0 {
-		label = tx.SidebarProjectFilterMulti(strconv.Itoa(len(s.search.ProjectFilterIDs)))
+	case chosen > 0:
+		label = tx.SidebarProjectFilterMulti(strconv.Itoa(chosen))
+	default:
+		label = tx.SidebarProjectFilter()
 	}
-	machineCount := len(s.search.MachineFilterIDs)
-	if machineCount > 0 {
-		if machineCount == 1 {
-			machine := s.deviceName(tx, s.h.SingleMachineFilterID())
-			if len(s.search.ProjectFilterIDs) == 0 {
-				label = tx.SidebarShowingChatsFrom(machine)
-			} else {
-				label += " · " + machine
-			}
-		} else {
-			if len(s.search.ProjectFilterIDs) == 0 {
-				label = tx.SidebarShowingChatsFromCount(machineCount)
-			} else {
-				label += " · " + tx.SidebarFilterDeviceCount(machineCount)
-			}
-		}
-	}
-	return label, machineCount > 0 || len(s.search.ProjectFilterIDs) > 0
-}
-
-func (s *Controller) toggleProjectFilter(c *ui.Context) {
-	s.h.TouchHapticSelection(c)
-	s.search.ProjectFilterOpen = !s.search.ProjectFilterOpen
-	if s.search.ProjectFilterOpen {
-		s.search.MachineFilterPicking = false
-		s.search.ResetProjectFilterSearch()
-		s.search.ProjectFilterPendingFocus = true
-		s.search.ProjectFilterOpenedAt = c.Now()
-	}
-}
-
-func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	spec := sidebarHeaderLayoutSpec{
-		searchH:       kit.WorkspaceControlSize(c, HeaderHeight),
-		btnSize:       kit.WorkspaceControlSize(c, 28),
-		fieldRadius:   6,
-		headerPadH:    2,
-		headerGap:     6,
-		disableMotion: kit.MotionDisabled(s.h.Motion(), c),
-	}
-	args := sidebarHeaderActionsArgs{
-		t:              t,
-		p:              p,
-		tones:          kit.AgentChatTones(s.h.Material(), t, p),
-		sideTones:      kit.AgentSidebarTextTones(t, p),
-		surf:           s.h.AgentSurfaces(t, p),
-		tx:             tx,
-		scopedProjects: s.h.ScopedFilterProjects(),
-		spec:           spec,
-	}
-
-	headerRow := ui.Row(c.Key("sidebar-header")).
-		Bind(&s.search.SidebarHeaderHandle).
-		FillWidth().Shrink(0).Padding(0, spec.headerPadH, 0, spec.headerPadH).Gap(spec.headerGap).
-		AlignItems(ui.Center).MinWidth(0)
-	headerRow.Children(func() {
-		s.renderSidebarSearchInputBox(c, headerRow, args)
-		s.renderSidebarFilterScopeChip(c, p, args.sideTones, tx, args.scopedProjects)
-		s.renderSidebarHeaderActionButtons(c, headerRow, args)
-	})
-}
-
-func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, sideTones kit.AgentSidebarTones, tx locales.Messages, projects []agentproto.Project) {
-	var scope []string
-	switch count := len(s.search.MachineFilterIDs); {
-	case count == 1:
-		scope = append(scope, s.deviceName(tx, s.h.SingleMachineFilterID()))
-	case count > 1:
-		scope = append(scope, tx.SidebarFilterDeviceCount(count))
-	}
-	switch count := len(s.search.ProjectFilterIDs); {
-	case count == 1 && len(projects) == 1:
-		scope = append(scope, kit.ProjectDisplayName(tx, projects[0]))
-	case count > 0:
-		scope = append(scope, tx.SidebarFilterProjectCount(count))
-	}
-	if len(scope) == 0 {
-		return
-	}
-
-	text := strings.Join(scope, " · ")
-	label := tx.SidebarClearFilterScope(text)
-	chip := ui.ButtonBase(c.Key("sidebar-clear-scope")).
-		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(kit.WorkspaceControlSize(c, 24)).
-		Padding(0, 4, 0, 6).Gap(2).Radius(6).AlignItems(ui.Center).KeepFocus().
-		Label(label).Tooltip(label).Background(p.Text.Alpha(0.07))
 	switch {
-	case chip.Pressed():
-		chip.Background(p.Pressed)
-	case chip.Hovered():
-		chip.Background(p.Hover)
+	case machines == 1:
+		machine := ctl.deviceName(tx, ctl.h.SingleMachineFilterID())
+		if chosen > 0 {
+			label += " · " + machine
+		} else {
+			label = tx.SidebarShowingChatsFrom(machine)
+		}
+	case machines > 1 && chosen > 0:
+		label += " · " + tx.SidebarFilterDeviceCount(machines)
+	case machines > 1:
+		label = tx.SidebarShowingChatsFromCount(machines)
 	}
-	chip.Children(func() {
-		ui.Text(c, text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-			TextColor(sideTones.Section).SingleLine().Ellipsis("…").MinWidth(0)
-		kit.CloseIcon.StandardView(c, sideTones.Section).Shrink(0)
+	return label, machines+chosen > 0
+}
+
+// headerButton is a button of the header. icon draws in the tone it is given.
+func (d *pen) headerButton(label, tip func() string, on func() bool, press func(), icon func(tone func() s.Color)) ui.Element {
+	size := kit.WorkspaceControlSize(28)
+	btn := ui.ButtonBase().Label(label).Tooltip(tip).Style(s.Width(size), s.Height(size), s.Radius(6), centre, stays)
+	tone := d.toggleTone(btn, on)
+	btn.Children(func() {
+		in := ui.Box().Style(centre)
+		kit.ApplyTouchPressScaleTarget(btn, in, .88, d.still)
+		in.Children(func() { icon(tone) })
 	})
-	chip.OnClick(s.h.ClearSidebarFilters)
+	kit.BindTouchClick(btn, press)
+	return btn
+}
+
+func (d *pen) headerButtons(row ui.Element) {
+	ctl, tx, never := d.ctl, d.tx, live.Just(false)
+	if d.touch {
+		d.headerButton(tx.PaletteTitle, tx.PaletteTitle, never, func() {
+			kit.PlayTouchHapticLight()
+			ctl.h.SetCompactSidebarOpen(false)
+			ctl.OpenQuickPalette(false)
+		}, func(tone func() s.Color) { kit.AgentBoltOutlineIcon.StandardView(tone) })
+	}
+	live.Show(func() bool { return ctl.shows() != showsNoProjects }, func() {
+		idle := live.Of(ctl.isHideIdle)
+		d.headerButton(tx.SidebarPulseOnly, func() string {
+			if idle() {
+				return tx.SidebarPulseOnlyOnTooltip()
+			}
+			return tx.SidebarPulseOnlyTooltip()
+		}, idle, tapped(ctl.toggleHideIdle), func(tone func() s.Color) { kit.SidebarFocusActiveIcon.StandardView(tone) }).AccessSelected(idle)
+		live.From(ctl.isCompactRows, func(short bool) {
+			label, icon := tx.SidebarRowsCompact, kit.UnzoomIcon
+			if short {
+				label, icon = tx.SidebarRowsComfortable, kit.ZoomIcon
+			}
+			d.headerButton(label, label, live.Just(short), tapped(ctl.toggleCompactRows), func(tone func() s.Color) { icon.StandardView(tone) })
+		})
+		label := live.Of(func() string {
+			label, _ := ctl.filterLabel(tx)
+			return label
+		})
+		btn := d.headerButton(label, label, live.Of(func() bool {
+			_, on := ctl.filterLabel(tx)
+			return on || ctl.search.ProjectFilterOpen
+		}), tapped(ctl.toggleProjectFilter), d.filterMark)
+		d.projectFilter(btn, row)
+	})
+	if !d.touch {
+		d.headerButton(tx.SidebarNewChat, func() string {
+			tip := tx.AgentNewSession()
+			if keys := ctl.h.ShortcutDisplayFor("session.new"); keys != "" {
+				tip += "  " + keys
+			}
+			return tip
+		}, never, func() {
+			ctl.h.SetCompactSidebarOpen(false)
+			ctl.search.ProjectFilterOpen = false
+			ctl.h.TriggerShortcutNewSession()
+		}, func(tone func() s.Color) { kit.AgentSquarePenIcon.StandardView(tone) })
+	}
+}
+
+// filterMark is what the button of the filter shows: the projects the list is of,
+// or that they are still being asked for.
+func (d *pen) filterMark(tone func() s.Color) {
+	ctl := d.ctl
+	type mark struct {
+		busy, machines bool
+		first, second  string // projects
+	}
+	live.From(func() mark {
+		m := mark{busy: ctl.h.SyncPending(ctl.search.SelectedProjectID), machines: len(ctl.search.MachineFilterIDs) > 0}
+		projects := ctl.h.ScopedFilterProjects()
+		if len(projects) > 0 {
+			m.first = projects[0].Name
+		}
+		if len(projects) > 1 {
+			m.second = projects[1].Name
+		}
+		return m
+	}, func(m mark) {
+		monogram := func(name string, size, radius float32) {
+			kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: d.t.Dark, P: d.p, Name: name, Size: size, Radius: radius})
+		}
+		switch {
+		case m.busy:
+			kit.RenderPixelOrbitSpinner(13, d.t.Dark, d.p, d.still)
+		case m.second != "":
+			ground := d.p.SurfaceSubtle
+			if d.glass {
+				if ground = d.p.Canvas; !d.t.Dark {
+					ground = ground.Mix(s.Hex("#ffffff"), .55)
+				}
+				ground.A = 255
+			}
+			ui.Box().Style(s.Width(22), s.Height(16), stays).Children(func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(1), s.Width(14), s.Height(14)).Children(func() { monogram(m.first, 14, 3.5) })
+				ui.Box().Style(s.Position(s.Absolute), s.Left(6), s.Top(0), s.Width(16), s.Height(16), s.Radius(4.5), s.Background(ground), centre).Children(func() {
+					monogram(m.second, 14, 3.5)
+				})
+			})
+		case m.first != "":
+			monogram(m.first, 16, 4)
+		case m.machines:
+			kit.SidebarMachineIcon.StandardView(tone)
+		default:
+			kit.AgentListFilterIcon.StandardView(tone)
+		}
+	})
 }

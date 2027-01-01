@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
@@ -41,7 +42,7 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	click(t, tt, "Sessions")
 	a.settings.NavigateSubpage("archive")
 	tt.Frame()
-	if !tt.HasText(a.msg().ArchiveNoThreads()) {
+	if !tt.HasText(a.tx().ArchiveNoThreads()) {
 		t.Fatalf("archive subpage missing empty state, texts=%v", tt.Texts())
 	}
 	click(t, tt, "Back")
@@ -119,12 +120,12 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	a.settings.Nav.Query = ""
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, a.msg().CatAdvanced())
+	click(t, tt, a.tx().CatAdvanced())
 	for range 8 {
 		if info, ok := tt.AccessByRole(ui.RoleButton, "Reset All Settings…"); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 565 {
 			break
 		}
-		tt.Scroll(500, 300, 0, 600)
+		tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 600)
 		tt.Frame()
 	}
 	if !tt.HasText("Reset All Settings") {
@@ -225,11 +226,11 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	tt.Frame()
 
-	before, ok := tt.Find(a.msg().LanguageLabel())
+	before, ok := tt.Find(a.tx().LanguageLabel())
 	if !ok {
 		t.Fatalf("expected the default General page content, texts=%v", tt.Texts())
 	}
-	msg := a.msg().ErrSavePreferences("disk is full")
+	msg := a.tx().ErrSavePreferences("disk is full")
 	a.setSettingsError(errSavePreferences, errors.New("disk is full"))
 	tt.Frame()
 	r, ok := tt.Find(msg)
@@ -239,7 +240,7 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 	if r.Y > 120 {
 		t.Fatalf("expected the settings error below the header, got y=%.1f", r.Y)
 	}
-	after, ok := tt.Find(a.msg().LanguageLabel())
+	after, ok := tt.Find(a.tx().LanguageLabel())
 	if !ok || after.Y != before.Y {
 		t.Fatalf("expected the error to float without shifting the page, before=%.1f after=%.1f", before.Y, after.Y)
 	}
@@ -252,12 +253,12 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 		}
 	}
 
-	if err := tt.Click(a.msg().NotifDismiss()); err != nil {
+	if err := tt.Click(a.tx().NotifDismiss()); err != nil {
 		t.Fatalf("expected a dismiss control for the settings error: %v", err)
 	}
 	tt.Frame()
-	if a.settingsErrorText(a.msg()) != "" {
-		t.Fatalf("expected dismiss to clear the settings error, got %q", a.settingsErrorText(a.msg()))
+	if a.settingsErrorText(a.tx()) != "" {
+		t.Fatalf("expected dismiss to clear the settings error, got %q", a.settingsErrorText(a.tx()))
 	}
 	if tt.HasText(msg) {
 		t.Fatal("expected the settings error banner to disappear after dismiss")
@@ -276,7 +277,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 			if r, ok := tt.Find(target); ok && r.Y >= 56 && r.Y+r.H <= 880 {
 				return r
 			}
-			tt.Scroll(500, 300, 0, -320)
+			tt.Scroll(ui.Point{X: 500, Y: 300}, 0, -320)
 			tt.Frame()
 		}
 		r, ok := tt.Find(target)
@@ -406,13 +407,13 @@ func TestSettingsTabOrderSearchAndUnifiedAdvanced(t *testing.T) {
 	if !ok || !sw.Checked {
 		t.Fatalf("expected merged Tailscale alerts switch checked, ok=%v checked=%v", ok, sw.Checked)
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 	if a.prefs.Notifications.TailscaleSignIn || a.prefs.Notifications.TailscaleApproval || a.prefs.Notifications.TailscaleFailures {
 		t.Fatalf("disabling merged Tailscale alerts left flags enabled: signIn=%v approval=%v failures=%v",
 			a.prefs.Notifications.TailscaleSignIn, a.prefs.Notifications.TailscaleApproval, a.prefs.Notifications.TailscaleFailures)
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 	if !a.prefs.Notifications.TailscaleSignIn || !a.prefs.Notifications.TailscaleApproval || !a.prefs.Notifications.TailscaleFailures {
 		t.Fatalf("re-enabling merged Tailscale alerts did not enable all 3 flags")
@@ -488,7 +489,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 	}
 	_ = termTitle
 
-	tt.Move(termBtn.Bounds.X+termBtn.Bounds.W/2, termBtn.Bounds.Y+termBtn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: termBtn.Bounds.X + termBtn.Bounds.W/2, Y: termBtn.Bounds.Y + termBtn.Bounds.H/2})
 	tt.Frame()
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err == nil {
@@ -500,7 +501,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 			a.settings.Navigate(settingsui.CategoryIndex("agents"))
 			tt.Frame()
 			if moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentsAddTitle()); ok {
-				tt.Move(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
+				tt.MoveTo(ui.Point{X: moreBtn.Bounds.X + moreBtn.Bounds.W/2, Y: moreBtn.Bounds.Y + moreBtn.Bounds.H/2})
 				tt.Frame()
 			}
 			if f, err := os.Create(filepath.Join(dir, "settings-agents-hover-zh.png")); err == nil {
@@ -511,7 +512,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			tt.Frame()
 			if advBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsAdvancedOptions()); ok {
-				tt.Move(advBtn.Bounds.X+advBtn.Bounds.W/2, advBtn.Bounds.Y+advBtn.Bounds.H/2)
+				tt.MoveTo(ui.Point{X: advBtn.Bounds.X + advBtn.Bounds.W/2, Y: advBtn.Bounds.Y + advBtn.Bounds.H/2})
 				tt.Frame()
 			}
 			if f, err := os.Create(filepath.Join(dir, "settings-general-hover-zh.png")); err == nil {
@@ -524,7 +525,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 
 // settingsColors follows the measured the reference app surface ladder: the sidebar holds
 // the theme background, content steps away from it, and cards step further.
-func settingsColors(dark bool) (canvas, sidebar, card ui.Color) {
+func settingsColors(dark bool) (canvas, sidebar, card s.Color) {
 	p := kit.Colors(dark)
 	sidebar, content, card, _, _, _, _, _ := kit.AppSettingsSurfaces(dark, p)
 	return content, sidebar, card

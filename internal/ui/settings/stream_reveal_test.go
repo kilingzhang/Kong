@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
@@ -21,10 +22,12 @@ func TestAppearanceStreamRevealSettingsAndPreview(t *testing.T) {
 	host.prefs.Interface.StreamRevealUnit = prefs.StreamRevealUnitAuto
 	ctrl := New(host)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(false)
-		ui.Scroll(c).Fill().Background(p.Canvas).Padding(18).Children(func() {
-			ctrl.appearanceAdvancedSubpage(c, p, p.Pane)
+	tt := ui.NewTester(func() {
+		kit.InLook(func() { kit.SetMotionContext(kit.MotionMode(host.motion)) }, func() {
+			p := kit.Colors(false)
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(18)).Children(func() {
+				ctrl.openPage().appearanceAdvancedSubpage(p, p.Pane)
+			})
 		})
 	}, 760, 720)
 
@@ -48,10 +51,10 @@ func TestAppearanceStreamRevealSettingsAndPreview(t *testing.T) {
 	}
 
 	// Settle preview cleanly (zero pending animation frames at rest).
-	for i := 0; i < 200 && tt.FramePending(); i++ {
+	for i := 0; i < 200 && tt.FrameRequested(); i++ {
 		tt.Advance(16 * time.Millisecond)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected stream reveal preview to stop requesting frames once settled")
 	}
 	settledPix := tt.Image().Pix
@@ -76,7 +79,7 @@ func TestAppearanceStreamRevealSettingsAndPreview(t *testing.T) {
 	host.motion = int(kit.MotionOff)
 	host.prefs.Interface.Motion = int(kit.MotionOff)
 	tt.Frame()
-	if _, ok := tt.Find(host.Msg().StreamRevealDisabledByMotion()); !ok {
+	if _, ok := tt.Find(host.Tx().StreamRevealDisabledByMotion()); !ok {
 		t.Fatal("expected disabled notice when global Animation Style is Off")
 	}
 }

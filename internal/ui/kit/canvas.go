@@ -130,24 +130,18 @@ func (v *CanvasView) Tick(dt, w, h float32) bool {
 	return true
 }
 
-// Input moves and zooms the view as the user asks: two fingers or the wheel
-// move it, a pinch or the wheel with Command or Control zooms where the
-// pointer is. It reports whether the event was the view's.
-func (v *CanvasView) Input(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputScroll:
-		if ev.Mods&(ui.Ctrl|ui.Super) != 0 {
-			v.ZoomAt(ev.X, ev.Y, float32(math.Exp(float64(-ev.DY*.01))))
-			return true
-		}
-		v.Pan(-ev.DX, -ev.DY)
-		return true
-	case ui.InputZoom:
-		v.ZoomAt(ev.X, ev.Y, ev.Scale)
-		return true
+// Scroll moves the view with two fingers or the wheel, and with Command or
+// Control held zooms where the pointer is.
+func (v *CanvasView) Scroll(ev ui.ScrollEvent) {
+	if ev.Mods&(ui.Ctrl|ui.Super) != 0 {
+		v.ZoomAt(ev.X, ev.Y, float32(math.Exp(float64(-ev.DY*.01))))
+		return
 	}
-	return false
+	v.Pan(-ev.DX, -ev.DY)
 }
+
+// Pinch zooms the view around the middle of two fingers.
+func (v *CanvasView) Pinch(ev ui.Pinch) { v.ZoomAt(ev.X, ev.Y, ev.Scale) }
 
 // EaseToward moves a value towards another by a rate per second, slower the
 // nearer it is.

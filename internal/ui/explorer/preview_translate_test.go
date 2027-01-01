@@ -1,5 +1,3 @@
-//go:build !ios && !android
-
 package explorer
 
 import (
@@ -13,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/testpreview"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
 )
@@ -24,21 +21,18 @@ type docReader struct {
 	t    *testing.T
 	ex   *Controller
 	h    *fakeHost
-	tt   *testpreview.Tester
+	tt   *window
 	fp   *filePreviewPane
 	path string
 }
 
-func openDoc(t *testing.T, doc string, height int) *docReader {
+func openDoc(t *testing.T, doc string, height float32) *docReader {
 	t.Helper()
 	ex, h := newTestController()
 	h.translationOn = true
 	r := &docReader{t: t, ex: ex, h: h, path: filepath.Join(t.TempDir(), "guide.md")}
-	r.tt = testpreview.NewTester(t, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme: c.Theme(), Palette: kit.Colors(c.Theme().Dark), BlockID: "fp-1", PaneW: 700,
-		})
-	}, 700, height)
+	h.blocks["fp-1"] = BlockRef{ID: "fp-1", Kind: kit.BlockKindFilePreview, ServerID: kit.LocalServerID}
+	r.tt = h.tab(t, "fp-1", 700, height)
 	r.show(r.path, doc)
 	return r
 }
@@ -48,11 +42,13 @@ func (r *docReader) show(path, doc string) {
 	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
 		r.t.Fatal(err)
 	}
-	if r.fp == nil || r.fp.path != path {
-		r.ex.OpenFilePreviewFromBlock("chat-1", filepath.Dir(path), kit.FilePreviewTarget{Path: path})
-	}
-	r.fp = r.ex.previews["fp-1"]
-	r.fp.refresh(r.ex)
+	r.tt.set(func() {
+		if r.fp == nil || r.fp.path != path {
+			r.ex.OpenFilePreviewFromBlock("chat-1", filepath.Dir(path), kit.FilePreviewTarget{Path: path})
+		}
+		r.fp = r.ex.previews["fp-1"]
+		r.fp.refresh(r.ex)
+	})
 	r.frames(6)
 }
 
@@ -85,7 +81,7 @@ func (r *docReader) takeAsked(answer bool) []string {
 			for i, piece := range req.req.Pieces {
 				out[i] = "译 " + piece
 			}
-			req.done(out, "")
+			r.tt.set(func() { req.done(out, "") })
 			r.frames(3)
 		}
 	}
@@ -142,7 +138,7 @@ func TestDocTranslationReadsBothOrTheTranslationAlone(t *testing.T) {
 
 func TestDocTranslationIsOfferedOnlyWhereItHelps(t *testing.T) {
 	r := openDoc(t, "Some English text.\n", 600)
-	offered := func() bool { return r.ex.docTranslationOffered(r.fp) }
+	offered := func() bool { return r.ex.translationOffered(r.fp) }
 	if !offered() {
 		t.Fatal("an English document offers no translation")
 	}
@@ -151,11 +147,11 @@ func TestDocTranslationIsOfferedOnlyWhereItHelps(t *testing.T) {
 		t.Error("offered with the plugin off")
 	}
 	r.h.translationOn = true
-	r.fp.setPreviewMode(false)
+	r.tt.set(func() { r.fp.setPreviewMode(false) })
 	if offered() {
 		t.Error("offered on the source")
 	}
-	r.fp.setPreviewMode(true)
+	r.tt.set(func() { r.fp.setPreviewMode(true) })
 	r.show(r.path, "```go\nfunc main() {}\n```\n")
 	if offered() {
 		t.Error("offered for a file of code alone")
@@ -180,8 +176,8 @@ func TestDocTranslationFollowsTheReader(t *testing.T) {
 	for _, sections := range []int{15, 60} {
 		t.Run(fmt.Sprintf("%d sections", sections), func(t *testing.T) {
 			r := openDoc(t, longDoc(sections), 600)
-			if got := r.fp.mdView.mdVirtual.virtualize; got != (sections == 60) {
-				t.Fatalf("virtualize = %v", got)
+			if got := len(r.fp.mdView.doc.parts) > 1; got != (sections == 60) {
+				t.Fatalf("the document is in parts: %v", got)
 			}
 			r.click("Translate")
 			if n := len(r.h.translations); n == 0 || n > docRequestsAtOnce {
@@ -196,7 +192,7 @@ func TestDocTranslationFollowsTheReader(t *testing.T) {
 				t.Errorf("asked for the end of the document before the reader is near it")
 			}
 			for range 200 {
-				r.tt.Scroll(350, 400, 0, 400)
+				r.tt.Scroll(ui.Point{X: 350, Y: 400}, 0, 400)
 				r.frames(2)
 				asked = append(asked, r.takeAsked(true)...)
 			}
@@ -213,19 +209,24 @@ func TestDocTranslationFollowsTheReader(t *testing.T) {
 
 // scrollTo puts the reader at a share of the document and leaves them there.
 func (r *docReader) scrollTo(share float32) {
-	scroll := &r.fp.mdView.mdScroll
+	scroll := r.fp.mdView.mdScroll
 	// A long document is measured as it is drawn.
 	for range 4 {
-		scroll.Y = share * scroll.MaxY
+		scroll.ScrollTo(0, share*scroll.MaxY())
 		r.frames(1)
 	}
 	r.frames(15)
 }
 
-// inView reports whether text is on screen: what is scrolled out has no size.
-func (r *docReader) inView(text string) bool {
-	b, ok := r.tt.Find(text)
-	return ok && b.H > 0
+// inView are the texts that a reader sees.
+func (r *docReader) inView() map[string]bool {
+	seen := map[string]bool{}
+	for _, at := range r.tt.AccessAll() {
+		if at.Bounds.H > 0 && at.Bounds.W > 0 {
+			seen[at.Name] = true
+		}
+	}
+	return seen
 }
 
 func TestDocTranslationAsksForLittleAtATime(t *testing.T) {
@@ -238,9 +239,12 @@ func TestDocTranslationAsksForLittleAtATime(t *testing.T) {
 				t.Fatalf("%d requests at once", n)
 			}
 			// All of what is in view comes before anything after it.
-			first := r.h.translations[0].req.Pieces
+			first, seen := r.h.translations[0].req.Pieces, r.inView()
+			if !seen["Section 1"] || seen["Section 15"] {
+				t.Fatalf("the reader sees %v", seen)
+			}
 			for i := 1; i <= sections; i++ {
-				if r.inView(fmt.Sprintf("Section %d", i)) && !slices.Contains(first, fmt.Sprintf("Section %d", i)) {
+				if seen[fmt.Sprintf("Section %d", i)] && !slices.Contains(first, fmt.Sprintf("Section %d", i)) {
 					t.Errorf("section %d is in view but not in the first request %q", i, first)
 				}
 			}
@@ -256,9 +260,9 @@ func TestDocTranslationAsksForLittleAtATime(t *testing.T) {
 				t.Errorf("asked for %d pieces for a reader who stays at the top", asked)
 			}
 
-			scroll := &r.fp.mdView.mdScroll
+			scroll := r.fp.mdView.mdScroll
 			for range 40 {
-				scroll.Y += scroll.MaxY / 40
+				scroll.ScrollTo(0, scroll.Y()+scroll.MaxY()/40)
 				r.frames(1)
 			}
 			if got := r.takeAsked(false); len(got) != 0 {
@@ -297,7 +301,7 @@ func TestDocTranslationTakesALongTableByItsRows(t *testing.T) {
 				if only {
 					r.click("Translation Only")
 				}
-				if !r.inView("Entry 1.") {
+				if !r.inView()["Entry 1."] {
 					t.Fatal("the table is not in view")
 				}
 				asked := 0
@@ -307,8 +311,9 @@ func TestDocTranslationTakesALongTableByItsRows(t *testing.T) {
 						asked += len(r.takeAsked(true))
 						r.frames(15)
 					}
+					seen := r.inView()
 					for i := range rows {
-						if r.inView(fmt.Sprintf("Entry %d.", i)) {
+						if seen[fmt.Sprintf("Entry %d.", i)] {
 							t.Errorf("at %.2f: row %d is in view without a translation", share, i)
 						}
 					}
@@ -338,7 +343,7 @@ func TestDocTranslationTakesTheOutlineAsItShows(t *testing.T) {
 	if got := headings(); !r.shows("译 Section 11") || len(got) > 20 {
 		t.Errorf("the open outline asked for %q", got)
 	}
-	r.fp.outline.scroll.Y = r.fp.outline.scroll.MaxY
+	r.fp.outline.scroll.ScrollTo(0, r.fp.outline.scroll.MaxY())
 	if got := headings(); !slices.Contains(got, "Section 150") || slices.Contains(got, "Section 80") {
 		t.Errorf("at the end of the outline asked for %q", got)
 	}
@@ -348,8 +353,8 @@ func TestDocTranslationKeepsTheReadersPlace(t *testing.T) {
 	for _, sections := range []int{15, 60} {
 		t.Run(fmt.Sprintf("%d sections", sections), func(t *testing.T) {
 			r := openDoc(t, longDoc(sections), 600)
-			scroll := &r.fp.mdView.mdScroll
-			scroll.Y = scroll.MaxY / 2
+			scroll := r.fp.mdView.mdScroll
+			scroll.ScrollTo(0, scroll.MaxY()/2)
 			r.frames(4)
 			// The first section heading below the top edge.
 			text, before := "", float32(0)
@@ -361,6 +366,7 @@ func TestDocTranslationKeepsTheReadersPlace(t *testing.T) {
 			if text == "" {
 				t.Fatal("no heading on screen")
 			}
+			start := before
 			// The strip under the toolbar takes some room of its own.
 			moved := func(step string, most float32) {
 				t.Helper()
@@ -374,10 +380,10 @@ func TestDocTranslationKeepsTheReadersPlace(t *testing.T) {
 			r.takeAsked(true)
 			r.frames(10)
 			moved("translations coming in", 60)
-			before = r.top(text)
 			r.click("Show Original")
 			r.frames(6)
-			moved("turning it off", 120)
+			before = start
+			moved("turning it on and off", 1)
 		})
 	}
 }
@@ -386,7 +392,7 @@ func TestDocTranslationJumpsToAHeadingInALongDocument(t *testing.T) {
 	r := openDoc(t, longDoc(60), 600)
 	r.click("Translate")
 	r.takeAsked(true)
-	r.ex.jumpToOutlineItem(r.fp, mdOutlineItem{slug: "section-40"})
+	r.tt.set(func() { r.fp.goToHeading(mdOutlineItem{slug: "section-40"}) })
 	r.frames(6)
 	r.takeAsked(true)
 	r.frames(10)
@@ -398,10 +404,12 @@ func TestDocTranslationJumpsToAHeadingInALongDocument(t *testing.T) {
 func TestDocTranslationStopsOnAnErrorUntilRetried(t *testing.T) {
 	r := openDoc(t, longDoc(15), 600)
 	r.click("Translate")
-	for _, req := range r.h.translations {
-		req.done(nil, "no backend")
-	}
-	r.h.translations = nil
+	r.tt.set(func() {
+		for _, req := range r.h.translations {
+			req.done(nil, "no backend")
+		}
+		r.h.translations = nil
+	})
 	r.frames(5)
 	if len(r.h.translations) != 0 || !r.shows("no backend") {
 		t.Fatalf("after an error: %d more requests, screen %q", len(r.h.translations), r.tt.Texts())
@@ -417,10 +425,12 @@ func TestDocTranslationStopsOnAnErrorUntilRetried(t *testing.T) {
 	for i, piece := range req.req.Pieces[1:] {
 		out[i+1] = "译 " + piece
 	}
-	req.done(out, "")
-	for r.fp.translation.asking > 0 {
-		r.fp.translation.asking--
-	}
+	r.tt.set(func() {
+		req.done(out, "")
+		for r.fp.translation.asking > 0 {
+			r.fp.translation.asking--
+		}
+	})
 	r.frames(3)
 	if !r.shows("1 part not translated") {
 		t.Errorf("a missing piece is not mentioned: %q", r.tt.Texts())
@@ -462,7 +472,7 @@ func TestDocTranslationAsksAgainOnlyForWhatChanged(t *testing.T) {
 		t.Errorf("back at an English file asked for %q", got)
 	}
 	last := r.fp.translation.ctx
-	r.ex.DestroyFilePreviewPane("fp-1")
+	r.tt.set(func() { r.ex.DestroyFilePreviewPane("fp-1") })
 	if last.Err() == nil {
 		t.Error("the closed tab is still being translated")
 	}

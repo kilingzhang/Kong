@@ -1,9 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,13 +114,13 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 		sv.IndexRenderItem(it)
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1280, 760)
+	tt := testpreview.NewTester(t, a.inWindow(), 1280, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	if !tt.HasText("Workflow · Release Check") {
 		t.Fatalf("expected workflow title on parent timeline, texts=%v", tt.Texts())
 	}
@@ -246,7 +246,7 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 				{ID: "m-a", TurnID: "t-m", Kind: "assistant", Text: "Found zero blockers.", Status: "completed"},
 			}
 
-			tt := testpreview.NewTester(t, a.view, 1440, 820)
+			tt := testpreview.NewTester(t, a.inWindow(), 1440, 820)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			a.chatCtrl().BindActivePaneToSession(root.ID)
 			parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -257,7 +257,7 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			tx := a.msg()
+			tx := a.tx()
 			if !tt.HasText(tx.AgentWorkflowLabel()) || !tt.HasText("Inspect") || !tt.HasText("CodeScanner") || !tt.HasText("TestRunner") {
 				t.Fatalf("expected workflow badge, phases, and members in opening block, texts=%v", tt.Texts())
 			}
@@ -377,13 +377,13 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Running workflow checks."},
 	}
 
-	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt := testpreview.NewTester(t, a.inWindow(), 1360, 840)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(root.ID)
 	tt.Frame()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	if !tt.HasText("Workflow · Schema Check") || !tt.HasText("Validate") || !tt.HasText("MigrationLint") {
 		t.Fatalf("expected active workflow lineage tree expanded with phase and member, texts=%v", tt.Texts())
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -16,7 +17,7 @@ func TestBrowserSplitFindAndAddressShortcuts(t *testing.T) {
 	tt.Frame()
 
 	chatID := a.layout.ActiveWindow().FocusedBlockID
-	surfID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindBrowser, "https://example.com/docs")
+	surfID := a.wsCtrl().OpenRightPanelSurface(chatID, workspace.RPKindBrowser, "https://example.com/docs")
 	if surfID == "" {
 		t.Fatal("expected a browser tab to open")
 	}

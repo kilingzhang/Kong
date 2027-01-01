@@ -1,13 +1,16 @@
 package settings
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
-	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -17,50 +20,59 @@ type ArchivedThreadGroup struct {
 	Sessions []agentproto.Session
 }
 
-type ArchiveCacheState struct {
-	Valid          bool
-	IndexRev       uint64
-	ArchCount      int
-	ArchFirstID    string
-	ArchLastID     string
-	ProjCount      int
-	Query          string
-	Locale         string
-	TargetServerID string
-	All            []agentproto.Session
-	Filtered       []agentproto.Session
-	Groups         []ArchivedThreadGroup
+// archiveLists are the archived chats of a computer as the page shows them,
+// made anew when what they are made of changes.
+type archiveLists struct {
+	of            archiveSource
+	all, filtered []agentproto.Session
+	ids           []string // of the filtered ones
+	groups        []ArchivedThreadGroup
 }
 
-func (s *Controller) archiveSettingsSessions() []agentproto.Session {
-	target := s.EffectiveSettingsTarget()
-	filterRemote := target != kit.LocalServerID
-	filterLocal := target == kit.LocalServerID && s.host.HasRemoteHosts()
+type archiveSource struct {
+	revision, changes     uint64
+	threads, projects     int
+	firstID, lastID       string
+	query, locale, target string
+}
+
+func (s *Controller) archive(target string) *archiveLists {
+	revision, archived, projects := s.host.ArchivedSessionsIndex()
+	of := archiveSource{
+		revision: revision, changes: s.archiveChanges, threads: len(archived), projects: projects,
+		query: s.ArchiveFilter.Query, locale: s.host.EffectiveLocale(), target: target,
+	}
+	if len(archived) > 0 {
+		of.firstID, of.lastID = archived[0].ID, archived[len(archived)-1].ID
+	}
+	if s.archived == nil || s.archived.of != of {
+		l := &archiveLists{of: of, all: s.archivedThreads(target)}
+		l.filtered = s.archiveMatching(l.all, of.query)
+		l.groups = s.archiveGroups(l.filtered)
+		l.ids = make([]string, len(l.filtered))
+		for i := range l.filtered {
+			l.ids[i] = l.filtered[i].ID
+		}
+		s.archived = l
+	}
+	return s.archived
+}
+
+func (s *Controller) archivedThreads(target string) []agentproto.Session {
+	everywhere := target == kit.LocalServerID && !s.host.HasRemoteHosts()
 	active, archived := s.host.AllSessionsIndex()
 	hasRow := agentproto.ArchiveRows(active, archived)
 	out := make([]agentproto.Session, 0, len(archived))
 	for i := range archived {
-		sess := archived[i]
 		if !hasRow(&archived[i]) {
 			continue
 		}
-		if filterRemote || filterLocal {
-			sid, _ := kit.SplitServerEntityID(sess.ID)
-			if sid != target {
-				continue
-			}
+		if sid, _ := kit.SplitServerEntityID(archived[i].ID); everywhere || sid == target {
+			out = append(out, archived[i])
 		}
-		out = append(out, sess)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		left, right := archivedSessionTime(out[i]), archivedSessionTime(out[j])
-		if left != right {
-			return left > right
-		}
-		if out[i].UpdatedAt != out[j].UpdatedAt {
-			return out[i].UpdatedAt > out[j].UpdatedAt
-		}
-		return out[i].ID < out[j].ID
+	slices.SortStableFunc(out, func(a, b agentproto.Session) int {
+		return cmp.Or(cmp.Compare(archivedSessionTime(b), archivedSessionTime(a)), cmp.Compare(b.UpdatedAt, a.UpdatedAt), strings.Compare(a.ID, b.ID))
 	})
 	return out
 }
@@ -72,17 +84,18 @@ func archivedSessionTime(sess agentproto.Session) int64 {
 	return sess.UpdatedAt
 }
 
-func (s *Controller) archiveSettingsFilteredSessions(sessions []agentproto.Session, query string, tx locales.Messages) []agentproto.Session {
+func (s *Controller) archiveMatching(sessions []agentproto.Session, query string) []agentproto.Session {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return sessions
 	}
+	tx := s.host.Tx()
 	out := make([]agentproto.Session, 0, len(sessions))
 	for _, sess := range sessions {
 		projectName := ""
 		projectRoot := ""
 		if proj, ok := s.host.FindProject(sess.ProjectID); ok {
-			projectName = s.host.ProjectDisplayName(tx, proj)
+			projectName = kit.ProjectDisplayName(tx, proj)
 			projectRoot = proj.RootPath
 		}
 		serverName := ""
@@ -109,7 +122,8 @@ func (s *Controller) archiveSettingsFilteredSessions(sessions []agentproto.Sessi
 	return out
 }
 
-func (s *Controller) archiveSettingsGroups(sessions []agentproto.Session, tx locales.Messages) []ArchivedThreadGroup {
+func (s *Controller) archiveGroups(sessions []agentproto.Session) []ArchivedThreadGroup {
+	tx := s.host.Tx()
 	groups := make([]ArchivedThreadGroup, 0, 4)
 	index := make(map[string]int, 4)
 	for _, sess := range sessions {
@@ -121,7 +135,7 @@ func (s *Controller) archiveSettingsGroups(sessions []agentproto.Session, tx loc
 		if !ok {
 			name := tx.ArchiveNoProject()
 			if proj, found := s.host.FindProject(sess.ProjectID); found {
-				name = s.host.ProjectDisplayName(tx, proj)
+				name = kit.ProjectDisplayName(tx, proj)
 			}
 			groupIndex = len(groups)
 			index[key] = groupIndex
@@ -132,354 +146,164 @@ func (s *Controller) archiveSettingsGroups(sessions []agentproto.Session, tx loc
 	return groups
 }
 
-func archiveSettingsSelectedIDs(sessions []agentproto.Session, selected map[string]bool) []string {
-	out := make([]string, 0, len(selected))
-	for _, sess := range sessions {
-		if selected[sess.ID] {
-			out = append(out, sess.ID)
+// archiveSettingsSubpage lists the archived chats, by project.
+func (s *page) archiveSettingsSubpage(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	st := &s.ArchiveFilter
+	live.Ask(func() string {
+		if s.host.HasControlBackendFor(s.target) {
+			return s.target
 		}
-	}
-	return out
-}
-
-func (s *Controller) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	if s.ArchiveFilter.Selected == nil {
-		s.ArchiveFilter.Selected = map[string]bool{}
-	}
-	s.host.EnsureArchivedSessionsLoadedAsync(s.EffectiveSettingsTarget())
-	all, filtered, groups := s.archiveSettingsCachedLists(c, tx, s.ArchiveFilter.Query)
-	kit.SettingsHeading(c, p, tx.ArchiveHeading(), true)
-	if len(all) == 0 {
-		s.ArchiveFilter.Selected = map[string]bool{}
-		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint(), true)
-		return
-	}
-
-	ui.Row(c.Key("archive-settings-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).
-		Margin(0, 0, 10, 0).Children(func() {
-		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
-		kit.SettingsTextField(c, "archive-settings-search", &s.ArchiveFilter.Query,
-			tx.ArchiveSearchLabel(), tx.ArchiveSearchPlaceholder(), 0).Grow(1)
-		if s.ArchiveFilter.Query != "" {
-			clear := kit.SettingsIconButton(c, "archive-settings-search-clear", p, tx.ArchiveClearSearch(), kit.CloseIcon)
-			clear.OnClick(func() {
-				s.ArchiveFilter.Query = ""
-				s.ArchiveFilter.Selected = map[string]bool{}
-				s.host.InvalidateAllWindows()
+		return ""
+	}, s.host.EnsureArchivedSessionsLoadedAsync)
+	kit.SettingsHeading(p, tx.ArchiveHeading(), true)
+	live.Show(func() bool { return len(s.archive(s.target).all) == 0 }, func() {
+		archiveSettingsEmptyCard(p, card, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint(), true)
+	}, func() {
+		threadSearch{
+			key: "archive-settings-search", label: tx.ArchiveSearchLabel(), hint: tx.ArchiveSearchPlaceholder(), clear: tx.ArchiveClearSearch(),
+			query: &st.Query, changed: func() { st.Selected.keep(s.archive(s.target).ids) },
+		}.show(p)
+		live.Show(func() bool { return len(s.archive(s.target).filtered) == 0 }, func() {
+			archiveSettingsEmptyCard(p, card, tx.ArchiveNoMatches(), tx.ArchiveNoMatchesHint(), false)
+		}, func() {
+			s.archiveActions(p)
+			live.Each(func() []ArchivedThreadGroup { return s.archive(s.target).groups }, func(g ArchivedThreadGroup) string { return g.Key }, func(key string, group func() ArchivedThreadGroup) {
+				s.archiveGroup(p, card, key, group)
 			})
-		}
-	})
-
-	if len(s.ArchiveFilter.Selected) > 0 {
-		visible := make(map[string]bool, len(filtered))
-		for _, sess := range filtered {
-			visible[sess.ID] = true
-		}
-		for id := range s.ArchiveFilter.Selected {
-			if !visible[id] {
-				delete(s.ArchiveFilter.Selected, id)
-			}
-		}
-	}
-
-	if len(filtered) > 0 {
-		s.archiveSettingsActions(c, p, tx, filtered)
-	}
-	if len(filtered) == 0 {
-		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoMatches(), tx.ArchiveNoMatchesHint(), false)
-		return
-	}
-
-	scrollY := s.PageScroll().Y
-	viewH := float32(680)
-	if wh := s.host.Viewport().WindowH; wh > 0 {
-		viewH = wh
-	}
-	sectionY := float32(120)
-	for _, group := range groups {
-		sectionY = s.archiveSettingsGroupVirtual(c, archiveSettingsGroupArgs{
-			p: p, card: card, tx: tx, group: group,
-			scrollY: scrollY, viewH: viewH, sectionY: sectionY,
 		})
-	}
+	})
 }
 
-func (s *Controller) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, query string) (all, filtered []agentproto.Session, groups []ArchivedThreadGroup) {
-	rev, arch, projCount := s.host.ArchivedSessionsIndex()
-	firstID, lastID := "", ""
-	if len(arch) > 0 {
-		firstID = arch[0].ID
-		lastID = arch[len(arch)-1].ID
-	}
-	loc := s.host.EffectiveLocale(c)
-	target := s.EffectiveSettingsTarget()
-	cache := &s.ArchiveCache
-	if cache.Valid &&
-		cache.IndexRev == rev &&
-		cache.ArchCount == len(arch) &&
-		cache.ArchFirstID == firstID &&
-		cache.ArchLastID == lastID &&
-		cache.ProjCount == projCount &&
-		cache.Query == query &&
-		cache.Locale == loc &&
-		cache.TargetServerID == target {
-		return cache.All, cache.Filtered, cache.Groups
-	}
-	all = s.archiveSettingsSessions()
-	filtered = s.archiveSettingsFilteredSessions(all, query, tx)
-	groups = s.archiveSettingsGroups(filtered, tx)
-	*cache = ArchiveCacheState{
-		Valid:          true,
-		IndexRev:       rev,
-		ArchCount:      len(arch),
-		ArchFirstID:    firstID,
-		ArchLastID:     lastID,
-		ProjCount:      projCount,
-		Query:          query,
-		Locale:         loc,
-		TargetServerID: target,
-		All:            all,
-		Filtered:       filtered,
-		Groups:         groups,
-	}
-	return all, filtered, groups
-}
-
-func (s *Controller) archiveAutoSettledRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	prefDoc := s.host.Prefs()
-	curVal := agentproto.NormalizeAutoArchiveSettledAfter(prefDoc.Archive.AutoArchiveSettledAfter)
-	prefDoc.Archive.AutoArchiveSettledAfter = curVal
-	options := []kit.SelectOption{
-		{Value: agentproto.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
-		{Value: agentproto.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
-		{Value: agentproto.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
-		{Value: agentproto.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
-	}
-	kit.SettingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
-		kit.SettingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
-			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
-			prefDoc.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(curVal)
+func (s *page) archiveAutoSettledRow(p kit.Palette, tx locales.Messages) {
+	after := &s.host.Prefs().Archive.AutoArchiveSettledAfter
+	kit.SettingsRow(p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
+		pick("archive-auto-settled-after", tx.ArchiveAutoSettledLabel(), func() string { return agentproto.NormalizeAutoArchiveSettledAfter(*after) }, func() []kit.SelectOption {
+			return []kit.SelectOption{
+				{Value: agentproto.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
+				{Value: agentproto.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
+				{Value: agentproto.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
+				{Value: agentproto.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
+			}
+		}, func(chosen string) {
+			*after = chosen
 			s.host.PreferencesChanged()
 			s.host.SyncAgentArchivePolicySettings()
+		}).Style(style.MinWidth(140))
+	})
+}
+
+// archiveActions are what the ticked chats can be told to do, all at once.
+func (s *page) archiveActions(p kit.Palette) {
+	tx := s.host.Tx()
+	st := &s.ArchiveFilter
+	ids := func() []string { return s.archive(s.target).ids }
+	picked := func() []string { return st.Selected.of(ids()) }
+	count := live.Memo(func() int { return len(picked()) })
+	ui.Row().Key("archive-settings-actions").Style(style.Width(style.Fill), style.MinHeight(30), style.Gap(8), style.Margin(0, 0, 12, 0)).Children(func() {
+		st.Selected.all("archive-settings-select-all", tx.ArchiveSelectAll(), p, ids)
+		ui.Text(live.Of(func() string { return tx.ArchiveSelectionSummary(count(), len(ids())) })).
+			Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true))
+		ui.Box().Style(style.Grow(1))
+		ui.Show(func() bool { return count() > 0 }, func() {
+			kit.SettingsButton("archive-settings-clear-selection", p, tx.ArchiveClearSelection()).OnClick(func() { st.Selected = nil })
+			kit.SettingsButton("archive-settings-restore-selected", p, func() string { return tx.ArchiveRestoreSelected(count()) }).
+				OnClick(func() { s.archiveRestoreIDs(picked()) })
+			kit.SettingsDangerButton("archive-settings-delete-selected", p, func() string { return tx.ArchiveDeleteSelected(count()) }).
+				OnClick(func() { s.archiveRequestDelete(picked()) })
 		})
 	})
 }
 
-func (s *Controller) archiveSettingsActions(c *ui.Context, p kit.Palette, tx locales.Messages, visible []agentproto.Session) {
-	selected := archiveSettingsSelectedIDs(visible, s.ArchiveFilter.Selected)
-	allSelected := len(visible) > 0 && len(selected) == len(visible)
-	checked := allSelected
-	ui.Row(c.Key("archive-settings-actions")).FillWidth().MinHeight(30).Gap(8).
-		AlignItems(ui.Center).Margin(0, 0, 12, 0).Children(func() {
-		selectAll := kit.SettingsCheckbox(c, "archive-settings-select-all", &checked, tx.ArchiveSelectAll(), p)
-		if selectAll.Changed() {
-			if checked {
-				for _, sess := range visible {
-					s.ArchiveFilter.Selected[sess.ID] = true
-				}
-			} else {
-				for _, sess := range visible {
-					delete(s.ArchiveFilter.Selected, sess.ID)
-				}
-			}
-		}
-		ui.Text(c, tx.ArchiveSelectionSummary(len(selected), len(visible))).
-			FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
-		ui.Box(c).Grow(1)
-		if len(selected) == 0 {
-			return
-		}
-		kit.SettingsButton(c, "archive-settings-clear-selection", p, tx.ArchiveClearSelection()).
-			OnClick(func() {
-				s.ArchiveFilter.Selected = map[string]bool{}
-				s.host.InvalidateAllWindows()
-			})
-		kit.SettingsButton(c, "archive-settings-restore-selected", p, tx.ArchiveRestoreSelected(len(selected))).
-			OnClick(func() {
-				s.archiveRestoreIDs(archiveSettingsSelectedIDs(visible, s.ArchiveFilter.Selected))
-			})
-		kit.SettingsDangerButton(c, "archive-settings-delete-selected", p, tx.ArchiveDeleteSelected(len(selected))).
-			OnClick(func() {
-				s.archiveRequestDelete(archiveSettingsSelectedIDs(visible, s.ArchiveFilter.Selected))
-			})
-	})
-}
-
-type archiveSettingsGroupArgs struct {
-	p        kit.Palette
-	card     ui.Color
-	tx       locales.Messages
-	group    ArchivedThreadGroup
-	scrollY  float32
-	viewH    float32
-	sectionY float32
-}
-
-func (s *Controller) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGroupArgs) float32 {
-	p, card, tx, group, scrollY, viewH, sectionY :=
-		args.p, args.card, args.tx, args.group, args.scrollY, args.viewH, args.sectionY
-	t := c.Theme()
-	ui.Row(c.Key("archive-settings-project-"+group.Key)).FillWidth().MinHeight(30).Gap(8).
-		AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
-		s.host.RenderProjectMonogram(c, ProjectMonogramOpts{Dark: t.Dark, Palette: p, Name: group.Name, Size: 20, Radius: 5})
-		ui.Text(c, group.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, tx.ArchiveThreadCount(len(group.Sessions))).FontSize(kit.FontCaption).TextColor(p.Muted).Shrink(0)
-	})
-	rowsTopY := sectionY + 38
-	const rowH = float32(52)
-	const ruleH = float32(1)
-	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(group.Sessions), max(float32(280), viewH*0.5))
-	kit.SettingsCard(c, card, func() {
-		if !virtual {
-			for i, sess := range group.Sessions {
-				if i > 0 {
-					kit.SettingsRule(c, p)
-				}
-				s.archiveSettingsRow(c, p, tx, sess)
-			}
-			return
-		}
-		if first == last {
-			if topH > 0 {
-				ui.Box(c.Key("archive-vpad-all-" + group.Key)).FillWidth().Height(topH).Shrink(0)
-			}
-			return
-		}
-		if topH > 0 {
-			ui.Box(c.Key("archive-vpad-top-" + group.Key)).FillWidth().Height(topH).Shrink(0)
-		}
-		for i := first; i < last; i++ {
-			if i > first {
-				kit.SettingsRule(c, p)
-			}
-			s.archiveSettingsRow(c, p, tx, group.Sessions[i])
-		}
-		if botH > 0 {
-			ui.Box(c.Key("archive-vpad-bot-" + group.Key)).FillWidth().Height(botH).Shrink(0)
-		}
-	})
-	ui.Box(c).Height(14)
-	groupRowsH := float32(len(group.Sessions))*rowH + float32(max(0, len(group.Sessions)-1))*ruleH
-	return rowsTopY + groupRowsH + 22
-}
-
-func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales.Messages, sess agentproto.Session) {
-	title := citation.PromptDisplayText(sess.Title)
-	agentTitle := title != ""
-	if title == "" {
-		title = tx.AgentUntitledSession()
-	}
-	titleLabel := cleanAgentLabel(title)
-	meta := s.archiveSettingsMeta(c, tx, sess)
-	row := ui.Row(c.Key("archive-settings-row-"+sess.ID)).FillWidth().MinHeight(52).
-		Padding(9, 0).Gap(10).AlignItems(ui.Center)
-	sessCopy := sess
-	s.host.AttachContextMenuLazy(c, p, row, "archive-row-actions-"+sess.ID, titleLabel, func() []ContextActionItem {
-		openIc := kit.ForwardIcon
-		restoreIc := kit.AgentUnarchiveIcon
-		copyIc := kit.CopyIcon
-		deleteIc := kit.WSTrashIcon
-		archiveItems := []ContextActionItem{
-			{Label: tx.ArchiveOpenAction(), Icon: &openIc, Run: func() { s.archiveOpenThread(sessCopy.ID) }},
-			{Label: tx.AgentUnarchiveAction(), Icon: &restoreIc, Run: func() { s.archiveRestoreIDs([]string{sessCopy.ID}) }},
-		}
-		if copyID := s.host.SessionCopyID(sessCopy); copyID != "" {
-			archiveItems = append(archiveItems, ContextActionItem{
-				Label: tx.AgentCopySessionID(), Icon: &copyIc, Run: func() { c.Services().WriteClipboard(copyID) },
-			})
-		}
-		archiveItems = append(archiveItems,
-			ContextActionItem{Separator: true},
-			ContextActionItem{Label: tx.AgentDeleteSessionPermAction(), Icon: &deleteIc, Destructive: true, Run: func() { s.archiveRequestDelete([]string{sessCopy.ID}) }},
-		)
-		return archiveItems
-	})
-	row.Children(func() {
-		checked := s.ArchiveFilter.Selected[sess.ID]
-		box := kit.SettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked, tx.ArchiveSelectThread(titleLabel), p)
-		if box.Changed() {
-			if checked {
-				s.ArchiveFilter.Selected[sess.ID] = true
-			} else {
-				delete(s.ArchiveFilter.Selected, sess.ID)
-			}
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			if agentTitle {
-				if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
-					Source: title, Title: true, FontSize: kit.FontBody, FontWeight: kit.WeightRegular,
-					MaxLines: 1, Tone: p.Text, ToneOverride: true,
-				}); ok {
-					md.Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, titleLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().
-						Ellipsis("…").Grow(1).MinWidth(0)
-				}
-			} else {
-				ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			}
-			ui.Text(c, meta).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+func (s *page) archiveGroup(p kit.Palette, card style.Color, key string, group func() ArchivedThreadGroup) {
+	tx := s.host.Tx()
+	ui.Row().Key("archive-settings-project-"+key).Style(style.Width(style.Fill), style.MinHeight(30), style.Gap(8), style.Padding(0, 0, 8, 0)).Children(func() {
+		live.From(func() string { return group().Name }, func(name string) {
+			kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: kit.IsDark(), P: p, Name: name, Size: 20, Radius: 5})
+			ui.Text(name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			kit.SettingsIconButton(c, "archive-settings-open-"+sess.ID, p, tx.ArchiveOpenThread(titleLabel), kit.ForwardIcon).
-				Tooltip(tx.ArchiveOpenAction()).OnClick(func() { s.archiveOpenThread(sess.ID) })
-			kit.SettingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p, tx.ArchiveRestoreThread(titleLabel), kit.AgentUnarchiveIcon).
-				Tooltip(tx.AgentUnarchiveAction()).OnClick(func() { s.archiveRestoreIDs([]string{sess.ID}) })
-			archiveSettingsDangerIconButton(c, "archive-settings-delete-"+sess.ID, p, tx.ArchiveDeleteThread(titleLabel), kit.WSTrashIcon).
-				Tooltip(tx.AgentDeleteSessionPermAction()).OnClick(func() { s.archiveRequestDelete([]string{sess.ID}) })
+		ui.Text(live.Of(func() string { return tx.ArchiveThreadCount(len(group().Sessions)) })).
+			Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted), style.NoShrink(true))
+	})
+	kit.SettingsCard(card, func() {
+		threadRows(p, func() []agentproto.Session { return group().Sessions }, func(sess agentproto.Session) string { return sess.ID }, func(id string, sess func() agentproto.Session) {
+			s.archiveRow(p, id, sess)
+		})
+	})
+	ui.Box().Style(style.Height(14))
+}
+
+func (s *page) archiveRow(p kit.Palette, id string, sess func() agentproto.Session) {
+	tx, c := s.host.Tx(), ui.Current()
+	live.From(func() string { return sess().Title }, func(title string) {
+		name := s.threadName(title)
+		row := ui.Row().Key("archive-settings-row-"+id).Style(style.Width(style.Fill), style.MinHeight(52), style.Padding(9, 0), style.Gap(10))
+		s.host.AttachAdaptiveContextMenuLazy(p, row, "archive-row-actions-"+id, name, func() []kit.ActionSheetItem {
+			items := []kit.ActionSheetItem{
+				{Label: tx.ArchiveOpenAction(), Icon: &kit.ForwardIcon, Run: func() { s.archiveOpenThread(id) }},
+				{Label: tx.AgentUnarchiveAction(), Icon: &kit.AgentUnarchiveIcon, Run: func() { s.archiveRestoreIDs([]string{id}) }},
+			}
+			if copied := s.host.SessionCopyID(sess()); copied != "" {
+				items = append(items, kit.ActionSheetItem{Label: tx.AgentCopySessionID(), Icon: &kit.CopyIcon, Run: func() { c.WriteClipboard(copied) }})
+			}
+			return append(items, kit.ActionSheetItem{Separator: true},
+				kit.ActionSheetItem{Label: tx.AgentDeleteSessionPermAction(), Icon: &kit.WSTrashIcon, Destructive: true, Run: func() { s.archiveRequestDelete([]string{id}) }})
+		})
+		row.Children(func() {
+			s.ArchiveFilter.Selected.tick("archive-settings-check-"+id, tx.ArchiveSelectThread(name), p, id)
+			s.threadLines(p, title, func() string { return s.archivedWhen(tx, c, sess()) }).Style(style.Grow(1))
+			ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
+				kit.SettingsIconButton("archive-settings-open-"+id, p, tx.ArchiveOpenThread(name), kit.ForwardIcon).
+					Tooltip(tx.ArchiveOpenAction()).OnClick(func() { s.archiveOpenThread(id) })
+				kit.SettingsIconButton("archive-settings-unarchive-"+id, p, tx.ArchiveRestoreThread(name), kit.AgentUnarchiveIcon).
+					Tooltip(tx.AgentUnarchiveAction()).OnClick(func() { s.archiveRestoreIDs([]string{id}) })
+				archiveDeleteButton("archive-settings-delete-"+id, p, tx.ArchiveDeleteThread(name)).
+					Tooltip(tx.AgentDeleteSessionPermAction()).OnClick(func() { s.archiveRequestDelete([]string{id}) })
+			})
 		})
 	})
 }
 
-func (s *Controller) archiveSettingsMeta(c *ui.Context, tx locales.Messages, sess agentproto.Session) string {
-	archived := kit.FormatRelativeAge(tx, c.Now(), archivedSessionTime(sess))
-	meta := tx.ArchiveRowArchived(archived)
+// archivedWhen says when a chat was archived and begun, and on which computer.
+func (s *Controller) archivedWhen(tx locales.Messages, c *ui.Context, sess agentproto.Session) string {
+	said := kit.FormatRelativeAge(tx, c.Now(), archivedSessionTime(sess))
 	if sess.CreatedAt > 0 {
-		meta = tx.ArchiveRowMeta(archived, kit.FormatRelativeAge(tx, c.Now(), sess.CreatedAt))
+		said = tx.ArchiveRowMeta(said, kit.FormatRelativeAge(tx, c.Now(), sess.CreatedAt))
+	} else {
+		said = tx.ArchiveRowArchived(said)
 	}
 	if sid, _ := kit.SplitServerEntityID(sess.ID); sid != kit.LocalServerID {
 		if label := strings.TrimSpace(s.host.ServerLabel(sid)); label != "" {
-			meta = label + " · " + meta
+			return label + " · " + said
 		}
 	}
-	return meta
+	return said
 }
 
 // archiveSettingsEmptyCard stands in place of the list. An archive without a
 // chat has the planet; a search that finds nothing says so in words alone.
-func archiveSettingsEmptyCard(c *ui.Context, p kit.Palette, card ui.Color, title, detail string, planet bool) {
-	kit.SettingsCard(c, card, func() {
-		ui.Column(c.Key("archive-settings-empty")).FillWidth().Padding(22, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+func archiveSettingsEmptyCard(p kit.Palette, card style.Color, title, detail string, planet bool) {
+	kit.SettingsCard(card, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(22, 8), style.Gap(4), style.Align(style.Center)).Children(func() {
 			if planet {
-				kit.RenderEmptyMark(c, p).Margin(0, 0, 6, 0)
+				kit.RenderEmptyMark(p).Style(style.Margin(0, 0, 6, 0))
 			}
-			ui.Text(c, title).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
-			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(400)
+			ui.Text(title).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.TextAlign(style.Center))
+			ui.Text(detail).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.TextAlign(style.Center), style.MaxWidth(400))
 		})
 	})
 }
 
-func archiveSettingsDangerIconButton(c *ui.Context, key string, p kit.Palette, label string, icon kit.IconRef) ui.Element {
-	sz := kit.WorkspaceControlSize(c, 26)
-	r := float32(7)
-	if kit.UsesTouchControls(c) {
-		sz = max(sz, 38)
-		r = 9
+func archiveDeleteButton(key string, p kit.Palette, label string) ui.Element {
+	size, radius := kit.WorkspaceControlSize(26), float32(7)
+	if kit.UsesTouchControls() {
+		size, radius = max(size, 38), 9
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Size(sz, sz).Radius(r).Center().Shrink(0)
-	fill := p.Danger.Alpha(.08)
-	border := p.Danger.Alpha(.20)
-	if b.Pressed() {
-		fill = p.Danger.Alpha(.24)
-	} else if kit.TouchHover(c, b) {
-		fill = p.Danger.Alpha(.16)
-	}
-	b.Background(fill).Border(1, border)
-	kit.ApplyTouchPressScale(c, b, 0.93, kit.MotionContextDisabled(c))
-	b.Children(func() { icon.StandardView(c, p.Danger) })
-	return b
+	b := ui.ButtonBase().Key(key).Label(label).Style(style.Width(size), style.Height(size), style.Radius(radius), style.NoShrink(true),
+		style.TextColor(p.Danger), style.BorderWidth(1), style.BorderColor(p.Danger.Alpha(.20)), style.Background(p.Danger.Alpha(.08)),
+		kit.Hovered(style.Background(p.Danger.Alpha(.16))), style.Pressed(style.Background(p.Danger.Alpha(.24))))
+	kit.ApplyTouchPressScale(b, .93, kit.MotionContextDisabled())
+	return b.Children(func() { kit.WSTrashIcon.StandardView(style.Color{}) })
 }
 
 func archiveSettingsUniqueIDs(sessionIDs []string) []string {
@@ -500,9 +324,7 @@ func (s *Controller) archiveRestoreCommit(sessionIDs []string) {
 	if len(ids) == 0 {
 		return
 	}
-	for _, id := range ids {
-		delete(s.ArchiveFilter.Selected, id)
-	}
+	s.ArchiveFilter.Selected.drop(ids...)
 	s.host.UnarchiveSessions(ids)
 }
 
@@ -526,78 +348,47 @@ func (s *Controller) archiveRestoreIDs(sessionIDs []string) {
 	s.archiveRestoreCommit(ids)
 }
 
-func (s *Controller) archiveRestoreConfirmation(c *ui.Context, p kit.Palette) {
-	tx := s.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	cancel := func() {
-		s.ArchiveFilter.Restore = ArchiveRestorePrompt{}
-	}
-	kit.DialogBase(c.Key("archive-restore-family-confirm"), &s.ArchiveFilter.Restore.Open, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
-		shadowAlpha := float32(.24)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			scrimAlpha = .56
-			shadowAlpha = .52
-			borderAlpha = .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if s.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
-			Key: "archive-restore-family-confirm", Sheet: sheet, Open: &s.ArchiveFilter.Restore.Open, OnDismiss: cancel, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
-		}) {
-			return
-		}
-		parentID := s.ArchiveFilter.Restore.ParentID
-		familyIDs := append([]string(nil), s.ArchiveFilter.Restore.FamilyIDs...)
-		childCount := max(1, len(familyIDs)-1)
-		title := parentID
-		_, archived, _ := s.host.ArchivedSessionsIndex()
-		for _, sess := range archived {
-			if sess.ID == parentID {
-				if trimmed := strings.TrimSpace(sess.Title); trimmed != "" {
-					title = cleanAgentLabel(trimmed)
+// archiveRestoreConfirmation asks whether the chats that belong to the one that
+// comes back come with it.
+func (s *Controller) archiveRestoreConfirmation(p kit.Palette) {
+	tx := s.host.Tx()
+	restore := &s.ArchiveFilter.Restore
+	cancel := func() { *restore = ArchiveRestorePrompt{} }
+	question{
+		key: "archive-restore-family-confirm", width: 440, open: live.Field(func() *bool { return &restore.Open }), shut: cancel,
+		words: func() (string, string) {
+			title, others := restore.ParentID, max(1, len(restore.FamilyIDs)-1)
+			_, archived, _ := s.host.ArchivedSessionsIndex()
+			if i := slices.IndexFunc(archived, func(sess agentproto.Session) bool { return sess.ID == restore.ParentID }); i >= 0 {
+				if named := cleanAgentLabel(archived[i].Title); named != "" {
+					title = named
 				}
-				break
 			}
-		}
-		btnH := s.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancel)
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.ArchiveRestoreFamilyTitleNamed(title, childCount)).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.ArchiveRestoreFamilyDetail(childCount)).FontSize(kit.FontBody).TextColor(p.Muted)
-			})
-			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				kit.SettingsButton(c, "archive-restore-cancel", p, tx.ArchiveDeleteCancelAction()).
-					MinHeight(btnH).OnClick(cancel)
-				kit.SettingsButton(c, "archive-restore-only-this", p, tx.ArchiveRestoreOnlyThisAction()).
-					Grow(1).MinHeight(btnH).OnClick(func() {
-					cancel()
-					if parentID != "" {
-						s.archiveRestoreCommit([]string{parentID})
+			return tx.ArchiveRestoreFamilyTitleNamed(title, others), tx.ArchiveRestoreFamilyDetail(others)
+		},
+		answers: func(size style.Attr) {
+			restoring := func(all bool) func() {
+				return func() {
+					ids := restore.FamilyIDs
+					if !all {
+						ids = []string{restore.ParentID}
 					}
-				})
-				kit.SettingsPrimaryButton(c, "archive-restore-family", p, tx.ArchiveRestoreFamilyAction()).
-					Grow(1).MinHeight(btnH).OnClick(func() {
 					cancel()
-					s.archiveRestoreCommit(familyIDs)
-				})
-			})
-		})
-	})
+					s.archiveRestoreCommit(ids)
+				}
+			}
+			kit.SettingsButton("archive-restore-cancel", p, tx.ArchiveDeleteCancelAction()).Style(size, style.Grow(0)).OnClick(cancel)
+			kit.SettingsButton("archive-restore-only-this", p, tx.ArchiveRestoreOnlyThisAction()).Style(size).OnClick(restoring(false))
+			kit.SettingsPrimaryButton("archive-restore-family", p, tx.ArchiveRestoreFamilyAction()).Style(size).OnClick(restoring(true))
+		},
+	}.show(p)
 }
 
 func (s *Controller) archiveOpenThread(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	delete(s.ArchiveFilter.Selected, sessionID)
+	s.ArchiveFilter.Selected.drop(sessionID)
 	s.host.OpenArchivedSession(sessionID, func() {
 		s.host.BindActivePaneToSession(sessionID)
 		s.Window.InWindowOpen = false
@@ -613,78 +404,38 @@ func (s *Controller) archiveRequestDelete(sessionIDs []string) {
 		return
 	}
 	if len(ids) == 1 && s.host.SessionNeedsOrphanWorktreeConfirm(ids[0]) {
-		delete(s.ArchiveFilter.Selected, ids[0])
+		s.ArchiveFilter.Selected.drop(ids[0])
 		s.host.RequestDeleteSessionWithWorktreeCheck(ids[0])
 		return
 	}
 	s.ArchiveFilter.DeleteIDs = ids
 	s.ArchiveFilter.DeleteOpen = true
-	s.host.InvalidateAllWindows()
 }
 
-func (s *Controller) archiveDeleteConfirmation(c *ui.Context, p kit.Palette) {
-	tx := s.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	if len(s.ArchiveFilter.DeleteIDs) == 0 && s.ArchiveFilter.DeleteOpen {
-		s.ArchiveFilter.DeleteOpen = false
-	}
-	cancel := func() {
-		s.ArchiveFilter.DeleteOpen = false
-		s.ArchiveFilter.DeleteIDs = nil
-	}
-	kit.DialogBase(c.Key("archive-delete-confirmation"), &s.ArchiveFilter.DeleteOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
-		shadowAlpha := float32(.24)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			scrimAlpha = .56
-			shadowAlpha = .52
-			borderAlpha = .16
-		}
-		count := len(s.ArchiveFilter.DeleteIDs)
-		confirmTitle := tx.ArchiveDeleteConfirmTitle(count)
-		if count == 1 {
-			if sess, ok := s.host.FindSessionAny(s.ArchiveFilter.DeleteIDs[0]); ok {
-				title := strings.TrimSpace(sess.Title)
-				if title == "" {
-					title = tx.AgentUntitledSession()
+func (s *Controller) archiveDeleteConfirmation(p kit.Palette) {
+	tx := s.host.Tx()
+	st := &s.ArchiveFilter
+	cancel := func() { st.DeleteOpen, st.DeleteIDs = false, nil }
+	question{
+		key: "archive-delete-confirmation", open: live.Field(func() *bool { return &st.DeleteOpen }), shut: cancel,
+		words: func() (string, string) {
+			count := len(st.DeleteIDs)
+			title := tx.ArchiveDeleteConfirmTitle(count)
+			if count == 1 {
+				if sess, ok := s.host.FindSessionAny(st.DeleteIDs[0]); ok {
+					title = tx.ArchiveDeleteConfirmTitleNamed(s.threadName(sess.Title))
 				}
-				confirmTitle = tx.ArchiveDeleteConfirmTitleNamed(cleanAgentLabel(title))
 			}
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 360)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18,
-		})
-		if s.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
-			Key: "archive-delete-confirm", Sheet: sheet, Open: &s.ArchiveFilter.DeleteOpen, OnDismiss: cancel, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
-		}) {
-			return
-		}
-		btnH := s.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancel)
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, confirmTitle).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.ArchiveDeleteConfirmDetail(count)).FontSize(kit.FontBody).TextColor(p.Muted)
+			return title, tx.ArchiveDeleteConfirmDetail(count)
+		},
+		answers: func(size style.Attr) {
+			kit.SettingsButton("archive-delete-cancel", p, tx.ArchiveDeleteCancelAction()).Style(size).OnClick(cancel)
+			kit.SettingsDangerButton("archive-delete-confirm", p, tx.ArchiveDeleteConfirmAction()).Style(size).OnClick(func() {
+				ids := st.DeleteIDs
+				cancel()
+				st.Selected.drop(ids...)
+				s.host.DeleteSessions(ids)
 			})
-			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				kit.SettingsButton(c, "archive-delete-cancel", p, tx.ArchiveDeleteCancelAction()).
-					Grow(1).MinHeight(btnH).OnClick(cancel)
-				kit.SettingsDangerButton(c, "archive-delete-confirm", p, tx.ArchiveDeleteConfirmAction()).
-					Grow(1).MinHeight(btnH).OnClick(func() {
-					ids := append([]string(nil), s.ArchiveFilter.DeleteIDs...)
-					cancel()
-					for _, id := range ids {
-						delete(s.ArchiveFilter.Selected, id)
-					}
-					s.host.DeleteSessions(ids)
-					s.host.InvalidateAllWindows()
-				})
-			})
-		})
-	})
+		},
+	}.show(p)
 }

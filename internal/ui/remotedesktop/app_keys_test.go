@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"github.com/egoist/mygo/ui"
 	"reflect"
 	"slices"
 	"testing"
@@ -105,7 +106,7 @@ func TestPhoneRowOfAppKeys(t *testing.T) {
 	s.tt.SetInsets(59, 0, 336, 0)
 	s.draw()
 	paste := s.at("esc")
-	s.tt.Scroll(paste.X+paste.W/2, paste.Y+paste.H/2, 260, 0)
+	s.tt.Scroll(ui.Point{X: paste.X + paste.W/2, Y: paste.Y + paste.H/2}, 260, 0)
 	s.draw()
 	s.click("Reload")
 	s.types("<cmd+r>")
@@ -116,15 +117,15 @@ func TestPhoneRowOfAppKeys(t *testing.T) {
 
 func (s *phoneScene) holdKey(label string) {
 	s.t.Helper()
-	at, ok := s.tt.Access(label)
+	at, ok := s.tt.AccessNamed(label)
 	if !ok {
 		s.t.Fatalf("no %q: %v", label, s.tt.Texts())
 	}
 	x, y := at.Bounds.X+at.Bounds.W/2, at.Bounds.Y+at.Bounds.H/2
-	s.tt.FingerDown(x, y)
+	s.tt.FingerDown(ui.Point{X: x, Y: y})
 	s.tt.Advance(600 * time.Millisecond)
 	s.draw()
-	s.tt.FingerUp(x, y)
+	s.tt.FingerUp(ui.Point{X: x, Y: y})
 	s.draw()
 }
 

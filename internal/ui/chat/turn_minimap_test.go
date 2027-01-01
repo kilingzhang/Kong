@@ -1,25 +1,14 @@
 package chat
 
 import (
-	"fmt"
 	"math"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
 )
-
-type minimapTestHost struct {
-	*fakeChatHost
-	touchUI bool
-}
-
-func (h *minimapTestHost) UseTouchUI(*ui.Context) bool { return h.touchUI }
-func (h *minimapTestHost) AgentScrollGlideAnim() ui.Animation {
-	return ui.Animation{Duration: 150 * time.Millisecond}
-}
 
 func TestResolveTurnMinimapLayoutAcrossSizes(t *testing.T) {
 	cases := []struct {
@@ -237,101 +226,48 @@ func TestTurnMinimapDotVisualCompactQuietAndHoverWake(t *testing.T) {
 	}
 }
 
-func TestRenderAgentTurnMinimapContinuousHitTargetsHoverAndScrollGuard(t *testing.T) {
-	fake := newFakeChatHost()
-	ctrl, _ := newTestChatController(fake)
-	host := &minimapTestHost{fakeChatHost: fake}
-	ctrl.Host = host
-	pv := ctrl.State.EnsurePaneView("b-mini")
-	pv.MdLayout.ChatViewportBounds = ui.Rect{W: 1480, H: 800}
-	pv.turnMinimapY = []float32{0, 420, 960}
-	pv.turnMinimapLabels = []string{"First turn", "Second turn", "Third turn"}
-	pv.Scroll.MaxY = 0
-	pv.Scroll.Y = 0
-
-	view := func(c *ui.Context) {
-		p := kit.Colors(false)
-		tx := host.Tx(c)
-		ui.Box(c).Fill().Children(func() {
-			ctrl.renderAgentTurnMinimap(c, agentTurnMinimapArgs{
-				P:       p,
-				Tones:   host.AgentChatTones(c.Theme(), p),
-				Tx:      tx,
-				BlockID: "b-mini",
-				Pv:      pv,
-				ColMaxW: 1040,
-				lane:    kit.ChatCanvasLane{Left: 220, Width: 1040, InsetStart: 34, InsetEnd: 34},
-			})
-		})
-	}
-
-	tt := ui.NewTesterWith(view, 1480, 800, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
-	tt.Frame()
-
-	// Non-scrollable short conversation must not render inert minimap dots.
-	for _, info := range tt.AccessAll() {
-		if info.Name == "First turn" {
-			t.Fatalf("expected minimap hidden when conversation does not scroll (MaxY=0), got %+v", info)
+func TestTurnRailLeadsToTheTurns(t *testing.T) {
+	a := newChatWindow(t, 1480, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}, askedIn("t01", "Question 1"), answeredIn("t01", "Short."), askedIn("t02", "Question 2"))
+	dots := func() (found []ui.AccessInfo) {
+		for _, info := range a.AccessAll() {
+			if info.Role == ui.RoleButton && info.Bounds.H == turnMinimapSlotH && strings.HasPrefix(info.Name, "Question ") {
+				found = append(found, info)
+			}
 		}
+		return found
+	}
+	if got := dots(); len(got) != 0 {
+		t.Fatalf("a chat that does not scroll has dots: %+v", got)
 	}
 
-	// Once scrollable, render continuous zero-gap dot targets at dotCenterX = 220 - 148 = 72.
-	pv.Scroll.MaxY = 1200
-	pv.Scroll.Y = 900
-	tt.Frame()
-
-	var dots []ui.AccessInfo
-	for _, info := range tt.AccessAll() {
-		if info.Name == "First turn" || info.Name == "Second turn" || info.Name == "Third turn" {
-			dots = append(dots, info)
-		}
+	a = newChatWindow(t, 1480, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}, longChat(9)...)
+	found := dots()
+	if len(found) != 9 {
+		t.Fatalf("%d dots for 9 turns; access=%v", len(found), a.AccessAll())
 	}
-	if len(dots) != 3 {
-		t.Fatalf("expected 3 minimap dots, got %d; access=%v", len(dots), tt.AccessAll())
-	}
-	for i, d := range dots {
-		centerX := d.Bounds.X + d.Bounds.W/2
-		if math.Abs(float64(centerX-72)) > 0.5 || d.Bounds.H != turnMinimapSlotH {
-			t.Fatalf("dot %q bounds = %+v, want centerX=72 H=%.0f", d.Name, d.Bounds, turnMinimapSlotH)
+	// The column is 760 wide in the middle of 1480, and the dots 148 left of it.
+	for i, d := range found {
+		if center := d.Bounds.X + d.Bounds.W/2; math.Abs(float64(center-212)) > .5 {
+			t.Fatalf("dot %q stands at %.1f, want 212", d.Name, center)
 		}
 		if i > 0 {
-			prevBottom := dots[i-1].Bounds.Y + dots[i-1].Bounds.H
-			if math.Abs(float64(d.Bounds.Y-prevBottom)) > 0.5 {
-				t.Fatalf("expected zero dead-zone vertical gap between dot %d (bottom=%.1f) and dot %d (top=%.1f)", i-1, prevBottom, i, d.Bounds.Y)
+			if gap := d.Bounds.Y - found[i-1].Bounds.Y - found[i-1].Bounds.H; math.Abs(float64(gap)) > .5 {
+				t.Fatalf("there is a gap of %.1f between two dots", gap)
 			}
 		}
 	}
-
-	// Hovering over the rail and clicking the second turn jumps scroll to 420 - 18 = 402.
-	targetX := dots[1].Bounds.X + dots[1].Bounds.W/2
-	targetY := dots[1].Bounds.Y + dots[1].Bounds.H/2
-	tt.Move(targetX, targetY)
-	tt.Frame()
-	tt.ClickAt(targetX, targetY)
-	tt.Frame()
-	if pv.Scroll.Y != 402 {
-		t.Fatalf("expected click on Second turn to scroll to 402 (420-18), got %.1f", pv.Scroll.Y)
+	at := ui.Point{X: 212, Y: found[3].Bounds.Y + found[3].Bounds.H/2}
+	a.MoveTo(at)
+	a.Frame()
+	a.ClickAt(at)
+	a.settles()
+	if y := a.top("Question 4"); y < 0 || y > 60 {
+		t.Fatalf("the dot of the fourth turn left it at %.1f", y)
 	}
 
-	// Short viewport (260pt) with 40 turns must cap rendered dots to 10.
-	pv.MdLayout.ChatViewportBounds = ui.Rect{W: 1100, H: 260}
-	pv.turnMinimapY = make([]float32, 40)
-	pv.turnMinimapLabels = make([]string, 40)
-	for i := range pv.turnMinimapY {
-		pv.turnMinimapY[i] = float32(i) * 180
-		pv.turnMinimapLabels[i] = fmt.Sprintf("Turn %d", i+1)
-	}
-	tt.SetSize(1100, 260)
-	tt.Frame()
-	shortDots := 0
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton {
-			shortDots++
-		}
-	}
-	if shortDots != 10 {
-		t.Fatalf("expected 10 sampled dots at viewH=260, got %d", shortDots)
+	// A low window has room for fewer dots, which then stand for several turns.
+	a = newChatWindow(t, 1100, 260, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}, longChat(40)...)
+	if got := dots(); len(got) != 10 {
+		t.Fatalf("%d dots in a low window, want 10", len(got))
 	}
 }

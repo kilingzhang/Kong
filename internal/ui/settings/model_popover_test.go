@@ -15,8 +15,8 @@ func TestModelPopoverCloses(t *testing.T) {
 	var picker kit.ModelPickerUI
 	host := newFakeHost()
 	s := New(host)
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.RenderModelRuntimeFields(c, kit.Colors(false), s.host.Tx(c), kit.ModelRuntimeFieldsOpts{
+	tt := ui.NewTester(func() {
+		s.RenderModelRuntimeFields(kit.Colors(false), s.host.Tx(), kit.ModelRuntimeFieldsOpts{
 			Key: "test", ServerID: kit.LocalServerID, Engine: &engine, Model: &model, Effort: &effort, ServiceTier: &tier, Picker: &picker,
 		})
 	}, 600, 300)
@@ -25,7 +25,7 @@ func TestModelPopoverCloses(t *testing.T) {
 		t.Helper()
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton {
-				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				break
 			}
 		}
@@ -43,7 +43,7 @@ func TestModelPopoverCloses(t *testing.T) {
 		}
 	}
 	show()
-	*host.modelPopover.State.Open = false
+	host.modelPopover.Picker.Open = false
 	closed("Done")
 	show()
 	host.modelPopover.OnSelectModel(agentproto.EngineCodex, "gpt-6", true)

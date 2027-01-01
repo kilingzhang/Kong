@@ -5,10 +5,12 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -26,20 +28,23 @@ type todayState struct {
 	asked   time.Time // when the user last had the Bot check in
 }
 
+// askedFor is how long the button to check in rests after a press.
+const askedFor = 20 * time.Second
+
 // loadToday keeps the page up to date with the Bot.
-func (ctl *Controller) loadToday(c *ui.Context, e agentchat.BotEntry, st *pageState) {
-	want := fmt.Sprint(c.Now().Format("2006-01-02"), e.State, e.LatestAtMs, e.CheckedInAtMs, e.AttentionCount, e.UnreadCount)
+func (v *profile) loadToday() {
+	e, t := v.bot(), &v.st.today
+	want := fmt.Sprint(ui.Current().Now().Format("2006-01-02"), e.State, e.LatestAtMs, e.CheckedInAtMs, e.AttentionCount, e.UnreadCount)
 	for _, r := range e.Routines {
 		if r.LastRun != nil {
 			want += r.LastRun.ID + r.LastRun.Status
 		}
 	}
-	t := &st.today
 	if t.loading || t.have == want || e.Offline {
 		return
 	}
 	t.loading = true
-	ctl.host.Bots().TodayAsync(e.ServerID, e.ID, func(d agentproto.BotTodayResult, err error) {
+	v.ctl.host.Bots().TodayAsync(e.ServerID, e.ID, func(d agentproto.BotTodayResult, err error) {
 		t.loading, t.have, t.failed = false, want, err != nil
 		if err == nil {
 			t.data, t.loaded = d, true
@@ -72,81 +77,89 @@ func todayGist(tx locales.Messages, d agentproto.BotTodayResult) string {
 }
 
 // renderTodayPage is the whole page.
-func (ctl *Controller) renderTodayPage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	ctl.loadToday(c, e, st)
-	t := &st.today
-	d := t.data
-	section := func(key, title string, rows []agentproto.BotTodayRow) {
-		if len(rows) == 0 {
-			return
+func (v *profile) renderTodayPage() {
+	c, ctl, p, tx, t := ui.Current(), v.ctl, v.p, v.tx, &v.st.today
+	rests := func() time.Duration { return askedFor - c.Now().Sub(t.asked) }
+	live.Sync(func() {
+		v.loadToday()
+		if left := rests(); left > 0 {
+			live.Again(left)
 		}
-		pagePart{key: "bot-today-" + key, title: title, rows: true}.render(c, p, func() {
-			for i, row := range rows {
-				ctl.renderTodayEntry(c, p, tx, e, st, key+strconv.Itoa(i), row)
-			}
-		})
-	}
-	note := todayGist(tx, d)
-	if t.failed {
-		note = tx.BotsTodayFailed()
-	} else if d.Running > 0 && len(d.Waiting)+len(d.Done) > 0 {
-		note += " · " + tx.BotsTodayRunning(d.Running)
-	}
-	pageHead(c, p, "bot-today-title", tx.BotsToday(), note)
-	justAsked := c.Now().Sub(t.asked) < 20*time.Second
-	kit.ChatButton(c, "bot-today-check-in", tx.BotsCheckInNow(), false).FillWidth().Disabled(e.Offline || justAsked).OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		t.asked = c.Now()
-		ctl.checkInNow(tx, e)
 	})
-	section("waiting", tx.BotsTodayWaitingTitle(), d.Waiting)
-	parts := []struct {
-		key, title string
-		before     int // hour
-	}{{"evening", tx.BotsTodayEvening(), 24}, {"afternoon", tx.BotsTodayAfternoon(), 18}, {"morning", tx.BotsTodayMorning(), 12}}
-	for i, part := range parts {
-		from := 0
-		if i+1 < len(parts) {
-			from = parts[i+1].before
+	live.From(func() string {
+		d := t.data
+		note := todayGist(tx, d)
+		if t.failed {
+			note = tx.BotsTodayFailed()
+		} else if d.Running > 0 && len(d.Waiting)+len(d.Done) > 0 {
+			note += " · " + tx.BotsTodayRunning(d.Running)
 		}
-		var rows []agentproto.BotTodayRow
-		for _, row := range d.Done {
-			if h := time.UnixMilli(row.AtMs).Local().Hour(); h >= from && h < part.before {
-				rows = append(rows, row)
+		return note
+	}, func(note string) { pageHead(p, "bot-today-title", tx.BotsToday(), note) })
+	press(kit.ChatButton("bot-today-check-in", tx.BotsCheckInNow(), false).Style(s.Width(s.Fill)).Disabled(live.Of(func() bool { return v.away() || rests() > 0 })), func() {
+		t.asked = c.Now()
+		ctl.checkInNow(tx, v.bot())
+	})
+	live.From(func() agentproto.BotTodayResult { return t.data }, func(d agentproto.BotTodayResult) {
+		section := func(key, title string, rows []agentproto.BotTodayRow) {
+			if len(rows) == 0 {
+				return
 			}
+			pagePart{key: "bot-today-" + key, title: title, rows: true}.render(p, func() {
+				for i, row := range rows {
+					v.renderTodayEntry(key+strconv.Itoa(i), row)
+				}
+			})
 		}
-		section(part.key, part.title, rows)
-	}
-	if len(d.Quiet) > 0 {
-		ctl.renderTodayQuiet(c, p, tx, e, st)
-	}
+		section("waiting", tx.BotsTodayWaitingTitle(), d.Waiting)
+		parts := []struct {
+			key, title string
+			before     int // hour
+		}{{"evening", tx.BotsTodayEvening(), 24}, {"afternoon", tx.BotsTodayAfternoon(), 18}, {"morning", tx.BotsTodayMorning(), 12}}
+		for i, part := range parts {
+			from := 0
+			if i+1 < len(parts) {
+				from = parts[i+1].before
+			}
+			var rows []agentproto.BotTodayRow
+			for _, row := range d.Done {
+				if h := time.UnixMilli(row.AtMs).Local().Hour(); h >= from && h < part.before {
+					rows = append(rows, row)
+				}
+			}
+			section(part.key, part.title, rows)
+		}
+		if len(d.Quiet) > 0 {
+			v.renderTodayQuiet(d.Quiet)
+		}
+	})
 }
 
 // renderTodayQuiet folds what had nothing to report below a line that says how
 // much it is.
-func (ctl *Controller) renderTodayQuiet(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	t := &st.today
-	label := tx.BotsTodayQuiet(len(t.data.Quiet))
-	ui.Column(c.Key("bot-today-quiet")).FillWidth().Gap(1).Margin(-rowPad, 0).Children(func() {
-		fold := ui.ButtonBase(c.Key("bot-today-fold")).Row().AlignSelf(ui.Start).MinHeight(ctl.host.TouchControlSize(c, 28)).Padding(0, pageInset).Gap(6).Radius(9).AlignItems(ui.Center).
-			Label(label).Expanded(t.quiet)
-		icon := kit.ChevronRightIcon
-		if t.quiet {
-			icon = kit.WSChevronDownIcon
-		}
-		if fold.Pressed() || kit.TouchHover(c, fold) {
-			fold.Background(p.Hover)
-		}
+func (v *profile) renderTodayQuiet(rows []agentproto.BotTodayRow) {
+	p, t := v.p, &v.st.today
+	label := v.tx.BotsTodayQuiet(len(rows))
+	ui.Column().Key("bot-today-quiet").Style(s.Width(s.Fill), s.Gap(1), s.Margin(-rowPad, 0)).Children(func() {
+		fold := ui.ButtonBase().Key("bot-today-fold").Label(label).Expanded(live.Of(func() bool { return t.quiet })).
+			Style(s.AlignSelf(s.Start), s.MinHeight(kit.WorkspaceControlSize(28)), s.Padding(0, pageInset), s.Gap(6), s.Radius(9), s.Align(s.Center))
+		fills(fold, p.Hover, p.Hover)
 		fold.Children(func() {
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
-			icon.DrawView(c, 10, p.Tertiary, 0, true)
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true))
+			live.From(func() bool { return t.quiet }, func(open bool) {
+				icon := kit.ChevronRightIcon
+				if open {
+					icon = kit.WSChevronDownIcon
+				}
+				icon.DrawView(10, p.Tertiary, 0, true)
+			})
 		})
 		fold.OnClick(func() { t.quiet = !t.quiet })
-		if t.quiet {
-			for i, row := range t.data.Quiet {
-				ctl.renderTodayEntry(c, p, tx, e, st, "quiet"+strconv.Itoa(i), row)
+		live.Show(func() bool { return t.quiet }, func() {
+			for i, row := range rows {
+				v.renderTodayEntry("quiet"+strconv.Itoa(i), row)
 			}
-		}
+		})
 	})
 }
 
@@ -163,8 +176,9 @@ func todayTitle(tx locales.Messages, row agentproto.BotTodayRow) string {
 	return tx.BotsTodayWork()
 }
 
-func (ctl *Controller) renderTodayEntry(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, key string, row agentproto.BotTodayRow) {
-	title := todayTitle(tx, row)
+func (v *profile) renderTodayEntry(key string, row agentproto.BotTodayRow) {
+	p := v.p
+	title := todayTitle(v.tx, row)
 	icon, tone := kit.MessageIcon, p.Tertiary
 	switch row.Kind {
 	case agentproto.BotTodayRoutine:
@@ -180,38 +194,33 @@ func (ctl *Controller) renderTodayEntry(c *ui.Context, p kit.Palette, tx locales
 	case agentproto.BotReportNeedsYou:
 		tone = p.Accent
 	}
-	el := ctl.quietRow(c, p, "bot-today-row-"+key, icon, tone, func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			lineOf(c, rowLine, func() {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	el := quietRow(p, "bot-today-row-"+key, icon, tone, func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			lineOf(rowLine, func() {
+				ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				if row.AtMs > 0 {
-					ui.Text(c, time.UnixMilli(row.AtMs).Local().Format("15:04")).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine().Shrink(0)
+					ui.Text(time.UnixMilli(row.AtMs).Local().Format("15:04")).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Tertiary), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 			if row.Text != "" && row.Status != agentproto.BotReportQuiet {
-				ui.Text(c, row.Text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
+				ui.Text(row.Text).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Muted), s.MaxLines(3), s.Ellipsis("…"))
 			}
 		})
-	}).Label(title).Description(row.Text).Disabled(e.Offline)
-	kit.BindTouchClick(c, el, func() {
-		ctl.host.TouchHapticSelection(c)
-		ctl.openTodayRow(c, e, st, row)
-	})
+	}).Label(title).Description(row.Text).Disabled(live.Of(v.away))
+	press(el, func() { v.openTodayRow(row) })
 }
 
 // openTodayRow shows what a row is about: a routine's page, the user's session,
 // or the chat where it was said.
-func (ctl *Controller) openTodayRow(c *ui.Context, e agentchat.BotEntry, st *pageState, row agentproto.BotTodayRow) {
-	if row.RoutineID != "" {
-		st.showRoutine(row.RoutineID)
-		if st.openRoutine(e) >= 0 {
-			return
-		}
-		st.showRoutine("") // it is gone; the chat still has what it said
+func (v *profile) openTodayRow(row agentproto.BotTodayRow) {
+	// Of a routine that is gone, the chat still has what it said.
+	if row.RoutineID != "" && findRoutine(v.bot(), row.RoutineID) >= 0 {
+		v.st.showRoutine(row.RoutineID)
+		return
 	}
 	if row.SessionID != "" {
-		ctl.openChatAnywhere(c, row.SessionID)
-	} else if kit.IsPhoneWorkspace(c) {
-		ctl.SetProfileOpen(false) // it covers the chat
+		v.ctl.openChatAnywhere(row.SessionID)
+	} else if v.phone {
+		v.ctl.SetProfileOpen(false) // it covers the chat
 	}
 }

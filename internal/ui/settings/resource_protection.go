@@ -9,9 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -112,120 +115,143 @@ func (h *ResourceProtectionHostSettings) resetDraft() {
 	h.Draft = h.committed
 }
 
+// wanted is what the draft asks for. ok is false while it says nothing that can
+// be kept.
+func (h *ResourceProtectionHostSettings) wanted() (budget ResourceProtectionBudget, changed, ok bool) {
+	if h.Draft == h.committed {
+		limits, _ := h.effectiveBudget()
+		return limits, false, true
+	}
+	budget, ok = h.Draft.budget()
+	return budget, true, ok
+}
+
 type ResourceProtectionState struct {
 	Hosts        map[string]*ResourceProtectionHostSettings
 	DispatchMain func(func())
 }
 
-func (s *Controller) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	host := s.EffectiveSettingsTarget()
+// loadProtection asks a computer for its limits, and again once it was connected
+// to anew.
+func (s *Controller) loadProtection(host string) {
 	states := &s.ResourceProtection
-	if !s.host.HasControlBackendFor(host) {
-		kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsOffline())
+	gw, gen := s.host.GatewayKey(), s.host.ServerGenFor(host)
+	if state := states.Hosts[host]; state != nil && state.gen == gen && state.gw == gw {
 		return
 	}
-	gw := s.host.GatewayKey()
-	state := states.Hosts[host]
-	gen := s.host.ServerGenFor(host)
-	if state == nil || state.gen != gen || state.gw != gw {
-		if states.Hosts == nil {
-			states.Hosts = make(map[string]*ResourceProtectionHostSettings)
-		}
-		state = &ResourceProtectionHostSettings{gw: gw, gen: gen}
-		states.Hosts[host] = state
-		s.requestResourceProtectionSettings(host, state, nil)
+	if states.Hosts == nil {
+		states.Hosts = make(map[string]*ResourceProtectionHostSettings)
 	}
-	kit.SettingsCard(c, card, func() {
-		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
-			kit.SettingsIconButton(c, "resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), kit.RefreshIcon).
-				Disabled(state.busy).OnClick(func() { s.requestResourceProtectionSettings(host, state, nil) })
-		})
-		if !state.loaded {
-			if state.failed {
-				kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsFailed())
-			} else {
-				kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsLoading())
-			}
-			return
-		}
-		kit.SettingsRule(c, p)
-		s.renderResourceProtectionBudget(c, p, host, state)
-	})
+	state := &ResourceProtectionHostSettings{gw: gw, gen: gen}
+	states.Hosts[host] = state
+	s.requestResourceProtectionSettings(host, state, nil)
 }
 
-func (s *Controller) renderResourceProtectionBudget(c *ui.Context, p kit.Palette, host string, state *ResourceProtectionHostSettings) {
-	tx := s.host.Tx(c)
-	limits, overridden := state.effectiveBudget()
-	options := s.resourceProtectionScopeOptions(tx, host, state.policy)
-	scopeDetail := tx.ResourceProtectionSettingsDefaultDetail()
-	if state.SessionID != "" {
-		scopeDetail = tx.ResourceProtectionSettingsInherited()
-		if overridden {
-			scopeDetail = tx.ResourceProtectionSettingsOverridden()
+func (s *page) resourceProtectionSettings(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	online := live.Of(func() bool { return s.host.HasControlBackendFor(s.target) })
+	ui.Show(online, func() {
+		live.Sync(func() {
+			if online() {
+				s.loadProtection(s.target)
+			}
+		})
+		live.View(func() {
+			state := live.Which(func() *ResourceProtectionHostSettings { return s.ResourceProtection.Hosts[s.target] })
+			if state == nil {
+				return
+			}
+			kit.SettingsCard(card, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(9, 0), style.Gap(8)).Children(func() {
+					ui.Text(tx.ResourceProtectionSettingsSummary()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.Grow(1), style.MinWidth(0))
+					kit.SettingsIconButton("resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), kit.RefreshIcon).
+						Disabled(live.Of(func() bool { return state.busy })).OnClick(func() { s.requestResourceProtectionSettings(s.target, state, nil) })
+				})
+				live.Show(func() bool { return state.loaded }, func() {
+					kit.SettingsRule(p)
+					s.resourceBudget(p, state)
+				}, func() {
+					kit.SettingsFootnote(p, live.Of(func() string {
+						if state.failed {
+							return tx.ResourceProtectionSettingsFailed()
+						}
+						return tx.ResourceProtectionSettingsLoading()
+					}))
+				})
+			})
+		})
+	}, func() { kit.SettingsFootnote(p, tx.ResourceProtectionSettingsOffline()) })
+}
+
+func (s *page) resourceBudget(p kit.Palette, state *ResourceProtectionHostSettings) {
+	tx := s.host.Tx()
+	busy := live.Of(func() bool { return state.busy })
+	limits, overridden := live.Two(state.effectiveBudget)
+	whole := live.Of(func() bool { return state.SessionID == "" })
+	kit.SettingsRow(p, tx.ResourceProtectionSettingsScope(), func() string {
+		switch {
+		case whole():
+			return tx.ResourceProtectionSettingsDefaultDetail()
+		case overridden():
+			return tx.ResourceProtectionSettingsOverridden()
 		}
-	}
-	kit.SettingsRow(c, p, tx.ResourceProtectionSettingsScope(), scopeDetail, func() {
-		kit.SettingsSelect(c.Key("resource-protection-scope"), &state.SessionID, options).
-			Label(tx.ResourceProtectionSettingsScope()).MaxWidth(260).Disabled(state.busy).OnChange(func() {
+		return tx.ResourceProtectionSettingsInherited()
+	}, func() {
+		pick("resource-protection-scope", tx.ResourceProtectionSettingsScope(), func() string { return state.SessionID }, live.Memo(func() []kit.SelectOption {
+			return s.resourceProtectionScopeOptions(tx, s.target, state.policy)
+		}), func(id string) {
+			state.SessionID = id
 			state.resetDraft()
 			state.failed, state.saved = false, false
-		})
+		}).Style(style.MaxWidth(260)).Disabled(busy)
 	})
-	kit.SettingsRule(c, p)
-	modes := []kit.SelectOption{
-		{Value: "off", Label: tx.ResourceProtectionSettingsOff()},
-		{Value: "observe", Label: tx.ResourceProtectionSettingsObserve()},
-		{Value: "enforce", Label: tx.ResourceProtectionSettingsEnforce()},
-	}
-	kit.SettingsRow(c, p, tx.ResourceProtectionSettingsMode(), tx.ResourceProtectionSettingsModeDetail(), func() {
-		kit.SettingsSelect(c.Key("resource-protection-mode"), &state.Draft.mode, modes).
-			Label(tx.ResourceProtectionSettingsMode()).Disabled(state.busy)
+	kit.SettingsRule(p)
+	kit.SettingsRow(p, tx.ResourceProtectionSettingsMode(), tx.ResourceProtectionSettingsModeDetail(), func() {
+		kit.SettingsSelect(live.Field(func() *string { return &state.Draft.mode }), func() []kit.SelectOption {
+			return []kit.SelectOption{
+				{Value: "off", Label: tx.ResourceProtectionSettingsOff()},
+				{Value: "observe", Label: tx.ResourceProtectionSettingsObserve()},
+				{Value: "enforce", Label: tx.ResourceProtectionSettingsEnforce()},
+			}
+		}).Key("resource-protection-mode").Label(tx.ResourceProtectionSettingsMode()).Disabled(busy)
 	})
-	if state.Draft.mode != "off" {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
-			kit.SettingsTextField(c, "resource-protection-cpu/"+state.SessionID, &state.Draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
-			kit.SettingsTextField(c, "resource-protection-window/"+state.SessionID, &state.Draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
-			kit.SettingsTextField(c, "resource-protection-memory/"+state.SessionID, &state.Draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
-		})
-	}
-	kit.SettingsRule(c, p)
-	budget, valid := limits, true
-	changed := state.Draft != state.committed
-	if changed {
-		budget, valid = state.Draft.budget()
-	}
-	status := ""
-	switch {
-	case state.busy:
-		status = tx.ResourceProtectionSettingsLoading()
-	case changed && !valid:
-		status = tx.ResourceProtectionSettingsInvalid()
-	case state.failed:
-		status = tx.ResourceProtectionSettingsFailed()
-	case state.saved && !changed:
-		status = tx.ResourceProtectionSettingsSaved()
-	}
-	ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, status).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
-		if overridden {
-			kit.SettingsButton(c, "resource-protection-inherit", p, tx.ResourceProtectionSettingsRestore()).
-				Disabled(state.busy).OnClick(func() {
-				s.requestResourceProtectionSettings(host, state, &ResourceProtectionEdit{SessionID: state.SessionID, Inherit: true})
+	live.Show(func() bool { return state.Draft.mode != "off" }, func() {
+		limit := func(key, title, detail string, value *string) {
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, title, detail, func() {
+				kit.SettingsTextField("resource-protection-"+key, live.Field(func() *string { return value }), title, "", 132).Disabled(busy)
 			})
 		}
-		canSave := valid && (budget != limits || (state.SessionID != "" && !overridden))
-		kit.SettingsPrimaryButton(c, "resource-protection-save", p, tx.ResourceProtectionSettingsSave()).
-			Disabled(state.busy || !canSave).OnClick(func() {
-			s.requestResourceProtectionSettings(host, state, &ResourceProtectionEdit{SessionID: state.SessionID, Limits: &budget})
+		limit("cpu", tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), &state.Draft.cpu)
+		limit("window", tx.ResourceProtectionSettingsWindow(), "", &state.Draft.window)
+		limit("memory", tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), &state.Draft.memory)
+	})
+	kit.SettingsRule(p)
+	budget, changed, valid := live.Three(state.wanted)
+	ui.Row().Style(style.Width(style.Fill), style.Padding(9, 0), style.Gap(8)).Children(func() {
+		ui.Text(live.Of(func() string {
+			switch {
+			case state.busy:
+				return tx.ResourceProtectionSettingsLoading()
+			case !valid():
+				return tx.ResourceProtectionSettingsInvalid()
+			case state.failed:
+				return tx.ResourceProtectionSettingsFailed()
+			case state.saved && !changed():
+				return tx.ResourceProtectionSettingsSaved()
+			}
+			return ""
+		})).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.Grow(1), style.MinWidth(0))
+		ui.Show(overridden, func() {
+			kit.SettingsButton("resource-protection-inherit", p, tx.ResourceProtectionSettingsRestore()).Disabled(busy).OnClick(func() {
+				s.requestResourceProtectionSettings(s.target, state, &ResourceProtectionEdit{SessionID: state.SessionID, Inherit: true})
+			})
+		})
+		kit.SettingsPrimaryButton("resource-protection-save", p, tx.ResourceProtectionSettingsSave()).Disabled(func() bool {
+			return busy() || !valid() || budget() == limits() && (whole() || overridden())
+		}).OnClick(func() {
+			limits, _, _ := state.wanted()
+			s.requestResourceProtectionSettings(s.target, state, &ResourceProtectionEdit{SessionID: state.SessionID, Limits: &limits})
 		})
 	})
 }
@@ -306,9 +332,7 @@ func (s *Controller) requestResourceProtectionSettings(host string, state *Resou
 				state.policy = policy
 				state.resetDraft()
 			}
-			if s.Nav.Subpage == ResourceProtectionPage && host == s.EffectiveSettingsTarget() {
-				s.host.InvalidateAllWindows()
-			}
+			s.host.InvalidateAllWindows()
 		})
 	}()
 }

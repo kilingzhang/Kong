@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -79,32 +80,10 @@ type StopTaskButtonOpts struct {
 	Tx            locales.Messages
 	KeyPrefix     string
 	ConfirmKey    string
-	Hint          string
+	Hint          func() string
 	PadX          float32
 	DisableMotion bool
 	OnConfirm     func()
-}
-
-// AdaptivePanelOpts styles modal/bottom-sheet containers for the delete confirmation dialog.
-type AdaptivePanelOpts struct {
-	Sheet         bool
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-}
-
-// SheetGestureOpts binds swipe-to-dismiss gestures on adaptive sheets.
-type SheetGestureOpts struct {
-	Key              string
-	Sheet            bool
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	BorderColor      ui.Color
-	DragHeaderHeight float32
-	TrackUnderlay    bool
 }
 
 // Host provides session, layout, right-panel, translation, RPC, and theme hooks to companion UI.
@@ -133,9 +112,7 @@ type Host interface {
 	WindowContainingBlock(blockID string) (windowID string, leafIDs []string, ok bool)
 	ActiveWindowID() string
 	SetActiveWindowID(windowID string)
-	WindowZoomedBlockID(windowID string) string
 	ClearWindowZoom(windowID string)
-	UnzoomWindowExcept(windowID, keepBlockID string)
 	BlockOwnerSlot(blockID string) (ownerSess, ownerChat string, isCompanion, isAux bool)
 	MarkCompanionBlockOwner(blockID, rootSessionID, rootBlockID string)
 	FocusWorkspaceBlock(windowID, blockID string) bool
@@ -161,7 +138,7 @@ type Host interface {
 	SideChatDeleteConfirm() *SideChatDeleteConfirm
 	BeginPendingSideChatOp(parentSessionID string) (opKey string, ok bool)
 	BeginPendingAction(kind, sessionID string, timeout time.Duration) (opKey string, ok bool)
-	IsPendingAction(c *ui.Context, kind, sessionID string) bool
+	IsPendingAction(kind, sessionID string) bool
 	FinishPendingOp(opKey string)
 	PanePickerOverrides(blockID string) (engine, model, effort, sandbox string)
 	PaneShownSelection(blockID string) (selection agentproto.ExecutionProfile, runtimeMode string)
@@ -188,7 +165,7 @@ type Host interface {
 	TranslationRecordPendingUser(sessionID, blockID, sentPrompt string, userOverlay *agentproto.TurnItemOverlay, extraContext string)
 	TranslationUserOriginalPromptForSent(sessionID, blockID, prompt string) string
 
-	ResolveChatLaneInsets(c *ui.Context, blockID string, paneW, sidePad, colMaxW float32) (insetStart, insetEnd float32)
+	ResolveChatLaneInsets(blockID string, paneW, sidePad, colMaxW float32) (insetStart, insetEnd float32)
 	ChatColumnMaxWidth(paneW float32) float32
 	InterruptTurn(sessionID string)
 	StopClaudeTaskForSession(blockID, taskID string)
@@ -203,38 +180,28 @@ type Host interface {
 	DismissTDTransient(blockID string)
 	ToggleSubagentGroupExpanded(sessionID string, sessionView any, groupKey string, forceOpen bool) (expanded bool, flip func())
 
-	RenderTimelineLoader(c *ui.Context, sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool)
-	RenderStopTaskButton(c *ui.Context, opts StopTaskButtonOpts)
-	IsStopTaskConfirming(c *ui.Context, confirmKey string) bool
-	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
-	RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color)
-	RenderTraceExternalArrow(c *ui.Context, col ui.Color)
-	TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color
-	TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color
-	TraceStatusGutter(c *ui.Context) ui.Element
+	RenderTimelineLoader(sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool)
+	RenderStopTaskButton(opts StopTaskButtonOpts)
+	IsStopTaskConfirming(confirmKey string) bool
+	RenderAgentMarkdown(opts AgentMarkdownOpts) ui.Element
+	// RenderTraceChevron draws the chevron at the end of a row, turned down while
+	// what is under the row shows; one for a row nothing unfolds under has no open.
+	RenderTraceChevron(open func() bool, col func() s.Color)
+	RenderTraceExternalArrow(col func() s.Color)
+	TraceLabelColor(dark bool, p kit.Palette, active bool) s.Color
+	TraceMetaColor(dark bool, p kit.Palette, active bool) s.Color
+	TraceStatusGutter() ui.Element
 
 	FormatWorkDuration(ms int64) string
 	FormatSentTime(ms int64, now time.Time) string
 	ScaledDocFont(base float32) float32
 	MonoFontFamily() string
-	TouchControlSize(c *ui.Context, base float32) float32
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
 	ChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
-	AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32
-	SetDisclosureAnimating(blockID string)
-	MotionDisabled(c *ui.Context) bool
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticMedium(c *ui.Context)
-	TouchHapticSuccess(c *ui.Context)
-	TouchHapticWarning(c *ui.Context)
-	Msg() locales.Messages
-	Tx(c *ui.Context) locales.Messages
+	Tx() locales.Messages
 	QueueToast(kind, title, detail string)
 	QueueErrorToast(err error)
 	ActionBlockedToast(title, reason string)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (sheet bool)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptivePanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts SheetGestureOpts) bool
 	InvalidateAllWindows()
 }
 
@@ -242,7 +209,6 @@ type Host interface {
 type Controller struct {
 	host          Host
 	notifExpanded map[string]bool
-	subagentCards map[string]*subagentCardState
 }
 
 // NewController creates a companion UI controller backed by host.

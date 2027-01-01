@@ -5,22 +5,14 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/imageeditor"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
-
-type toolbarBtnOpts struct {
-	key     string
-	label   string
-	size    float32
-	active  bool
-	enabled bool
-	accent  ui.Color
-	action  func()
-}
 
 func (st *EditorState) applyCropAspect(aspect imageeditor.CropAspect) {
 	st.cropAspect = aspect
@@ -232,7 +224,7 @@ func paintCropOverlay(p *ui.Painter, imgRect ui.Rect, crop imageeditor.NormRect,
 		}
 		scrimAlpha = 0.72
 	}
-	scrim := ui.RGBA(0, 0, 0, scrimAlpha)
+	scrim := s.RGBA(0, 0, 0, scrimAlpha)
 	if cr.Y > imgRect.Y {
 		p.Fill(ui.Rect{X: imgRect.X, Y: imgRect.Y, W: imgRect.W, H: cr.Y - imgRect.Y}, scrim, 0)
 	}
@@ -251,11 +243,11 @@ func paintCropOverlay(p *ui.Painter, imgRect ui.Rect, crop imageeditor.NormRect,
 	}
 
 	if !activeCropTool {
-		p.Stroke(cr, ui.RGBA(255, 255, 255, 0.50), 0, 1)
+		p.Border(cr, s.RGBA(255, 255, 255, 0.50), 1, 0)
 		return
 	}
 
-	gridCol := ui.RGBA(255, 255, 255, 0.34)
+	gridCol := s.RGBA(255, 255, 255, 0.34)
 	for i := 1; i <= 2; i++ {
 		gx := cr.X + cr.W*float32(i)/3
 		gy := cr.Y + cr.H*float32(i)/3
@@ -263,8 +255,8 @@ func paintCropOverlay(p *ui.Painter, imgRect ui.Rect, crop imageeditor.NormRect,
 		p.Fill(ui.Rect{X: cr.X, Y: gy - 0.5, W: cr.W, H: 1}, gridCol, 0)
 	}
 
-	white := ui.RGBA(255, 255, 255, 0.96)
-	p.Stroke(cr, white, 0, 1.5)
+	white := s.RGBA(255, 255, 255, 0.96)
+	p.Border(cr, white, 1.5, 0)
 
 	armCap := float32(18)
 	thick := float32(3.2)
@@ -332,7 +324,7 @@ func (st *EditorState) hitTestCalloutTip(x, y float32, imgRect ui.Rect, touch bo
 	return -1
 }
 
-func (st *EditorState) hitTestCalloutBubble(c *ui.Context, x, y float32, imgRect ui.Rect, touch bool) int {
+func (st *EditorState) hitTestCalloutBubble(x, y float32, imgRect ui.Rect, touch bool) int {
 	refDim := min(imgRect.W, imgRect.H)
 	maxW := max(64, imgRect.W*0.58)
 	pad := float32(6)
@@ -345,7 +337,7 @@ func (st *EditorState) hitTestCalloutBubble(c *ui.Context, x, y float32, imgRect
 			continue
 		}
 		fontSize := imageeditor.TextFontSize(ann.SizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: kit.WeightStrong})
+		tw, th := kit.Size(ui.ShapeText(ann.Text, s.Of(s.FontSize(fontSize), s.FontWeight(kit.WeightStrong)), maxW))
 		padX := max(float32(8), fontSize*0.46)
 		padY := max(float32(5), fontSize*0.26)
 		boxW := max(fontSize*1.8, tw+padX*2)
@@ -376,7 +368,7 @@ func defaultCalloutBubblePos(tip [2]float32) [2]float32 {
 	}
 }
 
-func (st *EditorState) hitTestTextAnnotation(c *ui.Context, x, y float32, imgRect ui.Rect, touch bool) int {
+func (st *EditorState) hitTestTextAnnotation(x, y float32, imgRect ui.Rect, touch bool) int {
 	refDim := min(imgRect.W, imgRect.H)
 	maxW := max(48, imgRect.W*0.86)
 	pad := float32(6)
@@ -389,7 +381,7 @@ func (st *EditorState) hitTestTextAnnotation(c *ui.Context, x, y float32, imgRec
 			continue
 		}
 		fontSize := imageeditor.TextFontSize(ann.SizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: kit.WeightStrong})
+		tw, th := kit.Size(ui.ShapeText(ann.Text, s.Of(s.FontSize(fontSize), s.FontWeight(kit.WeightStrong)), maxW))
 		padX := max(float32(6), fontSize*0.36)
 		padY := max(float32(3), fontSize*0.18)
 		boxW := tw + padX*2
@@ -405,298 +397,215 @@ func (st *EditorState) hitTestTextAnnotation(c *ui.Context, x, y float32, imgRec
 	return -1
 }
 
-func toolbarButton(c *ui.Context, opts toolbarBtnOpts) ui.Element {
-	btn := ui.ButtonBase(c.Key(opts.key)).Size(opts.size, opts.size).Radius(8).Center().Shrink(0).
-		Label(opts.label).Tooltip(opts.label).Disabled(!opts.enabled).OnClick(func() {
-		kit.PlayTouchHapticSelection(c)
-		if opts.action != nil {
-			opts.action()
+// The editor stands on a dark ground of its own, in whatever theme the window is.
+var (
+	editorWhite = s.RGBA(255, 255, 255, 0.94)
+	editorMuted = s.RGBA(255, 255, 255, 0.58)
+	editorDim   = s.RGBA(255, 255, 255, 0.30)
+	editorPill  = s.RGBA(20, 21, 26, 0.88)
+	editorLine  = s.RGBA(255, 255, 255, 0.14)
+)
+
+// editorView is what the parts of the editor share.
+type editorView struct {
+	*Controller
+	p     kit.Palette
+	tx    locales.Messages
+	st    *EditorState
+	room  func() editorRoom
+	btn   float32
+	touch bool
+}
+
+// fills is the look of a button of the editor. on tells whether it is chosen.
+func (ed editorView) fills(on func() bool, hovered, pressed float32) s.Attr {
+	return s.Of(kit.Hovered(s.Background(s.RGBA(255, 255, 255, hovered))), s.Pressed(s.Background(s.RGBA(255, 255, 255, pressed))),
+		kit.Holds(on, s.Background(ed.p.Accent.Alpha(0.28)), s.BorderWidth(0.75), s.BorderColor(ed.p.Accent.Alpha(0.72))))
+}
+
+// toolButton is a square button of the editor's bars.
+type toolButton struct {
+	key, label string
+	size       float32
+	// on tells whether it is chosen, and off that it does nothing as things
+	// stand. Either may be nil for never.
+	on, off func() bool
+	run     func()
+}
+
+func (ed editorView) button(b toolButton, face func()) ui.Element {
+	live.Else(&b.on, false)
+	live.Else(&b.off, false)
+	btn := ui.ButtonBase().Key(b.key).Label(b.label).Tooltip(b.label).Disabled(live.Of(b.off)).
+		Style(s.Width(b.size), s.Height(b.size), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), ed.fills(b.on, 0.11, 0.20)).
+		OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			b.run()
+		})
+	kit.ApplyTouchPressScale(btn, 0.92, false)
+	return btn.Children(face)
+}
+
+// tint is yes while on holds, and no otherwise.
+func tint(on func() bool, yes, no s.Color) func() s.Color {
+	return live.Of(func() s.Color {
+		if on() {
+			return yes
 		}
+		return no
 	})
-	if opts.active {
-		btn.Background(opts.accent.Alpha(0.28)).Border(0.75, opts.accent.Alpha(0.72))
-	} else if btn.Pressed() && opts.enabled {
-		btn.Background(ui.RGBA(255, 255, 255, 0.20))
-	} else if kit.TouchHover(c, btn) && opts.enabled {
-		btn.Background(ui.RGBA(255, 255, 255, 0.11))
-	}
-	if opts.enabled {
-		kit.ApplyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
-	}
-	return btn
 }
 
-type editorFrameCtx struct {
-	tx              locales.Messages
-	p               kit.Palette
-	st              *EditorState
-	dispW           float32
-	dispH           float32
-	stagePad        float32
-	panelW          float32
-	topBarH         float32
-	btnSize         float32
-	iw              int
-	ih              int
-	winW            float32
-	isTouch         bool
-	isPhone         bool
-	dockedTextInput bool
-	white           ui.Color
-	whiteMuted      ui.Color
-	whiteDim        ui.Color
-	pillBg          ui.Color
-	pillBorder      ui.Color
-	sepCol          ui.Color
-}
-
-func (ctr *Controller) beginEditSelectedAnnotation(ec *editorFrameCtx, idx int) {
-	st := ec.st
+func (ed editorView) editSelected(idx int) {
+	st := ed.st
 	if idx < 0 || idx >= len(st.Annotations) {
 		return
 	}
-	ann := st.Annotations[idx]
+	ann, edit := st.Annotations[idx], &st.TextEdit
 	switch ann.Kind {
 	case imageeditor.ToolText:
-		st.TextEdit.selectedTextIdx = idx
-		st.TextEdit.EditingText = true
-		st.TextEdit.editingTextIdx = idx
-		st.TextEdit.EditingTextKind = imageeditor.ToolText
-		st.TextEdit.textPos = ann.Start
-		st.TextEdit.textDraft = ann.Text
-		st.ColorIdx = ann.ColorIdx
-		st.SizeIdx = ann.SizeIdx
-		st.TextFillBg = ann.TextFillBg
-		st.TextEdit.textWantFocus = true
-		ctr.invalidateAll()
+		edit.textPos, st.TextFillBg = ann.Start, ann.TextFillBg
 	case imageeditor.ToolCallout:
-		st.TextEdit.selectedTextIdx = idx
-		st.TextEdit.EditingText = true
-		st.TextEdit.editingTextIdx = idx
-		st.TextEdit.EditingTextKind = imageeditor.ToolCallout
-		st.TextEdit.calloutTip = ann.Start
-		st.TextEdit.textPos = ann.End
-		st.TextEdit.textDraft = ann.Text
-		st.ColorIdx = ann.ColorIdx
-		st.SizeIdx = ann.SizeIdx
-		st.TextEdit.textWantFocus = true
-		ctr.invalidateAll()
-	}
-}
-
-func (ctr *Controller) renderHistoryButtons(c *ui.Context, ec *editorFrameCtx, sz float32) {
-	tx, p, st := ec.tx, ec.p, ec.st
-	canUndo := len(st.undoStack) > 0 && !st.Saving
-	undoBtn := toolbarButton(c, toolbarBtnOpts{
-		key: "img-editor-undo", label: tx.AgentImageEditorUndo(), size: sz, enabled: canUndo, accent: p.Accent,
-		action: func() {
-			st.commitInlineText()
-			if st.undo() {
-				ctr.invalidateAll()
-			}
-		},
-	})
-	undoBtn.Children(func() {
-		col := ec.whiteDim
-		if canUndo {
-			col = ec.white
-		}
-		kit.ImgEditUndoIcon.StandardView(c, col)
-	})
-
-	canRedo := len(st.redoStack) > 0 && !st.Saving
-	redoBtn := toolbarButton(c, toolbarBtnOpts{
-		key: "img-editor-redo", label: tx.AgentImageEditorRedo(), size: sz, enabled: canRedo, accent: p.Accent,
-		action: func() {
-			st.commitInlineText()
-			if st.redo() {
-				ctr.invalidateAll()
-			}
-		},
-	})
-	redoBtn.Children(func() {
-		col := ec.whiteDim
-		if canRedo {
-			col = ec.white
-		}
-		kit.ImgEditRedoIcon.StandardView(c, col)
-	})
-
-	canReset := st.hasEdits() && !st.Saving
-	resetBtn := toolbarButton(c, toolbarBtnOpts{
-		key: "img-editor-reset", label: tx.AgentImageEditorReset(), size: sz, enabled: canReset, accent: p.Accent,
-		action: func() {
-			if st.resetAll() {
-				ctr.invalidateAll()
-			}
-		},
-	})
-	resetBtn.Children(func() {
-		col := ec.whiteDim
-		if canReset {
-			col = ec.white
-		}
-		kit.ImgEditResetIcon.StandardView(c, col)
-	})
-}
-
-func (ctr *Controller) renderStyleControls(c *ui.Context, ec *editorFrameCtx, ctrlSize float32, keepFocus, includeContextual bool) {
-	tx, p, st := ec.tx, ec.p, ec.st
-	sizeLabels := [3]string{
-		tx.AgentImageEditorSizeSmall(),
-		tx.AgentImageEditorSizeMedium(),
-		tx.AgentImageEditorSizeLarge(),
-	}
-	dotSizes := [3]float32{5, 8, 11}
-	for idx := range 3 {
-		sIdx := idx
-		active := st.SizeIdx == sIdx
-		b := toolbarButton(c, toolbarBtnOpts{
-			key: "img-editor-size-" + strconv.Itoa(sIdx), label: sizeLabels[sIdx], size: ctrlSize, active: active, enabled: true, accent: p.Accent,
-			action: func() {
-				st.SizeIdx = sIdx
-				if st.TextEdit.selectedTextIdx >= 0 && st.TextEdit.selectedTextIdx < len(st.Annotations) && imageeditor.IsSelectableAnnotationKind(st.Annotations[st.TextEdit.selectedTextIdx].Kind) && !st.TextEdit.EditingText {
-					st.pushUndo()
-					st.Annotations[st.TextEdit.selectedTextIdx].SizeIdx = sIdx
-				}
-				ctr.invalidateAll()
-			},
-		})
-		if keepFocus {
-			b.KeepFocus()
-		}
-		b.Children(func() {
-			ds := dotSizes[sIdx]
-			dotCol := ec.white
-			if active {
-				dotCol = p.Accent
-			}
-			ui.Box(c).Size(ds, ds).Radius(ds * 0.5).Background(dotCol)
-		})
-	}
-
-	if includeContextual && st.Tool == imageeditor.ToolStep {
-		ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
-		nextNum := strconv.Itoa(st.nextStepNumber())
-		ui.Row(c.Key("img-editor-step-next")).Height(ctrlSize).Padding(0, 8).Radius(7).AlignItems(ui.Center).Shrink(0).
-			Background(ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-			ui.Text(c, tx.AgentImageEditorStepNext(nextNum)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-				TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine()
-		})
-	}
-
-	showTextBg := (includeContextual && st.Tool == imageeditor.ToolText) || (!includeContextual && st.TextEdit.EditingTextKind == imageeditor.ToolText)
-	if showTextBg {
-		ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
-		bgBtn := toolbarButton(c, toolbarBtnOpts{
-			key: "img-editor-text-bg", label: tx.AgentImageEditorTextBgToggle(), size: ctrlSize, active: st.TextFillBg, enabled: true, accent: p.Accent,
-			action: func() {
-				st.TextFillBg = !st.TextFillBg
-				if st.TextEdit.selectedTextIdx >= 0 && st.TextEdit.selectedTextIdx < len(st.Annotations) && st.Annotations[st.TextEdit.selectedTextIdx].Kind == imageeditor.ToolText && !st.TextEdit.EditingText {
-					st.pushUndo()
-					st.Annotations[st.TextEdit.selectedTextIdx].TextFillBg = st.TextFillBg
-				}
-				ctr.invalidateAll()
-			},
-		})
-		if keepFocus {
-			bgBtn.KeepFocus()
-		}
-		bgBtn.Children(func() {
-			col := ec.whiteMuted
-			if st.TextFillBg {
-				col = ec.white
-			}
-			kit.ImgEditTextBgIcon.StandardView(c, col)
-		})
-	}
-
-	if includeContextual && (st.Tool == imageeditor.ToolText || st.Tool == imageeditor.ToolStep || st.Tool == imageeditor.ToolCallout) && st.TextEdit.selectedTextIdx >= 0 && st.TextEdit.selectedTextIdx < len(st.Annotations) && !st.TextEdit.EditingText {
-		selKind := st.Annotations[st.TextEdit.selectedTextIdx].Kind
-		if selKind == imageeditor.ToolText || selKind == imageeditor.ToolCallout {
-			editBtn := toolbarButton(c, toolbarBtnOpts{
-				key: "img-editor-text-edit", label: tx.AgentImageEdit(), size: ctrlSize, enabled: true, accent: p.Accent,
-				action: func() { ctr.beginEditSelectedAnnotation(ec, st.TextEdit.selectedTextIdx) },
-			})
-			editBtn.Children(func() { kit.WSEditIcon.StandardView(c, ec.white) })
-		}
-		delBtn := toolbarButton(c, toolbarBtnOpts{
-			key: "img-editor-text-del", label: tx.AgentImageEditorTextDelete(), size: ctrlSize, enabled: true, accent: p.Accent,
-			action: func() {
-				if st.deleteSelectedText() {
-					ctr.invalidateAll()
-				}
-			},
-		})
-		delBtn.Children(func() { kit.WSTrashIcon.StandardView(c, ui.RGB(255, 110, 100)) })
-	}
-
-	ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
-	dotInner := float32(15)
-	if ec.isTouch {
-		dotInner = 18
-	}
-	for idx, col := range imageeditor.Palette {
-		cIdx, swCol := idx, col
-		selected := st.ColorIdx == cIdx
-		sw := ui.ButtonBase(c.Key("img-editor-color-"+strconv.Itoa(cIdx))).
-			Size(ctrlSize, ctrlSize).Radius(ctrlSize * 0.5).Center().Shrink(0).
-			Label(colorLabel(tx, cIdx)).Tooltip(colorLabel(tx, cIdx)).
-			OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				st.ColorIdx = cIdx
-				if st.TextEdit.selectedTextIdx >= 0 && st.TextEdit.selectedTextIdx < len(st.Annotations) && imageeditor.IsSelectableAnnotationKind(st.Annotations[st.TextEdit.selectedTextIdx].Kind) && !st.TextEdit.EditingText {
-					st.pushUndo()
-					st.Annotations[st.TextEdit.selectedTextIdx].ColorIdx = cIdx
-				}
-				ctr.invalidateAll()
-			})
-		if keepFocus {
-			sw.KeepFocus()
-		}
-		if selected {
-			sw.Border(1.75, ec.white)
-		} else if kit.TouchHover(c, sw) {
-			sw.Border(1, ui.RGBA(255, 255, 255, 0.45))
-		}
-		sw.Children(func() {
-			inner := ui.Box(c).Size(dotInner, dotInner).Radius(dotInner * 0.5).Background(swCol)
-			if cIdx == 6 {
-				inner.Border(0.75, ui.RGBA(255, 255, 255, 0.45))
-			}
-		})
-	}
-}
-
-func (ctr *Controller) registerEditorShortcuts(c *ui.Context, ec *editorFrameCtx) {
-	st := ec.st
-	if st.TextEdit.EditingText {
+		edit.calloutTip, edit.textPos = ann.Start, ann.End
+	default:
 		return
 	}
-	undoAct := func() {
-		if st.undo() {
-			ctr.invalidateAll()
+	edit.selectedTextIdx, edit.editingTextIdx = idx, idx
+	edit.EditingText, edit.EditingTextKind, edit.textDraft = true, ann.Kind, ann.Text
+	st.ColorIdx, st.SizeIdx = ann.ColorIdx, ann.SizeIdx
+}
+
+// history are the buttons that go back, forth, and to the picture as it was.
+func (ed editorView) history(size float32) {
+	st, tx := ed.st, ed.tx
+	button := func(key, label string, icon kit.IconRef, can func() bool, run func()) {
+		off := func() bool { return st.Saving || !can() }
+		ed.button(toolButton{key: key, label: label, size: size, off: off, run: run}, func() { icon.StandardView(tint(off, editorDim, editorWhite)) })
+	}
+	button("img-editor-undo", tx.AgentImageEditorUndo(), kit.ImgEditUndoIcon, func() bool { return len(st.undoStack) > 0 }, func() {
+		st.commitInlineText()
+		st.undo()
+	})
+	button("img-editor-redo", tx.AgentImageEditorRedo(), kit.ImgEditRedoIcon, func() bool { return len(st.redoStack) > 0 }, func() {
+		st.commitInlineText()
+		st.redo()
+	})
+	button("img-editor-reset", tx.AgentImageEditorReset(), kit.ImgEditResetIcon, st.hasEdits, func() { st.resetAll() })
+}
+
+// separator parts the buttons of a bar.
+func separator(height float32) {
+	ui.Box().Style(s.Width(1), s.Height(height), s.Background(editorLine), s.NoShrink(true))
+}
+
+// styles choose the size and the color of what is drawn. While text is typed on a
+// phone they stand over its field, which keeps the keyboard: typing.
+func (ed editorView) styles(size float32, typing bool) {
+	st, tx, p := ed.st, ed.tx, ed.p
+	keep := func(btn ui.Element) {
+		if typing {
+			btn.KeepFocus()
 		}
 	}
-	redoAct := func() {
-		if st.redo() {
-			ctr.invalidateAll()
-		}
+	for i, label := range [...]string{tx.AgentImageEditorSizeSmall(), tx.AgentImageEditorSizeMedium(), tx.AgentImageEditorSizeLarge()} {
+		on := func() bool { return st.SizeIdx == i }
+		keep(ed.button(toolButton{key: "img-editor-size-" + strconv.Itoa(i), label: label, size: size, on: on, run: func() {
+			st.SizeIdx = i
+			st.restyle(func(ann *imageeditor.Annotation) { ann.SizeIdx = i })
+		}}, func() {
+			dot := [...]float32{5, 8, 11}[i]
+			ui.Box().Style(s.Width(dot), s.Height(dot), s.Radius(dot/2), s.Background(tint(on, p.Accent, editorWhite)))
+		}))
 	}
-	c.OnWindowShortcut(ui.Super, ui.KeyZ, undoAct)
-	c.OnWindowShortcut(ui.Ctrl, ui.KeyZ, undoAct)
-	c.OnWindowShortcut(ui.Super|ui.Shift, ui.KeyZ, redoAct)
-	c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, redoAct)
-	c.OnWindowShortcut(ui.Ctrl, ui.KeyY, redoAct)
-	c.OnWindowShortcut(ui.Super, ui.KeyEnter, func() { ctr.saveEditor() })
-	c.OnWindowShortcut(ui.Ctrl, ui.KeyEnter, func() { ctr.saveEditor() })
-	if st.TextEdit.selectedTextIdx >= 0 {
-		delAct := func() {
-			if st.deleteSelectedText() {
-				ctr.invalidateAll()
+	if !typing {
+		live.Show(func() bool { return st.Tool == imageeditor.ToolStep }, func() {
+			separator(14)
+			ui.Row().Key("img-editor-step-next").Style(s.Height(size), s.Padding(0, 8), s.Radius(7), s.Align(s.Center), s.NoShrink(true), s.Background(s.RGBA(255, 255, 255, 0.08))).Children(func() {
+				ui.Text(live.Of(func() string { return tx.AgentImageEditorStepNext(strconv.Itoa(st.nextStepNumber())) })).
+					Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(editorMuted), s.FontFeatures("tnum"), s.SingleLine(true))
+			})
+		})
+	}
+	live.Show(func() bool {
+		if typing {
+			return st.TextEdit.EditingTextKind == imageeditor.ToolText
+		}
+		return st.Tool == imageeditor.ToolText
+	}, func() {
+		separator(14)
+		on := func() bool { return st.TextFillBg }
+		keep(ed.button(toolButton{key: "img-editor-text-bg", label: tx.AgentImageEditorTextBgToggle(), size: size, on: on, run: func() {
+			st.TextFillBg = !st.TextFillBg
+			if ann := st.selected(); ann != nil && ann.Kind == imageeditor.ToolText {
+				st.restyle(func(ann *imageeditor.Annotation) { ann.TextFillBg = st.TextFillBg })
 			}
-		}
-		c.OnWindowShortcut(0, ui.KeyBackspace, delAct)
-		c.OnWindowShortcut(0, ui.KeyDelete, delAct)
+		}}, func() { kit.ImgEditTextBgIcon.StandardView(tint(on, editorWhite, editorMuted)) }))
+	})
+	if !typing {
+		ed.selectedButtons(size)
 	}
+	separator(14)
+	ed.colors(size, keep)
+}
+
+// selectedButtons edit and delete the text, the number or the callout chosen.
+func (ed editorView) selectedButtons(size float32) {
+	st, tx := ed.st, ed.tx
+	picked := func() bool {
+		return st.selected() != nil && (st.Tool == imageeditor.ToolText || st.Tool == imageeditor.ToolStep || st.Tool == imageeditor.ToolCallout)
+	}
+	live.Show(func() bool { return picked() && st.selected().Kind != imageeditor.ToolStep }, func() {
+		ed.button(toolButton{key: "img-editor-text-edit", label: tx.AgentImageEdit(), size: size, run: func() { ed.editSelected(st.TextEdit.selectedTextIdx) }},
+			func() { kit.WSEditIcon.StandardView(editorWhite) })
+	})
+	live.Show(picked, func() {
+		ed.button(toolButton{key: "img-editor-text-del", label: tx.AgentImageEditorTextDelete(), size: size, run: func() { st.deleteSelectedText() }},
+			func() { kit.WSTrashIcon.StandardView(s.RGB(255, 110, 100)) })
+	})
+}
+
+func (ed editorView) colors(size float32, keep func(btn ui.Element)) {
+	st := ed.st
+	dot := float32(15)
+	if ed.touch {
+		dot = 18
+	}
+	for i, color := range imageeditor.Palette {
+		label := colorLabel(ed.tx, i)
+		btn := ui.ButtonBase().Key("img-editor-color-"+strconv.Itoa(i)).Label(label).Tooltip(label).
+			Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				kit.Hovered(s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.45))),
+				kit.Holds(func() bool { return st.ColorIdx == i }, s.BorderWidth(1.75), s.BorderColor(editorWhite))).
+			OnClick(func() {
+				kit.PlayTouchHapticSelection()
+				st.ColorIdx = i
+				st.restyle(func(ann *imageeditor.Annotation) { ann.ColorIdx = i })
+			})
+		keep(btn)
+		btn.Children(func() {
+			inner := ui.Box().Style(s.Width(dot), s.Height(dot), s.Radius(dot/2), s.Background(color))
+			if i == 6 {
+				inner.Style(s.BorderWidth(0.75), s.BorderColor(s.RGBA(255, 255, 255, 0.45)))
+			}
+		})
+	}
+}
+
+// shortcuts work while no text is typed.
+func (ed editorView) shortcuts() {
+	st := ed.st
+	live.Show(func() bool { return !st.TextEdit.EditingText }, func() {
+		undo, redo := func() { st.undo() }, func() { st.redo() }
+		ui.Shortcut(ui.Ctrl, ui.KeyY, redo)
+		for _, mod := range [...]ui.Modifiers{ui.Super, ui.Ctrl} {
+			ui.Shortcut(mod, ui.KeyZ, undo)
+			ui.Shortcut(mod|ui.Shift, ui.KeyZ, redo)
+			ui.Shortcut(mod, ui.KeyEnter, ed.saveEditor)
+		}
+	})
+	live.Show(func() bool { return st.selected() != nil }, func() {
+		remove := func() { st.deleteSelectedText() }
+		ui.Shortcut(0, ui.KeyBackspace, remove)
+		ui.Shortcut(0, ui.KeyDelete, remove)
+	})
 }

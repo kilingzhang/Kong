@@ -6,10 +6,12 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -34,27 +36,27 @@ const (
 
 // loadCare keeps the list up to date. It changes at night, from any of the
 // user's computers, and as they change it on another Bot's page.
-func (ctl *Controller) loadCare(c *ui.Context, e agentchat.BotEntry, st *pageState) {
-	k := &st.care
+func (v *profile) loadCare() {
+	ctl, e, k := v.ctl, v.bot(), &v.st.care
 	want := strconv.FormatInt(e.LatestAtMs, 10) + " " + strconv.Itoa(ctl.careTurn)
-	if st.sub == subCare {
+	if v.st.sub == subCare {
 		step := careLook
 		if k.view.Reading {
 			step = careLookReading
 		}
-		want += " " + c.Now().Truncate(step).String()
-		c.After(step)
+		want += " " + ui.Current().Now().Truncate(step).String()
+		live.Again(step)
 	}
 	if k.loading || k.have == want || e.Offline {
 		return
 	}
 	k.loading = true
 	turn := ctl.careTurn
-	ctl.host.Bots().InterestsAsync(e.ServerID, e.ID, func(v agentproto.BotInterestsView, err error) {
+	ctl.host.Bots().InterestsAsync(e.ServerID, e.ID, func(view agentproto.BotInterestsView, err error) {
 		k.loading, k.have, k.failed = false, want, err != nil
 		// What was asked before the user changed something would undo it here.
 		if err == nil && turn == ctl.careTurn {
-			k.view, k.loaded = v, true
+			k.view, k.loaded = view, true
 		}
 	})
 }
@@ -73,60 +75,74 @@ func careGist(tx locales.Messages, v agentproto.BotInterestsView) string {
 	return tx.BotsMemoryCount(n)
 }
 
-func (ctl *Controller) renderCarePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	ctl.loadCare(c, e, st)
-	k := &st.care
-	note := tx.BotsCareNote()
-	switch {
-	case k.failed:
-		note = tx.BotsCareFailed()
-	case k.view.Off:
-		note = tx.BotsCareOff()
+// parts are the interests that count now, and those that rest.
+func (k *careState) parts() (active, resting []agentproto.Interest) {
+	list := k.view.Interests
+	i := slices.IndexFunc(list, func(it agentproto.Interest) bool { return it.State != agentproto.InterestActive })
+	if i < 0 {
+		i = len(list)
 	}
-	pageHead(c, p, "bot-care-title", tx.BotsCare(), note)
-	ui.Column(c.Key("bot-care-top")).FillWidth().Gap(headGap).Children(func() {
-		ui.Row(c.Key("actions")).FillWidth().Gap(8).Children(func() {
-			kit.ChatButton(c, "bot-care-add", tx.BotsCareAdd(), false).Grow(1).Basis(0).Disabled(e.Offline).OnClick(func() { ctl.editCare(e, agentproto.Interest{}) })
-			if k.view.Reader != "" && !k.view.Off {
-				kit.ChatButton(c, "bot-care-read", tx.BotsCareReadNow(), false).Grow(1).Basis(0).Disabled(e.Offline || k.view.Reading).OnClick(func() { ctl.readCare(tx, e, st) })
+	return list[:i], list[i:]
+}
+
+func (v *profile) renderCarePage() {
+	c, ctl, p, tx, k := ui.Current(), v.ctl, v.p, v.tx, &v.st.care
+	live.Sync(v.loadCare)
+	live.From(func() string {
+		switch {
+		case k.failed:
+			return tx.BotsCareFailed()
+		case k.view.Off:
+			return tx.BotsCareOff()
+		}
+		return tx.BotsCareNote()
+	}, func(note string) { pageHead(p, "bot-care-title", tx.BotsCare(), note) })
+	type news struct {
+		text string
+		tone s.Color
+	}
+	ui.Column().Key("bot-care-top").Style(s.Width(s.Fill), s.Gap(headGap)).Children(func() {
+		ui.Row().Key("actions").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			half := s.Of(s.Grow(1), s.Basis(0))
+			kit.ChatButton("bot-care-add", tx.BotsCareAdd(), false).Style(half).Disabled(live.Of(v.away)).OnClick(func() { ctl.editCare(v.bot(), agentproto.Interest{}) })
+			live.Show(func() bool { return k.view.Reader != "" && !k.view.Off }, func() {
+				kit.ChatButton("bot-care-read", tx.BotsCareReadNow(), false).Style(half).Disabled(live.Of(func() bool { return v.away() || k.view.Reading })).OnClick(func() { ctl.readCare(tx, v.bot(), v.st) })
+			})
+		})
+		live.From(func() news {
+			switch view := k.view; {
+			case view.Reading:
+				return news{tx.BotsCareReading(), p.Tertiary}
+			case view.Error != "" && !view.Off:
+				return news{tx.BotsCareReadFailed(view.Error), p.Danger}
+			case view.ReadMs > 0:
+				return news{tx.BotsCareReadAt(kit.ChatTime(tx, time.UnixMilli(view.ReadMs), c.Now())), p.Tertiary}
+			}
+			return news{}
+		}, func(now news) {
+			if now.text != "" {
+				ui.Text(now.text).Key("bot-care-state").Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.FontFeatures("tnum"), s.TextColor(now.tone), s.Padding(0, pageInset), s.MaxLines(4), s.Ellipsis("…")).Selectable()
 			}
 		})
-		text, tone := "", p.Tertiary
-		switch v := k.view; {
-		case v.Reading:
-			text = tx.BotsCareReading()
-		case v.Error != "" && !v.Off:
-			text, tone = tx.BotsCareReadFailed(v.Error), p.Danger
-		case v.ReadMs > 0:
-			text = tx.BotsCareReadAt(kit.ChatTime(tx, time.UnixMilli(v.ReadMs), c.Now()))
-		}
-		if text != "" {
-			ui.Text(c.Key("bot-care-state"), text).FontSize(kit.FontLabel).LineHeight(1.4).FontFeatures("tnum").TextColor(tone).Padding(0, pageInset).MaxLines(4).Ellipsis("…").Selectable()
-		}
 	})
-	resting := slices.IndexFunc(k.view.Interests, func(it agentproto.Interest) bool { return it.State != agentproto.InterestActive })
-	if resting < 0 {
-		resting = len(k.view.Interests)
-	}
-	for _, s := range []struct {
-		key, title, note string
-		list             []agentproto.Interest
+	active := func() []agentproto.Interest { list, _ := k.parts(); return list }
+	resting := func() []agentproto.Interest { _, list := k.parts(); return list }
+	for _, part := range []struct {
+		pagePart
+		list func() []agentproto.Interest
 	}{
-		{"active", tx.BotsCareActive(), "", k.view.Interests[:resting]},
-		{"resting", tx.BotsCareResting(), tx.BotsCareRestingNote(), k.view.Interests[resting:]},
+		{pagePart{key: "bot-care-active", title: tx.BotsCareActive(), rows: true}, active},
+		{pagePart{key: "bot-care-resting", title: tx.BotsCareResting(), note: tx.BotsCareRestingNote(), rows: true}, resting},
 	} {
-		if len(s.list) == 0 {
-			continue
-		}
-		pagePart{key: "bot-care-" + s.key, title: s.title, note: s.note, rows: true}.render(c, p, func() {
-			for _, it := range s.list {
-				ctl.renderCare(c, p, tx, e, st, it)
-			}
+		live.Show(func() bool { return len(part.list()) > 0 }, func() {
+			part.render(p, func() {
+				live.Each(part.list, func(it agentproto.Interest) string { return it.ID }, func(_ string, now func() agentproto.Interest) { v.renderCare(live.Read(now)) })
+			})
 		})
 	}
-	if k.loaded && len(k.view.Interests) == 0 {
-		ui.Text(c.Key("bot-care-empty"), tx.BotsCareEmpty()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Tertiary).Padding(0, pageInset)
-	}
+	live.Show(func() bool { return k.loaded && len(k.view.Interests) == 0 }, func() {
+		ui.Text(tx.BotsCareEmpty()).Key("bot-care-empty").Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Tertiary), s.Padding(0, pageInset))
+	})
 }
 
 // careKind is the name of a kind and its mark.
@@ -146,69 +162,66 @@ func careKind(tx locales.Messages, kind string) (string, kit.IconRef) {
 
 // renderCare is one interest. A press unfolds why Kong thinks so and what the
 // user can do with it.
-func (ctl *Controller) renderCare(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, it agentproto.Interest) {
-	k := &st.care
-	open := k.open == it.ID
+func (v *profile) renderCare(it agentproto.Interest) {
+	c, ctl, p, tx, st, k := ui.Current(), v.ctl, v.p, v.tx, v.st, &v.st.care
+	open := live.Of(func() bool { return k.open == it.ID })
 	kind, icon := careKind(tx, it.Kind)
-	note := kind
-	if n := len(it.Days); n > 1 {
-		note += " · " + tx.BotsCareDays(n)
-	}
-	note += " · " + kit.ChatListTime(tx, it.LastMs(), c.Now())
-	if it.BotID != "" {
-		note += " · " + tx.BotsCareJust(e.Name)
-	}
-	ui.Column(c.Key("bot-care-" + it.ID)).FillWidth().MinWidth(0).Children(func() {
-		row := ctl.quietRow(c, p, "open", icon, p.Tertiary, func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+	note := live.Of(func() string {
+		note := kind
+		if n := len(it.Days); n > 1 {
+			note += " · " + tx.BotsCareDays(n)
+		}
+		note += " · " + kit.ChatListTime(tx, it.LastMs(), c.Now())
+		if it.BotID != "" {
+			note += " · " + tx.BotsCareJust(v.bot().Name)
+		}
+		return note
+	})
+	ui.Column().Key("bot-care-"+it.ID).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		row := quietRow(p, "open", icon, p.Tertiary, func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 				tone := p.Text
 				if it.State != agentproto.InterestActive {
 					tone = p.Muted
 				}
-				ui.Text(c, it.Subject).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).LineHeight(1.38).TextColor(tone)
-				lineOf(c, rowNote, func() {
-					ui.Text(c, note).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(it.Subject).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.LineHeight(1.38), s.TextColor(tone))
+				lineOf(rowNote, func() {
+					ui.Text(note).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 				})
 			})
-			angle := float32(0)
-			if open {
-				angle = 90
-			}
-			ui.Row(c.Key("chevron")).Height(rowLine).AlignItems(ui.Center).Shrink(0).Children(func() { kit.RenderDisclosureChevron(c, 12, .78, angle, p.Tertiary) })
+			ui.Row().Key("chevron").Style(s.Height(rowLine), s.Align(s.Center), s.NoShrink(true)).Children(func() { kit.RenderFoldChevron(12, .78, open, p.Tertiary) })
 		}).Label(it.Subject).Description(note).Expanded(open)
-		kit.BindTouchClick(c, row, func() {
-			ctl.host.TouchHapticSelection(c)
-			if k.open = it.ID; open {
+		press(row, func() {
+			if k.open == it.ID {
 				k.open = ""
+			} else {
+				k.open = it.ID
 			}
 		})
-		ctl.host.AttachAdaptiveContextMenuLazy(c, p, row, "bot-care-menu-"+it.ID, it.Subject, func() []kit.ActionSheetItem {
+		ctl.host.AttachAdaptiveContextMenuLazy(p, row, "bot-care-menu-"+it.ID, it.Subject, func() []kit.ActionSheetItem {
 			label, state := careTurnTo(tx, it)
 			return []kit.ActionSheetItem{
-				{Label: tx.BotsRoutineEdit(), Run: func() { ctl.editCare(e, it) }},
-				{Label: label, Run: func() { ctl.setCareState(tx, e, st, it, state) }},
+				{Label: tx.BotsRoutineEdit(), Run: func() { ctl.editCare(v.bot(), it) }},
+				{Label: label, Run: func() { ctl.setCareState(tx, v.bot(), st, it, state) }},
 				{Separator: true},
-				{Label: tx.BotsCareRemove(), Destructive: true, Run: func() { ctl.askRemoveCare(tx, e, st, it) }},
+				{Label: tx.BotsCareRemove(), Destructive: true, Run: func() { ctl.askRemoveCare(tx, v.bot(), st, it) }},
 			}
 		})
-		still := kit.MotionDisabled(ctl.host.Motion(), c)
-		var why func()
-		if open {
-			why = func() {
-				body := ui.Column(c.Key("why")).FillWidth().MinWidth(0).Padding(2, 0, 10, pageInset+markWidth+markGap).Gap(8)
-				body.Children(func() { ctl.renderCareWhy(c, p, tx, e, st, it) })
-				kit.FadesOut(c, body, still)
-			}
-		}
-		kit.Reveal(c, "more", still, why)
+		still := kit.MotionContextDisabled()
+		kit.Reveal("more", still, open, func() {
+			body := ui.Column().Key("why").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(2, 0, 10, pageInset+markWidth+markGap), s.Gap(8))
+			body.Children(func() { v.renderCareWhy(it) })
+			kit.FadesOut(body, still)
+		})
 	})
 }
 
 // renderCareWhy is what an interest is about, the user's words it was learned
 // from, and what can be done with it.
-func (ctl *Controller) renderCareWhy(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, it agentproto.Interest) {
+func (v *profile) renderCareWhy(it agentproto.Interest) {
+	ctl, tx, st := v.ctl, v.tx, v.st
 	line := func(key, text string) {
-		ui.Text(c.Key(key), text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(0, pageInset, 0, 0).Selectable()
+		ui.Text(text).Key(key).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(v.p.Muted), s.Padding(0, pageInset, 0, 0)).Selectable()
 	}
 	if it.About != "" {
 		line("about", it.About)
@@ -218,58 +231,56 @@ func (ctl *Controller) renderCareWhy(c *ui.Context, p kit.Palette, tx locales.Me
 	} else {
 		// The row's surface is wider than its text, which stands level with
 		// what is above it.
-		ui.Column(c.Key("quotes")).FillWidth().MinWidth(0).Gap(1).Margin(0, 0, 0, -pageInset).Children(func() {
+		ui.Column().Key("quotes").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(1), s.Margin(0, 0, 0, -pageInset)).Children(func() {
 			for i := len(it.Quotes) - 1; i >= 0; i-- {
-				ctl.renderCareQuote(c, p, tx, i, it.Quotes[i])
+				v.renderCareQuote(i, it.Quotes[i])
 			}
 		})
 	}
-	ui.Row(c.Key("do")).FillWidth().MinWidth(0).Gap(6).Wrap().Children(func() {
+	ui.Row().Key("do").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Wrap(true)).Children(func() {
 		label, state := careTurnTo(tx, it)
-		kit.ChatButton(c, "edit", tx.BotsRoutineEdit(), false).Disabled(e.Offline).OnClick(func() { ctl.editCare(e, it) })
-		kit.ChatButton(c, "turn", label, false).Disabled(e.Offline).OnClick(func() { ctl.setCareState(tx, e, st, it, state) })
-		kit.ChatButton(c, "remove", tx.BotsCareRemove(), false).Disabled(e.Offline).OnClick(func() { ctl.askRemoveCare(tx, e, st, it) })
+		do := func(key, label string, run func()) {
+			kit.ChatButton(key, label, false).Disabled(live.Of(v.away)).OnClick(run)
+		}
+		do("edit", tx.BotsRoutineEdit(), func() { ctl.editCare(v.bot(), it) })
+		do("turn", label, func() { ctl.setCareState(tx, v.bot(), st, it, state) })
+		do("remove", tx.BotsCareRemove(), func() { ctl.askRemoveCare(tx, v.bot(), st, it) })
 	})
 }
 
 // renderCareQuote is something the user wrote, which opens the chat they wrote
 // it in.
-func (ctl *Controller) renderCareQuote(c *ui.Context, p kit.Palette, tx locales.Messages, i int, q agentproto.InterestQuote) {
-	when := kit.ChatListTime(tx, q.AtMs, c.Now())
-	b := ui.ButtonBase(c.Key("quote-"+strconv.Itoa(i))).Column().FillWidth().MinWidth(0).Padding(5, pageInset).Radius(8).AlignItems(ui.Start).
-		Label(tx.BotsCareOpenChat()).Description(q.Text)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, b)
+func (v *profile) renderCareQuote(i int, q agentproto.InterestQuote) {
+	c, ctl, p, tx := ui.Current(), v.ctl, v.p, v.tx
+	b := ui.ButtonBase().Key("quote-"+strconv.Itoa(i)).Label(tx.BotsCareOpenChat()).Description(q.Text).
+		Style(s.Direction(s.Vertical), s.Width(s.Fill), s.MinWidth(0), s.Padding(5, pageInset), s.Radius(8), s.Align(s.Start))
+	fills(b, p.Hover, p.Pressed)
+	kit.ApplyHoverColorTransition(b)
 	b.Children(func() {
-		ui.Text(c, tx.BotsCareQuote(q.Text)).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Text).MaxLines(4).Ellipsis("…")
-		ui.Text(c, when).FontSize(kit.FontLabel).LineHeight(1.4).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine()
+		ui.Text(tx.BotsCareQuote(q.Text)).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Text), s.MaxLines(4), s.Ellipsis("…"))
+		ui.Text(live.Of(func() string { return kit.ChatListTime(tx, q.AtMs, c.Now()) })).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.FontFeatures("tnum"), s.TextColor(p.Tertiary), s.SingleLine(true))
 	})
-	kit.BindTouchClick(c, b, func() {
-		ctl.host.TouchHapticSelection(c)
+	press(b, func() {
 		for _, e := range ctl.host.Bots().All() {
 			if q.BotID != "" && e.ID == q.BotID {
-				if kit.IsPhoneWorkspace(c) {
+				if v.phone {
 					ctl.SetProfileOpen(false) // it covers the chat
 				}
 				ctl.host.OpenSession(e.ChatSessionID)
 				return
 			}
 		}
-		ctl.openChatAnywhere(c, q.SessionID)
+		ctl.openChatAnywhere(q.SessionID)
 	})
 }
 
 // openChatAnywhere opens a chat of the user, and says so when it is gone.
-func (ctl *Controller) openChatAnywhere(c *ui.Context, rawSessionID string) {
+func (ctl *Controller) openChatAnywhere(rawSessionID string) {
 	if !ctl.host.OpenSessionAnywhere(rawSessionID) {
-		ctl.host.QueueToast("info", ctl.host.Tx(c).BotsChatGone(), "")
+		ctl.host.QueueToast("info", ctl.host.Tx().BotsChatGone(), "")
 		return
 	}
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		ctl.SetProfileOpen(false) // it covers the chat
 	}
 }
@@ -356,8 +367,7 @@ func (ctl *Controller) editCare(e agentchat.BotEntry, it agentproto.Interest) {
 	ctl.care = careEdit{open: true, bot: e, was: it, subject: it.Subject, about: it.About, kind: it.Kind}
 }
 
-func (ctl *Controller) renderCareEdit(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
+func (ctl *Controller) renderCareEdit(p kit.Palette, tx locales.Messages) {
 	st := &ctl.care
 	cancel := func() {
 		if !st.saving {
@@ -365,50 +375,55 @@ func (ctl *Controller) renderCareEdit(c *ui.Context, p kit.Palette) {
 		}
 	}
 	save := func() { ctl.saveCare(tx) }
-	fresh := st.was.ID == ""
-	ctl.dialog(c, dialogSpec{key: "bots-care", open: &st.open, width: 380, close: cancel, body: func(float32) {
-		title, desc := tx.BotsCareEditTitle(), ""
-		if fresh {
-			title, desc = tx.BotsCareAdd(), tx.BotsCareAddNote()
-		}
-		dialogTitle(c, p, title, desc)
-		formField(c, p, tx.BotsCareSubject(), func() {
-			in := kit.SettingsTextField(c, "bots-care-subject", &st.subject, tx.BotsCareSubject(), tx.BotsCareSubjectHint(), 0).FillWidth().MaxLength(agentproto.MaxInterestSubjectRunes).Disabled(st.saving)
-			if !kit.UsesTouchControls(c) && !kit.IsPhoneWorkspace(c) {
-				in.AutoFocus()
+	saving := live.Of(func() bool { return st.saving })
+	type asked struct {
+		fresh bool
+		name  string // the Bot's
+	}
+	ctl.dialog(dialogSpec{key: "bots-care", open: func() *bool { return &st.open }, width: 380, close: cancel, body: func(func() float32) {
+		live.From(func() asked { return asked{st.was.ID == "", st.bot.Name} }, func(q asked) {
+			title, desc := tx.BotsCareEditTitle(), ""
+			if q.fresh {
+				title, desc = tx.BotsCareAdd(), tx.BotsCareAddNote()
 			}
-			if in.Changed() {
-				st.err = ""
-			}
-			if in.Submitted() {
-				save()
-			}
-		})
-		formField(c, p, tx.BotsCareAbout(), func() {
-			kit.SettingsTextArea(c, "bots-care-about", &st.about, tx.BotsCareAbout(), 64, 140).MaxLength(agentproto.MaxInterestAboutRunes).Disabled(st.saving)
-		})
-		formField(c, p, tx.BotsCareKind(), func() {
-			opts := make([]kit.SelectOption, 0, len(agentproto.InterestKinds))
-			for _, kind := range agentproto.InterestKinds {
-				name, _ := careKind(tx, kind)
-				opts = append(opts, kit.SelectOption{Value: kind, Label: name})
-			}
-			kit.SettingsSelect(c.Key("bots-care-kind"), &st.kind, opts).Label(tx.BotsCareKind()).FillWidth().Disabled(st.saving)
-		})
-		if fresh {
-			ui.Row(c.Key("bots-care-only")).FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 32)).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.BotsCareOnly(st.bot.Name)).FontSize(kit.FontBody).TextColor(p.Text)
-					ui.Text(c, tx.BotsCareOnlyNote()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted)
-				})
-				kit.SettingsSwitchKeyed(c.Key("bots-care-only-on"), &st.only).Label(tx.BotsCareOnly(st.bot.Name)).Disabled(st.saving)
+			dialogTitle(p, title, desc)
+			subject := live.Field(func() *string { return &st.subject })
+			formField(p, tx.BotsCareSubject(), func() {
+				in := kit.Sentences(kit.SettingsTextField("bots-care-subject", subject, tx.BotsCareSubject(), tx.BotsCareSubjectHint(), 0)).MaxLength(agentproto.MaxInterestSubjectRunes).
+					OnChange(func() { st.err = "" }).OnSubmit(save)
+				in.Disabled(saving).Style(s.Width(s.Fill))
+				if !kit.UsesTouchControls() && !kit.IsPhoneWorkspace() {
+					in.AutoFocus()
+				}
 			})
-		}
-		dialogError(c, p, "bots-care-err", st.err)
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-care-cancel", p, tx.BotsCancel()).Disabled(st.saving).OnClick(cancel),
-				kit.SettingsPrimaryButton(c, "bots-care-ok", p, tx.BotsSave()).Disabled(st.saving || strings.TrimSpace(st.subject) == "").OnClick(save))
+			formField(p, tx.BotsCareAbout(), func() {
+				kit.SettingsTextArea("bots-care-about", live.Field(func() *string { return &st.about }), tx.BotsCareAbout(), 64, 140).MaxLength(agentproto.MaxInterestAboutRunes).Disabled(saving)
+			})
+			formField(p, tx.BotsCareKind(), func() {
+				kit.SettingsSelect(live.Field(func() *string { return &st.kind }), func() []kit.SelectOption {
+					opts := make([]kit.SelectOption, 0, len(agentproto.InterestKinds))
+					for _, kind := range agentproto.InterestKinds {
+						name, _ := careKind(tx, kind)
+						opts = append(opts, kit.SelectOption{Value: kind, Label: name})
+					}
+					return opts
+				}).Key("bots-care-kind").Label(tx.BotsCareKind()).Style(s.Width(s.Fill)).Disabled(saving)
+			})
+			if q.fresh {
+				ui.Row().Key("bots-care-only").Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(32)), s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(tx.BotsCareOnly(q.name)).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text))
+						ui.Text(tx.BotsCareOnlyNote()).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.TextColor(p.Muted))
+					})
+					kit.SettingsSwitch(live.Field(func() *bool { return &st.only })).Key("bots-care-only-on").Label(tx.BotsCareOnly(q.name)).Disabled(saving)
+				})
+			}
+			dialogError(p, "bots-care-err", func() string { return st.err })
+			dialogButtons(func() (no, yes ui.Element) {
+				no = kit.SettingsButton("bots-care-cancel", p, tx.BotsCancel()).Disabled(saving).OnClick(cancel)
+				yes = kit.SettingsPrimaryButton("bots-care-ok", p, tx.BotsSave()).Disabled(live.Of(func() bool { return st.saving || strings.TrimSpace(st.subject) == "" })).OnClick(save)
+				return no, yes
+			})
 		})
 	}})
 }

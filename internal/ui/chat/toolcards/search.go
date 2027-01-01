@@ -1,246 +1,11 @@
 package toolcards
 
 import (
-	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
-
-type stickySectionHeaderArgs struct {
-	t            *ui.Theme
-	p            kit.Palette
-	tones        kit.AgentTones
-	ct           kit.CardPalette
-	tx           locales.Messages
-	blockID      string
-	sv           SessionView
-	projectRoot  string
-	itemID       string
-	secKeyPrefix string
-	secIdx       int
-	navEntries   []sectionNavEntry
-	extraRight   func()
-}
-
-func (ctrl *Controller) renderStickySectionHeader(c *ui.Context, args stickySectionHeaderArgs) {
-	p, tones, ct, tx := args.p, args.tones, args.ct, args.tx
-	blockID, sv, projectRoot, itemID, secKeyPrefix := args.blockID, args.sv, args.projectRoot, args.itemID, args.secKeyPrefix
-	secIdx, navEntries, extraRight := args.secIdx, args.navEntries, args.extraRight
-	if secIdx < 0 || secIdx >= len(navEntries) {
-		return
-	}
-	ent := navEntries[secIdx]
-	services := c.Services()
-
-	stickyCol := ui.Column(c.Key(secKeyPrefix + "-sticky-" + strconv.Itoa(secIdx))).FillWidth().MinWidth(0).Shrink(0).
-		Background(ct.StickyBg).Sticky().Top(0).ZIndex(2)
-	stickyCol.Children(func() {
-		if secIdx > 0 {
-			ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-		}
-		ui.Row(c.Key(secKeyPrefix+"-hdrrow-"+strconv.Itoa(secIdx))).Height(26).Padding(0, 12, 0, 8).
-			Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
-			switch ent.kindTag {
-			case "add":
-				kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-			case "delete":
-				kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-			case "move":
-				kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-			}
-
-			monoFont := ctrl.host.MonoFontFamily()
-			badgeFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
-			labelFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-			drawFile := func(hovered bool) {
-				kit.ToolFileIcon(ent.rawPath).StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, ent.rel).Font(monoFont).FontSize(labelFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-				if ent.matches > 0 {
-					ui.Text(c, strconv.Itoa(ent.matches)).Font(monoFont).FontSize(badgeFont).
-						TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if ent.adds > 0 {
-					ui.Text(c, "+"+strconv.Itoa(ent.adds)).Font(monoFont).FontSize(badgeFont).
-						TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if ent.dels > 0 {
-					ui.Text(c, "-"+strconv.Itoa(ent.dels)).Font(monoFont).FontSize(badgeFont).
-						TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if hovered {
-					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-				}
-			}
-
-			if ent.canOpen {
-				fBtn := ui.ButtonBase(c.Key(secKeyPrefix+"-fbtn-"+strconv.Itoa(secIdx))).Height(21).Padding(0, 6).Radius(5).
-					Gap(5).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
-					Label(ent.rel).Tooltip(tx.FilePreviewOpenSplit())
-				if fBtn.Pressed() {
-					fBtn.Background(p.Pressed)
-				} else if fBtn.Hovered() {
-					fBtn.Background(p.Hover)
-				} else {
-					fBtn.Background(ct.BadgeBg)
-				}
-				fBtn.Children(func() { drawFile(fBtn.Hovered()) })
-				fBtn.OnClick(func() {
-					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, ent.target)
-					services.Invalidate()
-				})
-			} else {
-				ui.Row(c.Key(secKeyPrefix+"-frow-"+strconv.Itoa(secIdx))).Height(21).Padding(0, 6).Radius(5).
-					Gap(5).AlignItems(ui.Center).Background(ct.BadgeBg).MinWidth(0).Shrink(1).
-					Children(func() { drawFile(false) })
-			}
-
-			ui.Box(c).Grow(1)
-
-			if len(navEntries) > 1 {
-				navKey := itemID + ":" + secKeyPrefix + ":" + strconv.Itoa(secIdx)
-				ctrl.renderSectionNavControl(c, args, navKey, sv.ToolNavOpenPtr(navKey))
-			}
-
-			if extraRight != nil {
-				extraRight()
-			}
-		})
-		ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-	})
-}
-
-func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectionHeaderArgs, navKey string, openPtr *bool) {
-	t, p, tones, ct, tx := args.t, args.p, args.tones, args.ct, args.tx
-	sv, itemID, secIdx, navEntries := args.sv, args.itemID, args.secIdx, args.navEntries
-	services := c.Services()
-	monoFont := ctrl.host.MonoFontFamily()
-	badgeFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
-	labelFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-
-	countLabel := strconv.Itoa(secIdx+1) + "/" + strconv.Itoa(len(navEntries))
-	navBtn := ui.ButtonBase(c.Key(args.secKeyPrefix+"-nav-"+strconv.Itoa(secIdx))).Height(20).Padding(0, 6).Radius(5).
-		Gap(3).AlignItems(ui.Center).Shrink(0).Border(0.5, ct.BadgeBorder).
-		Label(tx.AgentToolJumpToFile() + " " + countLabel).Tooltip(tx.AgentToolJumpToFile())
-	if navBtn.Pressed() {
-		navBtn.Background(p.Pressed)
-	} else if navBtn.Hovered() || *openPtr {
-		navBtn.Background(p.Hover)
-	} else {
-		navBtn.Background(ct.BadgeBg)
-	}
-	navBtn.Children(func() {
-		ui.Text(c, countLabel).Font(monoFont).FontSize(badgeFont).
-			FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-		kit.AgentMoreChevDn.StandardView(c, tones.Tertiary).Shrink(0)
-	})
-	navBtn.OnClick(func() {
-		sv.ToggleToolNav(navKey)
-		services.Invalidate()
-	})
-
-	_, _, _, _, selectedColor, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	kit.PhonePopoverOrSheet(c, navBtn, kit.PhonePopoverSheetOpts{Key: navKey + "-sheet", Open: openPtr, Title: tx.AgentToolJumpToFile(), SheetBg: popupColor, BorderCol: t.Border}, func(panel ui.Element, sheet bool) {
-		if !sheet {
-			panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
-				Background(popupColor).Border(1, t.Border).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
-				AttachEdgeMargin(8).
-				AttachTo(navBtn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-				Label(tx.AgentToolJumpToFile())
-		} else {
-			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, tx.AgentToolJumpToFile()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			})
-		}
-		sc := ui.Scroll(c.Key(navKey + "-pop-sc")).FillWidth()
-		if sheet {
-			sc.Grow(1).MinHeight(0)
-		} else {
-			sc.MaxHeight(228)
-		}
-		sc.Children(func() {
-			rowGap := float32(2)
-			padBottom := float32(0)
-			if sheet {
-				rowGap = 5
-				padBottom = 8
-			}
-			ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, padBottom, 0).Children(func() {
-				for j, opt := range navEntries {
-					targetIdx := j
-					isCur := j == secIdx
-					optBtn := ui.ButtonBase(c.Key(navKey + "-opt-" + strconv.Itoa(j))).FillWidth().
-						AlignItems(ui.Center).Justify(ui.Start).
-						MinWidth(0).Label(opt.rel).AccessSelected(isCur)
-					if sheet {
-						optBtn.MinHeight(46).Radius(12).Padding(8, 12).Gap(10).
-							Background(p.SurfaceSubtle).Border(0.5, p.Border)
-						if isCur {
-							optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
-						}
-						kit.ApplyTouchPressScale(c, optBtn, 0.98, ctrl.host.MotionDisabled(c))
-					} else {
-						optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
-					}
-					if optBtn.Pressed() {
-						optBtn.Background(p.Pressed)
-					} else if !sheet && (optBtn.Hovered() || isCur) {
-						optBtn.Background(selectedColor)
-					}
-					optBtn.Children(func() {
-						kit.ToolFileIcon(opt.rawPath).StandardView(c, tones.Secondary).Shrink(0)
-						lblSize := labelFont
-						if sheet {
-							lblSize = max(kit.FontBody, labelFont)
-						}
-						lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
-							SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-						if isCur {
-							lbl.FontWeight(kit.WeightStrong)
-						}
-						if opt.matches > 0 {
-							ui.Text(c, strconv.Itoa(opt.matches)).Font(monoFont).FontSize(badgeFont).
-								TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-						}
-						if opt.adds > 0 {
-							ui.Text(c, "+"+strconv.Itoa(opt.adds)).Font(monoFont).FontSize(badgeFont).
-								TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-						}
-						if opt.dels > 0 {
-							ui.Text(c, "-"+strconv.Itoa(opt.dels)).Font(monoFont).FontSize(badgeFont).
-								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-						}
-						if isCur {
-							kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-						}
-					})
-					optBtn.OnClick(func() {
-						if sheet {
-							ctrl.host.TouchHapticSelection(c)
-						}
-						*openPtr = false
-						targetY := sv.ToolSectionOffset(itemID, targetIdx)
-						st := sv.ToolScrollState(itemID)
-						if st.MaxY > 0 && targetY > st.MaxY {
-							targetY = st.MaxY
-						}
-						if ctrl.host.MotionDisabled(c) {
-							st.Y = targetY
-						} else {
-							st.ScrollTo(0, targetY, ctrl.host.ScrollGlideAnim())
-						}
-						services.Invalidate()
-					})
-				}
-			})
-		})
-	})
-}
 
 func splitShellCommandStages(cmd string) []string {
 	var stages []string
@@ -484,6 +249,38 @@ func parseSearchOutputLine(raw, defaultFile string) searchLine {
 	}
 }
 
+func parseSearchOutputLines(rawLines, defaultFiles []string) []searchLine {
+	parsed := make([]searchLine, len(rawLines))
+	fileIdx := 0
+	inUnprefixedRun := false
+	sawAnyUnprefixed := false
+	prevUnprefixedLine := 0
+	for i, l := range rawLines {
+		pl := parseSearchOutputLine(l, "")
+		if pl.isMatch {
+			if pl.hasExplicitFile {
+				inUnprefixedRun = false
+			} else {
+				if sawAnyUnprefixed && (!inUnprefixedRun || pl.line <= prevUnprefixedLine) {
+					if fileIdx+1 < len(defaultFiles) {
+						fileIdx++
+					}
+				}
+				if len(defaultFiles) > 0 {
+					pl.file = defaultFiles[fileIdx]
+				}
+				inUnprefixedRun = true
+				sawAnyUnprefixed = true
+				prevUnprefixedLine = pl.line
+			}
+		} else if !pl.isSeparator {
+			inUnprefixedRun = false
+		}
+		parsed[i] = pl
+	}
+	return parsed
+}
+
 type indexedSearchRow struct {
 	idx int
 	row searchLine
@@ -565,68 +362,4 @@ func buildSearchRenderSections(parsed []searchLine, w LineWindow) ([]searchSecti
 		appendPlain(it)
 	}
 	return sections, namedCount
-}
-
-func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
-		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
-	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
-	if len(defaultFiles) == 0 && act != nil && strings.TrimSpace(act.Path) != "" {
-		if ext := kit.RemotePathExt(act.Path); ext != "" {
-			defaultFiles = []string{strings.TrimSpace(act.Path)}
-		}
-	}
-
-	parsed := ctrl.parseSearchLinesMemo(cardItemKey(item), item.Output, cmd, defaultFiles)
-	win := ComputeLineWindow(len(parsed), 5, 2, 1)
-	cmdClamped := CommandClamped(cmd)
-	hasMore := win.HiddenCount > 0 || (len(parsed) == 0 && cmdClamped)
-	if len(parsed) == 0 && cmd == "" {
-		return CardPrep{}
-	}
-
-	headerTitle := ""
-	if act != nil {
-		headerTitle = kit.FirstNonEmptyString(act.Query, kit.RelPath(projectRoot, act.Path))
-	}
-	if headerTitle == "" {
-		headerTitle = firstSingleLine(cmd)
-	}
-	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), cmd)
-	copyTip := tx.AgentCopyOutput()
-	if strings.TrimSpace(item.Output) == "" {
-		copyTip = tx.AgentCopyCommand()
-	}
-
-	var fullSections []searchSection
-	var navEntries []sectionNavEntry
-	stickyTop := false
-	if showFullBody && len(parsed) > 0 {
-		fullSections, navEntries = ctrl.buildSearchSectionsAndNav(blockID, projectRoot, parsed)
-		stickyTop = len(navEntries) > 0
-	}
-
-	var actions []CardAction
-	if !stickyTop {
-		if copyAct, ok := ToolCopyAction("srch-"+item.ID, copyTip, copyPayload); ok {
-			actions = append(actions, copyAct)
-		}
-	}
-
-	rc := searchRenderCtx{
-		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
-		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
-		parsed: parsed, fullSections: fullSections, navEntries: navEntries,
-		cmd: cmd, headerTitle: headerTitle, copyPayload: copyPayload, copyTip: copyTip, win: win,
-		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption),
-		smallFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption), numFont: ctrl.host.ScaledCardMonoFont(kit.FontMicro), cmdClamped: cmdClamped,
-	}
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: win.HiddenCount,
-		StickyTop:   stickyTop,
-		Actions:     actions,
-		RenderBody:  func(fullView bool) { ctrl.renderSearchBody(c, rc, fullView) },
-	}
 }

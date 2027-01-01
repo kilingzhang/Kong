@@ -91,7 +91,7 @@ func TestRunningModelSwitchOpensConfirmWithoutChangingPicker(t *testing.T) {
 	blk, pv := setupRunningEngineSwitchSession(t, ctrl, host)
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 
 	st := ctrl.State.MediaModals.SwitchConfirm
 	if !st.Open || st.SessionID != "sess-1" || st.BlockID != "blk-1" ||
@@ -110,7 +110,7 @@ func TestCancelRunningSwitchLeavesSelectionUnchanged(t *testing.T) {
 	pv.PickerUI.EngineOverride = agentproto.EngineClaude
 	pv.PickerUI.ModelOverride = "claude-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 	ctrl.closeAgentSwitchConfirm()
 
 	if ctrl.State.MediaModals.SwitchConfirm.Open {
@@ -131,7 +131,7 @@ func TestIdleModelSwitchAppliesWithoutConfirm(t *testing.T) {
 	ctrl.State.Index.Sessions[0].Status = "idle"
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 
 	if ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("idle switch must not ask for confirmation")
@@ -149,7 +149,7 @@ func TestBackgroundOnlySwitchAppliesWithoutConfirm(t *testing.T) {
 	ctrl.State.Index.Sessions[0].BackgroundTaskCount = 1
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 
 	if ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("background-only work has no turn to interrupt and must switch immediately")
@@ -164,8 +164,8 @@ func TestConfirmRunningSwitchAppliesSelection(t *testing.T) {
 	blk, pv := setupRunningEngineSwitchSession(t, ctrl, host)
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	if ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("expected confirm to close the switch confirmation")
@@ -180,12 +180,12 @@ func TestConfirmAfterTurnFinishedAppliesWithoutInterrupt(t *testing.T) {
 	blk, pv := setupRunningEngineSwitchSession(t, ctrl, host)
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 	sv := ctrl.State.Sessions[blk.SessionID]
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
 	ctrl.State.Index.Sessions[0].Status = "idle"
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	if pv.PickerUI.ModelOverride != "gpt-b" {
 		t.Fatalf("confirm did not apply the pending selection: %q", pv.PickerUI.ModelOverride)
@@ -220,7 +220,7 @@ func TestConfirmRunningResetClearsOverrides(t *testing.T) {
 	if !ctrl.requestAgentResetConfirm(blk, pv) {
 		t.Fatal("reset that changes the running engine/model must ask for confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	if pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" {
 		t.Fatalf("confirmed reset did not clear overrides: engine=%q model=%q",
@@ -307,11 +307,11 @@ func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 	pv.PickerUI.ModelOverride = "gpt-a"
 	pv.Draft = "keep this draft"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 	if !ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("running model switch did not open confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	select {
 	case req := <-steerCh:
@@ -395,11 +395,11 @@ func TestNextTurnSwitchSavesThePickAndSendsNothing(t *testing.T) {
 	pv.PickerUI.ModelOverride = "gpt-a"
 	pv.Draft = "keep this draft"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
 	if !ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("running model switch did not open confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg(), true)
+	ctrl.confirmAgentSwitch(host.Tx(), true)
 
 	select {
 	case req := <-saved:
@@ -465,11 +465,11 @@ func TestConfirmRunningDefaultModelSwitchSendsAuthoritativeEmptyModel(t *testing
 	pv := ctrl.State.EnsurePaneView(blk.ID)
 	pv.PickerUI.ModelOverride = "gpt-a"
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineCodex, "", true)
 	if !ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("running default-model switch did not open confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	select {
 	case req := <-steerCh:
@@ -537,7 +537,7 @@ func TestConfirmRunningResetSteersEffectiveSelection(t *testing.T) {
 	if !ctrl.requestAgentResetConfirm(blk, pv) {
 		t.Fatal("reset to the effective pending selection did not request confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg(), false)
+	ctrl.confirmAgentSwitch(host.Tx(), false)
 
 	select {
 	case req := <-steerCh:
@@ -603,7 +603,7 @@ func TestSelectComposerEngineBackToLiveCancelsPendingSelection(t *testing.T) {
 	host.layout.Blocks[blk.ID] = blk
 	pv := ctrl.State.EnsurePaneView(blk.ID)
 
-	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineAntigravity, "gemini-4-neon", true)
+	ctrl.SelectComposerEngineAndModel(host.Tx(), blk, pv, "srv-test", agentproto.EngineAntigravity, "gemini-4-neon", true)
 
 	select {
 	case req := <-selCh:

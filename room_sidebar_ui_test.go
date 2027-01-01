@@ -110,10 +110,10 @@ func TestAHiveRowEndsLikeAnyChatRow(t *testing.T) {
 		}
 		put()
 	}
-	rows(d.a.msg().SidebarRowsCompact())
+	rows(d.a.tx().SidebarRowsCompact())
 	shot("compact")
 	same("one line")
-	rows(d.a.msg().SidebarRowsComfortable())
+	rows(d.a.tx().SidebarRowsComfortable())
 
 	// What waits on the person stands beside the computer, as a chat's does.
 	room.Tasks[1].State, room.Tasks[1].Question = agentproto.RoomTaskAsking, "Round to cents?"
@@ -141,15 +141,15 @@ func TestAHiveRowEndsLikeAnyChatRow(t *testing.T) {
 	index(4)
 	put()
 	shot("pinned")
-	pin, ok := d.tt.AccessByRole(ui.RoleButton, d.a.msg().AgentUnpinSession())
+	pin, ok := d.tt.AccessByRole(ui.RoleButton, d.a.tx().AgentUnpinSession())
 	if row, _ := d.tt.AccessByRole(ui.RoleButton, "Ledger CLI"); !ok || pin.Bounds.Y < row.Bounds.Y || pin.Bounds.Y+pin.Bounds.H > row.Bounds.Y+row.Bounds.H {
 		t.Errorf("a pinned hive shows no pin in its row: %+v", pin.Bounds)
 	}
 	home.PinnedAt = nil
 	index(5, member(running("sess-lyra", "Lyra", 4*time.Minute+5*time.Second)))
-	d.tt.SetSize(390, 844)
+	d.tt.Resize(390, 844)
 	put()
-	if err := d.tt.Click(d.a.msg().NavBack()); err != nil {
+	if err := d.tt.Click(d.a.tx().NavBack()); err != nil {
 		t.Fatal(err)
 	}
 	showAllPhoneSessions(d.a)

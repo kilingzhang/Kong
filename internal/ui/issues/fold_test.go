@@ -92,13 +92,13 @@ func TestLongCommentsAreFolded(t *testing.T) {
 			}
 
 			// Read to its end, its top is far above. Closing brings it back.
-			s.Scroll(500, 500, 0, s.only("收起").Y-600)
+			s.Scroll(ui.Point{X: 500, Y: 500}, 0, s.only("收起").Y-600)
 			rest()
 			if at := s.at("一条很长的评论"); at > head {
 				t.Fatalf("the top of the comment is still in view, at %.0f", at)
 			}
 			less = s.only("收起")
-			s.ClickAt(less.X+less.W/2, less.Y+less.H/2)
+			s.ClickAt(middleOf(less))
 			rest()
 			if at := s.at("一条很长的评论"); at <= head || at > head+80 {
 				t.Errorf("after closing, the comment begins at %.0f", at)
@@ -115,15 +115,15 @@ func TestAnOpenCommentStaysOpen(t *testing.T) {
 	s.ctl.openTask("remote-132")
 	s.settle()
 	s.press("展开")
-	s.Scroll(500, 500, 0, 400)
+	s.Scroll(ui.Point{X: 500, Y: 500}, 0, 400)
 	s.settle()
-	at := s.ctl.page("page", "remote-132").scroll.Y
+	at := s.ctl.page("page", "remote-132").scroll.Y()
 	s.ctl.openTask("remote-128")
 	s.settle()
 	s.ctl.openTask("remote-132")
 	s.settle()
 	s.only("收起")
-	if now := s.ctl.page("page", "remote-132").scroll.Y; at == 0 || now != at {
+	if now := s.ctl.page("page", "remote-132").scroll.Y(); at == 0 || now != at {
 		t.Errorf("back at the task, the page stands at %.0f instead of %.0f", now, at)
 	}
 }

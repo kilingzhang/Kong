@@ -307,10 +307,6 @@ type EarlierStepsState struct {
 	// Ahead is set once a page of these steps loaded without being asked for.
 	// The rest wait until someone scrolls up to them.
 	Ahead bool
-	// Drawn and ScrollY note where the pane was when the control for loading
-	// them was last drawn, so that only scrolling up to it loads them.
-	Drawn   bool
-	ScrollY float32
 }
 
 // SessionDisclosureCore owns headless expansion, answered-input, and timing maps for a session.
@@ -323,11 +319,7 @@ type SessionDisclosureCore struct {
 	UserMsgMeasured     map[string]bool
 	ExpandedTools       map[string]bool
 	ExpandedToolFull    map[string]bool
-	ToolCompactHeights  map[string]float32
-	ToolNavOpen         map[string]*bool
 	SchedPromptExpanded map[string]bool
-	ToolSectionOffsets  map[string][]float32
-	DisclosureExpandSeq uint64
 	TurnStartedAtMs     map[string]int64
 	TurnDurationMs      map[string]int64
 	TurnCompletedAtMs   map[string]int64
@@ -335,9 +327,6 @@ type SessionDisclosureCore struct {
 	TraceCompletedAt    map[string]time.Time
 	TraceLiveElapsedMs  map[string]int64
 	TraceAutoInherited  map[string]bool
-	CopiedItemID        string
-	CopiedToolKey       string
-	CopiedToolAt        time.Time
 }
 
 // SessionSavedPaneState preserves per-session pane draft/override state when detaching a pane.
@@ -407,9 +396,16 @@ type SessionTurnCache struct {
 	CachedTraceLast         *RenderItem
 	CachedTraceActiveID     string
 	CachedTraceStatus       string
-	CachedTraceSummary      map[string]TurnTraceSummary
-	CachedTraceGroups       map[string][]TimelineGroup
+	CachedTraceSummary      map[TraceOf]TurnTraceSummary
+	CachedTraceGroups       map[TraceOf][]TimelineGroup
 	CachedResourceDiagnosis ResourceDiagnosis
+}
+
+// TraceOf names the steps something was worked out from: how many of them a row
+// still showed, as it may ask before it has those that just came.
+type TraceOf struct {
+	Key   string
+	Steps int
 }
 
 // SessionStartupState tracks Codex thread resume/MCP startup banner state.
@@ -456,7 +452,6 @@ type SessionCore struct {
 	dismissedTurnError        turnErrorDismissal
 	Interrupted               bool
 	Disclosures               SessionDisclosureCore
-	CopiedAt                  time.Time
 	SavedPane                 SessionSavedPaneState
 	TurnDiff                  string
 	Goal                      *agentproto.GoalState

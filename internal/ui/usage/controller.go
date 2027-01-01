@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -27,9 +28,6 @@ func (u *Controller) usageMetricLabels(tx locales.Messages) []string {
 // metric is the shown tab: the chosen one, or the limits in place of a Magpie
 // that is not there.
 func (u *Controller) metric() string {
-	if u.drawn != "" {
-		return u.drawn
-	}
 	if metric := u.host.UsagePrefs().Metric; metric != "magpie" || u.magpieShown() {
 		return metric
 	}
@@ -130,22 +128,13 @@ type Controller struct {
 	Limits     map[string]kongproto.LimitsSnapshot
 	Refreshing bool
 	Scroll     ui.ScrollState
-	// pager turns the metrics on the phone, and drawn is the one being drawn.
+	// pager turns the metrics on the phone.
 	pager            kit.PhonePager
-	drawn            string
-	ChartHoverIdx    int
-	ChartHoverPt     ui.Point
 	Dialogs          DialogsState
 	Magpie           MagpieView
 	RevealedEmails   map[string]bool
 	ActiveSegKey     string
 	LimitPopoverOpen bool
-	MetricSeg        int
-	MetricSegSync    string
-	WindowSeg        int
-	WindowSegSync    int
-	BreakdownSeg     int
-	BreakdownSegSync string
 }
 
 // New constructs a Usage Controller backed by host.
@@ -154,7 +143,6 @@ func New(host Host) *Controller {
 		host:           host,
 		Limits:         make(map[string]kongproto.LimitsSnapshot),
 		RevealedEmails: make(map[string]bool),
-		ChartHoverIdx:  -1,
 		HostData: HostSnapshotsState{
 			Summaries:        make(map[string]kongproto.Summary),
 			SummaryErr:       make(map[string]string),
@@ -203,7 +191,6 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.Limits = make(map[string]kongproto.LimitsSnapshot)
 	u.Magpie = MagpieView{gen: u.Magpie.gen + 1}
 	u.Refreshing = false
-	u.ChartHoverIdx = -1
 	clear(u.RevealedEmails)
 	if u.isVisible() && u.host != nil {
 		u.host.InvalidateAllWindows()
@@ -243,24 +230,14 @@ func (u *Controller) IsBlockingOverlayOpen() bool {
 	return u.Open || u.HasOpenSubDialog()
 }
 
-// ScrollToTop resets or glides the Usage body scroll offset back to the top.
-func (u *Controller) ScrollToTop(anim ui.Animation, disableMotion bool) {
-	if u == nil || u.Scroll.Y <= 1 {
-		return
-	}
-	if disableMotion {
-		u.Scroll.Y = 0
-		return
-	}
-	u.Scroll.ScrollTo(0, 0, anim)
-}
+// ScrollToTop glides back to the top of the page.
+func (u *Controller) ScrollToTop() { kit.GlideToTop(&u.Scroll) }
 
 // ActivateEmbedded prepares the controller for embedded display in the phone
 // home dock without opening the standalone modal overlay.
 func (u *Controller) ActivateEmbedded() {
 	u.Open = false
 	u.HostData.LimitsNow = time.Now()
-	u.ChartHoverIdx = -1
 	u.loadShownUsage()
 	if u.host != nil {
 		u.host.InvalidateAllWindows()
@@ -282,12 +259,6 @@ func (u *Controller) DeactivateEmbedded() {
 	if !u.HostData.RedeemBusy {
 		u.HostData.RedeemDialogOpen = false
 	}
-	u.ChartHoverIdx = -1
-	if u.host != nil {
-		if rc := u.host.RefreshControl(); rc != nil {
-			rc.Refreshing = false
-		}
-	}
 }
 
 func (u *Controller) OpenModal() {
@@ -299,7 +270,6 @@ func (u *Controller) OpenModal() {
 	}
 	u.Open = true
 	u.HostData.LimitsNow = time.Now()
-	u.ChartHoverIdx = -1
 	u.host.ShowMainWindow()
 	u.loadShownUsage()
 	u.host.InvalidateAllWindows()
@@ -318,13 +288,6 @@ func (u *Controller) Close() {
 	u.closeMagpieAddress()
 	u.HostData.RedeemDialogOpen = false
 	u.LimitPopoverOpen = false
-	u.ChartHoverIdx = -1
-	if rc := u.host.RefreshControl(); rc != nil {
-		rc.Refreshing = false
-	}
-	if off := u.host.DismissOffset(); off != nil {
-		*off = ui.Point{}
-	}
 	u.host.MarkVisibleActiveSessionRead()
 	u.host.InvalidateAllWindows()
 }
@@ -391,7 +354,6 @@ func (u *Controller) selectUsageMetric(metric string) {
 		return
 	}
 	up.Metric = metric
-	u.ChartHoverIdx = -1
 	u.LimitPopoverOpen = false
 	if metric == "limits" {
 		u.HostData.LimitsNow = time.Now()
@@ -402,37 +364,11 @@ func (u *Controller) selectUsageMetric(metric string) {
 	}
 }
 
-func (u *Controller) syncUsageSegments() {
-	up := u.host.UsagePrefs()
-	if metric := u.metric(); u.MetricSegSync != metric {
-		u.MetricSegSync = metric
-		u.MetricSeg = max(0, slices.Index(usageMetrics, metric))
-	}
-	if u.WindowSegSync != up.WindowDays {
-		u.WindowSegSync = up.WindowDays
-		switch up.WindowDays {
-		case 1:
-			u.WindowSeg = 0
-		case 7:
-			u.WindowSeg = 1
-		case 90:
-			u.WindowSeg = 3
-		default:
-			u.WindowSeg = 2
-		}
-	}
-	if u.BreakdownSegSync != up.BreakdownTab {
-		u.BreakdownSegSync = up.BreakdownTab
-		if up.BreakdownTab == "time" {
-			u.BreakdownSeg = 1
-		} else {
-			u.BreakdownSeg = 0
-		}
-	}
-}
+// usagePeriods are how many days back the page can look.
+var usagePeriods = []int{1, 7, 30, 90}
 
 func (u *Controller) selectUsageWindowDays(days int) {
-	if days != 1 && days != 7 && days != 30 && days != 90 {
+	if !slices.Contains(usagePeriods, days) {
 		return
 	}
 	up := u.host.UsagePrefs()
@@ -440,7 +376,6 @@ func (u *Controller) selectUsageWindowDays(days int) {
 		return
 	}
 	up.WindowDays = days
-	u.ChartHoverIdx = -1
 	u.Magpie.opened, u.Magpie.marked = nil, 0
 	u.host.PreferencesChanged()
 	if u.isVisible() && u.metric() != "limits" {
@@ -496,7 +431,6 @@ func (u *Controller) toggleUsageProviderHidden(prov kongproto.ProviderKind) {
 	} else {
 		up.HiddenProviders = append(slices.Clone(up.HiddenProviders), string(prov))
 	}
-	u.ChartHoverIdx = -1
 	u.host.PreferencesChanged()
 }
 
@@ -506,7 +440,6 @@ func (u *Controller) setUsageAllProvidersVisible() {
 		return
 	}
 	up.HiddenProviders = nil
-	u.ChartHoverIdx = -1
 	u.host.PreferencesChanged()
 }
 
@@ -629,10 +562,10 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 				if err != nil {
 					if kongproto.IsUnsupportedByPeer(err) {
 						u.HostData.HostIncompatible[hostID] = true
-						u.HostData.SummaryErr[hostID] = u.host.Msg().UsageHostNeedsUpdate()
+						u.HostData.SummaryErr[hostID] = u.host.Tx().UsageHostNeedsUpdate()
 					} else {
 						delete(u.HostData.HostIncompatible, hostID)
-						u.HostData.SummaryErr[hostID] = u.host.FormatAppError(u.host.Msg(), err)
+						u.HostData.SummaryErr[hostID] = u.host.FormatAppError(u.host.Tx(), err)
 					}
 				} else {
 					delete(u.HostData.HostIncompatible, hostID)
@@ -735,10 +668,10 @@ func (u *Controller) requestLimits(sid string, refresh bool) {
 			if err != nil {
 				if kongproto.IsUnsupportedByPeer(err) {
 					u.HostData.HostIncompatible[sid] = true
-					u.HostData.LimitsErr[sid] = u.host.Msg().UsageHostNeedsUpdate()
+					u.HostData.LimitsErr[sid] = u.host.Tx().UsageHostNeedsUpdate()
 				} else {
 					delete(u.HostData.HostIncompatible, sid)
-					u.HostData.LimitsErr[sid] = u.host.FormatAppError(u.host.Msg(), err)
+					u.HostData.LimitsErr[sid] = u.host.FormatAppError(u.host.Tx(), err)
 				}
 			} else {
 				delete(u.HostData.HostIncompatible, sid)
@@ -795,25 +728,20 @@ func (u *Controller) ApplyRateLimitsEvent(serverID string, acct kongproto.Provid
 	}
 }
 
-func (u *Controller) currentMergedUsage() (kongproto.Window, kongproto.MergedUsage, bool) {
-	win := kongproto.MakeWindow(u.host.UsagePrefs().WindowDays, time.Now(), nil)
-	targetIDs := u.usageSelectedHostIDs()
-	envs := make([]kongproto.EnvSummaryInput, 0, len(targetIDs))
-	loading := false
-	for _, sid := range targetIDs {
-		if u.HostData.SummaryLoading[sid] {
-			loading = true
-		}
+// shownWindow is the time the numbers of the page are of.
+func (u *Controller) shownWindow() kongproto.Window {
+	return kongproto.MakeWindow(u.host.UsagePrefs().WindowDays, time.Now(), nil)
+}
+
+// shownSummaries is what the devices of the page answered.
+func (u *Controller) shownSummaries() []kongproto.EnvSummaryInput {
+	var envs []kongproto.EnvSummaryInput
+	for _, sid := range u.usageSelectedHostIDs() {
 		if sum, ok := u.HostData.Summaries[sid]; ok {
-			envs = append(envs, kongproto.EnvSummaryInput{
-				ServerID:    sid,
-				ServerLabel: u.host.ServerLabel(sid),
-				Summary:     sum,
-			})
+			envs = append(envs, kongproto.EnvSummaryInput{ServerID: sid, ServerLabel: u.host.ServerLabel(sid), Summary: sum})
 		}
 	}
-	merged := kongproto.MergeSummaries(envs, u.usageHiddenProvidersSet())
-	return win, merged, loading
+	return envs
 }
 
 func (u *Controller) currentLimitPools() ([]kongproto.LimitPool, bool) {
@@ -841,10 +769,7 @@ func (u *Controller) currentLimitPools() ([]kongproto.LimitPool, bool) {
 			})
 		}
 	}
-	now := u.HostData.LimitsNow
-	if now.IsZero() {
-		now = time.Now()
-	}
+	now := u.limitsTime()
 	return kongproto.CollectLimitPools(accounts, now), loading
 }
 
@@ -873,27 +798,27 @@ func usageProviderIcon(p kongproto.ProviderKind) kit.IconRef {
 	}
 }
 
-func usageProviderSeriesColor(t *ui.Theme, p kit.Palette, prov kongproto.ProviderKind) ui.Color {
+func usageProviderSeriesColor(t *ui.Theme, p kit.Palette, prov kongproto.ProviderKind) s.Color {
 	switch prov {
 	case kongproto.ProviderCodex:
 		return p.Text
 	case kongproto.ProviderClaude:
-		return ui.Hex("#d97757")
+		return s.Hex("#d97757")
 	case kongproto.ProviderGrok:
 		if t != nil && t.Dark {
-			return ui.Hex("#a5b4fc")
+			return s.Hex("#a5b4fc")
 		}
-		return ui.Hex("#4f46e5")
+		return s.Hex("#4f46e5")
 	case kongproto.ProviderCursor:
-		return ui.Hex("#8b8b8b")
+		return s.Hex("#8b8b8b")
 	case kongproto.ProviderOpenCode:
-		return ui.Hex("#5b9bbd")
+		return s.Hex("#5b9bbd")
 	case kongproto.ProviderAntigravity:
-		return ui.Hex("#8c7bd1")
+		return s.Hex("#8c7bd1")
 	case kongproto.ProviderPi:
-		return ui.Hex("#4d9f8a")
+		return s.Hex("#4d9f8a")
 	case kongproto.ProviderMuse:
-		return ui.Hex("#0866ff")
+		return s.Hex("#0866ff")
 	default:
 		return p.Muted
 	}

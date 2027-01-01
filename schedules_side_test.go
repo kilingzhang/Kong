@@ -45,7 +45,7 @@ func TestSchedulesAreASideOfTheApp(t *testing.T) {
 		a.settings.OpenEditScheduledTaskEditor(localServerID, kind)
 		settleTasks(tt)
 		ed := &a.settings.SchedTasks.EditorUI
-		ed.EditorScroll.Y = 10_000
+		ed.EditorScroll.ScrollTo(0, 10_000)
 		settleTasks(tt)
 		shotTasks(tt, "schedules-editor-"+kind.ID)
 		a.settings.ClearTransientDialogs()
@@ -67,16 +67,16 @@ func TestSchedulesAreASideOfTheApp(t *testing.T) {
 	}
 
 	// A window made as narrow as a phone keeps the page, with a way back.
-	tt.SetSize(420, 800)
+	tt.Resize(420, 800)
 	settleTasks(tt)
 	if !layout().InSchedules() || !tt.HasText("Log the hours") || !tt.HasText(tx.CatScheduledTasks()) {
 		t.Errorf("the narrow window shows %v", tt.Texts())
 	}
 	shotTasks(tt, "schedules-narrow")
-	tt.SetSize(760, 800)
+	tt.Resize(760, 800)
 	settleTasks(tt)
 	shotTasks(tt, "schedules-medium")
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	settleTasks(tt)
 
 	// Links to them lead to the page, and Settings does not list them.

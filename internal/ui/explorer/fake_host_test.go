@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -21,8 +22,8 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -45,7 +46,7 @@ type fakeHost struct {
 	projects                       map[string]agentproto.Project
 	sessions                       map[string]agentproto.Session
 	selectedProjectID              string
-	invalidations                  int
+	windows                        []*ui.Context
 	navRecords                     int
 	ex                             *Controller
 	openedInternalURL              [][3]string
@@ -57,7 +58,6 @@ type fakeHost struct {
 	openedRightPanel               []kit.FilePreviewTarget
 	splitWidenedRP                 []string
 	recentDocs                     []string
-	motionEnabled                  bool
 	uiFont                         string
 	monoFont                       string
 	contentSize                    float32
@@ -87,13 +87,6 @@ func newTestController() (*Controller, *fakeHost) {
 	return h.ex, h
 }
 
-func testClick(t *testing.T, tt *testpreview.Tester, label string) {
-	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (f *fakeHost) RuntimeReady() bool { return f.runtimeReady }
 func (f *fakeHost) FileSaveItems(serverID, path string) []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
@@ -103,8 +96,8 @@ func (f *fakeHost) FileSaveItems(serverID, path string) []kit.ActionSheetItem {
 	return items
 }
 
-func (f *fakeHost) AttachContextMenu(_ *ui.Context, _ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
-	el.ContextMenu(func(menu *ui.Menu) { addSaveItems(menu, items()) })
+func (f *fakeHost) AttachContextMenu(_ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
+	el.ContextMenu(func(menu *ui.Menu) { listItems(menu, items()) })
 }
 func (f *fakeHost) UsesGatewayFS(string) bool           { return f.usesGateway }
 func (f *fakeHost) HasControlBackendFor(string) bool    { return f.hasBackend }
@@ -299,8 +292,8 @@ func (f *fakeHost) FindProject(id string) (agentproto.Project, bool) {
 	return p, ok
 }
 func (f *fakeHost) FindSession(id string) (agentproto.Session, bool) {
-	s, ok := f.sessions[id]
-	return s, ok
+	sess, ok := f.sessions[id]
+	return sess, ok
 }
 func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit.FilePreviewTarget) bool {
 	f.openedRightPanel = append(f.openedRightPanel, target)
@@ -313,7 +306,6 @@ func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit
 }
 func (f *fakeHost) ShowOpenFileTab(string, string, kit.FilePreviewTarget) bool { return false }
 func (f *fakeHost) OpenWebRoute(string) (kit.WebRoute, bool)                   { return nil, false }
-func (f *fakeHost) HeldKeys() ui.Modifiers                                     { return 0 }
 func (f *fakeHost) WebLinkWorksOutside(string, string) bool                    { return true }
 func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	f.openedInternalURL = append(f.openedInternalURL, [3]string{anchorBlockID, serverID, rawURL})
@@ -369,17 +361,18 @@ func (f *fakeHost) SetExplorerExpanded(id string, expanded map[string]bool) {
 }
 func (f *fakeHost) ToggleExplorerExpanded(id, path string) bool {
 	b := f.blocks[id]
-	if b.ExplorerExpanded == nil {
-		b.ExplorerExpanded = make(map[string]bool)
+	open := maps.Clone(b.ExplorerExpanded)
+	if open == nil {
+		open = make(map[string]bool)
 	}
-	if b.ExplorerExpanded[path] {
-		delete(b.ExplorerExpanded, path)
-		f.blocks[id] = b
-		return false
+	if open[path] {
+		delete(open, path)
+	} else {
+		open[path] = true
 	}
-	b.ExplorerExpanded[path] = true
+	b.ExplorerExpanded = open
 	f.blocks[id] = b
-	return true
+	return open[path]
 }
 func (f *fakeHost) ToggleExplorerShowHidden(id string) bool {
 	b := f.blocks[id]
@@ -411,7 +404,13 @@ func (f *fakeHost) PostUIUpdate(fn func()) {
 		fn()
 	}
 }
-func (f *fakeHost) InvalidateAllWindows()                        { f.invalidations++ }
+
+// InvalidateAllWindows announces a change once what runs now is done, as the app does.
+func (f *fakeHost) InvalidateAllWindows() {
+	for _, window := range f.windows {
+		window.Post(live.Changed)
+	}
+}
 func (f *fakeHost) MainWindow() *mygo.Window                     { return nil }
 func (f *fakeHost) OpenImagePreview(view PictureView)            { f.viewer = view }
 func (f *fakeHost) OpenVideoLightbox(VideoLightboxOpts)          {}
@@ -430,39 +429,30 @@ func (f *fakeHost) StopAudioPlayback() {
 	f.audioStops++
 	f.audioActive = false
 }
-func (f *fakeHost) ScheduleAudioPlaybackRefresh(*ui.Context, bool) {}
-func (f *fakeHost) NewMarkdownImageLoader(string, string, bool) func(string) (ui.ImageSource, error) {
+func (f *fakeHost) NewMarkdownImageLoader(string, string, bool) func(context.Context, string) (ui.ImageSource, error) {
 	return nil
 }
-func (f *fakeHost) ConfigureMarkdownRichTokens(*markdown.Options, func() ui.Services, func() locales.Messages, bool, kit.Palette) {
-}
+
+func (f *fakeHost) ConfigureMarkdownRichTokens(*markdown.Options)        {}
 func (f *fakeHost) ConfigureMarkdownCodeBlock(*markdown.Options, string) {}
 func (f *fakeHost) ConfigureMarkdownMediaBlock(*markdown.Options, string, string, string, bool, func() string) {
 }
-func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32   { return paneW }
-func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32     { return canvasW }
-func (f *fakeHost) EstimatedCanvasWidth(*ui.Context) float32            { return 800 }
-func (f *fakeHost) IsDesktopPlatform() bool                             { return true }
-func (f *fakeHost) IsCompactViewport() bool                             { return false }
-func (f *fakeHost) IsPhoneWorkspace() bool                              { return false }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool                         { return false }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, std float32) float32 { return std }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                    {}
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                     { return !f.motionEnabled }
-func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                 { return !f.motionEnabled }
-func (f *fakeHost) Language() string                                    { return "en" }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages                     { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                               { return locales.In("en") }
-func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette      { return p }
-func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones   { return kit.PreviewTones{} }
+func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32 { return paneW }
+func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32   { return canvasW }
+func (f *fakeHost) IsDesktopPlatform() bool                           { return true }
+func (f *fakeHost) ShowsOnePage() bool                                { return false }
+func (f *fakeHost) Language() string                                  { return "en" }
+func (f *fakeHost) Tx() locales.Messages                              { return locales.In("en") }
+func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette    { return p }
+func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones { return kit.PreviewTones{} }
 func (f *fakeHost) CardColors(*ui.Theme, kit.Palette, kit.PreviewTones) kit.PreviewCardColors {
 	return kit.PreviewCardColors{}
 }
 func (f *fakeHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(0, t, p)
 }
-func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) ui.Color {
-	return ui.Transparent
+func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) s.Color {
+	return s.Transparent
 }
 func (f *fakeHost) UIFontFamily() string       { return f.uiFont }
 func (f *fakeHost) MonoFontFamily() string     { return f.monoFont }
@@ -484,15 +474,15 @@ func (f *fakeHost) ProseLineHeight() float32 {
 func (f *fakeHost) QueueToast(kind, title, body string) {
 	f.toasts = append(f.toasts, kind+": "+title+": "+body)
 }
-func (f *fakeHost) AttachPanelSelectable(*ui.Context, string, kit.TextSelectionSource, ui.Element) {
+func (f *fakeHost) AttachPanelSelectable(string, kit.TextSelectionSource, ui.Element) {
 }
-func (f *fakeHost) SyncPanelEditorSelection(*ui.Context, string, kit.TextSelectionSource, *editor.State, ui.Element) {
+func (f *fakeHost) SyncPanelEditorSelection(string, kit.TextSelectionSource, *editor.State, ui.Element) {
 }
 func (f *fakeHost) CanAddToChat(string) bool { return false }
 func (f *fakeHost) PanelSelection(string) (kit.TextSelectionSource, string, bool) {
 	return kit.TextSelectionSource{}, "", false
 }
-func (f *fakeHost) AddToChat(*ui.Context, string, kit.TextSelectionSource, string) {}
+func (f *fakeHost) AddToChat(string, kit.TextSelectionSource, string) {}
 
 func (f *fakeHost) DocumentTranslationMode(string) (bool, bool) {
 	return f.translationOn, f.translationOnly

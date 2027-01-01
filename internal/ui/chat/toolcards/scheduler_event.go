@@ -3,9 +3,11 @@ package toolcards
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -29,279 +31,207 @@ func SchedulerEventKindLabel(tx locales.Messages, kind string) string {
 	}
 }
 
+// eventKind is the kind of event a step is, or empty.
+func (it Item) eventKind() string {
+	if it.SchedulerEvent == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(it.SchedulerEvent.EventKind))
+}
+
 // IsSuppressedGoalTimelineEvent reports whether item is a redundant inline goal_set milestone.
-func IsSuppressedGoalTimelineEvent(item *Item) bool {
-	if item == nil || item.Kind != "scheduler_event" || item.SchedulerEvent == nil {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(item.SchedulerEvent.EventKind), "goal_set")
+func IsSuppressedGoalTimelineEvent(item Item) bool {
+	return item.Kind == "scheduler_event" && item.eventKind() == "goal_set"
 }
 
-type schedCardRenderState struct {
-	itemKey               string
-	title                 string
-	detail                string
-	switchModel           string // the model of the agent a chat switched to
-	kindLower             string
-	switchToEngine        string
-	preview               string
-	compSummary           string
-	compEvidence          string
-	accentColor           ui.Color
-	cardBg                ui.Color
-	cardBorder            ui.Color
-	titleColor            ui.Color
-	goalIcon              kit.IconRef
-	isProviderSwitch      bool
-	isGoalEvent           bool
-	hasStructuredComplete bool
-	expanded              bool
-	hasDetails            bool
+// ParseGoalCompletedDetail takes the summary and the evidence apart that an agent
+// gives as it completes a goal ("Summary: …\nEvidence: …").
+func ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(raw), "Summary:")
+	if !ok {
+		return "", "", false
+	}
+	summary, evidence, _ = strings.Cut(strings.TrimSpace(rest), "\nEvidence:")
+	summary, evidence = strings.TrimSpace(summary), strings.TrimSpace(evidence)
+	return summary, evidence, summary != "" || evidence != ""
 }
 
-func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) schedCardRenderState {
-	t, p, tones, tx, sv, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.Item
-	itemKey := cardItemKey(item)
-	meta := item.SchedulerEvent
-	eventKind := ""
-	title := strings.TrimSpace(item.Text)
-	detail := strings.TrimSpace(item.Output)
-	switchModel := ""
-	if meta != nil {
-		eventKind = meta.EventKind
-		if strings.TrimSpace(meta.Title) != "" {
-			title = strings.TrimSpace(meta.Title)
+// eventCard is an event of a chat as its card shows it.
+type eventCard struct {
+	SchedulerEventCardArgs
+	item          Item
+	title, detail string
+	// line is what of the text shows beside the title.
+	line string
+	// summary and evidence are the text of a completed goal, taken apart.
+	summary, evidence string
+	// engine and model are those a chat switched to.
+	engine, model string
+	icon          kit.IconRef
+	isGoal        bool
+	// tone is the color of its mark, and titleTone of its title.
+	tone, titleTone, ground, edge s.Color
+}
+
+// RenderSchedulerEventCard draws an event of a chat, as that a goal was reached or
+// another agent took over: a line, with the rest of its text below once opened.
+func (ctrl *Controller) RenderSchedulerEventCard(args SchedulerEventCardArgs) {
+	type event struct {
+		item         Item
+		gone, opened bool
+	}
+	live.From(func() event {
+		item := args.Item()
+		gone := IsSuppressedGoalTimelineEvent(item) || item.eventKind() == "goal_completed" && args.Session.IsMergedGoalCompleted(args.BlockID, item.ID)
+		return event{item, gone, args.Session.IsToolExpanded(item.key(), item.ID)}
+	}, func(ev event) {
+		if !ev.gone {
+			args.read(ctrl, ev.item).draw(ev.opened)
 		}
-		if strings.TrimSpace(meta.Detail) != "" {
-			detail = strings.TrimSpace(meta.Detail)
-		}
-		if strings.EqualFold(eventKind, agentproto.EventKindProviderSwitch) {
-			switchModel = strings.TrimSpace(meta.ToSlot)
-		}
-	}
-	title, detail = ResolveSchedulerEventCopy(tx, meta, title, detail)
-	if title == "" {
-		title = SchedulerEventKindLabel(tx, eventKind)
-	}
+	})
+}
 
-	kindLower := strings.ToLower(strings.TrimSpace(eventKind))
-	isProviderSwitch := kindLower == agentproto.EventKindProviderSwitch
-	switchToEngine := ""
-	if isProviderSwitch && meta != nil && strings.TrimSpace(meta.ToPhase) != "" {
-		switchToEngine = agentproto.NormalizeEngine(meta.ToPhase)
+func (args SchedulerEventCardArgs) read(ctrl *Controller, item Item) eventCard {
+	p, tones, dark := args.P, args.Tones, kit.IsDark()
+	if args.ProseMdOpts == nil {
+		args.ProseMdOpts = ctrl.host.CardMarkdownOptions(MarkdownOptsArgs{P: p, Tones: tones, Tx: args.Tx, BlockID: args.BlockID, ProjectRoot: args.ProjectRoot})
 	}
-	isGoalEvent := false
-	goalIcon := kit.AgentGoalIcon
-	accentColor := p.Accent
-	cardBg := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.04, 0.03))
-	cardBorder := tones.CardBorder
-	titleColor := p.Text
-
-	switch kindLower {
-	case agentproto.EventKindProviderSwitch:
-		accentColor = tones.Secondary
-		titleColor = tones.Secondary
-		cardBg = p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.035, 0.025))
-		cardBorder = tones.CardBorder
-	case "goal_set", "goal_resumed":
-		isGoalEvent = true
-		accentColor = p.Accent
-		cardBg = p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.075, 0.045))
-		cardBorder = p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.25, 0.18))
-	case "goal_completed":
-		isGoalEvent = true
-		goalIcon = kit.StatusDoneIcon
-		accentColor = p.Success
-		cardBg = p.Success.Alpha(kit.MapBoolFloat(t.Dark, 0.085, 0.055))
-		cardBorder = p.Success.Alpha(kit.MapBoolFloat(t.Dark, 0.28, 0.22))
-	case "goal_paused":
-		isGoalEvent = true
-		accentColor = p.Warning
-		cardBg = p.Warning.Alpha(kit.MapBoolFloat(t.Dark, 0.085, 0.055))
-		cardBorder = p.Warning.Alpha(kit.MapBoolFloat(t.Dark, 0.30, 0.22))
-	case "goal_cleared":
-		isGoalEvent = true
-		accentColor = tones.Tertiary
-		titleColor = tones.Secondary
+	if args.PreviewMdOpts == nil {
+		args.PreviewMdOpts = args.ProseMdOpts
 	}
-
-	compSummary, compEvidence, hasStructuredComplete := "", "", false
-	if kindLower == "goal_completed" {
-		compSummary, compEvidence, hasStructuredComplete = ctrl.host.ParseGoalCompletedDetail(detail)
-	}
-
-	preview := ""
-	if isProviderSwitch && detail != "" {
-		preview = detail
-	} else if isGoalEvent {
-		if hasStructuredComplete && compSummary != "" {
-			preview = compSummary
-		} else if detail != "" {
-			if first, _, _ := strings.Cut(detail, "\n"); strings.TrimSpace(first) != "" {
-				preview = strings.TrimSpace(first)
+	ev := eventCard{SchedulerEventCardArgs: args, item: item, icon: kit.AgentGoalIcon,
+		tone: p.Accent, titleTone: p.Text, ground: p.Text.Alpha(kit.MapBoolFloat(dark, .04, .03)), edge: tones.CardBorder}
+	title, detail, kind := strings.TrimSpace(item.Text), strings.TrimSpace(item.Output), item.eventKind()
+	if meta := item.SchedulerEvent; meta != nil {
+		title = kit.FirstNonEmptyString(strings.TrimSpace(meta.Title), title)
+		detail = kit.FirstNonEmptyString(strings.TrimSpace(meta.Detail), detail)
+		if kind == agentproto.EventKindProviderSwitch {
+			ev.model = strings.TrimSpace(meta.ToSlot)
+			if strings.TrimSpace(meta.ToPhase) != "" {
+				ev.engine = agentproto.NormalizeEngine(meta.ToPhase)
 			}
 		}
 	}
-
-	expanded := sv != nil && sv.IsToolExpanded(itemKey, item.ID)
-	hasDetails := detail != ""
-	if isProviderSwitch {
-		hasDetails = false
+	title, ev.detail = ResolveSchedulerEventCopy(args.Tx, item.SchedulerEvent, title, detail)
+	ev.title = kit.FirstNonEmptyString(title, SchedulerEventKindLabel(args.Tx, kind))
+	colored := func(tone s.Color, groundDark, groundLight, edgeDark, edgeLight float32) {
+		ev.tone, ev.ground, ev.edge = tone, tone.Alpha(kit.MapBoolFloat(dark, groundDark, groundLight)), tone.Alpha(kit.MapBoolFloat(dark, edgeDark, edgeLight))
 	}
-	if (kindLower == "goal_set" || kindLower == "goal_resumed") && !strings.Contains(detail, "\n") {
-		hasDetails = false
+	first, _, _ := strings.Cut(ev.detail, "\n")
+	switch kind {
+	case agentproto.EventKindProviderSwitch:
+		ev.tone, ev.titleTone, ev.ground = tones.Secondary, tones.Secondary, p.Text.Alpha(kit.MapBoolFloat(dark, .035, .025))
+		// All of it is in the line.
+		ev.line, ev.detail = ev.detail, ""
+		return ev
+	case "goal_set", "goal_resumed":
+		colored(p.Accent, .075, .045, .25, .18)
+		if !strings.Contains(ev.detail, "\n") {
+			ev.detail = ""
+		}
+	case "goal_completed":
+		colored(p.Success, .085, .055, .28, .22)
+		ev.icon = kit.StatusDoneIcon
+		ev.summary, ev.evidence, _ = ParseGoalCompletedDetail(ev.detail)
+		first = kit.FirstNonEmptyString(ev.summary, first)
+	case "goal_paused":
+		colored(p.Warning, .085, .055, .30, .22)
+	case "goal_cleared":
+		ev.tone, ev.titleTone = tones.Tertiary, tones.Secondary
+	default:
+		return ev
 	}
-
-	return schedCardRenderState{
-		itemKey: itemKey, title: title, detail: detail, switchModel: switchModel,
-		kindLower: kindLower, switchToEngine: switchToEngine, preview: preview,
-		compSummary: compSummary, compEvidence: compEvidence,
-		accentColor: accentColor, cardBg: cardBg, cardBorder: cardBorder, titleColor: titleColor,
-		goalIcon: goalIcon, isProviderSwitch: isProviderSwitch, isGoalEvent: isGoalEvent,
-		hasStructuredComplete: hasStructuredComplete, expanded: expanded, hasDetails: hasDetails,
-	}
+	ev.isGoal, ev.line = true, strings.TrimSpace(first)
+	return ev
 }
 
-// RenderSchedulerEventCard renders a chronological 26pt collapsible card for
-// goal milestones, agent switches, and other events of the chat.
-func (ctrl *Controller) RenderSchedulerEventCard(c *ui.Context, args SchedulerEventCardArgs) {
-	item := args.Item
-	if item == nil || IsSuppressedGoalTimelineEvent(item) {
+func (ev eventCard) draw(opened bool) {
+	opened = opened && ev.detail != ""
+	ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.PaddingY(2)).Children(func() {
+		ui.Column().Key("sched-event-card-"+ev.item.key()).Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Radius(8), s.Overflow(s.Clip),
+			s.Background(ev.ground), s.BorderWidth(.5), s.BorderColor(ev.edge)).Children(func() {
+			ev.header(opened)
+			if opened {
+				rule(ev.edge)
+				ev.body()
+			}
+		})
+	})
+}
+
+func (ev eventCard) header(opened bool) {
+	p, tones, dark := ev.P, ev.Tones, kit.IsDark()
+	look := s.Of(s.Width(s.Fill), s.MinWidth(0), s.Height(26), s.PaddingX(10), s.Gap(7), s.Align(s.Center), s.Justify(s.Start))
+	row := ui.Row
+	if ev.detail != "" {
+		row = ui.ButtonBase
+	}
+	line := row().Style(look).Children(func() {
+		switch {
+		case ev.engine != "":
+			ui.Box().Style(s.Width(12), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				kit.EngineBrandIcon(ev.engine).DrawView(kit.EngineBrandOpticalSize(ev.engine, 10), tones.Secondary, 0, false).Style(s.Y(.5))
+			})
+		case ev.isGoal:
+			ev.icon.StandardView(ev.tone)
+		default:
+			kit.RenderStatusDot(6, ev.tone)
+		}
+		if ev.line != "" && !opened {
+			ev.text(ev.title, ev.titleTone, 1, s.Of(s.NoShrink(true), s.MaxWidth(s.Percent(45))))
+			ui.Text("·").Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+			ev.text(ev.line, tones.Secondary, 1, s.Of())
+		} else {
+			ev.text(ev.title, ev.titleTone, 1, s.Of())
+		}
+		if ev.model != "" {
+			ui.Box().Style(s.Padding(1.5, 6.5), s.Radius(4), s.Background(ev.tone.Alpha(.14)), s.Shrink(2), s.MinWidth(0)).Children(func() {
+				ui.Text(ev.model).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(ev.tone), s.SingleLine(true), s.MinWidth(0))
+			})
+		}
+		if ev.detail != "" {
+			arrow := kit.ProfileDisclosureClosedIcon
+			if opened {
+				arrow = kit.ProfileDisclosureOpenIcon
+			}
+			arrow.StandardView(tones.Tertiary)
+		}
+	})
+	if ev.detail == "" {
 		return
 	}
-	if item.SchedulerEvent != nil && strings.EqualFold(strings.TrimSpace(item.SchedulerEvent.EventKind), "goal_completed") {
-		if args.Session != nil && args.Session.IsMergedGoalCompleted(args.BlockID, item.ID) {
-			return
-		}
-	}
-	st := ctrl.buildSchedCardRenderState(args)
-	ctrl.renderSchedulerEventCardBody(c, args, st)
+	line.Key("sched-event-hdr-"+ev.item.key()).Label(agentproto.CleanSubagentResultPreview(ev.title, 0)).Expanded(opened).
+		Style(kit.Hovered(s.Background(p.Text.Alpha(kit.MapBoolFloat(dark, .045, .032)))), s.Pressed(s.Background(p.Text.Alpha(kit.MapBoolFloat(dark, .08, .06))))).
+		OnClick(func() { ev.Session.SetToolExpanded(ev.item.key(), ev.item.ID, !opened) })
 }
 
-func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args SchedulerEventCardArgs, st schedCardRenderState) {
-	t, p, tones, tx, sv, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.Item
-	itemKey, title, detail, switchModel := st.itemKey, st.title, st.detail, st.switchModel
-	switchToEngine, preview, compSummary, compEvidence := st.switchToEngine, st.preview, st.compSummary, st.compEvidence
-	accentColor, cardBg, cardBorder, titleColor := st.accentColor, st.cardBg, st.cardBorder, st.titleColor
-	goalIcon, isProviderSwitch, isGoalEvent := st.goalIcon, st.isProviderSwitch, st.isGoalEvent
-	hasStructuredComplete, expanded, hasDetails := st.hasStructuredComplete, st.expanded, st.hasDetails
-	ui.Box(c.Key("sched-event-wrap-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Padding(2, 0).Children(func() {
-		card := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0).
-			Radius(8).Clip().Background(cardBg).Border(0.5, cardBorder)
-		card.Children(func() {
-			hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
-				FillWidth().MinWidth(0).Height(26).Padding(0, 10).
-				Label(agentproto.CleanSubagentResultPreview(title, 0))
-			if hasDetails {
-				if hdr.Pressed() {
-					hdr.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.06)))
-				} else if hdr.Hovered() {
-					hdr.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.045, 0.032)))
-				}
+func (ev eventCard) body() {
+	if ev.summary == "" && ev.evidence == "" {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(7, 10, 8, 11), s.Gap(8), s.Align(s.Stretch)).Children(func() {
+			ui.Box().Style(s.Width(1.5), s.Radius(.75), s.Background(ev.tone.Alpha(.45)), s.NoShrink(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { ev.text(ev.detail, ev.Tones.Secondary, 0, s.Of()) })
+		})
+		return
+	}
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(8, 12, 9, 12), s.Gap(7)).Children(func() {
+		part := func(title, text string, tone s.Color) {
+			if text == "" {
+				return
 			}
-			hdr.Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					if isProviderSwitch && switchToEngine != "" {
-						ui.Box(c).Size(12, 16).Center().Shrink(0).Children(func() {
-							kit.EngineBrandIcon(switchToEngine).DrawView(
-								c, kit.EngineBrandOpticalSize(switchToEngine, 10), tones.Secondary, 0, false,
-							).Translate(0, 0.5)
-						})
-					} else if isGoalEvent {
-						goalIcon.StandardView(c, accentColor).Shrink(0)
-					} else {
-						kit.RenderStatusDot(c, 6, accentColor)
-					}
-					if preview != "" && !expanded {
-						titleEl := ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
-						titleEl.Shrink(0).MaxWidthPercent(45)
-						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						ctrl.renderSchedulerEventMarkdown(c, args, preview, tones.Secondary, 1)
-					} else {
-						ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
-					}
-					if switchModel != "" {
-						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(2).MinWidth(0).Children(func() {
-							ui.Text(c, switchModel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(accentColor).
-								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-						})
-					}
-					if hasDetails {
-						if expanded {
-							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-						} else {
-							kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
-						}
-					}
-				})
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(ev.Tones.Tertiary), s.SingleLine(true))
+				ev.text(text, tone, 0, s.Of())
 			})
-			if hasDetails {
-				hdr.OnClick(func() {
-					if sv != nil {
-						sv.SetToolExpanded(itemKey, item.ID, !expanded)
-						ctrl.host.InvalidateAllWindows()
-					}
-				})
-			}
-
-			if expanded && hasDetails {
-				ui.Box(c).Height(0.5).FillWidth().Background(cardBorder)
-				if hasStructuredComplete {
-					ui.Column(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).
-						Padding(8, 12, 9, 12).Gap(7).Children(func() {
-						if compSummary != "" {
-							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.SchedGoalEventSummaryLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-									TextColor(tones.Tertiary).SingleLine()
-								ctrl.renderSchedulerEventMarkdown(c, args, compSummary, p.Text, 0)
-							})
-						}
-						if compEvidence != "" {
-							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-									TextColor(tones.Tertiary).SingleLine()
-								ctrl.renderSchedulerEventMarkdown(c, args, compEvidence, tones.Secondary, 0)
-							})
-						}
-					})
-				} else {
-					ui.Row(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).
-						Padding(7, 10, 8, 11).Gap(8).Children(func() {
-						ui.Box(c).Width(1.5).FillHeight().Radius(0.75).Background(accentColor.Alpha(0.45)).Shrink(0)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							if detail != "" {
-								ctrl.renderSchedulerEventMarkdown(c, args, detail, tones.Secondary, 0)
-							}
-						})
-					})
-				}
-			}
-		})
+		}
+		part(ev.Tx.SchedGoalEventSummaryLabel(), ev.summary, ev.P.Text)
+		part(ev.Tx.SchedGoalEventEvidenceLabel(), ev.evidence, ev.Tones.Secondary)
 	})
 }
 
-func (ctrl *Controller) renderSchedulerEventMarkdown(
-	c *ui.Context,
-	args SchedulerEventCardArgs,
-	src string,
-	tone ui.Color,
-	maxLines int,
-) ui.Element {
-	src = strings.TrimSpace(src)
-	if src == "" {
-		return ui.Element{}
+func (ev eventCard) text(text string, tone s.Color, most int, look s.Attr) {
+	md := ev.ProseMdOpts
+	if most == 1 {
+		md = ev.PreviewMdOpts
 	}
-	opts := args.ProseMdOpts
-	if maxLines == 1 && args.PreviewMdOpts != nil {
-		opts = args.PreviewMdOpts
-	}
-	if opts == nil && ctrl != nil && ctrl.host != nil {
-		opts = ctrl.host.CardMarkdownOptions(c, MarkdownOptsArgs{
-			T: args.T, P: args.P, Tones: args.Tones,
-			BlockID: args.BlockID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
-		})
-	}
-	return RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-		Source: src, Opts: opts, Tone: tone, ToneOverride: true, MaxLines: maxLines,
-	})
+	RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just(text), Opts: md, Tone: tone, ToneOverride: true, MaxLines: most, Look: look})
 }

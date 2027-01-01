@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
@@ -15,10 +14,8 @@ import (
 	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
-	"kong/internal/ui/workspace"
 	"kong/internal/workshopslot"
 	"log"
-	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,228 +25,6 @@ import (
 	"strings"
 	"time"
 )
-
-func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() {
-		return false
-	}
-	// Pinch is deliberately not consumed: this preview has no pane zoom runtime.
-	if ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 {
-		return false
-	}
-	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
-		a.winLifecycle.gestureX = 0
-		a.winLifecycle.gestureIgnored = false
-		return false
-	}
-	if ev.Phase == ui.ScrollPhaseBegan {
-		a.winLifecycle.gestureX = 0
-		a.winLifecycle.gestureIgnored = false
-		if ev.DX == 0 && ev.DY == 0 {
-			return false
-		}
-	}
-	if !ev.Time.IsZero() && ev.Time.Sub(a.winLifecycle.gestureTime) > 300*time.Millisecond {
-		a.winLifecycle.gestureX = 0
-		a.winLifecycle.gestureIgnored = false
-	}
-	if a.winLifecycle.gestureIgnored {
-		if !ev.Time.IsZero() {
-			a.winLifecycle.gestureTime = ev.Time
-		}
-		return false
-	}
-	if math.Abs(float64(ev.DX)) <= math.Abs(float64(ev.DY))*1.5 {
-		return false
-	}
-	// Never steal horizontal scrolling from wide code blocks, diffs, or tables,
-	// including when the same finger drag hits the horizontal scroll edge.
-	if c != nil && ev.DX != 0 && c.CanScrollUnderPointer(ev.DX, 0) {
-		a.winLifecycle.gestureX = 0
-		if ev.Phase != ui.ScrollPhaseNone {
-			a.winLifecycle.gestureIgnored = true
-		}
-		if !ev.Time.IsZero() {
-			a.winLifecycle.gestureTime = ev.Time
-		}
-		return false
-	}
-	if ev.Time.Sub(a.winLifecycle.gestureTime) > 300*time.Millisecond {
-		a.winLifecycle.gestureX = 0
-	}
-	a.winLifecycle.gestureTime = ev.Time
-	swipeDX := workspace.TrackpadSwipeDX(ev)
-	a.winLifecycle.gestureX += swipeDX
-	if a.winLifecycle.gestureX > 80 {
-		if !a.collapsed {
-			a.wsCtrl().ToggleSidebar()
-		}
-		a.winLifecycle.gestureX = 0
-	}
-	if a.winLifecycle.gestureX < -80 {
-		if a.collapsed {
-			a.wsCtrl().ToggleSidebar()
-		}
-		a.winLifecycle.gestureX = 0
-	}
-	return true
-}
-
-func (a *app) resetContentHistorySwipe() {
-	a.chatCtrl().State.PaletteNav.SwipeDir = 0
-	a.chatCtrl().State.PaletteNav.SwipeDist = 0
-	a.chatCtrl().State.PaletteNav.SwipeY = 0
-	a.chatCtrl().State.PaletteNav.SwipeLocked = false
-	a.chatCtrl().State.PaletteNav.SwipeIgnored = false
-}
-
-func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() || kit.HasTouchPointer(c) {
-		return false
-	}
-	// At phone width the same two-finger back swipe leaves the conversation
-	// for the session list, as the edge drag and the Back button do.
-	phone := a.wsCtrl().UsesPhoneSessionRoot()
-	if ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
-		return false
-	}
-	if ev.Momentum {
-		return false
-	}
-	if ev.Phase == ui.ScrollPhaseBegan {
-		a.resetContentHistorySwipe()
-		if ev.DX == 0 && ev.DY == 0 {
-			return false
-		}
-	}
-	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
-		defer a.resetContentHistorySwipe()
-		if a.chatCtrl().State.PaletteNav.SwipeLocked && a.chatCtrl().State.PaletteNav.SwipeDir != 0 {
-			return true
-		}
-		return false
-	}
-	if !phone && a.wsCtrl().IsCompactSidebarTrackpadSwipe(ev) {
-		return false
-	}
-	now := ev.Time
-	if now.IsZero() {
-		now = time.Now()
-	}
-	if now.Sub(a.chatCtrl().State.PaletteNav.SwipeTime) > 300*time.Millisecond {
-		a.resetContentHistorySwipe()
-	}
-	swipeDX := workspace.TrackpadSwipeDX(ev)
-	// Preserve the trackpad swipe next to the section column that reopens a
-	// collapsed left sidebar. The Tasks page has none.
-	if !phone && a.collapsed && ev.X < a.wsCtrl().SideColumnTaken()+48 && !a.wsCtrl().EnsureLayout().InPage() && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
-		return false
-	}
-	if a.chatCtrl().State.PaletteNav.SwipeIgnored {
-		a.chatCtrl().State.PaletteNav.SwipeTime = now
-		return false
-	}
-	if !a.chatCtrl().State.PaletteNav.SwipeLocked && ev.DX != 0 && c != nil && c.CanScrollUnderPointer(ev.DX, 0) {
-		a.resetContentHistorySwipe()
-		a.chatCtrl().State.PaletteNav.SwipeIgnored = true
-		a.chatCtrl().State.PaletteNav.SwipeTime = now
-		return false
-	}
-	if !a.chatCtrl().State.PaletteNav.SwipeLocked {
-		a.chatCtrl().State.PaletteNav.SwipeDist += swipeDX
-		a.chatCtrl().State.PaletteNav.SwipeY += ev.DY
-		a.chatCtrl().State.PaletteNav.SwipeTime = now
-		absX := math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeDist))
-		absY := math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeY))
-		if absX < 12 && absY < 12 {
-			return false
-		}
-		a.chatCtrl().State.PaletteNav.SwipeLocked = true
-		if absX <= absY*2.0 || absX <= 0 {
-			a.chatCtrl().State.PaletteNav.SwipeIgnored = true
-			return false
-		}
-		dir := 1
-		if a.chatCtrl().State.PaletteNav.SwipeDist < 0 {
-			dir = -1
-		}
-		canGo := a.chatCtrl().CanNavigateHistory(dir)
-		if phone {
-			canGo = dir < 0 && a.wsCtrl().CanPopPhoneRoot()
-		}
-		if !canGo {
-			a.chatCtrl().State.PaletteNav.SwipeIgnored = true
-			a.chatCtrl().State.PaletteNav.SwipeDir = 0
-			a.chatCtrl().State.PaletteNav.SwipeDist = 0
-			return false
-		}
-		a.chatCtrl().State.PaletteNav.SwipeDir = dir
-	} else {
-		a.chatCtrl().State.PaletteNav.SwipeDist += swipeDX
-		a.chatCtrl().State.PaletteNav.SwipeTime = now
-	}
-	const triggerDist = 80
-	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
-		if a.chatCtrl().State.PaletteNav.SwipeDist <= -triggerDist {
-			if phone {
-				a.wsCtrl().PopPhoneScreen(c)
-			} else {
-				a.chatCtrl().NavigateHistory(-1)
-			}
-			a.resetContentHistorySwipe()
-		}
-		return true
-	}
-	if a.chatCtrl().State.PaletteNav.SwipeDir > 0 {
-		if a.chatCtrl().State.PaletteNav.SwipeDist >= triggerDist {
-			a.chatCtrl().NavigateHistory(1)
-			a.resetContentHistorySwipe()
-		}
-		return true
-	}
-	return false
-}
-
-func (a *app) historySwipeOverlay(c *ui.Context, p kit.Palette) {
-	if a.chatCtrl().State.PaletteNav.SwipeDir == 0 || a.chatCtrl().State.PaletteNav.SwipeDist == 0 || time.Since(a.chatCtrl().State.PaletteNav.SwipeTime) > 280*time.Millisecond {
-		return
-	}
-	dir := a.chatCtrl().State.PaletteNav.SwipeDir
-	if a.wsCtrl().UsesPhoneSessionRoot() {
-		if dir > 0 || !a.wsCtrl().CanPopPhoneRoot() {
-			return
-		}
-	} else if !a.chatCtrl().CanNavigateHistory(dir) {
-		return
-	}
-	prog := min(float32(1), float32(math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeDist))/80))
-	if prog < 0.12 {
-		return
-	}
-	const size = float32(34)
-	strip := ui.Row(c.Key("nav-swipe-overlay")).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).IgnoreInput(true)
-	icon := navForwardIcon
-	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
-		icon = kit.NavBackIcon
-		strip.Left(10 + 12*prog)
-	} else {
-		strip.Right(10 + 12*prog)
-	}
-	strip.Children(func() {
-		bg := p.SurfaceRaised
-		border := p.BorderStrong
-		fg := p.Text
-		if prog >= 0.85 {
-			bg = p.AccentContainer
-			border = p.Accent.Alpha(0.5)
-			fg = p.AccentOnContainer
-		}
-		ui.Box(c).Size(size, size).Radius(size/2).Center().Opacity(min(1, 0.35+0.65*prog)).
-			Background(bg).Border(1, border).
-			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18)).
-			Children(func() { icon.StandardView(c, fg) })
-	})
-}
 
 func parseLaunchOptions(args []string, base LaunchOptions) LaunchOptions {
 	opts := base
@@ -976,7 +751,4 @@ func (a *app) preferencesChanged() {
 		}
 	}
 	a.refreshMain()
-	if a.winLifecycle.settingsWin != nil {
-		a.winLifecycle.settingsWin.Invalidate()
-	}
 }

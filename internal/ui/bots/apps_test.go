@@ -117,7 +117,7 @@ func (a *fakeApp) browser(t *testing.T) *int {
 func appsTester(t *testing.T, a *fakeApp, ctl *Controller, dark bool) *ui.Tester {
 	t.Helper()
 	tt := show(t, a, ctl, "chat-a1")
-	tt.SetSize(900, 800)
+	tt.Resize(900, 800)
 	tt.SetDark(dark)
 	frames(tt)
 	return tt
@@ -324,7 +324,7 @@ func TestConnectAppsAllowsThisDevicesApps(t *testing.T) {
 			t.Errorf("%s has no name", id)
 		}
 	}
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetDark(true)
 	ctl.OpenApps()
 	device.access = map[string]string{"health": "ask", "location": "denied", "alarms": "allowed"}

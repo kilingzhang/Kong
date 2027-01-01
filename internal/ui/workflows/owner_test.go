@@ -7,11 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // taskOwner is a task of the sample project as what a run belongs to.
@@ -23,28 +25,25 @@ func showOwner(t *testing.T, a *fakeApp, w, h int, change func(*OwnerArgs)) *scr
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: w, h: h}
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		args := Args{Theme: th, Palette: p, Tx: tx, W: float32(s.w), H: float32(s.h)}
-		ui.Box(c.Key("root")).Fill().Background(p.Canvas).Children(func() {
-			ui.Scroll(c.Key("scroll")).Absolute().Fill().Children(func() {
-				col := min(float32(s.w)-32, 700)
-				ui.Column(c.Key("col")).Width(col).Margin(0, 0, 0, (float32(s.w)-col)/2).Padding(24, 0, 40, 0).Shrink(0).Children(func() {
-					ui.Text(c, taskOwner.Title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text)
-					args.W = col
-					o := OwnerArgs{Args: args, Place: "page", Owner: taskOwner, Compact: s.w < 600}
+	s.draw(a.mouse(), func(th *ui.Theme, p kit.Palette) {
+		args := s.args(th, p)
+		ui.Box().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.Canvas)).Children(func() {
+			ui.ScrollView().Key("scroll").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				col := live.Of(func() float32 { return min(float32(s.w)-32, 700) })
+				side := func() style.Attr { return style.Margin(0, 0, 0, (float32(s.w)-col())/2) }
+				ui.Column().Key("col").Style(style.Width(col), live.Style(side), style.Padding(24, 0, 40, 0), style.NoShrink(true)).Children(func() {
+					ui.Text(taskOwner.Title).Style(style.FontSize(kit.FontTitle), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text))
+					o := OwnerArgs{Args: args, Place: "page", Owner: taskOwner, Fixed: live.Just(false), Compact: live.Of(func() bool { return s.w < 600 })}
+					o.W = col
 					if change != nil {
 						change(&o)
 					}
-					ctl.RenderOwner(c, o)
+					ctl.RenderOwner(o)
 				})
 			})
-			ctl.RenderDialogs(c, args)
+			ctl.RenderDialogs(args)
 		})
-	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
-	a.screen = s
-	s.settle()
+	})
 	return s
 }
 
@@ -190,13 +189,13 @@ func TestATaskIsHandedToAWorkflowFromItsPage(t *testing.T) {
 	}
 
 	// A task that cannot be changed shows its runs and offers nothing.
-	fixed := showOwner(t, a, 1000, 900, func(o *OwnerArgs) { o.Fixed = true })
+	fixed := showOwner(t, a, 1000, 900, func(o *OwnerArgs) { o.Fixed = live.Just(true) })
 	if texts := strings.Join(fixed.Texts(), "|"); strings.Contains(texts, tx.FlowHandOver()) || !strings.Contains(texts, tx.FlowRunStopped()) {
 		t.Fatalf("texts=%q", fixed.Texts())
 	}
 	// One without runs shows nothing at all.
 	b := newFakeApp()
-	if texts := showOwner(t, b, 1000, 900, func(o *OwnerArgs) { o.Fixed = true }).Texts(); strings.Contains(strings.Join(texts, "|"), tx.FlowTitle()) {
+	if texts := showOwner(t, b, 1000, 900, func(o *OwnerArgs) { o.Fixed = live.Just(true) }).Texts(); strings.Contains(strings.Join(texts, "|"), tx.FlowTitle()) {
 		t.Fatalf("texts=%q", texts)
 	}
 }
@@ -213,7 +212,7 @@ func TestTheWorkflowPartOnAPhone(t *testing.T) {
 		t.Fatalf("the nodes are %q, want %q", got, want)
 	}
 	for _, node := range s.AccessAll() {
-		if node.Role == ui.RoleButton && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
+		if isButton(node) && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
 			t.Errorf("%q reaches to %v, the screen is %v wide", node.Name, node.Bounds.X+node.Bounds.W, phoneW)
 		}
 	}
@@ -229,7 +228,7 @@ var chatOwner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerChat, ID: "s-chat
 // node that asks also while it is shut. The run lives where the chat does.
 func TestAChatShowsItsWorkflowAsALineOverItsMessageBox(t *testing.T) {
 	a := newFakeApp()
-	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: true, Compact: true, Fold: true}
+	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: live.Just(true), Compact: live.Just(true), Fold: true}
 	s := showOwner(t, a, 760, 700, func(o *OwnerArgs) { line.Args = o.Args; *o = line })
 	fold := tx.FlowTitle() + " " + tx.FlowWordDevelopment()
 	if s.offered(fold) || s.offered(tx.FlowHandOver()) {
@@ -320,13 +319,13 @@ func TestTheLineOfAChatOnAPhone(t *testing.T) {
 	a.homes[devRemote].start("run-1", agentproto.FlowStart{Owner: chatOwner, Name: "Development", Wanted: "Fix the crash", Template: flow.BuiltInDevelopment, Version: 1,
 		Drawing: flow.BuiltIn()[0].Drawing.Clone(), Project: kongProject, Folder: "/work/kong-wf", Worktree: true, Who: agentproto.FlowAgent{Agent: agentproto.EngineCodex}},
 		play().asking("agree"))
-	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: true, Compact: true, Fold: true}
+	line := OwnerArgs{Place: "chat:b1", Owner: chatOwner, Fixed: live.Just(true), Compact: live.Just(true), Fold: true}
 	s := showOwner(t, a, phoneW, phoneH, func(o *OwnerArgs) { line.Args = o.Args; *o = line })
 	s.settle()
 	within := func(when string) {
 		t.Helper()
 		for _, node := range s.AccessAll() {
-			if node.Role == ui.RoleButton && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
+			if isButton(node) && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
 				t.Errorf("%s, %q reaches to %v, the screen is %v wide", when, node.Name, node.Bounds.X+node.Bounds.W, phoneW)
 			}
 		}

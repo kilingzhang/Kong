@@ -56,11 +56,11 @@ func TestUserMessageMarkdownAndComposerListContinuation(t *testing.T) {
 	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 	tt.Frame()
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	in, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	in, ok := tt.Find(a.tx().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatalf("missing composer input; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(in.X+20, in.Y+in.H/2)
+	tt.ClickAt(ui.Point{X: in.X + 20, Y: in.Y + in.H/2})
 	tt.Type("1. first")
 	tt.Frame()
 	tt.Key(ui.Shift, ui.KeyEnter)

@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Desktop terminal type aliases wrap mygo/plugins/terminal directly.
@@ -32,13 +33,12 @@ func platformTheme(dark bool) *Theme {
 
 func (*Controller) startPlatform(string, *PaneTerminal) {}
 
-func (*Controller) renderSurface(c *ui.Context, _ kit.Palette, v *BlockView) ui.Element {
-	var termEl ui.Element
-	kit.RenderResizeSmoothSurface(c, "term-surf", true, kit.ResizeSmoothWebViewOpts{}, func() ui.Element {
-		termEl = terminal.View(c.Key("term-surface-inner"), v.Term).Bind(&v.viewHandle)
-		return termEl
+func (*Controller) renderSurface(_ kit.Palette, v *BlockView) (el ui.Element) {
+	kit.RenderResizeSmoothSurface("term-surf", live.Just(true), kit.ResizeSmoothWebViewOpts{}, func() ui.Element {
+		el = terminal.View(v.Term).Key("term-surface-inner").Ref(&v.view)
+		return el
 	})
-	return termEl
+	return el
 }
 
 // CurrentText reads visible viewport text from a live desktop terminal.
@@ -99,14 +99,7 @@ func (c *Controller) newClientTerminal(blockID string, conn *kongrpc.StreamConn,
 				c.applyTitle(blockID, title)
 			})
 		},
-		OnSearch: func(st terminal.SearchStatus) {
-			c.host.RunOnMain(func() {
-				if v := c.View(blockID); v != nil {
-					v.Staging.FindStatus = st
-					c.host.InvalidateAllWindows()
-				}
-			})
-		},
+		OnSearch: func(terminal.SearchStatus) { c.host.RunOnMain(c.host.InvalidateAllWindows) },
 		OnZoom: func(z terminal.Zoom) bool {
 			c.host.ApplyFontZoom(z.Reset, z.Steps)
 			return true

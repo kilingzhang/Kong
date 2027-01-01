@@ -24,6 +24,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -165,21 +166,22 @@ func (h *fakeHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord) {
 func (h *fakeHost) IsDesktopPlatform() bool { return h.desktop }
 func (h *fakeHost) PhoneWorkspace() bool    { return h.phone }
 
-func (h *fakeHost) ViewportSize(c *ui.Context) (float32, float32) {
-	if c != nil {
-		w, hh := c.Size()
-		if w > 0 && hh > 0 {
-			h.viewportW, h.viewportH = w, hh
-			h.phone = w < kit.PhoneWorkspaceWidth
-		}
-	}
-	return h.viewportW, h.viewportH
+func (h *fakeHost) ViewportSize() (float32, float32) { return h.viewportW, h.viewportH }
+
+// follow has the host know the size of the test's window, as the app does.
+func (h *fakeHost) follow() {
+	ui.Watch(ui.Current().Size().Get, func(now, _ ui.Size) {
+		h.viewportW, h.viewportH = now.Width, now.Height
+		h.phone = now.Width < kit.PhoneWorkspaceWidth
+		live.Changed()
+	})
 }
 
-func (h *fakeHost) MotionDisabled(*ui.Context) bool { return true }
-func (h *fakeHost) TouchControlSize(c *ui.Context, desktop float32) float32 {
-	return kit.WorkspaceControlSize(c, desktop)
+// overlay shows what a window of the app has of its computers.
+func overlay(r *Controller) {
+	r.RenderGlobalOverlays(kit.Colors(kit.IsDark()), func() bool { return false }, false)
 }
+
 func (h *fakeHost) ThemePalette(_ bool, base kit.Palette) kit.Palette { return base }
 func (h *fakeHost) PostHubUIUpdate(fn func()) {
 	h.hubUpdates.Add(1)
@@ -195,7 +197,6 @@ func (h *fakeHost) RunHubUIUpdate(fn func()) {
 }
 func (h *fakeHost) DeferInvalidate() bool          { return false }
 func (h *fakeHost) InvalidateAllWindows()          {}
-func (h *fakeHost) BlurFocusedInputs(*ui.Context)  {}
 func (h *fakeHost) MarkVisibleActiveSessionRead()  {}
 func (h *fakeHost) OpenSettingsCategory(id string) { h.openSettingsCat = id }
 func (h *fakeHost) CloseInWindowSettings()         {}
@@ -214,26 +215,6 @@ func (h *fakeHost) ToggleDedicatedFullScreen()                      {}
 func (h *fakeHost) IsDedicatedFullScreen() bool                     { return false }
 func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int)          {}
 func (h *fakeHost) RecordDiagnostic(string, string, map[string]any) {}
-
-func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
-	w, winH := c.Size()
-	top, right, bottom, left := c.SafeArea()
-	sheet := w > 0 && w < kit.PhoneWorkspaceWidth
-	if sheet {
-		topPad := max(float32(12), top)
-		backdrop.Padding(topPad, right, 0, left).AlignItems(ui.Stretch).Justify(ui.End)
-		maxH := max(float32(200), winH-topPad)
-		panel.FillWidth().MaxHeight(maxH).Radius(20, 20, 0, 0).
-			Padding(max(float32(22), cfg.TopPad), cfg.HorizPad, cfg.BottomPad+bottom, cfg.HorizPad).
-			Border(1, cfg.BorderColor)
-		return true, max(float32(140), maxH-bottom-128), false
-	}
-	panel.Width(min(max(float32(280), w-24), cfg.MaxWidth)).
-		Padding(cfg.TopPad, cfg.HorizPad, cfg.BottomPad, cfg.HorizPad).
-		Radius(cfg.DesktopRadius).
-		Border(1, cfg.BorderColor)
-	return false, 360, false
-}
 
 func (h *fakeHost) WorkspaceAnchorBlockID() string      { return h.anchorBlockID }
 func (h *fakeHost) BlockServerID(blockID string) string { return h.blockServers[blockID] }
@@ -266,12 +247,11 @@ func (h *fakeHost) DetachEmbeddedTab(rpID, surfID string) {
 	}
 }
 
-func (h *fakeHost) Msg() locales.Messages              { return locales.In(h.lang) }
-func (h *fakeHost) Tx(*ui.Context) locales.Messages    { return h.Msg() }
-func (h *fakeHost) EffectiveLocale(*ui.Context) string { return h.lang }
-func (h *fakeHost) MaxFPS() int                        { return h.maxFPS }
-func (h *fakeHost) SetMaxFPS(fps int)                  { h.maxFPS = fps }
-func (h *fakeHost) QuickInputs() []QuickInput          { return append([]QuickInput(nil), h.quickInputs...) }
+func (h *fakeHost) Tx() locales.Messages      { return locales.In(h.lang) }
+func (h *fakeHost) EffectiveLocale() string   { return h.lang }
+func (h *fakeHost) MaxFPS() int               { return h.maxFPS }
+func (h *fakeHost) SetMaxFPS(fps int)         { h.maxFPS = fps }
+func (h *fakeHost) QuickInputs() []QuickInput { return append([]QuickInput(nil), h.quickInputs...) }
 func (h *fakeHost) AddQuickInput(label, text string) {
 	h.nextQuickSeq++
 	h.quickInputs = append(h.quickInputs, QuickInput{ID: fmt.Sprintf("qi-%d", h.nextQuickSeq), Label: label, Text: text})

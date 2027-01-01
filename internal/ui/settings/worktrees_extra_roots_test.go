@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -29,18 +31,13 @@ func TestProjectExtraRootsCardDesktopRender(t *testing.T) {
 	tx := locales.In("zh-Hans")
 	p := kit.Colors(false)
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		st := worktreeSettingsViewCtx{
-			t:              c.Theme(),
-			p:              p,
-			tx:             tx,
-			target:         kit.LocalServerID,
-			scopePID:       "proj-mygame",
-			scopeRawPID:    "proj-mygame",
-			isProjectScope: true,
-		}
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			ctrl.renderProjectExtraRootsCard(c, st, p.SurfaceRaised)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			w := &worktreeSettings{page: ctrl.openPage(), p: p, tx: tx, draft: &ctrl.Worktrees.Draft, project: live.Just("proj-mygame")}
+			w.resolved = func() agentproto.ResolvedWorktreeSettings {
+				return host.ResolvedWorktreeSettingsForProject(w.project())
+			}
+			w.extraRoots(p.SurfaceRaised)
 		})
 	}, 860, 460, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 

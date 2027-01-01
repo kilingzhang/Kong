@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
@@ -14,7 +13,7 @@ import (
 	"kong/locales"
 )
 
-// Host provides app shell, gateway, markdown, preview, and pane-scroll services to tool cards.
+// Host is what the cards need of the app.
 type Host interface {
 	BlockSessionID(blockID string) string
 	// FilesServerID returns the computer with the folder that a pane's chat works
@@ -33,21 +32,15 @@ type Host interface {
 	RuntimeReady() bool
 	InvalidateAllWindows()
 
-	CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette
+	CardColors(p kit.Palette, tones kit.AgentTones) kit.CardPalette
 	MonoFontFamily() string
 	ScaledCardMonoFont(base float32) float32
-	MotionDisabled(c *ui.Context) bool
-	ScrollGlideAnim() ui.Animation
-	AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32
-	TouchHapticSelection(c *ui.Context)
 
-	TrackDisclosureAnchor(blockID, anchorKey string, el ui.Element)
-	ArmDisclosureAnchor(blockID, anchorKey string, el ui.Element, disableMotion bool)
-	SetDisclosureAnimating(blockID string)
-	HoldScrollFrames(blockID string, frames int)
+	// HoldCard keeps a card where it is on the screen while it opens or closes.
+	HoldCard(blockID string)
 
-	CardMarkdownOptions(c *ui.Context, args MarkdownOptsArgs) *markdown.Options
-	PrepareTraceStepCard(c *ui.Context, args TraceStepCardArgs) (CardPrep, bool)
+	CardMarkdownOptions(args MarkdownOptsArgs) *markdown.Options
+	PrepareTraceStepCard(args TraceStepCardArgs) (CardPrep, bool)
 	ResolveMediaCandidates(raw, baseDir string, remote bool, extOK func(string) bool) []string
 
 	OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget)
@@ -58,53 +51,74 @@ type Host interface {
 	PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string)
 	MediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string
 	ActionBlockedToast(title, detail string)
-
-	ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool)
 }
 
-// SessionView exposes per-session disclosure, scroll, copy, and detail-pull state.
+// SessionView is what a session keeps of its cards: which are open, and the
+// output that is still to come from its computer.
 type SessionView interface {
 	IsToolFullExpanded(itemKey, itemID string) bool
 	SetToolFullExpanded(itemKey, itemID string, expanded bool)
 	IsToolExpanded(itemKey, itemID string) bool
 	SetToolExpanded(itemKey, itemID string, expanded bool)
-	ToolScrollState(key string) *ui.ScrollState
-	PeekToolScrollState(key string) *ui.ScrollState
-	ToolCompactHeight(key string) float32
-	SetToolCompactHeight(key string, h float32)
-	CloseToolNavsForItem(key string)
-	ToolNavOpenPtr(navKey string) *bool
-	ToggleToolNav(navKey string)
-	ToolSectionOffset(itemID string, idx int) float32
-	SetToolSectionOffsets(itemID string, offsets []float32)
-	CopiedToolState() (key string, at time.Time)
-	SetCopiedToolState(key string, at time.Time)
-	BumpDisclosureExpandSeq()
+	// ToolCard is the state of the card itemKey in this pane.
+	ToolCard(itemKey string) *CardState
 	PullItemDetail(sessionID, turnID, itemID string)
-	RenderItemPullStatus(c *ui.Context, args PullStatusArgs)
+	RenderItemPullStatus(args PullStatusArgs)
 	IsMergedGoalCompleted(blockID, itemID string) bool
 }
 
-// Controller owns tool-card rendering and the shared image thumbnail cache.
+// Controller draws the cards and keeps the small pictures of all chats.
 type Controller struct {
 	host   Host
 	thumbs map[string]*ThumbEntry
 	// noCopyAt is when a picture of a computer that is away was last found to
-	// have no copy here, so that drawing does not ask the disk on every frame.
+	// have no copy here, so that drawing does not ask the disk every time.
 	noCopyAt map[string]time.Time
-	memo     *toolCardMemo
+	found    map[string]foundCount
 	// webClient downloads web pictures in place of http.DefaultClient.
 	webClient *http.Client
 }
 
-// NewController constructs a toolcards controller backed by host.
+// NewController returns the cards of the app behind host.
 func NewController(host Host) *Controller {
 	return &Controller{
 		host:     host,
 		thumbs:   make(map[string]*ThumbEntry),
 		noCopyAt: make(map[string]time.Time),
-		memo:     newToolCardMemo(),
+		found:    make(map[string]foundCount),
 	}
+}
+
+// foundCount is how much was found in output.
+type foundCount struct {
+	kind, output string
+	n            int
+}
+
+// maxFoundCounts bounds them well above the steps on a screen; they start over
+// when it is reached.
+const maxFoundCounts = 512
+
+// FoundCount says how many lines a search matched or how many entries a
+// listing has. An output that was left out came with its count.
+func (ctrl *Controller) FoundCount(item Item) int {
+	if item.Output == "" {
+		return item.FoundCount
+	}
+	if ctrl == nil {
+		return agentproto.FoundCount(item.Actions, item.Output)
+	}
+	kind, key := agentproto.CommandStepKind(item.Actions), item.key()
+	at, ok := ctrl.found[key]
+	if ok && at.kind == kind && at.output == item.Output {
+		return at.n
+	}
+	if len(ctrl.found) >= maxFoundCounts {
+		clear(ctrl.found)
+	}
+	at = foundCount{kind, item.Output, agentproto.FoundCount(item.Actions, item.Output)}
+	ctrl.found[key] = at
+	return at.n
 }
 
 // ThumbCache returns the controller's in-memory image thumbnail map.

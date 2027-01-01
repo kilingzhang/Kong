@@ -18,7 +18,7 @@ func TestARoutineStartsAWorkflow(t *testing.T) {
 		t.Fatalf("a routine of the Bot itself names a Workflow: %v", tt.Texts())
 	}
 	click(t, tt, ui.RoleButton, tx.BotsRoutineEdit())
-	if app.flow.Flow != nil || app.flow.Set == nil || app.flow.Disabled {
+	if app.flow.Flow() != nil || app.flow.Set == nil || app.flow.Disabled() {
 		t.Fatalf("the field begins as %+v", app.flow)
 	}
 	set := func(f *agentproto.BotRoutineFlow) {

@@ -1,12 +1,11 @@
 package workspace
 
 import (
-	"slices"
-	"strings"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	)
+	"slices"
+	"strings"
+)
 
 func (w *Controller) ResolveWorkspaceChatBlock(win *kit.WorkspaceWindow, blockID string) *kit.UIBlock {
 	if w == nil {
@@ -218,90 +217,3 @@ func (w *Controller) RunProjectScriptInWorkspaceTerminal(chatBlockID string, scr
 	w.host.TerminalStageInput(termBlk.ID, cmd, true, false)
 	return termBlk.ID
 }
-
-
-func (w *Controller) AttachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args AgentHeaderContextMenuArgs) {
-	p, tx, wl, win, layer, blk, isTiled, isSingleInLayer :=
-		args.Pal, args.Tx, args.Layout, args.Win, args.Layer, args.Blk, args.IsTiled, args.IsSingleInLayer
-	if wl == nil || win == nil || layer == nil || blk == nil {
-		return
-	}
-	items := []kit.ActionSheetItem{
-		{
-			Label: tx.LayoutSplitH(),
-			Run: func() {
-				wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, 50)
-				kit.BalanceSplitTree(layer.Layout)
-				w.host.RecordWorkspaceNav()
-			},
-		},
-		{
-			Label: tx.LayoutSplitV(),
-			Run: func() {
-				wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, 50)
-				kit.BalanceSplitTree(layer.Layout)
-				w.host.RecordWorkspaceNav()
-			},
-		},
-		{
-			Label: tx.LayoutSplitTerminal(),
-			Run: func() {
-				newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct)
-				if newID != "" {
-					w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
-					w.host.TerminalMarkPendingFocus(newID, false)
-				}
-				w.host.RecordWorkspaceNav()
-			},
-		},
-		{
-			Label: tx.LayoutOpenFiles(),
-			Run:   func() { w.host.OpenExplorerInWorkspace(blk.ID, "") },
-		},
-	}
-	if blk.SessionID != "" {
-		if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.AgentSideChatNew(),
-				Run:   func() { w.host.StartSideChat(blk.ID, "") },
-			})
-		}
-	}
-	if isTiled {
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.LayoutAddFloat(),
-			Run:   func() { w.FloatBlockToNewLayer(wl, blk) },
-		})
-	}
-	if !isSingleInLayer {
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.LayoutSwapNext(),
-			Run:   func() { wl.SwapWithNext(blk.ID) },
-		})
-	}
-	zoomLabel := tx.LayoutZoom()
-	if win.ZoomedBlockID == blk.ID {
-		zoomLabel = tx.LayoutUnzoom()
-	}
-	if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
-		items = append(items, kit.ActionSheetItem{
-			Label: zoomLabel,
-			Run:   func() { wl.ToggleZoom(blk.ID) },
-		})
-	}
-	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
-		closeIc := kit.CloseIcon
-		items = append(items, kit.ActionSheetItem{
-			Label:       tx.LayoutClosePane(),
-			Icon:        &closeIc,
-			Destructive: true,
-			Run: func() {
-				wl.CloseBlock(blk.ID)
-				w.host.SyncAgentAttachments()
-				w.host.RecordWorkspaceNav()
-			},
-		})
-	}
-	w.AttachAdaptiveContextMenu(c, p, hdr, "hdr-actions-"+blk.ID, tx.LayoutPaneActions(), items)
-}
-

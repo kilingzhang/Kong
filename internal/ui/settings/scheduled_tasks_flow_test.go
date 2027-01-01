@@ -23,17 +23,17 @@ type flowSchedulesHost struct {
 	models []string
 }
 
-func (h *flowSchedulesHost) RenderScheduleFlowField(c *ui.Context, _ *ui.Theme, _ kit.Palette, f ScheduleFlowField) {
+func (h *flowSchedulesHost) RenderScheduleFlowField(_ *ui.Theme, _ kit.Palette, f ScheduleFlowField) {
 	h.field = f
-	ui.Text(c, "the Workflow field")
+	ui.Text("the Workflow field")
 }
-func (h *flowSchedulesHost) RenderScheduleFlowTag(c *ui.Context, _ *ui.Theme, _ kit.Palette, projectID string, f agentproto.ScheduledFlow) {
+func (h *flowSchedulesHost) RenderScheduleFlowTag(_ *ui.Theme, _ kit.Palette, projectID string, f agentproto.ScheduledFlow) {
 	h.tags = append(h.tags, projectID+" "+f.Template)
-	ui.Text(c, "tag:"+f.Name)
+	ui.Text("tag:" + f.Name)
 }
-func (h *flowSchedulesHost) ScheduleFlowRun(c *ui.Context, _ *ui.Theme, _ kit.Palette, id string) (ScheduleFlowRun, bool) {
+func (h *flowSchedulesHost) ScheduleFlowRun(_ *ui.Theme, _ kit.Palette, id string) (ScheduleFlowRun, bool) {
 	r, ok := h.runs[id]
-	r.Mark = func() { ui.Text(c, "mark:"+id) }
+	r.Mark = func() { ui.Text("mark:" + id) }
 	return r, ok
 }
 func (h *flowSchedulesHost) OpenFlowRun(id string) { h.opened = append(h.opened, id) }
@@ -66,7 +66,7 @@ func TestAScheduleStartsAWorkflowInPlaceOfAChat(t *testing.T) {
 			t.Errorf("the editor of a chat has no %q: %q", name, tt.Texts())
 		}
 	}
-	if f := host.field; f.Flow != nil || f.KeptOn != kit.LocalServerID || f.ProjectID != kit.QualifyServerEntityID("studio", "project") || f.Disabled {
+	if f := host.field; f.Flow() != nil || f.KeptOn() != kit.LocalServerID || f.ProjectID != kit.QualifyServerEntityID("studio", "project") || f.Disabled() {
 		t.Fatalf("the field is for %+v", f)
 	}
 
@@ -98,7 +98,7 @@ func TestAScheduleStartsAWorkflowInPlaceOfAChat(t *testing.T) {
 		Flow:     &agentproto.ScheduledFlow{Template: "builtin:small-fix", Name: "Small fix", OneAtATime: true, Allowed: []string{"merge"}},
 	})
 	frames(tt)
-	if f := host.field.Flow; f == nil || !f.OneAtATime || !slices.Equal(f.Allowed, []string{"merge"}) || draft.Model != "gpt-here" {
+	if f := host.field.Flow(); f == nil || !f.OneAtATime || !slices.Equal(f.Allowed, []string{"merge"}) || draft.Model != "gpt-here" {
 		t.Fatalf("the editor opened with %+v and the model %q", f, draft.Model)
 	}
 	host.field.Set(nil)

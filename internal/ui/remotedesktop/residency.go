@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -237,7 +239,7 @@ func (r *Controller) HandleDedicatedWindowCloseRequest() bool {
 		r.ParkActiveToBackground()
 		if !st.residency.closeToastShown {
 			st.residency.closeToastShown = true
-			tx := r.host.Msg()
+			tx := r.host.Tx()
 			r.host.QueueToast("info", tx.RemoteDesktopToastBackgroundedTitle(), tx.RemoteDesktopToastBackgroundedDetail())
 		}
 		return true
@@ -530,52 +532,29 @@ func (r *Controller) TriggerImmediateReconnect(key string) {
 	r.remoteDesktopRetryConnectSession(st)
 }
 
-func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	if st == nil || !st.residency.reconnecting {
-		return
+func (r *Controller) renderRDReconnectingPill(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	button := func(key, label string, look s.Attr, press func()) {
+		ui.ButtonBase().Key(key).Label(label).Style(s.Height(22), s.Padding(0, 8), s.Radius(11), rdCenter(), s.NoShrink(true), look).
+			OnClick(press).Children(func() { rdLabel(label) })
 	}
-	n := max(1, st.residency.reconnectAttempt)
-	msg := tx.RemoteDesktopReconnectingAttempt(strconv.Itoa(n))
-	mini := st.appLib.miniMonitor.active
-	wrap := ui.Row(c.Key("rd-reconnecting-pill-wrap")).Absolute().Left(12).Right(12)
-	if mini {
-		wrap.Bottom(10).Justify(ui.Center)
-	} else {
-		wrap.Top(12).Justify(ui.End)
-	}
-	wrap.PassThrough().Children(func() {
-		ui.Row(c.Key("rd-reconnecting-pill")).Padding(6, 10).Gap(8).Radius(16).AlignItems(ui.Center).
-			Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.amber.Alpha(0.5)).
-			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
-			kit.RenderStatusDot(c, 7, ch.amber)
-			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-
-			retryBtn := ui.ButtonBase(c.Key("rd-reconnect-now-btn")).Height(22).Padding(0, 8).Radius(11).Center().
-				Background(ch.accent).Label(tx.RemoteDesktopRetryNow())
-			retryBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopRetryNow()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-			})
-			retryBtn.OnClick(func() {
-				r.TriggerImmediateReconnect(st.connMeta.sessionKey)
-			})
-			if mini {
-				return
+	mini := func() bool { return st.appLib.miniMonitor.active }
+	live.Show(func() bool { return st.residency.reconnecting }, func() {
+		ui.Row().Key("rd-reconnecting-pill-wrap").PassThrough(true).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), live.Style(func() s.Attr {
+			if mini() {
+				return s.Of(s.Bottom(10), s.Justify(s.Center))
 			}
-
-			discBtn := ui.ButtonBase(c.Key("rd-reconnect-disconnect-btn")).Height(22).Padding(0, 8).Radius(11).Center().
-				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopDisconnect())
-			if discBtn.Hovered() {
-				discBtn.Background(ch.dangerBg).Border(0.5, ch.dangerBorder)
-			}
-			discBtn.Children(func() {
-				fg := ui.Hex("#FFFFFF").Alpha(0.85)
-				if discBtn.Hovered() {
-					fg = ch.danger
-				}
-				ui.Text(c, tx.RemoteDesktopDisconnect()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-			})
-			discBtn.OnClick(func() {
-				r.DisconnectSession(st.connMeta.sessionKey, true)
+			return s.Of(s.Top(12), s.Justify(s.End))
+		})).Children(func() {
+			ui.Row().Key("rd-reconnecting-pill").Style(s.Padding(6, 10), s.Gap(8), s.Radius(16), s.Background(s.RGBA(17, 19, 27, .88)), rdRim(ch.amber.Alpha(.5)), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, .35)})).Children(func() {
+				kit.RenderStatusDot(7, ch.amber)
+				ui.Text(live.Of(func() string {
+					return tx.RemoteDesktopReconnectingAttempt(strconv.Itoa(max(1, st.residency.reconnectAttempt)))
+				})).Style(rdWords(kit.FontLabel, kit.WeightMedium, rdWhite))
+				button("rd-reconnect-now-btn", tx.RemoteDesktopRetryNow(), s.Of(s.Background(ch.accent), rdInk(kit.FontCaption, kit.WeightStrong, rdWhite)), func() { r.TriggerImmediateReconnect(st.connMeta.sessionKey) })
+				live.Show(func() bool { return !mini() }, func() {
+					button("rd-reconnect-disconnect-btn", tx.RemoteDesktopDisconnect(), s.Of(s.Background(ch.pillBg), rdRim(ch.pillBorder), rdInk(kit.FontCaption, kit.WeightMedium, rdWhite.Alpha(.85)),
+						kit.Hovered(s.Background(ch.dangerBg), s.BorderColor(ch.dangerBorder), s.TextColor(ch.danger))), func() { r.DisconnectSession(st.connMeta.sessionKey, true) })
+				})
 			})
 		})
 	})

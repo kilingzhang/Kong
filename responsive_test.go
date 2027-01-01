@@ -40,17 +40,15 @@ func TestCompactSidebarOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.chatCtrl().ApplyAgentIndex(snapshot)
-	tx := a.msg()
+	tx := a.tx()
 
-	var workspace ui.Rect
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.view(c)
-		workspace = a.wsCtrl().EnsureLayout().ActiveWindow().CanvasHandle.Bounds(c)
-	}, kit.PhoneWorkspaceWidth, 780, ui.TesterOptions{
+	workspace := func() ui.Rect { return a.wsCtrl().EnsureLayout().ActiveWindow().CanvasHandle.LayoutBounds() }
+	tt := ui.NewTesterWith(a.inWindow(), kit.PhoneWorkspaceWidth, 780, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
-	before := workspace
+	before := workspace()
 	if before.W != kit.PhoneWorkspaceWidth || a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatalf("expected the compact workspace to occupy the full width, got %+v", before)
 	}
@@ -61,31 +59,32 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if err := tt.Click(tx.ShowSidebar()); err != nil {
 		t.Fatal(err)
 	}
-	if !a.wsCtrl().NavA.CompactSidebarOpen || workspace != before {
-		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.wsCtrl().NavA.CompactSidebarOpen, workspace, before)
+	if !a.wsCtrl().NavA.CompactSidebarOpen || workspace() != before {
+		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.wsCtrl().NavA.CompactSidebarOpen, workspace(), before)
 	}
-	tt.ClickAt(375, 400)
+	tt.ClickAt(ui.Point{X: 375, Y: 400})
 	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("the mask did not dismiss the sidebar")
 	}
 
-	tt.FingerDown(70, 300)
+	tt.FingerDown(ui.Point{X: 70, Y: 300})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(85, 302)
+	tt.FingerMove(ui.Point{X: 85, Y: 302})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(150, 310)
-	tt.FingerUp(150, 310)
+	tt.FingerMove(ui.Point{X: 150, Y: 310})
+	tt.FingerUp(ui.Point{X: 150, Y: 310})
 	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a swipe away from the edge opened the sidebar")
 	}
-	tt.FingerDown(10, 300)
+	tt.FingerDown(ui.Point{X: 10, Y: 300})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(24, 301)
+	tt.FingerMove(ui.Point{X: 24, Y: 301})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(110, 306)
+	tt.FingerMove(ui.Point{X: 110, Y: 306})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(200, 310)
-	tt.FingerUp(200, 310)
+	tt.FingerMove(ui.Point{X: 200, Y: 310})
+	tt.FingerUp(ui.Point{X: 200, Y: 310})
+	tt.Advance(500 * time.Millisecond)
 	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a left-edge swipe did not open the sidebar")
 	}
@@ -99,7 +98,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	// Crossing the phone breakpoint with a mouse keeps the conversation open
 	// but replaces the drawer toggle and its menus with phone navigation.
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
-	tt.SetSize(kit.PhoneWorkspaceWidth-1, 780)
+	tt.Resize(kit.PhoneWorkspaceWidth-1, 780)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack()); !ok {
 		t.Fatal("resizing an open desktop conversation to phone width lost its Back action")
@@ -127,16 +126,16 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	tt.SetSize(700, 780)
-	tt.Scroll(12, 300, -36, 1)
-	tt.Scroll(12, 300, -36, 1)
+	tt.Resize(700, 780)
+	tt.Scroll(ui.Point{X: 12, Y: 300}, -36, 1)
+	tt.Scroll(ui.Point{X: 12, Y: 300}, -36, 1)
 	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a narrow desktop window did not open the drawer with a left-edge trackpad swipe")
 	}
-	tt.SetSize(kit.CompactWorkspaceWidth, 780)
+	tt.Resize(kit.CompactWorkspaceWidth, 780)
 	tt.Frame()
-	if a.wsCtrl().NavA.CompactWorkspace || workspace.W >= kit.CompactWorkspaceWidth {
-		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace)
+	if a.wsCtrl().NavA.CompactWorkspace || workspace().W >= kit.CompactWorkspaceWidth {
+		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace())
 	}
 }
 
@@ -148,8 +147,9 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 		a.chatCtrl().ApplyAgentIndex(snap)
 	}
 	showAllPhoneSessions(a)
-	tx := a.msg()
-	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
+	tx := a.tx()
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
 	})
 	tt.SetTitleBar(ui.TitleBar{Left: 74, Height: 36})
@@ -174,7 +174,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 		t.Fatal("expected the second phone session row")
 	}
 	before := tt.Image()
-	tt.Move(second.Bounds.X+second.Bounds.W-16, second.Bounds.Y+second.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: second.Bounds.X + second.Bounds.W - 16, Y: second.Bounds.Y + second.Bounds.H/2})
 	tt.Frame()
 	if n := changedPixels(before, tt.Image(), second.Bounds); n < 300 {
 		t.Fatalf("hovering a phone session row changed %d pixels, want a visible highlight", n)
@@ -186,7 +186,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-phone-list", tt)
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	sheet, ok := tt.AccessByRole(ui.RoleDialog, sess.Title)
 	if !ok || sheet.Bounds.W != 390 || len(tt.Menu()) != 0 {
@@ -210,7 +210,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	if !ok || back.Bounds.X > 8 {
 		t.Fatalf("expected the full-screen back button at the left edge, got %+v (found=%v)", back.Bounds, ok)
 	}
-	tt.ClickAt(back.Bounds.X+3, back.Bounds.Y+back.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: back.Bounds.X + 3, Y: back.Bounds.Y + back.Bounds.H/2})
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("clicking the back button under the edge-back zone did not return to the session list")
@@ -221,9 +221,9 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	}
 	tt.Frame()
 	// The same back gesture with a trackpad: two fingers swiping right.
-	tt.ScrollPhase(200, 420, -40, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
-	tt.ScrollPhase(200, 420, -60, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
-	tt.ScrollPhase(200, 420, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.SendScroll(ui.Point{X: 200, Y: 420}, ui.ScrollEvent{DX: -40, DY: 0, Precise: true, Phase: ui.ScrollBegan})
+	tt.SendScroll(ui.Point{X: 200, Y: 420}, ui.ScrollEvent{DX: -60, DY: 0, Precise: true, Phase: ui.ScrollMoved})
+	tt.SendScroll(ui.Point{X: 200, Y: 420}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollEnded})
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("a two-finger back swipe did not return to the session list")
@@ -237,7 +237,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	if hdrTitle, ok := tt.AccessByRole(ui.RoleButton, sess.Title); !ok {
 		t.Fatal("expected the phone thread header title")
 	} else {
-		tt.RightClickAt(hdrTitle.Bounds.X+hdrTitle.Bounds.W/2, hdrTitle.Bounds.Y+hdrTitle.Bounds.H/2)
+		tt.RightClickAt(ui.Point{X: hdrTitle.Bounds.X + hdrTitle.Bounds.W/2, Y: hdrTitle.Bounds.Y + hdrTitle.Bounds.H/2})
 		tt.Frame()
 		if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
 			t.Fatal("right-clicking the phone thread header opened the desktop pane actions sheet")
@@ -245,60 +245,51 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	}
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	pv.Draft = "Keep my draft"
-	tt.SetSize(980, 844)
+	tt.Resize(980, 844)
 	tt.Frame()
 	if a.wsCtrl().UsesPhoneSessionRoot() || a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("widening the window did not restore the docked workspace")
 	}
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.Frame()
 	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != sess.ID || pv.Draft != "Keep my draft" {
 		t.Fatal("resizing lost the selected conversation or its draft")
 	}
-	tt.Press(8, 350)
-	tt.Move(100, 351)
-	tt.Move(310, 352)
-	tt.Release(310, 352)
+	tt.Press(ui.Point{X: 8, Y: 350}, 0)
+	tt.MoveTo(ui.Point{X: 100, Y: 351})
+	tt.MoveTo(ui.Point{X: 310, Y: 352})
+	tt.Release(ui.Point{X: 310, Y: 352})
 	tt.Frame()
 	listRow()
 }
 
 func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	tx := a.msg()
-	var submissions []string
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		theme, palette, _ := a.applyTheme(c)
-		tones := a.agentChatTones(theme, palette)
-		a.chatCtrl().RenderAgentUnifiedComposer(c, chat.AgentUnifiedComposerArgs{
-			T: theme, P: palette, Tones: tones, Tx: tx, Blk: blk, Pv: pv, IsDraft: true,
-			OnSubmit: func(text string) {
-				submissions = append(submissions, text)
-				pv.Draft = ""
-			},
-		})
-	}, 390, 350, ui.TesterOptions{
+	a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+	a.wsCtrl().NavA.PhoneOnSessionList = false
+	pv, tx := a.chatCtrl().State.EnsurePaneView(blk.ID), a.tx()
+	sent := len(sv.Items)
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	tt.Frame()
 	if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("first line")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("second line")
-	if got := pv.Draft; got != "first line\nsecond line" || len(submissions) != 0 {
-		t.Fatalf("plain Return should insert a newline, draft=%q, submissions=%q", got, submissions)
+	if got := pv.Draft; got != "first line\nsecond line" || len(sv.Items) != sent {
+		t.Fatalf("plain Return should insert a newline, draft=%q, messages=%d", got, len(sv.Items)-sent)
 	}
 	send, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
 	if !ok || send.Bounds.W < kit.MinTouchTarget || send.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected a touch-sized send button, got %+v", send)
 	}
 	tt.Key(ui.Super, ui.KeyEnter)
-	if len(submissions) != 1 || submissions[0] != "first line\nsecond line" || pv.Draft != "" {
-		t.Fatalf("Command+Return did not submit the full draft, draft=%q, submissions=%q", pv.Draft, submissions)
+	if len(sv.Items) != sent+1 || sv.Items[sent].Text != "first line\nsecond line" || pv.Draft != "" {
+		t.Fatalf("Command+Return did not submit the full draft, draft=%q, messages=%d", pv.Draft, len(sv.Items)-sent)
 	}
 }
 
@@ -337,10 +328,10 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	sv.LatestTurnID = "t1"
 	sv.PromptSuggestion = &agentproto.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
 	sv.ContentSeq++
-	tx := a.msg()
+	tx := a.tx()
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 820, 1180, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 820, 1180, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 
@@ -357,18 +348,24 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 		t.Fatal("expected touch dismiss button for prompt suggestion")
 	}
 
-	// 2. 1:1 finger-tracking drawer drag open, edge-to-edge safe-area fill, and swipe-left close.
-	tt.FingerDown(8, 400)
-	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(22, 401)
-	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(150, 404)
-	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragOpen || a.wsCtrl().NavA.CompactDrawerDragProgress <= 0.2 || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.9 {
-		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
+	// drawerAt is where the drawer's Quick Palette button stands, and so how far
+	// the drawer is open.
+	drawerAt := func() float32 {
+		n, _ := tt.AccessByRole(ui.RoleButton, tx.PaletteTitle())
+		return n.UnclippedBounds.X
 	}
+
+	// 2. 1:1 finger-tracking drawer drag open, edge-to-edge safe-area fill, and swipe-left close.
+	tt.FingerDown(ui.Point{X: 8, Y: 400})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(220, 405)
-	tt.FingerUp(220, 405)
+	tt.FingerMove(ui.Point{X: 22, Y: 401})
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(ui.Point{X: 150, Y: 404})
+	opening := drawerAt()
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(ui.Point{X: 220, Y: 405})
+	tt.FingerUp(ui.Point{X: 220, Y: 405})
+	tt.Advance(500 * time.Millisecond)
 	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected edge drag release past threshold to open drawer")
 	}
@@ -384,18 +381,23 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.PaletteTitle()); !ok {
 		t.Fatal("expected Quick Palette button inside touch sidebar header")
 	}
+	tt.Advance(time.Second)
+	open := drawerAt()
+	if opening >= open-20 || opening <= open-400 {
+		t.Fatalf("the drawer did not follow the finger: at %.0f on the way, %.0f open", opening, open)
+	}
 	// Swipe left across the open drawer closes it smoothly.
-	tt.FingerDown(240, 420)
+	tt.FingerDown(ui.Point{X: 240, Y: 420})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(220, 421)
+	tt.FingerMove(ui.Point{X: 220, Y: 421})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(120, 424)
-	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragClose || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.85 {
-		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
+	tt.FingerMove(ui.Point{X: 120, Y: 424})
+	if closing := drawerAt(); closing > open-60 || closing < open-130 {
+		t.Fatalf("the drawer did not follow the finger back: at %.0f, %.0f open", closing, open)
 	}
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(40, 426)
-	tt.FingerUp(40, 426)
+	tt.FingerMove(ui.Point{X: 40, Y: 426})
+	tt.FingerUp(ui.Point{X: 40, Y: 426})
 	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected swipe-left on open drawer to close it")
 	}
@@ -409,12 +411,12 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if !pv.CompFocus.ComposerFocused {
 		t.Fatal("expected composer focused after tap")
 	}
-	tt.FingerDown(400, 360)
+	tt.FingerDown(ui.Point{X: 400, Y: 360})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(401, 376)
+	tt.FingerMove(ui.Point{X: 401, Y: 376})
 	tt.Advance(16 * time.Millisecond)
-	tt.FingerMove(402, 435)
-	tt.FingerUp(402, 445)
+	tt.FingerMove(ui.Point{X: 402, Y: 435})
+	tt.FingerUp(ui.Point{X: 402, Y: 445})
 	tt.Frame()
 	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected vertical touch drag on timeline to blur composer")
@@ -422,7 +424,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	// 4. iPad landscape (1180x820) with SafeArea.Top=24 keeps sidebar-toggle aligned
 	// with the pane header instead of colliding with y=0 status bar, and widens divider grip.
-	tt.SetSize(1180, 820)
+	tt.Resize(1180, 820)
 	tt.Frame()
 	if a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected 1180pt landscape viewport to keep docked dual-pane workspace")
@@ -455,10 +457,10 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if !a.settings.ThemeEditor.InWindowOpen || a.settings.ThemeEditor.Editor != nil {
 		t.Fatalf("expected in-window theme editor modal, inWindow=%v win=%v", a.settings.ThemeEditor.InWindowOpen, a.settings.ThemeEditor.Editor)
 	}
-	ttModal := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		a.renderInWindowSettings(c, p)
-	}, 820, 900, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	ttModal := ui.NewTesterWith(func() {
+		_, p, _ := a.currentTheme()
+		a.settingsCtrl().RenderInWindow(p)
+	}, 820, 900, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
 	ttModal.SetInsets(24, 0, 20, 0)
 	ttModal.Frame()
 	if err := ttModal.Click(tx.ThemeEditorCancel()); err != nil {
@@ -550,22 +552,17 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	wl.Blocks[chatID].ProjectID = proj.ID
 	wl.Blocks[chatID].SessionID = sess.ID
 	pv := a.chatCtrl().State.EnsurePaneView(chatID)
-	tx := a.msg()
+	tx := a.tx()
 
 	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	var chatBounds, previewBounds ui.Rect
+	paneAt := func(id string) ui.Rect {
+		if blk := wl.Blocks[id]; blk != nil && blk.LeafHandle.Valid() {
+			return blk.LeafHandle.LayoutBounds()
+		}
+		return ui.Rect{}
+	}
 	var previewID string
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.view(c)
-		if blk := wl.Blocks[chatID]; blk != nil {
-			chatBounds = blk.LeafHandle.Bounds(c)
-		}
-		if previewID != "" {
-			if blk := wl.Blocks[previewID]; blk != nil {
-				previewBounds = blk.LeafHandle.Bounds(c)
-			}
-		}
-	}, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneWorkspace || !a.wsCtrl().NavA.CompactWorkspace {
@@ -594,10 +591,10 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if win.FocusedBlockID != chatID || chatBounds.W != 390 {
-		t.Fatalf("expected Back to focus full-width Chat pane, focused=%q bounds=%+v", win.FocusedBlockID, chatBounds)
+	if win.FocusedBlockID != chatID || paneAt(chatID).W != 390 {
+		t.Fatalf("expected Back to focus full-width Chat pane, focused=%q bounds=%+v", win.FocusedBlockID, paneAt(chatID))
 	}
-	tt.SetSize(820, 1180)
+	tt.Resize(820, 1180)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
@@ -607,44 +604,44 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if !a.wsCtrl().NavA.CompactWorkspace || !a.viewport.SlideOverInspector {
 		t.Fatalf("expected Medium Slide-Over Inspector on 820pt iPad, compact=%v slideOver=%v", a.wsCtrl().NavA.CompactWorkspace, a.viewport.SlideOverInspector)
 	}
-	if chatBounds.W != 820 || previewBounds.W < 340 || previewBounds.W > 480 {
-		t.Fatalf("expected full-width chat (820) + Slide-Over Inspector preview (340..480) on 820pt iPad, chat=%+v preview=%+v", chatBounds, previewBounds)
+	if paneAt(chatID).W != 820 || paneAt(previewID).W < 340 || paneAt(previewID).W > 480 {
+		t.Fatalf("expected full-width chat (820) + Slide-Over Inspector preview (340..480) on 820pt iPad, chat=%+v preview=%+v", paneAt(chatID), paneAt(previewID))
 	}
 	inspLabel := tx.AgentInspectorCountLabel(1)
 	// Dismiss the open Slide-Over Inspector via its left-edge scrim, then reopen via the pill.
-	tt.ClickAt(100, 600)
+	tt.ClickAt(ui.Point{X: 100, Y: 600})
 	tt.Frame()
-	if previewBounds.W != 0 {
-		t.Fatalf("expected inspector dismissed after scrim tap, got preview=%+v", previewBounds)
+	if paneAt(previewID).W != 0 {
+		t.Fatalf("expected inspector dismissed after scrim tap, got preview=%+v", paneAt(previewID))
 	}
 	if err := tt.Click(inspLabel); err != nil {
 		t.Fatalf("toggle inspector on: %v", err)
 	}
 	tt.Frame()
-	if previewBounds.W < 340 || previewBounds.W > 480 {
-		t.Fatalf("expected inspector reopened after pill tap, got preview=%+v", previewBounds)
+	if paneAt(previewID).W < 340 || paneAt(previewID).W > 480 {
+		t.Fatalf("expected inspector reopened after pill tap, got preview=%+v", paneAt(previewID))
 	}
-	tt.SetSize(1180, 820)
+	tt.Resize(1180, 820)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
 	if a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected compactWorkspace=false on 1180pt iPad")
 	}
-	if chatBounds.W <= 0 || previewBounds.W <= 0 || chatBounds.W >= 1180 || previewBounds.W >= 1180 {
-		t.Fatalf("expected side-by-side split restored on 1180pt Expanded iPad, chat=%+v preview=%+v", chatBounds, previewBounds)
+	if paneAt(chatID).W <= 0 || paneAt(previewID).W <= 0 || paneAt(chatID).W >= 1180 || paneAt(previewID).W >= 1180 {
+		t.Fatalf("expected side-by-side split restored on 1180pt Expanded iPad, chat=%+v preview=%+v", paneAt(chatID), paneAt(previewID))
 	}
 
 	// Return to 390x844 iPhone and close preview for bottom-sheet checks.
 	wl.CloseBlock(previewID)
 	previewID = ""
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 
 	// 2. Bottom sheet presentation on <520pt blurs composer focus and anchors full-width at screen bottom.
 	pv.CompFocus.ComposerFocused = true
-	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.Models.Open = true
 	tt.Frame()
 	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected opening phone model bottom sheet to clear composerFocused so keyboard dismisses")
@@ -657,7 +654,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected full-width bottom-anchored sheet (W=390, bottom=844), got %+v", sheetNode.Bounds)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-bottom-sheet-model-390x844", tt)
-	pv.PickerUI.ModelPickerOpen = false
+	pv.PickerUI.Models.Open = false
 
 	pv.CompFocus.ComposerFocused = true
 	pv.ReqDeck.ContextPopoverOpen = true
@@ -678,10 +675,10 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.settings.Nav.Subpage = ""
 	a.settings.Nav.ShowCategories = false
 	a.settings.Window.InWindowOpen = true
-	ttSettings := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		a.renderInWindowSettings(c, p)
-	}, 390, 1020, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
+	ttSettings := ui.NewTesterWith(func() {
+		_, p, _ := a.currentTheme()
+		a.settingsCtrl().RenderInWindow(p)
+	}, 390, 1020, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
 	ttSettings.SetInsets(59, 0, 34, 0)
 	ttSettings.Frame()
 	savePhoneSnapshotPNG(t, snapDir, "iphone-settings-wrapped-390x844", ttSettings)
@@ -754,14 +751,15 @@ func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	showAllPhoneSessions(a)
-	var focusPreserved bool
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.view(c)
-		focusPreserved = pv.CompFocus.ComposerHandle.Focused(c)
-	}, 390, 844, ui.TesterOptions{
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{
+		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
 	})
+	typing := func() bool {
+		on, _ := tt.TextInputActive()
+		return on
+	}
 	tt.Frame()
 
 	// Tap session row to start animated push transition (renderPhoneRootTransition).
@@ -775,15 +773,15 @@ func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneOnSessionList {
-		if err := tt.Click(a.msg().AgentComposerPlaceholder()); err != nil {
+		if err := tt.Click(a.tx().AgentComposerPlaceholder()); err != nil {
 			pv.CompFocus.ComposerFocused = true
 			tt.Frame()
 		}
 	}
 	tt.Type("kept")
 	tt.Frame()
-	if pv.Draft != "kept" || !focusPreserved {
-		t.Fatalf("expected composer active during transition, draft=%q focused=%v", pv.Draft, focusPreserved)
+	if pv.Draft != "kept" || !typing() {
+		t.Fatalf("expected composer active during transition, draft=%q focused=%v", pv.Draft, typing())
 	}
 
 	// Let push animation finish switching from renderPhoneRootTransition -> renderPhoneRootThreadHost.
@@ -791,19 +789,23 @@ func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.Draft != "kept" || !focusPreserved {
-		t.Fatalf("phone-thread-page-body transition broke composer state/focus: draft=%q focused=%v", pv.Draft, focusPreserved)
+	if pv.Draft != "kept" || !typing() {
+		t.Fatalf("phone-thread-page-body transition broke composer state/focus: draft=%q focused=%v", pv.Draft, typing())
 	}
 
-	// Simulate popFrac > 0.005 (which toggles .Cache() on pageBody) and settle back without losing focus.
-	a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{X: 12}
-	tt.Frame()
-	if pv.Draft != "kept" || !focusPreserved || a.wsCtrl().NavA.PhoneOnSessionList {
-		t.Fatalf("popFrac > 0.005 lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, focusPreserved, a.wsCtrl().NavA.PhoneOnSessionList)
+	// A finger that pulls the page a little to the right and lets go leaves the
+	// message box as it was.
+	tt.FingerDown(ui.Point{X: 4, Y: 400})
+	for _, x := range []float32{12, 20, 28} {
+		tt.FingerMove(ui.Point{X: x, Y: 400})
 	}
-	a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{}
-	tt.Frame()
-	if pv.Draft != "kept" || !focusPreserved || a.wsCtrl().NavA.PhoneOnSessionList {
-		t.Fatalf("settling after pop lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, focusPreserved, a.wsCtrl().NavA.PhoneOnSessionList)
+	if pv.Draft != "kept" || !typing() || a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatalf("a pulled page lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, typing(), a.wsCtrl().NavA.PhoneOnSessionList)
+	}
+	tt.FingerMove(ui.Point{X: 6, Y: 400})
+	tt.FingerUp(ui.Point{X: 6, Y: 400})
+	tt.Advance(time.Second)
+	if pv.Draft != "kept" || !typing() || a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatalf("settling after pop lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, typing(), a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 }

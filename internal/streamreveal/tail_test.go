@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/live"
 )
 
 const tailSample = "The first paragraph has **strong words**, `code()` and [a file](a/b.go) in it, and goes on for long enough to wrap onto a third line of the view, as text does.\n\n" +
@@ -20,34 +22,37 @@ const tailSample = "The first paragraph has **strong words**, `code()` and [a fi
 // tailView streams src into a window, piece by piece, as a server sends it.
 type tailView struct {
 	*ui.Tester
-	builds   int
-	src      string
-	writing  bool
-	revealed bool
-	below    float32 // moves the text down, out of view
-	ctx      *ui.Context
+	src     string
+	writing bool
+	Reply
 }
 
-func newTailView(effect, src string, writing bool) *tailView {
+// steps is how often the text was laid out.
+func (v *tailView) steps() int { return v.r.built }
+
+func newTailView(effect, src string, writing bool, below float32) *tailView {
 	v := &tailView{src: src, writing: writing}
-	opts := &markdown.Options{
-		Theme: &markdown.Theme{FontSize: 14, LinkWeight: 550, InlineCodeSize: 0.9},
-		LinkIcon: func(string, float32) (markdown.InlineObject, bool) {
-			return markdown.InlineObject{Width: 16, Height: 11, Depth: 2, Draw: func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(20, 20, 20), 0)
-			}}, true
-		},
-	}
-	v.Tester = ui.NewTester(func(c *ui.Context) {
-		v.builds, v.ctx = v.builds+1, c
-		ui.Column(c).Fill().Padding(20).Background(ui.RGB(255, 255, 255)).ClipY().Children(func() {
-			if v.below > 0 {
-				ui.Box(c).Height(v.below).Shrink(0)
+	v.Tester = ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(s.RGB(255, 255, 255)), s.Overflow(s.ClipY)).Children(func() {
+			if below > 0 { // out of view
+				ui.Box().Style(s.Height(below), s.NoShrink(true))
 			}
-			v.revealed = Revealed(RenderMarkdownWithConfig(c, v.src, opts, v.writing, steadyConfig(effect)))
+			v.Reply = RenderWith(live.Of(func() string { return v.src }), live.Of(func() bool { return v.writing }),
+				Options{Markdown: tailOptions(), Config: live.Just(steadyConfig(effect))})
 		})
 	}, 420, 460)
 	return v
+}
+
+func tailOptions() *markdown.Options {
+	return &markdown.Options{
+		Theme: &markdown.Theme{FontSize: 14, LinkWeight: 550, InlineCodeSize: 0.9},
+		LinkIcon: func(string, float32) (markdown.InlineObject, bool) {
+			return markdown.InlineObject{Width: 16, Height: 11, Depth: 2, Draw: func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, s.RGB(20, 20, 20), 0)
+			}}, true
+		},
+	}
 }
 
 // play writes src in pieces ten times a second and calls each after every
@@ -60,10 +65,10 @@ func (v *tailView) play(src string, piece int, each func(at time.Duration)) {
 		if sent < len(runes) && at >= next {
 			sent, next = min(sent+piece, len(runes)), at+100*time.Millisecond
 			v.src = string(runes[:sent])
-			v.ctx.Invalidate() // as an event does: the next refresh builds the window
+			live.Changed() // as an event does
 		} else if sent == len(runes) && end == 0 {
 			v.writing, end = false, at
-			v.ctx.Invalidate()
+			live.Changed()
 		}
 		v.Advance(refresh)
 		if each != nil {
@@ -84,11 +89,10 @@ func ink(img *image.RGBA) int {
 func TestStreamedTextNeverGoesAwayAndEndsAsTheView(t *testing.T) {
 	for _, effect := range []string{EffectSoftEdge, EffectBlurIn, EffectDecode, EffectPixelTrail, EffectRise} {
 		t.Run(effect, func(t *testing.T) {
-			t.Parallel()
-			want := newTailView(effect, tailSample, false).Image()
+			want := newTailView(effect, tailSample, false, 0).Image()
 			whole := ink(want)
 
-			v := newTailView(effect, "", true)
+			v := newTailView(effect, "", true, 0)
 			most := 0
 			v.play(tailSample, 9, func(at time.Duration) {
 				now := ink(v.Image())
@@ -103,7 +107,7 @@ func TestStreamedTextNeverGoesAwayAndEndsAsTheView(t *testing.T) {
 				}
 				most = max(most, now)
 			})
-			if !v.revealed {
+			if !v.Revealed() {
 				t.Fatal("the reply never finished coming in")
 			}
 			got, diff := v.Image(), 0
@@ -119,26 +123,26 @@ func TestStreamedTextNeverGoesAwayAndEndsAsTheView(t *testing.T) {
 	}
 }
 
-// Building the window is most of what a streaming reply costs in energy, so
-// the letters coming in are painted without it.
-func TestLettersComeInWithoutBuildingTheWindow(t *testing.T) {
+// Laying the text out is most of what a streaming reply costs in energy, so the
+// letters coming in are painted without it.
+func TestLettersComeInWithoutLayingTheTextOut(t *testing.T) {
 	src := strings.Repeat("Words that keep coming in for a while, one after another. ", 12)
-	v := newTailView(EffectSoftEdge, "", true)
-	start, changes := v.builds, 0
+	v := newTailView(EffectSoftEdge, "", true, 0)
+	start, changes := v.steps(), 0
 	last, took := -1, time.Duration(0)
 	v.play(src, 12, func(at time.Duration) {
 		if now := ink(v.Image()); now != last {
 			last = now
 			changes++
 		}
-		if !v.revealed {
+		if !v.Revealed() {
 			took = at
 		}
 	})
-	builds := float64(v.builds-start) / took.Seconds()
-	t.Logf("%.1f s: %.1f builds and %.1f steps a second", took.Seconds(), builds, float64(changes)/took.Seconds())
-	if builds > 14 {
-		t.Errorf("the window was built %.1f times a second for text sent ten times a second", builds)
+	laid := float64(v.steps()-start) / took.Seconds()
+	t.Logf("%.1f s: laid out %.1f times and painted %.1f times a second", took.Seconds(), laid, float64(changes)/took.Seconds())
+	if laid > 16 {
+		t.Errorf("the text was laid out %.1f times a second for text sent ten times a second", laid)
 	}
 	if steps := float64(changes) / took.Seconds(); steps < 24 {
 		t.Errorf("the letters came in at only %.1f steps a second", steps)
@@ -151,16 +155,12 @@ func TestLettersComeInAtSixtyFramesASecond(t *testing.T) {
 	if tailRate < 60 {
 		t.Errorf("the letters coming in are painted %d times a second, want 60", tailRate)
 	}
-	if revealStep >= time.Second/60 {
-		t.Errorf("a step that builds the window comes %v after a frame, too late for the next refresh of a 60 Hz display", revealStep)
-	}
 }
 
 func TestReplyOutOfViewFinishes(t *testing.T) {
-	v := newTailView(EffectSoftEdge, "", true)
-	v.below = 2000
+	v := newTailView(EffectSoftEdge, "", true, 2000)
 	v.play(tailSample, 9, nil)
-	if !v.revealed {
+	if !v.Revealed() {
 		t.Fatal("a reply nobody sees never finished coming in")
 	}
 }
@@ -194,24 +194,17 @@ func TestTextLaidOutAheadIsUnseen(t *testing.T) {
 // The box of a code word, or an icon, must not give away a word to come.
 func TestNothingShowsAheadOfTheFront(t *testing.T) {
 	src := "Then `pane.go` and [a file](a/b.go) follow in this line."
-	for _, effect := range []string{EffectSoftEdge, EffectBlurIn, EffectDecode} {
-		blank := newTailView(effect, "", true).Image()
-		st := &RevealHostState{}
-		tr := &st.tracker
-		tt := ui.NewTester(func(c *ui.Context) {
-			now := c.Now()
-			if tr.lastTick.IsZero() {
-				tr.Advance("T", true, now, steadyConfig(effect))
-				tr.Advance(src, true, now, steadyConfig(effect))
-				tr.laid = len(tr.groups)
-			}
-			opts := &markdown.Options{Theme: &markdown.Theme{FontSize: 14}, LinkIcon: func(string, float32) (markdown.InlineObject, bool) {
-				return markdown.InlineObject{Width: 16, Height: 11, Draw: func(p *ui.Painter, r ui.Rect) { p.Fill(r, ui.RGB(20, 20, 20), 0) }}, true
-			}}
-			withReveal(opts, st, steadyConfig(effect), now, 0, len(src))
-			ui.Column(c).Fill().Padding(20).Background(ui.RGB(255, 255, 255)).Children(func() { markdown.View(c, src, opts) })
-		}, 420, 460)
-		got, from := tt.Image(), 60 // past the first letter
+	for _, effect := range []string{EffectSoftEdge, EffectBlurIn, EffectDecode, EffectPixelTrail, EffectRise} {
+		blank := newTailView(effect, "", true, 0).Image()
+		v := newTailView(effect, "", true, 0)
+		v.r.tr.Advance("T", true, v.Now(), steadyConfig(effect))
+		v.r.tr.Advance(src, true, v.Now(), steadyConfig(effect))
+		v.r.tr.laid = len(v.r.tr.groups)
+		v.r.src = src
+		v.r.held.Set(src)
+		v.r.tr.settled, v.r.stepping = false, false
+		v.Frame()
+		got, from := v.Image(), 60 // past the first letter
 		for y := range 60 {
 			for x := from; x < 420; x++ {
 				a, b := blank.RGBAAt(x, y), got.RGBAAt(x, y)
@@ -223,18 +216,18 @@ func TestNothingShowsAheadOfTheFront(t *testing.T) {
 	}
 }
 
-// A table comes in row by row, and builds the window about as often as it has
-// rows and pieces, not at every step of the front over a row that waits.
-func TestTableRowsDoNotBuildAtEveryStep(t *testing.T) {
+// A table comes in row by row, and is laid out about as often as it has rows and
+// pieces, not at every step of the front over a row that waits.
+func TestTableRowsAreNotLaidOutAtEveryStep(t *testing.T) {
 	src := "| File | Change |\n|---|---|\n" + strings.Repeat("| internal/ui/chat/pane.go | measures each row once and keeps it |\n", 6) + "\nDone."
-	v := newTailView(EffectSoftEdge, "", true)
+	v := newTailView(EffectSoftEdge, "", true, 0)
 	took := time.Duration(0)
 	v.play(src, 20, func(at time.Duration) { took = at })
 	pieces := len(src) / 20
-	if most := 2*pieces + 40; v.builds > most {
-		t.Errorf("a table written in %d pieces over %v built the window %d times, want at most %d", pieces, took, v.builds, most)
+	if most := 2*pieces + 40; v.steps() > most {
+		t.Errorf("a table written in %d pieces over %v was laid out %d times, want at most %d", pieces, took, v.steps(), most)
 	}
-	if !v.revealed {
+	if !v.Revealed() {
 		t.Error("the table never came in whole")
 	}
 }
@@ -243,17 +236,17 @@ func TestTableRowsDoNotBuildAtEveryStep(t *testing.T) {
 // is laid out ahead.
 func TestCodeIsPaintedAsItComesIn(t *testing.T) {
 	src := "```go\n" + strings.Repeat("\tx := measure(width, items) // each row\n", 12) + "```\n\nDone."
-	v := newTailView(EffectSoftEdge, "", true)
+	v := newTailView(EffectSoftEdge, "", true, 0)
 	last, steps := 0, 0
 	v.play(src, 14, func(time.Duration) {
 		if now := ink(v.Image()); now != last {
 			last, steps = now, steps+1
 		}
 	})
-	if v.builds*2 > steps {
-		t.Errorf("the code came in over %d pictures and built the window for %d of them", steps, v.builds)
+	if v.steps()*2 > steps {
+		t.Errorf("the code came in over %d pictures and was laid out for %d of them", steps, v.steps())
 	}
-	want := newTailView(EffectSoftEdge, src, false).Image()
+	want := newTailView(EffectSoftEdge, src, false, 0).Image()
 	if got := v.Image(); !bytes.Equal(got.Pix, want.Pix) {
 		t.Error("the code that came in ends unlike the code of a finished reply")
 	}

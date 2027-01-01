@@ -4,10 +4,12 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -83,119 +85,128 @@ func (r *Controller) phoneAppKeyRow(st *remoteDesktopState, tx locales.Messages)
 
 // phoneKeysRowH is the room the row takes. An app keeps it on the list of all
 // apps too, so that its window does not change its shape on the way.
-func (r *Controller) phoneKeysRowH(st *remoteDesktopState, a rdPhoneArgs) float32 {
-	if a.sideways || st.phase != remoteDesktopStreaming || st.target.Kind != "display" && !r.remoteDesktopIsAppMode(st) {
+func (r *Controller) phoneKeysRowH(st *remoteDesktopState, m rdPhoneRoom) float32 {
+	if m.sideways || st.phase != remoteDesktopStreaming || st.target.Kind != "display" && !r.remoteDesktopIsAppMode(st) {
 		return 0
 	}
 	return rdPhoneAppKeysH
 }
 
-func (r *Controller) renderPhoneAppKeys(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	app := r.phoneKeysApp(st)
-	if app == "" {
-		return
-	}
-	ui.ScrollHorizontal(c.Key("rd-app-keys-"+app)).FillWidth().Height(rdPhoneAppKeysH).Shrink(0).Scrollbars(false).
-		Background(a.ch.barBg).BorderWidth(0.5, 0, 0, 0).BorderColor(a.ch.pillBorder).Children(func() {
-		// On a wide screen the keys stand over the middle of the bar.
-		ui.Row(c).FillHeight().MinWidth(a.w).Justify(ui.Center).Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			row := r.phoneAppKeyRow(st, a.tx)
-			for _, k := range row {
-				r.renderPhoneAppKey(c, st, a, app, k)
-			}
-			if len(row) == 0 {
-				// The user removed every key, so none is left to hold.
-				r.phoneRowKey(c, a, "rd-app-key-again", a.tx.RdKeyReset(), false, func() {
-					ui.Text(c, a.tx.RdKeyReset()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(a.ch.fgMuted).SingleLine()
-				}).OnClick(func() { r.host.SetRemoteKeys(app, nil) })
-			}
-			r.phoneRowKey(c, a, "rd-app-key-add", a.tx.RdKeyAdd(), !a.controlling, func() {
-				kit.AddIcon.DrawView(c, 14, a.ch.fgMuted, kit.AddIcon.Weight, true)
-			}).OnClick(func() { r.openKeyForm(st, app) })
+func (r *Controller) renderPhoneAppKeys(st *remoteDesktopState, a rdPhoneArgs) {
+	live.From(func() string { return r.phoneKeysApp(st) }, func(app string) {
+		if app == "" {
+			return
+		}
+		watching := func() bool { return !a.room().controlling }
+		rdAcross("rd-app-keys-"+app).Style(s.Width(s.Fill), s.Height(rdPhoneAppKeysH), s.NoShrink(true), s.Background(a.ch.barBg),
+			s.BorderColor(a.ch.pillBorder), s.BorderWidth(0.5, 0, 0, 0)).Children(func() {
+			// On a wide screen the keys stand over the middle of the bar.
+			ui.Row().Style(s.Height(s.Fill), s.MinWidth(func() float32 { return a.room().w }), s.Padding(0, 8), s.Gap(6), rdCenter()).Children(func() {
+				live.From(func() []rdAppKeyItem { return r.phoneAppKeyRow(st, a.tx) }, func(row []rdAppKeyItem) {
+					for _, k := range row {
+						b := phoneRowKey(a, "rd-app-key-"+itoa(uint64(k.at)), k.name, watching)
+						b.Style(s.TextColor(a.ch.fgPrimary), s.Disabled(s.TextColor(a.ch.fgFaint))).Children(func() { rdLabel(k.name) })
+						b.OnClick(func() {
+							kit.PlayTouchHapticLight()
+							r.remoteDesktopSendKeyTap(k.combo.key, k.combo.mods...)
+						}).OnLongPress(func() {
+							if st.softKB.keyboardOpen {
+								return
+							}
+							kit.PlayTouchHapticSelection()
+							st.phone.appKeys.app, st.phone.appKeys.held = app, k.at
+							r.openPhonePanel(st, rdPhoneKeyMenu)
+						})
+					}
+					if len(row) == 0 {
+						// The user removed every key, so none is left to hold.
+						phoneRowKey(a, "rd-app-key-again", a.tx.RdKeyReset(), live.Just(false)).
+							OnClick(func() { r.host.SetRemoteKeys(app, nil) }).Children(func() { rdLabel(a.tx.RdKeyReset()) })
+					}
+				})
+				phoneRowKey(a, "rd-app-key-add", a.tx.RdKeyAdd(), watching).OnClick(func() { r.openKeyForm(st, app) }).Children(func() {
+					kit.AddIcon.DrawView(14, s.Color{}, kit.AddIcon.Weight, true)
+				})
+			})
 		})
 	})
 }
 
-func (r *Controller) phoneRowKey(c *ui.Context, a rdPhoneArgs, key, label string, disabled bool, content func()) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Height(30).MinWidth(34).Padding(0, 11).Radius(9).Center().Shrink(0).KeepFocus().
-		Background(a.ch.pillBg).Label(label).Disabled(disabled)
-	if b.Pressed() {
-		b.Background(a.ch.pillHover)
-	}
-	return b.Children(content)
+func phoneRowKey(a rdPhoneArgs, key, label string, disabled func() bool) ui.Element {
+	return ui.ButtonBase().Key(key).KeepFocus().Label(label).Disabled(live.Of(disabled)).Style(s.Height(30), s.MinWidth(34), s.Padding(0, 11), s.Radius(9), rdCenter(), s.NoShrink(true),
+		s.Background(a.ch.pillBg), s.Pressed(s.Background(a.ch.pillHover)), rdInk(kit.FontLabel, kit.WeightMedium, a.ch.fgMuted))
 }
 
-func (r *Controller) renderPhoneAppKey(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs, app string, k rdAppKeyItem) {
-	fg := a.ch.fgPrimary
-	if !a.controlling {
-		fg = a.ch.fgFaint
+// heldKey is the key whose menu is open.
+type heldKey struct {
+	item    rdAppKeyItem
+	first   bool // it stands first in the row
+	changed bool // the row is the user's own
+	ok      bool
+}
+
+func (r *Controller) heldKey(st *remoteDesktopState, tx locales.Messages) heldKey {
+	state := &st.phone.appKeys
+	keys, changed := r.remoteKeys(state.app)
+	row := rdAppKeyRow(tx, keys, r.remoteIsMac(st))
+	i := slices.IndexFunc(row, func(k rdAppKeyItem) bool { return k.at == state.held })
+	if i < 0 || state.app != r.phoneKeysApp(st) {
+		return heldKey{}
 	}
-	b := r.phoneRowKey(c, a, "rd-app-key-"+itoa(uint64(k.at)), k.name, !a.controlling, func() {
-		ui.Text(c, k.name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-	})
-	b.OnClick(func() {
-		kit.PlayTouchHapticLight(c)
-		r.remoteDesktopSendKeyTap(k.combo.key, k.combo.mods...)
-		r.refocusPhoneKeyboard(c, st)
-	})
-	if b.LongPressed() && !st.softKB.keyboardOpen {
-		kit.PlayTouchHapticSelection(c)
-		st.phone.appKeys.app, st.phone.appKeys.held = app, k.at
-		r.openPhonePanel(st, rdPhoneKeyMenu)
-	}
+	return heldKey{item: row[i], first: i == 0, changed: changed, ok: true}
 }
 
 // renderPhoneKeyMenu is what a held key offers.
-func (r *Controller) renderPhoneKeyMenu(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	state := &st.phone.appKeys
-	keys, changed := r.remoteKeys(state.app)
-	row := rdAppKeyRow(a.tx, keys, r.remoteIsMac(st))
-	i := slices.IndexFunc(row, func(k rdAppKeyItem) bool { return k.at == state.held })
-	if i < 0 || state.app != r.phoneKeysApp(st) {
-		r.closePhonePanel(st)
-		return
-	}
-	held := row[i]
-	keep := func(keys []kongproto.RemoteKey) {
-		r.host.SetRemoteKeys(state.app, keys)
-		r.closePhonePanel(st)
-	}
-	r.renderPhoneDim(c, st)
-	r.phoneBox(c, a, "rd-app-key-menu").Padding(4, 16).Children(func() {
-		combo := rdComboText(a.tx, held.combo, r.remoteIsMac(st))
-		ui.Row(c).FillWidth().MinHeight(46).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, held.name).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(a.ch.fgMuted).SingleLine().Ellipsis("…")
-			if combo != held.name {
-				ui.Text(c, combo).FontSize(kit.FontLabel).TextColor(a.ch.fgMuted).SingleLine().Shrink(0)
+func (r *Controller) renderPhoneKeyMenu(st *remoteDesktopState, a rdPhoneArgs) {
+	held := func() heldKey { return r.heldKey(st, a.tx) }
+	live.Sync(func() {
+		if st.phone.panel == rdPhoneKeyMenu && !held().ok {
+			r.closePhonePanel(st)
+		}
+	})
+	r.renderPhoneDim(st)
+	live.From(held, func(held heldKey) {
+		if !held.ok {
+			return
+		}
+		app, at := st.phone.appKeys.app, held.item.at
+		keep := func(change func(keys []kongproto.RemoteKey) []kongproto.RemoteKey) func() {
+			return func() {
+				keys, _ := r.remoteKeys(app)
+				r.host.SetRemoteKeys(app, change(slices.Clone(keys)))
+				r.closePhonePanel(st)
+			}
+		}
+		r.phoneBox(a, "rd-app-key-menu").Children(func() {
+			combo := rdComboText(a.tx, held.item.combo, r.remoteIsMac(st))
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(46), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text(held.item.name).Style(s.Grow(1), s.MinWidth(0), rdWords(kit.FontLabel, kit.WeightMedium, a.ch.fgMuted), s.Ellipsis("…"))
+				if combo != held.item.name {
+					ui.Text(combo).Style(s.FontSize(kit.FontLabel), s.TextColor(a.ch.fgMuted), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
+			line := func(key, title string, col s.Color, press func()) {
+				rdSheetLine(a.ch)
+				ui.ButtonBase().Key(key).Label(title).Style(s.Width(s.Fill), s.Height(50), s.Justify(s.Start), s.Align(s.Center), rdInk(kit.FontHeading, kit.WeightMedium, col), s.Pressed(s.Opacity(0.6))).
+					OnClick(func() {
+						kit.PlayTouchHapticSelection()
+						press()
+					}).Children(func() { rdLabel(title) })
+			}
+			line("rd-app-key-new", a.tx.RdKeyAdd(), a.ch.fgPrimary, func() { r.openKeyForm(st, app) })
+			if !held.first {
+				line("rd-app-key-first", a.tx.RdKeyMoveFirst(), a.ch.fgPrimary, keep(func(keys []kongproto.RemoteKey) []kongproto.RemoteKey {
+					key := keys[at]
+					return slices.Insert(slices.Delete(keys, at, at+1), 0, key)
+				}))
+			}
+			line("rd-app-key-remove", a.tx.RdKeyRemove(), a.ch.danger, keep(func(keys []kongproto.RemoteKey) []kongproto.RemoteKey {
+				return slices.Delete(keys, at, at+1)
+			}))
+			if held.changed {
+				line("rd-app-key-reset", a.tx.RdKeyReset(), a.ch.fgPrimary, keep(func([]kongproto.RemoteKey) []kongproto.RemoteKey { return nil }))
 			}
 		})
-		line := func(key, title string, col ui.Color, onClick func()) {
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(a.ch.pillBorder)
-			b := ui.ButtonBase(c.Key(key)).FillWidth().Height(50).Justify(ui.Start).AlignItems(ui.Center).Label(title)
-			if b.Pressed() {
-				b.Opacity(0.6)
-			}
-			b.Children(func() {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
-			})
-			b.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				onClick()
-			})
-		}
-		line("rd-app-key-new", a.tx.RdKeyAdd(), a.ch.fgPrimary, func() { r.openKeyForm(st, state.app) })
-		if i > 0 {
-			line("rd-app-key-first", a.tx.RdKeyMoveFirst(), a.ch.fgPrimary, func() {
-				next := slices.Delete(slices.Clone(keys), held.at, held.at+1)
-				keep(slices.Insert(next, 0, keys[held.at]))
-			})
-		}
-		line("rd-app-key-remove", a.tx.RdKeyRemove(), a.ch.danger, func() {
-			keep(slices.Delete(slices.Clone(keys), held.at, held.at+1))
-		})
-		if changed {
-			line("rd-app-key-reset", a.tx.RdKeyReset(), a.ch.fgPrimary, func() { keep(nil) })
-		}
 	})
 }
 
@@ -242,96 +253,78 @@ func (f *rdKeyForm) remoteKey() (kongproto.RemoteKey, bool) {
 var rdFormKeys = []string{"return", "escape", "tab", "space", "backspace", "arrowleft", "arrowright", "arrowup", "arrowdown", "pageup", "pagedown",
 	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"}
 
-func (r *Controller) renderKeyForm(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := r.remoteDesktopState()
+func (r *Controller) renderKeyForm(p kit.Palette, tx locales.Messages, st *remoteDesktopState) {
 	f := &st.phone.appKeys.form
-	if !f.open {
-		return
-	}
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	mac := r.remoteIsMac(st)
-	key, ok := f.remoteKey()
-	add := func() {
-		if !ok {
-			return
+	shut := func() { r.closeKeyForm(st) }
+	kit.Dialog(live.Field(func() *bool { return &f.open }), rdFormOpts("rd-key-form", tx.RdKeyAdd(), shut), func(ui.Element, kit.DialogRoom) {
+		mac := r.remoteIsMac(st)
+		ready := func() bool {
+			_, ok := f.remoteKey()
+			return ok
 		}
-		keys, _ := r.remoteKeys(f.app)
-		// The newest key comes first, where it is seen.
-		r.host.SetRemoteKeys(f.app, append([]kongproto.RemoteKey{key}, keys...))
-		r.closeKeyForm(st)
-	}
-	kit.DialogBase(c.Key("rd-key-form"), &f.open, func(backdrop, panel ui.Element) {
-		const scrim = float32(.62)
-		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
-		_, _, dismissed := r.host.BindAdaptiveDialog(c, backdrop, panel, AdaptiveDialogConfig{
-			Key: "rd-key-form", MaxWidth: 400, BorderColor: t.Text.Alpha(.2), DesktopRadius: 12,
-			TopPad: 18, HorizPad: 18, BottomPad: 18, Open: &f.open, OnDismiss: func() { r.closeKeyForm(st) }, BaseAlpha: scrim,
-		})
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(.58)).Gap(14).Clip()
-		if dismissed {
-			return
-		}
-		chip := func(id, label string, on bool, onClick func()) {
-			b := ui.ButtonBase(c.Key(id)).Height(36).MinWidth(44).Padding(0, 10).Radius(9).Center().Shrink(0).KeepFocus().
-				Background(p.Text.Alpha(.08)).Label(label).AccessSelected(on)
-			fg := p.Text
-			if on {
-				b.Background(p.Accent)
-				fg = ui.Hex("#FFFFFF")
+		add := func() {
+			key, ok := f.remoteKey()
+			if !ok {
+				return
 			}
-			b.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-			})
-			b.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				onClick()
-				r.host.InvalidateAllWindows()
-			})
+			keys, _ := r.remoteKeys(f.app)
+			// The newest key comes first, where it is seen.
+			r.host.SetRemoteKeys(f.app, append([]kongproto.RemoteKey{key}, keys...))
+			shut()
 		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() { r.closeKeyForm(st) })
-			title := tx.RdKeyAdd()
-			if f.app != rdComputerKeysFor {
-				title = tx.RdKeyAddNamed(r.phoneKeysAppName(st, tx))
-			}
-			ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-			ui.Column(c).FillWidth().Gap(8).Shrink(0).Children(func() {
-				ui.Text(c, tx.RdKeyShortcut()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					mods := []string{"ctrl", "alt", "shift", "cmd"}
-					if mac {
-						mods = []string{"cmd", "shift", "alt", "ctrl"}
-					}
-					for _, mod := range mods {
-						chip("rd-key-form-"+mod, r.remoteDesktopModifierSymbol(st, tx, mod), f.mods[mod], func() { f.mods[mod] = !f.mods[mod] })
-					}
-					kit.SettingsTextField(c, "rd-key-form-letter", &f.text, tx.RdKeyLetter(), tx.RdKeyLetter(), 0).
-						Grow(1).MinWidth(64).AutoFocus().OnChange(f.take)
-				})
-				ui.ScrollHorizontal(c.Key("rd-key-form-more")).FillWidth().Height(38).Scrollbars(false).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						for _, id := range rdFormKeys {
-							chip("rd-key-form-key-"+id, rdComboText(tx, rdCombo{key: id}, mac), f.key == id, func() {
-								f.key, f.text = id, ""
-							})
-						}
-					})
-				})
-			})
-			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, tx.RdKeyName()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				hint := ""
-				if ok {
-					hint = rdComboText(tx, rdCombo{key: key.Key, mods: key.Mods}, mac)
+		chip := func(id, label string, on func() bool, press func()) {
+			on = live.Of(on)
+			ui.ButtonBase().Key(id).KeepFocus().Label(label).AccessSelected(on).Style(s.Height(36), s.MinWidth(44), s.Padding(0, 10), s.Radius(9), rdCenter(), s.NoShrink(true),
+				s.Background(p.Text.Alpha(.08)), rdInk(kit.FontBody, kit.WeightMedium, p.Text), kit.Holds(on, s.Background(p.Accent), s.TextColor(rdWhite))).
+				OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					press()
+				}).Children(func() { rdLabel(label) })
+		}
+		heading := func(words string) {
+			ui.Text(words).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text))
+		}
+		title := tx.RdKeyAdd()
+		if f.app != rdComputerKeysFor {
+			title = tx.RdKeyAddNamed(r.phoneKeysAppName(st, tx))
+		}
+		ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
+			heading(tx.RdKeyShortcut())
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				mods := []string{"ctrl", "alt", "shift", "cmd"}
+				if mac {
+					mods = []string{"cmd", "shift", "alt", "ctrl"}
 				}
-				kit.SettingsTextField(c, "rd-key-form-name", &f.name, tx.RdKeyName(), hint, 0).FillWidth().OnSubmit(add)
+				for _, mod := range mods {
+					chip("rd-key-form-"+mod, r.remoteDesktopModifierSymbol(st, tx, mod), func() bool { return f.mods[mod] }, func() { f.mods[mod] = !f.mods[mod] })
+				}
+				letter := kit.SettingsTextField("rd-key-form-letter", live.Field(func() *string { return &f.text }), tx.RdKeyLetter(), tx.RdKeyLetter(), 0).OnChange(f.take)
+				letter.Style(s.Grow(1), s.MinWidth(64)).Focus()
 			})
-			btnH := r.host.TouchControlSize(c, 30)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-				kit.SettingsButton(c, "rd-key-form-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(func() { r.closeKeyForm(st) })
-				kit.SettingsPrimaryButton(c, "rd-key-form-add", p, tx.RdKeyAddDone()).MinHeight(btnH).Disabled(!ok).OnClick(add)
+			rdAcross("rd-key-form-more").Style(s.Width(s.Fill), s.Height(38)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					for _, id := range rdFormKeys {
+						chip("rd-key-form-key-"+id, rdComboText(tx, rdCombo{key: id}, mac), func() bool { return f.key == id }, func() { f.key, f.text = id, "" })
+					}
+				})
 			})
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.NoShrink(true)).Children(func() {
+			heading(tx.RdKeyName())
+			hint := live.Of(func() string {
+				key, ok := f.remoteKey()
+				if !ok {
+					return ""
+				}
+				return rdComboText(tx, rdCombo{key: key.Key, mods: key.Mods}, mac)
+			})
+			kit.SettingsTextField("rd-key-form-name", live.Field(func() *string { return &f.name }), tx.RdKeyName(), "", 0).Placeholder(hint).OnSubmit(add).Style(s.Width(s.Fill))
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			tall := s.MinHeight(kit.WorkspaceControlSize(30))
+			kit.SettingsButton("rd-key-form-cancel", p, tx.ServerCancel()).Style(tall).OnClick(shut)
+			kit.SettingsPrimaryButton("rd-key-form-add", p, tx.RdKeyAddDone()).Disabled(live.Of(func() bool { return !ready() })).Style(tall).OnClick(add)
 		})
 	})
 }

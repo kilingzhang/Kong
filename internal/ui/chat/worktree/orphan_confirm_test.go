@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
@@ -102,7 +103,7 @@ func clickWorktreeButtonLabel(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("missing button %q in texts=%v", label, tt.Texts())
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 }
 
@@ -126,13 +127,14 @@ func TestArchiveFamilyConfirmModal(t *testing.T) {
 	ctrl := NewController(host)
 
 	var tt *ui.Tester
-	tt = ui.NewTesterWith(func(c *ui.Context) {
+	tt = ui.NewTesterWith(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := kit.Colors(theme.Dark)
 		tones := kit.AgentTones{Secondary: p.Muted, Tertiary: p.Muted}
 		surf := kit.AgentSurfaces(0, theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
-			ctrl.RenderOrphanDeleteModal(c, theme, p, tones, surf, tx)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			ctrl.RenderOrphanDeleteModal(theme, p, tones, surf, tx)
 		})
 	}, 640, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 

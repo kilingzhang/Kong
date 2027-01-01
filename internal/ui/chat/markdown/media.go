@@ -6,14 +6,18 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	md "github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 const (
@@ -39,8 +43,9 @@ const (
 	InlineMarkdownVideoCompactMaxHeight float32 = 220
 )
 
-func (ctl *Controller) inlineImageBounds(c *ui.Context) (maxW, maxH float32) {
-	_, winH := c.Size()
+func (ctl *Controller) inlineImageBounds() (maxW, maxH float32) {
+	c := ui.Current()
+	winH := c.Size().Get().Height
 	vp := ctl.host.Viewport()
 	if vp.WindowH > 0 {
 		winH = vp.WindowH
@@ -61,8 +66,9 @@ func (ctl *Controller) inlineImageBounds(c *ui.Context) (maxW, maxH float32) {
 	return maxW, maxH
 }
 
-func (ctl *Controller) inlineVideoBounds(c *ui.Context) (maxW, maxStageH float32) {
-	_, winH := c.Size()
+func (ctl *Controller) inlineVideoBounds() (maxW, maxStageH float32) {
+	c := ui.Current()
+	winH := c.Size().Get().Height
 	vp := ctl.host.Viewport()
 	if vp.WindowH > 0 {
 		winH = vp.WindowH
@@ -449,7 +455,7 @@ type MediaBlockArgs struct {
 	ServerOf func(path string) (serverID string, pending bool)
 	BlockID  string
 	BaseDir  string
-	RemoteFS bool
+	RemoteFS func() bool
 	// Web lets the document show pictures and videos at https addresses. It
 	// is for what the user's own agents write: a document of someone else
 	// would have this device call on whatever address it names.
@@ -460,77 +466,122 @@ type MediaBlockArgs struct {
 }
 
 // ConfigureMediaBlock installs an inline media paragraph renderer (bounded image
-// previews, video cards, and audio player cards) onto opts.
+// previews, video cards, and audio player cards) onto opts, whose OnLink opens
+// what a card has on the web: set it before.
 func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, a MediaBlockArgs) {
 	if opts == nil {
 		return
 	}
-	serverOf, sourceBlockID, baseDir, remoteFS, whole := a.ServerOf, a.BlockID, a.BaseDir, a.RemoteFS, a.Whole
-	sid := ctl.host.NormalizeServerID(a.ServerID)
-	remoteMedia := remoteFS && !ctl.host.CanOpenInLocalHostShell(sid)
-	opts.Block = func(mc *ui.Context, d *parser.Document, i int) bool {
-		items, ok := ctl.extractMediaParagraph(d, i, baseDir, remoteMedia, a.Web)
+	a.ServerID = ctl.host.NormalizeServerID(a.ServerID)
+	opts.Block = func(d *parser.Document, i int) bool {
+		// What the paragraph names never changes while it shows, unlike where
+		// the files are.
+		items, ok := ctl.extractMediaParagraph(d, i, a.BaseDir, true, a.Web)
 		if !ok {
 			return false
 		}
-		document := func() *parser.Document {
-			if whole != nil {
-				if src := whole(); src != "" {
-					full := parser.New(parser.Default)
-					full.Set(src)
-					return full
-				}
-			}
-			return d
-		}
-		t := mc.Theme()
+		t := kit.Theme()
 		p := ctl.host.ThemePalette(t.Dark, kit.Colors(t.Dark))
-		tones := ctl.host.ChatTones(t, p)
-		tx := ctl.host.Messages(mc)
-		hasRichMedia := false
-		for _, item := range items {
-			if item.kind != MediaImage {
-				hasRichMedia = true
-				break
-			}
+		v := mediaView{
+			Controller: ctl, MediaBlockArgs: a,
+			p: p, tones: ctl.host.ChatTones(t, p), tx: ctl.host.Tx(), mono: s.Font(ctl.host.MonoFontFamily()),
+			key: a.BlockID + "|" + strconv.Itoa(i), doc: d, openLink: opts.OnLink,
 		}
-		renderItems := func() {
-			for idx, item := range items {
-				keyDest := item.resolved
-				if keyDest == "" {
-					keyDest = item.rawDest
-				}
-				cardKey := sourceBlockID + "|" + strconv.Itoa(i) + "|" + strconv.Itoa(idx) + "|" + keyDest
-				args := inlineMediaCardArgs{
-					t: t, p: p, tones: tones, tx: tx, serverID: sid, blockID: sourceBlockID,
-					baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item, document: document,
-					web: a.Web, openLink: opts.OnLink,
-					serverOf: func(item mediaItem) (string, bool) { return mediaServer(item, sid, baseDir, serverOf) },
-				}
-				args.serverID, args.searching = args.serverOf(item)
-				args.remoteFS = !item.web && remoteFS && !ctl.host.CanOpenInLocalHostShell(args.serverID)
-				if item.kind != MediaImage && !item.web && remoteMedia && !args.remoteFS {
-					// Its file is here, though the document is elsewhere.
-					args.item, _ = ctl.classifyMediaDest(item.rawDest, baseDir, false)
-					args.item.alt, args.item.title = item.alt, item.title
-				}
-				switch item.kind {
-				case MediaVideo:
-					ctl.renderInlineVideoCard(mc, args)
-				case MediaAudio:
-					ctl.renderInlineAudioCard(mc, args)
-				case MediaImage:
-					ctl.renderInlineImageCard(mc, args)
-				}
-			}
-		}
-		if hasRichMedia {
-			ui.Column(mc.Key("md-media-block-" + sourceBlockID + "-" + strconv.Itoa(i))).
-				FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(renderItems)
+		var box ui.Element
+		if slices.ContainsFunc(items, func(item mediaItem) bool { return item.kind != MediaImage }) {
+			box = ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center))
 		} else {
-			ui.Row(mc.Key("md-media-block-" + sourceBlockID + "-" + strconv.Itoa(i))).
-				Wrap().Gap(8).AlignSelf(ui.Stretch).AlignItems(ui.Center).Justify(ui.Center).Children(renderItems)
+			box = ui.Row().Style(s.Wrap(true), s.Gap(8), s.AlignSelf(s.Stretch), s.Align(s.Center), s.Justify(s.Center))
 		}
+		box.Children(func() {
+			for n, item := range items {
+				live.From(func() mediaCard { return v.card(n, item) }, v.render)
+			}
+		})
 		return true
+	}
+}
+
+// mediaView is a paragraph of media in a document, as it shows.
+type mediaView struct {
+	*Controller
+	MediaBlockArgs
+	p     kit.Palette
+	tones Tones
+	tx    locales.Messages
+	mono  s.Attr
+	// key names the paragraph, and doc is the document it is in.
+	key      string
+	doc      *parser.Document
+	openLink func(url string) bool
+}
+
+// mediaCard is one item of the paragraph, and where its file is now.
+type mediaCard struct {
+	key  string
+	item mediaItem
+	// serverID is the computer with the file. searching says that it may
+	// still turn out to be another one.
+	serverID  string
+	searching bool
+	// remote says that the file is not where this device plays it from.
+	remote bool
+}
+
+// afar reports whether a file on serverID is reached through that computer.
+func (v mediaView) afar(serverID string) bool {
+	return v.RemoteFS() && !v.host.CanOpenInLocalHostShell(serverID)
+}
+
+// card finds the n-th item of the paragraph.
+func (v mediaView) card(n int, item mediaItem) mediaCard {
+	place := func(afar bool) {
+		if item.kind != MediaImage && !item.web {
+			found, _ := v.classifyMediaDest(item.rawDest, v.BaseDir, afar)
+			found.alt, found.title = item.alt, item.title
+			item = found
+		}
+	}
+	documentAfar := v.afar(v.ServerID)
+	place(documentAfar)
+	c := mediaCard{}
+	c.serverID, c.searching = v.serverOf(item)
+	c.remote = !item.web && v.afar(c.serverID)
+	if documentAfar && !c.remote {
+		place(false) // its file is here, though the document is elsewhere
+	}
+	c.item = item
+	dest := item.resolved
+	if dest == "" {
+		dest = item.rawDest
+	}
+	c.key = v.key + "|" + strconv.Itoa(n) + "|" + dest
+	return c
+}
+
+func (v mediaView) serverOf(item mediaItem) (serverID string, pending bool) {
+	return mediaServer(item, v.ServerID, v.BaseDir, v.ServerOf)
+}
+
+// document is the whole document the paragraph is in.
+func (v mediaView) document() *parser.Document {
+	if v.Whole != nil {
+		if src := v.Whole(); src != "" {
+			full := parser.New(parser.Default)
+			full.Set(src)
+			return full
+		}
+	}
+	return v.doc
+}
+
+func (v mediaView) render(c mediaCard) {
+	switch c.item.kind {
+	case MediaVideo:
+		v.video(c)
+	case MediaAudio:
+		v.audio(c)
+	case MediaImage:
+		v.image(c)
 	}
 }

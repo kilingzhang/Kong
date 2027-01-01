@@ -238,50 +238,50 @@ func matchExprFoldAt(seg string, start int, exprRunes []rune) (int, bool) {
 }
 
 func highlightProseSegment(seg string, exprs []string) string {
-	if seg == "" {
-		return seg
-	}
-	exprRunes := make([][]rune, len(exprs))
-	for i, e := range exprs {
-		exprRunes[i] = []rune(e)
-	}
-
 	var b strings.Builder
-	b.Grow(len(seg))
-	i := 0
-	for i < len(seg) {
-		matchedLen := 0
-		if prev, ok := lastRuneBefore(seg, i); !ok || !isWordRune(prev) {
-			for _, er := range exprRunes {
-				if len(er) == 0 {
-					continue
-				}
-				ml, ok := matchExprFoldAt(seg, i, er)
+	at := 0
+	for _, m := range FindExpressions(seg, exprs) {
+		b.WriteString(seg[at:m[0]])
+		b.WriteString("<mark>")
+		b.WriteString(seg[m[0]:m[1]])
+		b.WriteString("</mark>")
+		at = m[1]
+	}
+	b.WriteString(seg[at:])
+	return b.String()
+}
+
+// FindExpressions returns where text says one of exprs as whole words, in
+// whatever case: the bytes from and to. Of two that start at the same place the
+// one named first counts.
+func FindExpressions(text string, exprs []string) [][2]int {
+	runes := make([][]rune, 0, len(exprs))
+	for _, e := range exprs {
+		if e != "" {
+			runes = append(runes, []rune(e))
+		}
+	}
+	var out [][2]int
+next:
+	for i := 0; i < len(text) && len(runes) > 0; {
+		if prev, ok := lastRuneBefore(text, i); !ok || !isWordRune(prev) {
+			for _, expr := range runes {
+				n, ok := matchExprFoldAt(text, i, expr)
 				if !ok {
 					continue
 				}
-				if next, hasNext := firstRuneAt(seg, i+ml); hasNext && isWordRune(next) {
+				if after, more := firstRuneAt(text, i+n); more && isWordRune(after) {
 					continue
 				}
-				matchedLen = ml
-				break
+				out = append(out, [2]int{i, i + n})
+				i += n
+				continue next
 			}
 		}
-		if matchedLen > 0 {
-			b.WriteString("<mark>")
-			b.WriteString(seg[i : i+matchedLen])
-			b.WriteString("</mark>")
-			i += matchedLen
-		} else {
-			_, sz := utf8.DecodeRuneInString(seg[i:])
-			if sz <= 0 {
-				sz = 1
-			}
-			b.WriteString(seg[i : i+sz])
-			i += sz
-		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		i += size
 	}
-	return b.String()
+	return out
 }
 
 // ProviderKey returns a short stable digest identifying the active translation provider

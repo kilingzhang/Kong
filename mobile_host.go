@@ -186,29 +186,25 @@ func describeMobilePendingRequest(tx locales.Messages, transEnabled bool, readin
 	return title, summary, cmdPreview, danger
 }
 
-func (h *workspaceHost) MobileWaitingCount(c *ui.Context) int { return h.a.sidebarUI().PhoneWaiting(c) }
+func (h *workspaceHost) MobileWaitingCount() int { return h.a.sidebarUI().PhoneWaiting() }
 
-func (h *workspaceHost) MobileSessionsFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem {
-	return h.a.sidebarUI().PhoneFilterItem(c, t, p)
+func (h *workspaceHost) MobileSessionsFilter(_ *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem {
+	return h.a.sidebarUI().PhoneFilterItem(p)
 }
 
-func (h *workspaceHost) MobileRenderSessionsScope(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	h.a.sidebarUI().RenderPhoneFilterScope(c, t, p)
+func (h *workspaceHost) MobileRenderSessionsScope(_ *ui.Theme, p kit.Palette) {
+	h.a.sidebarUI().RenderPhoneFilterScope(p)
 }
 
 // What Pulse shows beside the sessions.
 
-func (h *sidebarHost) PulseApprovals(c *ui.Context) []string { return h.a.wsCtrl().PulseApprovals(c) }
-func (h *sidebarHost) RenderPulseApprovals(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	h.a.wsCtrl().RenderPulseApprovals(c, t, p)
-}
-func (h *sidebarHost) PulseScreens() int { return h.a.wsCtrl().PulseScreens() }
-func (h *sidebarHost) RenderPulseScreens(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	h.a.wsCtrl().RenderPulseScreens(c, t, p)
-}
-func (h *sidebarHost) PulseBots() (bots, attention int) { return h.a.wsCtrl().PulseBots() }
-func (h *sidebarHost) RenderPulseBots(c *ui.Context, p kit.Palette) {
-	h.a.wsCtrl().RenderPulseBots(c, p)
+func (h *sidebarHost) PulseApprovals() []string           { return h.a.wsCtrl().PulseApprovals() }
+func (h *sidebarHost) RenderPulseApprovals(p kit.Palette) { h.a.wsCtrl().RenderPulseApprovals(p) }
+func (h *sidebarHost) PulseScreens() int                  { return h.a.wsCtrl().PulseScreens() }
+func (h *sidebarHost) RenderPulseScreens(p kit.Palette)   { h.a.wsCtrl().RenderPulseScreens(p) }
+func (h *sidebarHost) PulseBots() (bots, attention int)   { return h.a.wsCtrl().PulseBots() }
+func (h *sidebarHost) RenderPulseBots(p kit.Palette) {
+	h.a.wsCtrl().RenderPulseBots(p)
 }
 
 func (h *workspaceHost) MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision) {
@@ -336,13 +332,6 @@ func (h *workspaceHost) MobileUserProjects() []agentproto.Project {
 	return h.a.sidebarUI().ProjectsByRecentUse(h.a.chatCtrl().AgentUserProjects())
 }
 
-func (h *workspaceHost) MobileRefreshControl() *ui.RefreshState {
-	if h == nil || h.a == nil {
-		return nil
-	}
-	return &h.a.chatCtrl().State.SidebarShelves.SidebarRefresh
-}
-
 func (h *workspaceHost) MobileTriggerRefresh() {
 	if h == nil || h.a == nil {
 		return
@@ -452,23 +441,18 @@ func (h *workspaceHost) MobileSideChatsFor(parentSessionID string) []agentproto.
 	return h.a.companion().SideChatsFor(parentSessionID)
 }
 
-func (h *workspaceHost) MobileToggleAppearance(c *ui.Context) {
+func (h *workspaceHost) MobileToggleAppearance() {
 	if h == nil || h.a == nil {
 		return
 	}
-	if c != nil && c.Theme().Dark {
-		h.a.prefs.Interface.Scheme = 1
-	} else {
-		h.a.prefs.Interface.Scheme = 2
-	}
-	h.a.preferencesChanged()
+	h.a.toggleAppearance()
 }
 
-func (h *workspaceHost) MobileRenderUsageTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
+func (h *workspaceHost) MobileRenderUsageTab(t *ui.Theme, p kit.Palette, _ kit.UIMetrics, barHeight float32) {
 	if h == nil || h.a == nil {
 		return
 	}
-	h.a.usage.RenderPhoneTab(c, t, p, m, barHeight)
+	h.a.usage.RenderPhoneTab(t, p, barHeight)
 }
 
 func (h *workspaceHost) MobileActivateUsageTab() {
@@ -485,11 +469,11 @@ func (h *workspaceHost) MobileDeactivateUsageTab() {
 	h.a.usage.DeactivateEmbedded()
 }
 
-func (h *workspaceHost) MobileScrollUsageTabToTop(disableMotion bool) {
+func (h *workspaceHost) MobileScrollUsageTabToTop() {
 	if h == nil || h.a == nil {
 		return
 	}
-	h.a.usage.ScrollToTop(h.a.agentScrollGlideAnim(), disableMotion)
+	h.a.usage.ScrollToTop()
 }
 
 func (h *workspaceHost) SessionPinned(sessionID string) bool {
@@ -601,11 +585,20 @@ func (h *remoteDesktopHost) SendSnapshotToActiveSession(pngBytes []byte, windowT
 	if h.a.wsCtrl().UsesPhoneSessionRoot() {
 		h.a.wsCtrl().EnterPhoneThreadView()
 	}
-	h.a.shell().QueueToast("success", h.a.msg().MobileRDSnapshotSentToast(), "")
+	h.a.shell().QueueToast("success", h.a.tx().MobileRDSnapshotSentToast(), "")
 	h.a.invalidateAllWindows()
 	return true
 }
 
 func (h *workspaceHost) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
 	return h.a.chatCtrl().SessionDevices(tx, sess)
+}
+
+// toggleAppearance turns the window the user is in dark, or light if it is dark.
+func (a *app) toggleAppearance() {
+	a.prefs.Interface.Scheme = 2
+	if kit.IsDark() {
+		a.prefs.Interface.Scheme = 1
+	}
+	a.preferencesChanged()
 }

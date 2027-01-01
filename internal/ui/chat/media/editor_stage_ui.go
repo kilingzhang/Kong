@@ -2,511 +2,407 @@ package media
 
 import (
 	"math"
-	"strconv"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/imageeditor"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) {
-	tx, p, st := ec.tx, ec.p, ec.st
-	doneLbl := tx.AgentImageEditorDone()
-	if st.Saving {
-		doneLbl = tx.AgentImageEditorSaving()
-	}
-	doneEnabled := !st.Loading && !st.Saving && st.WorkingRGBA != nil
-
-	if ec.isPhone {
-		ui.Row(c.Key("img-editor-head")).FillWidth().Height(ec.topBarH).Padding(0, 10).
-			AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Shrink(0).Children(func() {
-			cancelBtn := ui.ButtonBase(c.Key("img-editor-cancel")).
-				Height(36).Padding(0, 12).Radius(10).Center().Shrink(0).
-				Background(ec.pillBg).Border(0.5, ec.pillBorder).
-				Label(tx.AgentImageEditorCancel()).Disabled(st.Saving).OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				ctr.CloseEditor()
+// head is the bar over the picture: what it is, and the buttons that leave.
+func (ed editorView) head(phone bool) {
+	st := ed.st
+	pill := s.Of(s.Background(editorPill), s.BorderWidth(0.5), s.BorderColor(editorLine))
+	if phone {
+		ui.Row().Key("img-editor-head").Style(s.Width(s.Fill), s.Height(func() float32 { return ed.room().headH }), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.NoShrink(true)).Children(func() {
+			ed.cancelButton(s.Of(s.Height(36), s.Radius(10), s.Pressed(s.Background(s.RGBA(255, 255, 255, 0.18)))), kit.FontBody)
+			ui.Row().Key("img-editor-top-history").Style(pill, s.Padding(2, 4), s.Radius(11), s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				live.From(func() bool { return ed.room().winW < 360 }, func(tight bool) {
+					if tight {
+						ed.history(30)
+					} else {
+						ed.history(34)
+					}
+				})
 			})
-			if cancelBtn.Pressed() {
-				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.18))
-			}
-			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, c.Preferences().ReduceMotion)
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ec.white).SingleLine()
-			})
-
-			histBtnSz := float32(34)
-			if ec.winW < 360 {
-				histBtnSz = 30
-			}
-			ui.Row(c.Key("img-editor-top-history")).Padding(2, 4).Radius(11).Gap(2).AlignItems(ui.Center).Shrink(0).
-				Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
-				ctr.renderHistoryButtons(c, ec, histBtnSz)
-			})
-
-			doneBtn := ui.ButtonBase(c.Key("img-editor-done")).
-				Height(36).Padding(0, 13).Radius(10).Gap(4).Center().Shrink(0).
-				Background(p.Accent).Label(doneLbl).Disabled(!doneEnabled).OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				ctr.saveEditor()
-			})
-			if !doneEnabled {
-				doneBtn.Opacity(0.5)
-			} else if doneBtn.Pressed() {
-				doneBtn.Opacity(0.85)
-			}
-			kit.ApplyTouchPressScale(c, doneBtn, 0.94, c.Preferences().ReduceMotion)
-			doneBtn.Children(func() {
-				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
-				ui.Text(c, doneLbl).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-			})
+			ed.doneButton(s.Of(s.Height(36), s.Padding(0, 13), s.Radius(10), s.Gap(4)), kit.FontBody)
 		})
 		return
 	}
-
-	ui.Row(c.Key("img-editor-head")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Shrink(1).Padding(5, 10).Radius(10).
-			Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
-			ui.Text(c, st.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ec.white).
-				MaxWidth(max(float32(90), ec.panelW-280)).SingleLine().Ellipsis("…")
-			if ec.iw > 0 && ec.ih > 0 {
-				cropPx := st.Crop.PixelBounds(ec.iw, ec.ih)
-				ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
-					FontSize(kit.FontCaption).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
+	ui.Row().Key("img-editor-head").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+		ui.Row().Style(pill, s.Gap(8), s.Align(s.Center), s.MinWidth(0), s.Shrink(1), s.Padding(5, 10), s.Radius(10)).Children(func() {
+			ui.Text(live.Of(func() string { return st.label })).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(editorWhite), s.SingleLine(true), s.Ellipsis("…"),
+				s.MaxWidth(func() float32 { return max(float32(90), ed.room().panelW-280) }))
+			live.Show(func() bool { r := ed.room(); return r.ownW > 0 && r.ownH > 0 }, func() { ed.cropSize(s.Of()) })
 		})
-
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			cancelBtn := ui.ButtonBase(c.Key("img-editor-cancel")).
-				Height(ec.btnSize).Padding(0, 12).Radius(9).Center().Shrink(0).
-				Background(ec.pillBg).Border(0.5, ec.pillBorder).
-				Label(tx.AgentImageEditorCancel()).Disabled(st.Saving).OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				ctr.CloseEditor()
-			})
-			if cancelBtn.Pressed() {
-				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.16))
-			} else if kit.TouchHover(c, cancelBtn) {
-				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.10))
-			}
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ec.white).SingleLine()
-			})
-
-			doneBtn := ui.ButtonBase(c.Key("img-editor-done")).
-				Height(ec.btnSize).Padding(0, 14).Radius(9).Gap(5).Center().Shrink(0).
-				Background(p.Accent).Label(doneLbl).Disabled(!doneEnabled).OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				ctr.saveEditor()
-			})
-			if !doneEnabled {
-				doneBtn.Opacity(0.5)
-			} else if doneBtn.Pressed() {
-				doneBtn.Opacity(0.85)
-			}
-			kit.ApplyTouchPressScale(c, doneBtn, 0.95, c.Preferences().ReduceMotion)
-			doneBtn.Children(func() {
-				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
-				ui.Text(c, doneLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-			})
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ed.cancelButton(s.Of(s.Height(ed.btn), s.Radius(9), kit.Hovered(s.Background(s.RGBA(255, 255, 255, 0.10))), s.Pressed(s.Background(s.RGBA(255, 255, 255, 0.16)))), kit.FontLabel)
+			ed.doneButton(s.Of(s.Height(ed.btn), s.Padding(0, 14), s.Radius(9), s.Gap(5)), kit.FontLabel)
 		})
 	})
 }
 
-func (ctr *Controller) handleSelectOrCropDown(c *ui.Context, ec *editorFrameCtx, ev ui.InputEvent, imgLocalRect ui.Rect, pt [2]float32) bool {
-	st := ec.st
-	switch st.Tool {
-	case imageeditor.ToolStep:
-		if hit := st.hitTestStepAnnotation(ev.X, ev.Y, imgLocalRect, ec.isTouch); hit >= 0 {
-			st.TextEdit.selectedTextIdx = hit
-			st.ColorIdx = st.Annotations[hit].ColorIdx
-			st.SizeIdx = st.Annotations[hit].SizeIdx
-			st.dragging, st.TextEdit.draggingText, st.TextEdit.dragAnnPart = true, true, 1
-			st.TextEdit.textDragStart, st.TextEdit.textOrigPos, st.TextEdit.textMoved = pt, st.Annotations[hit].Start, false
-			ctr.invalidateAll()
-			return true
-		}
-		st.pushUndo()
-		st.Annotations = append(st.Annotations, imageeditor.Annotation{
-			Kind: imageeditor.ToolStep, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx,
-			Start: pt, StepNum: st.nextStepNumber(),
+func (ed editorView) cancelButton(look s.Attr, size float32) {
+	label := ed.tx.AgentImageEditorCancel()
+	btn := ui.ButtonBase().Key("img-editor-cancel").Label(label).Disabled(live.Of(ed.saving)).
+		Style(s.Padding(0, 12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(editorPill), s.BorderWidth(0.5), s.BorderColor(editorLine), look).
+		OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			ed.CloseEditor()
 		})
-		st.TextEdit.selectedTextIdx = len(st.Annotations) - 1
-		st.dragging, st.TextEdit.draggingText, st.TextEdit.dragAnnPart = true, true, 1
-		st.TextEdit.textDragStart, st.TextEdit.textOrigPos, st.TextEdit.textMoved = pt, pt, true
-		ctr.invalidateAll()
-		return true
-
-	case imageeditor.ToolCallout:
-		if tipHit := st.hitTestCalloutTip(ev.X, ev.Y, imgLocalRect, ec.isTouch); tipHit >= 0 {
-			st.TextEdit.selectedTextIdx = tipHit
-			st.dragging, st.TextEdit.draggingText, st.TextEdit.dragAnnPart = true, true, 2
-			st.TextEdit.textDragStart, st.TextEdit.textOrigPos, st.TextEdit.textMoved = pt, st.Annotations[tipHit].Start, false
-			ctr.invalidateAll()
-			return true
-		}
-		if hit := st.hitTestCalloutBubble(c, ev.X, ev.Y, imgLocalRect, ec.isTouch); hit >= 0 {
-			if ev.Clicks >= 2 {
-				ctr.beginEditSelectedAnnotation(ec, hit)
-				return true
-			}
-			st.TextEdit.selectedTextIdx = hit
-			st.ColorIdx, st.SizeIdx = st.Annotations[hit].ColorIdx, st.Annotations[hit].SizeIdx
-			st.dragging, st.TextEdit.draggingText, st.TextEdit.dragAnnPart = true, true, 1
-			st.TextEdit.textDragStart, st.TextEdit.textOrigPos, st.TextEdit.textMoved = pt, st.Annotations[hit].End, false
-			ctr.invalidateAll()
-			return true
-		}
-		st.TextEdit.selectedTextIdx = -1
-		st.dragging = true
-		st.activeAnn = &imageeditor.Annotation{Kind: imageeditor.ToolCallout, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: pt, End: pt}
-		ctr.invalidateAll()
-		return true
-
-	case imageeditor.ToolText:
-		if hit := st.hitTestTextAnnotation(c, ev.X, ev.Y, imgLocalRect, ec.isTouch); hit >= 0 {
-			if ev.Clicks >= 2 {
-				ctr.beginEditSelectedAnnotation(ec, hit)
-				return true
-			}
-			st.TextEdit.selectedTextIdx = hit
-			st.dragging, st.TextEdit.draggingText, st.TextEdit.dragAnnPart = true, true, 1
-			st.TextEdit.textDragStart, st.TextEdit.textOrigPos, st.TextEdit.textMoved = pt, st.Annotations[hit].Start, false
-			ctr.invalidateAll()
-			return true
-		}
-		st.TextEdit.selectedTextIdx = -1
-		st.TextEdit.EditingText, st.TextEdit.editingTextIdx, st.TextEdit.EditingTextKind = true, -1, imageeditor.ToolText
-		st.TextEdit.textPos, st.TextEdit.textDraft, st.TextEdit.textWantFocus = pt, "", true
-		ctr.invalidateAll()
-		return true
-
-	case imageeditor.ToolCrop:
-		st.TextEdit.selectedTextIdx = -1
-		cr := ui.Rect{
-			X: imgLocalRect.X + st.Crop.X*imgLocalRect.W,
-			Y: imgLocalRect.Y + st.Crop.Y*imgLocalRect.H,
-			W: st.Crop.W * imgLocalRect.W,
-			H: st.Crop.H * imgLocalRect.H,
-		}
-		h := hitTestCropHandle(ev.X, ev.Y, cr, ec.isTouch)
-		if h == imageeditor.CropHandleNone {
-			return false
-		}
-		st.dragging, st.cropHandle, st.cropDragStart, st.cropBeforeDrag = true, h, pt, st.Crop
-		ctr.invalidateAll()
-		return true
-	}
-	return false
+	kit.ApplyTouchPressScale(btn, 0.94, false)
+	btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(editorWhite), s.SingleLine(true))
+	})
 }
 
-func (ctr *Controller) handlePointerDown(c *ui.Context, ec *editorFrameCtx, ev ui.InputEvent, imgLocalRect ui.Rect, toNorm func(float32, float32) [2]float32) bool {
-	st := ec.st
-	if ev.Button != 0 {
-		return false
+func (ed editorView) doneButton(look s.Attr, size float32) {
+	st, white := ed.st, s.RGB(255, 255, 255)
+	label := live.Of(func() string {
+		if st.Saving {
+			return ed.tx.AgentImageEditorSaving()
+		}
+		return ed.tx.AgentImageEditorDone()
+	})
+	btn := ui.ButtonBase().Key("img-editor-done").Label(label).Disabled(live.Of(ed.cannotTurn)).
+		Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(ed.p.Accent), s.Pressed(s.Opacity(0.85)), s.Disabled(s.Opacity(0.25)), look).
+		OnClick(func() {
+			kit.PlayTouchHapticSelection()
+			ed.saveEditor()
+		})
+	kit.ApplyTouchPressScale(btn, 0.94, false)
+	btn.Children(func() {
+		kit.CheckIcon.StandardView(white)
+		ui.Text(label).Style(s.FontSize(size), s.FontWeight(kit.WeightStrong), s.TextColor(white), s.SingleLine(true))
+	})
+}
+
+// stage shows the picture as it is edited, and is what the tools work on.
+func (ed editorView) stage() {
+	st := ed.st
+	stage := ui.Box().Key("img-editor-stage").Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+		r := ed.room()
+		return s.Of(s.Width(r.shownW+r.margin*2), s.Height(r.shownH+r.margin*2))
+	}))
+	stage.Children(func() {
+		live.Show(func() bool { return st.Loading || st.workingBitmap == nil }, ed.noPicture, func() {
+			ed.canvas()
+			live.Show(func() bool { return st.TextEdit.EditingText && !ed.room().docked }, ed.textOnPicture)
+		})
+	})
+}
+
+// noPicture says that the picture is on its way, or why there is none.
+func (ed editorView) noPicture() {
+	failed := func() bool { return ed.st.errKind == "load" }
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Background(s.RGBA(20, 21, 26, 0.72)), s.BorderWidth(0.5), s.BorderColor(editorLine)).Children(func() {
+		ui.Text(live.Of(func() string {
+			if failed() {
+				return ed.tx.AgentImageEditorLoadFailed()
+			}
+			return ed.tx.AgentImageEditorLoading()
+		})).Style(s.FontSize(kit.FontBody), s.TextColor(tint(failed, s.RGB(255, 110, 100), editorMuted)))
+	})
+}
+
+func (ed editorView) canvas() {
+	st := ed.st
+	canvas := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), live.Style(func() s.Attr {
+		switch st.Tool {
+		case imageeditor.ToolText:
+			return s.Cursor(s.CursorText)
+		case imageeditor.ToolStep:
+			return s.Cursor(s.CursorPointer)
+		}
+		return s.Cursor(s.CursorCrosshair)
+	}))
+	ui.WatchFunc(live.Of(func() imageeditor.ScenePaintSpec { return ed.scene(0, 0) }), func(_, _ imageeditor.ScenePaintSpec) { canvas.Repaint() }, func(_, _ imageeditor.ScenePaintSpec) bool { return false })
+	canvas.Draw(func(pt *ui.Painter, box ui.Rect) {
+		scene := ui.Untrack(func() imageeditor.ScenePaintSpec { return ed.scene(box.X, box.Y) })
+		pt.Shadow(scene.ImgRect, 8, 0, 18, 48, 0, s.RGBA(0, 0, 0, 0.55))
+		imageeditor.PaintScene(pt, scene)
+		paintCropOverlay(pt, scene.ImgRect, st.Crop, st.Tool == imageeditor.ToolCrop, ed.touch)
+		pt.Border(scene.ImgRect, s.RGBA(255, 255, 255, 0.14), 0.5, 0)
+	})
+	canvas.DragAxis().OnPointer(func(ev ui.PointerEvent) {
+		if st.Saving {
+			return
+		}
+		at := ed.penAt(ev)
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				ed.press(at)
+			}
+		case ui.PointerMove:
+			if st.dragging && !ed.drag(at) {
+				// What is being drawn shows on the picture alone.
+				canvas.Repaint()
+				live.Quiet()
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if st.dragging {
+				ed.release(at, ev.Kind == ui.PointerCancel)
+			}
+		}
+	})
+}
+
+// scene is what the canvas shows, which stands at x and y.
+func (ed editorView) scene(x, y float32) imageeditor.ScenePaintSpec {
+	st, r := ed.st, ed.room()
+	edit := &st.TextEdit
+	scene := imageeditor.ScenePaintSpec{
+		ImgRect: ui.Rect{X: x + r.margin, Y: y + r.margin, W: r.shownW, H: r.shownH},
+		Bitmap:  st.workingBitmap, Mosaic: st.mosaicGrid, Annotations: st.Annotations, Active: st.activeAnn,
+		SelectedTextIdx: edit.selectedTextIdx, ShowSelection: true,
 	}
+	if !edit.EditingText {
+		return scene
+	}
+	scene.SelectedTextIdx = -1
+	if st.activeAnn != nil {
+		return scene
+	}
+	if i := edit.editingTextIdx; i >= 0 && i < len(st.Annotations) {
+		scene.Annotations = slices.Delete(slices.Clone(st.Annotations), i, i+1)
+	}
+	switch {
+	case edit.EditingTextKind == imageeditor.ToolCallout:
+		scene.Active = &imageeditor.Annotation{Kind: imageeditor.ToolCallout, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: edit.calloutTip, End: edit.textPos, Text: edit.textDraft}
+	case r.docked && edit.EditingTextKind == imageeditor.ToolText:
+		text := edit.textDraft
+		if strings.TrimSpace(text) == "" {
+			text = "…"
+		}
+		scene.Active = &imageeditor.Annotation{Kind: imageeditor.ToolText, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: edit.textPos, Text: text, TextFillBg: st.TextFillBg}
+	}
+	return scene
+}
+
+// pen is where the pointer is, on the canvas and as a part of the picture.
+type pen struct {
+	x, y   float32
+	part   [2]float32
+	twice  bool
+	img    ui.Rect
+	shownW float32
+	shownH float32
+}
+
+func (ed editorView) penAt(ev ui.PointerEvent) pen {
+	r := ed.room()
+	return pen{
+		x: ev.X, y: ev.Y, twice: ev.Clicks >= 2,
+		part: [2]float32{imageeditor.Clamp01((ev.X - r.margin) / max(1, r.shownW)), imageeditor.Clamp01((ev.Y - r.margin) / max(1, r.shownH))},
+		img:  ui.Rect{X: r.margin, Y: r.margin, W: r.shownW, H: r.shownH}, shownW: r.shownW, shownH: r.shownH,
+	}
+}
+
+// far is how far it is from from to to on screen.
+func (at pen) far(from, to [2]float32) float64 {
+	return math.Hypot(float64((to[0]-from[0])*at.shownW), float64((to[1]-from[1])*at.shownH))
+}
+
+// press starts what the tool in hand does.
+func (ed editorView) press(at pen) {
+	st := ed.st
 	if st.TextEdit.EditingText {
 		st.commitInlineText()
-		ctr.invalidateAll()
-		return true
+		return
 	}
-	pt := toNorm(ev.X, ev.Y)
+	draw := func(ann imageeditor.Annotation) {
+		ann.Kind, ann.SizeIdx = st.Tool, st.SizeIdx
+		st.TextEdit.selectedTextIdx = -1
+		st.dragging, st.activeAnn = true, &ann
+	}
 	switch st.Tool {
 	case imageeditor.ToolBrush:
-		st.TextEdit.selectedTextIdx = -1
-		st.dragging = true
-		st.activeAnn = &imageeditor.Annotation{Kind: imageeditor.ToolBrush, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Points: [][2]float32{pt}}
-		ctr.invalidateAll()
-		return true
+		draw(imageeditor.Annotation{ColorIdx: st.ColorIdx, Points: [][2]float32{at.part}})
 	case imageeditor.ToolMosaic:
-		st.TextEdit.selectedTextIdx = -1
-		st.dragging = true
 		seen := make(map[imageeditor.Cell]struct{}, 16)
 		var cells []imageeditor.Cell
-		imageeditor.AddMosaicCellsForSegment(st.mosaicGrid, pt, pt, imageeditor.MosaicRadiusNorm(st.SizeIdx), seen, &cells)
+		imageeditor.AddMosaicCellsForSegment(st.mosaicGrid, at.part, at.part, imageeditor.MosaicRadiusNorm(st.SizeIdx), seen, &cells)
 		st.activeMosaicSet = seen
-		st.activeAnn = &imageeditor.Annotation{Kind: imageeditor.ToolMosaic, SizeIdx: st.SizeIdx, Points: [][2]float32{pt}, MosaicCells: cells}
-		ctr.invalidateAll()
-		return true
+		draw(imageeditor.Annotation{Points: [][2]float32{at.part}, MosaicCells: cells})
 	case imageeditor.ToolRect, imageeditor.ToolArrow:
+		draw(imageeditor.Annotation{ColorIdx: st.ColorIdx, Start: at.part, End: at.part})
+	case imageeditor.ToolStep:
+		if hit := st.hitTestStepAnnotation(at.x, at.y, at.img, ed.touch); hit >= 0 {
+			st.ColorIdx, st.SizeIdx = st.Annotations[hit].ColorIdx, st.Annotations[hit].SizeIdx
+			st.grab(hit, 1, at.part, st.Annotations[hit].Start)
+			return
+		}
+		st.pushUndo()
+		st.Annotations = append(st.Annotations, imageeditor.Annotation{Kind: imageeditor.ToolStep, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: at.part, StepNum: st.nextStepNumber()})
+		st.grab(len(st.Annotations)-1, 1, at.part, at.part)
+		st.TextEdit.textMoved = true
+	case imageeditor.ToolCallout:
+		if tip := st.hitTestCalloutTip(at.x, at.y, at.img, ed.touch); tip >= 0 {
+			st.grab(tip, 2, at.part, st.Annotations[tip].Start)
+			return
+		}
+		if hit := st.hitTestCalloutBubble(at.x, at.y, at.img, ed.touch); hit >= 0 {
+			if at.twice {
+				ed.editSelected(hit)
+				return
+			}
+			st.ColorIdx, st.SizeIdx = st.Annotations[hit].ColorIdx, st.Annotations[hit].SizeIdx
+			st.grab(hit, 1, at.part, st.Annotations[hit].End)
+			return
+		}
+		draw(imageeditor.Annotation{ColorIdx: st.ColorIdx, Start: at.part, End: at.part})
+	case imageeditor.ToolText:
+		if hit := st.hitTestTextAnnotation(at.x, at.y, at.img, ed.touch); hit >= 0 {
+			if at.twice {
+				ed.editSelected(hit)
+				return
+			}
+			st.grab(hit, 1, at.part, st.Annotations[hit].Start)
+			return
+		}
+		st.typeAt(imageeditor.ToolText, at.part)
+	case imageeditor.ToolCrop:
 		st.TextEdit.selectedTextIdx = -1
-		st.dragging = true
-		st.activeAnn = &imageeditor.Annotation{Kind: st.Tool, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: pt, End: pt}
-		ctr.invalidateAll()
-		return true
-	default:
-		return ctr.handleSelectOrCropDown(c, ec, ev, imgLocalRect, pt)
+		crop := ui.Rect{X: at.img.X + st.Crop.X*at.img.W, Y: at.img.Y + st.Crop.Y*at.img.H, W: st.Crop.W * at.img.W, H: st.Crop.H * at.img.H}
+		if h := hitTestCropHandle(at.x, at.y, crop, ed.touch); h != imageeditor.CropHandleNone {
+			st.dragging, st.cropHandle, st.cropDragStart, st.cropBeforeDrag = true, h, at.part, st.Crop
+		}
 	}
 }
 
-func (ctr *Controller) handlePointerMoveUp(ec *editorFrameCtx, ev ui.InputEvent, toNorm func(float32, float32) [2]float32) bool {
-	st, dispW, dispH := ec.st, ec.dispW, ec.dispH
-	switch ev.Kind {
-	case ui.InputPointerMove:
-		if !st.dragging {
-			return false
-		}
-		pt := toNorm(ev.X, ev.Y)
-		if st.TextEdit.draggingText {
-			idx := st.TextEdit.selectedTextIdx
-			if idx >= 0 && idx < len(st.Annotations) && imageeditor.IsSelectableAnnotationKind(st.Annotations[idx].Kind) {
-				dx, dy := pt[0]-st.TextEdit.textDragStart[0], pt[1]-st.TextEdit.textDragStart[1]
-				if math.Hypot(float64(dx*dispW), float64(dy*dispH)) >= 1.5 {
-					if !st.TextEdit.textMoved {
-						st.pushUndo()
-						st.TextEdit.textMoved = true
-					}
-					nextPt := [2]float32{imageeditor.Clamp01(st.TextEdit.textOrigPos[0] + dx), imageeditor.Clamp01(st.TextEdit.textOrigPos[1] + dy)}
-					if st.Annotations[idx].Kind == imageeditor.ToolCallout && st.TextEdit.dragAnnPart == 1 {
-						st.Annotations[idx].End = nextPt
-					} else {
-						st.Annotations[idx].Start = nextPt
-					}
-					ctr.invalidateAll()
-				}
-			}
-			return true
-		}
-		if st.Tool == imageeditor.ToolCrop && st.cropHandle != imageeditor.CropHandleNone {
-			st.Crop = updateCropFromDrag(st.cropBeforeDrag, st.cropHandle, st.cropDragStart, pt, float32(ec.iw), float32(ec.ih), st.cropAspect)
-			ctr.invalidateAll()
-			return true
-		}
-		if st.activeAnn != nil {
-			switch st.activeAnn.Kind {
-			case imageeditor.ToolBrush:
-				last := st.activeAnn.Points[len(st.activeAnn.Points)-1]
-				if math.Hypot(float64((pt[0]-last[0])*dispW), float64((pt[1]-last[1])*dispH)) >= 1.2 {
-					st.activeAnn.Points = append(st.activeAnn.Points, pt)
-					ctr.invalidateAll()
-				}
-			case imageeditor.ToolMosaic:
-				last := st.activeAnn.Points[len(st.activeAnn.Points)-1]
-				if math.Hypot(float64((pt[0]-last[0])*dispW), float64((pt[1]-last[1])*dispH)) >= 1.2 {
-					st.activeAnn.Points = append(st.activeAnn.Points, pt)
-					imageeditor.AddMosaicCellsForSegment(st.mosaicGrid, last, pt, imageeditor.MosaicRadiusNorm(st.activeAnn.SizeIdx), st.activeMosaicSet, &st.activeAnn.MosaicCells)
-					ctr.invalidateAll()
-				}
-			case imageeditor.ToolRect, imageeditor.ToolArrow, imageeditor.ToolCallout:
-				st.activeAnn.End = pt
-				ctr.invalidateAll()
-			}
-			return true
-		}
+// grab chooses an annotation, for the pointer to move: part 1 is its body, and 2
+// the tip of a callout.
+func (st *EditorState) grab(idx, part int, from, was [2]float32) {
+	edit := &st.TextEdit
+	edit.selectedTextIdx = idx
+	st.dragging, edit.draggingText, edit.dragAnnPart = true, true, part
+	edit.textDragStart, edit.textOrigPos, edit.textMoved = from, was, false
+}
 
-	case ui.InputPointerUp:
-		if !st.dragging {
+// typeAt starts a text, or that of a callout, at a place of the picture.
+func (st *EditorState) typeAt(kind imageeditor.Tool, at [2]float32) {
+	edit := &st.TextEdit
+	edit.selectedTextIdx, edit.editingTextIdx = -1, -1
+	edit.EditingText, edit.EditingTextKind, edit.textPos, edit.textDraft = true, kind, at, ""
+}
+
+// drag goes on with it, and reports whether more than the picture shows it.
+func (ed editorView) drag(at pen) bool {
+	st, edit := ed.st, &ed.st.TextEdit
+	switch {
+	case edit.draggingText:
+		i := edit.selectedTextIdx
+		if i < 0 || i >= len(st.Annotations) || !imageeditor.IsSelectableAnnotationKind(st.Annotations[i].Kind) || at.far(edit.textDragStart, at.part) < 1.5 {
 			return false
 		}
-		st.dragging = false
-		if st.TextEdit.draggingText {
-			st.TextEdit.draggingText, st.TextEdit.dragAnnPart, st.TextEdit.textMoved = false, 0, false
-			ctr.invalidateAll()
-			return true
+		first := !edit.textMoved
+		if first {
+			st.pushUndo()
+			edit.textMoved = true
 		}
-		if st.Tool == imageeditor.ToolCrop && st.cropHandle != imageeditor.CropHandleNone {
-			before := st.cropBeforeDrag
-			st.cropHandle = imageeditor.CropHandleNone
-			if ev.Canceled {
-				st.Crop = before
-			} else if st.Crop != before {
-				curCrop := st.Crop
-				st.Crop = before
-				st.pushUndo()
-				st.Crop = curCrop
-			}
-			ctr.invalidateAll()
-			return true
+		to := [2]float32{
+			imageeditor.Clamp01(edit.textOrigPos[0] + at.part[0] - edit.textDragStart[0]),
+			imageeditor.Clamp01(edit.textOrigPos[1] + at.part[1] - edit.textDragStart[1]),
 		}
-		if st.activeAnn != nil {
-			ann, seenMosaic := *st.activeAnn, st.activeMosaicSet
-			st.activeAnn, st.activeMosaicSet = nil, nil
-			if !ev.Canceled {
-				endPt := toNorm(ev.X, ev.Y)
-				if ann.Kind == imageeditor.ToolCallout {
-					ann.End = endPt
-					if math.Hypot(float64((ann.End[0]-ann.Start[0])*dispW), float64((ann.End[1]-ann.Start[1])*dispH)) < 14 {
-						ann.End = defaultCalloutBubblePos(ann.Start)
-					}
-					st.TextEdit.EditingText, st.TextEdit.editingTextIdx, st.TextEdit.EditingTextKind = true, -1, imageeditor.ToolCallout
-					st.TextEdit.calloutTip, st.TextEdit.textPos, st.TextEdit.textDraft, st.TextEdit.textWantFocus = ann.Start, ann.End, "", true
-					ctr.invalidateAll()
-					return true
-				}
-				switch ann.Kind {
-				case imageeditor.ToolBrush:
-					if len(ann.Points) > 0 {
-						last := ann.Points[len(ann.Points)-1]
-						if math.Hypot(float64((endPt[0]-last[0])*dispW), float64((endPt[1]-last[1])*dispH)) >= 1.2 {
-							ann.Points = append(ann.Points, endPt)
-						}
-					}
-				case imageeditor.ToolMosaic:
-					if len(ann.Points) > 0 {
-						last := ann.Points[len(ann.Points)-1]
-						if math.Hypot(float64((endPt[0]-last[0])*dispW), float64((endPt[1]-last[1])*dispH)) >= 1.2 {
-							ann.Points = append(ann.Points, endPt)
-							if seenMosaic == nil {
-								seenMosaic = make(map[imageeditor.Cell]struct{}, len(ann.MosaicCells)+8)
-							}
-							imageeditor.AddMosaicCellsForSegment(st.mosaicGrid, last, endPt, imageeditor.MosaicRadiusNorm(ann.SizeIdx), seenMosaic, &ann.MosaicCells)
-						}
-					}
-				case imageeditor.ToolRect, imageeditor.ToolArrow:
-					ann.End = endPt
-				}
-				commit := true
-				if (ann.Kind == imageeditor.ToolRect || ann.Kind == imageeditor.ToolArrow) &&
-					math.Hypot(float64((ann.End[0]-ann.Start[0])*dispW), float64((ann.End[1]-ann.Start[1])*dispH)) < 4 {
-					commit = false
-				}
-				if commit {
-					st.pushUndo()
-					st.Annotations = append(st.Annotations, ann)
-				}
-			}
-			ctr.invalidateAll()
-			return true
+		if st.Annotations[i].Kind == imageeditor.ToolCallout && edit.dragAnnPart == 1 {
+			st.Annotations[i].End = to
+		} else {
+			st.Annotations[i].Start = to
 		}
+		return first
+	case st.Tool == imageeditor.ToolCrop && st.cropHandle != imageeditor.CropHandleNone:
+		r := ed.room()
+		st.Crop = updateCropFromDrag(st.cropBeforeDrag, st.cropHandle, st.cropDragStart, at.part, float32(r.ownW), float32(r.ownH), st.cropAspect)
+		return true
+	case st.activeAnn != nil:
+		st.draw(at)
 	}
 	return false
 }
 
-func (ctr *Controller) renderInlineTextOverlay(c *ui.Context, ec *editorFrameCtx, stage ui.Element, stageW, stageH float32) {
-	tx, p, st := ec.tx, ec.p, ec.st
-	stage.Children(func() {
-		boxW := min(max(float32(180), ec.dispW*0.52), max(float32(180), stageW-16))
-		boxH := float32(36)
-		txX := max(4, min(stageW-boxW-4, ec.stagePad+st.TextEdit.textPos[0]*ec.dispW-boxW*0.5))
-		txY := max(4, min(stageH-boxH-4, ec.stagePad+st.TextEdit.textPos[1]*ec.dispH-boxH*0.5))
-
-		row := ui.Row(c.Key("img-editor-inline-text-wrap")).
-			Absolute().Left(txX).Top(txY).Width(boxW).Height(boxH).
-			Padding(0, 6, 0, 10).Radius(9).Gap(6).AlignItems(ui.Center).
-			Background(ui.RGBA(18, 19, 24, 0.94)).
-			Border(1.25, imageeditor.ColorAt(st.ColorIdx)).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.45))
-
-		row.Children(func() {
-			placeholder := tx.AgentImageEditorTextPlaceholder()
-			if st.TextEdit.EditingTextKind == imageeditor.ToolCallout {
-				placeholder = tx.AgentImageEditorCalloutPlaceholder()
-			}
-			in := ui.TextInputBase(c.Key("img-editor-inline-text-in"), &st.TextEdit.textDraft).
-				Bind(&st.TextEdit.textInputHandle).
-				Grow(1).MinWidth(0).FontSize(kit.FontBody).
-				TextColor(ec.white).CaretColor(imageeditor.ColorAt(st.ColorIdx)).
-				Placeholder(placeholder).PlaceholderColor(ec.whiteMuted).Label(placeholder)
-			if st.TextEdit.textWantFocus {
-				st.TextEdit.textWantFocus = false
-				st.TextEdit.textInputHandle.Focus(c)
-			}
-			in.OnSubmit(func() {
-				st.commitInlineText()
-				ctr.invalidateAll()
-			})
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					st.cancelInlineText()
-					ctr.invalidateAll()
-					return true
-				}
-				return false
-			})
-			confirmBtn := ui.ButtonBase(c.Key("img-editor-inline-text-ok")).
-				Size(24, 24).Radius(6).Center().Shrink(0).
-				Background(p.Accent).Label(tx.AgentImageEditorTextConfirm()).Tooltip(tx.AgentImageEditorTextConfirm()).
-				OnClick(func() {
-					st.commitInlineText()
-					ctr.invalidateAll()
-				})
-			confirmBtn.Children(func() { kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255)) })
-		})
-	})
+// draw takes what is being drawn on to where the pointer is.
+func (st *EditorState) draw(at pen) {
+	ann := st.activeAnn
+	switch ann.Kind {
+	case imageeditor.ToolBrush, imageeditor.ToolMosaic:
+		if len(ann.Points) == 0 || at.far(ann.Points[len(ann.Points)-1], at.part) < 1.2 {
+			return
+		}
+		last := ann.Points[len(ann.Points)-1]
+		ann.Points = append(ann.Points, at.part)
+		if ann.Kind == imageeditor.ToolMosaic {
+			imageeditor.AddMosaicCellsForSegment(st.mosaicGrid, last, at.part, imageeditor.MosaicRadiusNorm(ann.SizeIdx), st.activeMosaicSet, &ann.MosaicCells)
+		}
+	default:
+		ann.End = at.part
+	}
 }
 
-func (ctr *Controller) renderEditorStage(c *ui.Context, ec *editorFrameCtx) {
-	tx, st := ec.tx, ec.st
-	stageW, stageH := ec.dispW+ec.stagePad*2, ec.dispH+ec.stagePad*2
-	stage := ui.Box(c.Key("img-editor-stage")).Size(stageW, stageH).Shrink(0)
-	if st.Loading || st.workingBitmap == nil {
-		stage.Center().Radius(12).Background(ui.RGBA(20, 21, 26, 0.72)).Border(0.5, ec.pillBorder).Children(func() {
-			msg, col := tx.AgentImageEditorLoading(), ec.whiteMuted
-			if st.errKind == "load" {
-				msg, col = tx.AgentImageEditorLoadFailed(), ui.RGB(255, 110, 100)
-			}
-			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(col)
-		})
-		return
-	}
-
-	imgLocalRect := ui.Rect{X: ec.stagePad, Y: ec.stagePad, W: ec.dispW, H: ec.dispH}
-	switch st.Tool {
-	case imageeditor.ToolText:
-		stage.Cursor(ui.CursorText)
-	case imageeditor.ToolStep:
-		stage.Cursor(ui.CursorPointer)
-	default:
-		stage.Cursor(ui.CursorCrosshair)
-	}
-
-	bmp, mosaic, anns, activeAnn := st.workingBitmap, st.mosaicGrid, st.Annotations, st.activeAnn
-	if activeAnn == nil && st.TextEdit.EditingText {
-		if st.TextEdit.editingTextIdx >= 0 && st.TextEdit.editingTextIdx < len(anns) {
-			filtered := make([]imageeditor.Annotation, 0, len(anns)-1)
-			filtered = append(filtered, anns[:st.TextEdit.editingTextIdx]...)
-			filtered = append(filtered, anns[st.TextEdit.editingTextIdx+1:]...)
-			anns = filtered
+// release ends it. canceled says that the system took the pointer away.
+func (ed editorView) release(at pen, canceled bool) {
+	st, edit := ed.st, &ed.st.TextEdit
+	st.dragging = false
+	switch {
+	case edit.draggingText:
+		edit.draggingText, edit.dragAnnPart, edit.textMoved = false, 0, false
+	case st.Tool == imageeditor.ToolCrop && st.cropHandle != imageeditor.CropHandleNone:
+		st.cropHandle = imageeditor.CropHandleNone
+		cropped := st.Crop
+		st.Crop = st.cropBeforeDrag
+		if !canceled && cropped != st.Crop {
+			st.pushUndo()
+			st.Crop = cropped
 		}
-		if st.TextEdit.EditingTextKind == imageeditor.ToolCallout {
-			ghost := imageeditor.Annotation{Kind: imageeditor.ToolCallout, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: st.TextEdit.calloutTip, End: st.TextEdit.textPos, Text: st.TextEdit.textDraft}
-			activeAnn = &ghost
-		} else if ec.dockedTextInput && st.TextEdit.EditingTextKind == imageeditor.ToolText {
-			liveText := st.TextEdit.textDraft
-			if strings.TrimSpace(liveText) == "" {
-				liveText = "…"
-			}
-			ghost := imageeditor.Annotation{Kind: imageeditor.ToolText, ColorIdx: st.ColorIdx, SizeIdx: st.SizeIdx, Start: st.TextEdit.textPos, Text: liveText, TextFillBg: st.TextFillBg}
-			activeAnn = &ghost
+	case st.activeAnn != nil:
+		if !canceled {
+			st.draw(at)
 		}
+		ann := *st.activeAnn
+		st.activeAnn, st.activeMosaicSet = nil, nil
+		if canceled {
+			return
+		}
+		switch ann.Kind {
+		case imageeditor.ToolCallout:
+			if at.far(ann.Start, ann.End) < 14 {
+				ann.End = defaultCalloutBubblePos(ann.Start)
+			}
+			st.typeAt(imageeditor.ToolCallout, ann.End)
+			edit.calloutTip = ann.Start
+			return
+		case imageeditor.ToolRect, imageeditor.ToolArrow:
+			if at.far(ann.Start, ann.End) < 4 {
+				return
+			}
+		}
+		st.pushUndo()
+		st.Annotations = append(st.Annotations, ann)
 	}
-	selTextIdx := st.TextEdit.selectedTextIdx
-	if st.TextEdit.EditingText {
-		selTextIdx = -1
-	}
-	crop, isCropTool, touchPaint := st.Crop, st.Tool == imageeditor.ToolCrop, ec.isTouch
-	stagePad, dispW, dispH := ec.stagePad, ec.dispW, ec.dispH
+}
 
-	stage.Draw(func(pt *ui.Painter, r ui.Rect) {
-		imgRect := ui.Rect{X: r.X + stagePad, Y: r.Y + stagePad, W: dispW, H: dispH}
-		pt.Shadow(imgRect, 8, 0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.55))
-		imageeditor.PaintScene(pt, imageeditor.ScenePaintSpec{
-			ImgRect: imgRect, Bitmap: bmp, Mosaic: mosaic, Annotations: anns, Active: activeAnn, SelectedTextIdx: selTextIdx, ShowSelection: true,
-		})
-		paintCropOverlay(pt, imgRect, crop, isCropTool, touchPaint)
-		pt.Stroke(imgRect, ui.RGBA(255, 255, 255, 0.14), 0, 0.5)
+// textOnPicture is the field of the text being typed, where the text will stand.
+func (ed editorView) textOnPicture() {
+	st, tx := ed.st, ed.tx
+	const height = float32(36)
+	ui.Row().Key("img-editor-inline-text-wrap").Style(s.Position(s.Absolute), s.Height(height), s.Padding(0, 6, 0, 10), s.Radius(9), s.Gap(6), s.Align(s.Center),
+		s.Background(s.RGBA(18, 19, 24, 0.94)), s.BorderWidth(1.25), s.BorderColor(live.Of(func() s.Color { return imageeditor.ColorAt(st.ColorIdx) })),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.45)}), live.Style(func() s.Attr {
+			r := ed.room()
+			stageW, stageH := r.shownW+r.margin*2, r.shownH+r.margin*2
+			width := min(max(float32(180), r.shownW*0.52), max(float32(180), stageW-16))
+			return s.Of(s.Width(width),
+				s.Left(max(4, min(stageW-width-4, r.margin+st.TextEdit.textPos[0]*r.shownW-width*0.5))),
+				s.Top(max(4, min(stageH-height-4, r.margin+st.TextEdit.textPos[1]*r.shownH-height*0.5))))
+		})).Children(func() {
+		ed.typedText(kit.FontBody)
+		ui.ButtonBase().Key("img-editor-inline-text-ok").Label(tx.AgentImageEditorTextConfirm()).Tooltip(tx.AgentImageEditorTextConfirm()).
+			Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(ed.p.Accent)).
+			OnClick(st.commitInlineText).
+			Children(func() { kit.CheckIcon.StandardView(s.RGB(255, 255, 255)) })
 	})
-	_, _, _ = stage.PressedPointer()
-
-	stage.HandleInput(func(ev ui.InputEvent) bool {
-		if st.Saving {
-			return false
-		}
-		toNorm := func(px, py float32) [2]float32 {
-			return [2]float32{
-				imageeditor.Clamp01((px - stagePad) / max(1, dispW)),
-				imageeditor.Clamp01((py - stagePad) / max(1, dispH)),
-			}
-		}
-		if ev.Kind == ui.InputPointerDown {
-			return ctr.handlePointerDown(c, ec, ev, imgLocalRect, toNorm)
-		}
-		return ctr.handlePointerMoveUp(ec, ev, toNorm)
-	})
-
-	if st.TextEdit.EditingText && !ec.dockedTextInput {
-		ctr.renderInlineTextOverlay(c, ec, stage, stageW, stageH)
-	}
 }

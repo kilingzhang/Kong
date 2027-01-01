@@ -3,12 +3,13 @@ package simdevices
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/ui/live"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -136,9 +137,10 @@ func newFloatingMiniPlayerTester(t *testing.T) (*Controller, *fakeHost, *ui.Test
 		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	}, "th-1", "blk-1")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			ctrl.RenderFloatingMiniPlayer(c, c.Theme(), kit.Colors(c.Theme().Dark))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ctrl.RenderFloatingMiniPlayer(c.Theme(), kit.Colors(c.Theme().Dark))
 		})
 	}, 1280, 820)
 	return ctrl, fh, tt
@@ -157,45 +159,46 @@ func TestFloatingMiniPlayerDragTracksPointerWithoutOscillation(t *testing.T) {
 
 	// Press inside the title text region of dragArea.
 	curX, curY := startX+40, startY+17
-	tt.Press(curX, curY)
-	if tt.Cursor() != ui.CursorGrabbing {
+	tt.Press(ui.Point{X: curX, Y: curY}, 0)
+	if tt.Cursor() != s.CursorGrabbing {
 		t.Fatalf("cursor while dragging = %v, want CursorGrabbing", tt.Cursor())
 	}
 
 	for step := 1; step <= 5; step++ {
 		curX -= 20
 		curY -= 15
-		tt.Move(curX, curY)
+		tt.MoveTo(ui.Point{X: curX, Y: curY})
 		wantX := startX - float32(20*step)
 		wantY := startY - float32(15*step)
 		if ctrl.Floating.x != wantX || ctrl.Floating.y != wantY {
 			t.Fatalf("step %d pos = (%v, %v), want (%v, %v)", step, ctrl.Floating.x, ctrl.Floating.y, wantX, wantY)
 		}
-		if tt.Cursor() != ui.CursorGrabbing {
+		if tt.Cursor() != s.CursorGrabbing {
 			t.Fatalf("step %d cursor = %v, want CursorGrabbing", step, tt.Cursor())
 		}
 	}
 
 	// Drag past top-left clamp bounds and return toward initial press point without jumping.
-	tt.Move(curX-2000, curY-2000)
+	tt.MoveTo(ui.Point{X: curX - 2000, Y: curY - 2000})
 	if ctrl.Floating.x != floatingDeviceMargin || ctrl.Floating.y != 40 {
 		t.Fatalf("clamped pos = (%v, %v), want (%v, 40)", ctrl.Floating.x, ctrl.Floating.y, floatingDeviceMargin)
 	}
-	tt.Move(curX-1800, curY-1800)
+	tt.MoveTo(ui.Point{X: curX - 1800, Y: curY - 1800})
 	if ctrl.Floating.x != floatingDeviceMargin || ctrl.Floating.y != 40 {
 		t.Fatalf("pos while still past clamp = (%v, %v), want (%v, 40)", ctrl.Floating.x, ctrl.Floating.y, floatingDeviceMargin)
 	}
-	tt.Move(startX+40, startY+17)
+	tt.MoveTo(ui.Point{X: startX + 40, Y: startY + 17})
 	if ctrl.Floating.x != startX || ctrl.Floating.y != startY {
 		t.Fatalf("restored pos = (%v, %v), want (%v, %v)", ctrl.Floating.x, ctrl.Floating.y, startX, startY)
 	}
 
-	tt.Release(startX+40, startY+17)
-	if ctrl.Floating.dragMode != floatingDragNone {
-		t.Fatalf("dragMode after release = %v, want floatingDragNone", ctrl.Floating.dragMode)
+	tt.Release(ui.Point{X: startX + 40, Y: startY + 17})
+	tt.MoveTo(ui.Point{X: startX + 60, Y: startY + 60})
+	if ctrl.Floating.x != startX || ctrl.Floating.y != startY {
+		t.Fatalf("let go, it goes on to (%v, %v)", ctrl.Floating.x, ctrl.Floating.y)
 	}
 
-	if err := tt.Click(fh.Msg().RpTabClose()); err != nil {
+	if err := tt.Click(fh.Tx().RpTabClose()); err != nil {
 		t.Fatalf("click close button: %v", err)
 	}
 	if ctrl.Floating.Open {
@@ -213,12 +216,12 @@ func TestFloatingMiniPlayerResizeTracksPointerWithoutOscillation(t *testing.T) {
 	startW, startH := ctrl.Floating.w, ctrl.Floating.h
 	curX := ctrl.Floating.x + startW - 6
 	curY := ctrl.Floating.y + startH - 6
-	tt.Press(curX, curY)
+	tt.Press(ui.Point{X: curX, Y: curY}, 0)
 
 	for step := 1; step <= 3; step++ {
 		curX += 18
 		curY += 24
-		tt.Move(curX, curY)
+		tt.MoveTo(ui.Point{X: curX, Y: curY})
 		wantW := startW + float32(18*step)
 		wantH := startH + float32(24*step)
 		if ctrl.Floating.w != wantW || ctrl.Floating.h != wantH {
@@ -231,7 +234,7 @@ func TestFloatingMiniPlayerResizeTracksPointerWithoutOscillation(t *testing.T) {
 	for step := 1; step <= 3; step++ {
 		curX -= 12
 		curY -= 16
-		tt.Move(curX, curY)
+		tt.MoveTo(ui.Point{X: curX, Y: curY})
 		wantW := baseGrowW - float32(12*step)
 		wantH := baseGrowH - float32(16*step)
 		if ctrl.Floating.w != wantW || ctrl.Floating.h != wantH {
@@ -239,20 +242,21 @@ func TestFloatingMiniPlayerResizeTracksPointerWithoutOscillation(t *testing.T) {
 		}
 	}
 
-	tt.Move(curX-1000, curY-1000)
+	tt.MoveTo(ui.Point{X: curX - 1000, Y: curY - 1000})
 	if ctrl.Floating.w != floatingDeviceMinW || ctrl.Floating.h != floatingDeviceMinH {
 		t.Fatalf("min clamped size = (%v, %v), want (%v, %v)", ctrl.Floating.w, ctrl.Floating.h, floatingDeviceMinW, floatingDeviceMinH)
 	}
 
-	tt.Move(curX+2000, curY+2000)
+	tt.MoveTo(ui.Point{X: curX + 2000, Y: curY + 2000})
 	wantMaxH := min(floatingDeviceMaxH, 820-ctrl.Floating.y-floatingDeviceMargin)
 	if ctrl.Floating.w != floatingDeviceMaxW || ctrl.Floating.h != wantMaxH {
 		t.Fatalf("max clamped size = (%v, %v), want (%v, %v)", ctrl.Floating.w, ctrl.Floating.h, floatingDeviceMaxW, wantMaxH)
 	}
 
-	tt.Release(curX+2000, curY+2000)
-	if ctrl.Floating.dragMode != floatingDragNone {
-		t.Fatalf("dragMode after resize release = %v, want floatingDragNone", ctrl.Floating.dragMode)
+	tt.Release(ui.Point{X: curX + 2000, Y: curY + 2000})
+	tt.MoveTo(ui.Point{X: curX, Y: curY})
+	if ctrl.Floating.w != floatingDeviceMaxW || ctrl.Floating.h != wantMaxH {
+		t.Fatalf("let go, its size goes on to (%v, %v)", ctrl.Floating.w, ctrl.Floating.h)
 	}
 }
 
@@ -270,42 +274,42 @@ func TestFloatingMiniPlayerShieldsBackgroundWebViewAndFreezesResize(t *testing.T
 	ctrl.Floating.y = 120
 	ctrl.Floating.positioned = true
 
-	bgWebView := &mygo.WebView{}
+	bgWebView := &ui.TestWebView{}
 	var movingInFrame bool
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		kit.BeginWorkspaceResizeFrame(c)
-		ui.Box(c).Fill().Children(func() {
-			kit.RenderResizeSmoothWebView(c, "bg-wv", bgWebView, kit.ResizeSmoothWebViewOpts{
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			kit.RenderResizeSmoothWebView("bg-wv", bgWebView, kit.ResizeSmoothWebViewOpts{
 				Background: kit.Colors(c.Theme().Dark).Canvas,
-			}).Fill()
+			}).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
-		ctrl.RenderFloatingMiniPlayer(c, c.Theme(), kit.Colors(c.Theme().Dark))
-		movingInFrame = kit.WorkspaceResizeMoving(c)
-		kit.RenderWorkspaceResizeOverlay(c)
+		ctrl.RenderFloatingMiniPlayer(c.Theme(), kit.Colors(c.Theme().Dark))
+		ui.Watch(kit.WorkspaceResizeMoving, func(on, _ bool) { movingInFrame = on })
+		kit.RenderWorkspaceResizeOverlay()
 	}, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	tt.Frame()
-	if tt.WebViewAt(100, 100) != bgWebView {
-		t.Fatalf("expected background WebView hit before drag, got %v", tt.WebViewAt(100, 100))
+	if tt.WebViewAt(ui.Point{X: 100, Y: 100}) != bgWebView {
+		t.Fatalf("expected background WebView hit before drag, got %v", tt.WebViewAt(ui.Point{X: 100, Y: 100}))
 	}
 
 	// 1) Move drag shields background WebView without freezing panes and tracks 1:1 over it.
 	startX, startY := ctrl.Floating.x, ctrl.Floating.y
-	tt.Press(startX+40, startY+17)
-	if tt.WebViewAt(100, 100) != nil {
+	tt.Press(ui.Point{X: startX + 40, Y: startY + 17}, 0)
+	if tt.WebViewAt(ui.Point{X: 100, Y: 100}) != nil {
 		t.Fatal("expected drag shield to block background WebView during floating move")
 	}
 	if movingInFrame {
 		t.Fatal("expected floating move drag not to freeze pane widths")
 	}
-	tt.Move(120, 90)
+	tt.MoveTo(ui.Point{X: 120, Y: 90})
 	wantX := startX + (120 - (startX + 40))
 	wantY := startY + (90 - (startY + 17))
 	if math.Abs(float64(ctrl.Floating.x-wantX)) > 1 || math.Abs(float64(ctrl.Floating.y-wantY)) > 1 {
 		t.Fatalf("moved pos over WebView = (%v, %v), want (%v, %v)", ctrl.Floating.x, ctrl.Floating.y, wantX, wantY)
 	}
-	tt.Release(120, 90)
-	if tt.WebViewAt(20, 20) != bgWebView || tt.FramePending() {
+	tt.Release(ui.Point{X: 120, Y: 90})
+	if tt.WebViewAt(ui.Point{X: 20, Y: 20}) != bgWebView || tt.FrameRequested() {
 		t.Fatalf("expected background WebView hit restored and zero pending frames after move release")
 	}
 
@@ -313,11 +317,11 @@ func TestFloatingMiniPlayerShieldsBackgroundWebViewAndFreezesResize(t *testing.T
 	curW, curH := ctrl.Floating.w, ctrl.Floating.h
 	gripX := ctrl.Floating.x + curW - 6
 	gripY := ctrl.Floating.y + curH - 6
-	tt.Press(gripX, gripY)
-	if tt.WebViewAt(100, 100) != nil {
+	tt.Press(ui.Point{X: gripX, Y: gripY}, 0)
+	if tt.WebViewAt(ui.Point{X: 100, Y: 100}) != nil {
 		t.Fatal("expected resize shield over background WebView while resize grip pressed")
 	}
-	tt.Move(gripX+40, gripY+50)
+	tt.MoveTo(ui.Point{X: gripX + 40, Y: gripY + 50})
 	if !movingInFrame || math.Abs(float64(ctrl.Floating.w-(curW+40))) > 1 || math.Abs(float64(ctrl.Floating.h-(curH+50))) > 1 {
 		t.Fatalf("expected Moving=true and 1:1 NWSE resize (+40,+50): moving=%v size=(%v,%v)", movingInFrame, ctrl.Floating.w, ctrl.Floating.h)
 	}
@@ -326,9 +330,9 @@ func TestFloatingMiniPlayerShieldsBackgroundWebViewAndFreezesResize(t *testing.T
 	if movingInFrame {
 		t.Fatal("expected Moving=false after ResizePauseSettleDelay pause during floating resize")
 	}
-	tt.Release(gripX+40, gripY+50)
-	if ctrl.Floating.dragMode != floatingDragNone || tt.FramePending() {
-		t.Fatalf("expected floating drag cleared and zero pending frames after resize release")
+	tt.Release(ui.Point{X: gripX + 40, Y: gripY + 50})
+	if tt.WebViewAt(ui.Point{X: 20, Y: 20}) != bgWebView || tt.FrameRequested() {
+		t.Fatalf("expected background WebView hit restored and zero pending frames after resize release")
 	}
 }
 
@@ -339,16 +343,17 @@ func TestPickerSettingsOpenTheirComputersMobileDevices(t *testing.T) {
 	ctrl := New(host)
 	st := ctrl.ensureServerState("studio")
 	st.loaded = true
-	tx := host.Msg()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctrl.renderPicker(c, panelArgs{t: c.Theme(), p: kit.Colors(false), tx: tx, surfID: "s", sid: "studio", st: st, view: &SurfaceViewerState{}, menus: &SurfaceToolsDraftState{}})
+	tx := host.Tx()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ctrl.renderPicker(panelArgs{t: c.Theme(), p: kit.Colors(false), tx: tx, surfID: "s", sid: "studio", st: live.Just(st), view: &SurfaceViewerState{}, menus: &SurfaceToolsDraftState{}})
 	}, 420, 600)
 	tt.Frame()
 	btn, ok := tt.AccessByRole(ui.RoleButton, tx.DevOpenSettings())
 	if !ok {
 		t.Fatalf("no settings button: %q", tt.Texts())
 	}
-	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	tt.Frame()
 	if !slices.Equal(host.devicesOn, []string{"studio"}) {
 		t.Fatalf("Settings opened for %q", host.devicesOn)

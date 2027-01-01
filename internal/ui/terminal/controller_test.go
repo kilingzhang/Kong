@@ -1,15 +1,17 @@
 package terminal
 
 import (
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/vt"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func TestTerminalTouchAccessoryBar(t *testing.T) {
@@ -25,7 +27,7 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 
 	fh := newFakeHost()
 	ctrl := New(fh)
-	tx := fh.Msg()
+	tx := fh.Tx()
 	st := NewTouchState()
 	if !st.FitScreenCols {
 		t.Fatal("expected NewTouchState to default FitScreenCols=true for phone viewports")
@@ -47,9 +49,9 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 		Focus:    func() { focusCount++ },
 		Dismiss:  func() { dismissCount++ },
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
 		p := kit.Colors(true)
-		ctrl.renderTouchAccessoryBar(c, p, &st, act)
+		ctrl.renderTouchAccessoryBar(p, &st, act)
 	}, 390, 80, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
 	tt.Frame()
 
@@ -68,7 +70,7 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	// Tap visible keys on 390pt viewport, then scroll horizontally across the accessory bar for trailing keys.
 	tt.SetClipboard("ls -la")
 	visibleKeys := []string{
-		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(), "↑",
+		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(),
 	}
 	for _, label := range visibleKeys {
 		if err := tt.Click(label); err != nil {
@@ -76,16 +78,16 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 		}
 	}
 	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Cols/Dismiss keys.
-	tt.Move(160, 24)
-	tt.Scroll(160, 24, 270, 0)
+	tt.MoveTo(ui.Point{X: 160, Y: 24})
+	tt.Scroll(ui.Point{X: 160, Y: 24}, 270, 0)
 	tt.Frame()
-	for _, label := range []string{"↓", "←", "→", "/", "-", "|"} {
+	for _, label := range []string{"↑", "↓", "←", "→", "/", "-", "|"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click scrolled key %q: %v", label, err)
 		}
 	}
-	tt.Move(160, 24)
-	tt.Scroll(160, 24, 300, 0)
+	tt.MoveTo(ui.Point{X: 160, Y: 24})
+	tt.Scroll(ui.Point{X: 160, Y: 24}, 300, 0)
 	tt.Frame()
 	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyCols80(), tx.TerminalKeyDismissKB()} {
 		if err := tt.Click(label); err != nil {
@@ -123,77 +125,46 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	}
 }
 
-func TestTerminalRequestKeyboardFocusMultiFrame(t *testing.T) {
-	fh := newFakeHost()
-	ctrl := New(fh)
+func TestTerminalTakesAndLeavesTheKeyboard(t *testing.T) {
+	ctrl := New(newFakeHost())
 	v := ctrl.EnsureView("blk-ime")
-	tx := fh.Msg()
-	var typed string
-	val := ""
-	requestTap := false
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			if requestTap {
-				requestTap = false
-				v.RequestKeyboardFocus(c)
-			}
-			btn := ui.Button(c.Key("summon-kb"), "Summon")
-			if btn.Clicked() {
-				v.RequestKeyboardFocus(c)
-			}
-			ui.TextInputBase(c.Key("term-input"), &val).Bind(&v.viewHandle).FocusBind(&v.Staging.focusBind, true).
-				FillWidth().Height(1).Opacity(0.01).Label(tx.TerminalInput()).
-				OnChange(func() {
-					typed += val
-					val = ""
-				})
-			v.StepKeyboardFocus(c)
-		})
-	}, 390, 200, ui.TesterOptions{
-		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
-	})
-	tt.Frame()
-
-	if err := tt.Click("Summon"); err != nil {
-		t.Fatal(err)
+	typed := ui.NewSignal("")
+	tt := ui.NewTesterWith(func() {
+		ui.Button("Summon").OnClick(v.RequestKeyboardFocus)
+		ui.Button("Leave").KeepFocus().OnClick(func() { ctrl.BlurAllViews() })
+		ui.TextInputBase(typed).Ref(&v.view).Style(s.Width(s.Fill), s.Height(20)).Label("Terminal")
+	}, 390, 200, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Frame 1 claims focus with wantShowKB active; Frame 2 re-focuses an already-focused TextInput and clears wantShowKB.
-	tt.Advance(20 * time.Millisecond)
-	tt.Frame()
-	if !tt.Focused(tx.TerminalInput()) {
-		t.Fatal("expected term-input to hold focus after RequestKeyboardFocus")
+	v.UnreadBell = true
+	for range 2 {
+		click("Summon")
+		if !tt.Focused("Terminal") || v.UnreadBell {
+			t.Fatal("the terminal did not take the keyboard")
+		}
+		click("Leave")
+		if tt.Focused("Terminal") {
+			t.Fatal("the terminal kept the keyboard")
+		}
 	}
-	if v.Staging.wantShowKB {
-		t.Fatal("expected wantShowKB to clear once term-input holds focus on Frame 2")
-	}
+	click("Summon")
 	tt.Type("echo")
-	tt.Frame()
-	if typed != "echo" {
-		t.Fatalf("expected typed characters to reach term-input, got %q", typed)
-	}
-
-	ctrl.BlurAllViews(nil)
-	tt.Frame()
-	if v.Staging.focusBind {
-		t.Fatal("expected BlurAllViews to clear focusBind")
-	}
-	requestTap = true
-	tt.Frame()
-	tt.Advance(20 * time.Millisecond)
-	tt.Frame()
-	if !tt.Focused(tx.TerminalInput()) {
-		t.Fatal("expected term-input to regain focus after BlurAllViews + RequestKeyboardFocus")
+	if got := typed.Peek(); got != "echo" {
+		t.Fatalf("typed %q", got)
 	}
 }
 
 func TestMobileTerminalRowMetricsFitsEmoji(t *testing.T) {
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		effLH, rowH := mobileRowMetrics(c, "monospace", 13, 1.15)
+	tt := ui.NewTesterWith(func() {
+		effLH, rowH := mobileRowMetrics("monospace", 13, 1.15)
 		if effLH < 1.35 {
 			t.Fatalf("expected expanded line height >= 1.35 for mobile readability, got %v", effLH)
 		}
-		_, emojiH := c.MeasureText(0, ui.Span{Text: "Kong on \\ main[!?⇡]via 🐹 v1.27.3", Font: "monospace", Size: 13})
+		emojiH := ui.ShapeText("Kong on \\ main[!?⇡]via 🐹 v1.27.3", s.Of(s.Font("monospace"), s.FontSize(13)), 0).Height
 		if rowH < emojiH+4 {
 			t.Fatalf("expected mobile rowH (%.2f) >= measured emoji prompt height (%.2f)+4", rowH, emojiH)
 		}
@@ -206,7 +177,7 @@ func TestColorHelpersAndShellTheme(t *testing.T) {
 	if f.Family != "Menlo, monospace" || f.Size != 13 || f.LineHeight != 1.15 || f.CellWidth != 1.0 {
 		t.Fatalf("unexpected default font normalization: %+v", f)
 	}
-	fallback := ui.Hex("#112233")
+	fallback := s.Hex("#112233")
 	if got := parseHexOr("", fallback); got != fallback {
 		t.Fatalf("expected fallback for empty hex, got %+v", got)
 	}
@@ -240,30 +211,39 @@ func TestHandleEventAndRemoteSessionIndex(t *testing.T) {
 	}
 }
 
-func TestTerminalStepKeyboardFocusRetryCap(t *testing.T) {
+// A command staged for a terminal waits for its shell, and the pane tells its
+// server whether somebody can see it.
+func TestTerminalPaneShowsWhatBecameOfIt(t *testing.T) {
 	fh := newFakeHost()
-	ctrl := New(fh)
-	v := ctrl.EnsureView("blk-cap")
-	steps := 0
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		// Intentionally render no TextInput bound to v.viewHandle so Focused(c) stays false.
-		if v.PendingFocus || v.Staging.wantShowKB {
-			steps++
-		}
-		v.StepKeyboardFocus(c)
-	}, 320, 120, ui.TesterOptions{})
-
-	v.PendingFocus = true
-	for i := 0; i < 16; i++ {
-		tt.Frame()
-		tt.Advance(20 * time.Millisecond)
+	ctrl, tx := New(fh), fh.Tx()
+	fh.blocks["blk"] = BlockMeta{BlockID: "blk", ServerID: "studio"}
+	shown := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(shown, func() {
+			ctrl.RenderBlock(kit.Colors(false), func() BlockMeta { return fh.blocks["blk"] })
+		})
+	}, 480, 320)
+	tt.Frame()
+	v := ctrl.View("blk")
+	if v == nil || v.shown != 1 || !strings.Contains(v.ErrMsg, "studio") || !tt.HasText(tx.TerminalErrorTitle()) {
+		t.Fatalf("a computer that is not connected: %+v\n%s", v, tt.Texts())
 	}
-	if v.Staging.wantShowKB || v.Staging.focusRetries != 0 {
-		t.Fatalf("expected StepKeyboardFocus to stop retrying after cap, wantShowKB=%v retries=%d", v.Staging.wantShowKB, v.Staging.focusRetries)
+	v.ErrMsg, v.Attaching = "", true
+	live.Changed()
+	tt.Frame()
+	if !tt.HasText(tx.TerminalConnecting()) || tt.HasText(tx.TerminalErrorTitle()) {
+		t.Fatalf("while it connects: %s", tt.Texts())
 	}
-	if steps != 11 {
-		t.Fatalf("expected 11 active StepKeyboardFocus attempts (0..10 retries), got %d", steps)
+	v.HasInfo, v.Info = true, kongproto.SessionInfo{Exited: true, ExitCode: 3}
+	live.Changed()
+	tt.Frame()
+	if !tt.HasText(tx.TerminalExitedWithCode("3")) || !tt.HasText(tx.TerminalRestartButton()) {
+		t.Fatalf("once its shell is done: %s", tt.Texts())
+	}
+	shown.Set(false)
+	tt.Frame()
+	if v.shown != 0 {
+		t.Fatalf("out of the window it is shown %d times", v.shown)
 	}
 }
 

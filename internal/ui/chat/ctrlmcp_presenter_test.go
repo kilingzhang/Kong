@@ -4,6 +4,7 @@ import (
 	"kong/internal/agentproto"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
@@ -231,7 +232,6 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 	}
 
 	// Verify inline action pills ("Open session" and "Copy transcript") click cleanly.
-	var openedID, copiedText string
 	startItem := &agentchat.RenderItem{
 		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_start",
 		Completed: true, Output: `{"session_id":"sess-created-7","title":"Fix Parser"}`,
@@ -240,37 +240,30 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_read",
 		Completed: true, Query: `{"view":"export"}`, Output: `{"transcript":"# Exported\nhello"}`,
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("ctrlmcp-actions-harness")).Fill().Padding(12).Gap(8).Background(p.Canvas).Children(func() {
-			ui.Row(c.Key("row-start")).AlignItems(ui.Center).Children(func() {
-				RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
-					Palette: p, Tones: tones, Tx: tx, ItemKey: "st1", Item: startItem,
-					OnOpenSession: func(sid string) { openedID = sid },
-				})
-			})
-			ui.Row(c.Key("row-export")).AlignItems(ui.Center).Children(func() {
-				RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
-					Palette: p, Tones: tones, Tx: tx, ItemKey: "ex1", Item: exportItem,
-					OnCopyTranscript: func() { _, copiedText = ControlMCPStepActions(exportItem) },
-				})
-			})
+	_, ctrl, blk, _ := proposalCards(t, 420, 140)
+	tx = ctrl.Host.Tx()
+	tester := ui.NewTester(func() {
+		cp := testPane(ctrl, blk, 420)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8), s.Background(cp.P.Canvas)).Children(func() {
+			for _, item := range []*agentchat.RenderItem{startItem, exportItem} {
+				ui.Row().Children(func() { cp.controlActs(item) })
+			}
 		})
 	}, 420, 140)
+	t.Cleanup(tester.Close)
 	tester.Frame()
 
-	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
-		t.Fatalf("click Open session pill failed: %v", err)
-	}
-	if openedID != "sess-created-7" {
-		t.Fatalf("expected openedID=sess-created-7, got %q", openedID)
-	}
 	if err := tester.Click(tx.CtrlMcpCopyTranscript()); err != nil {
 		t.Fatalf("click Copy transcript pill failed: %v", err)
 	}
-	if copiedText != "# Exported\nhello" {
-		t.Fatalf("expected exported transcript copied, got %q", copiedText)
+	if got := tester.Clipboard(); got != "# Exported\nhello" {
+		t.Fatalf("expected exported transcript copied, got %q", got)
+	}
+	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
+		t.Fatalf("click Open session pill failed: %v", err)
+	}
+	if blk.SessionID != "sess-created-7" {
+		t.Fatalf("the pane shows %q, want the session that was started", blk.SessionID)
 	}
 }
 

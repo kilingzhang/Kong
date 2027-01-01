@@ -1,13 +1,17 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
+)
 
 // Fold is a long text that shows its beginning until the user opens it. Keep
 // one for each place a text stands in: it remembers how tall the text was, so
 // a page that is shown again has its height at once.
 type Fold struct {
 	Open bool
-	tall float32
+	tall ui.Signal[float32]
 }
 
 const (
@@ -18,48 +22,33 @@ const (
 )
 
 // Render draws a text. One that is much taller than low shows no more than
-// that, and runs out softly into back, the colour it stands on. It reports
+// that, and runs out softly into back, the colour it stands on. It returns
 // whether the text can be folded and so needs a button that turns Open.
-func (f *Fold) Render(c *ui.Context, key any, low float32, back ui.Color, still bool, text func()) bool {
-	clip := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0)
-	open := float32(1)
-	clip.Children(func() {
-		in := ui.Column(c.Key("in")).FillWidth().MinWidth(0).Shrink(0)
-		in.Children(text)
-		if h := in.LayoutBounds().H; h > 0 {
-			f.tall = h
+func (f *Fold) Render(key any, low float32, back s.Color, still bool, text func()) func() bool {
+	folds := func() bool { return f.tall.Get() >= low+foldSlack }
+	open := Moving(func() float32 { return BoolToFloat(f.Open) }, MotionControlAnim(MotionContextMode()), still)
+	clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Dynamic(func() s.Attr {
+		tall := f.tall.Get()
+		switch {
+		case tall == 0: // not laid out yet
+			return s.Of(s.MaxHeight(low), s.Overflow(s.ClipY))
+		case !folds() || open.Get() >= .999:
+			return s.Of()
 		}
-		tall := f.tall
-		in.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if off := r.H - tall; off < -.5 || off > .5 {
-				// It changed: the next frame knows how tall it is.
-				c.Invalidate()
+		return s.Of(s.Height(low+(tall-low)*max(0, open.Get())), s.Overflow(s.ClipY))
+	}))
+	clip.Children(func() {
+		in := ui.Column().Key("in").Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(text)
+		ui.Watch(in.Size().Get, func(is, _ ui.Size) {
+			if is.Height > 0 {
+				f.tall.Set(is.Height)
 			}
 		})
-		if tall == 0 {
-			clip.MaxHeight(low).ClipY()
-			if asked := ui.Local(clip, "asked", func() bool { return false }); !*asked {
-				*asked = true
-				c.AnimationFrame()
-			}
-			return
-		}
-		if tall < low+foldSlack {
-			return
-		}
-		if !f.Open {
-			open = 0
-		}
-		if still || c.Instant() {
-			clip.Jump("open", open)
-		} else {
-			open = clip.AnimateTo("open", open, MotionControlAnim(MotionContextMode(c)))
-		}
-		if open < .999 {
-			clip.Height(low + (tall-low)*max(0, open)).ClipY()
-			ui.Box(c.Key("fade")).Absolute().Left(0).Right(0).Bottom(0).Height(foldFade).PassThrough().Opacity(min(1, 1-open)).
-				LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: back.Alpha(0), At: 0}, {Color: back, At: 1}}})
-		}
+		live.Show(func() bool { return folds() && open.Get() < .999 }, func() {
+			ui.Box().Key("fade").PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foldFade),
+				s.Opacity(func() float32 { return min(1, 1-open.Get()) }),
+				ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: back.Alpha(0), At: 0}, {Color: back, At: 1}}}))
+		})
 	})
-	return f.tall >= low+foldSlack
+	return live.Of(folds)
 }

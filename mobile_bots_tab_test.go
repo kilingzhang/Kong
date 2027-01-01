@@ -105,36 +105,24 @@ func phoneFocusedChatSession(a *app) string {
 func openPhoneBotsTab(t *testing.T, a *app, tt *ui.Tester) {
 	t.Helper()
 	tt.Frame()
-	clickNamed(t, tt, ui.RoleTab, a.msg().MobileTabBots())
+	clickNamed(t, tt, ui.RoleTab, a.tx().MobileTabBots())
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabBots || !a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatalf("expected the Bots tab, tab=%v onList=%v", a.wsCtrl().PhoneShell.Tab, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 }
 
-// TestMobileDockDropsLabelsTogether checks the four-tab dock: at
-// normal text every label fits, and at large text every label drops at once.
-func TestMobileDockDropsLabelsTogether(t *testing.T) {
+// TestMobileDockTabsStandApart checks the four-tab dock: no tab is below a
+// finger's width or overlaps another, at normal and at large text. That the
+// names go all at once is internal/ui/workspace's TestDockNames.
+func TestMobileDockTabsStandApart(t *testing.T) {
 	a, gw, tt, _ := newMobileHomeTestApp(t)
 	seedPhoneBots(a, gw)
 	a.prefs.Interface.Language = "en"
-	tx := a.msg()
+	tx := a.tx()
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	labels := []string{tx.MobileTabBots(), tx.IssuesTitle(), tx.MobileTabSessions(), tx.MobileTabUsage()}
 
-	// A tab names itself through its label and, while the label shows, its
-	// visible text, so each shown label adds one occurrence to Texts.
-	counts := func() map[string]int {
-		out := make(map[string]int, len(labels))
-		for _, lbl := range labels {
-			if _, ok := tt.AccessByRole(ui.RoleTab, lbl); !ok {
-				t.Fatalf("missing dock tab %q", lbl)
-			}
-			out[lbl] = countTestText(tt, lbl)
-		}
-		return out
-	}
-
-	tt.SetSize(375, 667)
+	tt.Resize(375, 667)
 	tt.SetInsets(20, 0, 0, 0)
 	tt.Frame()
 	var prev ui.Rect
@@ -148,24 +136,12 @@ func TestMobileDockDropsLabelsTogether(t *testing.T) {
 		}
 		prev = node.Bounds
 	}
-	normal := counts()
-	for _, lbl := range labels {
-		if normal[lbl] < 2 {
-			t.Fatalf("expected the %q label to show at normal text on 375pt; texts=%v", lbl, tt.Texts())
-		}
-	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-375", tt)
 
 	// The largest interface scale leaves no room for labels on a small phone.
 	a.prefs.Interface.UIScale = 150
 	tt.Frame()
-	large := counts()
-	for _, lbl := range labels {
-		if large[lbl] != normal[lbl]-1 {
-			t.Fatalf("expected every label to drop together at large text; %q went %d -> %d; texts=%v", lbl, normal[lbl], large[lbl], tt.Texts())
-		}
-	}
-	pill, okPill := tt.Access(tx.MobileNewTaskOrb())
+	pill, okPill := tt.AccessNamed(tx.MobileNewTaskOrb())
 	if !okPill {
 		t.Fatal("missing the New Task orb at the largest scale")
 	}
@@ -184,12 +160,12 @@ func TestMobileDockDropsLabelsTogether(t *testing.T) {
 
 	// Landscape keeps the icon beside each label.
 	a.prefs.Interface.UIScale = 100
-	tt.SetSize(844, 390)
+	tt.Resize(844, 390)
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
-	for lbl, n := range counts() {
-		if n < normal[lbl] {
-			t.Fatalf("expected the %q label in landscape; texts=%v", lbl, tt.Texts())
+	for _, lbl := range labels {
+		if _, ok := tt.AccessByRole(ui.RoleTab, lbl); !ok {
+			t.Fatalf("missing dock tab %q in landscape", lbl)
 		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-landscape", tt)

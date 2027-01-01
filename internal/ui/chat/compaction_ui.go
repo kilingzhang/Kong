@@ -2,13 +2,14 @@ package chat
 
 import (
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	s "github.com/egoist/mygo/style"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -183,100 +184,66 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *AgentRenderItem) s
 	return headline
 }
 
-func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimelineTraceCtx, it *AgentRenderItem) {
-	if it == nil {
-		return
+// compactionTone is the color of the words about a compaction.
+func (l look) compactionTone(item *AgentRenderItem) s.Color {
+	switch {
+	case agentTurnItemRunning(item):
+		return l.Tones.Secondary
+	case item.Status == "failed":
+		return l.P.Danger
 	}
-	running := !it.Completed || it.Status == "running"
-	if running && tc.Pv != nil {
-		tc.Pv.Creating.streamingActive = true
-	}
-	key := agentchat.ItemKey(it)
-	if key == "" {
-		key = it.TurnID
-	}
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	headline, meta := formatAgentCompactionParts(tc.Tx, it)
-	textColor := tc.Tones.Tertiary
-	if running {
-		textColor = tc.Tones.Secondary
-	} else if it.Status == "failed" {
-		textColor = tc.P.Danger
-	}
-	ui.Row(c.Key("compaction-inline-"+key)).FillWidth().MinWidth(0).
-		MinHeight(kit.TraceRowSize(c, 22)).Padding(2, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		drawCompactIcon := func(iconSize float32) {
+	return l.Tones.Tertiary
+}
+
+// compactionStep is the line of a compaction among the steps of an agent.
+func (cp chatPane) compactionStep(item *AgentRenderItem, set traceSet) {
+	tone := live.Of(func() s.Color { return cp.compactionTone(item) })
+	headline, meta := live.Two(func() (string, string) { return formatAgentCompactionParts(cp.Tx, item) })
+	icon := func(size float32) {
+		type state struct{ runs, failed bool }
+		live.From(func() state { return state{agentTurnItemRunning(item), item.Status == "failed"} }, func(now state) {
 			switch {
-			case running:
-				kit.RenderPixelOrbitSpinner(c, iconSize-1, tc.T.Dark, tc.P, disableMotion)
-			case it.Status == "failed":
-				kit.RenderPixelStateDot(c, 6, tc.P.Danger, tc.P.Danger.Mix(tc.P.Warning, 0.25), false, disableMotion)
+			case now.runs:
+				kit.RenderPixelOrbitSpinner(size-1, cp.T.Dark, cp.P, kit.MotionContextDisabled())
+			case now.failed:
+				kit.RenderPixelStateDot(traceMarkSize, cp.P.Danger, cp.P.Danger.Mix(cp.P.Warning, 0.25), false, kit.MotionContextDisabled())
 			default:
-				kit.AgentCompactIcon.DrawView(c, iconSize, tc.Tones.Tertiary, 0, false).Shrink(0)
+				kit.AgentCompactIcon.DrawView(size, cp.Tones.Tertiary, 0, false).Style(s.NoShrink(true))
 			}
-		}
-		if tc.CompactSubagents {
-			ui.Box(c.Key("compaction-rail-node-" + key)).Absolute().Left(-20).Top(0).Bottom(0).
-				Width(12).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
-				ui.Box(c).Size(12, 12).Radius(6).Center().Background(tc.P.Canvas).Children(func() {
-					drawCompactIcon(11)
-				})
+		})
+	}
+	ui.Row().Style(s.MinWidth(0), s.MinHeight(kit.TraceRowSize(22)), s.PaddingY(2), s.Gap(8)).Children(func() {
+		if set == traceRail {
+			ui.Row().Style(s.Position(s.Absolute), s.Left(-20), s.Top(0), s.Bottom(0), s.Width(12), s.Justify(s.Center)).IgnoreInput(true).AccessHidden(true).Children(func() {
+				ui.Row().Style(s.Width(12), s.Height(12), s.Radius(6), s.Justify(s.Center), s.Background(cp.P.Canvas)).Children(func() { icon(11) })
 			})
 		}
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if !tc.CompactSubagents {
-				drawCompactIcon(12)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+			if set != traceRail {
+				icon(12)
 			}
-			ui.Text(c, headline).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).
-				TextColor(textColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(headline).Style(s.FontSize(cp.Host.ScaledDocFont(kit.FontLabel)), s.TextColor(tone), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 		})
-		if meta != "" {
-			ui.Text(c, meta).FontSize(a.Host.ScaledDocFont(kit.FontCaption)).
-				TextColor(tc.Tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-		}
+		live.Show(func() bool { return meta() != "" }, func() {
+			ui.Text(meta).Style(s.FontSize(cp.Host.ScaledDocFont(kit.FontCaption)), s.TextColor(cp.Tones.Tertiary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		})
 	})
 }
 
-func (a *Controller) renderAgentCompactionNotice(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tones kit.AgentTones,
-	tx locales.Messages,
-	pv *PaneView,
-	it *AgentRenderItem,
-) {
-	if it == nil {
-		return
+// compactionNotice stands between two turns where the chat was compacted.
+func (cp chatPane) compactionNotice(item *AgentRenderItem) {
+	rule := func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(12), s.Height(0.75), s.Background(cp.P.Text.Alpha(kit.MapBoolFloat(cp.T.Dark, 0.11, 0.08))))
 	}
-	running := !it.Completed || it.Status == "running"
-	if running && pv != nil {
-		pv.Creating.streamingActive = true
-	}
-	key := agentchat.ItemKey(it)
-	if key == "" {
-		key = it.TurnID
-	}
-	label := formatAgentCompactionNoticeText(tx, it)
-	textColor := tones.Tertiary
-	if running {
-		textColor = tones.Secondary
-	} else if it.Status == "failed" {
-		textColor = p.Danger
-	}
-	ruleAlpha := float32(0.08)
-	if t.Dark {
-		ruleAlpha = 0.11
-	}
-	ruleCol := p.Text.Alpha(ruleAlpha)
-	ui.Row(c.Key("compaction-notice-"+key)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
-		ui.Row(c.Key("compaction-center-" + key)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if running {
-				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
-			}
-			ui.Text(c, label).FontSize(kit.FontCaption).TextColor(textColor).FontFeatures("tnum").SingleLine()
+	ui.Row().Style(s.MinWidth(0), s.PaddingY(4), s.Gap(10)).Children(func() {
+		rule()
+		ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+			live.Show(func() bool { return agentTurnItemRunning(item) }, func() {
+				kit.RenderPixelOrbitSpinner(11, cp.T.Dark, cp.P, kit.MotionContextDisabled())
+			})
+			ui.Text(live.Of(func() string { return formatAgentCompactionNoticeText(cp.Tx, item) })).Style(
+				s.FontSize(kit.FontCaption), s.TextColor(live.Of(func() s.Color { return cp.compactionTone(item) })), s.FontFeatures("tnum"), s.SingleLine(true))
 		})
-		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
+		rule()
 	})
 }

@@ -52,7 +52,6 @@ type rdPhoneState struct {
 	// screen is the computer's screen to show in place of its apps, or zero
 	// for the main one.
 	screen uint32
-	pageAt ui.Handle // the page of the workspace the screen is in
 	// homeLine is the room the system keeps at the bottom while no keyboard
 	// is up.
 	homeLine float32
@@ -80,7 +79,7 @@ type rdHoldState struct {
 	picked  int    // the window under the finger, or -1
 	// taken keeps the end of a hold from also counting as a tap.
 	taken    bool
-	items    []ui.Handle
+	items    []ui.Element
 	pictures map[rdPictureKey]*rdPhonePicture
 	// noPicturesFrom is a computer that cannot make them.
 	noPicturesFrom *kongrpc.Client

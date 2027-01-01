@@ -3,25 +3,34 @@ package shell
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const layoutGuidesShortcutID = "client.layout_guides.toggle"
 
-type layoutGuideTarget struct {
-	label  string
-	handle *ui.Handle
+// layoutGuide is a region of the window that the layout guides show.
+type layoutGuide struct {
+	label func() string
+	el    ui.Element
 }
 
-// LayoutGuidesState holds registered layout guide regions for the current frame.
+// guideBox is where a region is, and what it is called.
+type guideBox struct {
+	label string
+	r     ui.Rect
+	el    ui.Element
+}
+
+// LayoutGuidesState holds the regions that the layout guides show.
 type LayoutGuidesState struct {
-	targets []layoutGuideTarget
-	Sidebar ui.Handle
-	hover   int
+	regions []*layoutGuide
 }
 
 // LayoutGuidesOn reports whether the developer layout guides overlay is enabled.
@@ -29,25 +38,15 @@ func (ctrl *Controller) LayoutGuidesOn() bool {
 	return ctrl.host.Prefs().Developer.LayoutGuides
 }
 
-// BeginLayoutGuides clears the previous frame's layout guide regions.
-func (ctrl *Controller) BeginLayoutGuides() {
-	ctrl.LayoutGuides.targets = ctrl.LayoutGuides.targets[:0]
-	ctrl.LayoutGuides.hover = -1
-}
-
-// TrackLayoutGuide registers one named layout element bounds handle for inspection.
-func (ctrl *Controller) TrackLayoutGuide(label string, handle *ui.Handle) {
-	if !ctrl.LayoutGuidesOn() || handle == nil {
-		return
-	}
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return
-	}
-	if utf8.RuneCountInString(label) > 40 {
-		label = string([]rune(label)[:40]) + "…"
-	}
-	ctrl.LayoutGuides.targets = append(ctrl.LayoutGuides.targets, layoutGuideTarget{label: label, handle: handle})
+// TrackLayoutGuide has the layout guides show the edges of el, under a name, as
+// long as the view that el is made in lasts.
+func (ctrl *Controller) TrackLayoutGuide(label func() string, el ui.Element) {
+	g := &layoutGuide{label: label, el: el}
+	st := &ctrl.LayoutGuides
+	st.regions = append(st.regions, g)
+	ui.OnCleanup(func() {
+		st.regions = slices.DeleteFunc(st.regions, func(o *layoutGuide) bool { return o == g })
+	})
 }
 
 // ToggleLayoutGuides flips the layout guides preference and saves preferences.
@@ -57,32 +56,20 @@ func (ctrl *Controller) ToggleLayoutGuides() {
 	ctrl.host.PreferencesChanged()
 }
 
-// updateLayoutGuidesHover finds the smallest registered region under the
-// pointer so a pane wins over the sidebar or window around it.
-func (ctrl *Controller) updateLayoutGuidesHover(c *ui.Context) int {
-	st := &ctrl.LayoutGuides
-	st.hover = -1
-	if !ctrl.LayoutGuidesOn() {
-		return -1
-	}
-	x, y, over := c.Root().PointerPosition()
-	if !over {
-		return -1
-	}
-	bestArea := float32(0)
-	for i := range st.targets {
-		b := st.targets[i].handle.Bounds(c)
-		if b.W <= 0 || b.H <= 0 {
+// boxes is where the regions of the window are.
+func (st *LayoutGuidesState) boxes() []guideBox {
+	var out []guideBox
+	for _, g := range st.regions {
+		label, r := strings.TrimSpace(g.label()), g.el.LayoutBounds()
+		if label == "" || r.W < 2 || r.H < 2 {
 			continue
 		}
-		if x < b.X || y < b.Y || x > b.X+b.W || y > b.Y+b.H {
-			continue
+		if utf8.RuneCountInString(label) > 40 {
+			label = string([]rune(label)[:40]) + "…"
 		}
-		if area := b.W * b.H; st.hover < 0 || area < bestArea {
-			st.hover, bestArea = i, area
-		}
+		out = append(out, guideBox{label, r, g.el})
 	}
-	return st.hover
+	return out
 }
 
 func layoutGuideNumber(v float32) string {
@@ -94,71 +81,79 @@ func layoutGuideSize(w, h float32) string {
 }
 
 // RenderLayoutGuides paints region outlines and the bottom inspector HUD pill.
-func (ctrl *Controller) RenderLayoutGuides(c *ui.Context, p kit.Palette) {
-	if !ctrl.LayoutGuidesOn() {
-		return
-	}
-	tx := ctrl.host.Messages(c)
-	hover := ctrl.updateLayoutGuidesHover(c)
-	st := &ctrl.LayoutGuides
-	width, height := c.Size()
+func (ctrl *Controller) RenderLayoutGuides(p kit.Palette) {
+	live.Show(ctrl.LayoutGuidesOn, func() { ui.Overlay(func() { ctrl.layoutGuides(p) }) })
+}
 
-	ui.Overlay(c, func() {
-		canvas := ui.Box(c.Key("layout-guides-canvas")).Absolute().Fill().IgnoreInput(true)
-		regionColor := p.PixelSecondary
-		canvas.DrawOver(func(pt *ui.Painter, _ ui.Rect) {
-			for i := range st.targets {
-				r := st.targets[i].handle.Bounds(c)
-				if r.W < 2 || r.H < 2 {
-					continue
-				}
-				if i == hover {
-					pt.Fill(r, regionColor.Alpha(0.08), 0)
-					pt.Stroke(r, regionColor.Alpha(0.95), 0, 2)
-					continue
-				}
-				pt.Stroke(r, regionColor.Alpha(0.45), 0, 1)
+func (ctrl *Controller) layoutGuides(p kit.Palette) {
+	seen := ui.NewSignalFunc[[]guideBox](nil, slices.Equal[[]guideBox])
+	ui.AfterFrame(func() {
+		live.Quiet()
+		seen.Set(ctrl.LayoutGuides.boxes())
+	})
+	// The smallest region under the pointer: a pane wins over the window around it.
+	hover := ui.NewMemo(func() guideBox {
+		var best guideBox
+		for _, g := range seen.Get() {
+			if kit.Over(g.el)() && (best.label == "" || g.r.W*g.r.H < best.r.W*best.r.H) {
+				best = g
 			}
-		})
+		}
+		return best
+	}).Get
 
-		ui.Row(c.Key("layout-guides-hud-row")).Absolute().Left(0).Right(0).Bottom(8).
-			Justify(ui.Center).IgnoreInput(true).Children(func() {
-			hud := ui.Row(c.Key("layout-guides-hud")).Height(24).MaxWidthPercent(96).
-				Padding(0, 10).Gap(8).Radius(7).
-				Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).
-				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.16)).
-				IgnoreInput(true).AlignItems(ui.Center)
-			hud.Children(func() {
-				ui.Text(c, tx.LayoutGuidesTitle()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, ctrl.host.ShortcutDisplayFor(layoutGuidesShortcutID)).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
-				layoutGuideDivider(c, p)
-				ui.Text(c, tx.LayoutGuidesWindowFmt(layoutGuideSize(width, height))).
-					FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
-				layoutGuideDivider(c, p)
-				if hover >= 0 {
-					b := st.targets[hover].handle.Bounds(c)
-					ui.Text(c, st.targets[hover].label).FontSize(kit.FontMicro).TextColor(p.Text).SingleLine()
-					ui.Text(c, tx.LayoutGuidesRectFmt(layoutGuideNumber(b.W), layoutGuideNumber(b.H), layoutGuideNumber(b.X), layoutGuideNumber(b.Y))).
-						FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
-				} else {
-					ui.Text(c, tx.LayoutGuidesIdle()).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine()
-				}
-				layoutGuideDivider(c, p)
-				layoutGuideLegend(c, tx.LayoutGuidesContent(), ui.RGB(59, 130, 246), p)
-				layoutGuideLegend(c, tx.PanesPaddingHeading(), ui.RGB(34, 197, 94), p)
-				layoutGuideLegend(c, tx.LayoutGuidesMargin(), ui.RGB(249, 115, 22), p)
-			})
-		})
+	canvas := ui.Box().Key("layout-guides-canvas").IgnoreInput(true).Style(s.Position(s.Absolute), s.Insets(0))
+	canvas.DrawOver(func(pt *ui.Painter, _ ui.Rect) {
+		over := hover()
+		for _, g := range seen.Peek() {
+			if g == over {
+				pt.Fill(g.r, p.PixelSecondary.Alpha(0.08), 0)
+				pt.Border(g.r, p.PixelSecondary.Alpha(0.95), 2, 0)
+				continue
+			}
+			pt.Border(g.r, p.PixelSecondary.Alpha(0.45), 1, 0)
+		}
+	})
+	ui.WatchFunc(func() []guideBox { hover(); return seen.Get() }, func(_, _ []guideBox) { canvas.Repaint() }, func(_, _ []guideBox) bool { return false })
+
+	ui.Row().Key("layout-guides-hud-row").IgnoreInput(true).
+		Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(8), s.Justify(s.Center)).Children(func() {
+		ctrl.layoutGuidesHUD(p, hover)
 	})
 }
 
-func layoutGuideDivider(c *ui.Context, p kit.Palette) {
-	ui.Box(c).Size(1, 10).Background(p.BorderStrong).Shrink(0)
-}
-
-func layoutGuideLegend(c *ui.Context, label string, color ui.Color, p kit.Palette) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(1.5).Background(color).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine()
+// layoutGuidesHUD tells how large the window and the region under the pointer are.
+func (ctrl *Controller) layoutGuidesHUD(p kit.Palette, hover func() guideBox) {
+	c, tx := ui.Current(), ctrl.host.Tx()
+	small := s.Of(s.FontSize(kit.FontMicro), s.TextColor(p.Muted), s.SingleLine(true))
+	divider := func() { ui.Box().Style(s.Width(1), s.Height(10), s.Background(p.BorderStrong), s.NoShrink(true)) }
+	legend := func(label string, color s.Color) {
+		ui.Row().Style(s.Gap(4)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(1.5), s.Background(color), s.NoShrink(true))
+			ui.Text(label).Style(small)
+		})
+	}
+	ui.Row().Key("layout-guides-hud").Style(s.Height(24), s.MaxWidth(s.Percent(96)), s.Padding(0, 10), s.Gap(8), s.Radius(7),
+		s.Background(p.SurfaceRaised), s.BorderWidth(0.5), s.BorderColor(p.BorderStrong),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.16)})).Children(func() {
+		ui.Text(tx.LayoutGuidesTitle()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(live.Of(func() string { return ctrl.host.ShortcutDisplayFor(layoutGuidesShortcutID) })).Style(small, s.NoShrink(true))
+		divider()
+		ui.Text(func() string {
+			size := c.Size().Get()
+			return tx.LayoutGuidesWindowFmt(layoutGuideSize(size.Width, size.Height))
+		}).Style(small, s.NoShrink(true))
+		divider()
+		ui.Show(func() bool { return hover().label != "" }, func() {
+			ui.Text(func() string { return hover().label }).Style(small, s.TextColor(p.Text))
+			ui.Text(func() string {
+				r := hover().r
+				return tx.LayoutGuidesRectFmt(layoutGuideNumber(r.W), layoutGuideNumber(r.H), layoutGuideNumber(r.X), layoutGuideNumber(r.Y))
+			}).Style(small, s.NoShrink(true))
+		}, func() { ui.Text(tx.LayoutGuidesIdle()).Style(small) })
+		divider()
+		legend(tx.LayoutGuidesContent(), s.RGB(59, 130, 246))
+		legend(tx.PanesPaddingHeading(), s.RGB(34, 197, 94))
+		legend(tx.LayoutGuidesMargin(), s.RGB(249, 115, 22))
 	})
 }

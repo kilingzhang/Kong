@@ -2,8 +2,6 @@ package kit
 
 import (
 	"slices"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The app has five sides: Sessions, Bots, Tasks, Workflow, and the scheduled
@@ -30,11 +28,11 @@ const sideColumnRoomy = float32(472)
 // SideColumnTile is the square a button of the column stands in: the sides at
 // its top and the buttons at its bottom. A window too low for all of them at
 // the standard size has smaller squares, so that none is cut off.
-func SideColumnTile(c *ui.Context, vp ViewportProfile) float32 {
-	if !UsesTouchControls(c) && vp.UsableH > 0 && vp.UsableH < sideColumnRoomy {
+func SideColumnTile(vp ViewportProfile) float32 {
+	if !UsesTouchControls() && vp.UsableH > 0 && vp.UsableH < sideColumnRoomy {
 		return 28
 	}
-	return WorkspaceControlSize(c, SideColumnTileSize)
+	return WorkspaceControlSize(SideColumnTileSize)
 }
 
 // Side returns the side of the app w belongs to.

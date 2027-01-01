@@ -3,10 +3,12 @@ package main
 import (
 	"kong/internal/agentproto"
 	worktreeui "kong/internal/ui/chat/worktree"
+	"kong/internal/ui/live"
 	"os"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -20,7 +22,7 @@ func clickButtonLabel(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("missing button with label %q (texts=%v)", label, tt.Texts())
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 }
 
@@ -50,13 +52,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: name})
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(12).Children(func() {
-			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 900})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(16), s.Gap(12)).Children(func() {
+			a.worktreeUI().RenderComposerControls(worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: live.Just("main"), MetaCtrlH: live.Just(float32(26)), AvailableWidth: live.Just(float32(900)), CompactDocked: live.Just(false)})
 		})
 	}, 900, 640)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -72,13 +75,13 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	}
 	render("worktree-check-off.png", tt)
 
-	press := func(tt *ui.Tester, role ui.Role, label string) {
+	press := func(tt *ui.Tester, role ui.AccessRole, label string) {
 		t.Helper()
 		info, ok := tt.AccessByRole(role, label)
 		if !ok {
 			t.Fatalf("missing %q (texts=%v)", label, tt.Texts())
 		}
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Frame()
 	}
 
@@ -136,13 +139,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	}
 
 	// 5. A narrow pane drops the label for the base, and the picker still opens.
-	ttNarrow := ui.NewTester(func(c *ui.Context) {
+	ttNarrow := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
-			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 520})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(12)).Children(func() {
+			a.worktreeUI().RenderComposerControls(worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: live.Just("main"), MetaCtrlH: live.Just(float32(26)), AvailableWidth: live.Just(float32(520)), CompactDocked: live.Just(false)})
 		})
 	}, 620, 640)
 	ttNarrow.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -215,13 +219,14 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	}
 
 	activeSnap := runningSnap
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.worktreeUI().RenderSetupCard(c, worktreeui.SetupCardArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: &pv.WtPicker, Session: sess, Snap: activeSnap})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(16)).Children(func() {
+			a.worktreeUI().RenderSetupCard(worktreeui.SetupCardArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: live.Just(&pv.WtPicker), Session: live.Just(sess), Snap: func() *agentproto.WorktreeSetupSnapshot { return activeSnap }})
 		})
 	}, 640, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

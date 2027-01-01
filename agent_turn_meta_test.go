@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	chat "kong/internal/ui/chat"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -362,7 +363,7 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 	a.invalidateAllWindows()
 	tt.Frame()
 
-	tx := a.msg()
+	tx := a.tx()
 	workedPrefix := strings.TrimSuffix(tx.AgentTurnWorkedFor("%s"), "%s")
 	if workedPrefix == tx.AgentTurnWorkedFor("%s") {
 		t.Fatalf("worked label %q does not expose a duration placeholder", tx.AgentTurnWorkedFor("%s"))
@@ -541,14 +542,25 @@ func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
 	thItem.SentAtMs = turnStartMs
 	cmdItem.SentAtMs = turnStartMs
 
-	var gotThinkMs, gotGroupMs int64
-	tt := ui.NewTester(func(c *ui.Context) {
-		thinkGs := &chat.AgentTimelineGroupState{}
-		gotThinkMs = chat.AgentLiveThinkingRawElapsedMs(c, thinkGs, thItem.ID, []*chat.AgentRenderItem{thItem})
-		groupGs := &chat.AgentTimelineGroupState{}
-		gotGroupMs = chat.AgentLiveGroupElapsedMs(c, groupGs, "grp-1", []*chat.AgentRenderItem{cmdItem})
-	}, 400, 200)
-	tt.Frame()
+	running := func(items ...*chat.AgentRenderItem) int64 {
+		a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, true)
+		sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+		sv.Status, sv.ActiveTurnID, sv.LatestTurnID = "running", ht.TurnID, ht.TurnID
+		sv.Items = append([]*chat.AgentRenderItem{uItem}, items...)
+		sv.ContentSeq++
+		a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+		tt := ui.NewTesterWith(a.inWindow(), 1100, 760, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{ReduceMotion: true}})
+		t.Cleanup(tt.Close)
+		tt.Advance(50 * time.Millisecond)
+		ms := int64(math.MaxInt64)
+		for key, v := range sv.Disclosures.TraceLiveElapsedMs {
+			if !strings.HasPrefix(key, "turn:") {
+				ms = min(ms, v)
+			}
+		}
+		return ms
+	}
+	gotThinkMs, gotGroupMs := running(thItem), running(cmdItem)
 
 	if gotThinkMs < 7_000 || gotThinkMs > 9_000 {
 		t.Fatalf("agentLiveThinkingRawElapsedMs = %dms, want ~8000ms (must not jump to 5m turn start)", gotThinkMs)
@@ -643,7 +655,7 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 	// 2. While BackgroundTaskCount > 0, the latest turn must not prematurely render "Ended …".
 	tt.Frame()
 
-	endedLabel := a.msg().AgentTurnEndedAt(chat.FormatAgentSentTime(endMs, tt.Now()))
+	endedLabel := a.tx().AgentTurnEndedAt(chat.FormatAgentSentTime(endMs, tt.Now()))
 	if tt.HasText(endedLabel) {
 		t.Fatalf("expected %q to be suppressed while BackgroundTaskCount > 0; texts=%v", endedLabel, tt.Texts())
 	}

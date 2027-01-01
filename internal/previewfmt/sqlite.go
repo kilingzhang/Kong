@@ -30,7 +30,7 @@ type SQLiteTable struct {
 }
 type SQLiteUIState struct {
 	Selected int
-	Scroll   ui.ScrollState
+	Scroll   *ui.ScrollState
 }
 
 func LoadSQLite(ctx context.Context, path string) *SQLiteData {

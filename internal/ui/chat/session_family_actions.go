@@ -100,7 +100,7 @@ func (a *Controller) AgentArchiveSession(sessionID string) {
 	var done func([]string)
 	if a.Host.UsesPhoneSessionRoot() {
 		done = func(ids []string) {
-			tx := a.Host.Msg()
+			tx := a.Host.Tx()
 			undone := false
 			a.Host.QueueToastSpec(ui.Toast{
 				ID: archiveUndoToastID, Type: "success", Title: tx.AgentArchivedToast(), Action: tx.AgentUndoAction(), Timeout: 6 * time.Second,

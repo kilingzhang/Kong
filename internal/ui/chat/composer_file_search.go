@@ -156,7 +156,6 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 					err = context.Canceled
 				}
 				if st.takeFiles(seq, query, out.Hits, err) {
-					st.memo.popupValid = false
 					a.Host.InvalidateAllWindows()
 				}
 			})

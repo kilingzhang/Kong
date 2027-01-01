@@ -3,8 +3,12 @@ package chat
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 // composerRow is what the buttons under the text give up for one another on a
@@ -19,12 +23,12 @@ type composerRow struct {
 
 // composerRoomy reports whether the row has room for words. A window of a
 // computer that is as narrow as a phone has the row of a phone.
-func (a *Controller) composerRoomy(c *ui.Context) bool {
-	return a.Host.IsDesktopPlatform() && !kit.IsPhoneWorkspace(c)
+func (a *Controller) composerRoomy() bool {
+	return a.Host.IsDesktopPlatform() && !kit.IsPhoneWorkspace()
 }
 
-func (a *Controller) composerRowGap(c *ui.Context) float32 {
-	if kit.IsPhoneWorkspace(c) {
+func composerRowGap() float32 {
+	if kit.IsPhoneWorkspace() {
 		return 4 // the buttons reach further than they look
 	}
 	return 6
@@ -33,61 +37,59 @@ func (a *Controller) composerRowGap(c *ui.Context) float32 {
 // composerButtonSizes are the height of what sends the message and the size of
 // the buttons beside it, smaller where the keyboard or the interface scale
 // leaves little room.
-func composerButtonSizes(c *ui.Context, shortKB, compactKB bool) (bar, icon float32) {
-	bar, icon = kit.WorkspaceControlSize(c, 30), kit.WorkspaceControlSize(c, 28)
-	if shortKB {
+func composerButtonSizes(short, compact bool) (bar, icon float32) {
+	bar, icon = kit.WorkspaceControlSize(30), kit.WorkspaceControlSize(28)
+	if short {
 		bar, icon = 32, 34
-	} else if compactKB {
+	} else if compact {
 		bar, icon = 40, 40
 	}
-	if kit.ScaledUpPhone(c) {
+	if kit.ScaledUpPhone() {
 		bar, icon = min(bar, 36), min(icon, 34)
 	}
 	return bar, icon
 }
 
-// fitComposerRow picks the fullest row that fits in bar. icons counts the
+// composerFits tells the fullest row that fits in room. icons counts the
 // buttons it holds besides the starters and the actions.
-func (a *Controller) fitComposerRow(c *ui.Context, fc *composerRenderCtx, bar ui.Element, gap float32, icons int) composerRow {
-	if a.composerRoomy(c) || !a.Host.UseTouchUI(c) {
-		return composerRow{}
+func (b composer) composerFits(room func() float32, icons func() int) func() composerRow {
+	if b.composerRoomy() || !kit.UsesTouchControls() {
+		return live.Just(composerRow{})
 	}
-	width := bar.LayoutBounds().W
-	bar.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if r.W != width { // it was as wide as this in the last frame only
-			c.Invalidate()
-		}
-	})
+	return live.Of(func() composerRow { return b.fitRow(room(), icons()) })
+}
+
+func (b composer) fitRow(width float32, icons int) composerRow {
+	n, gap := b.now, composerRowGap()
 	if width <= 0 { // not laid out yet
-		winW, _ := c.Size()
-		width = winW - 2*kit.MinTouchTarget
+		width = n.View.WindowW - 2*kit.MinTouchTarget
 	}
 	rows := []composerRow{{}, {startersAway: true}, {startersAway: true, wordless: true}, {startersAway: true, wordless: true, attachAway: true}}
-	if fc.vpFlags.shortKB {
+	if n.Short {
 		rows = append(rows, composerRow{startersAway: true, wordless: true, attachAway: true, voiceAway: true})
 	}
 	switch {
-	case fc.takesOver(): // what is on names itself, and shortens
-		rows = []composerRow{{}, {attachAway: !fc.hive.on}}
-	case fc.isDraft: // it shows what a chat can start as as long as it can
+	case b.takesOver(): // what is on names itself, and shortens
+		rows = []composerRow{{}, {attachAway: !n.Hive.on}}
+	case b.Draft: // it shows what a chat can start as as long as it can
 		rows[1] = composerRow{wordless: true}
 	}
 	for _, row := range rows {
-		w := float32(icons) * (fc.iconTarget + gap)
+		w := float32(icons) * (n.Icon + gap)
 		for _, away := range []bool{row.attachAway, row.voiceAway} {
 			if away {
-				w -= fc.iconTarget + gap
+				w -= n.Icon + gap
 			}
 		}
-		if fc.takesOver() {
+		if b.takesOver() {
 			w += gap + composerTakesOverW
 		} else if !row.startersAway {
-			for _, s := range a.composerStarters(fc) {
-				w += gap + max(fc.iconTarget, a.composerStarterWord(c, fc, s, row.wordless))
+			for _, start := range b.composerStarters() {
+				w += gap + max(n.Icon, b.starterWord(start, row.wordless))
 			}
 		}
 		// The empty middle has a gap on both sides.
-		if w+gap+a.composerActionsWidth(c, fc, gap, row.wordless) <= width {
+		if w+gap+b.actionsWidth(gap, row.wordless) <= width {
 			return row
 		}
 	}
@@ -105,13 +107,13 @@ type composerStarter struct {
 	run        func()
 }
 
-func (a *Controller) composerStarters(fc *composerRenderCtx) []composerStarter {
+func (b composer) composerStarters() []composerStarter {
 	var out []composerStarter
-	if fc.flow.can {
-		out = append(out, composerStarter{"flow", fc.Tx.FlowTitle(), kit.WorkflowIcon, func() { a.putFlowOn(fc.Blk, fc.Pv) }})
+	if b.now.Flow.can {
+		out = append(out, composerStarter{"flow", b.Tx.FlowTitle(), kit.WorkflowIcon, func() { b.putFlowOn(b.Blk, b.Pv) }})
 	}
-	if fc.hive.can {
-		out = append(out, composerStarter{"hive", fc.Tx.RoomOpenTitle(), kit.AgentCollabIcon, func() { a.toggleHive(fc.Blk, fc.Pv, fc.hive.at) }})
+	if b.now.Hive.can {
+		out = append(out, composerStarter{"hive", b.Tx.RoomOpenTitle(), kit.AgentCollabIcon, func() { b.toggleHive(b.Blk, b.Pv, b.now.Hive.at) }})
 	}
 	return out
 }
@@ -119,33 +121,38 @@ func (a *Controller) composerStarters(fc *composerRenderCtx) []composerStarter {
 // A new chat names the Workflow beside its icon.
 const composerStarterPadX, composerStarterWordGap = 2, 4
 
-func (a *Controller) composerStarterWord(c *ui.Context, fc *composerRenderCtx, s composerStarter, wordless bool) float32 {
-	if !fc.isDraft || wordless || s.key != "flow" {
+func (b composer) starterWord(start composerStarter, wordless bool) float32 {
+	if !b.Draft || wordless || start.key != "flow" {
 		return 0
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: s.label, Size: kit.FontLabel, Weight: kit.WeightMedium})
-	return 2*composerStarterPadX + kit.UIIconSize + composerStarterWordGap + ceil32(w)
+	return 2*composerStarterPadX + kit.UIIconSize + composerStarterWordGap + wordWidth(start.label, kit.FontLabel, kit.WeightMedium)
 }
 
-// composerActionsWidth is how wide renderComposerPrimaryAction draws.
-func (a *Controller) composerActionsWidth(c *ui.Context, fc *composerRenderCtx, gap float32, wordless bool) float32 {
-	size, hasContent := fc.barHeight, agentHasSendableContent(fc.Pv)
+// wordWidth is how wide text is, in whole units.
+func wordWidth(text string, size float32, weight s.Weight) float32 {
+	w := ui.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(weight)), 0).Width
+	return float32(math.Ceil(float64(w)))
+}
+
+// actionsWidth is how wide what sends the message is.
+func (b composer) actionsWidth(gap float32, wordless bool) float32 {
+	size, written := b.now.Bar, agentHasSendableContent(b.Pv)
 	w := size
-	if fc.chatMenu(a) != nil && (hasContent || fc.Running) {
+	if b.hasChatMenu() && (written || b.now.Running) {
 		w += size + gap
 	}
 	switch {
-	case fc.Running:
-		if hasContent && !fc.Pv.Creating.CreatingSession {
-			look := a.touchFollowUp(size, wordless)
-			label, _, _ := a.agentFollowUp(fc.Tx, fc.Blk)
-			w += look.gap + look.width(c, label)
+	case b.now.Running:
+		if written && !b.Pv.Creating.CreatingSession {
+			look := b.touchFollowUp(size, wordless)
+			label, _, _ := b.agentFollowUp(b.Blk)
+			w += look.gap + look.width(label)
 		}
-	case fc.offeredSuggestion != "":
-		chip := composerSuggestionChipHeight(c, size)
+	case b.now.Suggestion != "":
+		chip := suggestionChipHeight(size)
 		accept := chip
 		if !wordless {
-			accept = composerSuggestionAcceptWidth(c, fc.Tx)
+			accept = suggestionAcceptWidth(b.Tx)
 		}
 		w += accept + gap + chip + gap
 	}
@@ -162,18 +169,32 @@ type touchFollowUpLook struct {
 const touchFollowUpWordGap = 5
 
 func (a *Controller) touchFollowUp(size float32, wordless bool) touchFollowUpLook {
-	if a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen {
+	if vp := a.Host.Viewport(); vp.IsShort() && vp.KeyboardOpen {
 		return touchFollowUpLook{size: size, gap: 8, padX: 11, wordless: wordless}
 	}
 	return touchFollowUpLook{size: size, gap: 10, padX: 13, wordless: wordless}
 }
 
-func (l touchFollowUpLook) width(c *ui.Context, label string) float32 {
+func (l touchFollowUpLook) width(label string) float32 {
 	if l.wordless {
 		return l.size
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: kit.FontBody, Weight: kit.WeightStrong})
-	return max(l.size, 2*l.padX+kit.UIIconSize+touchFollowUpWordGap+ceil32(w))
+	return max(l.size, 2*l.padX+kit.UIIconSize+touchFollowUpWordGap+wordWidth(label, kit.FontBody, kit.WeightStrong))
 }
 
-func ceil32(v float32) float32 { return float32(math.Ceil(float64(v))) }
+const composerSuggestionPadX = 10
+
+// suggestionChipHeight is how tall the suggestion buttons look next to buttons
+// of actionHeight.
+func suggestionChipHeight(actionHeight float32) float32 {
+	if kit.UsesTouchControls() {
+		return max(26, min(actionHeight-4, 30))
+	}
+	return 22
+}
+
+// suggestionAcceptWidth is how wide the button that takes the suggestion is
+// under a finger.
+func suggestionAcceptWidth(tx locales.Messages) float32 {
+	return wordWidth(tx.AgentPromptSuggestionTouchPill(), kit.FontLabel, kit.WeightMedium) + 2*composerSuggestionPadX + 2
+}

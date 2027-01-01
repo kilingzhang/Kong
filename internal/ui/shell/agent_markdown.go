@@ -3,42 +3,24 @@ package shell
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 )
 
-// AgentMarkdownOpts selects shared agent-content Markdown rendering for shell
-// surfaces that preview agent-authored text.
+// AgentMarkdownOpts is text that an agent or the user wrote with Markdown, for
+// the host to draw as the chats do, in one color.
 type AgentMarkdownOpts struct {
-	BlockID      string
-	Source       string
-	Tone         ui.Color
-	ToneOverride bool
-	MaxLines     int
-	Preview      bool
-	Title        bool
-	FontSize     float32
-	FontWeight   int
+	Source   string
+	Tone     s.Color
+	MaxLines int
+	// Title is the title of a chat, and Preview a line from what it says.
+	Title, Preview bool
+	FontSize       float32
+	FontWeight     s.Weight
 }
 
-// agentMarkdownRenderer is optional so test and alternate hosts keep
-// compiling without implementing the full chat renderer surface.
-type agentMarkdownRenderer interface {
-	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
-}
-
-func (ctl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
-	if ctl == nil || ctl.host == nil || strings.TrimSpace(opts.Source) == "" {
-		return ui.Element{}, false
-	}
-	renderer, ok := ctl.host.(agentMarkdownRenderer)
-	if !ok {
-		return ui.Element{}, false
-	}
-	return renderer.RenderAgentMarkdown(c, opts), true
-}
-
+// cleanAgentLabel is such text without its marks.
 func cleanAgentLabel(source string) string {
 	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
 }

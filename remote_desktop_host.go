@@ -222,18 +222,15 @@ func (h *remoteDesktopHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 func (h *remoteDesktopHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *remoteDesktopHost) PhoneWorkspace() bool    { return h.a.wsCtrl().NavA.PhoneWorkspace }
 
-func (h *remoteDesktopHost) ViewportSize(c *ui.Context) (float32, float32) {
+func (h *remoteDesktopHost) ViewportSize() (float32, float32) {
+	c := ui.Current()
 	vp := h.a.viewport
 	if c != nil && (vp.WindowW <= 0 || vp.WindowH <= 0) {
-		vp = h.a.wsCtrl().UpdateViewportProfile(c)
+		vp = h.a.wsCtrl().UpdateViewportProfile()
 	}
 	return vp.WindowW, vp.WindowH
 }
 
-func (h *remoteDesktopHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *remoteDesktopHost) TouchControlSize(c *ui.Context, desktop float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, desktop)
-}
 func (h *remoteDesktopHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, base)
 }
@@ -242,8 +239,7 @@ func (h *remoteDesktopHost) RunHubUIUpdate(fn func())  { h.a.gwMgr().RunHubUIUpd
 func (h *remoteDesktopHost) DeferInvalidate() bool {
 	return h.a.shell().Dispatch.DeferInvalidate()
 }
-func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
-func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.wsCtrl().BlurFocusedInputs(c) }
+func (h *remoteDesktopHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) MarkVisibleActiveSessionRead() {
 	h.a.chatCtrl().MarkVisibleActiveSessionRead()
 }
@@ -292,29 +288,6 @@ func (h *remoteDesktopHost) RecordDiagnostic(category, event string, fields map[
 	if s := h.a.shell(); s != nil {
 		s.RecordDiag(category, event, fields)
 	}
-}
-
-func (h *remoteDesktopHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg remotedesktop.AdaptiveDialogConfig) (bool, float32, bool) {
-	sheet, bodyMaxH := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, cfg.MaxWidth)
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         sheet,
-		BorderColor:   cfg.BorderColor,
-		DesktopRadius: cfg.DesktopRadius,
-		TopPad:        cfg.TopPad,
-		HorizPad:      cfg.HorizPad,
-		BottomPad:     cfg.BottomPad,
-	})
-	dismissed := h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:              cfg.Key,
-		Sheet:            sheet,
-		Open:             cfg.Open,
-		OnDismiss:        cfg.OnDismiss,
-		BaseAlpha:        cfg.BaseAlpha,
-		BorderColor:      cfg.BorderColor,
-		DragHeaderHeight: cfg.DragHeaderHeight,
-		TrackUnderlay:    cfg.TrackUnderlay,
-	})
-	return sheet, bodyMaxH, dismissed
 }
 
 func (h *remoteDesktopHost) WorkspaceAnchorBlockID() string {
@@ -458,10 +431,9 @@ func (h *remoteDesktopHost) FocusEmbeddedTab(rpID string) bool {
 	return wokeWorkbench
 }
 
-func (h *remoteDesktopHost) Msg() locales.Messages                { return h.a.msg() }
-func (h *remoteDesktopHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
-func (h *remoteDesktopHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *remoteDesktopHost) MaxFPS() int                          { return h.a.prefs.RemoteDesktop.MaxFPS }
+func (h *remoteDesktopHost) Tx() locales.Messages    { return h.a.tx() }
+func (h *remoteDesktopHost) EffectiveLocale() string { return h.a.currentLocale() }
+func (h *remoteDesktopHost) MaxFPS() int             { return h.a.prefs.RemoteDesktop.MaxFPS }
 func (h *remoteDesktopHost) SetMaxFPS(fps int) {
 	h.a.prefs.RemoteDesktop.MaxFPS = fps
 	h.a.preferencesChanged()
@@ -484,11 +456,11 @@ func (h *remoteDesktopHost) RemoveQuickInput(id string) {
 	h.a.preferencesChanged()
 }
 func (h *remoteDesktopHost) PickPhotos(receive func([]string)) {
-	h.a.pickPhotos(h.a.msg().RemoteDesktopPhoneSend(), receive)
+	h.a.pickPhotos(h.a.tx().RemoteDesktopPhoneSend(), receive)
 }
 
 func (h *remoteDesktopHost) PickFiles(receive func([]string)) {
-	h.a.pickFiles(h.a.msg().RemoteDesktopPhoneSend(), receive)
+	h.a.pickFiles(h.a.tx().RemoteDesktopPhoneSend(), receive)
 }
 
 func (h *remoteDesktopHost) RemoteKeys(app string) ([]kongproto.RemoteKey, bool) {

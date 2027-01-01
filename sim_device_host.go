@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -106,7 +107,7 @@ func (h *profileSyncHost) OnLocalNodeConfigUpdated(nc kongproto.NodeConfig) {
 	gateway.ApplyLocalNodeConfigToPrefs(&h.a.prefs, nc)
 }
 func (h *profileSyncHost) InvalidateSettingsAndAllWindows() {
-	h.a.invalidateSettingsViews()
+	h.a.invalidateAllWindows()
 	h.a.invalidateAllWindows()
 }
 func (h *profileSyncHost) OnMeshProfileAppliedLive(_ kongproto.MeshProfile) {
@@ -141,15 +142,6 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	a.profileSync().ApplyServerLive(mp)
 }
 
-func (a *app) invalidateSettingsViews() {
-	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
-		a.winLifecycle.settingsWin.Invalidate()
-	}
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
-	}
-}
-
 type simDeviceHost struct {
 	a *app
 }
@@ -163,10 +155,8 @@ func (h *simDeviceHost) AutoShowFloatingPreview() bool {
 	}
 	return *h.a.prefs.Interface.AutoShowFloatingDevicePreview
 }
-func (h *simDeviceHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
-func (h *simDeviceHost) MonoFontFamily() string            { return h.a.monoFontFamily() }
-func (h *simDeviceHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *simDeviceHost) Msg() locales.Messages             { return h.a.msg() }
+func (h *simDeviceHost) MonoFontFamily() string { return h.a.monoFontFamily() }
+func (h *simDeviceHost) Tx() locales.Messages   { return h.a.tx() }
 func (h *simDeviceHost) ChatTones(t *ui.Theme, p kit.Palette) simdevices.ChatTones {
 	tones := h.a.agentChatTones(t, p)
 	return simdevices.ChatTones{Secondary: tones.Secondary, Tertiary: tones.Tertiary}
@@ -278,7 +268,7 @@ func (h *simDeviceHost) ReconcileClosedSession(
 			if ownerThread == threadID || !deviceRemaining {
 				detach(dv)
 				dv.DeviceTarget = nil
-				surf.Title = h.a.msg().RpSurfaceDevice()
+				surf.Title = h.a.tx().RpSurfaceDevice()
 			}
 		}
 	}
@@ -316,10 +306,9 @@ func (h *simDeviceHost) OpenMobileDevicesOn(serverID string) {
 // Theme & typography surface delegation to internal/ui/settings and internal/ui/kit.
 
 func (a *app) invalidateThemeCache() {
-	if a == nil {
-		return
+	if a != nil {
+		a.subsystems.themes.Invalidate()
 	}
-	a.subsystems.themes.Invalidate()
 }
 
 func (a *app) themeEditorOpen() bool {
@@ -338,11 +327,11 @@ func (a *app) themePaletteWithPreview(dark bool, p kit.Palette, preview bool) ki
 	return a.subsystems.themes.PaletteWithPreview(a.prefs.Themes, &a.settings.ThemeEditor, dark, p, preview)
 }
 
-func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
+func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (s.Color, float32) {
 	return kit.SidebarEdgeColor(a.material, dark, p)
 }
 
-func (a *app) mainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
+func (a *app) mainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected s.Color) {
 	return kit.MainSurfaces(a.material, a.wsCtrl().IsDesktopPlatform(), t, p)
 }
 
@@ -350,18 +339,11 @@ func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(a.material, t, p)
 }
 
-func (a *app) isOverdriveMotion(c *ui.Context) bool {
-	if a == nil || a.agentMotionDisabled(c) {
-		return false
-	}
-	return kit.MotionMode(a.motion) == kit.MotionOverdrive
-}
-
-func (a *app) hd2dEnergyScale(c *ui.Context) float32 {
+func (a *app) hd2dEnergyScale() float32 {
 	if a == nil {
 		return 0
 	}
-	return kit.HD2DEnergyScale(kit.MotionMode(a.motion), a.agentMotionDisabled(c))
+	return kit.HD2DEnergyScale(kit.MotionMode(a.motion), a.agentMotionDisabled())
 }
 
 func (a *app) uiFontFamily() string {
@@ -482,13 +464,11 @@ type markdownHost struct {
 	a *app
 }
 
-func (h *markdownHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *markdownHost) Msg() locales.Messages                   { return h.a.msg() }
-func (h *markdownHost) Language() string                        { return h.a.prefs.Interface.Language }
-func (h *markdownHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
-func (h *markdownHost) RuntimeReady() bool                      { return h.a.winLifecycle.runtimeReady }
-func (h *markdownHost) InvalidateAllWindows()                   { h.a.invalidateAllWindows() }
-func (h *markdownHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
+func (h *markdownHost) Tx() locales.Messages          { return h.a.tx() }
+func (h *markdownHost) Language() string              { return h.a.prefs.Interface.Language }
+func (h *markdownHost) Viewport() kit.ViewportProfile { return h.a.viewport }
+func (h *markdownHost) RuntimeReady() bool            { return h.a.winLifecycle.runtimeReady }
+func (h *markdownHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
 func (h *markdownHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, base)
 }
@@ -516,7 +496,7 @@ func (h *markdownHost) CanOpenInLocalHostShell(sid string) bool {
 func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
 	return h.a.stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand)
 }
-func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *markdownui.ImageThumb {
+func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) markdownui.ImageThumb {
 	thumb := h.a.toolCards().LoadMarkdownImage(serverID, baseDir, rawDest)
 	if thumb == nil {
 		// A file on a computer that is not connected failed; an address this
@@ -524,22 +504,22 @@ func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *mar
 		sid := normalizeServerID(serverID)
 		if !h.a.gwMgr().HasControlBackendFor(sid) &&
 			len(resolveMarkdownImageCandidatesForFS(rawDest, baseDir, h.a.gwMgr().UsesGatewayFS(sid))) > 0 {
-			return &markdownui.ImageThumb{Failure: kit.ImageFailureUnreachable}
+			return markdownui.ImageThumb{Failure: kit.ImageFailureUnreachable}
 		}
-		return nil
+		return markdownui.ImageThumb{}
 	}
 	return markdownThumb(thumb)
 }
-func (h *markdownHost) LoadWebPicture(address string) *markdownui.ImageThumb {
+func (h *markdownHost) LoadWebPicture(address string) markdownui.ImageThumb {
 	return markdownThumb(h.a.toolCards().LoadWebPicture(address))
 }
 func (h *markdownHost) RetryWebPicture(address string) { h.a.toolCards().RetryWebPicture(address) }
 
-func markdownThumb(thumb *chat.AgentThumbEntry) *markdownui.ImageThumb {
+func markdownThumb(thumb *chat.AgentThumbEntry) markdownui.ImageThumb {
 	if thumb == nil {
-		return nil
+		return markdownui.ImageThumb{}
 	}
-	return &markdownui.ImageThumb{
+	return markdownui.ImageThumb{
 		Src:     thumb.Src,
 		OK:      thumb.OK,
 		Loading: thumb.Loading,
@@ -553,7 +533,7 @@ func (h *markdownHost) RetryMarkdownImage(serverID, baseDir, rawDest string) {
 func (h *markdownHost) OpenImagePreview(images []markdownui.PreviewImage, index int) {
 	h.a.openImagePreviewSet(len(images), index, func(i int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
 		thumb := images[i].Load()
-		if thumb == nil {
+		if thumb == (markdownui.ImageThumb{}) {
 			return mediaui.ImagePreviewOpenOpts{}, mediaui.PictureUnavailable
 		}
 		if thumb.Loading {
@@ -813,8 +793,8 @@ func (h *worktreeHost) PaneBranches(blockID, rootPath string) worktreeui.BranchL
 	}
 	return out
 }
-func (h *worktreeHost) OpenBranchesPopover(c *ui.Context, blockID string) {
-	h.a.threadDetails().OpenWorkspacePopover(c, blockID, "branches")
+func (h *worktreeHost) OpenBranchesPopover(blockID string) {
+	h.a.threadDetails().OpenWorkspacePopover(blockID, "branches")
 }
 func (h *worktreeHost) LoadBranches(blockID, rootPath string) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
@@ -833,7 +813,7 @@ func (h *worktreeHost) OnCheckoutPRResult(blockID, _ string, branch, _ string, e
 			cur.wsGitA.BranchesErr = ""
 			cur.wsGitA.BranchQuery = ""
 			cur.closeAllTDMenus()
-			h.a.shell().QueueToast("success", h.a.msg().WorkspaceBranchSwitchedTitle(), branch)
+			h.a.shell().QueueToast("success", h.a.tx().WorkspaceBranchSwitchedTitle(), branch)
 		}
 	}
 }
@@ -910,32 +890,14 @@ func (h *worktreeHost) EndSettingsFetch() { h.a.settings.Worktrees.Loading = fal
 func (h *worktreeHost) SyncHydratedWorktreeDraft(serverID string, settings agentproto.WorktreeSettings) {
 	h.a.settings.SyncHydratedWorktreeDraft(serverID, settings)
 }
-func (h *worktreeHost) RunOnMain(fn func())                { mygo.RunOnMain(fn) }
-func (h *worktreeHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
-func (h *worktreeHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
-func (h *worktreeHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *worktreeHost) Msg() locales.Messages              { return h.a.msg() }
+func (h *worktreeHost) RunOnMain(fn func())    { mygo.RunOnMain(fn) }
+func (h *worktreeHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 func (h *worktreeHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }
 func (h *worktreeHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
-func (h *worktreeHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, desktopMaxW float32) bool {
-	sheet, _ := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, desktopMaxW)
-	return sheet
-}
-func (h *worktreeHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts worktreeui.AdaptivePanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         opts.Sheet,
-		BorderColor:   opts.BorderColor,
-		DesktopRadius: opts.DesktopRadius,
-		TopPad:        opts.TopPad,
-		HorizPad:      opts.HorizPad,
-		BottomPad:     opts.BottomPad,
-	})
-}
-func (h *worktreeHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
-func (h *worktreeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *worktreeHost) InvalidateAllWindows()     { h.a.invalidateAllWindows() }
+
+func (h *worktreeHost) Tx() locales.Messages { return h.a.tx() }
 
 var _ worktreeui.Host = (*worktreeHost)(nil)

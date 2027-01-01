@@ -139,24 +139,14 @@ func IsFinishedSubagentStatus(status string) bool {
 	}
 }
 
-func (ctrl *Controller) chatPaneDimensions(c *ui.Context, blk BlockRef, st PaneState, paneW float32) (float32, float32) {
+func (ctrl *Controller) chatPaneDimensions(blk BlockRef, st PaneState, paneW float32) (float32, float32) {
 	w := paneW
-	if w <= 0 && blk.LastBounds.W > 0 {
-		w = blk.LastBounds.W
+	if w <= 0 {
+		w = ctrl.host.EstimatedCanvasWidth()
 	}
-	if w <= 0 && c != nil {
-		w = ctrl.host.EstimatedCanvasWidth(c)
-	}
-	var h float32
-	if st.Layout != nil && st.Layout.ChatPaneBounds.H > 0 {
-		h = st.Layout.ChatPaneBounds.H
-	} else if blk.LastBounds.H > 0 {
-		h = max(0, blk.LastBounds.H-36)
-	} else if c != nil {
-		_, winH := c.Size()
-		if winH > 0 {
-			h = max(0, winH-72)
-		}
+	h := st.Layout.ChatPane.Get().Height
+	if h <= 0 {
+		h = max(0, ui.Current().Size().Get().Height-72)
 	}
 	kbOpen, usableH, imeH, _ := ctrl.host.ViewportKeyboardState()
 	if kbOpen && usableH > 0 {
@@ -170,30 +160,27 @@ func (ctrl *Controller) chatPaneDimensions(c *ui.Context, blk BlockRef, st PaneS
 
 // ResolveInlinePlacement checks viewport and block constraints and returns inline placement when permitted.
 func (ctrl *Controller) ResolveInlinePlacement(
-	c *ui.Context, blk BlockRef, st PaneState, paneW float32,
+	blk BlockRef, st PaneState, paneW float32,
 ) (CardPlacement, bool) {
-	if ctrl.host == nil || !ctrl.host.CanShowThreadDetails(blk.ID) || ctrl.host.IsCompactOrPhoneWorkspace() {
-		return CardPlacement{}, false
-	}
-	if c != nil && kit.IsPhoneWorkspace(c) {
+	if ctrl.host == nil || !ctrl.host.CanShowThreadDetails(blk.ID) || ctrl.host.IsCompactOrPhoneWorkspace() || kit.IsPhoneWorkspace() {
 		return CardPlacement{}, false
 	}
 	kbOpen, _, _, _ := ctrl.host.ViewportKeyboardState()
-	if kbOpen && (!ctrl.host.IsDesktopPlatform() || (c != nil && ctrl.host.UseTouchUI(c))) {
+	if kbOpen && (!ctrl.host.IsDesktopPlatform() || kit.UsesTouchControls()) {
 		return CardPlacement{}, false
 	}
-	w, h := ctrl.chatPaneDimensions(c, blk, st, paneW)
+	w, h := ctrl.chatPaneDimensions(blk, st, paneW)
 	return ResolveCardLayout(w, h, ChatLanePadding, MinChatWidth, 0)
 }
 
 // ResolveChatLane resolves horizontal clearance and insets for the chat timeline and composer.
 func (ctrl *Controller) ResolveChatLane(
-	c *ui.Context, blk BlockRef, st PaneState, paneW, sidePad, maxChatW float32,
+	blk BlockRef, st PaneState, paneW, sidePad, maxChatW float32,
 ) ChatCanvasLane {
-	w, _ := ctrl.chatPaneDimensions(c, blk, st, paneW)
+	w, _ := ctrl.chatPaneDimensions(blk, st, paneW)
 	var inlineCard *CardPlacement
 	if ctrl.host != nil && ctrl.host.ThreadDetailsOpen() {
-		if placement, ok := ctrl.ResolveInlinePlacement(c, blk, st, w); ok {
+		if placement, ok := ctrl.ResolveInlinePlacement(blk, st, w); ok {
 			inlineCard = &placement
 		}
 	}

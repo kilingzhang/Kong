@@ -3,8 +3,6 @@ package explorer
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
 )
@@ -45,7 +43,7 @@ func (ex *Controller) openSystemPath(targetPath string, isDir bool) {
 	}
 	ep := ex.ensureExplorerPane(blockID)
 	ep.split.previewDisabled = false
-	ep.ensureSplitFrames = 2
+	ep.ensureSplit, ep.splitAsked = true, time.Time{}
 	if ep.root != root || ep.serverID != kit.LocalServerID {
 		ep.serverID = kit.LocalServerID
 		ep.reset(root)
@@ -57,9 +55,8 @@ func (ex *Controller) openSystemPath(targetPath string, isDir bool) {
 	if isDir {
 		ep.openTabOnNarrow = ""
 		ep.pendingRevealPath = ""
-		ep.selected = -1
+		ep.selected = ""
 		ep.previewSelPath = ""
-		ep.list = ui.ListState{}
 		ex.host.SetExplorerSelectedPath(blockID, "")
 		ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
 	} else {
@@ -67,7 +64,7 @@ func (ex *Controller) openSystemPath(targetPath string, isDir bool) {
 		ep.openTabOnNarrow = clean
 		target := kit.FilePreviewTarget{Path: clean, ServerID: kit.LocalServerID}
 		ex.OpenPreviewTarget(inlinePreviewBlockID(blockID), target, root)
-		if ex.host.IsCompactViewport() || ex.host.IsPhoneWorkspace() {
+		if ex.host.ShowsOnePage() {
 			ep.openTabOnNarrow = ""
 			ex.host.OpenFileInRightPanel(rpID, root, target)
 		}

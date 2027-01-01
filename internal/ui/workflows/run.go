@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -217,7 +218,7 @@ func (k *ink) stripLine(n *node, strip ui.Rect, z float32, state string, near, d
 	left, room := strip.X+10*z, strip.W-20*z
 	top := strip.Y + 13*z - size*.66
 	cy := strip.Y + 13*z
-	write := func(word string, col ui.Color, font string) {
+	write := func(word string, col style.Color, font string) {
 		k.textf(left, top, k.fit(word, size, kit.WeightRegular, font, room), size, kit.WeightRegular, col, font)
 	}
 	marked := func() { left, room = left+15*z, room-15*z }
@@ -600,9 +601,9 @@ func (k *ink) runBar() {
 		top = k.y(n.y+n.h) + 16*k.kz - (1-a)*5*u
 		box.Y = top
 	}
-	p.Shadow(box, 12*u, 0, 5*u, 16*u, 0, ui.RGBA(15, 18, 30, .15*a))
+	p.Shadow(box, 12*u, 0, 5*u, 16*u, 0, style.RGBA(15, 18, 30, .15*a))
 	p.Fill(box, d.p.SurfaceRaised.Alpha(a), 12*u)
-	p.Stroke(box, d.p.Text.Alpha(.12*a), 12*u, .75)
+	p.Border(box, d.p.Text.Alpha(.12*a), .75, 12*u)
 	cx := left + 4*u
 	for i, t := range acts {
 		cell := ui.Rect{X: cx, Y: top + 4*u, W: widths[i], H: bh - 8*u}

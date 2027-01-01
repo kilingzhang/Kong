@@ -90,11 +90,9 @@ type Controller struct {
 	AutoResolvedBase    string
 	AutoResolvedModel   string
 	AgentsMenuOpen      bool
-	InFlightItems       map[string]bool
 	InFlightRequests    map[string]time.Time
 	PendingUserOrig     map[string]string
 	CacheState          CacheUIState
-	replies             map[string]*replyState
 	DispatchMain        func(func())
 }
 

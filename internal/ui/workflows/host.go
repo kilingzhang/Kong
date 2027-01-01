@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -87,14 +88,14 @@ type Actions interface {
 	LoadAgents(serverID string)
 	// Agents are the agents that are installed on a computer.
 	Agents(serverID string) []string
-	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
+	RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts)
 	// ModelWords are the model and the effort of an agent on a computer, as
 	// the user knows them.
 	ModelWords(serverID string, a agentproto.FlowAgent) string
 	// AttachMenu opens a menu under a button, and AttachContextMenu one for a
 	// press with the other button, or a long one with a finger.
-	AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)
-	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	AttachMenu(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	AttachContextMenu(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
 }
 
 // Surfaces are the app's look and its shared parts.
@@ -103,15 +104,12 @@ type Surfaces interface {
 	Material() int
 	Motion() int
 	MonoFontFamily() string
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, width float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	// RenderText draws what an agent wrote, in Markdown.
-	RenderText(c *ui.Context, source string, tone ui.Color)
+	RenderText(source string, tone s.Color)
 	// Picture reads a picture on one of the user's computers, and
 	// OpenPictures shows it large among those it was shown with.
 	Picture(ref PictureRef) kit.Picture
 	OpenPictures(refs []PictureRef, index int)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 }
 
 // Device is a computer that keeps runs and Workflows.
@@ -136,22 +134,23 @@ type Args struct {
 	Theme   *ui.Theme
 	Palette kit.Palette
 	Tx      locales.Messages
-	// W and H are the room the part has.
-	W, H float32
+	// W and H are the room the part has now.
+	W, H func() float32
 }
 
 // PageArgs describe the page in the window.
 type PageArgs struct {
 	Args
-	// HeaderH is the height of the strip at the top. The window's own buttons
-	// take Left and Right of it. Lead draws the button that opens the sidebar
-	// of a narrow window, where there is one.
-	HeaderH, Left, Right float32
+	// HeaderH is the height of the strip at the top, 0 under a bar that has the
+	// title. The window's own buttons take Left and Right of it. Lead draws the
+	// button that opens the sidebar of a narrow window, where there is one.
+	HeaderH, Left, Right func() float32
 	Lead                 func()
 	// Drag lets the strip move the window.
 	Drag bool
 	// Surface is the colour under the list, Back the one under the page.
-	Surface, Back ui.Color
+	Surface s.Color
+	Back    func() s.Color
 	// Phone says the page is a screen of a phone: one run or one Workflow, as
 	// its small map and its nodes in a list. The list is a page of the Tasks
 	// tab there.
@@ -174,8 +173,8 @@ type Controller struct {
 	// at is what the page shows.
 	at shown
 	// board is the canvas of what the page shows, made again when that is
-	// another thing.
-	board *board
+	// another thing, and shows the same once there is something to draw.
+	board, shows *board
 	// asides are the canvases that were left with a change whose place the
 	// user has not said, and next is what shows once what shows is gone.
 	asides map[shown]*board
@@ -189,29 +188,22 @@ type Controller struct {
 	dropping shown
 	// openMenu is the menu of the page that is open, innerMenu the one of the
 	// list while that is open as a menu, and rightMenu the one of a row at the
-	// pointer. menuAt is the line that the keys or the pointer are on, and
-	// menuOf what the page showed when the list opened as a menu. alone says
-	// that the list has no room beside the canvas, and phone that the page is a
-	// screen of a phone.
+	// pointer. menuOf is what the page showed when the list opened as a menu.
+	// alone says that the list has no room beside the canvas, and phone that the
+	// page is a screen of a phone.
 	openMenu     string
 	innerMenu    string
 	rightMenu    string
-	menuAt       int
 	menuOf       shown
 	alone, phone bool
-	// name is the field with the name of the Workflow that shows, and naming
-	// asks for the caret in it.
-	name   ui.Handle
+	// naming asks for the caret in the field with the name of the Workflow that
+	// shows.
 	naming bool
 	// warmed says the layout library was told to load, and screen that a
 	// phone shows a run or a Workflow as a screen of its own.
 	warmed, screen bool
-	// fields are the texts under the fields of the page, and frame counts
-	// how often the page was drawn.
-	// agents are the agents of nodes in their pickers.
+	// fields are the texts under the fields that show.
 	fields map[string]*field
-	agents map[string]*agentDraft
-	frame  uint64
 	// parts are the canvases of the runs that their owners show as a small
 	// map and a list, and asks what the user did with the questions of runs
 	// and has not sent, both by run. handed is the Workflow that was started
@@ -239,7 +231,7 @@ type Controller struct {
 
 // New returns a Controller backed by host.
 func New(host Host) *Controller {
-	return &Controller{host: host, now: time.Now, fields: map[string]*field{}, agents: map[string]*agentDraft{}, offers: map[agentchat.FlowPlace]*offerList{}, carries: map[shown]*carried{}}
+	return &Controller{host: host, now: time.Now, fields: map[string]*field{}, offers: map[agentchat.FlowPlace]*offerList{}, carries: map[shown]*carried{}}
 }
 
 func (ctl *Controller) flows() *agentchat.FlowsController { return ctl.host.Flows() }

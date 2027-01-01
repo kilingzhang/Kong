@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
+	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -47,14 +49,6 @@ func TestHookTraceStepLabelsAndPopoverUI(t *testing.T) {
 	lbl, ok := agentTraceStepLabel(tx, projRoot, hookItem)
 	if !ok || lbl != tx.AgentStepHookDoneFmt("preToolUse") {
 		t.Fatalf("agentTraceStepLabel = (%q, %v), want %q", lbl, ok, tx.AgentStepHookDoneFmt("preToolUse"))
-	}
-	mono, ok := agentTraceStepMonoTarget(projRoot, hookItem)
-	if !ok || mono != ".codex/hooks.json" {
-		t.Fatalf("agentTraceStepMonoTarget = (%q, %v), want .codex/hooks.json", mono, ok)
-	}
-	legacyHook := &AgentRenderItem{Kind: "hook", Source: "hook_run"}
-	if legacyMono, _ := agentTraceStepMonoTarget(projRoot, legacyHook); legacyMono != "" {
-		t.Fatalf("legacy hook_run source leaked as mono target: %q", legacyMono)
 	}
 
 	pv := ctrl.State.EnsurePaneView(blk.ID)
@@ -99,23 +93,24 @@ func TestHookTraceStepLabelsAndPopoverUI(t *testing.T) {
 
 	renderDir := os.Getenv("KONG_RENDER_DIR")
 	// 1. Verify failed hook trace step card & review action button without popover overlap.
-	ttCard := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		ct := kit.AgentCardColors(0, tTheme, p, tones, p.Accent)
-		prep, ok := ctrl.PrepareAgentTraceStepCard(c, AgentTraceCardRenderCtx{
-			Palette: p, Tones: tones, CardPalette: ct, Tx: tx,
-		}, blk.ID, projRoot, hookItem)
+	ttCard := ui.NewTesterWith(func() {
+		cp := testPane(ctrl, blk, 560)
+		prep, ok := ctrl.PrepareAgentTraceStepCard(toolcards.TraceStepCardArgs{
+			MarkdownOptsArgs: toolcards.MarkdownOptsArgs{
+				P: cp.P, Tones: cp.Tones, CardPalette: kit.AgentCardColors(0, cp.T, cp.P, cp.Tones, cp.P.Accent), Tx: cp.Tx, BlockID: blk.ID, ProjectRoot: projRoot,
+			},
+			Item: ToToolCardItem(hookItem),
+		})
 		if !ok || prep.RenderBody == nil {
 			t.Fatalf("expected hook card prep")
 		}
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			ui.Column(c).FillWidth().Radius(12).Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(cp.P.Canvas), s.Padding(16)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Radius(12), s.Background(cp.Tones.CardBg), s.BorderWidth(0.5), s.BorderColor(cp.Tones.CardBorder)).Children(func() {
 				prep.RenderBody(false)
 			})
 		})
 	}, 560, 140, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(ttCard.Close)
 	ttCard.Frame()
 
 	for _, want := range []string{
@@ -128,18 +123,16 @@ func TestHookTraceStepLabelsAndPopoverUI(t *testing.T) {
 	}
 
 	// 2. Verify /hooks popover attached above bottom composer anchor.
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		anchor := ui.Box(c.Key("anchor")).Size(420, 44).Background(p.SurfaceSubtle)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Justify(ui.End).Children(func() {
+	tt := ui.NewTesterWith(func() {
+		b := newComposer(testPane(ctrl, blk, 640), false)
+		b.now.Agent = agentproto.EngineCodex
+		anchor := ui.Box().Key("anchor").Style(s.Width(420), s.Height(44), s.Background(b.P.SurfaceSubtle))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(b.P.Canvas), s.Padding(16), s.Justify(s.End)).Children(func() {
 			anchor.Children(func() {})
-			ctrl.renderAgentHooksPopover(c, AgentComposerDeckArgs{
-				T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
-			}, gateway.LocalServerID, anchor)
+			b.hooksPopover(anchor)
 		})
 	}, 520, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	for _, want := range []string{
@@ -253,19 +246,17 @@ func TestDesktopHooksPopoverRenders11HooksScrollableAndStates(t *testing.T) {
 		},
 	}
 
-	tx := locales.In("zh-Hans")
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(0, tTheme, p)
-		anchor := ui.Box(c.Key("anchor")).Size(640, 48).Background(p.SurfaceSubtle)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(24).Justify(ui.End).Children(func() {
+	tx := locales.In("en")
+	tt := ui.NewTesterWith(func() {
+		b := newComposer(testPane(ctrl, blk, 640), false)
+		b.now.Agent = agentproto.EngineCodex
+		anchor := ui.Box().Key("anchor").Style(s.Width(640), s.Height(48), s.Background(b.P.SurfaceSubtle))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(b.P.Canvas), s.Padding(24), s.Justify(s.End)).Children(func() {
 			anchor.Children(func() {})
-			ctrl.renderAgentHooksPopover(c, AgentComposerDeckArgs{
-				T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
-			}, gateway.LocalServerID, anchor)
+			b.hooksPopover(anchor)
 		})
 	}, 960, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	for _, want := range []string{
@@ -293,11 +284,13 @@ func TestDesktopHooksPopoverRenders11HooksScrollableAndStates(t *testing.T) {
 	// Verify error, empty, and loading states cleanly render without panic.
 	st.Result = agentproto.HooksListResult{Driver: agentproto.EngineCodex}
 	st.Err = "hooks/list unsupported"
+	tells()
 	tt.Frame()
 	if !tt.HasText("hooks/list unsupported") || tt.HasText(tx.AgentHooksEmpty()) {
 		t.Fatalf("expected error without false empty label, texts=%v", tt.Texts())
 	}
 	st.Err = ""
+	tells()
 	tt.Frame()
 	if !tt.HasText(tx.AgentHooksEmpty()) {
 		t.Fatalf("expected empty message when no error, texts=%v", tt.Texts())
@@ -305,6 +298,7 @@ func TestDesktopHooksPopoverRenders11HooksScrollableAndStates(t *testing.T) {
 	st.Err = ""
 	st.Loaded = false
 	st.Loading = true
+	tells()
 	tt.Frame()
 	if !tt.HasText(tx.AgentHooksLoading()) {
 		t.Fatalf("expected loading message, texts=%v", tt.Texts())

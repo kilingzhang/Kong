@@ -1,93 +1,92 @@
 package settings
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 // renderBotMail is the mailboxes a computer follows for the user's bot.
-func (s *Controller) renderBotMail(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, target string, first bool) {
-	st := &s.Bots.Inbox
-	kit.SettingsHeadingRow(c, p, tx.BotsMail(), func() {
-		ui.Box(c).Grow(1)
-		kit.SettingsHeaderActionButton(c, "bots-mail-add", p, tx.BotsMailAdd()).OnClick(func() { st.form = &botMailForm{} })
+func (s *page) renderBotMail(p kit.Palette, card style.Color, first bool) {
+	tx, st := s.host.Tx(), &s.Bots.Inbox
+	kit.SettingsHeadingRow(p, tx.BotsMail(), func() {
+		ui.Box().Style(style.Grow(1))
+		kit.SettingsHeaderActionButton("bots-mail-add", p, tx.BotsMailAdd()).OnClick(func() { st.form = &botMailForm{} })
 	}, first)
-	kit.SettingsCard(c, card, func() {
-		if len(st.info.Mail) > 0 {
-			kit.SettingsRow(c, p, tx.BotsMailSwitch(), tx.BotsMailSwitchNote(), func() {
-				on := !st.info.MailOff
-				kit.SettingsSwitchKeyed(c.Key("bots-mail-on"), &on).Label(tx.BotsMailSwitch()).OnChange(func() {
-					off := !on
-					s.setBotInbox(tx, target, func(x *agentproto.InboxSettings) { x.MailOff = off }, agentproto.InboxSetInput{MailOff: &off})
-				})
+	any := func() bool { return len(st.info.Mail) > 0 }
+	adds := func() bool { return st.form != nil && st.form.ID == "" }
+	kit.SettingsCard(card, func() {
+		live.Show(any, func() {
+			toggleRow(p, "bots-mail-on", tx.BotsMailSwitch(), tx.BotsMailSwitchNote(), func() bool { return !st.info.MailOff }, func(on bool) {
+				off := !on
+				s.setBotInbox(func(x *agentproto.InboxSettings) { x.MailOff = off }, agentproto.InboxSetInput{MailOff: &off})
 			})
-		}
-		for _, a := range st.info.Mail {
-			kit.SettingsRule(c, p)
-			if st.form != nil && st.form.ID == a.ID {
-				s.renderBotMailForm(c, p, tx, target)
-				continue
-			}
-			s.renderBotMailbox(c, p, tx, target, a)
-		}
-		switch {
-		case st.form != nil && st.form.ID == "":
-			if len(st.info.Mail) > 0 {
-				kit.SettingsRule(c, p)
-			}
-			s.renderBotMailForm(c, p, tx, target)
-		case len(st.info.Mail) == 0:
-			ui.Text(c, tx.BotsMailNone()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
-		}
+		})
+		live.Each(func() []agentproto.MailAccount { return st.info.Mail }, func(a agentproto.MailAccount) string { return a.ID }, func(id string, a func() agentproto.MailAccount) {
+			kit.SettingsRule(p)
+			live.Show(func() bool { return st.form != nil && st.form.ID == id }, func() { s.renderBotMailForm(p) }, func() { s.renderBotMailbox(p, id, a) })
+		})
+		live.Show(adds, func() {
+			live.Show(any, func() { kit.SettingsRule(p) })
+			s.renderBotMailForm(p)
+		})
+		live.Show(func() bool { return !adds() && !any() }, func() { emptyNote(p, tx.BotsMailNone()) })
 	})
 }
 
-func (s *Controller) renderBotMailbox(c *ui.Context, p kit.Palette, tx locales.Messages, target string, a agentproto.MailAccount) {
-	st := &s.Bots.Inbox
-	state, color := tx.BotsMailConnecting(), p.Muted
-	switch {
-	case st.info.MailOff:
-		state = tx.BotsMailPaused()
-	case a.State == agentproto.MailConnected:
-		state = tx.BotsMailConnected()
-	case a.State == agentproto.MailFailed:
-		state, color = tx.BotsMailFailed(a.Problem), p.Danger
-	}
-	ui.Row(c.Key("bots-mail-"+a.ID)).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, a.Address).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Text(c, state).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(color)
+func (s *page) renderBotMailbox(p kit.Palette, id string, a func() agentproto.MailAccount) {
+	tx, st := s.host.Tx(), &s.Bots.Inbox
+	state, color := live.Two(func() (string, style.Color) {
+		a := a()
+		switch {
+		case st.info.MailOff:
+			return tx.BotsMailPaused(), p.Muted
+		case a.State == agentproto.MailConnected:
+			return tx.BotsMailConnected(), p.Muted
+		case a.State == agentproto.MailFailed:
+			return tx.BotsMailFailed(a.Problem), p.Danger
+		}
+		return tx.BotsMailConnecting(), p.Muted
+	})
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(9, 0), style.Gap(10)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(live.Of(func() string { return a().Address })).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.SingleLine(true))
+			ui.Text(state).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.4), style.TextColor(color))
 		})
-		kit.SettingsButton(c, "bots-mail-edit-"+a.ID, p, tx.BotsMailEdit()).OnClick(func() {
-			f := &botMailForm{MailAccountInput: agentproto.MailAccountInput{MailAccount: a}, imapPort: portText(a.IMAPPort), smtpPort: portText(a.SMTPPort), provider: mailOther}
-			for _, o := range mailOffers() {
-				if o.IMAP == a.IMAPHost {
-					f.provider = o.ID
-				}
-			}
-			f.servers = f.provider == mailOther
-			st.form = f
-		})
-		kit.SettingsIconButton(c, "bots-mail-remove-"+a.ID, p, tx.BotsMailRemove()+" "+a.Address, kit.WSTrashIcon).Tooltip(tx.BotsMailRemove()).OnClick(func() {
-			s.host.OpenDeviceConfirmModal(tx.BotsMailRemoveTitle(a.Address), tx.BotsMailRemoveNote(), tx.BotsMailRemove(), func() {
-				st.busy++
-				s.host.Bots().RemoveMailboxAsync(target, a.ID, s.botInboxDone(tx, target, func() {}))
+		kit.SettingsButton("bots-mail-edit-"+id, p, tx.BotsMailEdit()).OnClick(func() { st.form = changeMailbox(a()) })
+		kit.SettingsIconButton("bots-mail-remove-"+id, p, tx.BotsMailRemove()+" "+live.Read(func() string { return a().Address }), kit.WSTrashIcon).Tooltip(tx.BotsMailRemove()).OnClick(func() {
+			s.host.OpenDeviceConfirmModal(tx.BotsMailRemoveTitle(a().Address), tx.BotsMailRemoveNote(), tx.BotsMailRemove(), func() {
+				s.host.Bots().RemoveMailboxAsync(s.target, id, s.botInboxDone(func() {}))
 			})
 		})
 	})
+}
+
+// changeMailbox is the form for a mailbox that is there.
+func changeMailbox(a agentproto.MailAccount) *botMailForm {
+	f := &botMailForm{MailAccountInput: agentproto.MailAccountInput{MailAccount: a}, imapPort: portText(a.IMAPPort), smtpPort: portText(a.SMTPPort), provider: mailOther}
+	for _, o := range mailOffers() {
+		if o.IMAP == a.IMAPHost {
+			f.provider = o.ID
+		}
+	}
+	f.servers = f.provider == mailOther
+	return f
 }
 
 // saveBotMailForm signs in to the mailbox. What was typed stays when the server
 // refuses it.
-func (s *Controller) saveBotMailForm(tx locales.Messages, target string) {
-	st := &s.Bots.Inbox
-	f := st.form
+func (s *page) saveBotMailForm(f *botMailForm) {
+	tx, st, target := s.host.Tx(), &s.Bots.Inbox, s.target
 	if st.saving || !f.ready() {
 		return
 	}
@@ -103,8 +102,7 @@ func (s *Controller) saveBotMailForm(tx locales.Messages, target string) {
 	}
 	f.IMAPPort, f.SMTPPort = ports[0], ports[1]
 	if o, ok := mailOffer(f.provider); ok && f.ID == "" {
-		_, domain, _ := strings.Cut(strings.ToLower(strings.TrimSpace(f.Address)), "@")
-		if !slices.Contains(o.Domains, domain) && (o.ID == "gmail" || o.ID == "icloud") {
+		if !slices.Contains(o.Domains, f.domain()) && (o.ID == "gmail" || o.ID == "icloud") {
 			f.IMAPHost, f.SMTPHost = o.IMAP, o.SMTP // an address of the user's own there
 		}
 	}
@@ -123,6 +121,12 @@ func (s *Controller) saveBotMailForm(tx locales.Messages, target string) {
 		}
 		s.takeBotInbox(info)
 	})
+}
+
+// domain is what comes after the @ of the address as typed.
+func (f *botMailForm) domain() string {
+	_, domain, _ := strings.Cut(strings.ToLower(strings.TrimSpace(f.Address)), "@")
+	return domain
 }
 
 func portText(n int) string {
@@ -168,115 +172,119 @@ func mailSteps(tx locales.Messages, id string) (password, how string) {
 }
 
 // renderBotMailPick asks which mail service the new mailbox is at.
-func (s *Controller) renderBotMailPick(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.Bots.Inbox
-	ui.Column(c.Key("bots-mail-pick")).FillWidth().MinWidth(0).Padding(12, 0).Gap(12).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, tx.BotsMailPick()).FontSize(kit.FontBody).TextColor(p.Text)
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().Children(func() {
+func (s *page) renderBotMailPick(p kit.Palette, f *botMailForm) {
+	tx, st := s.host.Tx(), &s.Bots.Inbox
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(12, 0), style.Gap(12), style.Align(style.Start)).Children(func() {
+		ui.Text(tx.BotsMailPick()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Wrap(true)).Children(func() {
 			choice := func(id, name string) {
-				b := ui.ButtonBase(c.Key("bots-mail-pick-"+id)).Row().MinHeight(44).Padding(6, 14, 6, 8).Gap(9).Radius(10).AlignItems(ui.Center).Border(1, p.Border).Label(name)
-				if b.Pressed() {
-					b.Background(p.Pressed)
-				} else if kit.TouchHover(c, b) {
-					b.Background(p.Hover)
-				}
-				kit.ApplyHoverColorTransition(c, b)
+				b := ui.ButtonBase().Key("bots-mail-pick-"+id).Label(name).
+					Style(style.MinHeight(44), style.Padding(6, 14, 6, 8), style.Gap(9), style.Radius(10), style.BorderWidth(1), style.BorderColor(p.Border),
+						kit.Hovered(style.Background(p.Hover)), style.Pressed(style.Background(p.Pressed)))
+				kit.ApplyHoverColorTransition(b)
 				b.Children(func() {
-					kit.RenderAppTile(c, id, name, 28)
-					ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+					kit.RenderAppTile(id, name, 28)
+					ui.Text(name).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
 				})
-				b.OnClick(func() { st.form.provider = id })
+				b.OnClick(func() { f.provider = id })
 			}
 			for _, o := range mailOffers() {
 				choice(o.ID, o.Name)
 			}
 			choice(mailOther, tx.BotsMailOther())
 		})
-		kit.SettingsButton(c, "bots-mail-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
+		kit.SettingsButton("bots-mail-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
 	})
 }
 
-func (s *Controller) renderBotMailForm(c *ui.Context, p kit.Palette, tx locales.Messages, target string) {
+// renderBotMailForm is the form that is open.
+func (s *page) renderBotMailForm(p kit.Palette) {
 	st := &s.Bots.Inbox
-	f := st.form
-	if f.provider == "" {
-		s.renderBotMailPick(c, p, tx)
+	f := live.Which(func() *botMailForm { return st.form })
+	if f == nil {
 		return
 	}
+	live.From(func() string { return f.provider }, func(provider string) {
+		if provider == "" {
+			s.renderBotMailPick(p, f)
+			return
+		}
+		s.renderBotMailSignIn(p, f)
+	})
+}
+
+func (s *page) renderBotMailSignIn(p kit.Palette, f *botMailForm) {
+	c, tx, st := ui.Current(), s.host.Tx(), &s.Bots.Inbox
 	offer, known := mailOffer(f.provider)
 	password, how := mailSteps(tx, f.provider)
-	example := "you@example.com"
+	example, note := "you@example.com", tx.BotsMailPasswordNote()
 	if known {
-		example = "you@" + offer.Domains[0]
+		example, note = "you@"+offer.Domains[0], tx.BotsMailKept()
 	}
-	save := func() { s.saveBotMailForm(tx, target) }
-	field := func(label string, grow float32, content func()) {
-		ui.Column(c).FillWidth().Grow(grow).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-			content()
-		})
-	}
-	server := func(key, name string, host, port *string, hint, portHint string) {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-				field(name, 1, func() { kit.SettingsTextField(c, key, host, name, hint, 0).FillWidth() })
-			})
-			ui.Box(c).Width(76).Shrink(0).Children(func() {
-				label := tx.BotsMailPort()
-				field(label, 0, func() { kit.SettingsTextField(c, key+"-port", port, name+" "+label, portHint, 0).FillWidth() })
-			})
-		})
-	}
-	ui.Column(c.Key("bots-mail-form")).FillWidth().MinWidth(0).Padding(12, 0).Gap(12).Children(func() {
+	save := func() { s.saveBotMailForm(f) }
+	typed := func() { f.err = "" }
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(12, 0), style.Gap(12)).Children(func() {
 		if f.ID == "" {
-			field(tx.BotsMailAddress(), 0, func() {
-				kit.SettingsTextField(c, "bots-mail-address", &f.Address, tx.BotsMailAddress(), example, 0).FillWidth().AutoFocus().OnChange(func() { f.err = "" })
+			labeled(p, tx.BotsMailAddress(), func() {
+				kit.SettingsTextField("bots-mail-address", live.Field(func() *string { return &f.Address }), tx.BotsMailAddress(), example, 0).OnChange(typed).Style(style.Width(style.Fill)).AutoFocus()
 			})
 		} else {
-			ui.Text(c, f.Address).FontSize(kit.FontBody).TextColor(p.Text)
+			ui.Text(f.Address).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
 		}
 		if known {
-			ui.Column(c.Key("bots-mail-how")).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, how).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
-				kit.SettingsButton(c, "bots-mail-page", p, tx.BotsMailOpenPage()).OnClick(func() { c.Services().OpenURL(offer.PasswordPage) })
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Start)).Children(func() {
+				ui.Text(how).Style(style.FontSize(kit.FontBody), style.LineHeight(1.45), style.TextColor(p.Muted))
+				kit.SettingsButton("bots-mail-page", p, tx.BotsMailOpenPage()).OnClick(func() { c.OpenURL(offer.PasswordPage) })
 			})
 		}
-		field(password, 0, func() {
+		labeled(p, password, func() {
 			hint := ""
 			if f.ID != "" {
 				hint = tx.BotsMailPasswordKeep()
 			}
-			kit.SettingsTextField(c, "bots-mail-password", &f.Password, password, hint, 0).FillWidth().Password().OnChange(func() { f.err = "" }).OnSubmit(save)
-			note := tx.BotsMailPasswordNote()
-			if known {
-				note = tx.BotsMailKept()
-			}
-			ui.Text(c, note).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted)
+			kit.SettingsTextField("bots-mail-password", live.Field(func() *string { return &f.Password }), password, hint, 0).Password(true).OnChange(typed).OnSubmit(save).Style(style.Width(style.Fill))
+			ui.Text(note).Style(style.FontSize(kit.FontLabel), style.LineHeight(1.4), style.TextColor(p.Muted))
 		})
-		if f.servers {
-			_, domain, _ := strings.Cut(strings.ToLower(strings.TrimSpace(f.Address)), "@")
-			if domain == "" {
-				domain = "example.com"
-			}
-			server("bots-mail-imap", tx.BotsMailIncoming(), &f.IMAPHost, &f.imapPort, "imap."+domain, "993")
-			server("bots-mail-smtp", tx.BotsMailOutgoing(), &f.SMTPHost, &f.smtpPort, "smtp."+domain, "465")
-			field(tx.BotsMailUser(), 0, func() {
-				kit.SettingsTextField(c, "bots-mail-user", &f.User, tx.BotsMailUser(), tx.BotsMailUserHint(), 0).FillWidth()
+		live.Show(func() bool { return f.servers }, func() { s.renderBotMailServers(p, f) })
+		formProblem(p, func() string { return f.err })
+		ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+			kit.SettingsPrimaryButton("bots-mail-save", p, func() string {
+				if st.saving {
+					return tx.BotsMailSigningIn()
+				}
+				return tx.BotsMailSave()
+			}).Disabled(live.Of(func() bool { return st.saving || !f.ready() })).OnClick(save)
+			kit.SettingsButton("bots-mail-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
+			live.Show(func() bool { return !known && !f.servers }, func() {
+				kit.SettingsButton("bots-mail-servers", p, tx.BotsMailServers()).OnClick(func() { f.servers = true })
 			})
-		}
-		if f.err != "" {
-			ui.Text(c, f.err).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Danger)
-		}
-		label := tx.BotsMailSave()
-		if st.saving {
-			label = tx.BotsMailSigningIn()
-		}
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			kit.SettingsPrimaryButton(c, "bots-mail-save", p, label).Disabled(st.saving || !f.ready()).OnClick(save)
-			kit.SettingsButton(c, "bots-mail-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
-			if !known && !f.servers {
-				kit.SettingsButton(c, "bots-mail-servers", p, tx.BotsMailServers()).OnClick(func() { f.servers = true })
-			}
 		})
+	})
+}
+
+// renderBotMailServers are the fields for a mail service the page does not know.
+// They hint at what its address makes likely.
+func (s *page) renderBotMailServers(p kit.Palette, f *botMailForm) {
+	tx := s.host.Tx()
+	field := func(key, name string, text *string, hint func() string) {
+		kit.SettingsTextField(key, live.Field(func() *string { return text }), name, "", 0).Placeholder(live.Of(hint)).Style(style.Width(style.Fill))
+	}
+	server := func(key, name, at string, host, port *string, usual string) {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+				labeled(p, name, func() {
+					field(key, name, host, func() string { return at + "." + cmp.Or(f.domain(), "example.com") })
+				})
+			})
+			ui.Box().Style(style.Width(76), style.NoShrink(true)).Children(func() {
+				label := tx.BotsMailPort()
+				labeled(p, label, func() { field(key+"-port", name+" "+label, port, func() string { return usual }) })
+			})
+		})
+	}
+	server("bots-mail-imap", tx.BotsMailIncoming(), "imap", &f.IMAPHost, &f.imapPort, "993")
+	server("bots-mail-smtp", tx.BotsMailOutgoing(), "smtp", &f.SMTPHost, &f.smtpPort, "465")
+	labeled(p, tx.BotsMailUser(), func() {
+		field("bots-mail-user", tx.BotsMailUser(), &f.User, func() string { return tx.BotsMailUserHint() })
 	})
 }

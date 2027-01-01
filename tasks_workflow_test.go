@@ -42,7 +42,7 @@ func TestATaskIsHandedToAWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("no task to press; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	// A task that no Workflow works on offers one.
 	waitTasks(t, tt, "the offer", func() bool { return a.issuesUI().Shown() == "i1" && flowButtonShows(tt, tx.FlowHandOver()) })
 	if tt.HasText(tx.IssueWorking()) {
@@ -152,7 +152,7 @@ func TestPhoneTaskShowsItsWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("no task to press; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	waitTasks(t, tt, "the offer", func() bool { return a.issuesUI().Shown() == "i1" && flowButtonShows(tt, tx.FlowHandOver()) })
 	shotTasks(tt, "phone-task-offer")
 	clickNamed(t, tt, ui.RoleButton, tx.FlowHandOver())
@@ -202,7 +202,7 @@ func TestPhoneTaskShowsItsWorkflow(t *testing.T) {
 			open = n.Bounds // the last one is among what can be done with the node
 		}
 	}
-	tt.ClickAt(open.X+open.W/2, open.Y+open.H/2)
+	tt.ClickAt(ui.Point{X: open.X + open.W/2, Y: open.Y + open.H/2})
 	waitTasks(t, tt, "the chat of the node", func() bool { return !ws.NavA.PhoneOnSessionList && ws.EnsureLayout().Side() == "" })
 	clickNamed(t, tt, ui.RoleButton, tx.NavBack())
 	waitTasks(t, tt, "the run behind the chat", func() bool {
@@ -248,6 +248,7 @@ func TestPhoneRunSwipesBackToItsTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.flows().ForgetServers() // the window read the runs before there was one
 	f, ws := newPhoneFinger(a, 844), a.wsCtrl()
 	clickNamed(t, f.tt, ui.RoleTab, tx.IssuesTitle())
 	settle := func() { settleTasks(f.tt); f.frames(40) }
@@ -257,7 +258,7 @@ func TestPhoneRunSwipesBackToItsTask(t *testing.T) {
 	if !ok {
 		t.Fatalf("no task to press; texts=%v", f.tt.Texts())
 	}
-	f.tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	f.tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	settle()
 	run := tx.FlowOwnerOpenNamed("T-1 · Fake Gateway") // the way to its task, which only the run's screen has
 	both := func() bool { return f.tt.HasText(about) && f.tt.HasText(run) }
@@ -297,7 +298,7 @@ func TestPhoneRunSwipesBackToItsTask(t *testing.T) {
 		a.openRun(begun.ID)
 		settle()
 		clickNamed(t, f.tt, ui.RoleButton, tx.NavBack())
-		f.frames(7)
+		f.frames(4)
 		if !both() {
 			t.Fatalf("the run does not leave over the task: %v", f.tt.Texts())
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -33,8 +34,8 @@ func (r *TargetRef) Key() string {
 // ChatTones carries the subset of theme text tones needed by device panels and
 // floating overlays without depending on root theme structs.
 type ChatTones struct {
-	Secondary ui.Color
-	Tertiary  ui.Color
+	Secondary s.Color
+	Tertiary  s.Color
 }
 
 // SurfaceViewerState stores per-tab WebView streaming and overlay state inside
@@ -101,11 +102,9 @@ type Host interface {
 	MainWindow() *mygo.Window
 	DesktopPlatform() bool
 	AutoShowFloatingPreview() bool
-	MotionDisabled(c *ui.Context) bool
 	MonoFontFamily() string
 
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	ChatTones(t *ui.Theme, p kit.Palette) ChatTones
 	Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
 

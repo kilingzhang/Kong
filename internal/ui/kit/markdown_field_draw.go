@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -33,7 +34,7 @@ type fieldShape struct {
 	line   float32 // the height of a line, as a multiple of size
 	// space and monoSpace are how wide a space is in text and in code.
 	space, monoSpace float32
-	mono             ui.Font
+	mono             editor.Font
 	bar              float32 // how wide the bar of a quote is
 	look             fieldLook
 }
@@ -45,12 +46,12 @@ type fieldLook struct {
 	codeSize, codeLine  float32
 	list                float32
 	headings            [6]markdown.HeadingStyle
-	text, muted, link   ui.Color
-	code, strong, quote ui.Color
+	text, muted, link   style.Color
+	code, strong, quote style.Color
 }
 
-func shapeField(c *ui.Context, o MarkdownFieldOpts) fieldShape {
-	base := markdown.DefaultTheme(c.Theme())
+func shapeField(o MarkdownFieldOpts) fieldShape {
+	base := markdown.DefaultTheme(Theme())
 	th := *base
 	if o.Theme != nil {
 		th = *o.Theme
@@ -63,7 +64,7 @@ func shapeField(c *ui.Context, o MarkdownFieldOpts) fieldShape {
 			*v.to = *v.from
 		}
 	}
-	for _, v := range []struct{ to, from *ui.Color }{
+	for _, v := range []struct{ to, from *style.Color }{
 		{&th.Text, &base.Text}, {&th.Muted, &base.Muted}, {&th.Link, &base.Link}, {&th.Strong, &th.Text}, {&th.Code, &th.Text},
 		{&th.QuoteText, &th.Muted}, {&th.QuoteBar, &base.QuoteBar}, {&th.Rule, &base.Rule}, {&th.Checkbox, &base.Checkbox},
 		{&th.CodeBackground, &base.CodeBackground}, {&th.CodeBlockBackground, &base.CodeBlockBackground}, {&th.CodeBlockBorder, &base.CodeBlockBorder},
@@ -84,17 +85,15 @@ func shapeField(c *ui.Context, o MarkdownFieldOpts) fieldShape {
 	if th.Font == "" {
 		th.Font = "system-ui"
 	}
-	s.mono = ui.Font{Family: th.CodeFont, Size: th.FontSize * th.CodeSize}
+	s.mono = editor.Font{Family: th.CodeFont, Size: th.FontSize * th.CodeSize}
 	if s.mono.Family == "" {
 		s.mono.Family = "monospace"
 	}
 	// Ten of them, as one is rounded.
-	w, _ := c.MeasureText(0, ui.Span{Text: strings.Repeat(" ", 10) + ".", Font: th.Font, Size: s.size})
-	dot, _ := c.MeasureText(0, ui.Span{Text: ".", Font: th.Font, Size: s.size})
-	s.space = max(1, (w-dot)/10)
-	w, _ = c.MeasureText(0, ui.Span{Text: "0000000000", Font: s.mono.Family, Size: s.mono.Size})
-	s.monoSpace = max(1, w/10)
-	s.colors = fieldTheme(c, &th)
+	text := style.Of(style.Font(th.Font), style.FontSize(s.size))
+	s.space = max(1, (ui.ShapeText(strings.Repeat(" ", 10)+".", text, 0).Width-ui.ShapeText(".", text, 0).Width)/10)
+	s.monoSpace = max(1, ui.ShapeText("0000000000", style.Of(style.Font(s.mono.Family), style.FontSize(s.mono.Size)), 0).Width/10)
+	s.colors = fieldTheme(&th)
 	s.look = fieldLook{
 		font: th.Font, mono: s.mono.Family, size: s.size, line: s.line, codeSize: th.CodeSize, codeLine: th.CodeLineHeight, list: th.ListIndent,
 		headings: th.Headings, text: th.Text, muted: th.Muted, link: th.Link, code: th.Code, strong: th.Strong, quote: th.QuoteText,
@@ -113,17 +112,19 @@ const (
 )
 
 // nothing is a color that is not seen, and is not left out either.
-var nothing = ui.RGBA(1, 1, 1, 0)
+var nothing = style.RGBA(1, 1, 1, 0)
 
-func fieldTheme(c *ui.Context, th *markdown.Theme) *editor.Theme {
-	out := editor.DefaultTheme(c.Theme())
+func fieldTheme(th *markdown.Theme) *editor.Theme {
+	out := editor.DefaultTheme(Theme())
 	if th.CodeColors != nil {
-		*out = *th.CodeColors
+		for k, st := range th.CodeColors.Tokens {
+			out.Tokens[k] = editor.TokenStyle{Color: st.Color, Italic: st.Italic, Bold: st.Bold}
+		}
 	}
 	// The field stands on what is behind it.
-	out.Background = nothing
+	out.Transparent = true
 	out.Text = th.Text
-	out.Cursor = c.Theme().Accent
+	out.Cursor = style.Palette.Accent
 	out.Occurrence = nothing
 	set := func(k editor.TokenKind, st editor.TokenStyle) { out.Tokens[k] = st }
 	set(tokenHeading, editor.TokenStyle{Color: th.Headings[0].Color})
@@ -185,14 +186,13 @@ func lookKind(look uint8) editor.TokenKind {
 }
 
 // apply hides the marks the caret is not at, and gives the lines their sizes.
-func (f *MarkdownField) apply(c *ui.Context, plan *fieldPlan) {
-	focused := f.st.Focused()
-	now := fieldApplied{version: f.planned, at: f.at, focused: focused, look: f.shape.look}
+func (f *MarkdownField) apply() {
+	plan, sh := f.read(), &f.shape
+	now := fieldApplied{made: true, version: f.planned, at: f.at, focused: ui.Untrack(f.Focused), off: f.st.ReadOnly}
 	if f.applied == now {
 		return
 	}
 	f.applied = now
-	sh := &f.shape
 	var out []editor.Replacement
 	hide := func(s textSpan, text string) {
 		if s.from < s.to {
@@ -205,7 +205,7 @@ func (f *MarkdownField) apply(c *ui.Context, plan *fieldPlan) {
 		if plan.coded[pre.line] {
 			space = sh.monoSpace
 		}
-		hide(pre.textSpan, strings.Repeat(" ", max(1, int(math.Round(float64(f.shape.prefixWidth(plan, pre)/space))))))
+		hide(pre.textSpan, strings.Repeat(" ", max(1, int(math.Round(float64(sh.prefixWidth(plan, pre)/space))))))
 	}
 	for _, m := range plan.marks {
 		if !f.near(plan, m.of) {
@@ -226,16 +226,16 @@ func (f *MarkdownField) apply(c *ui.Context, plan *fieldPlan) {
 		}
 		hide(textSpan{from, min(to+1, len(plan.src))}, "")
 		source := plan.src[from:to]
-		blocks = append(blocks, editor.Block{Line: t.first, Height: float32(t.last-t.first) * sh.rowHeight() * 1.8, Interactive: true, Content: func(c *ui.Context, e ui.Element, b editor.Block) {
-			e.Padding(sh.rowHeight()*.2, 0).Children(func() {
-				markdown.View(c, source, &markdown.Options{Theme: f.shape.theme}).FillWidth()
-				f.tableDoor(c, b.Line, t.last-t.first+1)
+		blocks = append(blocks, editor.Block{Line: t.first, Key: source, Height: float32(t.last-t.first) * sh.rowHeight() * 1.8, Interactive: true, Content: func(e ui.Element, _ editor.Block) {
+			e.Style(style.Padding(sh.rowHeight()*.2, 0)).Children(func() {
+				markdown.View(source, &markdown.Options{Theme: sh.theme}).Style(style.Width(style.Fill))
+				f.tableDoor(source)
 			})
 		}})
 	}
 	for _, h := range plan.headings {
 		st := sh.theme.Headings[h.level-1]
-		styles = append(styles, editor.LineStyle{Line: h.line, Font: ui.Font{Size: st.Size * sh.size, Weight: st.Weight}, LineHeight: 1.4})
+		styles = append(styles, editor.LineStyle{Line: h.line, Font: editor.Font{Size: st.Size * sh.size, Weight: int(st.Weight)}, LineHeight: 1.4})
 	}
 	for _, code := range plan.codes {
 		for line := code.first; line <= code.last; line++ {
@@ -250,33 +250,44 @@ func (f *MarkdownField) apply(c *ui.Context, plan *fieldPlan) {
 
 // tableDoor lies over a table that is drawn. A press on a row of it shows the
 // source, with the caret at the end of the row.
-func (f *MarkdownField) tableDoor(c *ui.Context, first, lines int) {
-	door := ui.Box(c.Key("door")).Absolute().Top(0).Right(0).Bottom(0).Left(0).Cursor(ui.CursorText)
-	if f.st.ReadOnly {
-		return
-	}
+func (f *MarkdownField) tableDoor(source string) {
+	door := ui.Box().Key("door").Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Cursor(style.CursorText))
+	y := float32(0)
+	door.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			y = ev.Y
+		}
+	})
 	door.OnClick(func() {
-		line := first
-		if _, y, ok := door.PointerPosition(); ok {
-			// The line below the head is not drawn.
-			if row := int(y / max(1, door.Bounds().H) * float32(lines-1)); row > 0 {
-				line += min(row, lines-2) + 1
+		if f.st.ReadOnly {
+			return
+		}
+		// Of several tables that are alike it is the one that shows here.
+		plan, at := f.read(), door.Bounds()
+		top := at.Y - f.text.Bounds().Y
+		table, off := lineRange{-1, -1}, float32(math.MaxFloat32)
+		for _, t := range plan.tables {
+			if d := AbsF(f.lineTop(t.first) - top); d < off && plan.src[plan.line(t.first).from:plan.line(t.last).to] == source {
+				table, off = lineRange{t.first, t.last}, d
 			}
 		}
-		at := f.st.Buffer.Offset(editor.Pos{Line: line + 1}) - 1
-		if line+1 >= f.st.Buffer.LineCount() {
-			at = f.st.Buffer.Len()
+		if table.first < 0 {
+			return
 		}
-		f.st.Select(at, at)
-		f.focusing = true
-		c.Invalidate()
+		line, lines := table.first, table.last-table.first+1
+		// The line below the head is not drawn.
+		if row := int(y / max(1, at.H) * float32(lines-1)); row > 0 {
+			line += min(row, lines-2) + 1
+		}
+		f.selectAt(plan.line(line).to)
+		f.Focus()
 	})
 }
 
 // near reports whether the caret is at s, or what is selected on its line is.
 // Text selected over more lines shows as it reads.
 func (f *MarkdownField) near(plan *fieldPlan, s textSpan) bool {
-	return f.st.Focused() && !f.st.ReadOnly && plan.near(textSpan{min(f.at.Anchor, f.at.Head), max(f.at.Anchor, f.at.Head)}, s)
+	return ui.Untrack(f.Focused) && !f.st.ReadOnly && plan.near(textSpan{min(f.at.Anchor, f.at.Head), max(f.at.Anchor, f.at.Head)}, s)
 }
 
 // near reports whether the caret or the selection at shows the marks of s.
@@ -338,31 +349,35 @@ func (s *fieldShape) marker(p *ui.Painter, box *fieldBox, x, y, h float32) {
 		word = strconv.Itoa(box.number) + "."
 	}
 	// It stands on the line of the text, which can be a large one.
-	l := ui.ShapeText(word, ui.Font{Family: s.theme.Font, Size: s.size, LineHeight: h / s.size, Features: "tnum"}, 0)
-	w, _ := l.Size()
+	l := ui.ShapeText(word, style.Of(style.Font(s.theme.Font), style.FontSize(s.size), style.LineHeight(h/s.size), style.FontFeatures("tnum")), 0)
+	w := l.Width
 	if box.ordered {
 		x -= w + s.size*.4
 	} else {
 		x -= s.listRoom(box)/2 + w/2
 	}
-	p.TextLayout(l, x, y, s.theme.Muted)
+	p.Text(l, x, y, s.theme.Muted)
 }
 
-// tick builds the box of a task.
-func (s *fieldShape) tick(c *ui.Context, done bool) {
+// tick draws the box of a task around x and y.
+func (s *fieldShape) tick(p *ui.Painter, x, y float32, done bool) {
 	size := s.size * .95
-	box := ui.Box(c).Size(size, size).Radius(max(3, size/5)).PassThrough()
+	r := ui.Rect{X: x - size/2, Y: y - size/2, W: size, H: size}
 	if !done {
-		box.Border(1.5, s.theme.Muted)
+		p.Border(r, s.theme.Muted, 1.5, max(3, size/5))
 		return
 	}
-	box.Background(s.theme.Checkbox).Draw(func(p *ui.Painter, r ui.Rect) {
-		path := &ui.Path{}
-		path.MoveTo(r.X+r.W*.25, r.Y+r.H*.52)
-		path.LineTo(r.X+r.W*.43, r.Y+r.H*.7)
-		path.LineTo(r.X+r.W*.76, r.Y+r.H*.32)
-		p.StrokePath(path, max(1.5, r.W/9), ui.RGB(255, 255, 255))
-	})
+	p.Fill(r, s.theme.Checkbox, max(3, size/5))
+	path := &ui.Path{}
+	path.MoveTo(r.X+r.W*.25, r.Y+r.H*.52)
+	path.LineTo(r.X+r.W*.43, r.Y+r.H*.7)
+	path.LineTo(r.X+r.W*.76, r.Y+r.H*.32)
+	p.StrokePath(path, max(1.5, r.W/9), style.RGB(255, 255, 255))
+}
+
+// tickAt is where the check box of an item is whose text starts at x.
+func (s *fieldShape) tickAt(box *fieldBox, x float32) float32 {
+	return x - s.listRoom(box) + s.size*.475
 }
 
 // lineTop is where a line starts in the field.
@@ -398,7 +413,7 @@ func (f *MarkdownField) under(p *ui.Painter, r ui.Rect) {
 		top, end := f.lineTop(code.first), f.lineTop(code.last+1)
 		panel := ui.Rect{X: r.X + left - fieldBleed, Y: r.Y + top, W: r.W - left + 2*fieldBleed, H: end - top}
 		p.Fill(panel, th.CodeBlockBackground, 8)
-		p.Stroke(panel, th.CodeBlockBorder, 8, 1)
+		p.Border(panel, th.CodeBlockBorder, 1, 8)
 	}
 	for i := range plan.boxes {
 		box := &plan.boxes[i]
@@ -433,12 +448,12 @@ func (f *MarkdownField) under(p *ui.Painter, r ui.Rect) {
 	f.markers(p, r, plan, seen)
 }
 
-// markers draws the dots and the numbers of the items of lists.
+// markers draws the dots, the numbers and the check boxes of the items of lists.
 func (f *MarkdownField) markers(p *ui.Painter, r ui.Rect, plan *fieldPlan, seen lineRange) {
 	from := sort.Search(len(plan.prefixes), func(i int) bool { return plan.prefixes[i].line >= seen.first })
 	for i := from; i < len(plan.prefixes) && plan.prefixes[i].line <= seen.last; i++ {
 		pre := &plan.prefixes[i]
-		if pre.marks == 0 || pre.tick >= 0 {
+		if pre.marks == 0 {
 			continue
 		}
 		box := &plan.boxes[pre.boxes[len(pre.boxes)-1]]
@@ -449,38 +464,91 @@ func (f *MarkdownField) markers(p *ui.Painter, r ui.Rect, plan *fieldPlan, seen 
 		if !ok {
 			continue
 		}
-		f.shape.marker(p, box, r.X+at.X-fieldEdge, r.Y+at.Y, at.H)
+		if x := r.X + at.X - fieldEdge; pre.tick >= 0 {
+			f.shape.tick(p, f.shape.tickAt(box, x), r.Y+at.Y+at.H/2, plan.src[pre.tick] != ' ')
+		} else {
+			f.shape.marker(p, box, x, r.Y+at.Y, at.H)
+		}
 	}
 }
 
-// ticks builds the check boxes of the tasks in view.
-func (f *MarkdownField) ticks(c *ui.Context, plan *fieldPlan, off bool) {
-	first, last := f.st.VisibleLines()
-	for i := range plan.prefixes {
-		pre := &plan.prefixes[i]
-		if pre.tick < 0 || pre.line < first-20 || pre.line > last+20 {
-			continue
+// fieldTick is a check box: the line it is on, and what it says.
+type fieldTick struct {
+	line  int
+	done  bool
+	label string
+}
+
+// tasks are the check boxes of lines first to last.
+func (p *fieldPlan) tasks(first, last int) (out []fieldTick) {
+	for i := range p.prefixes {
+		if pre := &p.prefixes[i]; pre.tick >= 0 && pre.line >= first && pre.line <= last {
+			out = append(out, fieldTick{pre.line, p.src[pre.tick] != ' ', strings.TrimSpace(p.src[pre.to:p.line(pre.line).to])})
 		}
-		at, ok := f.st.Rect(pre.to)
-		if !ok {
-			continue
-		}
-		done := plan.src[pre.tick] != ' '
-		letter := pre.tick
-		reach := max(at.H, TouchReach(c, 24))
-		x := at.X - fieldEdge - f.shape.listRoom(&plan.boxes[pre.boxes[len(pre.boxes)-1]]) + f.shape.size*.475
-		b := ui.ButtonBase(c.Key("tick-"+strconv.Itoa(pre.line))).Absolute().Left(x-reach/2).Top(at.Y+at.H/2-reach/2+.5).Size(reach, reach).Center().
-			KeepFocus().TabStop(false).FocusRing(false).Role(ui.RoleCheckBox).Checked(done).Label(strings.TrimSpace(plan.src[pre.to:plan.line(pre.line).to])).Disabled(off)
-		b.Children(func() { f.shape.tick(c, done) })
-		b.OnClick(func() {
-			text := "x"
-			if done {
-				text = " "
+	}
+	return out
+}
+
+// tickButtons are the check boxes to be pressed, by their line. They show
+// nothing: they lie over the ones that are drawn with the text.
+type tickButtons map[int]ui.Element
+
+// show makes the check boxes of tasks. turn is what a press on that of a line
+// does.
+func (b *tickButtons) show(tasks func() []fieldTick, off func() bool, turn func(line int)) {
+	all := tickButtons{}
+	*b = all
+	ui.For(tasks, func(t fieldTick) int { return t.line }, func(t fieldTick) {
+		el := ui.ButtonBase().KeepFocus().TabStop(false).FocusRing(false).Role(ui.RoleCheckBox).Checked(t.done).Label(t.label).Disabled(off).DimDisabled(false)
+		el.OnClick(func() { turn(t.line) })
+		all[t.line] = el
+		ui.OnCleanup(func() {
+			if all[t.line] == el {
+				delete(all, t.line)
 			}
-			f.st.Buffer.Edit(editor.Edit{Start: letter, End: letter + 1, Text: text})
-			f.write()
-			c.Invalidate()
 		})
+	})
+}
+
+// tickLayer is what the check boxes lie in, over the text.
+func tickLayer(key string) ui.Element {
+	return ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).PassThrough(true)
+}
+
+// tickBoxes makes the check boxes of the tasks in view.
+func (f *MarkdownField) tickBoxes(off func() bool) {
+	f.ticks.show(func() []fieldTick {
+		f.st.Version()
+		first, last := f.st.VisibleLines()
+		return f.read().tasks(first-20, last+20)
+	}, off, func(line int) {
+		plan := f.read()
+		pre, ok := plan.prefixOf(line)
+		if !ok || pre.tick < 0 {
+			return
+		}
+		text := "x"
+		if plan.src[pre.tick] != ' ' {
+			text = " "
+		}
+		f.st.Buffer.Edit(editor.Edit{Start: pre.tick, End: pre.tick + 1, Text: text})
+		f.write()
+	})
+}
+
+// placeTicks puts the check boxes on their lines.
+func (f *MarkdownField) placeTicks() {
+	plan := f.read()
+	for line, b := range f.ticks {
+		pre, ok := plan.prefixOf(line)
+		if !ok || pre.tick < 0 {
+			continue
+		}
+		if at, ok := f.st.Rect(pre.to); ok {
+			reach := max(at.H, TouchReach(24))
+			x := f.shape.tickAt(&plan.boxes[pre.boxes[len(pre.boxes)-1]], at.X-fieldEdge)
+			b.Place(x-reach/2, at.Y+at.H/2-reach/2, reach, reach)
+		}
 	}
 }
 
@@ -489,7 +557,7 @@ func (f *MarkdownField) ticks(c *ui.Context, plan *fieldPlan, off bool) {
 func (f *MarkdownField) over(p *ui.Painter, r ui.Rect) {
 	if h := p.Visible().H; h != f.seen {
 		f.seen = h
-		p.AnimationFrame()
+		ui.AfterFrame(func() { f.front.Relayout() })
 	}
 	plan := f.plan
 	if plan == nil || f.planned != f.st.Buffer.Version() || len(plan.strikes) == 0 {
@@ -532,7 +600,7 @@ func (f *MarkdownField) pieces(p *ui.Painter, plan *fieldPlan, s textSpan, fn fu
 			next := runeStart(plan.src, from+n)
 			last := runeStart(plan.src, next-1)
 			if end, ok := f.st.Rect(last); ok {
-				w, _ := p.MeasureText(0, ui.Span{Text: strings.TrimRight(plan.src[last:next], " "), Font: f.shape.theme.Font, Size: f.shape.size})
+				w := p.ShapeText(strings.TrimRight(plan.src[last:next], " "), style.Of(style.Font(f.shape.theme.Font), style.FontSize(f.shape.size)), 0).Width
 				fn(ui.Rect{X: a.X - fieldEdge, Y: a.Y, W: end.X + w - a.X, H: a.H})
 			}
 			if next <= from {

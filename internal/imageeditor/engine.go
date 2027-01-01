@@ -15,7 +15,9 @@ import (
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 type Tool int
@@ -131,20 +133,20 @@ type MosaicGrid struct {
 	Rows     int
 	ImgW     int
 	ImgH     int
-	Colors   []ui.Color
+	Colors   []style.Color
 }
 
-var Palette = []ui.Color{
-	ui.RGB(255, 59, 48),  // Red (default)
-	ui.RGB(255, 204, 0),  // Yellow
-	ui.RGB(52, 199, 89),  // Green
-	ui.RGB(10, 132, 255), // Blue
-	ui.RGB(175, 82, 222), // Purple
-	ui.RGB(255, 255, 255),
-	ui.RGB(28, 28, 30),
+var Palette = []style.Color{
+	style.RGB(255, 59, 48),  // Red (default)
+	style.RGB(255, 204, 0),  // Yellow
+	style.RGB(52, 199, 89),  // Green
+	style.RGB(10, 132, 255), // Blue
+	style.RGB(175, 82, 222), // Purple
+	style.RGB(255, 255, 255),
+	style.RGB(28, 28, 30),
 }
 
-func ColorAt(idx int) ui.Color {
+func ColorAt(idx int) style.Color {
 	if idx < 0 || idx >= len(Palette) {
 		return Palette[0]
 	}
@@ -204,16 +206,15 @@ func StepRadius(sizeIdx int, refDim float32) float32 {
 	return max(floorVal, refDim*frac)
 }
 
-func TextInkForFill(bg ui.Color) ui.Color {
+func TextInkForFill(bg style.Color) style.Color {
 	// Perceived luminance (0..255) for crisp white/dark contrast on filled badges & callouts.
 	lum := 0.299*float32(bg.R) + 0.587*float32(bg.G) + 0.114*float32(bg.B)
 	if lum > 165 {
-		return ui.RGB(20, 20, 24)
+		return style.RGB(20, 20, 24)
 	}
-	return ui.RGB(255, 255, 255)
+	return style.RGB(255, 255, 255)
 }
 
-const imageEditorMaxUndo = 50
 const imageEditorMaxSide = 4096
 
 func RotateNormPointCW(pt [2]float32) [2]float32 {
@@ -439,8 +440,8 @@ func DecodeRGBA(data []byte, ext string) (*image.RGBA, error) {
 			iw = max(1, int(math.Round(float64(iw)*scale)))
 			ih = max(1, int(math.Round(float64(ih)*scale)))
 		}
-		rendered := ui.Render(func(c *ui.Context) {
-			ui.Image(c, svg).Size(float32(iw), float32(ih)).Fit(ui.FillBox)
+		rendered := ui.Render(func() {
+			ui.Image(svg).Fit(ui.FillBox).Style(live.Style(func() style.Attr { return style.Of(style.Width(float32(iw)), style.Height(float32(ih))) }))
 		}, iw, ih, 1)
 		return rendered, nil
 	}
@@ -470,7 +471,7 @@ func BuildMosaicGrid(img *image.RGBA) MosaicGrid {
 	cell := max(8, min(32, min(w, h)/36))
 	cols := (w + cell - 1) / cell
 	rows := (h + cell - 1) / cell
-	colors := make([]ui.Color, cols*rows)
+	colors := make([]style.Color, cols*rows)
 	for gy := range rows {
 		y0 := gy * cell
 		y1 := min(h, y0+cell)
@@ -493,7 +494,7 @@ func BuildMosaicGrid(img *image.RGBA) MosaicGrid {
 			g := uint8((sg + n/2) / n)
 			b := uint8((sb + n/2) / n)
 			a := float32((sa+n/2)/n) / 255.0
-			colors[gy*cols+gx] = ui.RGBA(r, g, b, a)
+			colors[gy*cols+gx] = style.RGBA(r, g, b, a)
 		}
 	}
 	return MosaicGrid{
@@ -657,8 +658,8 @@ func ExportPNG(
 		workingBmp = ui.NewBitmap(workingRGBA)
 	}
 	annCopy := CloneAnnotations(annotations)
-	rendered := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Size(float32(outW), float32(outH)).Draw(func(p *ui.Painter, r ui.Rect) {
+	rendered := ui.Render(func() {
+		ui.Box().Style(live.Style(func() style.Attr { return style.Of(style.Width(float32(outW)), style.Height(float32(outH))) })).Draw(func(p *ui.Painter, r ui.Rect) {
 			imgRect := ui.Rect{
 				X: r.X - float32(cropPx.Min.X),
 				Y: r.Y - float32(cropPx.Min.Y),

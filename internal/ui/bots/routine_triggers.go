@@ -5,9 +5,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -32,26 +34,22 @@ func triggerKind(tx locales.Messages, t agentproto.BotTrigger) (kit.IconRef, str
 
 // renderTriggers lists what starts the routine, each with its fields, and the
 // way to add another.
-func (ctl *Controller) renderTriggers(c *ui.Context, p kit.Palette, tx locales.Messages, ed *routineEdit, off bool) {
-	ui.Column(c.Key("bot-routine-triggers")).FillWidth().Gap(8).Children(func() {
-		for _, te := range ed.triggers {
-			ctl.renderTrigger(c, p, tx, ed, te, off)
-		}
-		if items := addTriggerItems(tx, ed); len(items) > 0 && !off {
-			add := ui.ButtonBase(c.Key("bot-trigger-add")).Row().MinHeight(ctl.host.TouchControlSize(c, 30)).Padding(0, pageInset).Margin(0, 0, -rowPad, 0).Gap(markGap).Radius(9).
-				AlignItems(ui.Center).AlignSelf(ui.Start).Label(tx.BotsTriggerAdd())
-			tone := p.Muted
-			if add.Pressed() || kit.TouchHover(c, add) {
-				add.Background(p.Hover)
-				tone = p.Text
-			}
-			kit.ApplyHoverColorTransition(c, add)
+func (ctl *Controller) renderTriggers(p kit.Palette, tx locales.Messages, ed *routineEdit, off func() bool) {
+	ui.Column().Key("bot-routine-triggers").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		live.Each(func() []*triggerEdit { return ed.triggers }, func(te *triggerEdit) string { return te.key }, func(_ string, te func() *triggerEdit) {
+			ctl.renderTrigger(p, tx, ed, live.Which(te), off)
+		})
+		live.Show(func() bool { return !off() && len(addTriggerItems(tx, ed)) > 0 }, func() {
+			add := ui.ButtonBase().Key("bot-trigger-add").Label(tx.BotsTriggerAdd()).
+				Style(s.MinHeight(kit.WorkspaceControlSize(30)), s.Padding(0, pageInset), s.Margin(0, 0, -rowPad, 0), s.Gap(markGap), s.Radius(9), s.Align(s.Center), s.AlignSelf(s.Start))
+			lights(fills(add, p.Hover, p.Hover), p.Muted, p.Text)
+			kit.ApplyHoverColorTransition(add)
 			add.Children(func() {
-				rowMark(c, kit.AddIcon, tone)
-				ui.Text(c, tx.BotsTriggerAdd()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
+				rowMark(kit.AddIcon, s.Color{})
+				ui.Text(tx.BotsTriggerAdd()).Style(s.FontSize(kit.FontBody), s.SingleLine(true))
 			})
-			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, add, "bot-trigger-kinds", tx.BotsTriggerAdd(), func() []kit.ActionSheetItem { return addTriggerItems(tx, ed) })
-		}
+			ctl.host.AttachAdaptiveMenuButtonLazy(p, add, "bot-trigger-kinds", tx.BotsTriggerAdd(), func() []kit.ActionSheetItem { return addTriggerItems(tx, ed) })
+		})
 	})
 }
 
@@ -85,110 +83,119 @@ func addTriggerItems(tx locales.Messages, ed *routineEdit) []kit.ActionSheetItem
 	return items
 }
 
-func (ctl *Controller) renderTrigger(c *ui.Context, p kit.Palette, tx locales.Messages, ed *routineEdit, te *triggerEdit, off bool) {
+func (ctl *Controller) renderTrigger(p kit.Palette, tx locales.Messages, ed *routineEdit, te *triggerEdit, off func() bool) {
 	key := "bot-trigger-" + te.key
-	quietCard(c, key).Gap(10).Padding(cardPad).Children(func() {
+	quietCard(key).Style(s.Gap(10), s.Padding(cardPad)).Children(func() {
 		icon, title := triggerKind(tx, te.was)
-		ui.Row(c.Key("head")).FillWidth().MinWidth(0).MinHeight(24).Gap(markGap).AlignItems(ui.Center).Children(func() {
-			rowMark(c, icon, p.Muted)
-			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0).MaxLines(2)
-			if len(ed.triggers) > 1 {
-				ctl.quietButton(c, p, key+"-remove", tx.BotsTriggerRemove(title), kit.CloseIcon).Margin(-4, -pageInset, -4, 0).Disabled(off).OnClick(func() {
-					ed.triggers = slices.DeleteFunc(ed.triggers, func(other *triggerEdit) bool { return other == te })
+		ui.Row().Key("head").Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(24), s.Gap(markGap), s.Align(s.Center)).Children(func() {
+			rowMark(icon, p.Muted)
+			ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
+			live.Show(func() bool { return len(ed.triggers) > 1 }, func() {
+				quietButton(p, key+"-remove", tx.BotsTriggerRemove(title), kit.CloseIcon).Style(s.Margin(-4, -pageInset, -4, 0)).Disabled(off).OnClick(func() {
+					ed.triggers = slices.DeleteFunc(slices.Clone(ed.triggers), func(other *triggerEdit) bool { return other == te })
 				})
-			}
+			})
 		})
 		switch te.was.Type {
 		case agentproto.BotTriggerSchedule:
-			ctl.renderSchedule(c, p, tx, te, off)
+			ctl.renderSchedule(p, tx, te, off)
 			return
 		case agentproto.BotTriggerKongEvent:
-			ctl.renderEvents(c, p, tx, te, off)
+			renderEvents(p, tx, te, off)
 		case agentproto.BotTriggerWatch:
 			switch {
 			case te.was.Command != "":
-				routineInput(c, p, key+"-command", &te.command, tx.BotsTriggerCommandField()).Font(ctl.host.MonoFontFamily()).Placeholder(tx.BotsTriggerCommandField()).Disabled(off)
+				kit.AsTyped(routineInput(p, key+"-command", func() *string { return &te.command }, tx.BotsTriggerCommandField())).Placeholder(tx.BotsTriggerCommandField()).Style(s.Font(ctl.host.MonoFontFamily())).Disabled(off)
 			case te.was.App == "":
-				routineInput(c, p, key+"-url", &te.url, tx.BotsWebhookAddress()).Placeholder("https://").Keyboard(ui.KeyboardURL).Disabled(off)
+				routineInput(p, key+"-url", func() *string { return &te.url }, tx.BotsWebhookAddress()).Placeholder("https://").Keyboard(ui.KeyboardURL).Disabled(off)
 			}
-			ctl.renderPace(c, p, tx, te, off)
+			renderPace(p, tx, te, off)
 		}
-		ui.Column(c.Key("filter")).FillWidth().Gap(5).Children(func() {
-			ui.Text(c, tx.BotsTriggerFilter()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			routineInput(c, p, key+"-filter", &te.filter, tx.BotsTriggerFilter()).Placeholder(tx.BotsTriggerFilterNone()).
+		ui.Column().Key("filter").Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Text(tx.BotsTriggerFilter()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+			routineInput(p, key+"-filter", func() *string { return &te.filter }, tx.BotsTriggerFilter()).Placeholder(tx.BotsTriggerFilterNone()).
 				MaxLength(agentproto.MaxBotTriggerTextRunes).Disabled(off)
 		})
 	})
 }
 
 // renderSchedule picks a time of day with its days, one moment, or a pace.
-func (ctl *Controller) renderSchedule(c *ui.Context, p kit.Palette, tx locales.Messages, te *triggerEdit, off bool) {
-	key := "bot-trigger-" + te.key
-	kit.SettingsSegmented(c, key+"-mode", kit.MotionContextMode(c), &te.mode, tx.SchedTaskModeFixed(), tx.SchedTaskModeOnce(), tx.SchedTaskModeInterval()).
-		Label(tx.BotsRoutineWhen()).FillWidth().Disabled(off)
-	switch te.mode {
-	case scheduleAt:
-		ui.Row(c.Key("on")).FillWidth().Wrap().GapX(8).GapY(10).AlignItems(ui.Center).Children(func() {
-			kit.ScheduleRepeatPicker(c, key+"-repeat", tx, &te.repeat, off).Grow(1).MaxWidth(130) // to the end of the line
-			if te.repeat == agentproto.ScheduleTypeFixedTime {
-				kit.WeekdayPicker(c, key+"-days", p, tx, te.days, off)
-			} else {
-				kit.ScheduleDatePicker(c, key+"-on", tx, &te.on, te.repeat, off)
-			}
-		})
-		ui.Row(c.Key("at")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			timeLook(c, p, ui.TimeInput(c.Key(key+"-clock"), &te.clock)).Label(tx.SchedTaskFieldRunAt()).Disabled(off)
-			if note := kit.ScheduledTaskShortZone(ctl.zone(c.Now())); note != "" {
-				ui.Text(c, note).FontSize(kit.FontLabel).TextColor(p.Muted)
-			}
-		})
-		if hint := kit.ScheduleDateHint(tx, te.repeat, te.on); hint != "" {
-			ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
-		}
-	case scheduleOnce:
-		ui.Row(c.Key("once")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			timeLook(c, p, ui.DateInput(c.Key(key+"-date"), &te.once)).Label(tx.SchedTaskFieldRunOn()).Disabled(off)
-			timeLook(c, p, ui.TimeInput(c.Key(key+"-time"), &te.once)).Label(tx.SchedTaskFieldRunAt()).Disabled(off)
-		})
-	case scheduleEvery:
-		ctl.renderPace(c, p, tx, te, off)
+func (ctl *Controller) renderSchedule(p kit.Palette, tx locales.Messages, te *triggerEdit, off func() bool) {
+	c, key := ui.Current(), "bot-trigger-"+te.key
+	quiet := s.Of(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+	kit.SettingsSegmented(key+"-mode", live.Field(func() *int { return &te.mode }), tx.SchedTaskModeFixed(), tx.SchedTaskModeOnce(), tx.SchedTaskModeInterval()).
+		Label(tx.BotsRoutineWhen()).Style(s.Width(s.Fill)).Disabled(off)
+	clock := func(at *ui.Signal[time.Time], key string) {
+		timeLook(p, ui.TimeInput(at).Key(key)).Label(tx.SchedTaskFieldRunAt()).Disabled(off)
 	}
+	ui.DynamicOn(live.Of(func() int { return te.mode }), func(mode int) {
+		switch mode {
+		case scheduleAt:
+			ui.Row().Key("on").Style(s.Width(s.Fill), s.Wrap(true), s.GapX(8), s.GapY(10), s.Align(s.Center)).Children(func() {
+				kit.ScheduleRepeatPicker(key+"-repeat", tx, live.Field(func() *string { return &te.repeat }), off).Style(s.Grow(1), s.MaxWidth(130)) // to the end of the line
+				live.From(func() string { return te.repeat }, func(repeat string) {
+					if repeat == agentproto.ScheduleTypeFixedTime {
+						kit.WeekdayPicker(key+"-days", p, tx, func() map[int]bool { return te.days }, off)
+					} else {
+						kit.ScheduleDatePicker(key+"-on", tx, func() *kit.ScheduleDate { return &te.on }, repeat, off)
+					}
+				})
+			})
+			ui.Row().Key("at").Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				clock(live.Field(func() *time.Time { return &te.clock }), key+"-clock")
+				live.From(func() string { return kit.ScheduledTaskShortZone(ctl.zone(c.Now())) }, func(zone string) {
+					if zone != "" {
+						ui.Text(zone).Style(quiet)
+					}
+				})
+			})
+			live.From(func() string { return kit.ScheduleDateHint(tx, te.repeat, te.on) }, func(hint string) {
+				if hint != "" {
+					ui.Text(hint).Style(quiet)
+				}
+			})
+		case scheduleOnce:
+			ui.Row().Key("once").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+				once := live.Field(func() *time.Time { return &te.once })
+				timeLook(p, ui.DateInput(once).Key(key+"-date")).Label(tx.SchedTaskFieldRunOn()).Disabled(off)
+				clock(once, key+"-time")
+			})
+		case scheduleEvery:
+			renderPace(p, tx, te, off)
+		}
+	})
 }
 
 // renderPace is "every 15 minutes".
-func (ctl *Controller) renderPace(c *ui.Context, p kit.Palette, tx locales.Messages, te *triggerEdit, off bool) {
+func renderPace(p kit.Palette, tx locales.Messages, te *triggerEdit, off func() bool) {
 	key := "bot-trigger-" + te.key
-	ui.Row(c.Key("pace")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.BotsTriggerEvery()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Shrink(0)
-		routineInput(c, p, key+"-pace", &te.pace, tx.BotsTriggerEvery()).Width(64).Shrink(0).Keyboard(ui.KeyboardNumber).MaxLength(4).Disabled(off)
-		kit.SettingsSegmented(c, key+"-unit", kit.MotionContextMode(c), &te.unit, tx.BotsUnitMinutes(), tx.BotsUnitHours()).
-			Label(tx.BotsTriggerEvery()).Width(160).Disabled(off)
+	ui.Row().Key("pace").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(tx.BotsTriggerEvery()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
+		routineInput(p, key+"-pace", func() *string { return &te.pace }, tx.BotsTriggerEvery()).MaxLength(4).Keyboard(ui.KeyboardNumber).Style(s.Width(64), s.NoShrink(true)).Disabled(off)
+		kit.SettingsSegmented(key+"-unit", live.Field(func() *int { return &te.unit }), tx.BotsUnitMinutes(), tx.BotsUnitHours()).
+			Label(tx.BotsTriggerEvery()).Style(s.Width(160)).Disabled(off)
 	})
 }
 
 // renderEvents ticks the events, and says in words what narrows them.
-func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Messages, te *triggerEdit, off bool) {
-	ui.Column(c.Key("events")).FillWidth().Gap(2).Children(func() {
+func renderEvents(p kit.Palette, tx locales.Messages, te *triggerEdit, off func() bool) {
+	ui.Column().Key("events").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		for _, event := range agentproto.BotKongEvents {
-			on, label := slices.Contains(te.events, event), tx.BotsWhenEvent(event)
-			row := ui.ButtonBase(c.Key(event)).Row().FillWidth().MinHeight(ctl.host.TouchControlSize(c, 28)).Margin(0, -6).Padding(0, 6).Gap(9).Radius(8).
-				AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleCheckBox).Checked(on).Label(label).Disabled(off)
-			if row.Pressed() || kit.TouchHover(c, row) {
-				row.Background(p.Hover)
-			}
-			kit.ApplyHoverColorTransition(c, row)
+			label := tx.BotsWhenEvent(event)
+			on := live.Of(func() bool { return slices.Contains(te.events, event) })
+			row := ui.ButtonBase().Key(event).Role(ui.RoleCheckBox).Checked(on).Label(label).Disabled(off).
+				Style(s.Width(s.Fill), s.MinHeight(kit.WorkspaceControlSize(28)), s.Margin(0, -6), s.Padding(0, 6), s.Gap(9), s.Radius(8), s.Align(s.Center), s.Justify(s.Start))
+			fills(row, p.Hover, p.Hover)
+			kit.ApplyHoverColorTransition(row)
 			row.Children(func() {
-				mark := ui.Box(c).Size(16, 16).Radius(5).Center().Shrink(0)
-				if on {
-					mark.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
-				} else {
-					mark.Border(1, p.BorderStrong)
-				}
-				ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).MinWidth(0)
+				ui.Box().Style(s.Width(16), s.Height(16), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1), s.BorderColor(p.BorderStrong),
+					s.When(on, s.BorderWidth(0), s.Background(p.Accent))).Children(func() {
+					live.Show(on, func() { kit.CheckIcon.StandardView(p.AccentOnSolid) })
+				})
+				ui.Text(label).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.MinWidth(0))
 			})
-			row.OnClick(func() {
-				ctl.host.TouchHapticSelection(c)
-				if on {
+			press(row, func() {
+				if on() {
 					te.events = slices.DeleteFunc(slices.Clone(te.events), func(e string) bool { return e == event })
 				} else {
 					te.events = append(slices.Clone(te.events), event)
@@ -205,24 +212,24 @@ func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Mes
 			}
 		}
 		if len(only) > 0 {
-			ui.Text(c, strings.Join(only, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).Margin(4, 0, 0, 0)
+			ui.Text(strings.Join(only, " · ")).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.Margin(4, 0, 0, 0))
 		}
 	})
 }
 
 // timeLook gives the fields for times the look of the other fields.
-func timeLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {
+func timeLook(p kit.Palette, in ui.Element) ui.Element {
 	h, font := float32(30), kit.FontBody
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		h, font = 40, kit.FontHeading
 	}
-	return in.Height(h).Radius(9).FontSize(font).Background(p.SurfaceSubtle).Border(1, p.Border).Shrink(0)
+	return in.Style(s.Height(h), s.Radius(9), s.FontSize(font), s.Background(p.SurfaceSubtle), s.BorderWidth(1), s.BorderColor(p.Border), s.NoShrink(true))
 }
 
 // quietCard is a soft surface that holds what belongs together on the page.
-func quietCard(c *ui.Context, key string) ui.Element {
-	t := c.Theme()
-	return ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(13).Background(t.Text.Alpha(.03)).Border(1, t.Text.Alpha(.07))
+func quietCard(key string) ui.Element {
+	t := kit.Theme()
+	return ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(13), s.Background(t.Text.Alpha(.03)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(.07)))
 }
 
 // zone is the Bots' time zone where its clocks differ from this device's, ""

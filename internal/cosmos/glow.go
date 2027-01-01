@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,7 @@ var (
 
 // drawHD2DGlow paints a cached soft radial optical bloom halo centered at (cx, cy).
 // Never schedules animation timers on its own.
-func DrawGlow(pt *ui.Painter, cx, cy, r float32, c ui.Color, a float32) {
+func DrawGlow(pt *ui.Painter, cx, cy, r float32, c s.Color, a float32) {
 	if pt == nil || r <= 0 || a <= 0 {
 		return
 	}

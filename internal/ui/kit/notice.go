@@ -1,47 +1,36 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
+)
 
-type noticeDismissal[T comparable] struct {
-	occurrence T
-	dismissed  bool
-}
-
-// NoticeDismissAction hides a keyed notice for the rest of its current occurrence.
-// Call it before building children or starting any notice-specific timers.
-func NoticeDismissAction[T comparable](notice ui.Element, occurrence T) func() {
-	state := ui.Local(notice, "notice-dismissal", func() noticeDismissal[T] {
-		return noticeDismissal[T]{occurrence: occurrence}
-	})
-	if state.occurrence != occurrence {
-		*state = noticeDismissal[T]{occurrence: occurrence}
-	}
-	if state.dismissed {
-		notice.Hidden(true)
-		return nil
-	}
-	return func() { state.dismissed = true }
+// NoticeDismissAction returns what hides a notice for the rest of what it is
+// about now, as occurrence tells.
+func NoticeDismissAction[T comparable](notice ui.Element, occurrence func() T) func() {
+	gone := ui.NewSignal(false)
+	ui.Watch(live.Of(occurrence), func(_, _ T) { gone.Set(false) })
+	notice.Hidden(gone.Get)
+	return func() { gone.Set(true) }
 }
 
 // NoticeCloseButton renders the trailing dismiss control inside a notice.
-func NoticeCloseButton(c *ui.Context, p Palette, label string, color ui.Color, dismiss func()) {
+func NoticeCloseButton(p Palette, label string, color s.Color, dismiss func()) {
 	size := float32(22)
-	if UsesTouchControls(c) {
+	if UsesTouchControls() {
 		size = 28
 	}
-	btn := ui.ButtonBase(c.Key("notice-close")).Size(size, size).Radius(size / 2).Center().Shrink(0).
+	btn := ui.ButtonBase().Key("notice-close").Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
 		KeepFocus().Label(label).Tooltip(label)
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if TouchHover(c, btn) {
-		btn.Background(p.Hover)
-	}
-	ApplyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
+	btn.Style(s.Hover(s.Background(p.Hover)))
+	btn.Style(s.Pressed(s.Background(p.Pressed)))
+	ApplyTouchPressScale(btn, 0.92, MotionContextDisabled())
 	btn.Children(func() {
-		CloseIcon.StandardView(c, color)
+		CloseIcon.StandardView(color)
 	})
 	btn.OnClick(func() {
-		PlayTouchHapticLight(c)
+		PlayTouchHapticLight()
 		dismiss()
 	})
 }
@@ -60,8 +49,8 @@ const (
 // NoticeSurfaceOpts configures ApplyNoticeSurface.
 type NoticeSurfaceOpts struct {
 	Palette    Palette
-	CardBorder ui.Color
-	BaseBg     ui.Color
+	CardBorder s.Color
+	BaseBg     s.Color
 	Tone       NoticeTone
 	Radius     float32
 	Flat       bool
@@ -69,15 +58,15 @@ type NoticeSurfaceOpts struct {
 
 // NoticeSurfaceStyle returns the resolved background, border, and text colors applied to a notice.
 type NoticeSurfaceStyle struct {
-	Bg     ui.Color
-	Border ui.Color
-	Text   ui.Color
+	Bg     s.Color
+	Border s.Color
+	Text   s.Color
 }
 
 // ApplyNoticeSurface applies Kong's raised card/capsule surface with optional subtle semantic tinting.
-func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) NoticeSurfaceStyle {
-	dark := c.Theme().Dark
-	touch := UsesTouchControls(c)
+func ApplyNoticeSurface(el ui.Element, o NoticeSurfaceOpts) NoticeSurfaceStyle {
+	dark := IsDark()
+	touch := UsesTouchControls()
 	p := o.Palette
 
 	baseBg := o.BaseBg
@@ -116,7 +105,7 @@ func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) Notic
 			border = p.Danger.Alpha(MapBoolFloat(dark, 0.30, 0.22))
 			text = p.DangerOnContainer
 		}
-		el.Background(bg).Border(0.5, border).Radius(o.Radius).NoShadow()
+		el.Style(s.Background(bg), s.BorderWidth(0.5), s.BorderColor(border), s.Radius(o.Radius), s.Shadow(s.BoxShadow{}))
 		return NoticeSurfaceStyle{Bg: bg, Border: border, Text: text}
 	}
 	switch o.Tone {
@@ -142,11 +131,11 @@ func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) Notic
 		text = p.SuccessOnContainer
 	}
 
-	el.Background(bg).Border(0.75, border).Radius(o.Radius)
+	el.Style(s.Background(bg), s.BorderWidth(0.75), s.BorderColor(border), s.Radius(o.Radius))
 	if touch || o.Flat {
-		el.NoShadow()
+		el.Style(s.Shadow(s.BoxShadow{}))
 	} else {
-		el.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, MapBoolFloat(dark, 0.22, 0.045)))
+		el.Style(s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.RGBA(0, 0, 0, MapBoolFloat(dark, 0.22, 0.045))}))
 	}
 	return NoticeSurfaceStyle{Bg: bg, Border: border, Text: text}
 }
@@ -164,32 +153,31 @@ const (
 
 // NoticeActionButtonOpts configures NoticeActionButton.
 type NoticeActionButtonOpts struct {
-	Palette       Palette
-	CardBorder    ui.Color
-	Key           string
-	Label         string
-	Tooltip       string
-	Variant       NoticeActionVariant
-	LeadingIcon   *IconRef
-	TrailingIcon  *IconRef
-	Disabled      bool
-	DisableMotion bool
-	OnClick       func()
+	Palette      Palette
+	CardBorder   s.Color
+	Key          string
+	Label        string
+	Tooltip      string
+	Variant      NoticeActionVariant
+	LeadingIcon  *IconRef
+	TrailingIcon *IconRef
+	Disabled     bool
+	OnClick      func()
 }
 
 type noticeActionTheme struct {
-	rest      ui.Color
-	hover     ui.Color
-	pressed   ui.Color
-	border    ui.Color
-	fg        ui.Color
+	rest      s.Color
+	hover     s.Color
+	pressed   s.Color
+	border    s.Color
+	fg        s.Color
 	weight    int
 	hasBorder bool
 }
 
-func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeActionTheme {
+func resolveNoticeActionTheme(o NoticeActionButtonOpts) noticeActionTheme {
 	p := o.Palette
-	dark := c.Theme().Dark
+	dark := IsDark()
 	borderCol := o.CardBorder
 	if borderCol.A == 0 {
 		borderCol = p.Border
@@ -258,48 +246,43 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 }
 
 // NoticeActionButton renders a compact capsule action pill inside an inline banner or notice.
-func NoticeActionButton(c *ui.Context, o NoticeActionButtonOpts) ui.Element {
+func NoticeActionButton(o NoticeActionButtonOpts) ui.Element {
 	btnH := float32(24)
 	padX := float32(9)
 	fontSize := FontLabel
-	if UsesTouchControls(c) {
+	if UsesTouchControls() {
 		btnH = 28
 		padX = 11
 		fontSize = FontLabel
 	}
-	btn := ui.ButtonBase(c.Key(o.Key)).Height(btnH).Padding(0, padX).Radius(btnH / 2).
-		Center().Shrink(0).KeepFocus().Disabled(o.Disabled).Label(o.Label)
+	btn := ui.ButtonBase().Key(o.Key).Style(s.Height(btnH), s.Padding(0, padX), s.Radius(btnH/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).KeepFocus().Disabled(o.Disabled).Label(o.Label)
 	if o.Tooltip != "" {
 		btn.Tooltip(o.Tooltip)
 	}
 	if o.LeadingIcon != nil || o.TrailingIcon != nil {
-		btn.Gap(4)
+		btn.Style(s.Gap(4))
 	}
-	th := resolveNoticeActionTheme(c, o)
-	bg := th.rest
-	if !o.Disabled {
-		if btn.Pressed() {
-			bg = th.pressed
-		} else if TouchHover(c, btn) {
-			bg = th.hover
-		}
-		ApplyTouchPressScale(c, btn, 0.95, o.DisableMotion)
+	th := resolveNoticeActionTheme(o)
+	if o.Disabled {
+		btn.Style(s.Background(th.rest))
+	} else {
+		fills(btn, th.rest, th.hover, th.pressed)
+		ApplyTouchPressScale(btn, 0.95, false)
 	}
-	btn.Background(bg)
 	if th.hasBorder {
-		btn.Border(0.5, th.border)
+		btn.Style(s.BorderWidth(0.5), s.BorderColor(th.border))
 	}
 	btn.Children(func() {
 		if o.LeadingIcon != nil {
-			o.LeadingIcon.StandardView(c, th.fg).Shrink(0)
+			o.LeadingIcon.StandardView(th.fg).Style(s.NoShrink(true))
 		}
-		ui.Text(c, o.Label).FontSize(fontSize).FontWeight(th.weight).TextColor(th.fg).SingleLine()
+		ui.Text(o.Label).Style(s.FontSize(fontSize), s.FontWeight(s.Weight(th.weight)), s.TextColor(th.fg), s.SingleLine(true))
 		if o.TrailingIcon != nil {
-			o.TrailingIcon.StandardView(c, th.fg).Shrink(0)
+			o.TrailingIcon.StandardView(th.fg).Style(s.NoShrink(true))
 		}
 	})
 	btn.OnClick(func() {
-		PlayTouchHapticLight(c)
+		PlayTouchHapticLight()
 		if o.OnClick != nil {
 			o.OnClick()
 		}
@@ -309,56 +292,51 @@ func NoticeActionButton(c *ui.Context, o NoticeActionButtonOpts) ui.Element {
 
 // NoticeSplitButton is a NoticeActionButton with an arrow at its end that opens
 // a menu of other choices. It returns the capsule, for the menu to stand at.
-func NoticeSplitButton(c *ui.Context, o NoticeActionButtonOpts, menuLabel string, open *bool) ui.Element {
+func NoticeSplitButton(o NoticeActionButtonOpts, menuLabel string, open *ui.Signal[bool]) ui.Element {
 	btnH, padX, arrowW := float32(24), float32(9), float32(22)
-	if UsesTouchControls(c) {
+	if UsesTouchControls() {
 		btnH, padX, arrowW = 28, 11, 34
 	}
-	th := resolveNoticeActionTheme(c, o)
-	pill := ui.Row(c.Key(o.Key + "-split")).Height(btnH).Radius(btnH / 2).Clip().Shrink(0).AlignItems(ui.Stretch).Background(th.rest)
+	th := resolveNoticeActionTheme(o)
+	pill := ui.Row().Key(o.Key+"-split").Style(s.Height(btnH), s.Radius(btnH/2), s.Overflow(s.Clip), s.NoShrink(true), s.Align(s.Stretch), s.Background(th.rest))
 	if th.hasBorder {
-		pill.Border(0.5, th.border)
+		pill.Style(s.BorderWidth(0.5), s.BorderColor(th.border))
 	}
-	half := func(btn ui.Element, on bool) ui.Element {
-		btn.Center().Shrink(0).KeepFocus()
-		if btn.Pressed() || on {
-			btn.Background(th.pressed)
-		} else if TouchHover(c, btn) {
-			btn.Background(th.hover)
-		}
-		return btn
+	half := func(btn ui.Element) ui.Element {
+		btn.Style(s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).KeepFocus()
+		return btn.Style(Hovered(s.Background(th.hover)), s.Pressed(s.Background(th.pressed)))
 	}
 	pill.Children(func() {
-		act := half(ui.ButtonBase(c.Key(o.Key)).Padding(0, padX-3, 0, padX).Label(o.Label), false)
+		act := half(ui.ButtonBase().Key(o.Key).Style(s.Padding(0, padX-3, 0, padX)).Label(o.Label))
 		act.Children(func() {
-			ui.Text(c, o.Label).FontSize(FontLabel).FontWeight(th.weight).TextColor(th.fg).SingleLine()
+			ui.Text(o.Label).Style(s.FontSize(FontLabel), s.FontWeight(s.Weight(th.weight)), s.TextColor(th.fg), s.SingleLine(true))
 		})
 		act.OnClick(func() {
-			PlayTouchHapticLight(c)
+			PlayTouchHapticLight()
 			o.OnClick()
 		})
-		ui.Box(c).Width(0.5).Shrink(0).Background(th.border)
-		more := half(ui.ButtonBase(c.Key(o.Key+"-more")).Width(arrowW).Label(menuLabel).Tooltip(menuLabel), *open)
+		ui.Box().Style(s.Width(0.5), s.NoShrink(true), s.Background(th.border))
+		more := half(ui.ButtonBase().Key(o.Key + "-more").Style(s.Width(arrowW)).Label(menuLabel).Tooltip(menuLabel).Expanded(open)).Style(Holds(open.Get, s.Background(th.pressed)))
 		more.Children(func() {
-			WSChevronDownIcon.DrawView(c, 9, th.fg, 0, true)
+			WSChevronDownIcon.DrawView(9, th.fg, 0, true)
 		})
 		more.OnClick(func() {
-			PlayTouchHapticLight(c)
-			*open = !*open
+			PlayTouchHapticLight()
+			open.Set(!open.Peek())
 		})
 	})
 	return pill
 }
 
 // NoticeRowHeight returns the standard single-row compact banner height for desktop vs touch.
-func NoticeRowHeight(c *ui.Context) float32 {
-	if UsesTouchControls(c) {
+func NoticeRowHeight() float32 {
+	if UsesTouchControls() {
 		return 36
 	}
 	return 32
 }
 
 // NoticeCompactStack reports whether multi-action or dense banners should stack actions onto a second row.
-func NoticeCompactStack(c *ui.Context, availW float32) bool {
-	return UsesTouchControls(c) || IsPhoneWorkspace(c) || (availW > 0 && availW < 540)
+func NoticeCompactStack(availW float32) bool {
+	return UsesTouchControls() || IsPhoneWorkspace() || (availW > 0 && availW < 540)
 }

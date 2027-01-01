@@ -92,7 +92,7 @@ func (_x *_Endpoint) WaitOnline(_ctx context.Context) (EndpointInfo, error) {
 
 func (_x *_Endpoint) Accept(_ctx context.Context) (Conn, error) {
 	var _h uint64
-	_d, _err := _x.NativeObject().CallContext(_ctx, "Endpoint_Accept", 0, nil)
+	_d, _err := _x.NativeObject().CallContextLate(_ctx, "Endpoint_Accept", 0, nil, func(_d *_native.Decoder) { _native.Drop(_wrapConn(_d.Uint())) })
 	if _err == nil {
 		_h = _d.Uint()
 		_err = _d.Close()
@@ -108,7 +108,7 @@ func (_x *_Endpoint) Connect(_ctx context.Context, peer PeerAddr, alpn string) (
 	_enc_PeerAddr(_e, peer)
 	_e.String(alpn)
 	var _h uint64
-	_d, _err := _x.NativeObject().CallContext(_ctx, "Endpoint_Connect", 0, _e)
+	_d, _err := _x.NativeObject().CallContextLate(_ctx, "Endpoint_Connect", 0, _e, func(_d *_native.Decoder) { _native.Drop(_wrapConn(_d.Uint())) })
 	if _err == nil {
 		_h = _d.Uint()
 		_err = _d.Close()
@@ -189,7 +189,7 @@ func (_x *_Conn) Stats() (ConnStats, error) {
 
 func (_x *_Conn) OpenStream(_ctx context.Context) (BiStream, error) {
 	var _h uint64
-	_d, _err := _x.NativeObject().CallContext(_ctx, "Conn_OpenStream", 0, nil)
+	_d, _err := _x.NativeObject().CallContextLate(_ctx, "Conn_OpenStream", 0, nil, func(_d *_native.Decoder) { _native.Drop(_wrapBiStream(_d.Uint())) })
 	if _err == nil {
 		_h = _d.Uint()
 		_err = _d.Close()
@@ -202,7 +202,7 @@ func (_x *_Conn) OpenStream(_ctx context.Context) (BiStream, error) {
 
 func (_x *_Conn) AcceptStream(_ctx context.Context) (BiStream, error) {
 	var _h uint64
-	_d, _err := _x.NativeObject().CallContext(_ctx, "Conn_AcceptStream", 0, nil)
+	_d, _err := _x.NativeObject().CallContextLate(_ctx, "Conn_AcceptStream", 0, nil, func(_d *_native.Decoder) { _native.Drop(_wrapBiStream(_d.Uint())) })
 	if _err == nil {
 		_h = _d.Uint()
 		_err = _d.Close()

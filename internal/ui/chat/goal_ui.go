@@ -1,775 +1,311 @@
 package chat
 
 import (
-	"kong/internal/agentproto"
-	"kong/internal/citation"
-	"kong/internal/client/gateway"
-	toolcards "kong/internal/ui/chat/toolcards"
-	"strings"
-	"time"
-	"unicode"
-	"unicode/utf8"
-
-	"kong/locales"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-type agentGoalPresentation struct {
-	Status          string
-	Title           string
-	objective       string
-	usage           string
-	canPause        bool
-	canResume       bool
-	pausedForBudget bool
+// goalNow is the goal of a chat as its card has it.
+type goalNow struct {
+	agentGoalPresentation
+	Working bool
+	// Folds says that the goal's words are long, and show on one line at first.
+	Folds bool
+	// Summary and Evidence are how it came out.
+	Summary, Evidence string
 }
 
-func agentGoalStatusTitle(tx locales.Messages, status string) string {
-	switch agentproto.NormalizeThreadGoalStatus(status) {
-	case "active":
-		return tx.AgentGoalStatusPursuing()
-	case "paused":
-		return tx.AgentGoalStatusPaused()
-	case "blocked":
-		return tx.AgentGoalStatusBlocked()
-	case "usage_limited":
-		return tx.AgentGoalStatusUsageLimited()
-	case "budget_limited":
-		return tx.AgentGoalStatusBudgetLimited()
-	case "complete", "completed":
-		return tx.AgentGoalStatusComplete()
-	default:
-		return tx.AgentGoalStatusSet()
-	}
+func (n goalNow) done() bool { return n.Status == "complete" || n.Status == "completed" }
+
+// resumes reports whether the user can have the agent go on.
+func (n goalNow) resumes() bool {
+	return n.canResume && (!n.Working || n.Status == "paused" || n.pausedForBudget)
 }
 
-func (a *Controller) agentGoalPresentation(tx locales.Messages, goal *agentproto.GoalState, working bool) agentGoalPresentation {
-	return a.agentGoalPresentationAt(tx, goal, working, time.Now())
-}
-
-func (a *Controller) agentGoalPresentationAt(tx locales.Messages, goal *agentproto.GoalState, working bool, now time.Time) agentGoalPresentation {
-	_ = now
+// goalNow is the goal as it is now, if there is one to show.
+func (cp chatPane) goalNow() (n goalNow, ok bool) {
+	sess := cp.Sess()
+	goal := cp.EffectiveSessionGoal(cp.Sv, sess)
 	if goal == nil {
-		return agentGoalPresentation{}
+		return n, false
 	}
-	status := agentproto.NormalizeThreadGoalStatus(goal.Status)
-	title := agentGoalStatusTitle(tx, status)
-	if status == "active" && !working {
-		title = tx.AgentGoalStatusSet()
+	n.Working = cp.agentGoalWorking(cp.Sv, sess)
+	n.agentGoalPresentation = agentGoalPresentationOf(cp.Tx, goal, n.Working)
+	if n.objective == "" {
+		return n, false
 	}
-	usage := make([]string, 0, 2)
-	if goal.UsedTurns > 0 {
-		usage = append(usage, tx.AgentGoalTurnsUsedFmt(goal.UsedTurns))
-	}
-	if goal.TimeUsedSeconds > 0 {
-		usage = append(usage, FormatAgentWorkDuration(goal.TimeUsedSeconds*1000))
-	}
-	pausedForBudget := status == "budget_limited" || status == "usage_limited"
-	isComplete := status == "complete" || status == "completed"
-	return agentGoalPresentation{
-		Status:          status,
-		Title:           title,
-		objective:       citation.PromptDisplayText(goal.Objective),
-		usage:           strings.Join(usage, " · "),
-		canPause:        status == "active",
-		canResume:       !isComplete && (status != "active" || !working),
-		pausedForBudget: pausedForBudget,
-	}
-}
-
-func (a *Controller) EffectiveSessionGoal(sv *SessionView, sess agentproto.Session) *agentproto.GoalState {
-	if sv != nil && sv.Goal != nil {
-		return sv.Goal
-	}
-	return sess.Schedulers.Goal
-}
-
-type agentGoalCardVisuals struct {
-	tone       ui.Color
-	cardBg     ui.Color
-	tintedRim  ui.Color
-	Icon       kit.IconRef
-	isActive   bool
-	isComplete bool
-}
-
-func agentGoalCardStyle(dark bool, p kit.Palette, tones kit.AgentTones, surf kit.AgentSurfaceSpec, pres agentGoalPresentation) agentGoalCardVisuals {
-	isComplete := pres.Status == "complete" || pres.Status == "completed"
-	isBlocked := pres.Status == "blocked"
-	isActive := pres.Status == "active"
-
-	// Match the opaque floating composer surface so the sticky-bottom Goal card
-	// stays crisp over scrolled transcript lines in both Glass and Classic modes.
-	cardBg := surf.PopoverBg
-	cardBg.A = 255
-
-	switch {
-	case isComplete:
-		return agentGoalCardVisuals{
-			tone:       p.Success,
-			cardBg:     cardBg,
-			Icon:       kit.StatusDoneIcon,
-			isComplete: true,
-		}
-	case pres.pausedForBudget:
-		tintBg := cardBg.Mix(p.Warning, kit.MapBoolFloat(dark, 0.10, 0.055))
-		tintBg.A = 255
-		return agentGoalCardVisuals{
-			tone:      p.Warning,
-			cardBg:    tintBg,
-			tintedRim: p.Warning.Alpha(kit.MapBoolFloat(dark, 0.36, 0.30)),
-			Icon:      agentGoalIcon,
-		}
-	case isBlocked:
-		tintBg := cardBg.Mix(p.Danger, kit.MapBoolFloat(dark, 0.10, 0.055))
-		tintBg.A = 255
-		return agentGoalCardVisuals{
-			tone:      p.Danger,
-			cardBg:    tintBg,
-			tintedRim: p.Danger.Alpha(kit.MapBoolFloat(dark, 0.34, 0.28)),
-			Icon:      kit.StatusErrorIcon,
-		}
-	case pres.Status == "paused":
-		return agentGoalCardVisuals{
-			tone:   tones.Secondary,
-			cardBg: cardBg,
-			Icon:   agentGoalIcon,
-		}
-	default:
-		return agentGoalCardVisuals{
-			tone:     p.Accent,
-			cardBg:   cardBg,
-			Icon:     agentGoalIcon,
-			isActive: isActive,
+	cp.leaveGoalToHive(cp.Tx, &n.agentGoalPresentation, sess.ID)
+	n.Folds = cp.goalObjectiveFolds(n.objective, sess.ID)
+	if n.done() {
+		if _, meta := AgentMergedGoalCompletedEvent(cp.Sv, goal); meta != nil {
+			_, detail := toolcards.ResolveSchedulerEventCopy(cp.Tx, meta, meta.Title, meta.Detail)
+			if summary, evidence, ok := toolcards.ParseGoalCompletedDetail(detail); ok {
+				n.Summary, n.Evidence = summary, evidence
+			} else {
+				n.Summary = detail
+			}
 		}
 	}
-}
-
-// agentMergedGoalCompletedEvent finds the latest goal_completed milestone when the
-// session's current Goal is completed so its Summary/Evidence renders merged inside
-// the bottom Goal card instead of duplicating a second "Goal completed" card in the trace.
-func AgentMergedGoalCompletedEvent(sv *SessionView, goal *agentproto.GoalState) (*AgentRenderItem, *agentproto.SchedulerEventMeta) {
-	if sv == nil || goal == nil || strings.TrimSpace(goal.Objective) == "" {
-		return nil, nil
-	}
-	status := agentproto.NormalizeThreadGoalStatus(goal.Status)
-	if status != "complete" && status != "completed" {
-		return nil, nil
-	}
-	matchesGoalWindow := func(ev *agentproto.SchedulerEventMeta) bool {
-		if ev == nil || goal.CreatedAt <= 0 || ev.CreatedAtMs <= 0 {
-			return true
-		}
-		// Allow a small clock/ordering skew while rejecting completion events from older Goals.
-		return ev.CreatedAtMs >= goal.CreatedAt*1000-5000
-	}
-	for i := len(sv.Items) - 1; i >= 0; i-- {
-		it := sv.Items[i]
-		if it != nil && it.Kind == "scheduler_event" && it.SchedulerEvent != nil &&
-			strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_completed") &&
-			matchesGoalWindow(it.SchedulerEvent) {
-			return it, it.SchedulerEvent
-		}
-	}
-	for i := len(sv.Sched.SchedulerEvents) - 1; i >= 0; i-- {
-		if strings.EqualFold(strings.TrimSpace(sv.Sched.SchedulerEvents[i].EventKind), "goal_completed") &&
-			matchesGoalWindow(&sv.Sched.SchedulerEvents[i]) {
-			ev := sv.Sched.SchedulerEvents[i]
-			return nil, &ev
-		}
-	}
-	return nil, nil
+	return n, true
 }
 
 // RenderRoomGoal draws the goal card of the chat a hive lives in, above the
 // hive's composer (docs/specs/hive.md 7.2).
-func (a *Controller) RenderRoomGoal(c *ui.Context, blockID, sessionID string) {
-	blk := a.Host.EnsureLayout().Blocks[blockID]
-	if blk == nil || sessionID == "" || blk.SessionID != sessionID {
-		return
+func (a *Controller) RenderRoomGoal(blockID, sessionID string) {
+	type chat struct {
+		Blk *kit.UIBlock
+		Sv  *SessionView
 	}
-	sess, ok := a.AgentFindSession(sessionID)
-	if !ok || a.hiveSaidGoal(a.EffectiveSessionGoal(a.State.Sessions[sessionID], sess), sessionID) {
-		return
-	}
-	t := c.Theme()
-	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
-	a.renderAgentSessionGoalLine(c, AgentComposerDeckArgs{
-		T: t, P: p, Tones: a.Host.AgentChatTones(t, p), Tx: a.Host.Tx(c), BlockID: blockID,
-		Pv: a.State.EnsurePaneView(blockID), Sv: a.State.Sessions[sessionID], Sess: sess,
+	live.From(func() (at chat) {
+		blk := a.Host.EnsureLayout().Blocks[blockID]
+		if blk == nil || sessionID == "" || blk.SessionID != sessionID {
+			return at
+		}
+		sess, ok := a.AgentFindSession(sessionID)
+		if sv := a.State.Sessions[sessionID]; ok && !a.hiveSaidGoal(a.EffectiveSessionGoal(sv, sess), sessionID) {
+			return chat{blk, sv}
+		}
+		return at
+	}, func(at chat) {
+		if at.Blk == nil {
+			return
+		}
+		chatPane{look: a.lookHere(), Blk: at.Blk, Pv: a.State.EnsurePaneView(blockID), Sv: at.Sv, Sess: func() agentproto.Session {
+			sess, _ := a.AgentFindSession(sessionID)
+			return sess
+		}}.goalLine()
 	})
 }
 
-// hiveSaidGoal reports whether a hive's last word already says how its goal
-// came out, unless the goal waits for the person to take it up again.
-func (a *Controller) hiveSaidGoal(goal *agentproto.GoalState, sessionID string) bool {
-	if goal == nil {
-		return false
-	}
-	switch agentproto.NormalizeThreadGoalStatus(goal.Status) {
-	case "complete", "completed":
-		return true
-	case "active":
-		e, _, inRoom := a.Host.Rooms().ForSession(sessionID)
-		return inRoom && e.State == agentproto.RoomStateFinished
-	}
-	return false
+// goalCard is what the chat works towards, with how far it is.
+type goalCard struct {
+	chatPane
+	now func() goalNow
+	goalColors
+	// low says that the keyboard leaves little room.
+	low  func() bool
+	padX func() float32
 }
 
-// RunRoomGoalCommand runs a /goal typed in a hive's composer on the chat the
-// hive lives in, and reports whether text was one.
-func (a *Controller) RunRoomGoalCommand(blockID, sessionID, text string) bool {
-	if goal, keepGoing, ok := ParseHiveCommand(text); ok && keepGoing {
-		text = "/goal " + goal
-	}
-	blk := a.Host.EnsureLayout().Blocks[blockID]
-	if blk == nil || sessionID == "" || blk.SessionID != sessionID || agentproto.ParseGoalCommand(text, false) == nil {
-		return false
-	}
-	a.agentSubmitGoalCommand(blockID, text)
-	return true
+type goalColors struct {
+	tone, ground, rim s.Color
+	icon              kit.IconRef
 }
 
-// agentGoalWorking reports whether a session's goal is being worked on: by its
-// own turn, or by the others of its hive while the lead waits for them.
-func (a *Controller) agentGoalWorking(sv *SessionView, sess agentproto.Session) bool {
-	if e, _, inRoom := a.Host.Rooms().ForSession(sess.ID); inRoom &&
-		(e.State == agentproto.RoomStateWorking || e.State == agentproto.RoomStateReviewing) {
-		return true
+// goalColors are those of the card of n, as opaque as the message box: the
+// messages scroll under it.
+func (l look) goalColors(n goalNow) goalColors {
+	ground := l.surf().PopoverBg.Alpha(1)
+	warns := func(tone s.Color, edge, edgeLight float32, icon kit.IconRef) goalColors {
+		return goalColors{tone, ground.Mix(tone, kit.MapBoolFloat(l.T.Dark, .10, .055)).Alpha(1), tone.Alpha(kit.MapBoolFloat(l.T.Dark, edge, edgeLight)), icon}
 	}
-	return sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != ""))
+	switch {
+	case n.done():
+		return goalColors{tone: l.P.Success, ground: ground, icon: kit.StatusDoneIcon}
+	case n.pausedForBudget:
+		return warns(l.P.Warning, .36, .30, agentGoalIcon)
+	case n.Status == "blocked":
+		return warns(l.P.Danger, .34, .28, kit.StatusErrorIcon)
+	case n.Status == "paused":
+		return goalColors{tone: l.Tones.Secondary, ground: ground, icon: agentGoalIcon}
+	}
+	return goalColors{tone: l.P.Accent, ground: ground, icon: agentGoalIcon}
 }
 
-// goalObjectiveFolds reports whether a goal's words fold to one line. In a hive
-// they are the chat's first message too, so there they fold as soon as they
-// would wrap.
-func (a *Controller) goalObjectiveFolds(objective, sessionID string) bool {
-	most := 96
-	if _, _, inRoom := a.Host.Rooms().ForSession(sessionID); inRoom {
-		most = 32
-	}
-	return strings.ContainsAny(objective, "\r\n") || utf8.RuneCountInString(objective) > most
-}
-
-// leaveGoalToHive takes the goal's own Pause away while its chat is a hive:
-// the hive's Pause holds everyone, the goal with them, which then shows as
-// paused, and Go on takes the goal up again.
-func (a *Controller) leaveGoalToHive(tx locales.Messages, g *agentGoalPresentation, sessionID string) {
-	e, _, inRoom := a.Host.Rooms().ForSession(sessionID)
-	if !inRoom || !e.Live() {
-		return
-	}
-	g.canPause = false
-	if e.State == agentproto.RoomStatePaused && g.Status == "active" {
-		g.Status, g.Title, g.canResume = "paused", tx.AgentGoalStatusPaused(), false
-	}
-}
-
-// joinWideLines puts the lines of s in one, for a preview: no space goes
-// between two Chinese, Japanese or Korean characters, or after their full
-// stops and commas. A paragraph break stays.
-func joinWideLines(s string) string {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	wide := func(r rune) bool { return r >= 0x2E80 && r < utf8.RuneError }
-	var b strings.Builder
-	for i, line := range lines {
-		if i > 0 {
-			before, after := strings.TrimRight(lines[i-1], " \t"), strings.TrimLeft(line, " \t")
-			last, _ := utf8.DecodeLastRuneInString(before)
-			next, _ := utf8.DecodeRuneInString(after)
-			if before == "" || after == "" || !wide(last) || !wide(next) && !unicode.IsPunct(last) {
-				b.WriteByte('\n')
+// goalLine is the card of the chat's goal, if it has one.
+func (cp chatPane) goalLine() {
+	now, has := live.Two(cp.goalNow)
+	live.Show(has, func() {
+		live.From(func() string { return now().Status }, func(string) {
+			d := goalCard{chatPane: cp, now: now, goalColors: cp.goalColors(ui.Untrack(now))}
+			keyboard := live.Of(func() bool { vp := cp.Host.Viewport(); return vp.DockedComposer && vp.KeyboardOpen })
+			d.low = live.Of(func() bool { return keyboard() && cp.Host.Viewport().IsShort() })
+			d.padX = func() float32 { return kit.MapBoolFloat(keyboard(), 12, 14) }
+			card := ui.Column().Key("session-goal-now-"+cp.sid()).Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Radius(13), s.Overflow(s.Clip), s.Background(d.ground))
+			shade := s.BoxShadow{Y: 3, Blur: 14, Spread: -2, Color: s.RGBA(15, 18, 30, .065)}
+			if cp.T.Dark {
+				shade = s.BoxShadow{Y: 4, Blur: 16, Spread: -2, Color: s.RGBA(0, 0, 0, .28)}
+			}
+			if d.rim.A > 0 {
+				card.Style(s.BorderWidth(.75), s.BorderColor(d.rim), s.Shadow(shade))
 			} else {
-				line = after
+				card.Style(kit.CrystalRim(cp.T.Dark, kit.HighContrast(), cp.P, 0, shade))
 			}
-		}
-		b.WriteString(strings.TrimRight(line, " \t"))
-	}
-	return b.String()
-}
-
-// renderGoalMark shows the goal's state in one place for every state, so the
-// words after it stay put. A glyph is smaller than its box, which starts a
-// little early to put the glyph in line with the goal below.
-func renderGoalMark(c *ui.Context, vis agentGoalCardVisuals, working, dark, still bool) {
-	ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Margin(0, 0, 0, -2).Center().Shrink(0).Children(func() {
-		if vis.isActive && working {
-			kit.RenderPixelOrbitSpinner(c, 11, dark, kit.SidebarStatusSpritePalette(vis.tone), still)
-		} else {
-			vis.Icon.StandardView(c, vis.tone).Shrink(0)
-		}
+			card.Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), live.Style(func() s.Attr {
+					if keyboard() {
+						return s.Of(s.Padding(8, 12), s.Gap(3))
+					}
+					return s.Of(s.Padding(10, 14, 11, 14), s.Gap(5))
+				})).Children(func() {
+					d.head()
+					d.objective()
+					live.Show(func() bool { return now().pausedForBudget }, func() {
+						ui.Text(cp.Tx.AgentGoalPausedForBudget()).Style(s.FontSize(kit.FontLabel), s.TextColor(cp.P.Warning), s.Width(s.Fill), s.MinWidth(0))
+					})
+				})
+				live.Show(func() bool { return now().Summary+now().Evidence != "" && !d.low() }, d.outcome)
+			})
+		})
 	})
 }
 
-func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentComposerDeckArgs) {
-	t, p, tones, tx, blockID, sv, sess :=
-		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.Sv, args.Sess
-	goal := a.EffectiveSessionGoal(sv, sess)
-	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
-		return
+// head says how the goal stands, and has what can be done about it.
+func (d goalCard) head() {
+	words := func(text func() string, color s.Color) ui.Element {
+		return ui.Text(live.Of(text)).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(color), s.SingleLine(true))
 	}
-	working := a.agentGoalWorking(sv, sess)
-	presentation := a.agentGoalPresentationAt(tx, goal, working, c.Now())
-	if presentation.objective == "" {
-		return
-	}
-	a.leaveGoalToHive(tx, &presentation, sess.ID)
-
-	surf := a.Host.AgentSurfaces(t, p)
-	vis := agentGoalCardStyle(t.Dark, p, tones, surf, presentation)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	compactKB := a.Host.Viewport().DockedComposer && a.Host.Viewport().KeyboardOpen
-	shortKB := compactKB && a.Host.Viewport().IsShort()
-
-	var compSummary, compEvidence, compRawDetail string
-	var hasCompletionDetail bool
-	if vis.isComplete {
-		if _, meta := AgentMergedGoalCompletedEvent(sv, goal); meta != nil {
-			_, resolvedDetail := toolcards.ResolveSchedulerEventCopy(tx, meta, meta.Title, meta.Detail)
-			if s, e, ok := ParseGoalCompletedDetail(resolvedDetail); ok {
-				compSummary, compEvidence, hasCompletionDetail = s, e, true
-			} else if strings.TrimSpace(resolvedDetail) != "" {
-				compRawDetail = strings.TrimSpace(resolvedDetail)
-				hasCompletionDetail = true
-			}
-		}
-	}
-	compExpandKey := "session-goal-completion-" + sess.ID
-	compExpanded := !shortKB && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[compExpandKey]
-
-	btnHeight := float32(22)
-	if kit.UsesTouchControls(c) {
-		btnHeight = 28
-	}
-	goalActionBtn := func(key, label string, variant string, onClick func()) {
-		a.renderAgentGoalActionButton(c, agentGoalActionBtnOpts{
-			T: t, P: p, Tones: tones, height: btnHeight, Key: key, Label: label, variant: variant, onClick: onClick,
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+			// The mark has one place for every state, so the words after it stay
+			// put. A glyph is smaller than its box, which starts a little early to
+			// put the glyph in line with the goal below.
+			ui.Box().Style(s.Width(kit.UIIconSize), s.Height(kit.UIIconSize), s.MarginLeft(-2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				live.Show(func() bool { now := d.now(); return now.Status == "active" && now.Working }, func() {
+					kit.RenderPixelOrbitSpinner(11, d.T.Dark, kit.SidebarStatusSpritePalette(d.tone), kit.MotionContextDisabled())
+				}, func() { d.icon.StandardView(d.tone).Style(s.NoShrink(true)) })
+			})
+			words(func() string { return d.now().Title }, d.tone).Style(s.FontWeight(kit.WeightStrong), s.NoShrink(true))
+			live.Show(func() bool { return d.now().usage != "" }, func() {
+				words(live.Just("·"), d.Tones.Tertiary.Alpha(.65)).Style(s.NoShrink(true))
+				words(func() string { return d.now().usage }, d.Tones.Tertiary).Style(s.Ellipsis("…"), s.MinWidth(0))
+			})
 		})
-	}
+		ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+			sid := d.sid()
+			live.Show(func() bool { return d.now().canPause }, func() {
+				d.button(d.Tx.AgentGoalPauseAction(), d.Tones.Secondary, func() { d.TriggerAgentGoalPause(sid, d.Sv) })
+			})
+			live.Show(func() bool { return d.now().resumes() }, func() {
+				d.button(d.Tx.AgentGoalResumeAction(), d.P.Accent, func() { d.TriggerAgentGoalResume(d.Blk.ID, sid, d.Sv) })
+			})
+			d.button(d.Tx.AgentGoalClearAction(), d.Tones.Tertiary, func() { d.TriggerAgentGoalClear(d.Blk.ID, sid, d.Sv) })
+		})
+	})
+}
 
-	card := ui.Column(c.Key("session-goal-now-" + sess.ID)).FillWidth().MinWidth(0).Shrink(0).
-		Gap(0).Radius(13).Clip().Background(vis.cardBg)
-	if vis.tintedRim.A > 0 {
-		card.Border(0.75, vis.tintedRim)
+// button is one of the card, quiet unless it is in the color of the accent.
+func (d goalCard) button(label string, color s.Color, run func()) {
+	btn := ui.ButtonBase().Label(label).Style(s.Height(kit.MapBoolFloat(kit.UsesTouchControls(), 28, 22)), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	words := s.Of(s.FontWeight(kit.WeightMedium), s.TextColor(func() s.Color {
+		if btn.Hovering().Get() || btn.Pressing().Get() {
+			return d.P.Text
+		}
+		return color
+	}))
+	if color == d.P.Accent {
+		words = s.Of(s.FontWeight(kit.WeightStrong), s.TextColor(color))
+		fill := func(dark, light float32) s.Attr {
+			return s.Background(color.Alpha(kit.MapBoolFloat(d.T.Dark, dark, light)))
+		}
+		btn.Style(s.Padding(0, 9), fill(.16, .11), s.Hover(fill(.22, .16)), s.Pressed(fill(.28, .22)), s.BorderWidth(.5), s.BorderColor(color.Alpha(kit.MapBoolFloat(d.T.Dark, .34, .26))))
 	} else {
-		kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0)
+		btn.Style(s.Padding(0, 8), s.Hover(s.Background(d.P.Hover)), s.Pressed(s.Background(d.P.Pressed)))
 	}
-	if t.Dark {
-		card.Shadow(0, 4, 16, -2, ui.RGBA(0, 0, 0, 0.28))
-	} else {
-		card.Shadow(0, 3, 14, -2, ui.RGBA(15, 18, 30, 0.065))
-	}
+	btn.Children(func() { ui.Text(label).Style(s.FontSize(kit.FontLabel), s.SingleLine(true), words) }).OnClick(run)
+}
 
-	padTop, padX, padBot, bodyGap := float32(10), float32(14), float32(11), float32(5)
-	if compactKB {
-		padTop, padX, padBot, bodyGap = 8, 12, 8, 3
-	}
-
-	card.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Padding(padTop, padX, padBot, padX).Gap(bodyGap).Children(func() {
-			// Eyebrow row: crisp unboxed semantic icon + status + tabular metrics | quiet ghost actions.
-			ui.Row(c.Key("session-goal-hdr-" + sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("session-goal-meta-" + sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					renderGoalMark(c, vis, working, t.Dark, disableMotion)
-					ui.Text(c, presentation.Title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
-						TextColor(vis.tone).SingleLine().Shrink(0)
-					if presentation.usage != "" {
-						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary.Alpha(0.65)).SingleLine().Shrink(0)
-						ui.Text(c, presentation.usage).FontSize(kit.FontLabel).FontFeatures("tnum").
-							TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
-					}
-				})
-
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if presentation.canPause {
-						goalActionBtn("goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), "secondary", func() {
-							a.TriggerAgentGoalPause(sess.ID, sv)
-						})
-					}
-					if presentation.canResume && (!working || presentation.Status == "paused" || presentation.pausedForBudget) {
-						goalActionBtn("goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), "primary", func() {
-							a.TriggerAgentGoalResume(blockID, sess.ID, sv)
-						})
-					}
-					goalActionBtn("goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), "ghost", func() {
-						a.TriggerAgentGoalClear(blockID, sess.ID, sv)
-					})
-				})
-			})
-
-			// Hero objective line with clean left alignment and strong hierarchy.
-			// Keep long or multi-line objectives collapsed to one line by default so a
-			// pasted spec never crowds the viewport while sticky at the bottom.
-			longObjective := a.goalObjectiveFolds(presentation.objective, sess.ID)
-			objExpandKey := "session-goal-objective-" + sess.ID
-			objExpanded := !shortKB && longObjective && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[objExpandKey]
-			objFontSize := a.Host.ContentFontSize()
-			goalMdOpts := a.AgentMarkdownOptions(c, t, args.Pv, blockID, args.ProjectRoot, tx, AgentMarkdownChatStyle)
-			if cloned := toolcards.CloneMarkdownOptions(goalMdOpts); cloned != nil {
-				if cloned.Theme != nil {
-					theme := *cloned.Theme
-					theme.FontSize = objFontSize
-					theme.LineHeight = max(1.35, a.Host.ProseLineHeight()-0.10)
-					cloned.Theme = &theme
-				}
-				goalMdOpts = cloned
-			}
-			renderObjective := func(source string, tone ui.Color, maxLines int) ui.Element {
-				return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-					T: t, Pv: args.Pv, BlockID: blockID, ProjectRoot: args.ProjectRoot, Tx: tx,
-					Source: source, Style: AgentMarkdownChatStyle, MarkdownOpts: goalMdOpts,
-					Tone: tone, ToneOverride: true, MaxLines: maxLines,
-				})
-			}
-			if !longObjective {
-				renderObjective(presentation.objective, p.Text, 0).FillWidth().MinWidth(0)
-			} else {
-				previewLine := FirstSingleLine(presentation.objective)
-				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
-					FillWidth().MinWidth(0).Radius(6).Padding(2, 0).Label(cleanAgentLabel(previewLine))
-				if objToggle.Hovered() || objToggle.Pressed() {
-					objToggle.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.04, 0.028)))
-				}
-				objToggle.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						renderObjective(joinWideLines(presentation.objective), p.Text, 1).Grow(1).MinWidth(0)
-						if objExpanded {
-							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-						} else {
-							kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
-						}
-					})
-				}).OnClick(func() {
-					if sv == nil {
-						return
-					}
-					if sv.Disclosures.ExpandedTools == nil {
-						sv.Disclosures.ExpandedTools = make(map[string]bool)
-					}
-					sv.Disclosures.ExpandedTools[objExpandKey] = !objExpanded
-					a.Host.InvalidateAllWindows()
-				})
-				if objExpanded {
-					ui.Scroll(c.Key("session-goal-obj-scroll-"+sess.ID)).FillWidth().MaxHeight(120).
-						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
-						ui.Box(c).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
-							renderObjective(presentation.objective, tones.Secondary, 0).FillWidth().MinWidth(0)
-						})
-					})
-				}
-			}
-
-			// Calm secondary notice when paused by provider limit.
-			if presentation.pausedForBudget {
-				ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(kit.FontLabel).
-					TextColor(p.Warning).FillWidth().MinWidth(0)
-			}
-		})
-
-		// Subtle recessed footer tray for merged goal_complete Summary + Evidence.
-		if hasCompletionDetail && !shortKB {
-			a.renderAgentSessionGoalCompletionFooter(c, args, agentGoalCompletionInfo{
-				Summary: compSummary, evidence: compEvidence, rawDetail: compRawDetail,
-				expandKey: compExpandKey, Expanded: compExpanded, PadX: padX,
-			})
-		}
+// words draws words of the goal as the agent's answers are drawn.
+func (d goalCard) words(of func() string, tone s.Color, lines int, look ...s.Attr) {
+	opts := d.answerMarkdown(d.place())
+	opts.Theme.LineHeight = max(1.35, d.Host.ProseLineHeight()-.10)
+	d.RenderAgentMarkdown(AgentMarkdownRenderOpts{
+		Pv: d.Pv, BlockID: d.Blk.ID, ProjectRoot: d.Root, Source: of, Style: AgentMarkdownChatStyle, MarkdownOpts: opts,
+		Tone: tone, ToneOverride: true, MaxLines: lines, Look: s.Of(look...),
 	})
 }
 
-type agentGoalActionBtnOpts struct {
-	T       *ui.Theme
-	P       kit.Palette
-	Tones   kit.AgentTones
-	height  float32
-	Key     string
-	Label   string
-	variant string
-	onClick func()
-}
-
-type agentGoalCompletionInfo struct {
-	Summary   string
-	evidence  string
-	rawDetail string
-	expandKey string
-	Expanded  bool
-	PadX      float32
-}
-
-func (a *Controller) renderAgentGoalActionButton(c *ui.Context, o agentGoalActionBtnOpts) {
-	btn := ui.ButtonBase(c.Key(o.Key)).Height(o.height).Padding(0, 8).Radius(6).Center().Shrink(0).Label(o.Label)
-	var fg ui.Color
-	weight := kit.WeightMedium
-	switch o.variant {
-	case "primary":
-		btn.Padding(0, 9)
-		weight = kit.WeightStrong
-		fg = o.P.Accent
-		bg := o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.16, 0.11))
-		if btn.Pressed() {
-			bg = o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.28, 0.22))
-		} else if btn.Hovered() {
-			bg = o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.22, 0.16))
+// folds is whether the part of the card under name is open, and what opens and
+// closes it.
+func (d goalCard) folds(name string) (open func() bool, turn func()) {
+	key := "session-goal-" + name + "-" + d.sid()
+	return live.Of(func() bool { return !d.low() && d.Sv != nil && d.Sv.Disclosures.ExpandedTools[key] }), func() {
+		if d.Sv == nil {
+			return
 		}
-		btn.Background(bg).Border(0.5, o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.34, 0.26)))
-	case "secondary":
-		fg = o.Tones.Secondary
-		if btn.Pressed() {
-			btn.Background(o.P.Pressed)
-			fg = o.P.Text
-		} else if btn.Hovered() {
-			btn.Background(o.P.Hover)
-			fg = o.P.Text
+		if d.Sv.Disclosures.ExpandedTools == nil {
+			d.Sv.Disclosures.ExpandedTools = make(map[string]bool)
 		}
-	default:
-		fg = o.Tones.Tertiary
-		if btn.Pressed() {
-			btn.Background(o.P.Pressed)
-			fg = o.P.Text
-		} else if btn.Hovered() {
-			btn.Background(o.P.Hover)
-			fg = o.P.Text
-		}
+		d.Sv.Disclosures.ExpandedTools[key] = !d.Sv.Disclosures.ExpandedTools[key]
 	}
-	btn.Children(func() {
-		ui.Text(c, o.Label).FontSize(kit.FontLabel).FontWeight(weight).TextColor(fg).SingleLine()
-	}).OnClick(o.onClick)
 }
 
-func (a *Controller) renderAgentSessionGoalCompletionFooter(
-	c *ui.Context, args AgentComposerDeckArgs, comp agentGoalCompletionInfo,
-) {
-	t, p, tones, tx, sv, sess := args.T, args.P, args.Tones, args.Tx, args.Sv, args.Sess
-	dividerCol := tones.CardBorder.Alpha(kit.MapBoolFloat(t.Dark, 0.75, 0.65))
-	footerBg := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.032, 0.022))
-	ui.Box(c).Height(0.5).FillWidth().Background(dividerCol)
-	ui.Column(c).FillWidth().MinWidth(0).Background(footerBg).Children(func() {
-		previewText := comp.Summary
-		if previewText == "" {
-			previewText = comp.rawDetail
+// arrow tells whether a part is open.
+func (d goalCard) arrow(open func() bool) {
+	live.From(open, func(open bool) {
+		icon := kit.ProfileDisclosureClosedIcon
+		if open {
+			icon = kit.ProfileDisclosureOpenIcon
 		}
-		toggleLabel := tx.SchedGoalEventSummaryLabel()
-		toggleRow := ui.ButtonBase(c.Key("session-goal-comp-toggle-"+sess.ID)).
-			FillWidth().MinWidth(0).Padding(8, comp.PadX).
-			Label(toggleLabel)
-		if toggleRow.Pressed() {
-			toggleRow.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.06, 0.04)))
-		} else if toggleRow.Hovered() {
-			toggleRow.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.035, 0.022)))
-		}
-		toggleRow.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, toggleLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-					TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				if !comp.Expanded && previewText != "" {
-					a.renderAgentSummaryPreviewMarkdown(c, t, args.BlockID, args.ProjectRoot, tx, previewText, tones.Secondary)
-				} else {
-					ui.Box(c).Grow(1).MinWidth(0)
-				}
-				if comp.Expanded {
-					kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-				} else {
-					kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
-				}
-			})
-		})
-		toggleRow.OnClick(func() {
-			if sv == nil {
-				return
-			}
-			if sv.Disclosures.ExpandedTools == nil {
-				sv.Disclosures.ExpandedTools = make(map[string]bool)
-			}
-			sv.Disclosures.ExpandedTools[comp.expandKey] = !comp.Expanded
-			a.Host.InvalidateAllWindows()
-		})
-		if comp.Expanded {
-			ui.Scroll(c.Key("session-goal-comp-scroll-"+sess.ID)).FillWidth().MaxHeight(168).
-				ScrollbarAxes(false, true).MinWidth(0).Children(func() {
-				ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
-					Padding(0, comp.PadX, 11, comp.PadX).Gap(9).Children(func() {
-					if comp.Summary != "" {
-						a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.Summary)
-					} else if comp.rawDetail != "" {
-						a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.rawDetail)
-					}
-					if comp.evidence != "" {
-						ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-								TextColor(tones.Tertiary).SingleLine()
-							a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.evidence)
-						})
-					}
+		icon.StandardView(d.Tones.Tertiary).Style(s.NoShrink(true))
+	})
+}
+
+// objective is what the chat works towards. A long one, such as a pasted spec,
+// shows its first line until it is opened.
+func (d goalCard) objective() {
+	words := func() string { return d.now().objective }
+	live.Show(func() bool { return !d.now().Folds }, func() {
+		d.words(words, d.P.Text, 0, s.Width(s.Fill), s.MinWidth(0))
+	}, func() {
+		open, turn := d.folds("objective")
+		lit := s.Background(d.P.Text.Alpha(kit.MapBoolFloat(d.T.Dark, .04, .028)))
+		ui.ButtonBase().Label(live.Of(func() string { return cleanAgentLabel(FirstSingleLine(words())) })).Expanded(open).
+			Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(6), s.Padding(2, 0), s.Gap(6), s.Align(s.Center), s.Hover(lit), s.Pressed(lit)).Children(func() {
+			d.words(func() string { return joinWideLines(words()) }, d.P.Text, 1, s.Grow(1), s.MinWidth(0))
+			d.arrow(open)
+		}).OnClick(turn)
+		live.Show(open, func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.MinWidth(0), s.MaxHeight(120)).ScrollbarAxes(false, true).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(2, 0)).Children(func() {
+					d.words(words, d.Tones.Secondary, 0, s.Width(s.Fill), s.MinWidth(0))
 				})
 			})
-		}
+		})
 	})
 }
 
-func (a *Controller) TriggerAgentGoalPause(sessionID string, sv *SessionView) {
-	if !a.HasAttachedServerForSession(sessionID) {
-		a.Host.QueueToast("error", a.Host.Msg().ServerDisconnected(), "")
-		return
+// outcome is the tray under the card that says how the goal came out.
+func (d goalCard) outcome() {
+	dark, label := d.T.Dark, d.Tx.SchedGoalEventSummaryLabel()
+	open, turn := d.folds("completion")
+	title := func(text string) ui.Element {
+		return ui.Text(text).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(d.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
 	}
-	var prev *agentproto.GoalState
-	if sv != nil && sv.Goal != nil {
-		prev = sv.Goal.Clone()
-		cp := sv.Goal.Clone()
-		cp.Status = "paused"
-		sv.Goal = cp
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
+	says := func(of func() string) {
+		d.RenderAgentMarkdown(AgentMarkdownRenderOpts{Pv: d.Pv, BlockID: d.Blk.ID, ProjectRoot: d.Root, Source: of, Style: AgentMarkdownChatStyle})
 	}
-	a.agentGoalPause(sessionID, "user_paused", func(_ AgentGoalActionResult, err error) {
-		if err != nil {
-			if sv != nil {
-				sv.Goal = prev
-				sv.ContentSeq++
-				a.Host.InvalidateAllWindows()
-			}
-			a.Host.QueueToast("error", err.Error(), "")
-		}
+	padX := s.PaddingX(d.padX)
+	ui.Box().Style(s.Height(.5), s.Width(s.Fill), s.Background(d.Tones.CardBorder.Alpha(kit.MapBoolFloat(dark, .75, .65))))
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Background(d.P.Text.Alpha(kit.MapBoolFloat(dark, .032, .022)))).Children(func() {
+		ui.ButtonBase().Label(label).Expanded(open).Style(s.Width(s.Fill), s.MinWidth(0), s.PaddingY(8), padX, s.Gap(8), s.Align(s.Center),
+			s.Hover(s.Background(d.P.Text.Alpha(kit.MapBoolFloat(dark, .035, .022)))), s.Pressed(s.Background(d.P.Text.Alpha(kit.MapBoolFloat(dark, .06, .04))))).Children(func() {
+			title(label)
+			live.Show(func() bool { return !open() && d.now().Summary != "" }, func() {
+				d.RenderAgentMarkdown(AgentMarkdownRenderOpts{
+					BlockID: d.Blk.ID, ProjectRoot: d.Root, Source: func() string { return d.now().Summary }, Style: agentMarkdownExcerptStyle, Tone: d.Tones.Secondary, MaxLines: 1,
+					Look: s.Of(s.Grow(1), s.MinWidth(0)),
+				})
+			}, func() { ui.Box().Style(s.Grow(1), s.MinWidth(0)) })
+			d.arrow(open)
+		}).OnClick(turn)
+		live.Show(open, func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.MinWidth(0), s.MaxHeight(168)).ScrollbarAxes(false, true).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), padX, s.PaddingBottom(11), s.Gap(9)).Children(func() {
+					live.Show(func() bool { return d.now().Summary != "" }, func() { says(func() string { return d.now().Summary }) })
+					live.Show(func() bool { return d.now().Evidence != "" }, func() {
+						ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4)).Children(func() {
+							title(d.Tx.SchedGoalEventEvidenceLabel())
+							says(func() string { return d.now().Evidence })
+						})
+					})
+				})
+			})
+		})
 	})
-}
-
-func (a *Controller) TriggerAgentGoalResume(blockID, sessionID string, sv *SessionView) {
-	var prev *agentproto.GoalState
-	if sv != nil && sv.Goal != nil {
-		prev = sv.Goal.Clone()
-		cp := sv.Goal.Clone()
-		cp.Status = "active"
-		sv.Goal = cp
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentGoalResume(sessionID, 0, 0, 0, true, func(_ AgentGoalActionResult, err error) {
-			if err != nil {
-				if sv != nil {
-					sv.Goal = prev
-					sv.ContentSeq++
-					a.Host.InvalidateAllWindows()
-				}
-				a.Host.QueueToast("error", err.Error(), "")
-			}
-		})
-		return
-	}
-	if blockID != "" {
-		a.agentSubmitGoalCommand(blockID, "/goal resume")
-	}
-}
-
-func (a *Controller) TriggerAgentGoalClear(blockID, sessionID string, sv *SessionView) {
-	var prev *agentproto.GoalState
-	if sv != nil {
-		prev = sv.Goal.Clone()
-		sv.Goal = nil
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentGoalClear(sessionID, func(_ AgentGoalActionResult, err error) {
-			if err != nil {
-				if sv != nil {
-					sv.Goal = prev
-					sv.ContentSeq++
-					a.Host.InvalidateAllWindows()
-				}
-				a.Host.QueueToast("error", err.Error(), "")
-			}
-		})
-		return
-	}
-	if blockID != "" {
-		a.agentSubmitGoalCommand(blockID, "/goal clear")
-	}
-}
-
-func (a *Controller) HasAttachedServerForSession(sessionID string) bool {
-	if strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	sid, _ := kit.SplitServerEntityID(sessionID)
-	if sid == "" {
-		sid = gateway.LocalServerID
-	}
-	return a.gwMgr.HasControlBackendFor(sid)
-}
-
-// parseGoalCompletedDetail extracts structured Summary and Evidence sections
-// emitted by HandleGoalComplete ("Summary: ...\nEvidence: ...").
-func ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool) {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "Summary:") {
-		return "", "", false
-	}
-	rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "Summary:"))
-	if idx := strings.Index(rest, "\nEvidence:"); idx >= 0 {
-		summary = strings.TrimSpace(rest[:idx])
-		evidence = strings.TrimSpace(rest[idx+len("\nEvidence:"):])
-		return summary, evidence, summary != "" || evidence != ""
-	}
-	return rest, "", rest != ""
-}
-
-func (a *Controller) finishAgentGoalCommand(sessionID, prompt string, sv *SessionView) {
-	if sv == nil {
-		return
-	}
-	sv.ActiveTurnID = ""
-	sv.Status = "idle"
-	sv.Interrupted = false
-	a.SetAgentSessionStatus(sessionID, "idle", "")
-	sv.ContentSeq++
-
-	command := agentproto.ParseGoalCommand(prompt, false)
-	if command != nil {
-		tx := a.Host.Msg()
-		switch command.Type {
-		case agentproto.GoalCommandShow:
-			if sv.Goal == nil {
-				a.Host.QueueToast("info", tx.AgentGoalNone(), "")
-			} else {
-				presentation := a.agentGoalPresentation(tx, sv.Goal, false)
-				summary := presentation.Title
-				if presentation.objective != "" {
-					summary += ": " + presentation.objective
-				}
-				a.Host.QueueToast("info", cleanAgentLabel(summary), "")
-			}
-		case agentproto.GoalCommandClear:
-			if sv.Goal == nil {
-				a.Host.QueueToast("info", tx.AgentGoalNone(), "")
-			}
-		}
-	}
-	a.Host.InvalidateAllWindows()
-}
-
-func agentGoalCommandErrorIsNoGoal(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no goal is set")
-}
-
-func agentGoalCommandErrorIsTooLong(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "goal objective must be at most")
-}
-
-func (a *Controller) finishAgentGoalCommandNotice(sessionID, notice string, sv *SessionView) {
-	if sv == nil {
-		return
-	}
-	sv.ActiveTurnID = ""
-	sv.Status = "idle"
-	sv.Interrupted = false
-	a.SetAgentSessionStatus(sessionID, "idle", "")
-	sv.ContentSeq++
-	a.Host.QueueToast("info", notice, "")
-	a.Host.InvalidateAllWindows()
-}
-
-func (a *Controller) finishAgentGoalCommandNoGoal(sessionID string, sv *SessionView) {
-	a.finishAgentGoalCommandNotice(sessionID, a.Host.Msg().AgentGoalNone(), sv)
 }

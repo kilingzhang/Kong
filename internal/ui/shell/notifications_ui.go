@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func (ctl *Controller) NotificationPermission() (string, string, error) {
@@ -23,153 +25,128 @@ func (ctl *Controller) SetNotificationPositionPreview(pos int, previewTitle, lab
 	n.InstanceSeq++
 	n.Expanded = false
 	n.Toast = &ActivityEvent{ID: "notif-pos-preview", Title: previewTitle, Body: label, Status: "info"}
-	n.hasToast.Store(true)
-	n.ShownAt = time.Time{}
-	n.PendingReveal = true
 	n.Until = time.Now().Add(4 * time.Second)
 	n.Mu.Unlock()
 	ctl.host.RefreshMain()
 }
 
-func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
-	if !ctl.Notices.hasToast.Load() {
-		return
+// notice is what the notice in the window says at now: the InstanceSeq of it, or
+// 0 while there is none.
+func (ctl *Controller) notice(now time.Time) (seq uint64, ev ActivityEvent) {
+	n := &ctl.Notices
+	n.Mu.Lock()
+	defer n.Mu.Unlock()
+	if n.Toast == nil || !n.Toast.Persist && n.held != n.InstanceSeq && now.After(n.Until) {
+		return 0, ev
 	}
-	tx := ctl.host.Messages(c)
-	ctl.Notices.Mu.Lock()
-	var ev ActivityEvent
-	hasToast := ctl.Notices.Toast != nil
-	if hasToast {
-		ev = *ctl.Notices.Toast
-		if ctl.Notices.Toast.Progress != nil {
-			pv := *ctl.Notices.Toast.Progress
-			ev.Progress = &pv
+	ev = *n.Toast
+	if n.PreviewPos >= 0 {
+		tx := ctl.host.Tx()
+		ev.Title, ev.Body = tx.NotifPreviewTitle(), ctl.host.NotificationPositionLabel(tx, n.PreviewPos)
+		return n.InstanceSeq, ev
+	}
+	prefs := &ctl.host.Prefs().Notifications
+	if status, _ := prefs.ActivityPolicy(ev.Status, ev.Progress != nil); !prefs.Tabs || status == nil || !status.Enabled || !status.Tabs {
+		return 0, ev
+	}
+	return n.InstanceSeq, ev
+}
+
+// noticeLeft is how long the notice in the window still shows, or zero while it
+// does not go by itself.
+func (ctl *Controller) noticeLeft(now time.Time) time.Duration {
+	n := &ctl.Notices
+	n.Mu.Lock()
+	defer n.Mu.Unlock()
+	if n.Toast == nil || n.Toast.Persist || n.held == n.InstanceSeq {
+		return 0
+	}
+	return max(0, n.Until.Sub(now)+time.Millisecond)
+}
+
+// holdNotice keeps the notice seq while the user looks at it, and a moment longer.
+func (ctl *Controller) holdNotice(seq uint64, held bool) {
+	n := &ctl.Notices
+	n.Mu.Lock()
+	defer n.Mu.Unlock()
+	switch {
+	case n.Toast == nil || n.InstanceSeq != seq || n.PreviewPos >= 0:
+	case held:
+		n.held = seq
+	case n.held == seq:
+		n.held = 0
+		if least := time.Now().Add(1500 * time.Millisecond); n.Until.Before(least) {
+			n.Until = least
 		}
 	}
-	previewPos := ctl.Notices.PreviewPos
-	until := ctl.Notices.Until
-	seq := ctl.Notices.InstanceSeq
-	expanded := ctl.Notices.Expanded
-	var shownAt time.Time
-	expired := !hasToast || (!ev.Persist && time.Now().After(until))
-	if !expired && previewPos < 0 {
-		status, _ := ctl.host.Prefs().Notifications.ActivityPolicy(ev.Status, ev.Progress != nil)
-		expired = !ctl.host.Prefs().Notifications.Tabs || status == nil || !status.Enabled || !status.Tabs
-	}
-	if !expired {
-		if ctl.Notices.PendingReveal || ctl.Notices.ShownAt.IsZero() {
-			ctl.Notices.ShownAt = c.Now()
-			ctl.Notices.PendingReveal = false
-		}
-		shownAt = ctl.Notices.ShownAt
-	}
-	ctl.Notices.Mu.Unlock()
-	if expired {
-		return
-	}
-	title, body := ev.Title, ev.Body
-	if previewPos >= 0 {
-		title = tx.NotifPreviewTitle()
-		body = ctl.host.NotificationPositionLabel(tx, previewPos)
-	}
-	disableMotion := ctl.host.MotionDisabled(c)
-	vp := ctl.host.Viewport()
-	if vp.WindowW == 0 {
-		vp = ctl.host.UpdateViewportProfile(c)
-	}
-	pos, topPad := ctl.noticePlace(vp)
-	rightPad := max(float32(16), vp.SafeRight+8)
-	bottomPad := max(float32(16), vp.SafeBottom+8)
-	leftPad := max(float32(16), vp.SafeLeft+8)
-	availW := max(float32(180), vp.WindowW-leftPad-rightPad)
-	overlay := ui.Column(c.Key("activity-notification")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-		Padding(topPad, rightPad, bottomPad, leftPad).PassThrough()
-	if pos < 3 {
-		overlay.Justify(ui.Start)
-	} else {
-		overlay.Justify(ui.End)
-	}
-	switch pos % 3 {
-	case 0:
-		overlay.AlignItems(ui.Start)
-	case 1:
-		overlay.AlignItems(ui.Center)
-	case 2:
-		overlay.AlignItems(ui.End)
-	}
-	var lead func(*ui.Context)
-	if ev.Face != nil {
-		lead = func(c *ui.Context) { kit.RenderBotFace(c, *ev.Face, kit.PillIndicatorSize).Shrink(0) }
-	}
-	overlay.Children(func() {
-		var needHoldTimer bool
-		kit.RenderPillToastCard(c, kit.PillToastCardArgs{
-			Palette:     p,
-			CardKey:     "activity-notification-card",
-			InstanceSeq: seq,
-			Model: kit.PillToastModel{
-				ID:               ev.ID,
-				Title:            title,
-				Body:             body,
-				Status:           ev.Status,
-				Progress:         ev.Progress,
-				ActionLabel:      ev.ActionLabel,
-				OnAction:         ev.OnAction,
-				KeepOpenOnAction: ev.KeepOpenOnAction,
-				HideClose:        ev.HideClose,
-				Lead:             lead,
-				Open:             ev.Message,
-				OnClose: func() {
-					ctl.Notices.Mu.Lock()
-					ctl.Notices.Toast = nil
-					ctl.Notices.hasToast.Store(false)
-					ctl.Notices.PreviewPos = -1
-					ctl.Notices.Expanded = false
-					ctl.Notices.PendingReveal = false
-					ctl.Notices.ShownAt = time.Time{}
-					ctl.Notices.Mu.Unlock()
-					ctl.ClearActivity(ev.ID)
-				},
-			},
-			Expanded: expanded,
-			OnToggleExpand: func() {
-				ctl.Notices.Mu.Lock()
-				if ctl.Notices.Toast != nil && ctl.Notices.InstanceSeq == seq {
-					ctl.Notices.Expanded = !ctl.Notices.Expanded
-				}
-				ctl.Notices.Mu.Unlock()
-			},
-			CloseLabel:    tx.NotifDismiss(),
-			ExpandHint:    tx.PillExpandDetails(),
-			CollapseHint:  tx.PillCollapseDetails(),
-			Pos:           pos,
-			ShownAt:       shownAt,
-			DisableMotion: disableMotion,
-			GlassMaterial: *ctl.host.MaterialPtr() == 0,
-			SheetAnim:     ctl.host.GestureSheetAnim(c),
-			AvailW:        availW,
-			OnHoverOrFocus: func(held bool) {
-				if !held || ev.Persist || previewPos >= 0 {
-					return
-				}
-				minUntil := time.Now().Add(1500 * time.Millisecond)
-				ctl.Notices.Mu.Lock()
-				if ctl.Notices.Toast != nil && ctl.Notices.InstanceSeq == seq {
-					if ctl.Notices.Until.Before(minUntil) {
-						ctl.Notices.Until = minUntil
-					}
-					if ctl.Notices.HoldRefreshAt.Before(minUntil) {
-						ctl.Notices.HoldRefreshAt = minUntil.Add(120 * time.Millisecond)
-						needHoldTimer = true
-					}
-				}
-				ctl.Notices.Mu.Unlock()
-			},
-		})
-		if needHoldTimer {
-			time.AfterFunc(1700*time.Millisecond, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
+}
+
+// NotificationOverlay shows what the app has to tell, one notice at a time, over
+// the window.
+func (ctl *Controller) NotificationOverlay(p kit.Palette) {
+	c, tx := ui.Current(), ctl.host.Tx()
+	live.Sync(func() {
+		if left := ctl.noticeLeft(c.Now()); left > 0 {
+			live.Again(left)
 		}
 	})
+	room := live.Of(ctl.noticeRoom)
+	ui.Column().Key("activity-notification").PassThrough(true).
+		Style(s.Position(s.Absolute), s.Insets(0), live.Style(func() s.Attr { return room().place() })).Children(func() {
+		ui.DynamicOn(live.Of(func() uint64 { seq, _ := ctl.notice(c.Now()); return seq }), func(seq uint64) {
+			if seq == 0 {
+				return
+			}
+			var last ActivityEvent // what it says while it goes
+			live.Sync(func() {
+				if now, ev := ctl.notice(c.Now()); now == seq {
+					last = ev
+				}
+			})
+			event := live.Of(func() ActivityEvent { return last })
+			kit.PillNoticeMotion(ui.Box(), ui.Untrack(room).atTop()).Children(func() {
+				kit.RenderPillToastCard(kit.PillToastCardArgs{
+					Palette: p, CloseLabel: tx.NotifDismiss(), ExpandHint: tx.PillExpandDetails(), CollapseHint: tx.PillCollapseDetails(),
+					Model:  func() kit.PillToastModel { return ctl.noticeModel(event()) },
+					AvailW: func() float32 { return ctl.noticeWidth(room()) },
+					Expanded: func() bool {
+						ctl.Notices.Mu.Lock()
+						defer ctl.Notices.Mu.Unlock()
+						return ctl.Notices.Expanded
+					},
+					OnToggleExpand: func() {
+						ctl.Notices.Mu.Lock()
+						defer ctl.Notices.Mu.Unlock()
+						if ctl.Notices.Toast != nil && ctl.Notices.InstanceSeq == seq {
+							ctl.Notices.Expanded = !ctl.Notices.Expanded
+						}
+					},
+					OnHeld: func(held bool) {
+						ctl.holdNotice(seq, held)
+						live.Changed()
+					},
+				})
+			})
+		})
+	})
+}
+
+func (ctl *Controller) noticeModel(ev ActivityEvent) kit.PillToastModel {
+	m := kit.PillToastModel{
+		ID: ev.ID, Title: ev.Title, Body: ev.Body, Status: ev.Status, Progress: ev.Progress,
+		ActionLabel: ev.ActionLabel, OnAction: ev.OnAction, KeepOpenOnAction: ev.KeepOpenOnAction,
+		HideClose: ev.HideClose, Open: ev.Message,
+		OnClose: func() {
+			ctl.Notices.Mu.Lock()
+			ctl.Notices.dropLocked()
+			ctl.Notices.Mu.Unlock()
+			ctl.ClearActivity(ev.ID)
+		},
+	}
+	if ev.Face != nil {
+		m.Lead = func() { kit.RenderBotFace(*ev.Face, kit.PillIndicatorSize).Style(s.NoShrink(true)) }
+	}
+	return m
 }
 
 // StartPillDemoWorkflow drives the Lenso-style multi-stage interactive update pill
@@ -178,7 +155,7 @@ func (ctl *Controller) StartPillDemoWorkflow() {
 	if ctl == nil {
 		return
 	}
-	tx := ctl.host.Messages(nil)
+	tx := ctl.host.Tx()
 	const demoID = "kong-pill-demo"
 	stage := strings.TrimSpace(os.Getenv("KONG_DEMO_PILL_STAGE"))
 	autoAdvance := os.Getenv("KONG_DEMO_PILL_AUTO") == "1"
@@ -286,13 +263,13 @@ func (ctl *Controller) StartPillDemoWorkflow() {
 
 // RunNotificationPermissionAction prompts only after the user asks for it.
 // Querying the current state stays passive.
-func (ctl *Controller) RunNotificationPermissionAction(c *ui.Context) {
+func (ctl *Controller) RunNotificationPermissionAction() {
 	svc, err := ctl.notificationService()
 	if err != nil {
-		c.Toast(err.Error())
+		ui.Current().Toast(err.Error())
 		return
 	}
-	tx := ctl.host.Messages(c)
+	tx := ctl.host.Tx()
 	testTitle := tx.NotifTestTitle()
 	testBody := tx.NotifTestBody()
 	state := ctl.Notices.Permission
@@ -381,12 +358,7 @@ func (ctl *Controller) NotificationPreferencesChanged() {
 	if ctl.Notices.Toast != nil {
 		s, _ := p.ActivityPolicy(ctl.Notices.Toast.Status, ctl.Notices.Toast.Progress != nil)
 		if s == nil || !s.Enabled || !p.Tabs || !s.Tabs {
-			ctl.Notices.Toast = nil
-			ctl.Notices.hasToast.Store(false)
-			ctl.Notices.PreviewPos = -1
-			ctl.Notices.Expanded = false
-			ctl.Notices.PendingReveal = false
-			ctl.Notices.ShownAt = time.Time{}
+			ctl.Notices.dropLocked()
 		}
 	}
 	count := ctl.notificationDockCountLocked()

@@ -21,7 +21,7 @@ func TestSideColumnNeverOverlaps(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	seedPhoneBots(a, gw, testAssistant())
 	a.gw.Hosts = []kongproto.HostRecord{{ID: "h1", Label: "Studio"}}
-	tt.SetSize(900, lowest)
+	tt.Resize(900, lowest)
 	settleTasks(tt)
 	updater := &a.shell().Updater
 	sides := []string{tx.MobileTabSessions(), tx.BotsTitle(), tx.IssuesTitle(), tx.FlowTitle(), tx.SidesSchedules()}

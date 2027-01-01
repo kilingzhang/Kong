@@ -4,19 +4,19 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // baseMenuState is where the user is in the branch picker while it is open.
 type baseMenuState struct {
 	query        string
 	highlight    int // a row by its place in baseRows, -1 for none
-	shown        int // the row last scrolled into view
 	pendingFocus bool
-	scroll       ui.ScrollState
 }
 
 // basePicker draws the control that names the branch a chat runs on, and the
@@ -33,7 +33,7 @@ type basePicker struct {
 
 // baseRow is one choice of the picker: the last worktree, or a branch.
 type baseRow struct {
-	previous *LastChoice
+	previous LastChoice // the last worktree, or none
 	branch   kongrpc.FSGitBranchItem
 }
 
@@ -56,7 +56,7 @@ func (b *basePicker) setOn(on bool) {
 	if on {
 		ps.Mode = agentproto.WorkspaceStrategyWorktree
 		if ps.BaseBranch == "" {
-			ps.BaseBranch = b.CurrentBranch
+			ps.BaseBranch = b.CurrentBranch()
 		}
 	}
 }
@@ -65,7 +65,7 @@ func (b *basePicker) openMenu() {
 	ps := b.Picker
 	ps.ReposMenuOpen = false
 	ps.BaseMenuOpen = true
-	ps.baseMenu = baseMenuState{highlight: -1, shown: -1, pendingFocus: true}
+	ps.baseMenu = baseMenuState{highlight: -1, pendingFocus: true}
 	b.ctrl.host.LoadBranches(b.BlockID, b.Project.RootPath)
 }
 
@@ -85,7 +85,7 @@ func (b *basePicker) baseText() string {
 // baseName is what the chat starts from, as Git names it.
 func (b *basePicker) baseName() string {
 	switch {
-	case !b.on() && strings.TrimSpace(b.CurrentBranch) == "":
+	case !b.on() && strings.TrimSpace(b.CurrentBranch()) == "":
 		return b.Tx.WtModeNew() // The branch is not known yet, or HEAD is on none.
 	case b.reusing():
 		return LastChoice{Path: b.strat.WorktreePath, Branch: b.strat.Branch}.label()
@@ -98,33 +98,37 @@ func (b *basePicker) baseName() string {
 // renderChip draws the choice in the words of its neighbours: the branch as
 // plain text, in the accent color once a worktree is on, with no fill but under
 // the pointer or an open picker.
-func (b *basePicker) renderChip(c *ui.Context) {
-	anchor := b.renderButton(c)
-	if b.Picker.BaseMenuOpen || kit.PhoneSheetShown(c, b.menuKey()) {
-		b.renderMenu(c, anchor)
-	}
+func (b *basePicker) renderChip() {
+	anchor := b.renderButton()
+	b.renderMenu(anchor)
 }
 
 func (b *basePicker) menuKey() string { return "composer-wt-base-menu-" + b.BlockID }
 
-func (b *basePicker) renderButton(c *ui.Context) ui.Element {
-	ps, on, full := b.Picker, b.on(), b.baseText()
-	maxW, icon, color := float32(200), b.Tones.Secondary, b.Tones.Secondary
+func (b *basePicker) renderButton() ui.Element {
+	ps := b.Picker
+	on := b.on()
+	compact := live.Read(func() bool { return ps.CompactNarrow })
+	open := live.Of(func() bool { return ps.BaseMenuOpen })
+	maxW := float32(200)
 	switch {
 	case b.sheet:
-		maxW = 72 // Leaves the permission control in view.
-	case ps.CompactNarrow:
+		maxW = 72
+	case compact:
 		maxW = 128
 	}
-	worded := on && !b.sheet && !ps.CompactNarrow
+	worded := on && !b.sheet && !compact
+	icon, color := b.Tones.Secondary, b.Tones.Secondary
 	if on {
 		icon = b.Palette.Accent
 		if !worded {
 			color = b.Palette.Text
 		}
 	}
-	btn := ui.ButtonBase(c.Key("composer-wt-base-"+b.BlockID)).Role(ui.RolePopUpButton).Label(full).
-		Height(b.MetaCtrlH).Padding(0, 4).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).AccessSelected(ps.BaseMenuOpen)
+	full := b.baseText()
+	btn := ui.ButtonBase().Key("composer-wt-base-"+b.BlockID).Role(ui.RolePopUpButton).Label(full).AccessSelected(open).
+		Style(s.Height(live.Of(b.MetaCtrlH)), s.Padding(0, 4), s.Radius(6), s.Gap(4), s.Align(s.Center), s.MinWidth(0), s.Shrink(1),
+			s.Hover(s.Background(b.Palette.Hover)), s.When(open, s.Background(b.Surface.RowSelected), s.Hover(s.Background(b.Surface.RowSelected))), s.Pressed(s.Background(b.Palette.Pressed)))
 	if !b.sheet {
 		tip := full
 		if !on {
@@ -132,17 +136,9 @@ func (b *basePicker) renderButton(c *ui.Context) ui.Element {
 		}
 		btn.Tooltip(tip)
 	}
-	switch {
-	case btn.Pressed():
-		btn.Background(b.Palette.Pressed)
-	case ps.BaseMenuOpen:
-		btn.Background(b.Surface.RowSelected)
-	case kit.TouchHover(c, btn):
-		btn.Background(b.Palette.Hover)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.96, b.motionOff)
+	kit.ApplyTouchPressScale(btn, 0.96, b.motionOff)
 	btn.Children(func() {
-		kit.AgentBranchIcon.StandardView(c, icon).Shrink(0)
+		kit.AgentBranchIcon.StandardView(icon).Style(s.NoShrink(true))
 		if b.IconOnlyBranch {
 			return
 		}
@@ -151,14 +147,14 @@ func (b *basePicker) renderButton(c *ui.Context) ui.Element {
 			if b.reusing() {
 				label = b.Tx.WtModeReuse()
 			}
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(b.Palette.Text).SingleLine().Shrink(0)
-			ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(b.Tones.Tertiary).SingleLine().Shrink(0)
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(b.Palette.Text), s.SingleLine(true), s.NoShrink(true))
+			ui.Text("·").Style(s.FontSize(kit.FontLabel), s.TextColor(b.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
 		}
-		ui.Text(c, b.baseName()).FontSize(kit.FontLabel).TextColor(color).SingleLine().Ellipsis("…").MaxWidth(maxW).MinWidth(0)
-		kit.WSChevronDownIcon.DrawView(c, 9, b.Tones.Tertiary, 0, true).Shrink(0)
+		ui.Text(b.baseName()).Style(s.FontSize(kit.FontLabel), s.TextColor(color), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(maxW), s.MinWidth(0))
+		kit.WSChevronDownIcon.DrawView(9, b.Tones.Tertiary, 0, true).Style(s.NoShrink(true))
 	})
 	btn.OnClick(func() {
-		b.ctrl.host.TouchHapticSelection(c)
+		kit.PlayTouchHapticSelection()
 		if ps.BaseMenuOpen {
 			ps.BaseMenuOpen = false
 			return
@@ -170,7 +166,7 @@ func (b *basePicker) renderButton(c *ui.Context) ui.Element {
 
 // baseRows lists the choices that match query: the current branch, the other
 // branches by their last commit, then the last worktree.
-func baseRows(previous *LastChoice, branches []kongrpc.FSGitBranchItem, current, query string) []baseRow {
+func baseRows(previous LastChoice, branches []kongrpc.FSGitBranchItem, current, query string) []baseRow {
 	q := strings.ToLower(strings.TrimSpace(query))
 	matches := func(name string) bool { return strings.Contains(strings.ToLower(name), q) }
 	rows := make([]baseRow, 0, len(branches)+2)
@@ -188,33 +184,31 @@ func baseRows(previous *LastChoice, branches []kongrpc.FSGitBranchItem, current,
 			rows = append(rows, baseRow{branch: br})
 		}
 	}
-	if previous != nil && matches(previous.label()) {
+	if previous.Path != "" && matches(previous.label()) {
 		rows = append(rows, baseRow{previous: previous})
 	}
 	return rows
 }
 
-func (b *basePicker) previous() *LastChoice {
+func (b *basePicker) previous() LastChoice {
 	if b.reusing() && b.strat.WorktreePath != "" {
-		return &LastChoice{Path: b.strat.WorktreePath, Branch: b.strat.Branch}
+		return LastChoice{Path: b.strat.WorktreePath, Branch: b.strat.Branch}
 	}
-	if last, ok := b.ctrl.LastForProject(b.Project.ID); ok {
-		return &last
-	}
-	return nil
+	last, _ := b.ctrl.LastForProject(b.Project.ID)
+	return last
 }
 
 func (b *basePicker) selected(row baseRow) bool {
-	if row.previous != nil {
+	if row.previous.Path != "" {
 		return b.reusing()
 	}
 	return b.strat.Type == agentproto.WorkspaceStrategyWorktree && row.branch.Name == b.base
 }
 
-func (b *basePicker) pick(c *ui.Context, row baseRow) {
+func (b *basePicker) pick(row baseRow) {
 	ps := b.Picker
-	b.ctrl.host.TouchHapticSelection(c)
-	if row.previous != nil {
+	kit.PlayTouchHapticSelection()
+	if row.previous.Path != "" {
 		ps.Mode = agentproto.WorkspaceStrategyExistingWorktree
 		ps.ExistingPath = row.previous.Path
 		ps.ExistingBranch = row.previous.Branch
@@ -223,142 +217,136 @@ func (b *basePicker) pick(c *ui.Context, row baseRow) {
 		ps.BaseBranch = row.branch.Name
 	}
 	ps.BaseMenuOpen = false
-	c.Invalidate()
 }
 
-func (b *basePicker) renderMenu(c *ui.Context, anchor ui.Element) {
+func (b *basePicker) renderMenu(anchor ui.Element) {
 	ps, surf := b.Picker, b.Surface
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: b.menuKey(), Open: &ps.BaseMenuOpen, Title: b.Tx.WtModeReuse(), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder,
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: b.menuKey(), Open: live.Field(func() *bool { return &ps.BaseMenuOpen }), Title: b.Tx.WtModeReuse(), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, Place: kit.PickerPlace,
 	}, func(panel ui.Element, sheet bool) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() { ps.BaseMenuOpen = false })
-		b.sheet = sheet
-		list := b.ctrl.host.PaneBranches(b.BlockID, b.Project.RootPath)
-		rows := baseRows(b.previous(), list.Branches, b.CurrentBranch, ps.baseMenu.query)
-		ps.baseMenu.highlight = min(ps.baseMenu.highlight, len(rows)-1)
-		if !sheet {
-			kit.StylePickerPanel(c, panel, surf, b.Tx.WtModeReuse(), 288)
-			kit.PlacePickerPanel(c, panel, anchor, 320)
-			ui.Row(c.Key("wt-on-row-"+b.BlockID)).FillWidth().Height(38).Shrink(0).Padding(0, 14).
-				BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder).Children(func() {
-				b.renderSwitchLine(c, "wt-on-", nil, b.Tx.WtModeReuse(), b.Tx.MobileNewTaskWorktreeDesc(), b.on(), b.setOn)
-			})
-		} else {
-			b.renderSwitchRow(c, "wt-on-", b.Tx.WtModeReuse(), b.Tx.MobileNewTaskWorktreeDesc(), b.on(), b.setOn)
-		}
-		if len(list.Branches) > 6 || ps.baseMenu.query != "" {
-			b.renderSearch(c, rows)
-		}
-		branches := rows
-		var previous []baseRow
-		if n := len(rows); n > 0 && rows[n-1].previous != nil {
-			branches, previous = rows[:n-1], rows[n-1:]
-		}
-		if sheet {
-			b.renderSheetBody(c, branches, previous, list)
-			return
-		}
-		b.renderSection(c, b.Tx.WtPickerNewFrom())
-		b.renderBranchList(c, branches, 6)
-		b.renderListState(c, branches, list)
-		b.renderFooter(c, previous, len(branches))
+		in := *b
+		in.sheet = sheet
+		in.renderMenuBody(panel, anchor)
 	})
 }
 
+func (b *basePicker) renderMenuBody(panel, anchor ui.Element) {
+	st, surf := &b.Picker.baseMenu, b.Surface
+	ui.Shortcut(0, ui.KeyEscape, func() { b.Picker.BaseMenuOpen = false })
+	list := live.Of(func() BranchList { return b.ctrl.host.PaneBranches(b.BlockID, b.Project.RootPath) })
+	rows := live.Of(func() []baseRow { return baseRows(b.previous(), list().Branches, b.CurrentBranch(), st.query) })
+	branches, previous := live.Two(func() (branches, previous []baseRow) {
+		all := rows()
+		if n := len(all); n > 0 && all[n-1].previous.Path != "" {
+			return all[:n-1], all[n-1:]
+		}
+		return all, nil
+	})
+	live.Sync(func() { st.highlight = min(st.highlight, len(rows())-1) })
+	if b.sheet {
+		b.renderSwitchRow("wt-on-", b.Tx.WtModeReuse(), b.Tx.MobileNewTaskWorktreeDesc(), b.on(), b.setOn)
+	} else {
+		kit.StylePickerPanel(panel, surf, b.Tx.WtModeReuse(), 288)
+		kit.PickerPanelRoom(panel, anchor, live.Just[float32](320))
+		ui.Row().Key("wt-on-row-"+b.BlockID).Style(s.Width(s.Fill), s.Height(38), s.NoShrink(true), s.Padding(0, 14), s.BorderColor(surf.PopoverBorder), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			b.renderSwitchLine("wt-on-", nil, b.Tx.WtModeReuse(), b.Tx.MobileNewTaskWorktreeDesc(), b.on(), b.setOn)
+		})
+	}
+	live.Show(func() bool { return len(list().Branches) > 6 || st.query != "" }, func() {
+		b.renderSearch(rows)
+	})
+	if b.sheet {
+		b.renderSheetBody(branches, previous, list)
+		return
+	}
+	b.renderSection(b.Tx.WtPickerNewFrom())
+	b.renderBranchList(branches, 6)
+	live.View(func() { b.renderListState(live.Read(branches), live.Read(list)) })
+	live.View(func() { b.renderFooter(live.Read(previous), live.Read(func() int { return len(branches()) })) })
+}
+
 // renderSwitchRow draws a setting of the phone sheet. Its words flip the switch too.
-func (b *basePicker) renderSwitchRow(c *ui.Context, key, title, detail string, on bool, set func(bool)) {
-	ui.Row(c.Key(key+b.BlockID)).FillWidth().Shrink(0).Padding(0, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		words := ui.ButtonBase(c.Key(key+"words-"+b.BlockID)).Column().Grow(1).MinWidth(0).Padding(8, 0).Gap(1).
-			AlignItems(ui.Start).TabStop(false).KeepFocus().Label(title)
+func (b *basePicker) renderSwitchRow(key, title, detail string, on bool, set func(bool)) {
+	ui.Row().Key(key+b.BlockID).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 12), s.Gap(10), s.Align(s.Center)).Children(func() {
+		words := ui.ButtonBase().Key(key+"words-"+b.BlockID).Style(s.Direction(s.Vertical), s.Grow(1), s.MinWidth(0), s.Padding(8, 0), s.Gap(1), s.Align(s.Start)).TabStop(false).KeepFocus().Label(title)
 		words.Children(func() {
-			ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(b.Palette.Text).SingleLine()
-			ui.Text(c, detail).FontSize(kit.FontBody).TextColor(b.Tones.Tertiary).MaxLines(2)
+			ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightMedium), s.TextColor(b.Palette.Text), s.SingleLine(true))
+			ui.Text(detail).Style(s.FontSize(kit.FontBody), s.TextColor(b.Tones.Tertiary), s.MaxLines(2))
 		})
 		words.OnClick(func() {
-			b.ctrl.host.TouchHapticSelection(c)
+			kit.PlayTouchHapticSelection()
 			set(!on)
 		})
-		next := on
-		c.Key(key + "switch-" + b.BlockID)
-		if kit.SettingsSwitchKeyed(c, &next).Label(title).Shrink(0).KeepFocus().Changed() {
-			set(next)
-		}
+		next := live.Copy(func() bool { return on })
+		kit.SettingsSwitch(next).Key(key + "switch-" + b.BlockID).Label(title).Style(s.NoShrink(true)).KeepFocus().OnChange(func() {
+			set(next.Get())
+		})
 	})
 }
 
 // renderSwitchLine draws a setting of the popover on one line.
-func (b *basePicker) renderSwitchLine(c *ui.Context, key string, lead func(), title, detail string, on bool, set func(bool)) {
-	ui.Row(c.Key(key + b.BlockID)).FillWidth().FillHeight().AlignItems(ui.Center).Children(func() {
-		words := ui.ButtonBase(c.Key(key + "words-" + b.BlockID)).Grow(1).MinWidth(0).FillHeight().Gap(8).
-			AlignItems(ui.Center).Justify(ui.Start).TabStop(false).KeepFocus().Label(title).Tooltip(detail)
+func (b *basePicker) renderSwitchLine(key string, lead func(), title, detail string, on bool, set func(bool)) {
+	ui.Row().Key(key+b.BlockID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center)).Children(func() {
+		words := ui.ButtonBase().Key(key+"words-"+b.BlockID).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(8), s.Align(s.Center), s.Justify(s.Start)).TabStop(false).KeepFocus().Label(title).Tooltip(detail)
 		words.Children(func() {
 			if lead != nil {
 				lead()
 			}
-			ui.Text(c, title).FontSize(kit.FontBody).TextColor(b.Palette.Text).SingleLine()
+			ui.Text(title).Style(s.FontSize(kit.FontBody), s.TextColor(b.Palette.Text), s.SingleLine(true))
 		})
 		words.OnClick(func() { set(!on) })
-		next := on
-		c.Key(key + "switch-" + b.BlockID)
-		if kit.SettingsSwitchKeyed(c, &next).Label(title).Shrink(0).KeepFocus().Changed() {
-			set(next)
-		}
+		next := live.Copy(func() bool { return on })
+		kit.SettingsSwitch(next).Key(key + "switch-" + b.BlockID).Label(title).Style(s.NoShrink(true)).KeepFocus().OnChange(func() {
+			set(next.Get())
+		})
 	})
 }
 
-func (b *basePicker) renderSection(c *ui.Context, title string) {
+func (b *basePicker) renderSection(title string) {
 	padX := float32(14)
 	if b.sheet {
 		padX = 12
 	}
-	ui.Text(c, title).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(b.Tones.Tertiary).SingleLine().Padding(9, padX, 3, padX).Shrink(0)
+	ui.Text(title).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(b.Tones.Tertiary), s.SingleLine(true), s.Padding(9, padX, 3, padX), s.NoShrink(true))
 }
 
-func (b *basePicker) renderSearch(c *ui.Context, rows []baseRow) {
+func (b *basePicker) renderSearch(rows func() []baseRow) {
 	st := &b.Picker.baseMenu
-	rowH, fontSize := float32(34), kit.FontBody
-	row := ui.Row(c.Key("wt-base-search-box-" + b.BlockID)).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center)
+	rowH, fontSize, clearSize := float32(34), kit.FontBody, float32(20)
+	row := ui.Row().Key("wt-base-search-box-"+b.BlockID).Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(6), s.Align(s.Center), s.Padding(0, 12))
 	if b.sheet {
-		rowH, fontSize = 42, kit.FontHeading
-		row.Padding(0, 12).Radius(10).Background(b.Surface.SegmentTrackBg)
+		rowH, fontSize, clearSize = 42, kit.FontHeading, 32
+		row.Style(s.Radius(10), s.Background(b.Surface.SegmentTrackBg))
 	} else {
-		row.Padding(0, 12).BorderWidth(0, 0, 1, 0).BorderColor(b.Surface.PopoverBorder)
+		row.Style(s.BorderColor(b.Surface.PopoverBorder), s.BorderWidth(0, 0, 1, 0))
 	}
-	row.Height(rowH).Children(func() {
-		kit.AgentSearchIcon.StandardView(c, b.Tones.Tertiary).Shrink(0)
-		in := ui.TextInputBase(c.Key("wt-base-search-"+b.BlockID), &st.query).Grow(1).MinWidth(0).Height(rowH - 4).
-			FontSize(fontSize).TextColor(b.Palette.Text).PlaceholderColor(b.Tones.Tertiary).
-			Placeholder(b.Tx.WtPickerSearch()).Label(b.Tx.WtPickerSearch())
+	row.Style(s.Height(rowH)).Children(func() {
+		kit.AgentSearchIcon.StandardView(b.Tones.Tertiary).Style(s.NoShrink(true))
+		in := kit.AsTyped(ui.TextInputBase(live.Field(func() *string { return &st.query })))
+		in.Placeholder(b.Tx.WtPickerSearch()).Key("wt-base-search-"+b.BlockID).Style(s.Grow(1), s.MinWidth(0), s.Height(rowH-4), s.FontSize(fontSize), s.TextColor(b.Palette.Text), s.PlaceholderColor(b.Tones.Tertiary)).
+			Label(b.Tx.WtPickerSearch())
 		if st.pendingFocus && !b.sheet {
-			st.pendingFocus = false
 			in.Focus()
 		}
+		st.pendingFocus = false
 		in.OnChange(func() {
-			st.shown, st.highlight = -1, -1
-			st.scroll = ui.ScrollState{}
+			st.highlight = -1
 			if strings.TrimSpace(st.query) != "" {
 				st.highlight = 0
 			}
 		})
-		in.OnTextKey(func(k ui.TextKey) bool { return b.searchKey(c, rows, k) })
-		if st.query == "" {
-			return
-		}
-		size := float32(20)
-		if b.sheet {
-			size = 32
-		}
-		clr := ui.ButtonBase(c.Key("wt-base-search-clear-"+b.BlockID)).Size(size, size).Radius(size / 2).Center().Shrink(0).
-			KeepFocus().Label(b.Tx.SidebarSearchClear())
-		if clr.Pressed() || kit.TouchHover(c, clr) {
-			clr.Background(b.Surface.RowHover)
-		}
-		clr.Children(func() { kit.CloseIcon.StandardView(c, b.Tones.Tertiary) })
-		clr.OnClick(func() { st.query, st.highlight, st.shown = "", -1, -1 })
+		in.OnTextKey(func(k ui.TextKey) bool { return b.searchKey(rows(), k) })
+		live.Show(func() bool { return st.query != "" }, func() {
+			clr := ui.ButtonBase().Key("wt-base-search-clear-"+b.BlockID).Style(s.Width(clearSize), s.Height(clearSize), s.Radius(clearSize/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Hover(s.Background(b.Surface.RowHover)), s.Pressed(s.Background(b.Surface.RowHover))).
+				KeepFocus().Label(b.Tx.SidebarSearchClear())
+			clr.Children(func() { kit.CloseIcon.StandardView(b.Tones.Tertiary) })
+			clr.OnClick(func() { st.query, st.highlight = "", -1 })
+		})
 	})
 }
 
-func (b *basePicker) searchKey(c *ui.Context, rows []baseRow, k ui.TextKey) bool {
+func (b *basePicker) searchKey(rows []baseRow, k ui.TextKey) bool {
 	st, n := &b.Picker.baseMenu, len(rows)
 	switch {
 	case k.Key == ui.KeyEscape:
@@ -370,7 +358,7 @@ func (b *basePicker) searchKey(c *ui.Context, rows []baseRow, k ui.TextKey) bool
 	case k.Key == ui.KeyUp:
 		st.highlight = (max(st.highlight, 0) - 1 + n) % n
 	case k.Key == ui.KeyEnter && st.highlight >= 0:
-		b.pick(c, rows[st.highlight])
+		b.pick(rows[st.highlight])
 	default:
 		return false
 	}
@@ -379,17 +367,17 @@ func (b *basePicker) searchKey(c *ui.Context, rows []baseRow, k ui.TextKey) bool
 
 // renderSheetBody draws the last worktree above the scrolling branches, in
 // reach of the thumb however many branches there are.
-func (b *basePicker) renderSheetBody(c *ui.Context, branches, previous []baseRow, list BranchList) {
-	if len(previous) > 0 {
-		b.renderSection(c, b.Tx.WtPickerContinue())
-		b.renderRow(c, previous[0], len(branches))
-	}
-	b.renderSection(c, b.Tx.WtPickerNewFrom())
-	b.renderBranchList(c, branches, 0)
-	b.renderListState(c, branches, list)
+func (b *basePicker) renderSheetBody(branches, previous func() []baseRow, list func() BranchList) {
+	live.Show(func() bool { return len(previous()) > 0 }, func() {
+		b.renderSection(b.Tx.WtPickerContinue())
+		b.renderRow(live.Read(func() baseRow { return previous()[0] }), live.Of(func() int { return len(branches()) }))
+	})
+	b.renderSection(b.Tx.WtPickerNewFrom())
+	b.renderBranchList(branches, 0)
+	live.View(func() { b.renderListState(live.Read(branches), live.Read(list)) })
 	if !b.reusing() {
-		ui.Box(c).Height(1).FillWidth().Background(b.Surface.PopoverBorder).Shrink(0)
-		b.renderSwitchRow(c, "wt-base-remote-", b.Tx.WtStartFromRemote(), b.Tx.WtStartFromRemoteDesc(), b.fromRemote, b.setStartFromRemote)
+		ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(b.Surface.PopoverBorder), s.NoShrink(true))
+		b.renderSwitchRow("wt-base-remote-", b.Tx.WtStartFromRemote(), b.Tx.WtStartFromRemoteDesc(), b.fromRemote, b.setStartFromRemote)
 	}
 }
 
@@ -397,53 +385,52 @@ func (b *basePicker) setStartFromRemote(on bool) { b.Picker.StartFromRemote = &o
 
 // renderFooter draws what is not a branch as single rows under the list, as
 // the project picker does with Open a Folder.
-func (b *basePicker) renderFooter(c *ui.Context, previous []baseRow, index int) {
+func (b *basePicker) renderFooter(previous []baseRow, index int) {
 	if len(previous) == 0 && b.reusing() {
 		return
 	}
-	ui.Box(c).Height(1).FillWidth().Background(b.Surface.PopoverBorder).Shrink(0)
-	ui.Column(c.Key("wt-base-footer-"+b.BlockID)).FillWidth().Shrink(0).Padding(5, 6).Gap(1).Children(func() {
+	ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(b.Surface.PopoverBorder), s.NoShrink(true))
+	ui.Column().Key("wt-base-footer-"+b.BlockID).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(5, 6), s.Gap(1)).Children(func() {
 		if len(previous) > 0 {
-			b.renderRow(c, previous[0], index)
+			b.renderRow(previous[0], live.Just(index))
 		}
 		if b.reusing() {
 			return
 		}
-		ui.Row(c.Key("wt-base-remote-row-"+b.BlockID)).FillWidth().Height(b.rowHeight()).Padding(0, 8).Children(func() {
-			b.renderSwitchLine(c, "wt-base-remote-", func() {
-				kit.RefreshIcon.StandardView(c, b.Tones.Secondary).Shrink(0)
+		ui.Row().Key("wt-base-remote-row-"+b.BlockID).Style(s.Width(s.Fill), s.Height(b.rowHeight()), s.Padding(0, 8)).Children(func() {
+			b.renderSwitchLine("wt-base-remote-", func() {
+				kit.RefreshIcon.StandardView(b.Tones.Secondary).Style(s.NoShrink(true))
 			}, b.Tx.WtStartFromRemote(), b.Tx.WtStartFromRemoteDesc(), b.fromRemote, b.setStartFromRemote)
 		})
 	})
 }
 
 // renderListState says why the list is empty or short.
-func (b *basePicker) renderListState(c *ui.Context, branches []baseRow, list BranchList) {
+func (b *basePicker) renderListState(branches []baseRow, list BranchList) {
 	switch {
 	case len(branches) == 0 && !list.Loading && list.Err == "":
-		b.renderNote(c, func() {
-			ui.Text(c, b.Tx.WorkspaceBranchesEmpty()).FontSize(kit.FontLabel).TextColor(b.Tones.Tertiary)
+		b.renderNote(func() {
+			ui.Text(b.Tx.WorkspaceBranchesEmpty()).Style(s.FontSize(kit.FontLabel), s.TextColor(b.Tones.Tertiary))
 		})
 	case list.Loading && len(list.Branches) == 0:
-		b.renderNote(c, func() {
-			kit.RenderPixelOrbitSpinner(c, 13, b.Theme.Dark, b.Palette, b.motionOff)
-			ui.Text(c, b.Tx.MobileNewTaskBranchesLoading()).FontSize(kit.FontLabel).TextColor(b.Tones.Tertiary)
+		b.renderNote(func() {
+			kit.RenderPixelOrbitSpinner(13, b.Theme.Dark, b.Palette, b.motionOff)
+			ui.Text(b.Tx.MobileNewTaskBranchesLoading()).Style(s.FontSize(kit.FontLabel), s.TextColor(b.Tones.Tertiary))
 		})
 	case list.Err != "":
-		b.renderNote(c, func() {
-			ui.Text(c, list.Err).FontSize(kit.FontLabel).TextColor(b.Palette.Danger).MaxLines(2).Grow(1).MinWidth(0)
-			retry := ui.ButtonBase(c.Key("wt-base-retry-"+b.BlockID)).Height(kit.WorkspaceControlSize(c, 26)).Padding(0, 8).Radius(6).
-				Center().Shrink(0).Background(b.Surface.SegmentTrackBg).Label(b.Tx.MobileNewTaskBranchesRetry())
+		b.renderNote(func() {
+			ui.Text(list.Err).Style(s.FontSize(kit.FontLabel), s.TextColor(b.Palette.Danger), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
+			retry := ui.ButtonBase().Key("wt-base-retry-"+b.BlockID).Style(s.Height(kit.WorkspaceControlSize(26)), s.Padding(0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(b.Surface.SegmentTrackBg)).Label(b.Tx.MobileNewTaskBranchesRetry())
 			retry.Children(func() {
-				ui.Text(c, b.Tx.MobileNewTaskBranchesRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(b.Palette.Text).SingleLine()
+				ui.Text(b.Tx.MobileNewTaskBranchesRetry()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(b.Palette.Text), s.SingleLine(true))
 			})
 			retry.OnClick(func() { b.ctrl.host.LoadBranches(b.BlockID, b.Project.RootPath) })
 		})
 	}
 }
 
-func (b *basePicker) renderNote(c *ui.Context, build func()) {
-	ui.Row(c.Key("wt-base-note-"+b.BlockID)).FillWidth().Shrink(0).Padding(4, 14, 10, 14).Gap(8).AlignItems(ui.Center).Children(build)
+func (b *basePicker) renderNote(build func()) {
+	ui.Row().Key("wt-base-note-"+b.BlockID).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 14, 10, 14), s.Gap(8), s.Align(s.Center)).Children(build)
 }
 
 func (b *basePicker) rowHeight() float32 {
@@ -453,102 +440,78 @@ func (b *basePicker) rowHeight() float32 {
 	return 30
 }
 
-func (b *basePicker) renderBranchList(c *ui.Context, rows []baseRow, pad float32) {
-	if len(rows) == 0 {
-		return
-	}
-	const gap = float32(2)
-	st, rowH := &b.Picker.baseMenu, b.rowHeight()
-	scroll := ui.Scroll(c.Key("wt-base-scroll-"+b.BlockID)).FillWidth().Grow(1).Shrink(1).MinHeight(0).
-		TrackScroll(&st.scroll).ScrollbarAxes(false, !b.sheet)
-	viewH := scroll.LayoutBounds().H
-	if viewH <= 0 {
-		viewH = 420
-	}
-	first, last, top, bottom, virtual := kit.VirtualRowRange(st.scroll.Y, viewH, 0, rowH, gap, len(rows), 200)
-	// The row the keyboard went to has to exist to be scrolled to.
-	if at := st.highlight; virtual && at >= 0 && at < len(rows) && (at < first || at >= last) {
-		first, last, top, bottom = 0, len(rows), 0, 0
-	}
-	scroll.Children(func() {
-		ui.Column(c).FillWidth().Padding(0, pad, 6, pad).Gap(gap).Role(ui.RoleListBox).Children(func() {
-			if top > 0 {
-				ui.Box(c.Key("wt-base-pad-top")).FillWidth().Height(top).Shrink(0)
-			}
-			for i := first; i < last; i++ {
-				b.renderRow(c, rows[i], i)
-			}
-			if bottom > 0 {
-				ui.Box(c.Key("wt-base-pad-bottom")).FillWidth().Height(bottom).Shrink(0)
-			}
-		})
+func (b *basePicker) renderBranchList(rows func() []baseRow, pad float32) {
+	st := &b.Picker.baseMenu
+	list := live.List(rows, func(r baseRow) string { return r.branch.Name }, func(r baseRow, at ui.ListRow) {
+		b.renderRow(r, at.Index)
+	}).RowHeight(b.rowHeight()).Role(ui.RoleListBox).
+		Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Padding(0, pad, 6, pad), s.Gap(2))
+	list.Key("wt-base-scroll-"+b.BlockID).ScrollbarAxes(false, !b.sheet)
+	ui.Watch(live.Of(func() int { return st.highlight }), func(at, _ int) {
+		if at >= 0 && at < len(rows()) {
+			list.ScrollTo(at, 0)
+		}
 	})
+	ui.Watch(live.Of(func() string { return st.query }), func(_, _ string) { list.ScrollTo(0, s.Start) })
 }
 
-func (b *basePicker) renderRow(c *ui.Context, r baseRow, index int) {
+func (b *basePicker) renderRow(r baseRow, index func() int) {
 	st, surf := &b.Picker.baseMenu, b.Surface
 	name, label, icon, key := r.branch.Name, r.branch.Name, kit.AgentBranchIcon, "wt-base-opt-"+b.BlockID+"-"+r.branch.Name
-	if r.previous != nil {
+	if r.previous.Path != "" {
 		name, icon, key = r.previous.label(), kit.ClockIcon, "wt-opt-prev-"+b.BlockID
 		label = b.Tx.WtModePreviousFmt(name)
 	}
-	selected, highlighted := b.selected(r), st.highlight == index
+	selected := b.selected(r)
+	highlighted := live.Of(func() bool { return st.highlight == index() })
 	padX, radius, fontSize := float32(8), float32(7), kit.FontBody
 	if b.sheet {
 		padX, radius, fontSize = 12, 10, kit.FontHeading
 	}
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(b.rowHeight()).Shrink(0).Padding(0, padX).Radius(radius).Gap(8).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label).AccessSelected(selected)
+	row := ui.ButtonBase().Key(key).Style(s.Width(s.Fill), s.Height(b.rowHeight()), s.NoShrink(true), s.Padding(0, padX), s.Radius(radius), s.Gap(8), s.Align(s.Center), s.Justify(s.Start)).Label(label).AccessSelected(selected)
 	if !b.sheet {
 		row.Tooltip(name)
 	}
-	if highlighted && st.shown != index {
-		st.shown = index
-		row.ScrollIntoView()
+	if selected {
+		row.Style(s.Background(surf.RowSelected))
+	} else {
+		row.Style(s.Hover(s.Background(surf.RowHover)), s.When(highlighted, s.Background(surf.RowHover)))
 	}
-	switch {
-	case row.Pressed():
-		row.Background(b.Palette.Pressed)
-	case selected:
-		row.Background(surf.RowSelected)
-	case highlighted || kit.TouchHover(c, row):
-		row.Background(surf.RowHover)
-	}
-	kit.ApplyTouchPressScale(c, row, 0.985, b.motionOff)
+	row.Style(s.Pressed(s.Background(b.Palette.Pressed)))
+	kit.ApplyTouchPressScale(row, 0.985, b.motionOff)
 	row.Children(func() {
-		if r.previous != nil && !b.sheet {
-			icon.StandardView(c, b.Tones.Secondary).Shrink(0)
-		}
 		tag := ""
 		if r.branch.Current {
 			tag = b.Tx.WtBadgeCurrent()
 		} else if r.branch.IsDefault {
 			tag = b.Tx.WtBadgeDefault()
 		}
-		if r.previous != nil && !b.sheet {
+		if r.previous.Path != "" && !b.sheet {
 			// Without a heading over it, the row says itself what it is.
-			ui.Text(c, b.Tx.WtPickerContinue()).FontSize(fontSize).TextColor(b.Palette.Text).SingleLine().Shrink(0)
-			ui.Text(c, name).FontSize(kit.Smaller(fontSize)).TextColor(b.Tones.Tertiary).SingleLine().Ellipsis("…").TextAlign(ui.End).Grow(1).MinWidth(0)
+			icon.StandardView(b.Tones.Secondary).Style(s.NoShrink(true))
+			ui.Text(b.Tx.WtPickerContinue()).Style(s.FontSize(fontSize), s.TextColor(b.Palette.Text), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(name).Style(s.FontSize(kit.Smaller(fontSize)), s.TextColor(b.Tones.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.TextAlign(s.End), s.Grow(1), s.MinWidth(0))
 		} else {
-			text := ui.Text(c, name).FontSize(fontSize).TextColor(b.Palette.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			text := ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(b.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 			if selected {
-				text.FontWeight(kit.WeightStrong)
+				text.Style(s.FontWeight(kit.WeightStrong))
 			}
 		}
 		if tag != "" {
-			ui.Text(c, tag).FontSize(kit.Smaller(fontSize)).TextColor(b.Tones.Tertiary).SingleLine().Shrink(0)
+			ui.Text(tag).Style(s.FontSize(kit.Smaller(fontSize)), s.TextColor(b.Tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
 		}
-		if r.previous != nil && !b.sheet && !selected && !highlighted {
-			return
-		}
-		// The mark keeps its room in every branch's row, so the tags line up.
-		ui.Row(c).Width(14).Shrink(0).Center().Children(func() {
-			if selected {
-				kit.AgentCheckIcon.StandardView(c, b.Palette.Accent).Shrink(0)
-			} else if highlighted && !b.sheet {
-				ui.Text(c, "↵").FontSize(kit.FontCaption).TextColor(b.Tones.Tertiary).SingleLine()
-			}
+		live.Show(func() bool { return r.previous.Path == "" || b.sheet || selected || highlighted() }, func() {
+			// The mark keeps its room in every branch's row, so the tags line up.
+			ui.Row().Style(s.Width(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				if selected {
+					kit.AgentCheckIcon.StandardView(b.Palette.Accent).Style(s.NoShrink(true))
+					return
+				}
+				live.Show(func() bool { return highlighted() && !b.sheet }, func() {
+					ui.Text("↵").Style(s.FontSize(kit.FontCaption), s.TextColor(b.Tones.Tertiary), s.SingleLine(true))
+				})
+			})
 		})
 	})
-	row.OnClick(func() { b.pick(c, r) })
+	row.OnClick(func() { b.pick(r) })
 }

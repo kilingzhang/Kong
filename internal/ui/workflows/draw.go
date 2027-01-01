@@ -2,7 +2,10 @@ package workflows
 
 import (
 	"math"
+	"slices"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -11,38 +14,13 @@ import (
 // draw paints one frame of the canvas. Everything on it is painted by Kong's
 // own painter in one pass.
 func (d *pen) draw(p *ui.Painter, r ui.Rect, b *board) {
-	was := b.rect
-	b.rect = r
-	k := &ink{d: d, p: p, b: b, r: r, ground: d.ground(), amber: d.st.Pending, mono: d.ctl.host.MonoFontFamily()}
-	if !b.sized {
-		k.size()
+	if r.W != b.rect.W || r.H != b.rect.H || !b.ready() {
+		d.sits(b, r.W, r.H, p.Now())
 	}
-	if !b.placed {
-		b.tidy(b.fitted)
-	}
-	if n := b.node(b.ed.fresh); n != nil && b.fitted {
-		b.ed.fresh = ""
-		b.reveal(n, .35)
-	}
-	switch {
-	case !b.fitted:
-		if r.W > 0 && r.H > 0 {
-			b.open()
-			b.fitted = true
-		}
-	case was.W != r.W || was.H != r.H:
-		b.resized(was)
-	default:
-		b.keep = ""
-	}
-	b.tick(p.Now(), d.still)
-	b.hover()
+	z := b.view.Z
+	k := &ink{d: d, p: p, b: b, r: r, z: z, kz: float32(math.Sqrt(float64(max(.55, min(z, 1.6))))), ground: d.ground(), amber: d.st.Pending, mono: d.ctl.host.MonoFontFamily()}
 	// What can be pressed is found anew with every frame.
 	clear(b.spots)
-	b.route()
-	k.z = b.view.Z
-	k.kz = float32(math.Sqrt(float64(max(.55, min(b.view.Z, 1.6)))))
-	b.loadPicture(d)
 	p.Clip(r, 0, func() {
 		k.grid()
 		k.areas()
@@ -63,6 +41,14 @@ func (d *pen) draw(p *ui.Painter, r ui.Rect, b *board) {
 		k.wirePill()
 		k.runBar()
 	})
+	if d.still && b.running() {
+		p.RepaintAfter(time.Second) // a node says how long it has worked
+	}
+}
+
+// running reports whether a node works now.
+func (b *board) running() bool {
+	return slices.ContainsFunc(b.nodes, func(n *node) bool { return b.state(n) == agentproto.FlowNodeRunning })
 }
 
 // loadPicture decodes how the user looks, once.
@@ -111,7 +97,7 @@ func (k *ink) flag(rect ui.Rect, z float32) {
 }
 
 // plus draws a plus around a point.
-func (k *ink) plus(cx, cy, r, width float32, col ui.Color) {
+func (k *ink) plus(cx, cy, r, width float32, col s.Color) {
 	k.p.Line(cx-r, cy, cx+r, cy, width, col)
 	k.p.Line(cx, cy-r, cx, cy+r, width, col)
 }
@@ -268,9 +254,9 @@ func (k *ink) wirePill() {
 		cy -= 9*k.z + bh/2 + 4 // over the word in its middle
 	}
 	box := ui.Rect{X: cx - bw/2, Y: cy - bh/2, W: bw, H: bh}
-	p.Shadow(box, bh/2, 0, 3*u, 10*u, 0, ui.RGBA(15, 18, 30, .13*a))
+	p.Shadow(box, bh/2, 0, 3*u, 10*u, 0, s.RGBA(15, 18, 30, .13*a))
 	p.Fill(box, d.p.SurfaceRaised.Alpha(a), bh/2)
-	p.Stroke(box, d.p.Text.Alpha(.14*a), bh/2, .75)
+	p.Border(box, d.p.Text.Alpha(.14*a), .75, bh/2)
 	for i, act := range acts {
 		c := ui.Rect{X: box.X + 3*u + float32(i)*cell, Y: box.Y + 3*u, W: cell, H: cell}
 		tone := d.tones.Secondary
@@ -360,7 +346,7 @@ func (k *ink) areas() {
 		x0, y0, x1, y1 := box.X0-20, box.Y0-42, box.X1+20, box.Y1+24
 		rect := ui.Rect{X: k.x(x0), Y: k.y(y0), W: (x1 - x0) * k.z, H: (y1 - y0) * k.z}
 		k.p.Fill(rect, d.p.Text.Alpha(.03), 20*k.z)
-		k.p.Stroke(rect, d.p.Text.Alpha(.045), 20*k.z, .75)
+		k.p.Border(rect, d.p.Text.Alpha(.045), .75, 20*k.z)
 		size := max(kit.FontCaption*k.z, kit.FontMicro)
 		col := d.tones.Tertiary.Mix(d.tones.Secondary, b.far)
 		k.text(rect.X+15*k.z, rect.Y+11*k.z, stageName(d.tx, a.stage), size, kit.WeightMedium, col)
@@ -445,7 +431,7 @@ func (k *ink) wireWord(w *wire) {
 	tw := k.width(w.label, size, kit.WeightMedium)
 	box := ui.Rect{X: k.x(at.X) - tw/2 - 7*k.z, Y: k.y(at.Y) - 9*k.z, W: tw + 14*k.z, H: 18 * k.z}
 	k.p.Fill(box, k.ground, 9*k.z)
-	k.p.Stroke(box, d.p.Text.Alpha(.14), 9*k.z, .75)
+	k.p.Border(box, d.p.Text.Alpha(.14), .75, 9*k.z)
 	k.text(box.X+7*k.z, k.y(at.Y)-size*.66, w.label, size, kit.WeightMedium, d.tones.Secondary)
 }
 
@@ -467,6 +453,6 @@ func (k *ink) cardAim() {
 		return
 	}
 	box := ui.Rect{X: k.x(to.x) - 5, Y: k.y(to.y) - 5, W: to.w*k.z + 10, H: to.h*k.z + 10}
-	k.p.Stroke(box, k.amber.Alpha(.22), 16*k.z+7, 4)
-	k.p.Stroke(box, k.amber, 16*k.z+5, 1.5)
+	k.p.Border(box, k.amber.Alpha(.22), 4, 16*k.z+7)
+	k.p.Border(box, k.amber, 1.5, 16*k.z+5)
 }

@@ -9,16 +9,58 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
-	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
+// eventsHost is a host of a window that may be a phone's, with its keyboard up.
+type eventsHost struct {
+	*proposalHost
+	lang     string
+	keyboard bool
+}
+
+func (h *eventsHost) Tx() locales.Messages { return locales.In(h.lang) }
+func (h *eventsHost) Viewport() kit.ViewportProfile {
+	vp := h.proposalHost.Viewport()
+	if vp.WindowW < 600 {
+		vp.WidthClass, vp.DockedComposer, vp.KeyboardOpen = kit.ViewportWidthCompact, true, h.keyboard
+	}
+	return vp
+}
+
+// eventsHarness draws the notices that wait in a chat.
+type eventsHarness struct {
+	*ui.Tester
+	host    *eventsHost
+	ctrl    *Controller
+	blk     *kit.UIBlock
+	running bool
+	asked   chan string
+}
+
+func newEventsHarness(t *testing.T, lang string, w, h float32, events ...agentproto.PendingSystemEvent) *eventsHarness {
+	t.Helper()
+	_, ctrl, blk, asked := proposalCards(t, w, h)
+	host := &eventsHost{proposalHost: ctrl.Host.(*proposalHost), lang: lang}
+	ctrl.Host = host
+	a := &eventsHarness{host: host, ctrl: ctrl, blk: blk, running: true, asked: asked}
+	a.sv().Sched.PendingSystemEvents = events
+	a.Tester = ui.NewTester(func() {
+		waitsOverBox(ctrl, blk, w, func() bool { return a.running }, composer.systemEventsDeck)
+	}, w, h)
+	t.Cleanup(a.Close)
+	a.Frame()
+	return a
+}
+
+func (a *eventsHarness) sv() *SessionView { return a.ctrl.State.EnsureSessionView("sess-proposal") }
+
+func (a *eventsHarness) frames() { tells(); a.Frame(); a.Frame() }
+
 func TestPendingSystemEventsStrip(t *testing.T) {
 	tx := locales.In("zh-Hans")
-	var openedID string
 	events := []agentproto.PendingSystemEvent{
 		{
 			ID:              "sysev-1",
@@ -41,34 +83,8 @@ func TestPendingSystemEventsStrip(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tones := kit.AgentChatTones(1, c.Theme(), p)
-		surf := kit.AgentSurfaces(1, c.Theme(), p)
-		ui.Column(c.Key("pending-sys-strip-harness")).Fill().Padding(16).Gap(0).Background(p.Canvas).Children(func() {
-			ui.Column(c.Key("mock-composer-card")).FillWidth().MinWidth(0).Radius(14).
-				Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
-				RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
-					Theme:         c.Theme(),
-					Palette:       p,
-					Tones:         tones,
-					Surf:          surf,
-					Tx:            tx,
-					KeyBase:       "blk-test",
-					Events:        events,
-					Running:       true,
-					DisableMotion: true,
-					OnOpenSession: func(sid string) {
-						openedID = sid
-					},
-				})
-				ui.Box(c).FillWidth().Padding(12, 14).Children(func() {
-					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(13).TextColor(tones.Tertiary)
-				})
-			})
-		})
-	}, 680, 320)
-	tester.Frame()
+	a := newEventsHarness(t, "zh-Hans", 680, 320, events...)
+	tester := a.Tester
 
 	wantHeader := tx.SysNotifPendingDeckTitle(2)
 	if !tester.HasText(wantHeader) {
@@ -87,13 +103,6 @@ func TestPendingSystemEventsStrip(t *testing.T) {
 		if tester.HasText(forbidden) {
 			t.Fatalf("user queue control %q must not render inside system notification strip", forbidden)
 		}
-	}
-
-	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
-		t.Fatalf("click Open session failed: %v", err)
-	}
-	if openedID != "sess-wt2" {
-		t.Fatalf("expected openedID=sess-wt2, got %q", openedID)
 	}
 
 	if err := tester.Click(tx.SysNotifShowDetails()); err != nil {
@@ -133,11 +142,16 @@ func TestPendingSystemEventsStrip(t *testing.T) {
 			}
 		}
 	}
+	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
+		t.Fatalf("click Open session failed: %v", err)
+	}
+	if a.blk.SessionID != "sess-wt2" {
+		t.Fatalf("the pane shows %q, want the chat the notice is from", a.blk.SessionID)
+	}
 }
 
 func TestPendingSystemEventsStripRendersMarkdownLabels(t *testing.T) {
 	const rawTitle = "**Ship** `v2`"
-	tx := locales.In("en")
 	events := []agentproto.PendingSystemEvent{{
 		ID:     "sysev-md",
 		Kind:   agentproto.TurnItemSourceSessionWake,
@@ -145,44 +159,19 @@ func TestPendingSystemEventsStripRendersMarkdownLabels(t *testing.T) {
 		Title:  rawTitle,
 		Detail: agentproto.SubagentStatusCompleted,
 	}}
-	renderLabel := func(c *ui.Context, src string, tone ui.Color) ui.Element {
-		return toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
-			Source:       src,
-			Opts:         &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
-			Tone:         tone,
-			ToneOverride: true,
-			MaxLines:     1,
-		})
-	}
-
 	for _, tc := range []struct {
-		name          string
-		compactMobile bool
-		collapse      bool
+		name     string
+		width    float32
+		keyboard bool
 	}{
-		{name: "collapsed mobile bar", compactMobile: true, collapse: true},
-		{name: "pending row", compactMobile: false, collapse: false},
+		{name: "collapsed mobile bar", width: 390, keyboard: true},
+		{name: "pending row", width: 640},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tester := ui.NewTester(func(c *ui.Context) {
-				p := kit.Colors(c.Theme().Dark)
-				tones := kit.AgentChatTones(1, c.Theme(), p)
-				RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
-					Theme:               c.Theme(),
-					Palette:             p,
-					Tones:               tones,
-					Surf:                kit.AgentSurfaces(1, c.Theme(), p),
-					Tx:                  tx,
-					KeyBase:             "markdown-labels",
-					Events:              events,
-					DisableMotion:       true,
-					CompactMobile:       tc.compactMobile,
-					CanCollapseMobile:   tc.collapse,
-					KeyboardOpen:        tc.collapse,
-					RenderLabelMarkdown: renderLabel,
-				})
-			}, 640, 240)
-			tester.Frame()
+			a := newEventsHarness(t, "en", tc.width, 240, events...)
+			a.host.keyboard = tc.keyboard
+			a.frames()
+			tester := a.Tester
 
 			for _, raw := range []string{rawTitle, "**Ship**", "`v2`"} {
 				if tester.HasText(raw) {
@@ -210,31 +199,16 @@ func TestPendingSystemEventsStripSteers(t *testing.T) {
 		width float32
 	}{{"wide", 760}, {"phone", 393}} {
 		t.Run(tc.name, func(t *testing.T) {
-			var steered, removed []string
-			busy, running := map[string]bool{}, true
-			tester := ui.NewTester(func(c *ui.Context) {
-				p := kit.Colors(c.Theme().Dark)
-				tones := kit.AgentChatTones(1, c.Theme(), p)
-				ui.Column(c).Fill().Padding(12).Background(p.Canvas).Children(func() {
-					ui.Column(c).FillWidth().MinWidth(0).Radius(14).Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
-						RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
-							Theme: c.Theme(), Palette: p, Tones: tones, Surf: kit.AgentSurfaces(1, c.Theme(), p), Tx: tx,
-							KeyBase: "steer", Events: events, Running: running, DisableMotion: true, CompactMobile: tc.width < 500,
-							OnOpenSession: func(string) {}, OnSteer: func(id string) { steered = append(steered, id) },
-							OnRemove: func(id string) { removed = append(removed, id) }, Busy: busy,
-						})
-					})
-				})
-			}, int(tc.width), 150)
-			tester.Frame()
-			count := func(label string) int { // a button lists its label and its text
+			a := newEventsHarness(t, "zh-Hans", tc.width, 150, events...)
+			tester := a.Tester
+			count := func(label string) int {
 				n := 0
 				for _, txt := range tester.Texts() {
 					if txt == label {
 						n++
 					}
 				}
-				return n / 2
+				return n
 			}
 			if n := count(tx.AgentSteerButton()); n != 1 {
 				t.Fatalf("%d notices offer to join the turn, want 1: %v", n, tester.Texts())
@@ -255,24 +229,29 @@ func TestPendingSystemEventsStripSteers(t *testing.T) {
 			if n := count(tx.SysNotifDelete()); n != 1 {
 				t.Fatalf("%d notices can be deleted, want 1: %v", n, tester.Texts())
 			}
-			if err := tester.Click(tx.SysNotifDelete()); err != nil {
-				t.Fatal(err)
+			for _, answer := range []struct{ press, method string }{
+				{tx.SysNotifDelete(), "agent.turn.queue.remove"},
+				{tx.AgentSteerButton(), "agent.turn.queue.steer"},
+			} {
+				if err := tester.Click(answer.press); err != nil {
+					t.Fatal(err)
+				}
+				if got := <-a.asked; got != answer.method {
+					t.Fatalf("%q asked for %q, want %q", answer.press, got, answer.method)
+				}
+				// It takes no other press until the computer answered.
+				a.frames()
+				_ = tester.Click(tx.AgentSteerButton())
+				_ = tester.Click(tx.SysNotifDelete())
+				if len(a.asked) != 0 {
+					t.Fatalf("a notice on its way asked for %q", <-a.asked)
+				}
+				(<-a.host.updates)()
+				a.sv().Sched.PendingSystemEvents = events
+				a.frames()
 			}
-			if err := tester.Click(tx.AgentSteerButton()); err != nil {
-				t.Fatal(err)
-			}
-			busy["sysev-1"] = true
-			tester.Frame()
-			_ = tester.Click(tx.AgentSteerButton())
-			_ = tester.Click(tx.SysNotifDelete())
-			if len(removed) != 1 || removed[0] != "sysev-1" {
-				t.Fatalf("deleted %v, want sysev-1 once", removed)
-			}
-			if len(steered) != 1 || steered[0] != "sysev-1" {
-				t.Fatalf("steered %v, want sysev-1 once", steered)
-			}
-			running = false
-			tester.Frame()
+			a.running = false
+			a.frames()
 			if count(tx.AgentQueueSendNowButton()) != 1 || count(tx.AgentSteerButton()) != 0 {
 				t.Fatalf("without a running turn it is sent now, got %v", tester.Texts())
 			}

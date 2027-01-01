@@ -9,32 +9,32 @@ import (
 // RenderMatrixConstellationLoader renders a 7x7 LED matrix with a 6-node
 // neural constellation wireframe and staggered light pulses traveling along
 // its connections.
-func RenderMatrixConstellationLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixConstellation)
+func RenderMatrixConstellationLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixConstellation)
 }
 
 // RenderMatrixRadarLoader renders a 7x7 LED matrix with a clockwise radar sweep
 // beam lighting up target blips with phosphor afterglow.
-func RenderMatrixRadarLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixRadar)
+func RenderMatrixRadarLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixRadar)
 }
 
 // RenderMatrixTranslateLoader renders a 7x7 LED matrix with a vertical laser
 // scanline wiping cleanly between "A" and "文".
-func RenderMatrixTranslateLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixTranslate)
+func RenderMatrixTranslateLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixTranslate)
 }
 
 // RenderMatrixSortLoader renders a 7x7 LED matrix sorting a 7-column bar chart
 // with white-hot active comparison pairs and a final sorted sweep.
-func RenderMatrixSortLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixSort)
+func RenderMatrixSortLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixSort)
 }
 
 // RenderMatrixLaunchLoader renders a 7x7 LED matrix with a launchpad base and
 // a vertical payload lifting off with an accelerating exhaust plume.
-func RenderMatrixLaunchLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixLaunch)
+func RenderMatrixLaunchLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixLaunch)
 }
 
 func pointToSegmentDistSq(px, py, ax, ay, bx, by float64) float64 {

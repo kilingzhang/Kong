@@ -3,10 +3,12 @@ package devices
 import (
 	"context"
 	"errors"
+	"kong/internal/ui/live"
 	"slices"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -27,10 +29,10 @@ func TestDeviceAttributesUseNodeCardAndMeshUpdates(t *testing.T) {
 	}, Labels: []string{"build", "quiet"}}
 	host.meshNodes = []kongrpc.MeshNodeSummary{{ID: "peer", NodeCard: &card}}
 	controller := New(host)
-	view := deviceNodeView{serverID: "peer", connected: true}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			controller.renderDeviceAttributes(c, kit.Colors(false), ui.Hex("#ffffff"), host.Msg(), view)
+	view := deviceNodeView{serverID: "peer", connected: live.Just(true)}
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			controller.renderDeviceAttributes(kit.Colors(false), s.Hex("#ffffff"), host.Tx(), view)
 		})
 	}, 360, 900)
 	if tester.HasText("Mac Studio") {
@@ -39,7 +41,7 @@ func TestDeviceAttributesUseNodeCardAndMeshUpdates(t *testing.T) {
 	if !tester.HasText("M4 Max · 64 GiB") {
 		t.Fatalf("missing collapsed summary: %v", tester.Texts())
 	}
-	if err := tester.Click(host.Msg().DeviceAttributesTitle()); err != nil {
+	if err := tester.Click(host.Tx().DeviceAttributesTitle()); err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []string{"Mac Studio", "M4 Max", "Apple GPU", "16", "64 GiB", "build", "quiet"} {
@@ -102,22 +104,22 @@ func TestDeviceAttributesLabelEditing(t *testing.T) {
 	host := newFakeHost()
 	controller := New(host)
 	card := kongproto.NodeCard{Labels: []string{"build"}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			controller.renderDeviceLabels(c, kit.Colors(false), host.Msg(), deviceNodeView{serverID: "peer", connected: true}, &card)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			controller.renderDeviceLabels(kit.Colors(false), host.Tx(), deviceNodeView{serverID: "peer", connected: live.Just(true)}, live.Just(&card))
 		})
 	}, 360, 556)
-	if err := tester.Click(host.Msg().DeviceLabelsNew()); err != nil {
+	if err := tester.Click(host.Tx().DeviceLabelsNew()); err != nil {
 		t.Fatal(err)
 	}
 	tester.Type("quiet")
-	if err := tester.Click(host.Msg().DeviceLabelsAdd()); err != nil {
+	if err := tester.Click(host.Tx().DeviceLabelsAdd()); err != nil {
 		t.Fatal(err)
 	}
 	if !tester.HasText("quiet") || !slices.Equal(card.Labels, []string{"build"}) {
 		t.Fatal("label edits must remain a draft until saved")
 	}
-	if err := tester.Click(host.Msg().DeviceLabelsCancel()); err != nil {
+	if err := tester.Click(host.Tx().DeviceLabelsCancel()); err != nil {
 		t.Fatal(err)
 	}
 	if tester.HasText("quiet") || !tester.HasText("build") {

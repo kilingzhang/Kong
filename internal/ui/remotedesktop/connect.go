@@ -637,7 +637,7 @@ func (r *Controller) bindRemoteDesktopStreamCallbacks(gen uint64, client *kongrp
 			if st.cursorClip.writeClipboard != nil {
 				st.cursorClip.writeClipboard(text)
 			}
-			r.remoteDesktopShowToastSession(st, r.host.Msg().RemoteDesktopToastClipboardPulled())
+			r.remoteDesktopShowToastSession(st, r.host.Tx().RemoteDesktopToastClipboardPulled())
 		})
 	})
 	stream.OnClipboardImage(func(png []byte) {
@@ -656,7 +656,7 @@ func (r *Controller) bindRemoteDesktopStreamCallbacks(gen uint64, client *kongrp
 				wrote = true
 			}
 			if wrote && st.appShot.appShotBmp == nil && !st.appShot.appShotCropping {
-				r.remoteDesktopShowToastSession(st, r.host.Msg().RemoteDesktopToastClipboardImagePulled())
+				r.remoteDesktopShowToastSession(st, r.host.Tx().RemoteDesktopToastClipboardImagePulled())
 			}
 		})
 	})
@@ -811,7 +811,7 @@ func (r *Controller) remoteDesktopControlEndedAtHost(st *remoteDesktopState) {
 	for name := range st.softKB.modifiers {
 		delete(st.softKB.modifiers, name)
 	}
-	r.closeMobileSoftKeyboard(nil, st)
+	r.closeMobileSoftKeyboard(st)
 	st.detail = "privacy_escape"
 	r.syncRemoteDesktopNativeInteraction()
 	st.unlockUI.stayLocked = true

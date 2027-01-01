@@ -1,16 +1,19 @@
 package workflows
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -106,8 +109,14 @@ func (ctl *Controller) newsOf(tx locales.Messages, b *board) *news {
 
 // hear takes the news onto the canvas, and brings what is new into sight.
 func (ctl *Controller) hear(tx locales.Messages, b *board) {
-	was := b.news
-	if b.news = ctl.newsOf(tx, b); b.news == nil || was != nil && was.key == b.news.key {
+	was, now := b.news, ctl.newsOf(tx, b)
+	if was != nil && now != nil && was.key == now.key {
+		if was.words != now.words || !maps.Equal(was.nodes, now.nodes) {
+			b.news = now
+		}
+		return
+	}
+	if b.news = now; now == nil {
 		return
 	}
 	if !b.fitted && b.focus() != nil {
@@ -206,61 +215,91 @@ func (d *pen) canTakeBack(b *board) bool {
 	return b.ed.can
 }
 
+// newsNow is what a line of news says: how far the change is that the user asked
+// for, or what the last one was.
+type newsNow struct {
+	said *saying
+	busy bool
+	news *news
+	// undoes says that the change can be taken back from here.
+	undoes bool
+}
+
+func (d *pen) newsNow(b *board) newsNow {
+	if said := d.saidOver(b); said != nil {
+		return newsNow{said: said, busy: said.busy}
+	}
+	if b.news == nil || b.asksPlace() {
+		return newsNow{}
+	}
+	return newsNow{news: b.news, undoes: d.canTakeBack(b)}
+}
+
 // newsBar says over the canvas what the last change was, and before it how far
 // the one is that the user asked for.
-func (d *pen) newsBar(c *ui.Context, b *board) {
-	said := d.saidOver(b)
-	if b.news == nil && said == nil || b.asksPlace() && said == nil || b.card != nil || b.rect.W <= 0 {
-		return
-	}
-	_, room := b.clear()
-	if said != nil {
-		top := float32(14)
-		if b.asksPlace() {
-			top = 14 + b.ed.askH + 8
+func (d *pen) newsBar(b *board) {
+	live.From(func() newsNow {
+		if b.card != nil || b.rect.W <= 0 {
+			return newsNow{}
 		}
-		ui.Row(c.Key("said-room")).Absolute().Left(0).Width(room).Top(top).Justify(ui.Center).PassThrough().Children(func() {
-			bar := d.float(ui.Row(c.Key("said")).MinHeight(38).MaxWidth(room-28).Radius(12).Gap(8).AlignItems(ui.Center).Padding(5, 6, 5, 12))
-			if !said.busy {
-				bar.Padding(10, 10, 10, 12)
-			}
-			kit.FadeIn(c, bar, d.still)
-			bar.Children(func() { d.saidBar(c, b, said, min(420, room-52)) })
+		return d.newsNow(b)
+	}, func(now newsNow) {
+		if now.said == nil && now.news == nil {
+			return
+		}
+		room := live.Of(func() float32 {
+			_, w := b.clear()
+			return w
 		})
-		return
-	}
-	ui.Row(c.Key("news-room")).Absolute().Left(0).Width(room).Top(14).Justify(ui.Center).PassThrough().Children(func() {
-		bar := d.float(ui.Row(c.Key("news")).MinHeight(38).MaxWidth(room-28).Radius(12).Gap(8).AlignItems(ui.Center).Padding(5, 6, 5, 12)).Label(b.news.words)
-		kit.FadeIn(c, bar, d.still)
-		bar.Children(func() { d.newsLine(c, b) })
+		top := live.Of(func() float32 {
+			if b.asksPlace() {
+				return 14 + b.askH + 8
+			}
+			return 14
+		})
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Width(room), s.Top(top), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			bar := d.float(ui.Row().Style(s.MinHeight(38), s.MaxWidth(func() float32 { return room() - 28 }), s.Radius(12), s.Gap(8), middle, s.Padding(5, 6, 5, 12)))
+			kit.FadeIn(bar, d.still)
+			if now.said == nil {
+				bar.Label(now.news.words).Children(func() { d.newsLine(b, now) })
+				return
+			}
+			if !now.busy {
+				bar.Style(s.Padding(10, 10, 10, 12))
+			}
+			bar.Children(func() { d.saidBar(b, now.said, func() float32 { return min(420, room()-52) }) })
+		})
 	})
 }
 
 // phoneNews is the same line as a card of the phone's list of nodes.
-func (d *pen) phoneNews(c *ui.Context, b *board) {
-	if said := d.saidOver(b); said != nil {
-		w, _ := c.Size()
-		d.phoneCard(ui.Row(c.Key("said")).FillWidth().MinHeight(46).Padding(6, 6, 6, 12).Gap(8).AlignItems(ui.Center).Shrink(0)).Children(func() { d.saidBar(c, b, said, w-46) })
-		return
-	}
-	if b.news == nil || b.asksPlace() {
-		return
-	}
-	d.phoneCard(ui.Row(c.Key("news")).FillWidth().MinHeight(46).Padding(6, 6, 6, 12).Gap(8).AlignItems(ui.Center).Shrink(0)).Label(b.news.words).Children(func() { d.newsLine(c, b) })
+func (d *pen) phoneNews(b *board) {
+	c := ui.Current()
+	live.From(func() newsNow { return d.newsNow(b) }, func(now newsNow) {
+		if now.said == nil && now.news == nil {
+			return
+		}
+		card := d.phoneCard(ui.Row().Style(wide, s.MinHeight(46), s.Padding(6, 6, 6, 12), s.Gap(8), middle, stays))
+		if now.said != nil {
+			card.Children(func() { d.saidBar(b, now.said, func() float32 { return c.Size().Get().Width - 46 }) })
+			return
+		}
+		card.Label(now.news.words).Children(func() { d.newsLine(b, now) })
+	})
 }
 
 // newsLine is what the last change was, whole: it is all the user is told of what
 // a model or an agent did. On the phone it is as wide as its card.
-func (d *pen) newsLine(c *ui.Context, b *board) {
-	ui.Box(c.Key("mark")).Size(18, 18).Radius(9).Center().Shrink(0).Background(d.p.Accent.Alpha(.14)).Children(func() {
-		penIcon.DrawView(c, 10, d.p.AccentOnContainer, sfsymbols.Medium, true)
+func (d *pen) newsLine(b *board, now newsNow) {
+	ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), centre, stays, s.Background(d.p.Accent.Alpha(.14))).Children(func() {
+		penIcon.DrawView(10, d.p.AccentOnContainer, sfsymbols.Medium, true)
 	})
-	words := d.text(c, b.news.words, kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.4).MaxLines(4).Shrink(1).MinWidth(0)
+	words := d.text(now.news.words, kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.4), s.MaxLines(4), gives)
 	if d.phone {
-		words.Grow(1).Basis(0)
+		words.Style(s.Grow(1), s.Basis(0))
 	}
-	if d.canTakeBack(b) {
-		d.ghostWord(c, "undo", d.tx.FlowUndo(), d.p.Text).OnClick(func() { d.takeNewsBack(b) })
+	if now.undoes {
+		d.ghostWord("undo", d.tx.FlowUndo(), d.p.Text).OnClick(func() { d.takeNewsBack(b) })
 	}
-	d.iconButton(c, "seen", crossIcon, 26, 9, d.tx.FlowNewsSeen(), d.tones.Secondary).OnClick(func() { d.ctl.forgetNews(b) })
+	d.iconButton("seen", crossIcon, 26, 9, d.tx.FlowNewsSeen(), d.tones.Secondary).OnClick(func() { d.ctl.forgetNews(b) })
 }

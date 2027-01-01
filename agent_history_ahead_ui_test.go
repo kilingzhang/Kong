@@ -86,7 +86,7 @@ func (c *openChat) hydrate(turns []agentproto.HydrateTurn, earlier bool) {
 
 // bottom is the lowest part of the chat, as an area of a frame.
 func (c *openChat) bottom(height float32) image.Rectangle {
-	vp := c.pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(c.pv)
 	scale := float32(c.tt.Image().Rect.Dx()) / 1180
 	return image.Rect(int(vp.X*scale), int((vp.Y+vp.H-height)*scale), int((vp.X+vp.W)*scale), int((vp.Y+vp.H)*scale))
 }
@@ -110,7 +110,7 @@ func newOpenChat(t *testing.T) *openChat {
 	}
 	ctrl := a.chatCtrl()
 	ctrl.ApplyAgentIndex(snap)
-	c := &openChat{frameTape: newFrameTape(t, a.view, 1180, 780), a: a, gw: gw, sess: sess}
+	c := &openChat{frameTape: newFrameTape(t, a.inWindow(), 1180, 780), a: a, gw: gw, sess: sess}
 	ctrl.BindActivePaneToSession(sess.ID)
 	c.wait()
 	c.sv = ctrl.State.EnsureSessionView(sess.ID)
@@ -142,7 +142,7 @@ func TestOlderTurnsComeInAboveWithoutMovingWhatShows(t *testing.T) {
 				c.a.chatCtrl().ApplyAgentOlderTurns(c.sess.ID, srv.pageBefore(tc.total-tc.shown))
 				c.wait()
 			})
-			window, newest := c.bottom(c.pv.MdLayout.ChatViewportBounds.H), c.bottom(130)
+			window, newest := c.bottom(messagesAt(c.pv).H), c.bottom(130)
 			empty, last := frames[0], frames[len(frames)-1]
 			opened := false
 			for i, f := range frames {
@@ -157,7 +157,7 @@ func TestOlderTurnsComeInAboveWithoutMovingWhatShows(t *testing.T) {
 			if want := fmt.Sprintf("Answer %03d says that all is well.", tc.total-1); !c.tt.HasText(want) {
 				t.Errorf("the newest answer does not show")
 			}
-			if ahead := c.pv.Scroll.Y; c.sv.Truncated && ahead < 3*c.pv.MdLayout.ChatViewportBounds.H {
+			if ahead := c.pv.Scroll.Y(); c.sv.Truncated && ahead < 3*messagesAt(c.pv).H {
 				t.Errorf("only %.0f points of history are ahead", ahead)
 			}
 			if tc.total <= tc.page && len(c.sv.Items) != 2*tc.total {

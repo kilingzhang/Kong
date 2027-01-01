@@ -1,9 +1,6 @@
 package sidebar
 
 import (
-	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,26 +31,13 @@ func TestSidebarMovedBotWorkShowsBadgeAndMoveBackMenu(t *testing.T) {
 	shelves := ShelfState{WorkingExpanded: true}
 	palette := PaletteState{}
 	ctrl := New(h, &search, &shelves, &palette, &q)
-	tx := h.Tx(nil)
+	tx := h.Tx()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 300, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(listed(ctrl), 300, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Now: time.Now()})
 	tt.Frame()
 	tt.Frame()
 
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		if f, err := os.Create(filepath.Join(dir, "sidebar-moved-bot-work.png")); err == nil {
-			_ = png.Encode(f, tt.Image())
-			_ = f.Close()
-		}
-	}
+	saveSidebarSnapshot(t, "sidebar-moved-bot-work.png", tt)
 
 	if !tt.HasText("Health data sync") || !tt.HasText("Regular task") {
 		t.Fatalf("expected both normal and moved bot session in sidebar, texts=%v", tt.Texts())

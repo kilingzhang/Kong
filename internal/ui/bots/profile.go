@@ -2,15 +2,17 @@ package bots
 
 import (
 	"bytes"
-	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // The profile is everything about a Bot beside its chat: how it looks, its
@@ -52,55 +54,114 @@ type pageState struct {
 	profileTab int
 	workQuery  string
 	workMore   int // how many times the user asked for more of the archive
-	workSearch ui.Handle
-	workRows   ui.ListState
+	workScroll ui.ScrollState
 	// workDetailID shows one work session live in the sidebar; workDraft is the
 	// message the user is typing there.
 	workDetailID string
 	workDraft    string
-	workInput    ui.Handle
 
 	detail        agentproto.BotRoutineDetail
 	detailFor     string // what detail was loaded for
 	detailLoading string
 }
 
+// spot is the page of the profile that shows: the Bot itself with nothing set.
+type spot struct {
+	routine string // the routine
+	draft   bool   // it is being changed
+	look    bool   // the user changes how the Bot looks
+	sub     string // subToday, subCare, and the rest
+	work    string // one of its sessions
+}
+
+func (st *pageState) spot() spot {
+	at := spot{routine: st.routineID, draft: st.drafts[st.routineID] != nil, look: st.edit != nil, sub: st.sub}
+	if st.profileTab == profileTabSessions {
+		at.work = st.workDetailID
+	}
+	return at
+}
+
+// before is the page that Back leads to. The Bot itself has none.
+func (at spot) before() (spot, bool) {
+	switch {
+	case at.draft:
+		at.draft = false
+	case at.routine != "":
+		at.routine = ""
+	case at.look:
+		at.look = false
+	case at.sub != "":
+		at.sub = ""
+	case at.work != "":
+		at.work = ""
+	default:
+		return at, false
+	}
+	return at, true
+}
+
+// name tells the pages apart.
+func (at spot) name() string {
+	switch {
+	case at.draft:
+		return "draft/" + at.routine
+	case at.routine != "":
+		return "routine/" + at.routine
+	case at.look:
+		return "look"
+	case at.sub != "":
+		return at.sub
+	case at.work != "":
+		return "work/" + at.work
+	}
+	return ""
+}
+
+// level is how deep the page lies in the profile.
+func (at spot) level() int {
+	switch {
+	case at.draft:
+		return 3
+	case at.routine != "" || at.look:
+		return 2
+	case at.sub != "":
+		return 1
+	}
+	return 0
+}
+
+// showsWork reports whether one work session shows in place of their list.
+func (at spot) showsWork() bool { return at.level() == 0 && at.work != "" }
+
 // showRoutine switches between the Bot and one of its routines.
 func (st *pageState) showRoutine(id string) {
 	st.routineID, st.detail, st.detailFor, st.wholeText = id, agentproto.BotRoutineDetail{}, "", false
 	if id != "" {
-		*st.place() = ui.ScrollState{}
+		st.toTop()
 	}
 }
 
-// place is how far the page that shows is scrolled.
-func (st *pageState) place() *ui.ScrollState {
-	switch {
-	case st.drafts[st.routineID] != nil:
-		return &st.scrolls[3]
-	case st.routineID != "" || st.edit != nil:
-		return &st.scrolls[2]
-	case st.sub != "":
-		return &st.scrolls[1]
-	}
-	return &st.scrolls[0]
-}
+// place is how far the page that shows is scrolled, and toTop shows its start.
+func (st *pageState) place() *ui.ScrollState { return &st.scrolls[st.spot().level()] }
+
+func (st *pageState) toTop() { st.place().ScrollTo(0, 0) }
 
 // stepBack goes back one page within the profile, as its Back and Cancel
 // buttons do. It reports false on the Bot itself, which has none before it.
 func (ctl *Controller) stepBack(tx locales.Messages, st *pageState) bool {
-	switch {
-	case st.drafts[st.routineID] != nil:
+	switch at := st.spot(); {
+	case at.draft:
 		ctl.leaveDraft(tx, st, st.drafts[st.routineID])
-	case st.routineID != "":
+	case at.routine != "":
 		st.showRoutine("")
-	case st.edit != nil:
+	case at.look:
 		if !st.saving {
 			st.edit = nil
 		}
-	case st.sub != "":
+	case at.sub != "":
 		st.sub = ""
-	case st.showsWork():
+	case at.work != "":
 		ctl.closeWorkDetail(st)
 	default:
 		return false
@@ -108,56 +169,11 @@ func (ctl *Controller) stepBack(tx locales.Messages, st *pageState) bool {
 	return true
 }
 
-// shows names the page of the profile that shows.
-func (st *pageState) shows() string {
-	switch {
-	case st.drafts[st.routineID] != nil:
-		return "draft/" + st.routineID
-	case st.routineID != "":
-		return "routine/" + st.routineID
-	case st.edit != nil:
-		return "look"
-	case st.sub != "":
-		return st.sub
-	case st.showsWork():
-		return "work/" + st.workDetailID
-	}
-	return ""
-}
-
-// renderBefore draws the page stepBack leads to, for a finger that pulls the
-// one that shows away from over it.
-func (ctl *Controller) renderBefore(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	routine, sub, edit, work, draft := st.routineID, st.sub, st.edit, st.workDetailID, st.drafts[st.routineID]
-	switch {
-	case draft != nil:
-		delete(st.drafts, routine)
-	case routine != "":
-		st.routineID = ""
-	case edit != nil:
-		st.edit = nil
-	case sub != "":
-		st.sub = ""
-	default:
-		st.workDetailID = ""
-	}
-	ctl.renderProfileLevel(c, p, tx, e, st, ctl.host.BotWorkSessions(e.ServerID, e.ID))
-	st.routineID, st.sub, st.edit, st.workDetailID = routine, sub, edit, work
-	if draft != nil {
-		st.drafts[routine] = draft
-	}
-}
-
 // changedLook reports whether the user changed how the Bot looks, which its
 // form alone keeps or drops.
 func (ctl *Controller) changedLook(e agentchat.BotEntry, st *pageState) bool {
 	l := st.edit
 	return l != nil && (st.saving || l.name != e.Name || l.label != e.Label || l.avatar != e.Avatar || !bytes.Equal(l.picture, ctl.host.Bots().Picture(e)))
-}
-
-// showsWork reports whether one work session shows in place of their list.
-func (st *pageState) showsWork() bool {
-	return st.profileTab == profileTabSessions && st.workDetailID != ""
 }
 
 func pageKey(e agentchat.BotEntry) string { return e.ServerID + "/" + e.ID }
@@ -178,7 +194,7 @@ func (ctl *Controller) SetProfileOpen(open bool) {
 		return
 	}
 	ctl.profileOpen = open
-	if e, ok := ctl.host.Bots().FindByChat(ctl.host.ShownChat()); ok {
+	if e, ok := ctl.shownBot(); ok {
 		st := ctl.page(e)
 		if st.routineID != "" {
 			st.showRoutine("")
@@ -187,7 +203,10 @@ func (ctl *Controller) SetProfileOpen(open bool) {
 			st.edit = nil
 		}
 		if open {
-			st.profileTab, st.sub, st.scrolls = profileTabInfo, "", [4]ui.ScrollState{}
+			st.profileTab, st.sub = profileTabInfo, ""
+			for i := range st.scrolls {
+				st.scrolls[i].ScrollTo(0, 0)
+			}
 		} else {
 			ctl.closeWorkDetail(st)
 		}
@@ -200,7 +219,7 @@ func (ctl *Controller) SetProfileOpen(open bool) {
 // ToggleProfile opens or closes the profile of the Bot the user looks at, and
 // reports whether there is one.
 func (ctl *Controller) ToggleProfile() bool {
-	_, ok := ctl.host.Bots().FindByChat(ctl.host.ShownChat())
+	_, ok := ctl.shownBot()
 	if ok {
 		ctl.SetProfileOpen(!ctl.profileOpen)
 	}
@@ -224,78 +243,98 @@ func (ctl *Controller) editLook(e agentchat.BotEntry) {
 	ctl.closeWorkDetail(st)
 	st.editErr = ""
 	st.edit = &look{name: e.Name, label: e.Label, avatar: e.Avatar, picture: ctl.host.Bots().Picture(e)}
-	*st.place() = ui.ScrollState{}
+	st.toTop()
 }
 
-// RenderProfile draws the profile of the Bot whose chat is chatSessionID. The
-// caller gives it its place.
-func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID string) {
-	e, ok := ctl.host.Bots().FindByChat(chatSessionID)
-	if !ok {
-		return
-	}
-	tx := ctl.host.Tx(c)
-	st := ctl.page(e)
-	list := ctl.host.BotWorkSessions(e.ServerID, e.ID)
-	preview := ""
-	if st.drafts[st.routineID] == nil && st.routineID == "" && st.edit == nil && st.showsWork() {
-		if w, ok := findWorkSession(list, st.workDetailID); ok {
-			preview = w.ID
-		} else {
-			st.workDetailID, st.workDraft, st.workInput = "", "", ui.Handle{}
-		}
-	}
-	ctl.syncWorkPreview(preview)
-	ctl.renderProfileLevel(c, p, tx, e, st, list)
+// profile draws the pages of one Bot's profile.
+type profile struct {
+	ctl  *Controller
+	p    kit.Palette
+	tx   locales.Messages
+	st   *pageState
+	last agentchat.BotEntry // the Bot as it was last known
+	// phone tells that the profile covers the chat.
+	phone bool
 }
 
-// renderProfileLevel draws the page of the profile that st says.
-func (ctl *Controller) renderProfileLevel(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, list []WorkSession) {
-	width := leastProfileWidth
-	if kit.IsPhoneWorkspace(c) {
-		width, _ = c.Size()
-	}
-	draft := st.drafts[st.routineID]
-	detail, hasDetail := WorkSession{}, false
-	if st.showsWork() {
-		detail, hasDetail = findWorkSession(list, st.workDetailID)
-	}
-	ui.Column(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
-		plain := st.edit == nil && draft == nil && st.routineID == "" && st.sub == ""
-		switch {
-		case plain && !hasDetail:
-			ctl.renderProfileTabsBar(c, p, tx, e, st, workActiveCount(list))
-			if st.profileTab == profileTabSessions {
-				ctl.renderWorkList(c, p, tx, e, st, list)
-			} else {
-				ctl.renderProfileInfo(c, p, tx, e, st)
-			}
-		case plain:
-			ctl.renderWorkDetail(c, p, tx, e, st, detail)
-		default:
-			ctl.renderProfilePage(c, p, tx, e, st, draft, width)
-		}
+func (ctl *Controller) newProfile(p kit.Palette, tx locales.Messages, e agentchat.BotEntry) *profile {
+	return &profile{ctl: ctl, p: p, tx: tx, st: ctl.page(e), last: e, phone: kit.IsPhoneWorkspace()}
+}
 
-		if draft != nil {
-			ctl.renderRoutineSave(c, p, tx, e, st, draft)
+// bot is the Bot as it is now.
+func (v *profile) bot() agentchat.BotEntry {
+	if e, ok := v.ctl.host.Bots().Find(v.last.ServerID, v.last.ID); ok {
+		v.last = e
+	}
+	return v.last
+}
+
+// away reports that the Bot's computer cannot be reached.
+func (v *profile) away() bool { return v.bot().Offline }
+
+// RenderProfile draws the profile of the Bot whose chat it is. The caller gives
+// it its place.
+func (ctl *Controller) RenderProfile(p kit.Palette, chat func() string) {
+	tx := ctl.host.Tx()
+	ui.DynamicOn(live.Of(func() string {
+		e, ok := ctl.host.Bots().FindByChat(chat())
+		if !ok {
+			return ""
 		}
-		ctl.renderProfileButtons(c, p, tx, e, st, hasDetail)
+		return pageKey(e)
+	}), func(key string) {
+		if e, ok := ctl.host.Bots().FindByChat(ui.Untrack(chat)); ok && key != "" {
+			v := ctl.newProfile(p, tx, e)
+			live.Sync(v.followWork)
+			ui.DynamicOn(live.Of(v.st.spot), v.render)
+		}
 	})
 }
 
-// renderProfileInfo shows what the Bot is: who it is, its screen, its routines,
-// and whether it may notify.
-func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	body := ui.Scroll(c.Key("bot-profile-body-")).TrackScroll(st.place()).FillWidth().Grow(1).MinHeight(0)
-	body.Children(func() {
-		ui.Column(c).FillWidth().Padding(20, pageEdge, 24, pageEdge).Gap(sectionGap).Children(func() {
-			ctl.renderIdentity(c, p, tx, e, st)
-			ctl.renderPageRows(c, p, tx, e, st)
-			ctl.renderPreview(c, p, tx, e)
-			ctl.renderRoutines(c, p, tx, e, st)
-			ctl.renderFiles(c, p, tx, e)
-			ctl.renderNotifications(c, p, tx, e)
-		})
+// render draws the page at.
+func (v *profile) render(at spot) {
+	level := at.level()
+	ui.Column().Key("bot-profile-"+pageKey(v.last)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		switch {
+		case level > 0:
+			v.renderPage(at)
+		case at.work != "":
+			v.renderWorkDetail(at.work)
+		default:
+			v.renderTabsBar()
+			ui.DynamicOn(live.Of(func() int { return v.st.profileTab }), func(tab int) {
+				if tab == profileTabSessions {
+					v.renderWorkList()
+				} else {
+					v.renderInfo()
+				}
+			})
+		}
+		if at.draft {
+			v.renderRoutineSave(v.st.drafts[at.routine])
+		}
+		v.renderButtons(at)
+	})
+}
+
+// body is the part of a page that scrolls, with parts one below the other.
+func (v *profile) body(at spot, top, gap float32, parts func()) {
+	scroll := ui.ScrollView().Key("bot-profile-body-"+at.name()).TrackScroll(&v.st.scrolls[at.level()]).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+	scroll.Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(top, pageEdge, 24, pageEdge), s.Gap(gap)).Children(parts)
+	})
+}
+
+// renderInfo shows what the Bot is: who it is, its screen, its routines, and
+// whether it may notify.
+func (v *profile) renderInfo() {
+	v.body(spot{}, 20, sectionGap, func() {
+		v.renderIdentity()
+		v.renderPageRows()
+		v.renderPreview()
+		v.renderRoutines()
+		v.renderFiles()
+		v.renderNotifications()
 	})
 }
 
@@ -309,11 +348,39 @@ const (
 
 // renderPageRows opens the pages of the Bot: its day, what the user cares about,
 // what it remembers, and how it is.
-func (ctl *Controller) renderPageRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	ctl.loadToday(c, e, st)
-	ctl.loadCare(c, e, st)
-	ctl.loadMemory(c, e, st)
-	ctl.loadLife(c, e, st)
+func (v *profile) renderPageRows() {
+	live.Sync(func() {
+		v.loadToday()
+		v.loadCare()
+		v.loadMemory()
+		v.loadLife()
+	})
+	live.From(v.pageLinks, func(links []pageLink) {
+		if len(links) == 0 {
+			return
+		}
+		quietCard("bot-pages").Style(s.Overflow(s.Clip)).Children(func() {
+			for i, l := range links {
+				if i > 0 {
+					ui.Box().Key("bot-page-line-"+l.sub).Style(s.Width(s.Fill), s.Height(1), s.Background(v.p.Text.Alpha(.06)))
+				}
+				v.pageRow(l)
+			}
+		})
+	})
+}
+
+// pageLink opens a page of the Bot and says in short what is there.
+type pageLink struct {
+	sub   string
+	icon  kit.IconRef
+	title string
+	gist  string
+	tone  s.Color
+}
+
+func (v *profile) pageLinks() []pageLink {
+	p, tx, st := v.p, v.tx, v.st
 	var links []pageLink
 	if st.today.loaded {
 		tone := p.Muted
@@ -329,80 +396,55 @@ func (ctl *Controller) renderPageRows(c *ui.Context, p kit.Palette, tx locales.M
 		links = append(links, pageLink{subMemory, kit.BrainIcon, tx.BotsMemory(), memoryGist(tx, st.memory.data), p.Muted})
 	}
 	if st.life.loaded {
-		links = append(links, pageLink{subLife, kit.HeartIcon, tx.BotsLife(), lifeGist(tx, e, st.life.data.Trip), p.Muted})
+		links = append(links, pageLink{subLife, kit.HeartIcon, tx.BotsLife(), lifeGist(tx, v.bot(), st.life.data.Trip), p.Muted})
 	}
-	if len(links) == 0 {
-		return
-	}
-	quietCard(c, "bot-pages").Clip().Children(func() {
-		for i, l := range links {
-			if i > 0 {
-				ui.Box(c.Key("bot-page-line-" + l.sub)).FillWidth().Height(1).Background(p.Text.Alpha(.06))
-			}
-			ctl.pageRow(c, p, st, l)
-		}
-	})
+	return links
 }
 
-// pageLink opens a page of the Bot and says in short what is there.
-type pageLink struct {
-	sub   string
-	icon  kit.IconRef
-	title string
-	gist  string
-	tone  ui.Color
-}
-
-func (ctl *Controller) pageRow(c *ui.Context, p kit.Palette, st *pageState, l pageLink) {
-	row := ui.ButtonBase(c.Key("bot-page-"+l.sub)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 42)).Padding(8, cardPad).Gap(markGap).
-		AlignItems(ui.Center).Label(l.title).Description(l.gist)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, row)
+func (v *profile) pageRow(l pageLink) {
+	p, st := v.p, v.st
+	row := ui.ButtonBase().Key("bot-page-"+l.sub).Label(l.title).Description(l.gist).
+		Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(42)), s.Padding(8, cardPad), s.Gap(markGap), s.Align(s.Center))
+	fills(row, p.Hover, p.Pressed)
+	kit.ApplyHoverColorTransition(row)
 	row.Children(func() {
-		rowMark(c, l.icon, p.Muted)
-		ui.Text(c, l.title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
-		ui.Text(c, l.gist).FontSize(kit.FontBody).TextColor(l.tone).TextAlign(ui.End).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		kit.ChevronRightIcon.DrawView(c, 11, p.Tertiary, 0, true).Shrink(0)
+		rowMark(l.icon, p.Muted)
+		ui.Text(l.title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(l.gist).Style(s.FontSize(kit.FontBody), s.TextColor(l.tone), s.TextAlign(s.End), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		kit.ChevronRightIcon.DrawView(11, p.Tertiary, 0, true).Style(s.NoShrink(true))
 	})
-	kit.BindTouchClick(c, row, func() {
-		ctl.host.TouchHapticSelection(c)
+	press(row, func() {
 		st.sub = l.sub
-		*st.place() = ui.ScrollState{}
+		st.toTop()
 	})
 }
 
-// renderProfilePage draws the routine page, the routine form, or the look editor.
-func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, draft *routineEdit, width float32) {
-	top := float32(12)
-	if st.routineID != "" || st.sub != "" && st.edit == nil {
+// renderPage draws the routine page, the routine form, the look editor, or a
+// page of the Bot.
+func (v *profile) renderPage(at spot) {
+	top, gap := float32(12), float32(0)
+	if at.routine != "" || !at.look {
 		top = 4
-		ctl.renderRoutineBar(c, p, tx, e, st)
+		v.renderRoutineBar(at)
 	}
-	body := ui.Scroll(c.Key("bot-profile-body-" + st.shows())).TrackScroll(st.place()).FillWidth().Grow(1).MinHeight(0)
-	body.Children(func() {
-		ui.Column(c).FillWidth().Padding(top, pageEdge, 24, pageEdge).Children(func() {
-			switch {
-			case draft != nil:
-				ctl.renderRoutineEdit(c, p, tx, e, st, draft)
-			case st.routineID != "":
-				ui.Column(c).FillWidth().Gap(sectionGap).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
-			case st.edit != nil:
-				ctl.renderEditLook(c, p, tx, e, st, width-2*pageEdge)
-			case st.sub == subCare:
-				ui.Column(c.Key("bot-care-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderCarePage(c, p, tx, e, st) })
-			case st.sub == subMemory:
-				ui.Column(c.Key("bot-memory-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderMemoryPage(c, p, tx, e, st) })
-			case st.sub == subLife:
-				ui.Column(c.Key("bot-life-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderLifePage(c, p, tx, e, st) })
-			default:
-				ui.Column(c.Key("bot-today-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderTodayPage(c, p, tx, e, st) })
-			}
-		})
-	})
+	var parts func()
+	switch {
+	case at.draft:
+		parts = func() { v.renderRoutineEdit(v.st.drafts[at.routine]) }
+	case at.routine != "":
+		gap, parts = sectionGap, func() { v.renderRoutinePage(at.routine) }
+	case at.look:
+		parts = v.renderEditLook
+	case at.sub == subCare:
+		gap, parts = sectionGap, v.renderCarePage
+	case at.sub == subMemory:
+		gap, parts = sectionGap, v.renderMemoryPage
+	case at.sub == subLife:
+		gap, parts = sectionGap, v.renderLifePage
+	default:
+		gap, parts = sectionGap, v.renderTodayPage
+	}
+	v.body(at, top, gap, parts)
 }
 
 // Everything in the profile stands on the same lines. What has a surface begins
@@ -437,47 +479,43 @@ type pagePart struct {
 	rows       bool   // what is below are rows
 }
 
-func (s pagePart) render(c *ui.Context, p kit.Palette, body func()) {
-	ui.Column(c.Key(s.key)).FillWidth().MinWidth(0).Children(func() {
-		ui.Box(c.Key("head")).FillWidth().Padding(0, pageInset).Children(func() { sectionTitle(c, p, s.title, s.note) })
-		list := ui.Column(c.Key("body")).FillWidth().MinWidth(0)
-		if s.rows {
-			list.Gap(1).Margin(rowTop, 0, -rowPad, 0)
+func (part pagePart) render(p kit.Palette, body func()) {
+	ui.Column().Key(part.key).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		ui.Box().Key("head").Style(s.Width(s.Fill), s.Padding(0, pageInset)).Children(func() { sectionTitle(p, part.title, part.note) })
+		list := ui.Column().Key("body").Style(s.Width(s.Fill), s.MinWidth(0))
+		if part.rows {
+			list.Style(s.Gap(1), s.Margin(rowTop, 0, -rowPad, 0))
 		} else {
-			list.Gap(headGap).Margin(headGap, 0, 0, 0)
+			list.Style(s.Gap(headGap), s.Margin(headGap, 0, 0, 0))
 		}
 		list.Children(body)
 	})
 }
 
 // pageHead is the title of a page and what there is to say about it.
-func pageHead(c *ui.Context, p kit.Palette, key, title, note string) {
-	ui.Column(c.Key(key)).FillWidth().Gap(4).Padding(0, pageInset).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text).MaxLines(3).Ellipsis("…").Selectable()
+func pageHead(p kit.Palette, key, title, note string) {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(4), s.Padding(0, pageInset)).Children(func() {
+		ui.Text(title).Style(s.FontSize(kit.FontTitle), s.FontWeight(kit.WeightStrong), s.LineHeight(1.3), s.TextColor(p.Text), s.MaxLines(3), s.Ellipsis("…")).Selectable()
 		if note != "" {
-			ui.Text(c, note).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
+			ui.Text(note).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Muted))
 		}
 	})
 }
 
 // rowMark is the mark in front of a row, level with its first line.
-func rowMark(c *ui.Context, icon kit.IconRef, tone ui.Color) {
-	ui.Box(c.Key("mark")).Size(markWidth, rowLine).Center().Shrink(0).Children(func() { icon.DrawView(c, 14, tone, 0, true) })
+func rowMark(icon kit.IconRef, tone s.Color) {
+	ui.Box().Key("mark").Style(s.Width(markWidth), s.Height(rowLine), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() { icon.DrawView(14, tone, 0, true) })
 }
 
 // quietRow is a row that opens something: its mark, and body beside it. It has a
 // surface only under the pointer.
-func (ctl *Controller) quietRow(c *ui.Context, p kit.Palette, key string, icon kit.IconRef, tone ui.Color, body func()) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, rowLine+2*rowPad)).Radius(9).Padding(rowPad, pageInset).AlignItems(ui.Center)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, row)
+func quietRow(p kit.Palette, key string, icon kit.IconRef, tone s.Color, body func()) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(rowLine+2*rowPad)), s.Radius(9), s.Padding(rowPad, pageInset), s.Align(s.Center))
+	fills(row, p.Hover, p.Pressed)
+	kit.ApplyHoverColorTransition(row)
 	row.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(markGap).AlignItems(ui.Start).Children(func() {
-			rowMark(c, icon, tone)
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(markGap), s.Align(s.Start)).Children(func() {
+			rowMark(icon, tone)
 			body()
 		})
 	})
@@ -485,54 +523,60 @@ func (ctl *Controller) quietRow(c *ui.Context, p kit.Palette, key string, icon k
 }
 
 // lineOf is a line of a row, with what it says in the middle of its height.
-func lineOf(c *ui.Context, height float32, body func()) {
-	ui.Row(c).FillWidth().MinWidth(0).Height(height).Gap(8).AlignItems(ui.Center).Children(body)
+func lineOf(height float32, body func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(height), s.Gap(8), s.Align(s.Center)).Children(body)
 }
 
 // barHeight is the height of the bars at the top of the profile. Next to a chat
 // they are as high as its header, so that both stand on one line.
-func (ctl *Controller) barHeight(c *ui.Context) float32 {
-	return max(HeaderHeight, ctl.host.TouchControlSize(c, 30)+18)
+func barHeight() float32 { return max(HeaderHeight, kit.WorkspaceControlSize(30)+18) }
+
+// barLine parts a bar from what is below it.
+func barLine(p kit.Palette) ui.Element {
+	return ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(1), s.Background(p.Border))
 }
 
-// renderProfileButtons puts the menu and the close button over the corner.
-func (ctl *Controller) renderProfileButtons(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, compact bool) {
-	ui.Row(c.Key("bot-profile-buttons")).Absolute().Top(0).Right(pageEdge).Height(ctl.barHeight(c)).Gap(2).AlignItems(ui.Center).Children(func() {
-		name, items := e.Name, func() []kit.ActionSheetItem { return ctl.MenuItems(tx, e) }
-		i := st.openRoutine(e)
-		gone := st.routineID != "" && i < 0 // the Bot's menu would look like the routine's
-		if i >= 0 {
-			r := e.Routines[i]
-			name, items = r.Name, func() []kit.ActionSheetItem { return ctl.routineMenuItems(tx, e, r) }
-		}
-		if !compact && st.edit == nil && st.drafts[st.routineID] == nil && !gone {
-			more := ctl.quietButton(c, p, "bot-profile-more", tx.BotsMoreActions(name), kit.RDMoreIcon)
-			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bot-profile-menu-"+pageKey(e)+st.routineID, name, items)
-		}
-		ctl.quietButton(c, p, "bot-profile-close", tx.BotsProfileClose(), kit.CloseIcon).OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.SetProfileOpen(false)
+// renderButtons puts the menu and the close button over the corner.
+func (v *profile) renderButtons(at spot) {
+	ctl, p, tx := v.ctl, v.p, v.tx
+	ui.Row().Key("bot-profile-buttons").Style(s.Position(s.Absolute), s.Top(0), s.Right(pageEdge), s.Height(barHeight()), s.Gap(2), s.Align(s.Center)).Children(func() {
+		// The menu is the routine's on its page, while there is one: the Bot's
+		// own would look like it.
+		live.From(func() string {
+			e := v.bot()
+			switch i := findRoutine(e, at.routine); {
+			case at.showsWork(), at.look, at.draft, at.routine != "" && i < 0:
+				return ""
+			case i >= 0:
+				return e.Routines[i].Name
+			}
+			return e.Name
+		}, func(name string) {
+			if name == "" {
+				return
+			}
+			more := quietButton(p, "bot-profile-more", tx.BotsMoreActions(name), kit.RDMoreIcon)
+			ctl.host.AttachAdaptiveMenuButtonLazy(p, more, "bot-profile-menu-"+pageKey(v.last)+at.routine, name, func() []kit.ActionSheetItem {
+				e := v.bot()
+				if i := findRoutine(e, at.routine); i >= 0 {
+					return ctl.routineMenuItems(tx, e, e.Routines[i])
+				}
+				return ctl.MenuItems(tx, e)
+			})
 		})
+		press(quietButton(p, "bot-profile-close", tx.BotsProfileClose(), kit.CloseIcon), func() { ctl.SetProfileOpen(false) })
 	})
 }
 
 // quietButton is an icon that gets a surface only under the pointer.
-func (ctl *Controller) quietButton(c *ui.Context, p kit.Palette, key, label string, icon kit.IconRef) ui.Element {
-	side := ctl.host.TouchControlSize(c, 30)
-	b := ui.ButtonBase(c.Key(key)).Size(side, side).Radius(9).Center().Shrink(0).Label(label).Tooltip(label)
-	tone := p.Muted
-	switch {
-	case b.Pressed():
-		b.Background(p.Pressed)
-		tone = p.Text
-	case kit.TouchHover(c, b):
-		b.Background(p.Hover)
-		tone = p.Text
-	}
-	kit.ApplyHoverColorTransition(c, b)
-	kit.ApplyTouchPressScale(c, b, .92, kit.MotionDisabled(ctl.host.Motion(), c))
-	b.Children(func() { icon.DrawView(c, 14, tone, 0, true) })
-	return b
+func quietButton(p kit.Palette, key, label string, icon kit.IconRef) ui.Element {
+	side := kit.WorkspaceControlSize(30)
+	b := ui.ButtonBase().Key(key).Label(label).Tooltip(label).
+		Style(s.Width(side), s.Height(side), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	lights(fills(b, p.Hover, p.Pressed), p.Muted, p.Text)
+	kit.ApplyHoverColorTransition(b)
+	kit.ApplyTouchPressScale(b, .92, false)
+	return b.Children(func() { icon.DrawView(14, s.Color{}, 0, true) })
 }
 
 // doubleTapTime is how long a tap on the face waits for a second one.
@@ -540,46 +584,59 @@ const doubleTapTime = 300 * time.Millisecond
 
 // tapFace pats the Bot on a double tap. A single one is to
 // change how it looks, once no second one came.
-func (ctl *Controller) tapFace(c *ui.Context, e agentchat.BotEntry, st *pageState) {
-	if st.faceTapAt.IsZero() {
-		st.faceTapAt = c.Now()
+func (v *profile) tapFace() {
+	if v.st.faceTapAt.IsZero() {
+		v.st.faceTapAt = ui.Current().Now()
 		return
 	}
-	st.faceTapAt = time.Time{}
-	ctl.host.TouchHapticSelection(c)
-	ctl.Pat(c, e)
+	v.st.faceTapAt = time.Time{}
+	kit.PlayTouchHapticSelection()
+	v.ctl.Pat(v.bot())
 }
 
-func (ctl *Controller) settleFaceTap(c *ui.Context, e agentchat.BotEntry, st *pageState) {
-	if st.faceTapAt.IsZero() {
+func (v *profile) settleFaceTap() {
+	if v.st.faceTapAt.IsZero() {
 		return
 	}
-	if left := doubleTapTime - c.Now().Sub(st.faceTapAt); left > 0 {
-		c.After(left)
+	if left := doubleTapTime - ui.Current().Now().Sub(v.st.faceTapAt); left > 0 {
+		live.Again(left)
 		return
 	}
-	st.faceTapAt = time.Time{}
-	ctl.editLook(e)
+	v.st.faceTapAt = time.Time{}
+	v.ctl.editLook(v.bot())
 }
 
-func (ctl *Controller) renderIdentity(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	ui.Column(c.Key("bot-identity")).FillWidth().AlignItems(ui.Center).Children(func() {
-		face := ui.ButtonBase(c.Key("bot-profile-face")).Radius(kit.BotPictureRadius(92)).Label(tx.BotsEditLook()).Tooltip(tx.BotsEditLook()).Disabled(e.Offline)
-		kit.ApplyTouchPressScale(c, face, .96, kit.MotionDisabled(ctl.host.Motion(), c))
-		face.Children(func() { kit.RenderBotPicture(c, ctl.Face(c, e), 92) })
-		face.OnClick(func() { ctl.tapFace(c, e, st) })
-		ctl.settleFaceTap(c, e, st)
-		ui.Text(c, e.Name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(12, 0, 0, 0).Selectable()
-		role := e.Label
-		if role == "" && e.Primary {
-			role = tx.BotsMainRole()
-		}
-		if role != "" {
-			ui.Text(c, role).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(2, 0, 0, 0)
-		}
-		if note := ctl.hostNote(tx, e); note != "" {
-			ui.Text(c, note).FontSize(kit.FontBody).TextColor(p.Tertiary).TextAlign(ui.Center).MaxLines(2).Margin(2, 0, 0, 0)
-		}
+func (v *profile) renderIdentity() {
+	ctl, p, tx := v.ctl, v.p, v.tx
+	live.Sync(func() {
+		ctl.watch(v.bot())
+		v.settleFaceTap()
+	})
+	type identity struct{ name, role, note string }
+	ui.Column().Key("bot-identity").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		face := ui.ButtonBase().Key("bot-profile-face").Label(tx.BotsEditLook()).Tooltip(tx.BotsEditLook()).Disabled(live.Of(v.away)).Style(s.Radius(kit.BotPictureRadius(92)))
+		kit.ApplyTouchPressScale(face, .96, false)
+		face.Children(func() {
+			live.From(func() kit.BotFace { return ctl.Face(v.bot()) }, func(f kit.BotFace) { kit.RenderBotPicture(f, 92) })
+		})
+		face.OnClick(v.tapFace)
+		live.From(func() identity {
+			e := v.bot()
+			role := e.Label
+			if role == "" && e.Primary {
+				role = tx.BotsMainRole()
+			}
+			return identity{e.Name, role, ctl.hostNote(tx, e)}
+		}, func(is identity) {
+			middle := s.Of(s.TextAlign(s.Center), s.MaxLines(2))
+			ui.Text(is.name).Style(middle, s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.Ellipsis("…"), s.Margin(12, 0, 0, 0)).Selectable()
+			if is.role != "" {
+				ui.Text(is.role).Style(middle, s.FontSize(kit.FontBody), s.TextColor(p.Muted), s.Ellipsis("…"), s.Margin(2, 0, 0, 0))
+			}
+			if is.note != "" {
+				ui.Text(is.note).Style(middle, s.FontSize(kit.FontBody), s.TextColor(p.Tertiary), s.Margin(2, 0, 0, 0))
+			}
+		})
 	})
 }
 
@@ -595,14 +652,24 @@ func (ctl *Controller) hostNote(tx locales.Messages, e agentchat.BotEntry) strin
 }
 
 // renderEditLook changes the name, the line under it, and the picture.
-func (ctl *Controller) renderEditLook(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, width float32) {
-	save := func() { ctl.saveLook(tx, e, st) }
-	ui.Column(c.Key("bot-edit-look")).FillWidth().Padding(26, 0, 0, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-		ctl.renderLook(c, p, tx, lookEditor{key: "bot-look", look: st.edit, width: min(width, 301), disabled: st.saving || e.Offline, withLabel: true, err: &st.editErr, submit: save})
-		dialogError(c, p, "bot-look-err", st.editErr)
-		ui.Row(c).Gap(8).Children(func() {
-			kit.ChatButton(c, "bot-look-cancel", tx.BotsCancel(), false).Disabled(st.saving).OnClick(func() { st.edit = nil })
-			kit.ChatButton(c, "bot-look-save", tx.BotsSave(), true).Disabled(st.saving || e.Offline).OnClick(save)
+func (v *profile) renderEditLook() {
+	c, ctl, p, tx, st := ui.Current(), v.ctl, v.p, v.tx, v.st
+	edit := st.edit
+	save := func() { ctl.saveLook(tx, v.bot(), st) }
+	off := live.Of(func() bool { return st.saving || v.away() })
+	width := func() float32 {
+		w := leastProfileWidth
+		if v.phone {
+			w = c.Size().Get().Width
+		}
+		return min(w-2*pageEdge, 301)
+	}
+	ui.Column().Key("bot-edit-look").Style(s.Width(s.Fill), s.Padding(26, 0, 0, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+		lookEditor{ctl: ctl, p: p, tx: tx, key: "bot-look", look: edit, width: width, disabled: off, withLabel: true, err: &st.editErr, submit: save}.render()
+		dialogError(p, "bot-look-err", func() string { return st.editErr })
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			kit.ChatButton("bot-look-cancel", tx.BotsCancel(), false).Disabled(live.Of(func() bool { return st.saving })).OnClick(func() { st.edit = nil })
+			kit.ChatButton("bot-look-save", tx.BotsSave(), true).Disabled(off).OnClick(save)
 		})
 	})
 }
@@ -664,12 +731,12 @@ func (ctl *Controller) saveLook(tx locales.Messages, e agentchat.BotEntry, st *p
 }
 
 // sectionTitle heads a part of the profile, with a word at its end.
-func sectionTitle(c *ui.Context, p kit.Palette, title, note string) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine().Shrink(0)
-		ui.Spacer(c)
+func sectionTitle(p kit.Palette, title, note string) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(title).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Muted), s.SingleLine(true), s.NoShrink(true))
+		ui.Spacer()
 		if note != "" {
-			ui.Text(c, note).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(note).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 		}
 	})
 }
@@ -688,104 +755,114 @@ func (ctl *Controller) screenPlace(tx locales.Messages, e agentchat.BotEntry, sc
 
 // renderPreview shows the Bot's screen small. Pressing it opens the full view,
 // which grows out of it.
-func (ctl *Controller) renderPreview(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
-	list := ctl.host.Bots().Screens(e.ServerID, e.ID)
-	open := len(list) > 0 && !e.Offline
-	var scr agentproto.BotScreen
-	place := ""
-	if open {
-		scr = list[0]
-		place = ctl.screenPlace(tx, e, scr)
+func (v *profile) renderPreview() {
+	ctl, p, tx := v.ctl, v.p, v.tx
+	type small struct {
+		open                  bool
+		place, title, session string
 	}
-	pagePart{key: "bot-screen", title: tx.BotsScreen(), note: place}.render(c, p, func() {
-		card := ui.ButtonBase(c.Key("bot-screen-open")).Bind(&ctl.previewBox).FillWidth().AspectRatio(1.6).Radius(13).Clip().Center().
-			Background(p.Text.Alpha(.03)).Label(tx.BotsComputerOpen()).Disabled(!open)
-		if !open {
-			card.DimDisabled(false).Border(1, p.Border).Children(func() {
-				ui.Column(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					face := ctl.Face(c, e)
-					face.Mood = pixelart.BotAsleep
-					kit.RenderBotFace(c, face, 36)
-					ui.Text(c, tx.BotsScreenNone()).FontSize(kit.FontBody).TextColor(p.Tertiary)
+	live.From(func() small {
+		e := v.bot()
+		list := ctl.host.Bots().Screens(e.ServerID, e.ID)
+		if e.Offline || len(list) == 0 {
+			return small{}
+		}
+		return small{true, ctl.screenPlace(tx, e, list[0]), screenTitle(tx, e, list[0]), list[0].SessionID}
+	}, func(now small) {
+		pagePart{key: "bot-screen", title: tx.BotsScreen(), note: now.place}.render(p, func() {
+			card := ui.ButtonBase().Key("bot-screen-open").Ref(&ctl.previewBox).Label(tx.BotsComputerOpen()).Disabled(!now.open).
+				Style(s.Width(s.Fill), s.AspectRatio(1.6), s.Radius(13), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(p.Text.Alpha(.03)), s.BorderWidth(1))
+			if !now.open {
+				card.DimDisabled(false).Style(s.BorderColor(p.Border)).Children(func() {
+					ui.Column().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+						live.From(func() kit.BotFace {
+							face := ctl.Face(v.bot())
+							face.Mood = pixelart.BotAsleep
+							return face
+						}, func(f kit.BotFace) { kit.RenderBotFace(f, 36) })
+						ui.Text(tx.BotsScreenNone()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Tertiary))
+					})
+				})
+				return
+			}
+			card.Description(now.title).Style(s.BorderColor(p.BorderStrong), kit.Hovered(s.BorderColor(p.Accent)), s.Pressed(s.BorderColor(p.Accent)))
+			kit.ApplyHoverColorTransition(card)
+			live.Sync(func() { ctl.lookAt(v.bot(), now.session, false) })
+			card.Children(func() {
+				live.From(func() *ui.Bitmap { return ctl.bitmap(v.last.ServerID, now.session) }, func(bm *ui.Bitmap) {
+					if bm == nil {
+						kit.RenderPixelOrbitSpinner(14, kit.IsDark(), p, kit.MotionContextDisabled())
+						return
+					}
+					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			})
-			return
-		}
-		card.Description(screenTitle(tx, e, scr)).Border(1, p.BorderStrong)
-		if card.Pressed() || kit.TouchHover(c, card) {
-			card.Border(1, p.Accent)
-		}
-		kit.ApplyHoverColorTransition(c, card)
-		card.Children(func() {
-			if _, bm := ctl.picture(e, scr.SessionID, false); bm != nil {
-				ui.Image(c, bm).Fill().Fit(ui.Cover)
-			} else {
-				kit.RenderPixelOrbitSpinner(c, 14, c.Theme().Dark, p, kit.MotionDisabled(ctl.host.Motion(), c))
-			}
-		})
-		kit.BindTouchClick(c, card, func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.OpenScreen(e.ChatSessionID, scr.SessionID, false)
+			press(card, func() { ctl.OpenScreen(v.bot().ChatSessionID, now.session, false) })
 		})
 	})
 }
 
 // renderRoutines lists what the Bot does by itself, and when it does it next.
-func (ctl *Controller) renderRoutines(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	zone := ctl.zone(c.Now())
-	pagePart{key: "bot-routines", title: tx.BotsRoutines(), rows: len(e.Routines) > 0}.render(c, p, func() {
-		if len(e.Routines) == 0 {
-			ui.Text(c, tx.BotsRoutinesEmpty(e.Name)).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Tertiary).Padding(0, pageInset)
-		}
-		for _, r := range e.Routines {
-			ctl.renderRoutineRow(c, p, tx, e, st, r, zone)
-		}
+func (v *profile) renderRoutines() {
+	p, tx := v.p, v.tx
+	none := live.Of(func() bool { return len(v.bot().Routines) == 0 })
+	live.From(none, func(none bool) {
+		pagePart{key: "bot-routines", title: tx.BotsRoutines(), rows: !none}.render(p, func() {
+			if none {
+				ui.Text(live.Of(func() string { return tx.BotsRoutinesEmpty(v.bot().Name) })).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(p.Tertiary), s.Padding(0, pageInset))
+				return
+			}
+			live.Each(func() []agentproto.BotRoutineView { return v.bot().Routines }, func(r agentproto.BotRoutineView) string { return r.ID }, v.renderRoutineRow)
+		})
 	})
 }
 
-func (ctl *Controller) renderRoutineRow(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, r agentproto.BotRoutineView, zone string) {
-	state, failing := routineState(tx, r, zone, c.Now())
-	ui.Box(c.Key("bot-routine-" + r.ID)).FillWidth().MinWidth(0).Children(func() {
-		row := ctl.quietRow(c, p, "open", kit.ClockIcon, p.Tertiary, func() {
-			name, sub := p.Text, p.Tertiary
-			if !r.Enabled {
-				name = p.Muted
-			}
-			if failing {
-				sub = p.Danger
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				lineOf(c, rowLine, func() {
-					ui.Text(c, r.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(name).SingleLine().Ellipsis("…").MinWidth(0)
+func (v *profile) renderRoutineRow(id string, routine func() agentproto.BotRoutineView) {
+	c, ctl, p, tx := ui.Current(), v.ctl, v.p, v.tx
+	type line struct {
+		name, state     string
+		enabled, failed bool
+	}
+	live.From(func() line {
+		r := routine()
+		state, failing := routineState(tx, r, ctl.zone(c.Now()), c.Now())
+		return line{r.Name, state, r.Enabled, failing}
+	}, func(r line) {
+		ui.Box().Key("bot-routine-"+id).Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			row := quietRow(p, "open", kit.ClockIcon, p.Tertiary, func() {
+				name, sub := p.Text, p.Tertiary
+				if !r.enabled {
+					name = p.Muted
+				}
+				if r.failed {
+					sub = p.Danger
+				}
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					lineOf(rowLine, func() {
+						ui.Text(r.name).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(name), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+					})
+					lineOf(rowNote, func() {
+						ui.Text(r.state).Style(s.FontSize(kit.FontLabel), s.FontFeatures("tnum"), s.TextColor(sub), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+					})
 				})
-				lineOf(c, rowNote, func() {
-					ui.Text(c, state).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(sub).SingleLine().Ellipsis("…").MinWidth(0)
-				})
+				ui.Box().Style(s.Width(kit.WorkspaceControlSize(30)-pageInset), s.Height(1), s.NoShrink(true)) // room for the button
+			}).Label(r.name).Description(r.state)
+			press(row, func() { v.st.showRoutine(id) })
+			ctl.host.AttachAdaptiveContextMenuLazy(p, row, "bot-routine-menu-"+id, r.name, func() []kit.ActionSheetItem {
+				return ctl.routineMenuItems(tx, v.bot(), routine())
 			})
-			ui.Box(c).Size(ctl.host.TouchControlSize(c, 30)-pageInset, 1).Shrink(0) // room for the button
-		}).Label(r.Name).Description(state)
-		// The button shows under the pointer, and always where there is none.
-		button := row.Hovered() || kit.EffectiveNoHover(c) || kit.IsPhoneWorkspace(c)
-		kit.BindTouchClick(c, row, func() {
-			ctl.host.TouchHapticSelection(c)
-			st.showRoutine(r.ID)
-		})
-		ctl.host.AttachAdaptiveContextMenuLazy(c, p, row, "bot-routine-menu-"+r.ID, r.Name, func() []kit.ActionSheetItem {
-			return ctl.routineMenuItems(tx, e, r)
-		})
-		label, icon := tx.BotsRoutineResume(), kit.PlayIcon
-		if r.Enabled {
-			label, icon = tx.BotsRoutinePause(), kit.PauseIcon
-		}
-		// It stands right below the close button of the profile.
-		ui.Row(c.Key("toggle")).Absolute().PassThrough().Top(0).Bottom(0).Right(0).AlignItems(ui.Center).Children(func() {
-			toggle := ctl.quietButton(c, p, "bot-routine-on-"+r.ID, label, icon).Disabled(e.Offline)
-			if !button && !toggle.Hovered() && !toggle.Focused() {
-				toggle.Opacity(0)
+			label, icon := tx.BotsRoutineResume(), kit.PlayIcon
+			if r.enabled {
+				label, icon = tx.BotsRoutinePause(), kit.PauseIcon
 			}
-			toggle.OnClick(func() {
-				ctl.host.TouchHapticSelection(c)
-				ctl.enableRoutine(e, r, !r.Enabled)
+			// It stands right below the close button of the profile.
+			ui.Row().Key("toggle").PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Align(s.Center)).Children(func() {
+				toggle := quietButton(p, "bot-routine-on-"+id, label, icon).Disabled(live.Of(v.away))
+				// The button shows under the pointer, and always where there is none.
+				if !kit.EffectiveNoHover() && !v.phone {
+					toggle.Style(s.When(func() bool { return !kit.Over(row)() && !kit.Over(toggle)() && !toggle.Focused() }, s.Opacity(0), s.Disabled(s.Opacity(0))))
+				}
+				press(toggle, func() { ctl.enableRoutine(v.bot(), routine(), !r.enabled) })
 			})
 		})
 	})
@@ -829,101 +906,26 @@ func runError(tx locales.Messages, text string) string {
 	return text
 }
 
-// renderFiles lists the Bot's files, which are who it is and what it
-// remembers. Each opens beside the chat, where the user can edit it.
-func (ctl *Controller) renderFiles(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
-	var files, days []string
-	for _, name := range e.Files {
-		if strings.HasPrefix(name, agentproto.BotNotesDir+"/") {
-			days = append(days, name)
-		} else {
-			files = append(files, name)
-		}
-	}
-	if len(e.Files) == 0 {
-		return
-	}
-	// On the phone the profile covers the chat, and so the file.
-	phone := kit.IsPhoneWorkspace(c)
-	open := func(name string) { ctl.openBotFile(phone, e, name) }
-	pagePart{key: "bot-files", title: tx.BotsFiles(), rows: true}.render(c, p, func() {
-		for _, name := range files {
-			row := ctl.fileRow(c, p, "bot-file-"+name, fileTitle(tx, name), name).Disabled(e.Offline)
-			kit.BindTouchClick(c, row, func() {
-				ctl.host.TouchHapticSelection(c)
-				open(name)
-			})
-		}
-		if len(days) > 0 {
-			row := ctl.fileRow(c, p, "bot-file-notes", tx.BotsFileNotes(), agentproto.BotNotesDir+"/").Disabled(e.Offline)
-			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, row, "bot-file-notes-"+pageKey(e), tx.BotsFileNotes(), func() []kit.ActionSheetItem {
-				var items []kit.ActionSheetItem
-				for _, name := range days {
-					day := strings.TrimSuffix(strings.TrimPrefix(name, agentproto.BotNotesDir+"/"), ".md")
-					items = append(items, kit.ActionSheetItem{Label: day, Run: func() { open(name) }})
-				}
-				return items
-			})
-		}
-	})
-}
-
-func (ctl *Controller) openBotFile(phone bool, e agentchat.BotEntry, name string) {
-	if phone {
-		ctl.SetProfileOpen(false)
-	}
-	ctl.host.OpenFile(e.ServerID, e.Folder, name)
-}
-
-// fileRow is one file of a Bot: what it holds, and what it is called.
-func (ctl *Controller) fileRow(c *ui.Context, p kit.Palette, key, title, name string) ui.Element {
-	return ctl.quietRow(c, p, key, kit.FileDocIcon, p.Tertiary, func() {
-		lineOf(c, rowLine, func() {
-			ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			ui.Text(c, name).FontSize(kit.FontLabel).Font(ctl.host.MonoFontFamily()).TextColor(p.Tertiary).SingleLine().Shrink(0)
-		})
-	}).Label(title).Description(name)
-}
-
-// fileTitle says in the user's words what one of a Bot's files holds.
-func fileTitle(tx locales.Messages, name string) string {
-	switch name {
-	case agentproto.BotFileAgents:
-		return tx.BotsFileAgents()
-	case agentproto.BotFileSoul:
-		return tx.BotsFileSoul()
-	case agentproto.BotFileIdentity:
-		return tx.BotsFileIdentity()
-	case agentproto.BotFileUser:
-		return tx.BotsFileUser()
-	case agentproto.BotFileMemory:
-		return tx.BotsFileMemory()
-	case agentproto.BotFileHeartbeat:
-		return tx.BotsFileHeartbeat()
-	case agentproto.BotFileBootstrap:
-		return tx.BotsFileBootstrap()
-	}
-	return name
-}
-
 // renderNotifications is the switch for a Bot's notifications.
-func (ctl *Controller) renderNotifications(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
-	refused := ctl.host.AlertsRefused() && !e.NotificationsOff
-	ui.Column(c.Key("bot-notifications")).FillWidth().Padding(0, pageInset).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).MinHeight(24).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.BotsNotifications()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
-			if refused {
-				kit.SettingsButton(c, "bot-notifications-settings", p, tx.BotsNotificationsOpenSettings()).OnClick(ctl.host.OpenAlertSettings)
-				return
-			}
-			on := !e.NotificationsOff
-			kit.SettingsSwitchKeyed(c.Key("bot-notifications-on"), &on).Label(tx.BotsNotifications()).Description(tx.BotsNotificationsNote()).Disabled(e.Offline).OnChange(func() {
-				ctl.host.TouchHapticSelection(c)
-				ctl.host.Bots().SetNotificationsOffAsync(e, !on, func(err error) { ctl.toastError(e.Name, err) })
+func (v *profile) renderNotifications() {
+	ctl, p, tx := v.ctl, v.p, v.tx
+	live.From(func() bool { return ctl.host.AlertsRefused() && !v.bot().NotificationsOff }, func(refused bool) {
+		ui.Column().Key("bot-notifications").Style(s.Width(s.Fill), s.Padding(0, pageInset), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(24), s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Text(tx.BotsNotifications()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				if refused {
+					kit.SettingsButton("bot-notifications-settings", p, tx.BotsNotificationsOpenSettings()).OnClick(ctl.host.OpenAlertSettings)
+					return
+				}
+				on := live.Copy(func() bool { return !v.bot().NotificationsOff })
+				kit.SettingsSwitch(on).Key("bot-notifications-on").Label(tx.BotsNotifications()).Description(tx.BotsNotificationsNote()).Disabled(live.Of(v.away)).OnChange(func() {
+					e := v.bot()
+					ctl.host.Bots().SetNotificationsOffAsync(e, !on.Peek(), func(err error) { ctl.toastError(e.Name, err) })
+				})
 			})
+			if refused {
+				ui.Text(tx.BotsNotificationsOffNote()).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.TextColor(p.Tertiary))
+			}
 		})
-		if refused {
-			ui.Text(c, tx.BotsNotificationsOffNote()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Tertiary)
-		}
 	})
 }

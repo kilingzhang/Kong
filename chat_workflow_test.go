@@ -169,8 +169,8 @@ func TestAChatHandsWorkToAWorkflow(t *testing.T) {
 	// /workflow in the message box puts the Workflow on: the box says which one
 	// and what to write, and the message starts it.
 	pane := a.chatCtrl().State.Panes[layout().ActiveWindow().FocusedBlockID]
-	box := pane.ComposerCardBounds
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/3)
+	box := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/3})
 	settleTasks(tt)
 	tt.Type("/workflow")
 	settleTasks(tt)
@@ -271,15 +271,15 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("no chat to press; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	waitTasks(t, tt, "the chat", func() bool {
 		return !ws.NavA.PhoneOnSessionList && tt.HasText("Two PRs are ready for review")
 	})
 	line := tx.FlowTitle() + " " + tx.FlowWordDevelopment()
 
 	pane := a.chatCtrl().State.Panes[ws.EnsureLayout().ActiveWindow().FocusedBlockID]
-	card := pane.ComposerCardBounds
-	tt.ClickAt(card.X+card.W/2, card.Y+card.H/3)
+	card := pane.ComposerPlace()
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/3})
 	settleTasks(tt)
 	tt.Type("/workflow")
 	settleTasks(tt)
@@ -289,7 +289,7 @@ func TestPhoneChatHandsWorkToAWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("the commands do not offer /workflow: %v", tt.Texts())
 	}
-	tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+	tt.ClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	waitTasks(t, tt, "the Workflow in the message box", func() bool {
 		return pane.Flow.On && pane.Draft == "" && tt.HasText(tx.FlowBoxPlaceholderTouch(tx.FlowWordDevelopment()))
 	})

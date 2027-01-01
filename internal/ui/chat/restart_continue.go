@@ -24,7 +24,7 @@ func (a *Controller) AgentAutoContinueRestartedSessions(serverID string) {
 			continue
 		}
 		a.State.BinCodex.RestartContinueSent[sess.ID] = sess.UpdatedAt
-		a.SubmitAgentTurn(agentRestartContinueSubmitRequest(sess, a.Host.Msg().AgentContinuePrompt()))
+		a.SubmitAgentTurn(agentRestartContinueSubmitRequest(sess, a.Host.Tx().AgentContinuePrompt()))
 	}
 }
 

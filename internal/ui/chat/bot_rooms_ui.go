@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
@@ -36,19 +35,15 @@ func botRoomOpened(it *AgentRenderItem) (openedRoom, bool) {
 	return r, r.ID != ""
 }
 
-// room draws the card of a room the bot opened.
-func (b *botTurn) room(r openedRoom) {
-	rc := b.rc
-	server := kit.AgentSessionServerID(rc.Sess)
-	if r.Host != "" && b.a.gwMgr != nil {
-		server = b.a.gwMgr.ServerIDForDevice(r.Host)
+// roomCard draws the card of a room the bot opened.
+func (cp chatPane) roomCard(r openedRoom) {
+	server := kit.AgentSessionServerID(cp.Sess())
+	if r.Host != "" && cp.gwMgr != nil {
+		server = cp.gwMgr.ServerIDForDevice(r.Host)
 	}
-	key := kit.QualifyServerEntityID(server, r.ID)
-	b.lines = append(b.lines, botLine{kind: botLineCard, draw: func(c *ui.Context, _, _ bool) {
-		b.a.Host.RenderBotRoomCard(c, BotRoomCardOpts{
-			Theme: rc.T, Palette: rc.P, Tones: rc.Tones, Tx: rc.Tx, RoomKey: key, Title: r.Title, FontSize: b.a.cardText(c),
-		})
-	}})
+	cp.Host.RenderBotRoomCard(BotRoomCardOpts{
+		Theme: cp.T, Palette: cp.P, Tones: cp.Tones, Tx: cp.Tx, RoomKey: kit.QualifyServerEntityID(server, r.ID), Title: r.Title, FontSize: cp.cardText(),
+	})
 }
 
 // botOpenedRoom reports a bot's room_open step that opened a room: the

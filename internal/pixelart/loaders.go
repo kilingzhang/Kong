@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
 )
@@ -159,56 +160,57 @@ func selectSessionLoader(x uint64, library []LoaderKind) LoaderKind {
 }
 
 // RenderLoader renders the specified animation from Kong's loading library.
-func RenderLoader(c *ui.Context, kind LoaderKind, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+func RenderLoader(kind LoaderKind, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
 	switch kind {
 	case LoaderMatrixRipple:
-		return RenderMatrixRippleLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixRippleLoader(size, dark, p, disableMotion)
 	case LoaderMatrixSynapse:
-		return RenderMatrixSynapseLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixSynapseLoader(size, dark, p, disableMotion)
 	case LoaderMatrixEmbers:
-		return RenderMatrixEmbersLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixEmbersLoader(size, dark, p, disableMotion)
 	case LoaderMatrixDiamond:
-		return RenderMatrixDiamondLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixDiamondLoader(size, dark, p, disableMotion)
 	case LoaderMatrixBreath:
-		return RenderMatrixBreathLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixBreathLoader(size, dark, p, disableMotion)
 	case LoaderMatrixArcs:
-		return RenderMatrixArcsLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixArcsLoader(size, dark, p, disableMotion)
 	case LoaderMatrixPerimeter:
-		return RenderMatrixPerimeterLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixPerimeterLoader(size, dark, p, disableMotion)
 	case LoaderMatrixArrow:
-		return RenderMatrixArrowLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixArrowLoader(size, dark, p, disableMotion)
 	case LoaderMatrixFigure8:
-		return RenderMatrixFigure8Loader(c, size, dark, p, disableMotion)
+		return RenderMatrixFigure8Loader(size, dark, p, disableMotion)
 	case LoaderMatrixGlider:
-		return RenderMatrixGliderLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixGliderLoader(size, dark, p, disableMotion)
 	case LoaderMatrixConstellation:
-		return RenderMatrixConstellationLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixConstellationLoader(size, dark, p, disableMotion)
 	case LoaderMatrixRadar:
-		return RenderMatrixRadarLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixRadarLoader(size, dark, p, disableMotion)
 	case LoaderMatrixTranslate:
-		return RenderMatrixTranslateLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixTranslateLoader(size, dark, p, disableMotion)
 	case LoaderMatrixSort:
-		return RenderMatrixSortLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixSortLoader(size, dark, p, disableMotion)
 	case LoaderMatrixLaunch:
-		return RenderMatrixLaunchLoader(c, size, dark, p, disableMotion)
+		return RenderMatrixLaunchLoader(size, dark, p, disableMotion)
 	default:
-		return RenderOrbitSpinner(c, size, dark, p, disableMotion)
+		return RenderOrbitSpinner(size, dark, p, disableMotion)
 	}
 }
 
 // RenderSessionLoader renders the loading animation assigned to sessionID.
-func RenderSessionLoader(c *ui.Context, sessionID string, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return RenderLoader(c, SessionLoaderForID(sessionID), size, dark, p, disableMotion)
+func RenderSessionLoader(sessionID string, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return RenderLoader(SessionLoaderForID(sessionID), size, dark, p, disableMotion)
 }
 
 // RenderMatrixRippleLoader renders a 7x7 LED pixel matrix with a continuous
 // Euclidean radial wave radiating from the center.
-func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
-	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
+func RenderMatrixRippleLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	c := ui.Current()
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true)).IgnoreInput(true).AccessHidden(true)
+	animate := moving(el, func() bool { return !disableMotion && !c.Instant() })
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		phase := 0.34
-		if animate {
+		if animate() {
 			phase = float64(loopAt(pt, matrixRipplePeriod, matrixLoaderInterval())) / float64(matrixRipplePeriod)
 		}
 		levels, centerEnergy := matrixRippleLevels(phase)
@@ -224,8 +226,8 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 // RenderMatrixSynapseLoader renders a 7x7 LED pixel matrix where multiple
 // orthogonal thought-walkers weave glowing trails while periodic central
 // synapse pulses radiate from the core.
-func RenderMatrixSynapseLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixSynapse)
+func RenderMatrixSynapseLoader(size float32, dark bool, p Palette, disableMotion bool) ui.Element {
+	return renderLEDMatrixLoader(size, dark, p, disableMotion, matrixSynapse)
 }
 
 func matrixRippleLevels(phase float64) (levels [7][7]float32, centerEnergy float32) {
@@ -486,7 +488,7 @@ func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
 		cosmos.DrawGlow(pt, ox+bloomX*visibleSpan, oy+bloomY*visibleSpan, glowR, ledHue, glowA)
 	}
 
-	hotCore := ledHue.Mix(ui.RGB(255, 255, 255), 0.74)
+	hotCore := ledHue.Mix(style.RGB(255, 255, 255), 0.74)
 	if !dark {
 		hotCore = ledHue.Mix(p.Text, 0.18)
 	}
@@ -495,7 +497,7 @@ func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
 		y := oy + float32(row)*cell
 		for col := 0; col < 7; col++ {
 			v := levels[row][col]
-			var colr ui.Color
+			var colr style.Color
 			if dark {
 				if v <= 0.65 {
 					t := v / 0.65

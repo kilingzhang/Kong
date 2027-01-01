@@ -30,7 +30,7 @@ func (h *chatHost) ClearRemoteAntigravityCallbackURL(serverID string) {
 		r.AgyForm.CallbackURL = ""
 	}
 }
-func (h *chatHost) InvalidateArchiveCache() { h.a.settings.ArchiveCache.Valid = false }
+func (h *chatHost) InvalidateArchiveCache() { h.a.settings.InvalidateArchiveCache() }
 func (h *chatHost) UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool) {
 	snap, ok := h.a.usage.Limits[normalizeServerID(serverID)]
 	return snap, ok
@@ -99,8 +99,8 @@ func (h *chatHost) EffortSelectOptionsForEngine(tx locales.Messages, serverID, e
 func (h *chatHost) ModelWords(tx locales.Messages, serverID, engine, modelID, effort string) string {
 	return h.a.settingsCtrl().ModelWords(tx, serverID, engine, modelID, effort)
 }
-func (h *chatHost) RenderAgentChoice(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
-	h.a.settingsCtrl().RenderAgentChoice(c, p, tx, o)
+func (h *chatHost) RenderAgentChoice(p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderAgentChoice(p, tx, o)
 }
 func (h *chatHost) ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool) {
 	return h.a.settingsCtrl().ClaudeStatusForServer(serverID)
@@ -156,13 +156,6 @@ func (h *chatHost) RefreshIntegrationsRuntimesAsync() {
 	h.a.settingsCtrl().RefreshIntegrationsRuntimesAsync()
 }
 
-// ThreadDetails bridge
-func (h *chatHost) SetTDChatPaneBounds(blockID string, r ui.Rect) {
-	h.a.paneTD(blockID, true).tdLayout.ChatPaneBounds = r
-}
-func (h *chatHost) TDChatPaneWidth(blockID string) float32 {
-	return h.a.paneTD(blockID, true).tdLayout.ChatPaneBounds.W
-}
 func (h *chatHost) TDBlockingOrMenuOpen(blockID string) bool {
 	td := h.a.paneTD(blockID, false)
 	return td != nil && (td.wsGitA.WorkspacePopoverOpen || td.tdLayout.CommitDialogOpen || td.tdMenusB.ScriptModalOpen)
@@ -172,21 +165,22 @@ func (h *chatHost) TDPopoverOpen(blockID string) bool {
 	return td != nil && td.wsGitA.WorkspacePopoverOpen
 }
 func (h *chatHost) ResetTDTransientState(blockID string) { h.a.resetTDTransientState(blockID) }
-func (h *chatHost) ResolveTDChatLane(c *ui.Context, blk *kit.UIBlock, paneW, sidePad, colMaxW float32) kit.ChatCanvasLane {
+func (h *chatHost) ResolveTDChatLane(blk *kit.UIBlock, paneW, sidePad, colMaxW float32) kit.ChatCanvasLane {
 	var id string
 	if blk != nil {
 		id = blk.ID
 	}
-	return h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.paneTD(id, true).tdState(), paneW, sidePad, colMaxW)
+	return h.a.threadDetails().ResolveChatLane(tdBlockRef(blk), h.a.paneTD(id, true).tdState(), paneW, sidePad, colMaxW)
 }
-func (h *chatHost) RenderTDResidentOverlay(c *ui.Context, opts chat.TDResidentOverlayOpts) {
-	h.a.threadDetails().RenderResidentOverlay(c, threaddetails.ResidentOverlayArgs{
-		Theme: opts.Theme, Palette: opts.Palette, Tx: opts.Tx, Block: tdBlockRef(opts.Block), PaneW: opts.PaneW,
+func (h *chatHost) ChatPaneRoom(blockID string, room ui.Size) {
+	h.a.paneTD(blockID, true).tdLayout.ChatPane.Set(room)
+}
+func (h *chatHost) RenderTDResidentOverlay(opts chat.TDResidentOverlayOpts) {
+	h.a.threadDetails().RenderResidentOverlay(threaddetails.ResidentOverlayArgs{
+		Theme: opts.Theme, Palette: opts.Palette, Tx: opts.Tx, Block: func() threaddetails.BlockRef { return tdBlockRef(opts.Block) }, PaneW: opts.PaneW,
 	})
 }
 
-// Browser & Translation hooks
-func (h *chatHost) HeldKeys() ui.Modifiers { return h.a.heldKeys }
 func (h *chatHost) WebLinkWorksOutside(serverID, rawURL string) bool {
 	return h.a.subsystems.browser.WorksOutside(serverID, rawURL)
 }
@@ -213,8 +207,8 @@ func (h *chatHost) SyncFilePreviewAfterFileChange(sessionID string, changes []ag
 func (h *chatHost) InvalidatePreviewGitCacheForRepo(serverID, repoRoot string) {
 	h.a.explorer().InvalidatePreviewGitCacheForRepo(serverID, repoRoot)
 }
-func (h *chatHost) RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView) {
-	h.a.explorer().RenderMermaidBlock(c, p, b)
+func (h *chatHost) RenderMermaidBlock(p kit.Palette, b *markdown.CodeBlockView) {
+	h.a.explorer().RenderMermaidBlock(p, b)
 }
 func (h *chatHost) PreviewSnapshot(blockID string) (chat.PreviewSnapshotRef, bool) {
 	snap, ok := h.a.explorer().PreviewSnapshot(blockID)
@@ -228,12 +222,8 @@ func (h *chatHost) PreviewSnapshot(blockID string) (chat.PreviewSnapshotRef, boo
 }
 
 // Devices bridge
-func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostOfflineStripOpts) bool {
-	return h.a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
-		Palette: opts.Palette, Tx: opts.Tx, CardBorder: opts.CardBorder, TextSecondary: opts.TextSecondary,
-		BlockID: opts.BlockID, ServerID: opts.ServerID, FilesServerID: opts.FilesServerID, FilesWait: opts.FilesWait, SidePad: opts.SidePad,
-		InsetStart: opts.InsetStart, InsetEnd: opts.InsetEnd, ColMaxW: opts.ColMaxW,
-	})
+func (h *chatHost) RenderChatHostOfflineStrip(opts chat.ChatHostOfflineStripOpts) func() bool {
+	return h.a.subsystems.devices.RenderChatHostOfflineStrip(devicesui.OfflineStripOpts(opts))
 }
 func (h *chatHost) OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string)) {
 	h.a.subsystems.devices.OpenRemoteFolderPicker(serverID, onPick)

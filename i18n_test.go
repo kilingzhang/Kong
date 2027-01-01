@@ -99,21 +99,21 @@ func TestFollowSystemLanguageRespectsSystemLocale(t *testing.T) {
 		t.Fatal("expected English text when system locale is en")
 	}
 
-	tt.SetLocale("zh-Hans")
+	t.Setenv("MYGO_LOCALE", "zh-Hans")
 	tt.Frame()
 	if slices.Contains(tt.Texts(), "智能体会话") || !tt.HasText("打开一个项目") {
 		t.Fatal("expected Chinese text when Follow System matches zh-Hans system locale")
 	}
 
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
-	ttSettings.SetLocale("zh-Hans")
+	t.Setenv("MYGO_LOCALE", "zh-Hans")
 	ttSettings.Frame()
 	click(t, ttSettings, "通用")
 	if !ttSettings.HasText("跟随系统语言（简体中文）。") {
 		t.Fatal("expected Follow System description to show active system language in Chinese")
 	}
 
-	ttSettings.SetLocale("en")
+	t.Setenv("MYGO_LOCALE", "en")
 	ttSettings.Frame()
 	if !ttSettings.HasText("Follows system language (English).") {
 		t.Fatal("expected Follow System description to show active system language in English")
@@ -126,7 +126,7 @@ func selectLanguageOption(t *testing.T, tt *testpreview.Tester, triggerLabel, op
 	if !ok {
 		t.Fatalf("missing language select popup button %q", triggerLabel)
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 	click(t, tt, optionLabel)
 	tt.Frame()
@@ -181,7 +181,7 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 	if a.prefs.Interface.Language != "en" {
 		t.Fatalf("selecting English did not switch language: lang=%q", a.prefs.Interface.Language)
 	}
-	ttMain.SetLocale("zh-Hans")
+	t.Setenv("MYGO_LOCALE", "zh-Hans")
 	ttMain.Frame()
 	if slices.Contains(ttMain.Texts(), "Agent Session") || !ttMain.HasText("Open a Project") {
 		t.Fatal("explicit English selection did not override system zh-Hans locale")
@@ -282,13 +282,13 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 
 	// General displays macOS notification permission status directly, and preview toasts re-translate live.
 	click(t, ttSettings, "General")
-	ttSettings.Scroll(500, 300, 0, 200)
+	ttSettings.Scroll(ui.Point{X: 500, Y: 300}, 0, 200)
 	ttSettings.Frame()
 	if !ttSettings.HasText("Authorized") {
 		t.Fatal("expected localized Authorized permission label")
 	}
 	a.prefs.Notifications.Position = 0
-	a.shell().SetNotificationPositionPreview(0, a.msg().NotifPreviewTitle(), settingsui.NotificationPositionLabel(a.msg(), 0))
+	a.shell().SetNotificationPositionPreview(0, a.tx().NotifPreviewTitle(), settingsui.NotificationPositionLabel(a.tx(), 0))
 	ttMain.Frame()
 	if !ttMain.HasText("Notification preview") || !ttMain.HasText("Top left") {
 		t.Fatal("missing English preview toast in main window")
@@ -348,7 +348,7 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 			a := newApp()
 			a.setLanguage(lang)
 			ttMain := newTester(t, a)
-			ttMain.SetSize(720, 480)
+			ttMain.Resize(720, 480)
 			ttMain.Frame()
 
 			ttSettings := testpreview.NewTester(t, a.settingsView, 760, 520)
@@ -363,7 +363,7 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 			if !ok || info.Bounds.W <= 0 || info.Bounds.H <= 0 || info.Bounds.X+info.Bounds.W > 760 {
 				t.Fatalf("language select trigger %q clipped or missing in narrow window (%s): ok=%v bounds=%+v", tx.LanguageLabel(), lang, ok, info.Bounds)
 			}
-			ttSettings.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			ttSettings.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 			ttSettings.Frame()
 			for _, opt := range settingsui.LanguageSelectOptions(tx) {
 				rect, ok := ttSettings.Find(opt.Label)

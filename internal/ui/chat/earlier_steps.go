@@ -6,9 +6,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	s "github.com/egoist/mygo/style"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // A turn too large for one page arrives as its prompt and newest steps. The
@@ -141,7 +143,6 @@ func (a *Controller) applyAgentEarlierSteps(sessionID string, res agentproto.Old
 		agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
 	}
 	a.agentScheduleAutoItemPulls(sessionID, sv)
-	a.markAgentPanesPrependAnchor(sessionID)
 }
 
 // keepTurnOpen opens every stretch of steps of an open turn. They are
@@ -159,57 +160,66 @@ func (sv *SessionView) keepTurnOpen(turnID string) {
 	}
 }
 
-// renderTraceEarlierSteps heads the first stretch of a turn's steps, which is
-// where its earlier ones belong.
-func (a *Controller) renderTraceEarlierSteps(c *ui.Context, tc AgentTimelineTraceCtx, sessionID string, seg AgentTurnSegment) {
-	if tc.TraceKey == seg.TurnID {
-		a.renderAgentEarlierSteps(c, tc, sessionID, seg.TurnID)
-	}
-}
-
-// renderAgentEarlierSteps is the row above an open turn's steps while earlier
-// ones are not loaded. Like earlier history, they load when the person scrolls
-// up to it.
-func (a *Controller) renderAgentEarlierSteps(c *ui.Context, tc AgentTimelineTraceCtx, sessionID, turnID string) {
-	sv, pv := tc.Sv, tc.Pv
-	state := sv.OlderPull.EarlierSteps[turnID]
-	if state == nil {
-		return
-	}
-	loading := sv.OlderPull.StepsTurnID == turnID && (sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil)
-	label := tc.Tx.AgentStepsLoadEarlier()
-	if loading {
-		label = tc.Tx.AgentStepsLoadingEarlier()
-	}
-	key := "earlier-steps-" + turnID
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Children(func() {
-		btn := ui.ButtonBase(c.Key(key+"-btn")).MinHeight(24).Padding(2, 8).Margin(0, 0, 0, -8).Radius(7).
-			AlignItems(ui.Center).Label(label)
-		color := tc.Tones.Tertiary
-		if btn.Hovered() && !loading {
-			btn.Background(tc.P.Hover)
-			color = tc.P.Text
-		}
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
+// earlierSteps is the row above an open turn's steps while earlier ones are not
+// loaded. Like earlier history, they load when the person scrolls up to it.
+func (cp chatPane) earlierSteps(turnID string) {
+	pulls := &cp.Sv.OlderPull
+	live.Show(func() bool { return pulls.EarlierSteps[turnID] != nil }, func() {
+		loading := live.Of(func() bool { return pulls.StepsTurnID == turnID && (pulls.OlderBusy || pulls.PendingOlder != nil) })
+		label := live.Of(func() string {
+			if loading() {
+				return cp.Tx.AgentStepsLoadingEarlier()
+			}
+			return cp.Tx.AgentStepsLoadEarlier()
 		})
-		btn.OnClick(func() {
-			if !loading {
+		load := ui.ButtonBase().Label(label).Style(
+			s.AlignSelf(s.Start), s.MinHeight(24), s.Padding(2, 8), s.MarginLeft(-8), s.Radius(7), s.TextColor(cp.Tones.Tertiary),
+			s.When(func() bool { return !loading() }, s.Hover(s.Background(cp.P.Hover), s.TextColor(cp.P.Text))))
+		load.Children(func() {
+			ui.Text(label).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.SingleLine(true))
+		})
+		load.OnClick(func() {
+			if state := pulls.EarlierSteps[turnID]; state != nil && !loading() {
 				state.Failed = false
-				a.agentLoadEarlierSteps(sessionID, turnID)
+				cp.agentLoadEarlierSteps(cp.sid(), turnID)
 			}
 		})
-		if pv == nil {
-			return
-		}
-		btn.Draw(func(_ *ui.Painter, r ui.Rect) {
-			scrolledUp := state.Drawn && pv.Scroll.Y < state.ScrollY-0.5
-			state.Drawn, state.ScrollY = true, pv.Scroll.Y
-			view := pv.MdLayout.ChatViewportBounds
-			inView := view.H > 0 && r.Y+r.H >= view.Y && r.Y <= view.Y+view.H
-			if scrolledUp && inView && !pv.Creating.PinnedBottom && !pv.ScrollAnchor.DisclosureAnimating && !state.Failed {
-				a.agentLoadEarlierSteps(sessionID, turnID)
+		cp.Pv.loadStepsUnder(load)
+		cp.Pv.scrolledUpTo(load, func() {
+			if state := pulls.EarlierSteps[turnID]; state != nil && !state.Failed && !loading() {
+				cp.agentLoadEarlierSteps(cp.sid(), turnID)
 			}
 		})
 	})
+}
+
+// stepStay is a step that stays where it is: the row of the messages it is in,
+// the list in that, and where it is in the list.
+type stepStay struct {
+	row  string
+	list ui.Element
+	top  func() (float32, bool)
+}
+
+// stepStays is the point the messages hold as earlier steps load: they come in
+// above what is read, which stays where it is.
+func (m *messageList) stepStays() (i int, y float32, ok bool) {
+	if m.drawnSeq == m.Sv.ContentSeq {
+		m.stays = stepStay{}
+		if len(m.Sv.OlderPull.EarlierSteps) > 0 && !m.keeps() {
+			view := m.list.LayoutBounds()
+			if list, top := m.Pv.stepRead(view); top != nil {
+				if i := m.list.RowAt(max(0, list.LayoutBounds().Y-view.Y)); i >= 0 && i < len(m.rows.List) {
+					m.stays = stepStay{m.rows.List[i].Key, list, top}
+				}
+			}
+		}
+	}
+	at, row := m.stays, m.drawn[m.stays.row]
+	i, known := m.at[at.row]
+	if !known || !row.Valid() || !at.list.Valid() {
+		return 0, 0, false
+	}
+	y, ok = at.top()
+	return i, at.list.LayoutBounds().Y - row.LayoutBounds().Y + y, ok
 }

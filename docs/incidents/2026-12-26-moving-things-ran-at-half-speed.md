@@ -32,7 +32,7 @@ Slow frames were the first suspect and were not the cause: on the sizes of a com
 - `TestShimmerMovesAtSixtyFramesASecond`
 - `TestTextOfAReplyWaitsForItsTurn`
 - `TestCodeIsPaintedAsItComesIn`
-- `TestTableRowsDoNotBuildAtEveryStep`
+- `TestTableRowsAreNotLaidOutAtEveryStep`
 - `TestLoadersEndWhereTheyBegin`
 - `TestPrintingTerminalSendsAsManyPicturesAsNeeded`
 

@@ -5,11 +5,13 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // makeState is the task being written down. It stays when the dialog is closed.
@@ -33,7 +35,6 @@ type makeState struct {
 // titleField is the box of the title. focus takes the keys to it, and missing
 // says that a button was pressed which needs the title first.
 type titleField struct {
-	ref            ui.Ref
 	focus, missing bool
 }
 
@@ -208,158 +209,175 @@ func (d *pen) write(then func(e *entry)) {
 	})
 }
 
+// opened is a dialog as its content finds it: a sheet on a phone or a panel
+// elsewhere, and the most height there is for it.
+type opened struct {
+	panel ui.Element
+	sheet bool
+	room  func() float32
+}
+
 // dialog is a window over the page: a panel in the middle on a computer, a
 // sheet from the bottom on a phone.
-func (d *pen) dialog(c *ui.Context, key string, open *bool, width float32, shut func(), body func(sheet bool, maxH float32)) {
-	kit.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
-		scrim := kit.AdaptiveDialogScrimAlpha(d.th.Dark)
-		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
-		sheet, maxH := d.ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, width)
-		panel.Column().Background(d.surf.PopoverBg).Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, .30)).Clip()
-		d.ctl.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: d.surf.PopoverBorder, DesktopRadius: 14})
-		if d.ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-			Key: key, Sheet: sheet, Open: open, OnDismiss: shut, BaseAlpha: scrim, BorderColor: d.surf.PopoverBorder,
-		}) {
-			return
+func (d *pen) dialog(key string, width float32, open *bool, body func(o opened)) {
+	c := ui.Current()
+	kit.Dialog(live.Field(func() *bool { return open }), kit.DialogOpts{
+		Key: key, Width: width, Radius: 14, Ground: d.surf.PopoverBg, Edge: d.surf.PopoverBorder, Shadow: kit.DialogShadow(.30),
+	}, func(panel ui.Element, room kit.DialogRoom) {
+		o := opened{panel, room.Sheet, room.Height}
+		if !o.sheet {
+			o.room = func() float32 { return max(220, c.Size().Get().Height-160) }
 		}
-		if !sheet {
-			_, winH := c.Size()
-			maxH = max(220, winH-160)
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, shut)
-			body(sheet, maxH)
-		})
+		body(o)
 	})
+}
+
+// asks heads a dialog that asks one thing, and names it.
+func (d *pen) asks(o opened, title, text string) {
+	o.panel.Label(title)
+	d.text(title, kit.FontHeading, kit.WeightStrong, d.p.Text)
+	d.text(text, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.55))
+}
+
+// fault says what went wrong, while there is something.
+func (d *pen) fault(text func() string, attrs ...s.Attr) {
+	live.From(text, func(text string) {
+		if text != "" {
+			d.text(text, kit.FontLabel, kit.WeightRegular, d.p.Danger).Style(wide, s.LineHeight(1.5)).Style(attrs...).Selectable()
+		}
+	})
+}
+
+// foot has the buttons that answer a dialog, with the room at its left.
+func (d *pen) foot(o opened, left float32, body func()) {
+	ui.Box().Style(wide, s.Height(.5), s.Background(d.p.Text.Alpha(.10)), stays)
+	foot := ui.Row().Style(wide, s.Padding(10, 12, 10, left), s.Gap(8), middle, s.Justify(s.End), stays)
+	if o.sheet {
+		foot.Style(s.Padding(12, 14, 20, left))
+	}
+	foot.Children(body)
 }
 
 // makeDialog is where a task is written down.
-func (d *pen) makeDialog(c *ui.Context) {
-	st := &d.ctl.make
-	shut := func() { st.open = false }
+func (d *pen) makeDialog() {
 	// Wide enough for the two ways to hand it over, "Make another one", and Create in
 	// one line, in English too.
-	d.dialog(c, "issues-new", &st.open, 690, shut, func(sheet bool, maxH float32) {
-		c.OnShortcut(ui.Cmd, ui.KeyEnter, d.create)
-		if sheet {
-			d.makeSheet(c, shut, maxH)
+	d.dialog("issues-new", 690, &d.ctl.make.open, func(o opened) {
+		o.panel.Label(d.tx.IssuesNew()).OverlayShortcut(ui.Cmd, ui.KeyEnter, d.create)
+		if o.sheet {
+			d.makeSheet(o)
 			return
 		}
-		d.makePanel(c, shut, maxH)
+		d.makePanel(o)
 	})
 }
 
-func (d *pen) makePanel(c *ui.Context, shut func(), maxH float32) {
-	p, st := d.p, &d.ctl.make
-	ui.Row(c.Key("head")).FillWidth().Padding(12, 12, 0, 16).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
-		home := ui.ButtonBase(c.Key("home")).Height(d.reach(24)).Padding(0, 6, 0, 8).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(0).
-			KeepFocus().Label(d.tx.IssueHome()).Background(p.Text.Alpha(.06))
-		if kit.TouchHover(c, home) {
-			home.Background(p.Text.Alpha(.09))
-		}
+// empty says that nothing is written yet.
+func (st *makeState) empty() bool { return strings.TrimSpace(st.Title+st.Description) == "" }
+
+func (st *makeState) hasTitle() bool { return strings.TrimSpace(st.Title) != "" }
+
+func (d *pen) makePanel(o opened) {
+	p, tx, st := d.p, d.tx, &d.ctl.make
+	shut := func() { st.open = false }
+	ui.Row().Style(wide, s.Padding(12, 12, 0, 16), s.Gap(7), middle, stays).Children(func() {
+		home := ui.ButtonBase().Key("home").Style(s.Height(kit.TouchReach(24)), s.Padding(0, 6, 0, 8), s.Radius(7), s.Gap(5), middle, stays, s.Background(p.Text.Alpha(.06)), kit.Hovered(s.Background(p.Text.Alpha(.09)))).
+			KeepFocus().Label(tx.IssueHome())
 		home.Children(func() {
-			computerIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-			d.line(c, d.ctl.host.DeviceLabel(st.home), kit.FontLabel, kit.WeightMedium, p.Text)
-			kit.WSChevronDownIcon.StandardView(c, d.tones.Tertiary).Shrink(0)
+			computerIcon.DrawView(13, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+			d.line(d.madeAt(), kit.FontLabel, kit.WeightMedium, p.Text)
+			kit.WSChevronDownIcon.StandardView(d.tones.Tertiary).Style(stays)
 		})
-		home.OnClick(func() { d.ctl.openMenu("new:home") })
-		d.homePicker(c, home)
-		forwardIcon.DrawView(c, 8, d.tones.Tertiary, sfsymbols.Bold, true).Shrink(0)
-		d.line(c, d.tx.IssuesNew(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Grow(1)
-		d.iconButton(c, "close", crossIcon, 24, 10, d.tx.IssueDialogClose(), d.tones.Secondary).OnClick(shut)
+		d.homePicker(home)
+		forwardIcon.DrawView(8, d.tones.Tertiary, sfsymbols.Bold, true).Style(stays)
+		d.line(tx.IssuesNew(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Style(s.Grow(1))
+		d.iconButton("close", crossIcon, 24, 10, tx.IssueDialogClose(), d.tones.Secondary).OnClick(shut)
 	})
-	ui.Scroll(c.Key("text")).FillWidth().MaxHeight(max(160, maxH-150)).Shrink(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("col")).FillWidth().Padding(14, 18, 12, 18).Gap(8).Children(func() { d.makeFields(c, kit.FontTitle, kit.FontReading) })
+	ui.ScrollView().Key("text").Style(wide, s.MaxHeight(func() float32 { return max(160, o.room()-150) }), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(wide, s.Padding(14, 18, 12, 18), s.Gap(8)).Children(func() { d.makeFields(kit.FontTitle, kit.FontReading) })
 	})
-	ui.Row(c.Key("props")).FillWidth().Padding(0, 18, 14, 18).Gap(6).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() { d.makeChips(c, 22, kit.FontCaption) })
-	d.makeError(c, 18)
-	ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0)
-	ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 14).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if st.alone() {
-			d.talkButtons(c, 28, kit.FontLabel)
-		}
-		ui.Spacer(c)
-		d.toggle(c, "more", d.tx.IssueMakeMore(), st.more).OnClick(func() { st.more = !st.more })
-		d.line(c, d.tx.IssueMakeMore(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
-		d.accent(c, "create", d.tx.IssueCreate(), "⌘↵", st.busy, strings.TrimSpace(st.Title) != "").Margin(0, 0, 0, 6).OnClick(d.create)
+	ui.Row().Style(wide, s.Padding(0, 18, 14, 18), s.Gap(6), s.Wrap(true), middle, stays).Children(func() { d.makeChips(22, kit.FontCaption) })
+	d.fault(func() string { return st.err }, s.Padding(0, 18, 12, 18), stays)
+	ui.Box().Style(wide, s.Height(.5), s.Background(p.Text.Alpha(.10)), stays)
+	ui.Row().Style(wide, s.Padding(10, 12, 10, 14), s.Gap(10), middle, stays).Children(func() {
+		live.Show(st.alone, func() { d.talkButtons(28, kit.FontLabel) })
+		ui.Spacer()
+		d.toggle("more", tx.IssueMakeMore(), func() bool { return st.more }).OnClick(func() { st.more = !st.more })
+		d.line(tx.IssueMakeMore(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+		d.accent("create", tx.IssueCreate(), "⌘↵", func() bool { return st.busy }, st.hasTitle).Style(s.MarginLeft(6)).OnClick(d.create)
 	})
+}
+
+// madeAt names the computer that will keep the new task.
+func (d *pen) madeAt() func() string {
+	return live.Of(func() string { return d.ctl.host.DeviceLabel(d.ctl.make.home) })
 }
 
 // makeSheet is the same on a phone, which keeps no tasks and so says first which
 // computer will.
-func (d *pen) makeSheet(c *ui.Context, shut func(), maxH float32) {
-	p, st := d.p, &d.ctl.make
-	ready := strings.TrimSpace(st.Title) != "" && !st.busy
-	ui.Column(c.Key("sheet")).FillWidth().Padding(4, 14, 20, 14).Gap(8).MinHeight(0).Shrink(1).Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Height(34).Padding(0, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.ButtonBase(c.Key("cancel")).Width(64).FillHeight().AlignItems(ui.Center).Justify(ui.Start).KeepFocus().Label(d.tx.IssueCancel()).
-				Children(func() { d.line(c, d.tx.IssueCancel(), kit.FontHeading, kit.WeightRegular, d.tones.Secondary) }).OnClick(shut)
-			ui.Row(c.Key("title")).Grow(1).Justify(ui.Center).Children(func() {
-				d.line(c, d.tx.IssuesNew(), kit.FontHeading, kit.WeightStrong, p.Text)
+func (d *pen) makeSheet(o opened) {
+	p, tx, st, c := d.p, d.tx, &d.ctl.make, ui.Current()
+	ui.Column().Style(wide, s.Padding(4, 14, 20, 14), s.Gap(8), s.MinHeight(0), s.Shrink(1)).Children(func() {
+		ui.Row().Style(wide, s.Height(34), s.Padding(0, 4), middle, stays).Children(func() {
+			ui.ButtonBase().Key("cancel").Style(s.Width(64), s.Height(s.Fill), middle, s.Justify(s.Start)).KeepFocus().Label(tx.IssueCancel()).
+				Children(func() { d.line(tx.IssueCancel(), kit.FontHeading, kit.WeightRegular, d.tones.Secondary) }).OnClick(func() { st.open = false })
+			ui.Row().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
+				d.line(tx.IssuesNew(), kit.FontHeading, kit.WeightStrong, p.Text)
 			})
-			ui.Box(c.Key("even")).Width(64).Shrink(0) // keeps the title in the middle
+			ui.Box().Style(s.Width(64), stays) // keeps the title in the middle
 		})
-		home := ui.ButtonBase(c.Key("home")).FillWidth().Height(46).Padding(0, 12, 0, 14).Radius(14).Gap(10).AlignItems(ui.Center).Shrink(0).
-			KeepFocus().Label(d.tx.IssueHome()).Background(p.Text.Alpha(.04))
+		home := ui.ButtonBase().Key("home").Style(wide, s.Height(46), s.Padding(0, 12, 0, 14), s.Radius(14), s.Gap(10), middle, stays, s.Background(p.Text.Alpha(.04))).KeepFocus().Label(tx.IssueHome())
 		home.Children(func() {
-			d.line(c, d.tx.IssueHome(), kit.FontHeading, kit.WeightRegular, d.tones.Secondary).Shrink(0)
-			ui.Spacer(c)
-			computerIcon.DrawView(c, 15, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-			d.line(c, d.ctl.host.DeviceLabel(st.home), kit.FontHeading, kit.WeightMedium, p.Text).MinWidth(0)
-			if st.home != "" && st.home == d.ctl.prefs().Home {
-				d.line(c, d.tx.IssueHomeLast(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
-			}
-			kit.WSChevronDownIcon.StandardView(c, d.tones.Tertiary).Shrink(0)
+			d.line(tx.IssueHome(), kit.FontHeading, kit.WeightRegular, d.tones.Secondary).Style(stays)
+			ui.Spacer()
+			computerIcon.DrawView(15, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+			d.line(d.madeAt(), kit.FontHeading, kit.WeightMedium, p.Text).Style(s.MinWidth(0))
+			live.Show(func() bool { return st.home != "" && st.home == d.ctl.prefs().Home }, func() {
+				d.line(tx.IssueHomeLast(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(stays)
+			})
+			kit.WSChevronDownIcon.StandardView(d.tones.Tertiary).Style(stays)
 		})
-		home.OnClick(func() { d.ctl.openMenu("new:home") })
-		d.homePicker(c, home)
-		ui.Scroll(c.Key("text")).FillWidth().MinHeight(72).MaxHeight(max(120, maxH-230)).Shrink(1).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().MinHeight(168).Padding(8, 4, 0, 4).Gap(8).Children(func() { d.makeFields(c, kit.FontTitle, kit.FontHeading) })
+		d.homePicker(home)
+		ui.ScrollView().Key("text").Style(wide, s.MinHeight(72), s.MaxHeight(func() float32 { return max(120, o.room()-230) }), s.Shrink(1)).Children(func() {
+			ui.Column().Style(wide, s.MinHeight(168), s.Padding(8, 4, 0, 4), s.Gap(8)).Children(func() { d.makeFields(kit.FontTitle, kit.FontHeading) })
 		})
-		ui.Row(c.Key("props")).FillWidth().Padding(0, 2).Gap(6).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() { d.makeChips(c, 30, kit.FontLabel) })
-		d.makeError(c, 4)
-		ui.Box(c.Key("line")).FillWidth().Height(0.5).Margin(4, 0, 0, 0).Background(p.Text.Alpha(.10)).Shrink(0)
+		ui.Row().Style(wide, s.Padding(0, 2), s.Gap(6), s.Wrap(true), middle, stays).Children(func() { d.makeChips(30, kit.FontLabel) })
+		d.fault(func() string { return st.err }, s.Padding(0, 4, 12, 4), stays)
+		ui.Box().Style(wide, s.Height(.5), s.MarginTop(4), s.Background(p.Text.Alpha(.10)), stays)
 		// Create stands over the keyboard, where the thumb is, and the other two
 		// beside it where their names leave the room.
-		label := d.tx.IssueCreateShort()
-		winW, _ := c.Size()
-		words, _ := c.MeasureText(0, ui.Span{Text: d.tx.IssueTalk() + d.tx.FlowHandOver(), Size: kit.FontHeading, Weight: kit.WeightMedium})
-		own, _ := c.MeasureText(0, ui.Span{Text: label, Size: kit.FontHeading, Weight: kit.WeightStrong})
-		beside := words+2*40+own+48+12 <= winW-28
-		if st.alone() && !beside {
-			ui.Row(c.Key("talks")).FillWidth().Wrap().AlignItems(ui.Center).Shrink(0).Children(func() { d.talkButtons(c, 36, kit.FontBody) })
-		}
-		ui.Row(c.Key("foot")).FillWidth().Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if st.alone() && beside {
-				d.talkButtons(c, 40, kit.FontHeading)
-			}
-			ui.Spacer(c)
-			create := ui.ButtonBase(c.Key("create")).Height(44).Padding(0, 24).Radius(22).Center().Shrink(0).KeepFocus().
-				Label(label).Background(p.Accent).Disabled(!ready)
-			if !ready {
-				create.Opacity(.45)
-			}
-			kit.ApplyTouchPressScale(c, create, .96, d.still)
-			create.Children(func() { d.line(c, label, kit.FontHeading, kit.WeightStrong, p.AccentOnSolid) }).OnClick(d.create)
+		label := tx.IssueCreateShort()
+		words := ui.ShapeText(tx.IssueTalk()+tx.FlowHandOver(), s.Of(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightMedium)), 0).Width
+		own := ui.ShapeText(label, s.Of(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong)), 0).Width
+		beside := func() bool { return words+2*40+own+48+12 <= c.Size().Get().Width-28 }
+		live.Show(func() bool { return st.alone() && !beside() }, func() {
+			ui.Row().Style(wide, s.Wrap(true), middle, stays).Children(func() { d.talkButtons(36, kit.FontBody) })
 		})
-
+		ui.Row().Style(wide, s.Gap(4), middle, stays).Children(func() {
+			live.Show(func() bool { return st.alone() && beside() }, func() { d.talkButtons(40, kit.FontHeading) })
+			ui.Spacer()
+			create := ui.ButtonBase().Key("create").Style(s.Height(44), s.Padding(0, 24), s.Radius(22), centre, stays, s.Background(p.Accent), s.Disabled(s.Opacity(.225))).KeepFocus().
+				Label(label).Disabled(live.Of(func() bool { return st.busy || !st.hasTitle() }))
+			kit.ApplyTouchPressScale(create, .96, d.still)
+			create.Children(func() { d.line(label, kit.FontHeading, kit.WeightStrong, p.AccentOnSolid) }).OnClick(d.create)
+		})
 	})
 }
 
 // homePicker chooses the computer that keeps the new task.
-func (d *pen) homePicker(c *ui.Context, anchor ui.Element) {
+func (d *pen) homePicker(anchor ui.Element) {
 	st := &d.ctl.make
-	d.picker(c, anchor, picker{key: "new:home", title: d.tx.IssueHome(), width: 240, items: func(string) []item {
-		return d.homeItems(c, st.home, func(host string) { st.home, st.change = host, "" })
+	d.opener(anchor, picker{key: "new:home", title: d.tx.IssueHome(), width: 240, items: func(string) []item {
+		return d.homeItems(st.home, func(host string) { st.home, st.change = host, "" })
 	}})
 }
 
 // homeItems lists the computers that can keep a task.
-func (d *pen) homeItems(c *ui.Context, now string, pick func(host string)) []item {
+func (d *pen) homeItems(now string, pick func(host string)) []item {
 	var out []item
 	for _, dev := range d.ctl.host.Devices() {
 		it := item{
-			mark: func() { computerIcon.StandardView(c, d.tones.Secondary) }, label: dev.Label, check: dev.Host == now,
+			mark: func() { computerIcon.StandardView(d.tones.Secondary) }, label: dev.Label, check: dev.Host == now,
 			off: !dev.Online, do: func() { pick(dev.Host) },
 		}
 		if !dev.Online {
@@ -373,14 +391,16 @@ func (d *pen) homeItems(c *ui.Context, now string, pick func(host string)) []ite
 	return out
 }
 
-func (d *pen) makeFields(c *ui.Context, titleSize, textSize float32) {
-	p, st := d.p, &d.ctl.make
-	hint, tone := d.tx.IssueTitleHint(), d.tones.Tertiary
-	if st.title.missing = st.title.missing && st.Title == ""; st.title.missing {
-		hint, tone = d.tx.IssueTitleFirst(), p.Danger
-	}
-	title := ui.TextAreaBase(c.Key("title"), &st.Title).Bind(&st.title.ref).FillWidth().Lines(1, 4).FontSize(titleSize).FontWeight(kit.WeightStrong).
-		TextColor(p.Text).Placeholder(hint).PlaceholderColor(tone).Label(d.tx.IssueTitle()).Disabled(st.busy)
+func (d *pen) makeFields(titleSize, textSize float32) {
+	p, tx, st := d.p, d.tx, &d.ctl.make
+	busy := live.Of(func() bool { return st.busy })
+	missing := live.Of(func() bool { return st.title.missing })
+	title := ui.TextAreaBase(live.Field(func() *string { return &st.Title })).Lines(1, 4).Placeholder(func() string {
+		if missing() {
+			return tx.IssueTitleFirst()
+		}
+		return tx.IssueTitleHint()
+	})
 	title.OnTextKey(func(k ui.TextKey) bool {
 		// A title is one line; Return goes on to the description.
 		if k.Key == ui.KeyEnter && k.Mods == 0 {
@@ -389,96 +409,103 @@ func (d *pen) makeFields(c *ui.Context, titleSize, textSize float32) {
 		}
 		return false
 	})
-	if strings.Contains(st.Title, "\n") {
-		st.Title = strings.Join(strings.Fields(st.Title), " ")
-	}
-	if st.title.focus {
-		st.title.focus = false
-		st.title.ref.Focus(c)
-	}
-	ui.Column(c.Key("description")).FillWidth().Children(func() {
-		st.text.Render(c, &st.Description, kit.MarkdownFieldOpts{
-			Theme: kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, textSize),
-			Label: d.tx.IssueText(), Hint: d.tx.IssueTextHint(), HintColor: d.tones.Tertiary, Disabled: st.busy, MinLines: 4,
+	title.Key("title").Style(wide, s.FontSize(titleSize), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.PlaceholderColor(func() s.Color {
+		if missing() {
+			return p.Danger
+		}
+		return d.tones.Tertiary
+	})).Label(tx.IssueTitle()).Disabled(busy)
+	live.Sync(func() {
+		if strings.Contains(st.Title, "\n") {
+			st.Title = strings.Join(strings.Fields(st.Title), " ")
+		}
+		st.title.missing = st.title.missing && st.Title == ""
+		if st.title.focus && !st.busy {
+			st.title.focus = false
+			title.Focus()
+		}
+	})
+	ui.Column().Style(wide).Children(func() {
+		st.text.Render(live.Field(func() *string { return &st.Description }), kit.MarkdownFieldOpts{
+			Theme: kit.MarkdownThemeOf(d.ctl.host, kit.MarkdownNotes, textSize),
+			Label: tx.IssueText(), Hint: tx.IssueTextHint(), HintColor: d.tones.Tertiary, Disabled: busy, MinLines: 4,
 		})
 	})
 }
 
 // chip is a small button that shows a property and opens what it can be.
-func (d *pen) chip(c *ui.Context, key string, h float32, label string, body func()) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Height(max(h, d.reach(h)-6)).Padding(0, h/2.6).Radius(h/2).Gap(5).AlignItems(ui.Center).Shrink(0).KeepFocus().Label(label).
-		Border(.5, d.p.Text.Alpha(.16))
-	if b.Pressed() || kit.TouchHover(c, b) {
-		b.Background(d.p.Text.Alpha(.05))
-	}
-	return b.Children(body)
+func (d *pen) chip(key string, h float32, label string, body func()) ui.Element {
+	return ui.ButtonBase().Key(key).Style(s.Height(max(h, kit.TouchReach(h)-6)), s.Padding(0, h/2.6), s.Radius(h/2), s.Gap(5), middle, stays, s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16)), lit(s.Background(d.p.Text.Alpha(.05)))).
+		KeepFocus().Label(label).Children(body)
 }
 
 // makeChips are the properties of the new task.
-func (d *pen) makeChips(c *ui.Context, h, font float32) {
+func (d *pen) makeChips(h, font float32) {
 	p, ctl, tx, st := d.p, d.ctl, d.tx, &d.ctl.make
-	tag := func(s string, set bool) {
-		col := d.tones.Secondary
-		if set {
-			col = p.Text
+	// tag is the value of a property, or its name in quiet words while it has
+	// none.
+	tag := func(name, value string) {
+		word, col := value, p.Text
+		if value == "" {
+			word, col = name, d.tones.Secondary
 		}
-		d.line(c, s, font, kit.WeightMedium, col).MaxWidth(180)
+		d.line(word, font, kit.WeightMedium, col).Style(s.MaxWidth(180))
 	}
-	project := d.chip(c, "project", h, tx.IssueProject(), func() {
-		if st.Project == nil {
-			kit.AgentFolderIcon.DrawView(c, 12, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-			tag(tx.IssueProject(), false)
-			return
-		}
-		d.monogram(c, st.Project.Name, 13)
-		tag(st.Project.Name, true)
-	})
-	project.OnClick(func() { ctl.openMenu("new:project") })
-	d.picker(c, project, picker{key: "new:project", title: tx.IssueProject(), width: 260, field: tx.IssueProjectHint(), items: func(find string) []item {
-		return d.projectItems(c, find, st.Project, func(pr *agentproto.IssueProject) {
+	d.opener(d.chip("project", h, tx.IssueProject(), func() {
+		live.From(func() string {
+			if st.Project == nil {
+				return ""
+			}
+			return st.Project.Name
+		}, func(name string) {
+			if name == "" {
+				kit.AgentFolderIcon.DrawView(12, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+			} else {
+				d.monogram(name, 13)
+			}
+			tag(tx.IssueProject(), name)
+		})
+	}), picker{key: "new:project", title: tx.IssueProject(), width: 260, field: tx.IssueProjectHint(), items: func(find string) []item {
+		return d.projectItems(find, st.Project, func(pr *agentproto.IssueProject) {
 			st.Project = pr
 			if st.Stage != "" && !slices.Contains(ctl.stagesOf(pr), st.Stage) {
 				st.Stage = ""
 			}
 		})
 	}})
-	stages := ctl.stagesOf(st.Project)
-	stage := d.chip(c, "stage", h, tx.IssueStage(), func() {
-		word := tx.IssueStage()
-		if st.Stage != "" {
-			word = stageLabel(tx, st.Stage)
+	d.opener(d.chip("stage", h, tx.IssueStage(), func() {
+		type stage struct {
+			mark
+			name string
 		}
-		stageMarkOf(st.Stage, stages).draw(c, markSide, p.Text.Alpha(.5))
-		tag(word, st.Stage != "")
-	})
-	stage.OnClick(func() { ctl.openMenu("new:stage") })
-	d.picker(c, stage, picker{key: "new:stage", title: tx.IssueStage(), width: 188, items: func(string) []item {
-		return append(d.stageItems(c, stages, st.Stage, true, func(s string) { st.Stage = s }), d.editStagesItem(c, st.Project)...)
+		live.From(func() stage { return stage{stageMarkOf(st.Stage, ctl.stagesOf(st.Project)), st.Stage} }, func(now stage) {
+			now.draw(markSide, p.Text.Alpha(.5))
+			if now.name != "" {
+				tag("", stageLabel(tx, now.name))
+			} else {
+				tag(tx.IssueStage(), "")
+			}
+		})
+	}), picker{key: "new:stage", title: tx.IssueStage(), width: 188, items: func(string) []item {
+		return append(d.stageItems(ctl.stagesOf(st.Project), st.Stage, true, func(stage string) { st.Stage = stage }), d.editStagesItem(st.Project)...)
 	}})
-	prio := d.chip(c, "priority", h, tx.IssuePriority(), func() {
-		d.bars(c, "bars", st.Priority)
-		if st.Priority == "" {
-			tag(tx.IssuePriority(), false)
-			return
-		}
-		tag(priorityLabel(tx, st.Priority), true)
-	})
-	prio.OnClick(func() { ctl.openMenu("new:priority") })
-	d.picker(c, prio, picker{key: "new:priority", title: tx.IssuePriority(), width: 188, items: func(string) []item {
-		return d.priorityItems(c, st.Priority, true, func(v string) { st.Priority = v })
+	d.opener(d.chip("priority", h, tx.IssuePriority(), func() {
+		live.From(func() string { return st.Priority }, func(now string) {
+			d.bars(now)
+			if now != "" {
+				now = priorityLabel(tx, now)
+			}
+			tag(tx.IssuePriority(), now)
+		})
+	}), picker{key: "new:priority", title: tx.IssuePriority(), width: 188, items: func(string) []item {
+		return d.priorityItems(st.Priority, true, func(v string) { st.Priority = v })
 	}})
-	labels := d.chip(c, "labels", h, tx.IssueLabels(), func() {
-		labelIcon.DrawView(c, 11, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		if len(st.Labels) == 0 {
-			tag(tx.IssueLabels(), false)
-			return
-		}
-		tag(strings.Join(st.Labels, tx.IssueListComma()), true)
-	})
-	labels.OnClick(func() { ctl.openMenu("new:labels") })
-	d.picker(c, labels, picker{key: "new:labels", title: tx.IssueLabels(), width: 216, field: tx.IssueLabelsHint(), items: func(find string) []item {
+	d.opener(d.chip("labels", h, tx.IssueLabels(), func() {
+		labelIcon.DrawView(11, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		live.From(func() string { return strings.Join(st.Labels, tx.IssueListComma()) }, func(all string) { tag(tx.IssueLabels(), all) })
+	}), picker{key: "new:labels", title: tx.IssueLabels(), width: 216, field: tx.IssueLabelsHint(), items: func(find string) []item {
 		is := func(l string) func(string) bool { return func(o string) bool { return strings.EqualFold(o, l) } }
-		return d.labelItems(c, find, func(l string) bool { return slices.ContainsFunc(st.Labels, is(l)) }, func(l string, on bool) {
+		return d.labelItems(find, func(l string) bool { return slices.ContainsFunc(st.Labels, is(l)) }, func(l string, on bool) {
 			st.Labels = slices.DeleteFunc(slices.Clone(st.Labels), is(l))
 			if on {
 				st.Labels = append(st.Labels, l)
@@ -487,67 +514,48 @@ func (d *pen) makeChips(c *ui.Context, h, font float32) {
 	}})
 }
 
-func (d *pen) makeError(c *ui.Context, side float32) {
-	if st := &d.ctl.make; st.err != "" {
-		ui.Box(c.Key("error")).FillWidth().Padding(0, side, 12, side).Shrink(0).Children(func() {
-			d.text(c, st.err, kit.FontLabel, kit.WeightRegular, d.p.Danger).LineHeight(1.5).Selectable()
-		})
-	}
-}
-
 // alone says that no chat waits for the task yet, so that one can be opened.
 func (st *makeState) alone() bool { return st.chat == "" && st.block == "" }
 
 // talkButtons make the task and go on with it in a chat: to work it out with
 // the user first, or with a Workflow on.
-func (d *pen) talkButtons(c *ui.Context, h, font float32) {
-	p, st := d.p, &d.ctl.make
+func (d *pen) talkButtons(h, font float32) {
+	p, tx, st := d.p, d.tx, &d.ctl.make
+	empty := live.Of(st.empty)
 	button := func(key string, icon kit.IconRef, label, hint string, do func()) {
-		b := ui.ButtonBase(c.Key(key)).Height(h).Padding(0, 10, 0, 8).Radius(8).Gap(6).AlignItems(ui.Center).Shrink(0).KeepFocus().
-			Label(label).Tooltip(hint).Disabled(st.busy)
-		if strings.TrimSpace(st.Title+st.Description) == "" {
-			b.Opacity(.45)
-		} else if kit.TouchHover(c, b) {
-			b.Background(p.Hover)
-		}
-		b.Children(func() {
-			ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { icon.DrawView(c, 13, p.Accent, sfsymbols.Medium, true) })
-			d.line(c, label, font, kit.WeightMedium, p.Text)
-		})
-		b.OnClick(do)
+		ui.ButtonBase().Key(key).Style(s.Height(h), s.Padding(0, 10, 0, 8), s.Radius(8), s.Gap(6), middle, stays,
+			s.When(empty, s.Opacity(.45)), s.When(func() bool { return !empty() }, kit.Hovered(s.Background(p.Hover)))).
+			KeepFocus().Label(label).Tooltip(hint).Disabled(live.Of(func() bool { return st.busy })).Children(func() {
+			ui.Box().Style(square(16)).Children(func() { icon.DrawView(13, p.Accent, sfsymbols.Medium, true) })
+			d.line(label, font, kit.WeightMedium, p.Text)
+		}).OnClick(do)
 	}
-	button("talk", kit.MessageIcon, d.tx.IssueTalk(), d.tx.IssueTalkHint(), d.talk)
-	button("hand-over", kit.WorkflowIcon, d.tx.FlowHandOver(), d.tx.IssueHandOverHint(), d.handOver)
+	button("talk", kit.MessageIcon, tx.IssueTalk(), tx.IssueTalkHint(), d.talk)
+	button("hand-over", kit.WorkflowIcon, tx.FlowHandOver(), tx.IssueHandOverHint(), d.handOver)
 }
 
-// accent is the button that does what a dialog is for.
-func (d *pen) accent(c *ui.Context, key any, label, hint string, busy, ready bool) ui.Element {
+// accent is the button that does what a dialog is for. busy turns a wheel over
+// it, and it waits until ready; both may be nil.
+func (d *pen) accent(key, label, hint string, busy, ready func() bool) ui.Element {
 	p := d.p
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(30)).Padding(0, 12).Radius(9).Gap(8).Center().Shrink(0).KeepFocus().Label(label).
-		Background(p.Accent).Disabled(busy || !ready)
-	if !ready {
-		b.Opacity(.45)
-	} else if kit.TouchHover(c, b) {
-		b.Opacity(.9)
-	}
-	kit.ApplyTouchPressScale(c, b, .97, d.still)
+	live.Else(&busy, false)
+	live.Else(&ready, true)
+	b := ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(30)), s.Padding(0, 12), s.Radius(9), s.Gap(8), centre, stays, s.Background(p.Accent), kit.Hovered(s.Opacity(.9)),
+		s.When(live.Of(func() bool { return !ready() }), s.Disabled(s.Opacity(.225)))).
+		KeepFocus().Label(label).Disabled(live.Of(func() bool { return busy() || !ready() }))
+	kit.ApplyTouchPressScale(b, .97, d.still)
 	return b.Children(func() {
-		word := d.line(c, label, kit.FontBody, kit.WeightStrong, p.AccentOnSolid)
-		if busy {
-			kit.SpinnerOverLabel(c, word, 14, p, d.still)
-		}
-		if hint != "" && !d.touch && !busy {
-			d.line(c, hint, kit.FontCaption, kit.WeightMedium, p.AccentOnSolid.Alpha(.7))
+		kit.SpinnerOverLabel(d.line(label, kit.FontBody, kit.WeightStrong, p.AccentOnSolid), 14, p, busy)
+		if hint != "" && !d.touch {
+			live.Show(func() bool { return !busy() }, func() {
+				d.line(hint, kit.FontCaption, kit.WeightMedium, p.AccentOnSolid.Alpha(.7))
+			})
 		}
 	})
 }
 
 // quiet is a button beside it.
-func (d *pen) quiet(c *ui.Context, key any, label string) ui.Element {
-	p := d.p
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(30)).Padding(0, 12).Radius(9).Center().Shrink(0).KeepFocus().Label(label).Background(p.Text.Alpha(.06))
-	if b.Pressed() || kit.TouchHover(c, b) {
-		b.Background(p.Text.Alpha(.10))
-	}
-	return b.Children(func() { d.line(c, label, kit.FontBody, kit.WeightMedium, p.Text) })
+func (d *pen) quiet(key, label string) ui.Element {
+	return ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(30)), s.Padding(0, 12), s.Radius(9), centre, stays, s.Background(d.p.Text.Alpha(.06)), lit(s.Background(d.p.Text.Alpha(.10)))).
+		KeepFocus().Label(label).Children(func() { d.line(label, kit.FontBody, kit.WeightMedium, d.p.Text) })
 }

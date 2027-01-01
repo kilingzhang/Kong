@@ -21,6 +21,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // remoteImageFetchSem bounds concurrent remote image fetches so multi-image
@@ -712,33 +713,38 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 	}(entry)
 }
 
-// LoadImageView loads and retains the thumbnail state for an image_view step element.
-func (ctrl *Controller) LoadImageView(step ui.Element, blockID, projectRoot string, item *Item, load bool) *ImageView {
-	path := item.Query
+// ImagePath is where the picture is that a step looked at.
+func ImagePath(item Item) string {
 	for _, media := range item.Media {
 		if media.Kind == agentproto.MediaKindLocalImage && media.Path != "" {
-			path = media.Path
-			break
+			return media.Path
 		}
 	}
-	key := struct{ files, root, path string }{ctrl.host.FilesServerID(blockID), projectRoot, path}
-	view := ui.Local(step, key, func() ImageView {
+	return item.Query
+}
+
+// LoadImageView is the picture at path for a step of a chat, which loads while load
+// says so.
+func (ctrl *Controller) LoadImageView(blockID, projectRoot, path string, load func() bool) *ImageView {
+	view := live.Keep("image-view-"+blockID+"\x00"+projectRoot+"\x00"+path, func() ImageView {
 		target, _ := kit.ParseFilePreviewTarget(path, projectRoot)
 		return ImageView{Target: target}
 	})
-	serverID := ctrl.host.FileServerID(blockID, view.Target.Path)
-	if serverID != view.serverID {
-		view.serverID, view.Thumb = serverID, nil
-	}
-	if load && view.Target.Path != "" {
-		if view.Thumb == nil {
-			view.Thumb = ctrl.LoadImageThumbForServer(serverID, view.Target.Path)
-		} else {
-			ctrl.RevalidateImageThumbForServer(serverID, view.Target.Path, view.Thumb)
+	live.Sync(func() {
+		serverID := ctrl.host.FileServerID(blockID, view.Target.Path)
+		if serverID != view.serverID {
+			*view = ImageView{Target: view.Target, serverID: serverID}
 		}
-	}
-	if thumb := view.Thumb; thumb != nil && thumb.OK && thumb.Src != view.LastGood.Src {
-		view.LastGood = *thumb
-	}
+		if view.Target.Path != "" && load() {
+			if view.Thumb == nil {
+				view.Thumb = ctrl.LoadImageThumbForServer(serverID, view.Target.Path)
+			} else {
+				ctrl.RevalidateImageThumbForServer(serverID, view.Target.Path, view.Thumb)
+			}
+		}
+		if src := view.Thumb.source(); src != nil && src != view.LastGood.Src {
+			view.LastGood = *view.Thumb
+		}
+	})
 	return view
 }

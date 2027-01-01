@@ -45,9 +45,9 @@ func openFlowPickerChat(t *testing.T, a *app, tt *ui.Tester, tx locales.Messages
 func (p *flowPicker) turnOn() {
 	p.t.Helper()
 	p.pane = p.a.chatCtrl().State.Panes[p.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if card := p.pane.ComposerCardBounds; !p.pane.Flow.On && !flowButtonShows(p.tt, p.tx.FlowTitle()) {
+	if card := p.pane.ComposerPlace(); !p.pane.Flow.On && !flowButtonShows(p.tt, p.tx.FlowTitle()) {
 		// A small box at rest has no buttons but those of an ordinary message.
-		p.tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+		p.tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 		settleTasks(p.tt)
 	}
 	if !p.pane.Flow.On {
@@ -146,7 +146,7 @@ func TestTheWorkflowPickerPicksWithAPress(t *testing.T) {
 	}
 
 	p.open(tx.FlowWordResearch())
-	if n, ok := tt.AccessByRole(ui.RoleButton, tx.FlowWordResearch()); !ok || !n.Checked {
+	if n, ok := tt.AccessByRole(ui.RoleButton, tx.FlowWordResearch()); !ok || !n.Selected {
 		t.Fatalf("the picker does not mark the Workflow that is on: %+v", n)
 	}
 	clickNamed(t, tt, ui.RoleSwitch, tx.FlowBeginFolderOwn())
@@ -296,7 +296,7 @@ func TestTheWorkflowPickerShowsTheLineOfTheKeys(t *testing.T) {
 				p.key(ui.KeyDown)
 			}
 			under, _ := tt.AccessByRole(ui.RoleButton, tx.FlowWordReport())
-			tt.Move(under.Bounds.X+under.Bounds.W/2, under.Bounds.Y+under.Bounds.H/2)
+			tt.MoveTo(ui.Point{X: under.Bounds.X + under.Bounds.W/2, Y: under.Bounds.Y + under.Bounds.H/2})
 			settleTasks(tt)
 			shotTasks(tt, "picker-keys-"+tc.name)
 			img := tt.Image()
@@ -322,7 +322,7 @@ func TestTheWorkflowPickerShowsTheLineOfTheKeys(t *testing.T) {
 // sheet over the message box, which has the caret no more.
 func TestTheWorkflowPickerGoesByKeysInASmallWindow(t *testing.T) {
 	a, _, tt, tx, h := flowStartApp(t)
-	tt.SetSize(560, 820)
+	tt.Resize(560, 820)
 	settleTasks(tt)
 	p := openFlowPickerChat(t, a, tt, tx, h)
 	p.open(tx.FlowWordDevelopment())
@@ -350,7 +350,7 @@ func TestTheWorkflowPickerGoesByKeysInASmallWindow(t *testing.T) {
 func TestTheWorkflowPickerLeavesTheMessageInView(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		width, height int
+		width, height float32
 		own           int
 		dark          bool
 		lang          string
@@ -368,9 +368,9 @@ func TestTheWorkflowPickerLeavesTheMessageInView(t *testing.T) {
 			if tc.dark {
 				a.prefs.Interface.Scheme = 2
 			}
-			tt.SetSize(tc.width, tc.height)
+			tt.Resize(tc.width, tc.height)
 			settleTasks(tt)
-			tx := a.msg()
+			tx := a.tx()
 			p := openFlowPickerChat(t, a, tt, tx, h)
 			var names []string
 			if tc.own > 0 {
@@ -379,8 +379,8 @@ func TestTheWorkflowPickerLeavesTheMessageInView(t *testing.T) {
 			inside := func(when string) ui.Rect {
 				t.Helper()
 				box := p.box()
-				if box.X < 0 || box.Y < 0 || box.X+box.W > float32(tc.width) || box.Y+box.H > float32(tc.height) {
-					t.Errorf("%s the picker is at %v in a window of %d by %d", when, box, tc.width, tc.height)
+				if box.X < 0 || box.Y < 0 || box.X+box.W > tc.width || box.Y+box.H > tc.height {
+					t.Errorf("%s the picker is at %v in a window of %.0f by %.0f", when, box, tc.width, tc.height)
 				}
 				off, _ := tt.AccessByRole(ui.RoleButton, tx.FlowBoxOff())
 				if off.Bounds.Y+off.Bounds.H > box.Y+box.H {
@@ -391,7 +391,7 @@ func TestTheWorkflowPickerLeavesTheMessageInView(t *testing.T) {
 
 			p.open(tx.FlowWordDevelopment())
 			shotTasks(tt, "picker-chat-"+tc.name)
-			box, card := inside("in a chat"), p.pane.ComposerCardBounds
+			box, card := inside("in a chat"), p.pane.ComposerPlace()
 			if box.Y+box.H > card.Y {
 				t.Errorf("the picker at %v covers the message box at %v", box, card)
 			}
@@ -490,14 +490,14 @@ func TestPhoneWorkflowPickerShowsTheOneThatIsOn(t *testing.T) {
 func TestPhoneWorkflowPicker(t *testing.T) {
 	p := openPhoneFlowPicker(t)
 	tt, tx := p.tt, p.tx
-	tap := func(role ui.Role, name string) {
+	tap := func(role ui.AccessRole, name string) {
 		t.Helper()
 		n, ok := tt.AccessByRole(role, name)
 		if !ok {
 			t.Fatalf("the phone has no %q: %v", name, tt.Texts())
 		}
-		tt.FingerDown(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
-		tt.FingerUp(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+		tt.FingerDown(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
+		tt.FingerUp(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 		settleTasks(tt)
 	}
 	tap(ui.RolePopUpButton, tx.FlowWordDevelopment())

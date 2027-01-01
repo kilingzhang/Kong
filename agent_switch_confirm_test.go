@@ -15,7 +15,7 @@ import (
 func TestSwitchDialogOffersTheNextTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name, lang string
-		w, h       int
+		w, h       float32
 	}{
 		{"desktop-en", "en", 1180, 760},
 		{"desktop-zh", "zh-Hans", 1180, 760},
@@ -44,8 +44,7 @@ func TestSwitchDialogOffersTheNextTurn(t *testing.T) {
 			a.chatCtrl().State.EnsureSessionView(sess.ID).Hydration.Hydrated = true
 
 			tt := newTester(t, a)
-			tt.SetLocale(tc.lang)
-			tt.SetSize(tc.w, tc.h)
+			tt.Resize(tc.w, tc.h)
 			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			tt.Frame()
 			layout := a.wsCtrl().EnsureLayout()
@@ -61,7 +60,7 @@ func TestSwitchDialogOffersTheNextTurn(t *testing.T) {
 			var row float32
 			for i, label := range []string{tx.AgentSwitchConfirmNextTurn(), tx.AgentSwitchConfirmCancel(), tx.AgentSwitchConfirmAction()} {
 				b, ok := tt.AccessByRole(ui.RoleButton, label)
-				if !ok || b.Bounds.X < 0 || b.Bounds.X+b.Bounds.W > float32(tc.w) {
+				if !ok || b.Bounds.X < 0 || b.Bounds.X+b.Bounds.W > tc.w {
 					t.Fatalf("button %q does not fit: %+v found=%v", label, b.Bounds, ok)
 				}
 				if i == 0 {

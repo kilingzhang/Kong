@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,16 +36,16 @@ const (
 )
 
 // BubbleColors are the colors of a bubble and of the text in it.
-func BubbleColors(dark, mine bool) (bg, text ui.Color) {
+func BubbleColors(dark, mine bool) (bg, text s.Color) {
 	switch {
 	case mine && dark:
-		return ui.Hex("#414a70"), ui.Hex("#ffffff")
+		return s.Hex("#414a70"), s.Hex("#ffffff")
 	case mine:
-		return ui.Hex("#232639"), ui.Hex("#ffffff")
+		return s.Hex("#232639"), s.Hex("#ffffff")
 	case dark:
-		return ui.Hex("#202539"), Colors(true).Text
+		return s.Hex("#202539"), Colors(true).Text
 	}
-	return ui.Hex("#e6e9f3"), Colors(false).Text
+	return s.Hex("#e6e9f3"), Colors(false).Text
 }
 
 // ChatBubble is one thing said in the chat.
@@ -58,41 +59,51 @@ type ChatBubble struct {
 }
 
 // RenderChatBubble draws the bubble; the caller fills it.
-func RenderChatBubble(c *ui.Context, key any, b ChatBubble) ui.Element {
-	bg, _ := BubbleColors(c.Theme().Dark, b.Mine)
+func RenderChatBubble(key any, b ChatBubble) ui.Element {
+	bg, _ := BubbleColors(IsDark(), b.Mine)
 	if b.Glass && !b.Mine {
-		bg = c.Theme().Text.Alpha(.08)
+		bg = s.Palette.Text.Alpha(.08)
 	}
+	side := s.Start
+	if b.Mine {
+		side = s.End
+	}
+	return ui.Column().Key(key).Style(s.MinWidth(0), s.MaxWidth(BotBubbleWidth), s.Padding(8, BubblePad), s.Background(bg),
+		s.AlignSelf(side), BubbleCorners(b.Mine, b.After, b.Before))
+}
+
+// BubbleCorners round a bubble, for one that gets another after it while it
+// stands.
+func BubbleCorners(mine, after, before bool) s.Attr {
 	above, below := bubbleRadius, bubbleRadius
-	if b.After {
+	if after {
 		above = bubbleInner
 	}
-	if b.Before {
+	if before {
 		below = bubbleInner
 	}
-	el := ui.Column(c.Key(key)).MinWidth(0).MaxWidth(BotBubbleWidth).Padding(8, BubblePad).Background(bg)
-	if b.Mine {
-		return el.AlignSelf(ui.End).Radius(bubbleRadius, above, below, bubbleRadius)
+	if mine {
+		return s.Radius(bubbleRadius, above, below, bubbleRadius)
 	}
-	return el.AlignSelf(ui.Start).Radius(above, bubbleRadius, bubbleRadius, below)
+	return s.Radius(above, bubbleRadius, bubbleRadius, below)
 }
 
 // InUserBubble draws what stands in the user's bubble, which is dark in both
 // appearances. p is the dark palette the app shows.
-func InUserBubble(c *ui.Context, p Palette, draw func(t *ui.Theme, p Palette)) {
-	t := *DarkThemeLike(c.Theme(), p)
+func InUserBubble(p Palette, draw func(t *ui.Theme, p Palette)) {
+	t := *DarkThemeLike(Theme(), p)
 	_, p.Text = BubbleColors(true, true)
 	t.Text = p.Text
-	ui.Themed(c, &t).MinWidth(0).Background(ui.Transparent).Children(func() { draw(&t, p) })
+	ui.Themed(&t).Style(s.MinWidth(0), s.Background(s.Transparent)).Children(func() { draw(&t, p) })
 }
 
 // RenderSpeaker puts body next to the place for the picture of who speaks: on
 // the left for the bot, on the right for the user. The place stays empty when
 // picture is nil, so that everything one speaker says lines up.
-func RenderSpeaker(c *ui.Context, mine bool, picture, body func()) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(SpeakerGap).AlignItems(ui.Start).Children(func() {
+func RenderSpeaker(mine bool, picture, body func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(SpeakerGap), s.Align(s.Start)).Children(func() {
 		place := func() {
-			ui.Box(c.Key("speaker")).Size(SpeakerSide, SpeakerSide).Shrink(0).Children(func() {
+			ui.Box().Key("speaker").Style(s.Width(SpeakerSide), s.Height(SpeakerSide), s.NoShrink(true)).Children(func() {
 				if picture != nil {
 					picture()
 				}
@@ -101,7 +112,7 @@ func RenderSpeaker(c *ui.Context, mine bool, picture, body func()) {
 		if !mine {
 			place()
 		}
-		ui.Column(c.Key("says")).Grow(1).Basis(0).MinWidth(0).Children(body)
+		ui.Column().Key("says").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(body)
 		if mine {
 			place()
 		}
@@ -109,112 +120,91 @@ func RenderSpeaker(c *ui.Context, mine bool, picture, body func()) {
 }
 
 // PaintUserBubble gives el, which stands alone, the look of what the user said.
-func PaintUserBubble(c *ui.Context, el ui.Element) {
-	bg, _ := BubbleColors(c.Theme().Dark, true)
-	el.MaxWidth(BotBubbleWidth).Padding(8, BubblePad).Radius(bubbleRadius).Background(bg).Border(0, ui.Transparent)
+func PaintUserBubble(el ui.Element) {
+	bg, _ := BubbleColors(IsDark(), true)
+	el.Style(s.MaxWidth(BotBubbleWidth), s.Padding(8, BubblePad), s.Radius(bubbleRadius), s.Background(bg), s.BorderWidth(0), s.BorderColor(s.Transparent))
 }
 
 // RenderBotCard is a raised card in the chat, for what needs more than words.
 // It stands in the middle of the chat, as wide as the chat on the phone.
-func RenderBotCard(c *ui.Context, key any) ui.Element {
-	t := c.Theme()
+func RenderBotCard(key any) ui.Element {
+	t := Theme()
 	p := Colors(t.Dark)
-	shadow := ui.RGBA(23, 25, 38, .05)
+	shadow := s.RGBA(23, 25, 38, .05)
 	if t.Dark {
-		shadow = ui.RGBA(0, 0, 0, .22)
+		shadow = s.RGBA(0, 0, 0, .22)
 	}
-	return ui.Column(c.Key(key)).FillWidth().MaxWidth(BotCardWidth).AlignSelf(ui.Center).MinWidth(0).Radius(17).
-		Background(p.SurfaceRaised).Border(1, p.Border).Shadow(0, 3, 12, 0, shadow).Clip()
+	return ui.Column().Key(key).Style(s.Width(s.Fill), s.MaxWidth(BotCardWidth), s.AlignSelf(s.Center), s.MinWidth(0), s.Radius(17), s.Background(p.SurfaceRaised), s.BorderWidth(1), s.BorderColor(p.Border), s.Shadow(s.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: shadow}), s.Overflow(s.Clip))
 }
 
 // ChatButton is a button in a card of the chat. One per card is primary.
-func ChatButton(c *ui.Context, key any, label string, primary bool) ui.Element {
-	t := c.Theme()
+func ChatButton(key any, label string, primary bool) ui.Element {
+	t := Theme()
 	p := Colors(t.Dark)
 	h, font := float32(32), FontBody
-	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
+	if UsesTouchControls() || IsPhoneWorkspace() {
 		h, font = 38, FontHeading
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, 14).Radius(10).Center().Shrink(0)
-	fill, tone := p.Text.Alpha(.07), p.Text
+	fill, over, down, tone := p.Text.Alpha(.07), p.Text.Alpha(.11), p.Text.Alpha(.14), p.Text
 	if primary {
 		fill, tone = p.Accent, p.AccentOnSolid
+		over, down = fill.Mix(s.Hex("#ffffff"), .10), fill.Mix(s.Hex("#000000"), .12)
 	}
-	switch {
-	case b.Pressed() && primary:
-		fill = fill.Mix(ui.Hex("#000000"), .12)
-	case b.Pressed():
-		fill = p.Text.Alpha(.14)
-	case TouchHover(c, b) && primary:
-		fill = fill.Mix(ui.Hex("#ffffff"), .10)
-	case TouchHover(c, b):
-		fill = p.Text.Alpha(.11)
-	}
-	b.Background(fill)
-	ApplyHoverColorTransition(c, b)
-	ApplyTouchPressScale(c, b, .97, MotionContextDisabled(c))
-	b.Children(func() { ui.Text(c, label).FontSize(font).FontWeight(WeightStrong).TextColor(tone).SingleLine() })
+	b := fills(ui.ButtonBase().Key(key).Label(label), fill, over, down).Style(s.Height(h), s.Padding(0, 14), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	ApplyHoverColorTransition(b)
+	ApplyTouchPressScale(b, .97, false)
+	b.Children(func() {
+		ui.Text(label).Style(s.FontSize(font), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(tone), s.SingleLine(true))
+	})
 	return b
 }
 
-// FadeIn lets el appear softly the first time it is drawn.
-func FadeIn(c *ui.Context, el ui.Element, still bool) { RiseIn(c, el, 0, 0, still) }
+// FadeIn lets el appear softly when it is made.
+func FadeIn(el ui.Element, still bool) { RiseIn(el, 0, 0, still) }
 
-// RiseIn lets el appear softly the first time it is drawn, after wait, from as
-// far below its place.
-func RiseIn(c *ui.Context, el ui.Element, below float32, wait time.Duration, still bool) {
-	if still || c.Instant() {
+// RiseIn lets el appear softly when it is made, after wait, from as far below
+// its place.
+func RiseIn(el ui.Element, below float32, wait time.Duration, still bool) {
+	if still || MotionContextDisabled() {
 		return
 	}
-	if shown := ui.Local(el, "fade-in", func() bool { return false }); !*shown {
-		*shown = true
-		el.Jump("fade-in", 0)
-	}
-	anim := MotionControlAnim(MotionContextMode(c))
+	anim := MotionControlAnim(MotionContextMode())
 	anim.Delay = wait
-	at := el.AnimateTo("fade-in", 1, anim)
-	el.Opacity(max(0, min(at, 1)))
-	if below != 0 && at != 1 {
-		el.Translate(0, below*(1-at))
+	el.Style(ui.LiveOpacity(comes(0, 1, anim)))
+	if below != 0 {
+		el.Style(ui.LivePose(ui.AnimatedPose{Y: comes(below, 0, anim)}))
 	}
+}
+
+// comes is a value that goes from one to another as soon as it is made.
+func comes(from, to float32, anim ui.Animation) *ui.Animated {
+	x := ui.NewAnimated(from, anim)
+	x.Set(to)
+	return x
 }
 
 // PopIn lets a message that has just come grow out of its lower left corner.
-// Only the first drawing decides whether it is new.
-func PopIn(c *ui.Context, el ui.Element, fresh, still bool) {
-	pops := ui.Local(el, "pops", func() bool { return fresh && !still && !c.Instant() })
-	if !*pops {
+func PopIn(el ui.Element, fresh, still bool) {
+	if !fresh || still || MotionContextDisabled() {
 		return
 	}
-	if begun := ui.Local(el, "pop-begun", func() bool { return false }); !*begun {
-		*begun = true
-		el.Jump("pop", 0)
-	}
-	at := el.AnimateTo("pop", 1, ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.CubicBezier(.23, 1, .32, 1)})
-	el.Opacity(max(0, min(at, 1)))
-	if at != 1 {
-		el.TransformOrigin(0, 1).Scale(.85+.15*at, .85+.15*at)
-	}
+	anim := ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.CubicBezier(.23, 1, .32, 1)}
+	el.Style(s.Origin(0, 1), ui.LiveOpacity(comes(0, 1, anim)), ui.LivePose(ui.AnimatedPose{Scale: comes(.85, 1, anim)}))
 }
 
 // ChatPill is something to say with one click, under a message.
-func ChatPill(c *ui.Context, key any, label string) ui.Element {
-	p := Colors(c.Theme().Dark)
+func ChatPill(key any, label string) ui.Element {
+	p := Colors(IsDark())
 	font := FontBody
-	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
+	if UsesTouchControls() || IsPhoneWorkspace() {
 		font = FontHeading
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(font*1.4+14).Padding(6, 13).Radius(17).Center().MinWidth(0).Background(p.SurfaceRaised)
-	tone := p.Text
-	if hot := TouchHover(c, b) || b.Pressed(); hot {
-		b.Border(1, p.Accent)
-		tone = p.AccentOnContainer
-	} else {
-		b.Border(1, p.BorderStrong)
-	}
-	ApplyHoverColorTransition(c, b)
-	ApplyTouchPressScale(c, b, .97, MotionContextDisabled(c))
-	b.Children(func() { ui.Text(c, label).FontSize(font).LineHeight(1.35).TextColor(tone) })
+	hot := s.Of(s.BorderColor(p.Accent), s.TextColor(p.AccentOnContainer))
+	b := ui.ButtonBase().Key(key).Label(label).Style(s.MinHeight(font*1.4+14), s.Padding(6, 13), s.Radius(17), s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0), s.Background(p.SurfaceRaised),
+		s.BorderWidth(1), s.BorderColor(p.BorderStrong), s.TextColor(p.Text), Hovered(hot), s.Pressed(hot))
+	ApplyHoverColorTransition(b)
+	ApplyTouchPressScale(b, .97, false)
+	b.Children(func() { ui.Text(label).Style(s.FontSize(font), s.LineHeight(1.35)) })
 	return b
 }
 
@@ -226,9 +216,10 @@ const (
 
 // RenderTypingDots are the three dots of somebody who is about to say
 // something.
-func RenderTypingDots(c *ui.Context, tone ui.Color, still bool) ui.Element {
-	still = still || c.Instant() || c.WindowHidden()
-	box := ui.Box(c).Size(24, 16).Shrink(0).AccessHidden(true)
+func RenderTypingDots(tone s.Color, still bool) ui.Element {
+	still = still || MotionContextDisabled()
+	hidden := ui.Current().WindowHidden()
+	box := ui.Box().Style(s.Width(24), s.Height(16), s.NoShrink(true)).AccessHidden(true)
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		now := time.Duration(pt.Now().UnixNano())
 		for i := range 3 {
@@ -245,10 +236,11 @@ func RenderTypingDots(c *ui.Context, tone ui.Color, still bool) ui.Element {
 			}
 			pt.Fill(ui.Rect{X: r.X + float32(i)*9, Y: r.Y + r.H/2 - 3 - up, W: 6, H: 6}, tone.Alpha(.4+.5*lift), 3)
 		}
-		if !still {
-			pt.After(typingFrame)
+		if !still && !hidden.Peek() {
+			pt.RepaintAfter(typingFrame)
 		}
 	})
+	repaintOn(box, hidden.Get)
 	return box
 }
 
@@ -256,13 +248,13 @@ func RenderTypingDots(c *ui.Context, tone ui.Color, still bool) ui.Element {
 const ReactionDrop = float32(12)
 
 // RenderBubbleQuote is the message a bubble answers, one line above its text.
-func RenderBubbleQuote(c *ui.Context, text string, tone ui.Color) {
+func RenderBubbleQuote(text string, tone s.Color) {
 	if text == "" {
 		return
 	}
-	ui.Row(c.Key("bubble-quote")).MinWidth(0).Gap(7).Margin(0, 0, 5, 0).AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(2.5).Radius(2).Shrink(0).Background(tone.Alpha(.45))
-		ui.Text(c, text).FontSize(FontLabel).LineHeight(1.4).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+	ui.Row().Key("bubble-quote").Style(s.MinWidth(0), s.Gap(7), s.Margin(0, 0, 5, 0), s.Align(s.Stretch)).Children(func() {
+		ui.Box().Style(s.Width(2.5), s.Radius(2), s.NoShrink(true), s.Background(tone.Alpha(.45)))
+		ui.Text(text).Style(s.FontSize(FontLabel), s.LineHeight(1.4), s.TextColor(tone), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 	})
 }
 
@@ -281,29 +273,26 @@ type Reactions struct {
 func (r Reactions) Empty() bool { return r.Theirs == "" && len(r.Mine) == 0 }
 
 // RenderReactions puts the emoji on the corner of the bubble it is drawn in.
-func RenderReactions(c *ui.Context, p Palette, r Reactions) {
+func RenderReactions(p Palette, r Reactions) {
 	if r.Empty() {
 		return
 	}
-	_, _, _, _, _, _, _, raised := SettingsSurfacesFor(c.Theme())
-	row := ui.Row(c.Key("reaction")).Absolute().Bottom(-ReactionDrop).Height(24).Padding(0, 5).Radius(12).AlignItems(ui.Center).
-		Background(raised).Border(1, p.Border)
+	_, _, _, _, _, _, _, raised := SettingsSurfacesFor(Theme())
+	row := ui.Row().Key("reaction").Style(s.Position(s.Absolute), s.Bottom(-ReactionDrop), s.Height(24), s.Padding(0, 5), s.Radius(12), s.Align(s.Center), s.Background(raised), s.BorderWidth(1), s.BorderColor(p.Border))
 	if r.Right {
-		row.Right(-8)
+		row.Style(s.Right(-8))
 	} else {
-		row.Left(-8)
+		row.Style(s.Left(-8))
 	}
 	row.Children(func() {
 		if r.Theirs != "" {
-			ui.Row(c.Key("theirs")).Height(20).Padding(0, 2).Center().Children(func() { ui.Text(c, r.Theirs).FontSize(FontCaption).SingleLine() })
+			ui.Row().Key("theirs").Style(s.Height(20), s.Padding(0, 2), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Text(r.Theirs).Style(s.FontSize(FontCaption), s.SingleLine(true)) })
 		}
 		for _, e := range r.Mine {
-			b := ui.ButtonBase(c.Key("mine-"+e)).Height(20).Padding(0, 2).Radius(10).Center().Label(r.RemoveLabel(e)).Tooltip(r.RemoveLabel(e))
-			if TouchHover(c, b) || b.Pressed() {
-				b.Background(p.Hover)
-			}
-			b.Children(func() { ui.Text(c, e).FontSize(FontCaption).SingleLine() })
-			BindTouchClick(c, b, func() { r.Remove(e) })
+			b := ui.ButtonBase().Key("mine-"+e).Style(s.Height(20), s.Padding(0, 2), s.Radius(10), s.Align(s.Center), s.Justify(s.Center)).Label(r.RemoveLabel(e)).Tooltip(r.RemoveLabel(e))
+			b.Style(Hovered(s.Background(p.Hover)), s.Pressed(s.Background(p.Hover)))
+			b.Children(func() { ui.Text(e).Style(s.FontSize(FontCaption), s.SingleLine(true)) })
+			BindTouchClick(b, func() { r.Remove(e) })
 		}
 	})
 }
@@ -318,33 +307,26 @@ type ReactionPicker struct {
 	Pick  func(emoji string, on bool)
 }
 
-func (r ReactionPicker) Render(c *ui.Context, p Palette, still bool) {
-	ui.Row(c.Key("reaction-picker")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+func (r ReactionPicker) Render(p Palette, still bool) {
+	mode := MotionContextMode()
+	still = still || MotionContextDisabled()
+	ui.Row().Key("reaction-picker").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 		for _, e := range r.Emoji {
 			on := slices.Contains(r.On, e)
-			b := ui.ButtonBase(c.Key("pick-"+e)).Size(r.Side, r.Side).Radius(r.Side / 2).Center().Label(r.Label(e, on)).AccessSelected(on)
-			hovered := TouchHover(c, b)
-			if hovered || on {
-				b.Background(p.Hover)
-			}
-			scale := float32(1)
-			switch {
-			case b.Pressed():
-				scale = .95
-			case hovered:
-				scale = 1.2
+			b := ui.ButtonBase().Key("pick-"+e).Style(s.Width(r.Side), s.Height(r.Side), s.Radius(r.Side/2), s.Align(s.Center), s.Justify(s.Center), Hovered(s.Background(p.Hover))).Label(r.Label(e, on)).AccessSelected(on).Group()
+			if on {
+				b.Style(s.Background(p.Hover))
 			}
 			b.Children(func() {
-				face := ui.Box(c).Center()
+				face := ui.Text(e).Style(s.FontSize(FontHeading), s.SingleLine(true), s.GroupPressed(s.Scale(.95)))
+				if !HasTouchPointer() {
+					face.Style(s.GroupHover(s.Scale(1.2)))
+				}
 				if !still {
-					scale = face.AnimateTo("scale", scale, MotionMicroAnim(MotionContextMode(c)))
+					face.Style(ui.Animate(&ui.Transition{Animation: MotionMicroAnim(mode), Pose: true}))
 				}
-				if scale != 1 {
-					face.TransformOrigin(.5, .5).Scale(scale, scale)
-				}
-				face.Children(func() { ui.Text(c, e).FontSize(FontHeading).SingleLine() })
 			})
-			BindTouchClick(c, b, func() { r.Pick(e, on) })
+			BindTouchClick(b, func() { r.Pick(e, on) })
 		}
 	})
 }

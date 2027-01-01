@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -218,106 +220,84 @@ func (ctl *Controller) keepRun(tx locales.Messages, e *agentchat.FlowEntry, f *a
 // run back.
 func (b *board) pastShows() bool { return b.past != nil && b.node(b.sel) == nil && b.card == nil }
 
-// pastPanel is the list of versions at the right over the canvas, where the
-// panel of a node stands.
-func (d *pen) pastPanel(c *ui.Context, b *board) {
-	if !b.pastShows() || b.rect.W < panelW+120 {
-		return
-	}
-	panel := d.float(ui.Column(c.Key("past")).Absolute().Right(14).Top(14).Width(panelW).MaxHeight(max(160, b.rect.H-28)).Radius(13).Clip()).Label(d.tx.FlowVersions())
-	// Escape shuts the list wherever the caret is. A menu or a sheet over
-	// the canvas takes the key first.
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { d.ctl.shutPast(b) })
-	panel.Children(func() { d.pastBody(c, b, max(120, b.rect.H-28-120)) })
-}
-
-// pastSheet is the same list as a sheet, where the canvas has no room for a
-// panel: on a phone, and in a window too narrow for one.
-func (d *pen) pastSheet(c *ui.Context, b *board) {
-	open := b.pastShows() && (d.phone || b.rect.W < panelW+120)
-	shut := func() { d.ctl.shutPast(b) }
-	d.dialog(c, "flow-past", &open, 440, shut, func(maxH float32) {
-		if b.past == nil {
-			return
-		}
-		d.pastBody(c, b, max(160, maxH-130))
-	})
-	if !open && b.pastShows() && (d.phone || b.rect.W < panelW+120) {
-		shut()
-	}
+// pastAside is the list of versions beside the canvas.
+func (d *pen) pastAside(b *board) aside {
+	return aside{key: "flow-past", title: d.tx.FlowVersions(), shows: b.pastShows, shut: func() { d.ctl.shutPast(b) }, panel: 120, sheet: 130, body: func(room func() float32) {
+		live.From(func() *past { return b.past }, func(p *past) {
+			if p != nil {
+				d.pastBody(b, p, room)
+			}
+		})
+	}}
 }
 
 // pastBody is the list: every version with what it changed and when, the
 // one that is looked at marked, and under them the button that brings it
 // back.
-func (d *pen) pastBody(c *ui.Context, b *board, room float32) {
-	ctl, p := d.ctl, b.past
-	t, known := ctl.flows().Template(b.key.server, b.key.template)
-	// The list follows the Workflow: a change made meanwhile is a version
-	// too.
-	if known && !p.reading && p.err == "" && len(p.list) > 0 && p.list[0].Version != t.Version && !b.ed.sending && !b.ed.stale {
-		ctl.readPast(b)
-	}
-	ui.Row(c.Key("head")).FillWidth().Padding(14, 10, 6, 16).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		d.line(c, d.tx.FlowVersions(), kit.FontHeading, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-		d.iconButton(c, "close", crossIcon, 24, 10, d.tx.FlowPanelClose(), d.tones.Secondary).AutoFocus().OnClick(func() { ctl.shutPast(b) })
+func (d *pen) pastBody(b *board, p *past, room func() float32) {
+	ctl := d.ctl
+	live.Sync(func() {
+		// The list follows the Workflow: a change made meanwhile is a version
+		// too.
+		t, known := ctl.flows().Template(b.key.server, b.key.template)
+		if known && b.past == p && !p.reading && p.err == "" && len(p.list) > 0 && p.list[0].Version != t.Version && !b.ed.sending && !b.ed.stale {
+			ctl.readPast(b)
+		}
 	})
-	hint := d.tx.FlowVersionHint()
-	if p.at != 0 {
-		hint = d.tx.FlowVersionLooking(p.at)
+	d.asideHead(d.tx.FlowVersions(), func() { ctl.shutPast(b) })
+	d.text(live.Of(func() string {
+		if p.at != 0 {
+			return d.tx.FlowVersionLooking(p.at)
+		}
+		return d.tx.FlowVersionHint()
+	}), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.Margin(0, 16, 8, 16), s.LineHeight(1.4), stays)
+	type versions struct {
+		list []agentproto.FlowTemplate
+		err  string
 	}
-	d.text(c, hint, kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Margin(0, 16, 8, 16).LineHeight(1.4).Shrink(0)
-	switch {
-	case p.err != "":
-		d.text(c, p.err, kit.FontLabel, kit.WeightRegular, d.p.Danger).Margin(0, 16, 14, 16).LineHeight(1.4)
-	case len(p.list) == 0:
-		ui.Box(c.Key("wait")).FillWidth().Height(44).Shrink(0)
-	default:
-		ui.Scroll(c.Key("list")).FillWidth().MaxHeight(room).Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(0, 8, 8, 8).Gap(1).Children(func() {
-				for i, v := range p.list {
-					d.pastRow(c, b, v, i == 0)
+	live.From(func() versions { return versions{p.list, p.err} }, func(now versions) {
+		switch {
+		case now.err != "":
+			d.text(now.err, kit.FontLabel, kit.WeightRegular, d.p.Danger).Style(s.Margin(0, 16, 14, 16), s.LineHeight(1.4))
+		case len(now.list) == 0:
+			ui.Box().Style(wide, s.Height(44), stays)
+		default:
+			d.asideList(room, 8, 1, func() {
+				for i, v := range now.list {
+					d.pastRow(b, p, v, i == 0)
 				}
 			})
+		}
+	})
+	live.Show(func() bool { return p.at != 0 }, func() {
+		d.rule()
+		ui.Row().Style(wide, s.Padding(10, 12, 12, 12), s.Justify(s.End), stays).Children(func() {
+			kit.PageSolidButton("bring-back", d.p, d.tx.FlowVersionBack(), 28, kit.FontLabel, false).
+				Disabled(live.Of(func() bool { return !ctl.flows().Connected(b.key.server) })).OnClick(func() { ctl.bringBack(b, d.tx) })
 		})
-	}
-	if p.at == 0 {
-		return
-	}
-	d.rule(c, "past-line")
-	ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 12, 12).Justify(ui.End).Shrink(0).Children(func() {
-		kit.PageSolidButton(c, "bring-back", d.p, d.tx.FlowVersionBack(), 28, kit.FontLabel, false).
-			Disabled(!ctl.flows().Connected(b.key.server)).OnClick(func() { ctl.bringBack(b, d.tx) })
 	})
 }
 
 // pastRow is one version: its number, when it was made, and what it
 // changed.
-func (d *pen) pastRow(c *ui.Context, b *board, v agentproto.FlowTemplate, newest bool) {
-	p := b.past
-	picked := p.at == v.Version || newest && p.at == 0
+func (d *pen) pastRow(b *board, p *past, v agentproto.FlowTemplate, newest bool) {
 	name := d.tx.FlowVersionN(v.Version)
-	row := ui.ButtonBase(c.Key(v.Version)).FillWidth().Column().Padding(7, 9).Radius(8).Gap(2).AlignItems(ui.Stretch).KeepFocus().FocusRing(false).Label(name)
-	switch {
-	case picked:
-		row.Background(d.p.Text.Alpha(.07))
-	case kit.TouchHover(c, row):
-		row.Background(d.p.Hover)
-	}
-	row.OnClick(func() { d.ctl.lookAt(b, d.tx, v.Version) })
-	row.Children(func() {
-		ui.Row(c.Key("top")).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			d.line(c, name, kit.FontLabel, kit.WeightMedium, d.p.Text).Shrink(0)
+	picked := live.Of(func() bool { return p.at == v.Version || newest && p.at == 0 })
+	ui.ButtonBase().Key(v.Version).Style(wide, s.Direction(s.Vertical), s.Padding(7, 9), s.Radius(8), s.Gap(2), s.Align(s.Stretch),
+		s.When(func() bool { return !picked() }, kit.Hovered(s.Background(d.p.Hover))), s.When(picked, s.Background(d.p.Text.Alpha(.07)))).
+		KeepFocus().FocusRing(false).Label(name).AccessSelected(picked).OnClick(func() { d.ctl.lookAt(b, d.tx, v.Version) }).Children(func() {
+		ui.Row().Style(wide, s.Gap(7), middle).Children(func() {
+			d.line(name, kit.FontLabel, kit.WeightMedium, d.p.Text).Style(stays)
 			if newest {
-				ui.Box(c.Key("now")).Height(16).Padding(0, 6).Radius(8).Center().Shrink(0).Background(d.p.Text.Alpha(.08)).Children(func() {
-					d.line(c, d.tx.FlowVersionNow(), kit.FontCaption, kit.WeightMedium, d.tones.Secondary)
+				ui.Box().Style(s.Height(16), s.Padding(0, 6), s.Radius(8), centre, stays, s.Background(d.p.Text.Alpha(.08))).Children(func() {
+					d.line(d.tx.FlowVersionNow(), kit.FontCaption, kit.WeightMedium, d.tones.Secondary)
 				})
 			}
-			ui.Spacer(c)
-			d.line(c, d.ago(v.ChangedAtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+			ui.Spacer()
+			d.line(d.age(v.ChangedAtMs), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
 		})
 		if words := changedSay(d.tx, v.Changed); words != "" {
-			d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+			d.line(words, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
 		}
 	})
 }

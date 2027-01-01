@@ -318,7 +318,7 @@ func TestSlashWorkflowPutsAWorkflowOn(t *testing.T) {
 		t.Fatalf("/workflow is %+v", cmd)
 	}
 	pv := &PaneView{}
-	cmd.run(ctrl, nil, AgentComposerTriggerArgs{Blk: blk, Pv: pv, Tx: tx})
+	cmd.run(ctrl, AgentComposerTriggerArgs{Blk: blk, Pv: pv, Tx: tx})
 	if !pv.Flow.On {
 		t.Fatal("choosing /workflow does not put the Workflow on")
 	}

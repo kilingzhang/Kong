@@ -9,6 +9,7 @@ import (
 	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func TestTrayResourceReadings(t *testing.T) {
@@ -60,6 +61,7 @@ func TestTrayPanelResourceReadout(t *testing.T) {
 	}
 	ctl.TrayPanel.resources.readout.server = trayProcessReadout{}
 	host.language = "zh-Hans"
+	live.Changed()
 	tt.Frame()
 	if tt.HasText("125.7%") || tt.HasText("83.1 MB") || !tt.HasText("–") || !tt.HasText("资源占用") || !tt.HasText("内存") {
 		t.Fatalf("missing localized unavailable state in %v", tt.Texts())

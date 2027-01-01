@@ -58,7 +58,7 @@ func TestWordsInTheChatAnswerItsRun(t *testing.T) {
 
 	const words = "The dark theme too, please"
 	pane := focusedPane(a)
-	pane.CompFocus.ComposerHandle.Focus()
+	pane.FocusComposer()
 	settleTasks(tt)
 	tt.Type(words)
 	waitTasks(t, tt, "what the words do", func() bool { return tt.HasText(tx.FlowSaysAsk(tx.FlowWordPlan())) })
@@ -111,7 +111,7 @@ func TestReturnBeforeTheWordsAreRead(t *testing.T) {
 	h.finish(t, run.ID, "Two items.")
 	waitTasks(t, tt, "the question", func() bool { return flowButtonShows(tt, tx.FlowYesPlan()) })
 	pane := focusedPane(a)
-	pane.CompFocus.ComposerHandle.Focus()
+	pane.FocusComposer()
 	settleTasks(tt)
 
 	tt.Type("The dark theme too")
@@ -146,7 +146,7 @@ func TestAutoPicksTheWorkflow(t *testing.T) {
 	a.chatCtrl().HandleAgentServerEvent("agent_flow_shelf_changed", []byte("{}"))
 	settleTasks(tt)
 	pane := focusedPane(a)
-	if pane.CompFocus.ComposerHandle.Focus(); flowButtonShows(tt, tx.FlowTitle()) {
+	if pane.FocusComposer(); flowButtonShows(tt, tx.FlowTitle()) {
 		clickNamed(t, tt, ui.RoleButton, tx.FlowTitle())
 	}
 	waitTasks(t, tt, "the Workflow in the message box", func() bool { return pane.Flow.On && tt.HasText(tx.FlowAutoPlaceholder()) })

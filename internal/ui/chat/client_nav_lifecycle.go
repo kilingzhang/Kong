@@ -9,7 +9,6 @@ import (
 	"kong/internal/cosmos"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -299,7 +298,7 @@ func (a *Controller) ApplyNavEntry(e WorkspaceNavEntry) {
 			}
 			a.Host.OpenFilePreviewFromBlock("", e.FileProjectRoot, kit.FilePreviewTarget{
 				ServerID:          e.FileServerID,
-				Path:              a.Host.Msg().AgentTurnDiffTitle(),
+				Path:              a.Host.Tx().AgentTurnDiffTitle(),
 				Diff:              diff,
 				DiffKind:          "update",
 				PreferDiff:        true,
@@ -410,7 +409,7 @@ func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlock
 		pv.paneAbout = paneAbout{Issue: &ref, ApartDraft: true}
 		a.SwitchChatBlockToDraft(blk, projectID)
 		pv.TargetProjectID = projectID
-		pv.CompFocus.ComposerHandle.Focus()
+		pv.FocusComposer()
 		a.Host.InvalidateAllWindows()
 	} else if blk = a.startDraft(projectID, "", paneAbout{Issue: &ref, ApartDraft: true}); blk == nil {
 		return
@@ -509,7 +508,7 @@ func (a *Controller) startDraft(projectID, bindBlockID string, about paneAbout) 
 	a.Host.EnterPhoneThreadView()
 	a.RecordWorkspaceNav()
 	a.SyncAgentAttachments()
-	pv.CompFocus.ComposerHandle.Focus()
+	pv.FocusComposer()
 	a.Host.InvalidateAllWindows()
 	return blk
 }
@@ -553,9 +552,9 @@ func (a *Controller) HandleAgentTitleEvent(ev agentproto.TitleEvent) {
 		a.Host.CloseToastID(AgentTitleRegenToastID)
 		switch ev.Status {
 		case agentproto.TitleStatusFailed:
-			a.Host.QueueToast("error", a.Host.Msg().NotifStatusError(), ev.Error)
+			a.Host.QueueToast("error", a.Host.Tx().NotifStatusError(), ev.Error)
 		case agentproto.TitleStatusUnchanged:
-			a.Host.QueueToast("info", a.Host.Msg().AgentTitleUnchangedToast(), "")
+			a.Host.QueueToast("info", a.Host.Tx().AgentTitleUnchangedToast(), "")
 		}
 	}
 	if a.Host.RuntimeReady() {
@@ -586,7 +585,7 @@ func (a *Controller) AgentRegenerateSessionTitle(sessionID string) {
 		return
 	}
 	// The sample can take a while to start, so confirm the click right away.
-	a.Host.QueueToastID(AgentTitleRegenToastID, "info", a.Host.Msg().AgentRegeneratingTitle(), "", 60*time.Second)
+	a.Host.QueueToastID(AgentTitleRegenToastID, "info", a.Host.Tx().AgentRegeneratingTitle(), "", 60*time.Second)
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
@@ -670,7 +669,7 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 			pane.PickerUI.ModelOverride = model
 			pane.PickerUI.EffortOverride = effort
 			pane.PickerUI.SandboxOverride = sandboxMode
-			pane.CompFocus.ComposerHandle.Focus()
+			pane.FocusComposer()
 			if win := a.Host.EnsureLayout().WindowContainingBlock(blockID); win != nil &&
 				a.State.PaletteNav.NavIndex >= 0 && a.State.PaletteNav.NavIndex < len(a.State.PaletteNav.NavHistory) &&
 				a.State.PaletteNav.NavHistory[a.State.PaletteNav.NavIndex].Kind == "draft" &&
@@ -799,9 +798,7 @@ func (a *Controller) ApplyBoundAtomicTurnStart(sv *SessionView, pv *PaneView, re
 			if pinKey != "" && req.BlockID != "" {
 				a.armChatPanePinTop(req.BlockID, sessID, pinKey)
 			} else {
-				pv.Creating.PinnedBottom = true
-				pv.ScrollAnchor.HoldScrollFrames = 0
-				pv.Scroll.Y = math.MaxFloat32
+				pv.showNewest()
 			}
 		}
 	} else {

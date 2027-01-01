@@ -43,13 +43,12 @@ func newBotsDesktopTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locale
 	desktop := true
 	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.wsCtrl().EnsureLayout()
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.wsCtrl().UpdateViewportProfile(c)
-		a.view(c)
-	}, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	view, atNextFrame := startsLater(a.inWindow())
+	tt := ui.NewTesterWith(view, 1280, 820, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.SetWindowActive(true)
-	return a, gw, tt, a.msg()
+	atNextFrame()
+	return a, gw, tt, a.tx()
 }
 
 // testAssistant is the primary bot the desktop and phone tests seed.
@@ -70,7 +69,7 @@ func testRoutines() []agentproto.BotRoutineView {
 	}
 }
 
-func clickNamed(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func clickNamed(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	clickAccessCenter(t, tt, role, name)
 	tt.Frame()
@@ -177,7 +176,7 @@ func TestDesktopBotChatReadsAsAConversation(t *testing.T) {
 		}
 	}
 	// What came from a routine stands under its name, once per run worth telling.
-	if n := countTestText(tt, "Morning brief"); n != 4 { // a line and its label, twice
+	if n := countTestText(tt, "Morning brief"); n != 2 {
 		t.Fatalf("two runs had something to say, the routine's name shows %d times; texts=%v", n, tt.Texts())
 	}
 	for _, hidden := range []string{"Look at my sessions and tell me what changed.", "Reported t1.", "Reported t2.", "git log t1", "git log t2", "bot_report"} {
@@ -220,7 +219,7 @@ func TestDesktopBotChatLiveRun(t *testing.T) {
 	if msg, ok := tt.Find("Two PRs merged overnight."); !ok || msg.Y < 40 {
 		t.Fatalf("a running routine should leave the last message in view, got %+v", msg)
 	}
-	if n := countTestText(tt, tx.BotsStateWorking()); n != 2 { // its label and its text
+	if n := countTestText(tt, tx.BotsStateWorking()); n != 1 {
 		t.Fatalf("the chat says Working %d times; texts=%v", n, tt.Texts())
 	}
 	snapshotBothSchemes(t, a, tt, "desktop-bot-chat-live")
@@ -278,7 +277,7 @@ func TestDesktopImportMemoryReachesThePrimaryBotsChat(t *testing.T) {
 	})
 	tt.Frame()
 	tt.Frame()
-	tt.SetSize(1280, 1100)
+	tt.Resize(1280, 1100)
 	a.settingsCtrl().Navigate(settingsui.CategoryIndex("bots"))
 	a.settingsCtrl().OpenInWindow()
 	for range 4 {
@@ -286,7 +285,7 @@ func TestDesktopImportMemoryReachesThePrimaryBotsChat(t *testing.T) {
 	}
 	snapshotBothSchemes(t, a, tt, "desktop-settings-bots")
 	// Import memory is the last card of the page.
-	tt.Wheel(760, 620, 0, 4000)
+	tt.Wheel(ui.Point{X: 760, Y: 620}, 0, 4000, false, 0)
 	for range 40 {
 		tt.Frame()
 	}
@@ -297,7 +296,7 @@ func TestDesktopImportMemoryReachesThePrimaryBotsChat(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing the answer box; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
 	tt.Type("Lives in Shanghai.")
 	tt.Frame()
 	clickNamed(t, tt, ui.RoleButton, tx.BotsImportMemoryAdd())
@@ -485,7 +484,7 @@ func TestDesktopBotChatComposerTalksToTheBot(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing the composer placeholder; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(inBounds.X+16, inBounds.Y+inBounds.H/2)
+	tt.ClickAt(ui.Point{X: inBounds.X + 16, Y: inBounds.Y + inBounds.H/2})
 	tt.Frame()
 	tt.Type("Also skip weekends")
 	tt.Frame()
@@ -669,10 +668,10 @@ func TestFailedBotTurnShowsItsErrorInView(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	retry, ok := tt.Find(tx.AgentRetryAction())
 	if !ok || retry.Y+retry.H > vp.Y+vp.H {
-		t.Fatalf("the error is out of view: %+v in %+v, pin %q, bottom %v, y %.0f of %.0f", retry, vp, pv.ScrollAnchor.PinnedTopStageKey, pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+		t.Fatalf("the error is out of view: %+v in %+v, held %q, follows %v, y %.0f of %.0f", retry, vp, pv.Reading.Held, pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bots-failed-turn", tt)
 }

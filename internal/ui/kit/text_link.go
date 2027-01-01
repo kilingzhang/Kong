@@ -8,8 +8,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/markdown"
-
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 )
@@ -110,13 +108,16 @@ func sameUNCHost(root, path string) bool {
 	return matchesUNCProjectHost(root, host)
 }
 
+// TextSpan is a part of a text, in bytes.
+type TextSpan struct{ Start, End int }
+
 // ScanTextPaths finds what may be a path or a local server address in prose.
 // Each group reads the same word in order of preference, since a path written
 // against Chinese text ("日志在~/a.log里") has no space to end it; the first
 // reading that resolves is the link. No reading ever stops short inside a
 // path, which would link a parent folder in place of what was written.
-func ScanTextPaths(text string) [][]markdown.TextSpan {
-	var groups [][]markdown.TextSpan
+func ScanTextPaths(text string) [][]TextSpan {
+	var groups [][]TextSpan
 	start := -1
 	flush := func(end int) {
 		if start < 0 {
@@ -149,13 +150,13 @@ const maxTaskDevice = 64
 // "T-128 · dev-remote". A device's name can hold spaces, and Chinese is written
 // right after it, so each place has a reading for every end the name can have,
 // the longest first.
-func ScanTextTasks(text string) [][]markdown.TextSpan {
-	var groups [][]markdown.TextSpan
+func ScanTextTasks(text string) [][]TextSpan {
+	var groups [][]TextSpan
 	for _, at := range taskNameStartRE.FindAllStringIndex(text, -1) {
 		if !agentproto.TaskNameCanFollow(text[:at[0]]) {
 			continue // part of a longer name, a path, or a file
 		}
-		var group []markdown.TextSpan
+		var group []TextSpan
 		end := at[1]
 		for range maxTaskDevice {
 			r, size := utf8.DecodeRuneInString(text[end:])
@@ -163,7 +164,7 @@ func ScanTextTasks(text string) [][]markdown.TextSpan {
 				break
 			}
 			if end += size; !unicode.IsSpace(r) && endsName(text[:end], text[end:]) {
-				group = append(group, markdown.TextSpan{Start: at[0], End: end})
+				group = append(group, TextSpan{Start: at[0], End: end})
 			}
 		}
 		if slices.Reverse(group); len(group) > 0 {
@@ -228,14 +229,14 @@ func trimWord(text string, a, b int) (int, int, bool) {
 
 var endsInFileNameRE = regexp.MustCompile(`\.[A-Za-z0-9]{1,10}(:\d+(-\d+|:\d+)?)?$`)
 
-func pathReadings(text string, from, to int) []markdown.TextSpan {
+func pathReadings(text string, from, to int) []TextSpan {
 	a, b, ok := trimWord(text, from, to)
 	if !ok {
 		return nil
 	}
-	var group []markdown.TextSpan
+	var group []TextSpan
 	add := func(x, y int) {
-		if s := (markdown.TextSpan{Start: x, End: y}); x < y && looksLikePath(text[x:y]) && !slices.Contains(group, s) {
+		if s := (TextSpan{Start: x, End: y}); x < y && looksLikePath(text[x:y]) && !slices.Contains(group, s) {
 			group = append(group, s)
 		}
 	}

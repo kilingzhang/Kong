@@ -33,3 +33,7 @@ func (g *Manager) QualifyReply(serverID string, raw json.RawMessage) json.RawMes
 func (g *Manager) OnServerBootstrap(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
 	g.onServerBootstrap(g.srv.Gen, cli, boot)
 }
+
+// ServerStreamBack is what the window does when the events stream of its own
+// computer's server opens again with everything it missed.
+func (g *Manager) ServerStreamBack() { g.onServerStreamUp() }

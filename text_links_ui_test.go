@@ -112,9 +112,7 @@ func TestTranscriptLinksAddressesFilesAndFolders(t *testing.T) {
 	}
 	click := func(text string) {
 		t.Helper()
-		if err := tt.Click(text); err != nil {
-			t.Fatalf("click %q: %v (texts=%q)", text, err, tt.Texts())
-		}
+		pressLink(t, tt, text)
 		tt.Frame()
 		tt.Frame()
 	}
@@ -274,6 +272,6 @@ func TestWebLinkOpensInTheDefaultBrowserWithAKeyHeld(t *testing.T) {
 	}
 	do(tt.RightClick("MR 1313"))
 	tt.Frame()
-	do(tt.ChooseMenuItem(a.msg().RpBrowserOpenExternal()))
+	do(tt.ChooseMenuItem(a.tx().RpBrowserOpenExternal()))
 	opened("menu", n+1, false)
 }

@@ -20,12 +20,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -791,24 +793,24 @@ func (a *fakeApp) ModelWords(_ string, who agentproto.FlowAgent) string {
 
 // RenderAgentFields reads every field the app's picker reads, and a press on
 // it picks Codex with nothing else, as the user would in the picker.
-func (a *fakeApp) RenderAgentFields(c *ui.Context, _ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+func (a *fakeApp) RenderAgentFields(_ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
 	words, name := strings.TrimSpace(kit.EngineName(*o.Engine)+" "+*o.Model+" "+*o.Effort+" "+*o.ServiceTier), "agent-fields"
 	if o.RuntimeMode != nil {
 		words = strings.TrimSpace(words + " " + *o.RuntimeMode)
 	} else {
 		name = o.Key
 	}
-	ui.ButtonBase(c.Key(name)).Label(name).OnClick(func() {
+	ui.ButtonBase().Key(name).Label(name).OnClick(func() {
 		*o.Engine, *o.Model, *o.Effort, *o.ServiceTier = agentproto.EngineCodex, "", "", ""
 		if o.Picker != nil {
 			o.Picker.Open = a.picking
 		}
-	}).Children(func() { ui.Text(c, words).FontSize(kit.FontBody) })
+	}).Children(func() { ui.Text(words).Style(style.FontSize(kit.FontBody)) })
 }
-func (a *fakeApp) AttachMenu(_ *ui.Context, _ kit.Palette, btn ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+func (a *fakeApp) AttachMenu(_ kit.Palette, btn ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	a.menus[key] = build
 }
-func (a *fakeApp) AttachContextMenu(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+func (a *fakeApp) AttachContextMenu(_ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	a.menus["press:"+key] = build
 }
 
@@ -865,21 +867,8 @@ func (a *fakeApp) Motion() int {
 	return int(kit.MotionOff)
 }
 func (a *fakeApp) MonoFontFamily() string { return "" }
-func (a *fakeApp) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, w float32) (bool, float32) {
-	if winW, winH := c.Size(); winW < 600 {
-		backdrop.AlignItems(ui.Center).Justify(ui.End)
-		panel.Width(winW)
-		return true, winH - 60
-	}
-	backdrop.Center()
-	panel.Width(w)
-	return false, 640
-}
-func (a *fakeApp) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, o kit.AdaptiveDialogPanelOpts) {
-	panel.Radius(o.DesktopRadius).Border(1, o.BorderColor).Padding(o.TopPad, o.HorizPad, o.BottomPad, o.HorizPad)
-}
-func (a *fakeApp) RenderText(c *ui.Context, source string, tone ui.Color) {
-	ui.Text(c, source).FontSize(kit.FontBody).LineHeight(1.5).TextColor(tone)
+func (a *fakeApp) RenderText(source string, tone style.Color) {
+	ui.Text(source).Style(style.FontSize(kit.FontBody), style.LineHeight(1.5), style.TextColor(tone))
 }
 func (a *fakeApp) Picture(ref PictureRef) kit.Picture {
 	if a.hidden[ref.Path] {
@@ -920,10 +909,6 @@ func samplePicture(w, h int) ui.ImageSource {
 	_ = png.Encode(&out, img)
 	src, _ := ui.DecodeImage(out.Bytes())
 	return src
-}
-
-func (a *fakeApp) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
 }
 
 // moved has a run go on at its home after its script changed, and tells the
@@ -992,7 +977,7 @@ func (s *screen) line(label string) {
 	s.t.Helper()
 	for _, n := range s.menuItems() {
 		if n.Name == label && !n.Disabled {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			s.settle()
 			return
 		}
@@ -1043,7 +1028,7 @@ func (s *screen) rightPress(name string) (x, y float32) {
 	s.t.Helper()
 	b := s.inRow(name)
 	x, y = b.X+40, b.Y+b.H/2
-	s.RightClickAt(x, y)
+	s.RightClickAt(ui.Point{X: x, Y: y})
 	s.settle()
 	return x, y
 }
@@ -1053,9 +1038,9 @@ func (s *screen) rightPress(name string) (x, y float32) {
 func (s *screen) pressMore(name string) {
 	s.t.Helper()
 	b := s.inRow(name)
-	s.Move(b.X+30, b.Y+b.H/2)
+	s.MoveTo(ui.Point{X: b.X + 30, Y: b.Y + b.H/2})
 	s.settle()
-	s.ClickAt(b.X+b.W-16, b.Y+13)
+	s.ClickAt(ui.Point{X: b.X + b.W - 16, Y: b.Y + 13})
 	s.settle()
 }
 
@@ -1111,9 +1096,9 @@ func (s *screen) writeAt(name string, i int, text string) {
 	if i >= len(at) {
 		s.t.Fatalf("%d fields named %q, texts=%q", len(at), name, s.Texts())
 	}
-	s.ClickAt(at[i].X+at[i].W/2, at[i].Y+at[i].H/2)
+	s.ClickAt(ui.Point{X: at[i].X + at[i].W/2, Y: at[i].Y + at[i].H/2})
 	s.settle()
-	s.Key(ui.Super, ui.KeyA)
+	s.Key(ui.Cmd, ui.KeyA)
 	if text == "" {
 		s.Key(0, ui.KeyBackspace)
 	} else {
@@ -1125,7 +1110,31 @@ func (s *screen) writeAt(name string, i int, text string) {
 // resize gives the window another size.
 func (s *screen) resize(w, h int) {
 	s.w, s.h = w, h
-	s.SetSize(w, h)
+	s.Resize(float32(w), float32(h))
+}
+
+// draw draws a view in the window, made anew as the app's is once its look is
+// another.
+func (s *screen) draw(p ui.Preferences, view func(th *ui.Theme, p kit.Palette)) {
+	s.Tester = ui.NewTesterWith(func() {
+		kit.InLook(nil, func() {
+			th := kit.Theme()
+			view(th, kit.Colors(th.Dark))
+		})
+	}, float32(s.w), float32(s.h), ui.TesterOptions{Preferences: p})
+	s.t.Cleanup(s.Tester.Close)
+	s.app.screen = s
+	s.settle()
+}
+
+// mouse are the preferences of a user with a mouse.
+func (a *fakeApp) mouse() ui.Preferences {
+	return ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}
+}
+
+// args are what the views of the window are drawn with.
+func (s *screen) args(th *ui.Theme, p kit.Palette) Args {
+	return Args{Theme: th, Palette: p, Tx: tx, W: func() float32 { return float32(s.w) }, H: func() float32 { return float32(s.h) }}
 }
 
 // newPage is the Workflow side of the app.
@@ -1161,18 +1170,13 @@ func showPage(t *testing.T, a *fakeApp, w, h int) *screen {
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: w, h: h}
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
+	s.draw(a.mouse(), func(th *ui.Theme, p kit.Palette) {
 		list, _, _, _ := kit.MainSurfaces(0, true, th, p)
-		ui.Box(c.Key("root")).Fill().Background(p.Canvas).Children(func() {
-			args := Args{Theme: th, Palette: p, Tx: tx, W: float32(s.w), H: float32(s.h)}
-			ctl.RenderPage(c, PageArgs{Args: args, HeaderH: 44, Surface: list, Back: p.Canvas})
-			ctl.RenderDialogs(c, args)
+		ui.Box().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.Canvas)).Children(func() {
+			ctl.RenderPage(PageArgs{Args: s.args(th, p), HeaderH: live.Just[float32](44), Left: live.Just[float32](0), Right: live.Just[float32](0), Surface: list, Back: live.Just(p.Canvas)})
+			ctl.RenderDialogs(s.args(th, p))
 		})
-	}, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
-	a.screen = s
-	s.settle()
+	})
 	return s
 }
 
@@ -1193,8 +1197,8 @@ func (s *screen) say(words string) {
 func (s *screen) press(name string) {
 	s.t.Helper()
 	for _, n := range s.AccessAll() {
-		if n.Name == name && (n.Role == ui.RoleButton || n.Role == ui.RolePopUpButton || n.Role == ui.RoleMenuItem || n.Role == ui.RoleTextField) && !n.Disabled && n.Bounds.W > 0 {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+		if n.Name == name && (isButton(n) || n.Role == ui.RoleMenuItem || n.Role == ui.RoleTextField) && !n.Disabled && n.Bounds.W > 0 {
+			s.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			s.settle()
 			return
 		}
@@ -1254,10 +1258,16 @@ func (s *screen) hasNot(texts ...string) {
 	}
 }
 
+// isButton is whether something is pressed like a button, one that opens a menu
+// too.
+func isButton(n ui.AccessInfo) bool {
+	return n.Role == ui.RoleButton || n.Role == ui.RolePopUpButton || n.Role == ui.RoleMenuButton
+}
+
 // offered reports whether a button with a name can be pressed.
 func (s *screen) offered(name string) bool {
 	for _, n := range s.AccessAll() {
-		if n.Name == name && n.Role == ui.RoleButton && !n.Disabled && n.Bounds.W > 0 {
+		if n.Name == name && isButton(n) && !n.Disabled && n.Bounds.W > 0 {
 			return true
 		}
 	}
@@ -1299,7 +1309,7 @@ func (s *screen) pressNode(id string) {
 	}
 	r := s.canvas()
 	x, y := s.ctl.board.view.Screen(n.x+n.w/2, n.y+min(20, n.h/2))
-	s.ClickAt(r.X+x, r.Y+y)
+	s.ClickAt(ui.Point{X: r.X + x, Y: r.Y + y})
 	s.settle()
 }
 
@@ -1312,7 +1322,7 @@ func (s *screen) pressSpot(name string) {
 		s.t.Fatalf("the canvas drew no %q, has %v", name, s.spots())
 	}
 	r := s.canvas()
-	s.ClickAt(r.X+spot.X+spot.W/2, r.Y+spot.Y+spot.H/2)
+	s.ClickAt(ui.Point{X: r.X + spot.X + spot.W/2, Y: r.Y + spot.Y + spot.H/2})
 	s.settle()
 }
 

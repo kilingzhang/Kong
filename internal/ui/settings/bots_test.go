@@ -81,11 +81,12 @@ func saveSettingsShot(tt *ui.Tester, name string) {
 }
 
 func newBotsSettingsTester(host *fakeHost, s *Controller) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
+	return ui.NewTester(func() {
+		c := ui.Current()
+		_, p, _ := host.WindowTheme()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
-		s.renderOverlays(c, p)
+		s.showPage(p, card)
+		s.renderOverlays(p, false)
 	}, 920, 900)
 }
 
@@ -128,7 +129,7 @@ func TestImportMemorySendsTheAnswerToThePrimaryBot(t *testing.T) {
 	if !ok || box.Placeholder != tx.BotsImportMemoryPlaceholder() {
 		t.Fatalf("answer box = %+v, %v", box, ok)
 	}
-	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
 	tt.Type("Name: Sam. Lives in Shanghai.")
 	tt.Frame()
 	if err := tt.Click(tx.BotsImportMemoryAdd()); err != nil {

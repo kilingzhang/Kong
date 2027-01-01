@@ -5,9 +5,11 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/ui/live"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -40,9 +42,9 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	st.appLib.appModeHome = false
 	st.softKB.modifiers = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.RenderGlobalOverlays(c, kit.Colors(true), false, false)
+	tt := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844)
 	tt.Frame()
 
@@ -50,24 +52,24 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	if !r.IsCoveringMainWindow() {
 		t.Fatal("expected active full-screen mobile stage to report IsCoveringMainWindow() == true")
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopPhoneBack()) || !h.clockHidden {
-		t.Fatalf("expected the way back %q in place of the clock; hidden=%v texts=%v", h.Msg().RemoteDesktopPhoneBack(), h.clockHidden, tt.Texts())
+	if !tt.HasText(h.Tx().RemoteDesktopPhoneBack()) || !h.clockHidden {
+		t.Fatalf("expected the way back %q in place of the clock; hidden=%v texts=%v", h.Tx().RemoteDesktopPhoneBack(), h.clockHidden, tt.Texts())
 	}
 
 	// 2. With a chat behind the computer the way back names it, and says when the agent replied.
 	h.chatBehind = true
 	tt.Frame()
-	if !tt.HasText(h.Msg().RemoteDesktopPhoneChat()) {
+	if !tt.HasText(h.Tx().RemoteDesktopPhoneChat()) {
 		t.Fatalf("expected the way back to the chat; texts=%v", tt.Texts())
 	}
 	h.chatNews = true
 	tt.Frame()
-	if _, ok := tt.Access(h.Msg().MobileRDReturnAgentReplied()); !ok {
+	if _, ok := tt.AccessNamed(h.Tx().MobileRDReturnAgentReplied()); !ok {
 		t.Fatalf("expected the way back to say that the agent replied; texts=%v", tt.Texts())
 	}
 
 	// 3. It shrinks the computer into the in-thread PiP and uncovers the chat.
-	if err := tt.Click(h.Msg().MobileRDReturnAgentReplied()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDReturnAgentReplied()); err != nil {
 		t.Fatalf("click agent-replied pill: %v", err)
 	}
 	tt.Frame()
@@ -75,7 +77,7 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		t.Fatalf("expected active PiP uncovering main window; pip=%v tier=%v covering=%v",
 			st.appLib.miniMonitor.active, st.residency.tier, r.IsCoveringMainWindow())
 	}
-	for _, want := range []string{"Studio M4", h.Msg().MobileRDPiPSendSnap(), h.Msg().MobileRDPiPExpand(), h.Msg().MobileRDPiPClose()} {
+	for _, want := range []string{"Studio M4", h.Tx().MobileRDPiPSendSnap(), h.Tx().MobileRDPiPExpand(), h.Tx().MobileRDPiPClose()} {
 		if !tt.HasText(want) {
 			t.Fatalf("in-thread PiP missing %q; texts=%v", want, tt.Texts())
 		}
@@ -84,9 +86,12 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		t.Fatal("the clock stayed hidden after the computer left the screen")
 	}
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-inthread-pip")
+	if r, g, b, _ := tt.Image().At(int(390-12-rdCardW/2+20), int(844-116-rdCardH/2)).RGBA(); r+g+b < 0x3000 {
+		t.Fatal("the card shows no picture although there is one")
+	}
 
 	// 4. Tapping Snap to Chat encodes current frame to PNG and sends to active session.
-	if err := tt.Click(h.Msg().MobileRDPiPSendSnap()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDPiPSendSnap()); err != nil {
 		t.Fatalf("click PiP snap button: %v", err)
 	}
 	tt.Frame()
@@ -107,15 +112,15 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	}
 	startX := beforeHdr.X + beforeHdr.W/2
 	startY := beforeHdr.Y + beforeHdr.H/2
-	tt.Move(startX, startY)
-	tt.Press(startX, startY)
+	tt.MoveTo(ui.Point{X: startX, Y: startY})
+	tt.Press(ui.Point{X: startX, Y: startY}, 0)
 	for i := 1; i <= 5; i++ {
 		tt.Advance(16 * time.Millisecond)
 		k := float32(i) / 5
-		tt.Move(startX-140*k, startY-260*k)
+		tt.MoveTo(ui.Point{X: startX - 140*k, Y: startY - 260*k})
 	}
 	tt.Advance(16 * time.Millisecond)
-	tt.Release(startX-140, startY-260)
+	tt.Release(ui.Point{X: startX - 140, Y: startY - 260})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	afterHdr, ok := tt.Find("Studio M4")
@@ -130,7 +135,7 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	}
 
 	// 6. Tapping Expand restores full screen and preserves saved App Mode.
-	if err := tt.Click(h.Msg().MobileRDPiPExpand()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDPiPExpand()); err != nil {
 		t.Fatalf("click PiP expand button: %v", err)
 	}
 	tt.Frame()
@@ -140,11 +145,11 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	}
 
 	// 7. Re-enter PiP and tap Minimize/Close (×) to park session in background cleanly.
-	if err := tt.Click(h.Msg().MobileRDReturnAgentReplied()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDReturnAgentReplied()); err != nil {
 		t.Fatalf("re-enter PiP via return pill: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click(h.Msg().MobileRDPiPClose()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDPiPClose()); err != nil {
 		t.Fatalf("click PiP close button: %v", err)
 	}
 	tt.Frame()
@@ -152,7 +157,7 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		t.Fatalf("expected session parked in background while staying open; parked=%v covering=%v open=%v",
 			st.residency.parkedInBackground, r.IsCoveringMainWindow(), st.open)
 	}
-	if tt.HasText(h.Msg().MobileRDPiPSendSnap()) {
+	if tt.HasText(h.Tx().MobileRDPiPSendSnap()) {
 		t.Fatalf("expected PiP overlay hidden after minimize; texts=%v", tt.Texts())
 	}
 }
@@ -206,18 +211,18 @@ func TestMobileSnapshotSendToAgentFromThumbAndCrop(t *testing.T) {
 	}
 	populateShot()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.RenderGlobalOverlays(c, kit.Colors(true), false, false)
+	tt := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844)
 	tt.Frame()
 
 	// 1. Floating screenshot card shows both Tap-to-crop and Send-to-Agent button.
-	if !tt.HasText(h.Msg().RemoteDesktopAppSnapshotTapToCrop()) || !tt.HasText(h.Msg().MobileRDSnapshotSendToAgent()) {
+	if !tt.HasText(h.Tx().RemoteDesktopAppSnapshotTapToCrop()) || !tt.HasText(h.Tx().MobileRDSnapshotSendToAgent()) {
 		t.Fatalf("expected thumbnail card with TapToCrop & SendToAgent; texts=%v", tt.Texts())
 	}
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-snapshot-card")
-	if err := tt.Click(h.Msg().MobileRDSnapshotSendToAgent()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDSnapshotSendToAgent()); err != nil {
 		t.Fatalf("click Send to Agent on thumbnail card: %v", err)
 	}
 	tt.Frame()
@@ -234,17 +239,17 @@ func TestMobileSnapshotSendToAgentFromThumbAndCrop(t *testing.T) {
 	r.exitRDFloatingPiP(st)
 	populateShot()
 	tt.Frame()
-	if err := tt.Click(h.Msg().RemoteDesktopAppSnapshotTapToCrop()); err != nil {
+	if err := tt.Click(h.Tx().RemoteDesktopAppSnapshotTapToCrop()); err != nil {
 		t.Fatalf("open crop view from thumbnail: %v", err)
 	}
 	tt.Frame()
-	if !st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropDone()) || !tt.HasText(h.Msg().MobileRDSnapshotSendToAgent()) {
+	if !st.appShot.appShotCropping || !tt.HasText(h.Tx().RemoteDesktopAppSnapshotCropDone()) || !tt.HasText(h.Tx().MobileRDSnapshotSendToAgent()) {
 		t.Fatalf("expected CropView with Done & SendToAgent; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 	}
 	st.appShot.appShotCropRect = rdCropRect{X: 0.25, Y: 0.25, W: 0.5, H: 0.5}
 	tt.Frame()
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-crop-send")
-	if err := tt.Click(h.Msg().MobileRDSnapshotSendToAgent()); err != nil {
+	if err := tt.Click(h.Tx().MobileRDSnapshotSendToAgent()); err != nil {
 		t.Fatalf("click Send to Agent in CropView: %v", err)
 	}
 	tt.Frame()
@@ -280,9 +285,9 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 		st.softKB.keyboardOpen = true
 		st.softKB.modifiers = map[string]bool{}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopMobileStage(c, h.Tx(c), func() {})
+		tt := ui.NewTester(func() {
+			h.follow()
+			r.remoteDesktopMobileStage(h.Tx(), st, func() {})
 		}, 390, 844)
 		tt.Frame()
 
@@ -402,7 +407,7 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 
 		st.softKB.keyboardOpen = true
-		r.openMobileControlSheet(nil, st)
+		r.openMobileControlSheet(st)
 		if st.softKB.keyboardOpen || !st.menusA.mobileSheetOpen {
 			t.Fatalf("expected opening sheet to close soft keyboard: kb=%v sheet=%v", st.softKB.keyboardOpen, st.menusA.mobileSheetOpen)
 		}
@@ -465,39 +470,35 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 		st.decoder.frameW, st.decoder.frameH = 1920, 1080
 		st.decoder.videoBitmap = makeMockRemoteMacScreen(320, 180)
 
-		var capturedCtx *ui.Context
-		tt := ui.NewTester(func(c *ui.Context) {
-			capturedCtx = c
+		var c *ui.Context
+		tt := ui.NewTester(func() {
+			c = ui.Current()
 			ch := remoteDesktopChrome(kit.Colors(true))
-			tx := h.Msg()
-			ui.Box(c).Fill().Children(func() {
-				if st.softKB.keyboardOpen {
-					ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(0).Height(rdPhoneKeysH).Children(func() {
-						r.renderRDMobileKBInput(c, ch, tx, st, true)
+			tx := h.Tx()
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				live.Show(func() bool { return st.softKB.keyboardOpen }, func() {
+					ui.Box().Key("rd-mobile-kb-float").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(rdPhoneKeysH)).Children(func() {
+						r.renderRDMobileKBInput(ch, tx, st, true)
 					})
-				}
+				})
 			})
 		}, 390, 844)
 		tt.Frame()
 
-		r.toggleMobileSoftKeyboard(capturedCtx, st)
-		if !st.softKB.keyboardOpen || !st.softKB.kbPendingFocus || !st.softKB.kbFocusBind {
-			t.Fatalf("expected toggleMobileSoftKeyboard to request MyGo FocusBind even on video stream: %+v", st.softKB)
+		r.toggleMobileSoftKeyboard(st)
+		tt.Frame()
+		if typing, _ := tt.TextInputActive(); !st.softKB.keyboardOpen || !typing {
+			t.Fatalf("the keyboard's field does not have the focus, also over a video: %+v", st.softKB)
 		}
-		tt.Frame() // consumes kbPendingFocus and calls kbHandle.Focus(c)
-		tt.Frame() // observes kbFocusBind == true and stamps kbFocusedAt
-		if st.softKB.kbFocusedAt.IsZero() {
-			t.Fatalf("expected kbFocusedAt stamped after acquiring focus")
-		}
-		if el, ok := tt.Find(h.Msg().RemoteDesktopKeyboardInput()); !ok || el.W <= 0 {
-			t.Fatalf("expected rd-mobile-kb-input mounted inside rd-mobile-kb-float, found=%v rect=%+v", ok, el)
+		if el, ok := tt.AccessNamed(h.Tx().RemoteDesktopKeyboardInput()); !ok || el.Bounds.W <= 0 {
+			t.Fatalf("no field for the keyboard: %v %+v", ok, el)
 		}
 
-		// Simulate external keyboard dismissal (e.g., iOS keyboard Hide) clearing FocusBind.
-		st.softKB.kbFocusBind = false
+		// The system puts the keyboard away by taking the focus from its field.
+		c.Do(func() { c.Blur() })
 		tt.Frame()
 		if st.softKB.keyboardOpen {
-			t.Fatalf("expected external focus loss to close st.softKB.keyboardOpen cleanly")
+			t.Fatal("the keys stayed after the keyboard went away")
 		}
 	})
 }

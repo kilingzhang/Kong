@@ -5,6 +5,7 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,18 +57,18 @@ type EnqueueRequest struct {
 // RenderOpts configures timeline outbox rendering.
 type RenderOpts struct {
 	Palette        kit.Palette
-	SecondaryColor ui.Color
+	SecondaryColor s.Color
 	Tx             locales.Messages
 	BlockID        string
 	SessionID      string
 	// RenderMarkdown draws the queued prompt with the transcript's user-message
 	// Markdown style. When nil, the bubble falls back to plain text.
-	RenderMarkdown func(c *ui.Context, src string, tone ui.Color) ui.Element
+	RenderMarkdown func(src string, tone s.Color) ui.Element
 	// RenderBody draws the full user bubble body (inline chips, citation cards,
 	// and deduplicated media). When set and returning true, fallback chips are skipped.
-	RenderBody func(c *ui.Context, body ui.Element, item Entry) bool
+	RenderBody func(body ui.Element, item Entry) bool
 	// RenderSpeaker, when set, puts the message next to the picture of the user.
-	RenderSpeaker func(c *ui.Context, message func())
+	RenderSpeaker func(message func())
 }
 
 // Host provides platform, draft-restore, dispatch, and styling hooks for outbox items.
@@ -90,10 +91,6 @@ type Host interface {
 	FormatError(err error) string
 	ContentFontSize() float32
 	ProseLineHeight() float32
-	MotionDisabled(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, minPx float32) float32
-	TouchHapticLight(c *ui.Context)
-	TouchHapticSelection(c *ui.Context)
 	IsAudioPath(path string) bool
 	FileIcon(path string) kit.IconRef
 	OptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, atts []string) string

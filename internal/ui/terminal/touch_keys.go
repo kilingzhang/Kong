@@ -5,12 +5,21 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-const terminalMobileMinCols = 80
+const (
+	terminalMobileMinCols = 80
+	// The room around the grid on a phone, the height of the keys under it, and
+	// the least the grid keeps beside them.
+	gridPadX, gridPadY = 10, 6
+	touchKeysHeight    = 52
+	gridLeastHeight    = 115
+)
 
 // TouchState tracks sticky modifier keys and viewport wrapping mode for
 // the shared mobile terminal accessory bar.
@@ -35,43 +44,17 @@ func (s *TouchState) ensureDefaults() {
 	}
 }
 
-type termMobileRowMetricKey struct{}
-
-type termMobileRowMetricCache struct {
-	family string
-	size   float32
-	lineH  float32
-	effLH  float32
-	rowH   float32
-}
-
 // mobileRowMetrics returns a generous line height factor and row box height
 // that accommodate emoji and powerline symbols without clipping descenders.
-func mobileRowMetrics(c *ui.Context, family string, fontSize, lineHeight float32) (effLineHeight, rowH float32) {
+func mobileRowMetrics(family string, fontSize, lineHeight float32) (effLineHeight, rowH float32) {
 	if fontSize <= 0 {
 		fontSize = kit.FontBody
 	}
 	effLineHeight = max(lineHeight, 1.35)
-	if c != nil {
-		mc := ui.Local(c.Root(), termMobileRowMetricKey{}, func() termMobileRowMetricCache {
-			return termMobileRowMetricCache{}
-		})
-		if mc.family == family && mc.size == fontSize && mc.lineH == lineHeight && mc.rowH > 0 {
-			return mc.effLH, mc.rowH
-		}
-		h := fontSize * effLineHeight
-		_, asciiH := c.MeasureText(0, ui.Span{Text: "Mg", Font: family, Size: fontSize})
-		_, emojiH := c.MeasureText(0, ui.Span{Text: "Mg🐹", Font: family, Size: fontSize})
-		h = max(h, max(asciiH, emojiH)+4)
-		rowH = float32(math.Ceil(float64(max(h, fontSize+6))))
-		*mc = termMobileRowMetricCache{
-			family: family, size: fontSize, lineH: lineHeight,
-			effLH: effLineHeight, rowH: rowH,
-		}
-		return effLineHeight, rowH
-	}
-	h := fontSize * effLineHeight
-	return effLineHeight, float32(math.Ceil(float64(max(h, fontSize+6))))
+	font := style.Of(style.Font(family), style.FontSize(fontSize))
+	h := max(ui.ShapeText("Mg", font, 0).Height, ui.ShapeText("Mg🐹", font, 0).Height) + 4
+	h = max(h, fontSize*effLineHeight, fontSize+6)
+	return effLineHeight, float32(math.Ceil(float64(h)))
 }
 
 // mobileCols chooses either the screen-fit column count or at least 80
@@ -116,7 +99,8 @@ func (s *TouchState) dispatchTextInput(text string, sendKey func(rune, vt.KeyMod
 }
 
 type touchBarActions struct {
-	Focused  bool
+	// Focused tells whether the terminal has the keyboard, nil for never.
+	Focused  func() bool
 	SendKey  func(code rune, mods vt.KeyMod)
 	SendText func(text string)
 	Paste    func(text string)
@@ -124,188 +108,151 @@ type touchBarActions struct {
 	Dismiss  func()
 }
 
-type accessoryItem struct {
+// accessoryKey is a key of the bar over the keyboard. on tells whether it is
+// held down, nil for a key that is not.
+type accessoryKey struct {
 	id      string
-	label   string
-	active  bool
+	label   func() string
+	on      func() bool
 	onClick func()
 }
 
-func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st *TouchState, act touchBarActions) {
-	if st == nil {
-		return
-	}
+func (ctrl *Controller) renderTouchAccessoryBar(p kit.Palette, st *TouchState, act touchBarActions) {
+	c, tx := ui.Current(), ctrl.host.Tx()
 	st.ensureDefaults()
-	tx := ctrl.host.Tx(c)
-	services := c.Services()
-	_, _, safeBottom, _ := c.SafeArea()
-	kbOpen := safeBottom >= kit.KeyboardIMEThreshold && act.Focused
-
-	colsLabel := tx.TerminalKeyCols80()
-	colsActive := false
-	if !st.FitScreenCols {
-		colsLabel = tx.TerminalKeyColsFit()
-		colsActive = true
-	}
+	kbOpen := live.Of(func() bool {
+		return act.Focused != nil && act.Focused() && c.SafeArea().Get().Bottom >= kit.KeyboardIMEThreshold
+	})
 	sendSpecial := func(code rune, extra vt.KeyMod) {
-		mods := st.consumeModifiers() | extra
-		if act.SendKey != nil {
-			act.SendKey(code, mods)
-		}
-		if act.Focus != nil {
-			act.Focus()
-		}
+		act.SendKey(code, st.consumeModifiers()|extra)
+		act.Focus()
 	}
-	sendLiteral := func(text string) {
-		if st.Control || st.Alt {
-			r, _ := utf8.DecodeRuneInString(text)
-			mods := st.consumeModifiers()
-			if act.SendKey != nil {
-				act.SendKey(r, mods)
-			}
-		} else if act.SendText != nil {
-			act.SendText(text)
-		}
-		if act.Focus != nil {
-			act.Focus()
-		}
+	special := func(id, label string, code rune, extra vt.KeyMod) accessoryKey {
+		return accessoryKey{id: id, label: live.Just(label), onClick: func() { sendSpecial(code, extra) }}
 	}
-
-	items := []accessoryItem{
-		{id: "term-key-esc", label: tx.TerminalKeyEscape(), onClick: func() { sendSpecial(vt.KeyEscape, 0) }},
-		{id: "term-key-tab", label: tx.TerminalKeyTab(), onClick: func() { sendSpecial(vt.KeyTab, 0) }},
-		{id: "term-key-ctrl", label: tx.TerminalKeyControl(), active: st.Control, onClick: func() {
-			st.Control = !st.Control
-			if act.Focus != nil {
-				act.Focus()
+	literal := func(id, text string) accessoryKey {
+		return accessoryKey{id: id, label: live.Just(text), onClick: func() {
+			if st.Control || st.Alt {
+				r, _ := utf8.DecodeRuneInString(text)
+				act.SendKey(r, st.consumeModifiers())
+			} else {
+				act.SendText(text)
 			}
-		}},
-		{id: "term-key-alt", label: tx.TerminalKeyAlt(), active: st.Alt, onClick: func() {
-			st.Alt = !st.Alt
-			if act.Focus != nil {
-				act.Focus()
-			}
-		}},
-		{id: "term-key-ctrl-c", label: tx.TerminalKeyCtrlC(), onClick: func() { sendSpecial('c', vt.ModCtrl) }},
-		{id: "term-key-ctrl-d", label: tx.TerminalKeyCtrlD(), onClick: func() { sendSpecial('d', vt.ModCtrl) }},
-		{id: "term-key-up", label: "↑", onClick: func() { sendSpecial(vt.KeyUp, 0) }},
-		{id: "term-key-down", label: "↓", onClick: func() { sendSpecial(vt.KeyDown, 0) }},
-		{id: "term-key-left", label: "←", onClick: func() { sendSpecial(vt.KeyLeft, 0) }},
-		{id: "term-key-right", label: "→", onClick: func() { sendSpecial(vt.KeyRight, 0) }},
-		{id: "term-key-slash", label: "/", onClick: func() { sendLiteral("/") }},
-		{id: "term-key-dash", label: "-", onClick: func() { sendLiteral("-") }},
-		{id: "term-key-pipe", label: "|", onClick: func() { sendLiteral("|") }},
-		{id: "term-key-tilde", label: "~", onClick: func() { sendLiteral("~") }},
-		{id: "term-key-paste", label: tx.TerminalKeyPaste(), onClick: func() {
-			if clip := services.ReadClipboard(); clip != "" && act.Paste != nil {
+			act.Focus()
+		}}
+	}
+	held := func(id, label string, on *bool) accessoryKey {
+		return accessoryKey{id: id, label: live.Just(label), on: func() bool { return *on }, onClick: func() {
+			*on = !*on
+			act.Focus()
+		}}
+	}
+	keys := []accessoryKey{
+		special("term-key-esc", tx.TerminalKeyEscape(), vt.KeyEscape, 0),
+		special("term-key-tab", tx.TerminalKeyTab(), vt.KeyTab, 0),
+		held("term-key-ctrl", tx.TerminalKeyControl(), &st.Control),
+		held("term-key-alt", tx.TerminalKeyAlt(), &st.Alt),
+		special("term-key-ctrl-c", tx.TerminalKeyCtrlC(), 'c', vt.ModCtrl),
+		special("term-key-ctrl-d", tx.TerminalKeyCtrlD(), 'd', vt.ModCtrl),
+		special("term-key-up", "↑", vt.KeyUp, 0),
+		special("term-key-down", "↓", vt.KeyDown, 0),
+		special("term-key-left", "←", vt.KeyLeft, 0),
+		special("term-key-right", "→", vt.KeyRight, 0),
+		literal("term-key-slash", "/"),
+		literal("term-key-dash", "-"),
+		literal("term-key-pipe", "|"),
+		literal("term-key-tilde", "~"),
+		{id: "term-key-paste", label: live.Just(tx.TerminalKeyPaste()), onClick: func() {
+			if clip := c.Clipboard().Text(); clip != "" {
 				act.Paste(clip)
 			}
-			if act.Focus != nil {
-				act.Focus()
+			act.Focus()
+		}},
+		{id: "term-key-cols", label: func() string {
+			if st.FitScreenCols {
+				return tx.TerminalKeyCols80()
 			}
-		}},
-		{id: "term-key-cols", label: colsLabel, active: colsActive, onClick: func() {
-			st.FitScreenCols = !st.FitScreenCols
-			c.Invalidate()
-		}},
-	}
-	if !kbOpen {
-		items = append(items, accessoryItem{
-			id: "term-key-dismiss-kb", label: tx.TerminalKeyDismissKB(), onClick: func() {
-				if act.Dismiss != nil {
-					act.Dismiss()
-				}
-			},
-		})
+			return tx.TerminalKeyColsFit()
+		}, on: func() bool { return !st.FitScreenCols }, onClick: func() { st.FitScreenCols = !st.FitScreenCols }},
 	}
 
-	disableMotion := ctrl.host.MotionDisabled(c)
-	barWrap := ui.Row(c.Key("term-touch-bar-wrap")).FillWidth().Height(52).Padding(0, 0, 2, 0).Shrink(0).
-		AlignItems(ui.Center).Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
-	barWrap.Children(func() {
-		barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).Grow(1).MinWidth(0).FillHeight().
-			TrackScroll(&st.scroll)
-		kit.ApplyHorizontalScrollFadeMask(barScroll, &st.scroll)
-		barScroll.Children(func() {
-			ui.Row(c).Padding(5, 18, 5, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-				for _, it := range items {
-					ctrl.renderTouchAccessoryButton(c, p, it, disableMotion)
+	still := kit.MotionContextDisabled()
+	ui.Row().Key("term-touch-bar-wrap").Style(style.Width(style.Fill), style.Height(touchKeysHeight), style.Padding(0, 0, 2, 0), style.NoShrink(true), style.Align(style.Center), style.Background(p.SurfaceSubtle), style.BorderColor(p.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Key("term-touch-accessory").
+			TrackScroll(&st.scroll).Children(func() {
+			ui.Row().Style(style.Padding(5, 18, 5, 8), style.Gap(5), style.Align(style.Center)).Children(func() {
+				for _, key := range keys {
+					ctrl.renderTouchAccessoryKey(p, key, still)
 				}
+				live.Show(func() bool { return !kbOpen() }, func() {
+					ctrl.renderTouchAccessoryKey(p, accessoryKey{id: "term-key-dismiss-kb", label: live.Just(tx.TerminalKeyDismissKB()), onClick: act.Dismiss}, still)
+				})
 			})
 		})
 
-		kbLabel := tx.TerminalInput()
-		kbIcon := kit.MobileKeyboardIcon
-		if kbOpen {
-			kbLabel = tx.TerminalKeyDismissKB()
-			kbIcon = kit.MobileKeyboardDismissIcon
-		}
-		ui.Box(c.Key("term-key-kb-sep")).Width(0.5).Height(26).Shrink(0).Background(p.Border)
-		kbBtn := ui.ButtonBase(c.Key("term-key-kb")).Size(44, 40).Margin(0, 8, 0, 6).Radius(9).
-			Center().Shrink(0).KeepFocus().Role(ui.RoleButton).Label(kbLabel).Tooltip(kbLabel).AccessSelected(kbOpen)
-		kbFg := p.Text
-		if kbOpen {
-			kbBtn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55))
-			kbFg = p.AccentOnContainer
-		} else if kbBtn.Pressed() {
-			kbBtn.Background(p.Pressed).Border(0.5, p.Border)
-		} else {
-			kbBtn.Background(p.SurfaceRaised).Border(0.5, p.Border)
-		}
-		kit.ApplyTouchPressScale(c, kbBtn, 0.93, disableMotion)
-		kbBtn.Children(func() {
-			kbIcon.StandardView(c, kbFg)
+		ui.Box().Key("term-key-kb-sep").Style(style.Width(0.5), style.Height(26), style.NoShrink(true), style.Background(p.Border))
+		label := live.Of(func() string {
+			if kbOpen() {
+				return tx.TerminalKeyDismissKB()
+			}
+			return tx.TerminalInput()
 		})
-		kbBtn.OnClick(func() {
-			if kbOpen {
-				ctrl.host.TouchHapticLight(c)
-				if act.Dismiss != nil {
-					act.Dismiss()
-				}
+		kb := ui.ButtonBase().Key("term-key-kb").Style(style.Width(44), style.Height(40), style.Margin(0, 8, 0, 6), style.NoShrink(true)).
+			Tooltip(label).Label(label)
+		fg := styleTouchKey(p, kb, kbOpen, still)
+		kb.Children(func() {
+			ui.Show(kbOpen, func() { kit.MobileKeyboardDismissIcon.StandardView(fg) }, func() { kit.MobileKeyboardIcon.StandardView(fg) })
+		})
+		kb.OnClick(func() {
+			if kbOpen() {
+				kit.PlayTouchHapticLight()
+				act.Dismiss()
 				return
 			}
-			ctrl.host.TouchHapticSelection(c)
-			if act.Focus != nil {
-				act.Focus()
-			}
+			kit.PlayTouchHapticSelection()
+			act.Focus()
 		})
 	})
 }
 
-func (ctrl *Controller) renderTouchAccessoryButton(c *ui.Context, p kit.Palette, item accessoryItem, disableMotion bool) {
-	btn := ui.ButtonBase(c.Key(item.id)).MinWidth(38).Height(40).Padding(0, 9).Radius(9).
-		Center().Shrink(0).KeepFocus().Role(ui.RoleButton).Label(item.label).AccessSelected(item.active)
-	fg := p.Text
-	if item.active {
-		btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55)).
-			Shadow(0, 1, 4, 0, p.Accent.Alpha(0.18))
-		fg = p.AccentOnContainer
-	} else if btn.Pressed() {
-		btn.Background(p.Pressed).Border(0.5, p.Border)
-	} else {
-		btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
+// styleTouchKey gives btn the look of a key, which on tells to be held down,
+// and tells the color of what is on it.
+func styleTouchKey(p kit.Palette, btn ui.Element, on func() bool, still bool) func() style.Color {
+	btn.KeepFocus().Role(ui.RoleButton).AccessSelected(on)
+	btn.Style(style.Radius(9), style.Align(style.Center), style.Justify(style.Center),
+		style.Background(p.SurfaceRaised), style.BorderWidth(0.5), style.BorderColor(p.Border), style.Pressed(style.Background(p.Pressed)),
+		style.When(on, style.Background(p.AccentContainer), style.BorderWidth(1), style.BorderColor(p.Accent.Alpha(0.55)), style.Pressed(style.Background(p.AccentContainer))))
+	kit.ApplyTouchPressScale(btn, 0.93, still)
+	return func() style.Color {
+		if on() {
+			return p.AccentOnContainer
+		}
+		return p.Text
 	}
-	kit.ApplyTouchPressScale(c, btn, 0.93, disableMotion)
+}
+
+func (ctrl *Controller) renderTouchAccessoryKey(p kit.Palette, key accessoryKey, still bool) {
+	on, label := live.Of(func() bool { return key.on != nil && key.on() }), live.Of(key.label)
+	btn := ui.ButtonBase().Key(key.id).Style(style.MinWidth(38), style.Height(40), style.Padding(0, 9), style.NoShrink(true),
+		style.When(on, style.Shadow(style.BoxShadow{Y: 1, Blur: 4, Color: p.Accent.Alpha(0.18)}))).Label(label)
+	fg := styleTouchKey(p, btn, on, still)
 	btn.Children(func() {
-		ui.Text(c, item.label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+		ui.Text(label).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(fg), style.SingleLine(true))
 	})
 	btn.OnClick(func() {
-		if item.id == "term-key-dismiss-kb" {
-			ctrl.host.TouchHapticLight(c)
+		if key.id == "term-key-dismiss-kb" {
+			kit.PlayTouchHapticLight()
 		} else {
-			ctrl.host.TouchHapticSelection(c)
+			kit.PlayTouchHapticSelection()
 		}
-		if item.onClick != nil {
-			item.onClick()
-		}
+		key.onClick()
 	})
 }
 
-func (ctrl *Controller) renderSimulatedMobileTouchBar(c *ui.Context, p kit.Palette, v *BlockView) {
-	if v == nil || v.Term == nil {
-		return
-	}
-	ctrl.renderTouchAccessoryBar(c, p, &v.chrome.touchBarState, touchBarActions{
+// renderSimulatedMobileTouchBar shows the phone's keys under a desktop terminal,
+// where the app runs as on a phone.
+func (ctrl *Controller) renderSimulatedMobileTouchBar(p kit.Palette, v *BlockView) {
+	ctrl.renderTouchAccessoryBar(p, &v.chrome.touchBarState, touchBarActions{
 		SendKey: func(code rune, mods vt.KeyMod) {
 			if mods&vt.ModCtrl != 0 && code >= 'a' && code <= 'z' {
 				v.Term.Send([]byte{byte(code - 'a' + 1)})
@@ -330,7 +277,7 @@ func (ctrl *Controller) renderSimulatedMobileTouchBar(c *ui.Context, p kit.Palet
 		},
 		SendText: func(text string) { v.Term.Send([]byte(text)) },
 		Paste:    func(text string) { v.Term.Paste(text) },
-		Focus:    func() { v.RequestKeyboardFocus(c) },
-		Dismiss:  func() { ctrl.host.BlurFocusedInputs(c) },
+		Focus:    v.RequestKeyboardFocus,
+		Dismiss:  ctrl.host.BlurFocusedInputs,
 	})
 }

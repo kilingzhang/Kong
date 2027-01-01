@@ -16,7 +16,7 @@ func TestPhoneAppsSwipeBack(t *testing.T) {
 	ctl := New(a)
 	ctl.OpenApps()
 	tt := appsTester(t, a, ctl, false)
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
 	run := func(n int) {
 		for range n {
@@ -25,18 +25,18 @@ func TestPhoneAppsSwipeBack(t *testing.T) {
 		}
 	}
 	drag := func(x, y, dx float32) {
-		tt.FingerDown(x, y)
+		tt.FingerDown(ui.Point{X: x, Y: y})
 		run(3)
 		for i := range 10 {
 			tt.Advance(16 * time.Millisecond)
-			tt.FingerMove(x+dx*float32(i+1)/10, y+4)
+			tt.FingerMove(ui.Point{X: x + dx*float32(i+1)/10, Y: y + 4})
 			tt.Frame()
 		}
 	}
 	// A small phone, whose list scrolls.
-	tt.SetSize(390, 620)
+	tt.Resize(390, 620)
 	run(4)
-	ctl.apps.listScroll.Y = 40
+	ctl.apps.listScroll.ScrollTo(0, 40)
 	run(4)
 	for _, part := range []struct {
 		name string
@@ -56,14 +56,14 @@ func TestPhoneAppsSwipeBack(t *testing.T) {
 				t.Fatalf("a swipe the system took away left %q", part.name)
 			}
 			drag(from[0], from[1], from[2])
-			tt.FingerUp(from[0]+from[2], from[1]+4)
+			tt.FingerUp(ui.Point{X: from[0] + from[2], Y: from[1] + 4})
 			run(30)
 			if ctl.apps.view != appsList || !ctl.apps.open {
 				t.Fatalf("%s: a swipe from %v leads to %q, open %v", part.name, from[:2], ctl.apps.view, ctl.apps.open)
 			}
 		}
 	}
-	if y := ctl.apps.listScroll.Y; y < 20 {
+	if y := ctl.apps.listScroll.Y(); y < 20 {
 		t.Errorf("the list is at %v, not where it was left", y)
 	}
 }

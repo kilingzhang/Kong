@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -24,7 +27,7 @@ type ThemeEditorState struct {
 	DefaultName  bool
 	Preview      bool
 	ShowPalette  bool
-	ColorValues  [22]ui.Color
+	ColorValues  [22]style.Color
 	ColorText    [22]string
 }
 
@@ -64,59 +67,42 @@ func NormalizeThemeHex(value string) (string, error) {
 	return "#" + strings.ToLower(value), nil
 }
 
-func (s *Controller) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	t := c.Theme()
-	tx := s.host.Tx(c)
-	prefDoc := s.host.Prefs()
-	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
-	showDark := t.Dark
+// stripDark reports whether the strip of themes shows those for dark windows:
+// what the user last looked at there, or else what the windows are.
+func (s *Controller) stripDark() bool {
 	switch s.Window.ThemeStripMode {
 	case "light":
-		showDark = false
+		return false
 	case "dark":
-		showDark = true
-	default:
-		switch prefDoc.Interface.Scheme {
-		case 1:
-			showDark = false
-		case 2:
-			showDark = true
-		}
+		return true
 	}
-	modeIdx := 0
-	if showDark {
-		modeIdx = 1
-	}
-	kit.SettingsHeadingRow(c, p, tx.AppearanceThemeHeading(), func() {
-		ui.Box(c).Grow(1)
-		kit.SettingsSegmented(c, c.Key("themes-strip-mode"), kit.MotionMode(*mMotion), &modeIdx, tx.SchemeLight(), tx.SchemeDark()).
-			Label(tx.AppearanceThemeHeading()).
-			MinWidth(120).
-			OnChange(func() {
-				if modeIdx == 0 {
-					s.Window.ThemeStripMode = "light"
-				} else {
-					s.Window.ThemeStripMode = "dark"
-				}
-			})
+	return s.TargetPreviewDark()
+}
+
+// themeStrip are all themes for light or dark windows, side by side.
+func (s *page) themeStrip(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	kit.SettingsHeadingRow(p, tx.AppearanceThemeHeading(), func() {
+		ui.Box().Style(style.Grow(1))
+		segments("themes-strip-mode", tx.AppearanceThemeHeading(), func() int { return int(kit.BoolToFloat(s.stripDark())) }, func(i int) {
+			s.Window.ThemeStripMode = []string{"light", "dark"}[i]
+		}, tx.SchemeLight(), tx.SchemeDark()).Style(style.MinWidth(120))
 	}, false)
-	appearance := "light"
-	if showDark {
-		appearance = "dark"
-	}
-	kit.SettingsBleedCard(c, card, func() {
-		ui.ScrollHorizontal(c.Key("themes-"+appearance)).FillWidth().Height(120).ScrollbarAxes(false, false).Children(func() {
-			ui.Row(c).Gap(10).Padding(10, 16, 10, 16).Children(func() {
-				for _, theme := range s.host.SortedThemesForAppearance(showDark) {
-					s.themeTile(c, theme, p)
-				}
+	kit.SettingsBleedCard(card, func() {
+		ui.DynamicOn(live.Of(s.stripDark), func(dark bool) {
+			ui.ScrollView().Key("themes").Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Height(120)).ScrollbarAxes(false, false).Children(func() {
+				ui.Row().Style(style.Gap(10), style.Padding(10, 16)).Children(func() {
+					live.Each(func() []prefs.AppTheme { return s.host.SortedThemesForAppearance(dark) }, func(th prefs.AppTheme) string { return th.ID }, func(_ string, th func() prefs.AppTheme) {
+						s.themeTile(live.Read(th), p)
+					})
+				})
 			})
 		})
 	})
 }
 
-func (s *Controller) renderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
+func (s *Controller) renderCustomThemesAdvancedCard(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
 	openNewTheme := func(dark bool) {
 		appearance := "light"
 		baseID := "starlight-mist"
@@ -134,12 +120,12 @@ func (s *Controller) renderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette
 		s.OpenThemeEditor(th)
 		s.ThemeEditor.DefaultName = true
 	}
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.AppearanceCustomThemesTitle(), tx.AppearanceCustomThemesDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				kit.SettingsButton(c, "new-light", p, tx.ThemesNewLight()).OnClick(func() { openNewTheme(false) })
-				kit.SettingsButton(c, "new-dark", p, tx.ThemesNewDark()).OnClick(func() { openNewTheme(true) })
-				kit.SettingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(func() {
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.AppearanceCustomThemesTitle(), tx.AppearanceCustomThemesDesc(), func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				kit.SettingsButton("new-light", p, tx.ThemesNewLight()).OnClick(func() { openNewTheme(false) })
+				kit.SettingsButton("new-dark", p, tx.ThemesNewDark()).OnClick(func() { openNewTheme(true) })
+				kit.SettingsButton("themes-import", p, tx.ThemesImportButton()).OnClick(func() {
 					if imported, ok := s.host.ImportThemeFile(); ok {
 						s.OpenThemeEditor(imported)
 					}
@@ -167,79 +153,49 @@ func newImportedThemePlaceholder(name string) prefs.AppTheme {
 	}
 }
 
-func (s *Controller) themeTile(c *ui.Context, th prefs.AppTheme, p kit.Palette) {
-	t := c.Theme()
-	tx := s.host.Tx(c)
-	prefDoc := s.host.Prefs()
-	selected := SelectedThemeID(prefDoc.Themes, th.Appearance == "dark") == th.ID
-	ui.Column(c.Key(th.ID)).Width(120).Gap(6).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c.Key("select")).Size(120, 74).Radius(8).Clip().Padding(8, 10).
-			Background(ui.Hex(th.Source.Background)).Label(tx.ThemesSelectLabel(th.Name)).AccessSelected(selected)
-		borderCol := t.Text.Alpha(.14)
-		if b.Hovered() && !selected {
-			borderCol = t.Text.Alpha(.26)
-		}
-		b.Border(1, borderCol)
-		if selected {
-			b.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				r = ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}
-				painter.Stroke(r, p.Accent, 10, 2)
-			})
-		}
+func (s *page) themeTile(th prefs.AppTheme, p kit.Palette) {
+	tx := s.host.Tx()
+	chosen := live.Of(func() bool { return SelectedThemeID(s.host.Prefs().Themes, th.Appearance == "dark") == th.ID })
+	fg := style.Hex(th.Source.Foreground)
+	ui.Column().Style(style.Width(120), style.Gap(6), style.Align(style.Center)).Children(func() {
+		b := ui.ButtonBase().Key("select").Group().Label(tx.ThemesSelectLabel(th.Name)).AccessSelected(chosen).
+			Style(style.Width(120), style.Height(74), style.Radius(8), style.Padding(8, 10), style.Direction(style.Vertical), style.Align(style.Stretch), style.Justify(style.SpaceBetween),
+				style.Background(style.Hex(th.Source.Background)), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.14)), hoverEdge(chosen, p.Text.Alpha(.26)))
 		b.Children(func() {
-			ui.Column(c).Fill().Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Aa").FontSize(kit.FontDisplay).TextColor(ui.Hex(th.Source.Foreground))
-					ui.Box(c).Grow(1)
-					ui.Text(c, "~/").FontSize(kit.FontBody).Padding(3).Radius(3).Background(ui.Hex(th.Source.Foreground).Alpha(.2)).TextColor(ui.Hex(th.Source.Foreground))
-					ui.Box(c).Size(10, 22).Radius(3).Background(ui.Hex(th.Source.Cursor))
-				})
-				ui.Row(c).Gap(-3).Children(func() {
-					for _, hex := range th.Source.ANSI[:min(8, len(th.Source.ANSI))] {
-						ui.Box(c).Size(14, 14).Radius(7).Background(ui.Hex(hex))
-					}
-				})
+			ui.Row().Style(style.Gap(5)).Children(func() {
+				ui.Text("Aa").Style(style.FontSize(kit.FontDisplay), style.TextColor(fg))
+				ui.Box().Style(style.Grow(1))
+				ui.Text("~/").Style(style.FontSize(kit.FontBody), style.Padding(3), style.Radius(3), style.Background(fg.Alpha(.2)), style.TextColor(fg))
+				ui.Box().Style(style.Width(10), style.Height(22), style.Radius(3), style.Background(style.Hex(th.Source.Cursor)))
 			})
+			ui.Row().Style(style.Gap(-3)).Children(func() {
+				for _, hex := range th.Source.ANSI[:min(8, len(th.Source.ANSI))] {
+					ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Background(style.Hex(hex)))
+				}
+			})
+			chosenRing(p.Accent, chosen, 3, 10)
 		})
 		b.OnClick(func() { s.host.SelectTheme(th) })
-		thCopy := th
-		s.host.AttachContextMenuLazy(c, p, b, "theme-card-actions-"+th.ID, th.Name, func() []ContextActionItem {
-			dupIc := kit.CopyIcon
-			editIc := kit.WSEditIcon
-			delIc := kit.AgentTrashIcon
-			themeItems := []ContextActionItem{{
-				Label: tx.ThemesDuplicate(),
-				Icon:  &dupIc,
-				Run: func() {
-					cp := prefs.CloneTheme(thCopy)
-					cp.ID = ""
-					cp.Name = tx.ThemesCopySuffix(cp.Name)
-					s.OpenThemeEditor(cp)
-				},
-			}}
-			if isCustomTheme(thCopy) {
-				themeItems = append(themeItems,
-					ContextActionItem{
-						Label: tx.ThemesEdit(),
-						Icon:  &editIc,
-						Run:   func() { s.OpenThemeEditor(thCopy) },
-					},
-					ContextActionItem{Separator: true},
-					ContextActionItem{
-						Label:       tx.ThemesDelete(),
-						Icon:        &delIc,
-						Destructive: true,
-						Run:         func() { s.host.DeleteTheme(thCopy.ID) },
-					},
-				)
-			}
-			return themeItems
-		})
-		nameTxt := ui.Text(c, th.Name).FontSize(kit.FontLabel).SingleLine().MaxWidth(120).TextColor(p.Muted)
-		if selected {
-			nameTxt.FontWeight(kit.WeightStrong).TextColor(p.Text)
-		}
+		s.host.AttachAdaptiveContextMenuLazy(p, b, "theme-card-actions-"+th.ID, th.Name, func() []kit.ActionSheetItem { return s.themeActions(tx, th) })
+		ui.Text(th.Name).Style(style.FontSize(kit.FontLabel), style.SingleLine(true), style.MaxWidth(120), style.TextColor(p.Muted), kit.Holds(chosen, style.FontWeight(kit.WeightStrong), style.TextColor(p.Text)))
 	})
+}
+
+func (s *Controller) themeActions(tx locales.Messages, th prefs.AppTheme) []kit.ActionSheetItem {
+	items := []kit.ActionSheetItem{{Label: tx.ThemesDuplicate(), Icon: &kit.CopyIcon, Run: func() {
+		cp := prefs.CloneTheme(th)
+		cp.ID = ""
+		cp.Name = tx.ThemesCopySuffix(cp.Name)
+		s.OpenThemeEditor(cp)
+	}}}
+	if isCustomTheme(th) {
+		items = append(items,
+			kit.ActionSheetItem{Label: tx.ThemesEdit(), Icon: &kit.WSEditIcon, Run: func() { s.OpenThemeEditor(th) }},
+			kit.ActionSheetItem{Separator: true},
+			kit.ActionSheetItem{Label: tx.ThemesDelete(), Icon: &kit.AgentTrashIcon, Destructive: true, Run: func() { s.host.DeleteTheme(th.ID) }},
+		)
+	}
+	return items
 }
 
 func themeSourceFields(s *prefs.ThemeSource) []*string {
@@ -255,7 +211,7 @@ func (te *ThemeEditorState) SyncColors() {
 		if i >= 22 {
 			break
 		}
-		te.ColorValues[i] = ui.Hex(*f)
+		te.ColorValues[i] = style.Hex(*f)
 		te.ColorText[i] = *f
 	}
 }
@@ -263,7 +219,6 @@ func (te *ThemeEditorState) SyncColors() {
 func (s *Controller) OpenThemeEditor(t prefs.AppTheme) {
 	te := &s.ThemeEditor
 	if te.InWindowOpen {
-		s.host.InvalidateAllWindows()
 		return
 	}
 	if te.Editor != nil && !te.Editor.IsDestroyed() {
@@ -272,27 +227,18 @@ func (s *Controller) OpenThemeEditor(t prefs.AppTheme) {
 	}
 	te.Draft = prefs.CloneTheme(t)
 	te.Original = prefs.CloneTheme(t)
-	te.DefaultName = false
-	te.Preview = false
 	te.ShowPalette = false
+	te.closed()
 	te.SyncColors()
-	if te.Editor != nil && !te.Editor.IsDestroyed() {
-		te.Editor.Focus()
-		te.Editor.Invalidate()
-		return
-	}
 	if !s.host.PlatformDesktop() || s.Window.InWindowOpen {
 		te.InWindowOpen = true
-		s.host.InvalidateAllWindows()
 		return
 	}
 	te.Editor = s.host.OpenThemeEditorWindow(s.ThemeEditorView, func(w *mygo.Window) {
 		if te.Editor == w {
 			te.Editor = nil
-			te.DefaultName = false
-			te.Preview = false
-			s.host.RefreshMain()
-			s.host.InvalidateSettingsWindow()
+			te.closed()
+			s.host.InvalidateAllWindows()
 		}
 	})
 }
@@ -301,213 +247,207 @@ func (s *Controller) CloseThemeEditor() {
 	te := &s.ThemeEditor
 	if te.InWindowOpen {
 		te.InWindowOpen = false
-		te.DefaultName = false
-		te.Preview = false
-		s.host.InvalidateAllWindows()
+		te.closed()
 	}
 	if te.Editor != nil {
 		te.Editor.Close()
 	}
 }
 
-func (s *Controller) renderThemeEditorDialog(c *ui.Context) {
-	te := &s.ThemeEditor
-	if !te.InWindowOpen {
-		return
+// closed forgets what counts only while the editor is open. The windows go back
+// from the draft to the theme that is chosen.
+func (te *ThemeEditorState) closed() { te.DefaultName, te.Preview = false, false }
+
+// renderThemeEditorDialog is the editor where it has no window of its own.
+func (s *Controller) renderThemeEditorDialog(p kit.Palette) {
+	_, ground, _, _, _, _, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	height := live.Of(func() float32 {
+		vp := s.host.Viewport()
+		return min(520, max(280, vp.WindowH-vp.SafeTop-vp.SafeBottom-16))
+	})
+	kit.Dialog(live.Field(func() *bool { return &s.ThemeEditor.InWindowOpen }), kit.DialogOpts{
+		Key: "theme-editor-in-window", Title: s.host.Tx().ThemesWindowTitle(), Width: 744, Radius: kit.Metrics(false).WindowRadius,
+		Ground: ground, Edge: p.Border, Shade: .48, Shut: s.CloseThemeEditor,
+	}, func(panel ui.Element, _ kit.DialogRoom) {
+		panel.Style(style.Height(height))
+		s.renderThemeEditorBody(p, true)
+	})
+}
+
+// ThemeEditorView shows the editor in a window of its own.
+func (s *Controller) ThemeEditorView() {
+	t, p, _ := s.host.WindowTheme()
+	_, ground, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
+	ui.Current().Root().Style(style.Background(ground))
+	ui.Shortcut(0, ui.KeyEscape, s.CloseThemeEditor)
+	s.renderThemeEditorBody(p, false)
+}
+
+func (s *Controller) renderThemeEditorBody(p kit.Palette, inWindow bool) {
+	bar, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	line := func() {
+		ui.Box().Style(style.Height(1), style.Width(style.Fill), style.NoShrink(true), style.Background(p.Text.Alpha(.08)))
 	}
-	t, p, m := s.host.ApplyTheme(c)
-	_, contentBg, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
-	vp := s.host.Viewport()
-	dialog := kit.DialogBase(c.Key("theme-editor-in-window"), &te.InWindowOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, .48))
-		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 744)
-		panel.Height(min(float32(520), max(float32(280), vp.WindowH-vp.SafeTop-vp.SafeBottom-16))).
-			Clip().Background(contentBg)
-		if sheet {
-			s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: true, BorderColor: p.Border, DesktopRadius: m.WindowRadius})
-			if s.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
-				Key: "theme-editor-in-window", Sheet: true, Open: &te.InWindowOpen,
-				OnDismiss: func() {
-					te.InWindowOpen = false
-					te.DefaultName = false
-					te.Preview = false
-					s.host.InvalidateAllWindows()
-				},
-				BaseAlpha: 0.48, BorderColor: p.Border,
-			}) {
-				return
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		s.themeEditorHeader(p, bar, inWindow)
+		line()
+		ui.ScrollView().Key("theme-editor-scroll").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Style(style.Padding(18, 24, 24, 24)).Children(func() {
+				s.themeEditorColors(p, card, inWindow)
+				s.themeEditorPalette(p, card)
+			})
+		})
+		line()
+		s.themeEditorFooter(p, bar)
+	})
+}
+
+func (s *Controller) themeEditorHeader(p kit.Palette, bar style.Color, inWindow bool) {
+	tx, te := s.host.Tx(), &s.ThemeEditor
+	_, _, _, _, _, track, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	hdr := ui.Row().Style(style.MinHeight(56), style.NoShrink(true), style.Padding(8, 20), style.Gap(10), style.Wrap(true), style.AlignContent(style.Center), style.Background(bar))
+	if !inWindow && s.host.PlatformDesktop() {
+		c := ui.Current()
+		hdr.DragWindow().Style(style.PaddingRight(func() float32 {
+			if buttons := float32(c.TitleBar().Get().Right); buttons > 0 {
+				return max(20, buttons+12)
 			}
-		} else {
-			panel.Radius(m.WindowRadius)
-		}
-		panel.Children(func() {
-			s.renderThemeEditorBody(c, t, p, true)
+			return 20
+		}))
+	}
+	hdr.Children(func() {
+		ui.Text(tx.ThemeEditorNameLabel()).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+		kit.SettingsTextField("theme-name", live.Field(func() *string { return &te.Draft.Name }), tx.ThemeEditorNameAcc(), "", 220).
+			OnChange(func() { te.DefaultName = false }).Style(style.FontSize(kit.FontBody))
+		ui.Box().Style(style.Grow(1))
+		ui.Row().Style(style.Height(22), style.Radius(6), style.Padding(0, 9), style.Background(track), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.10))).Children(func() {
+			ui.Text(live.Of(func() string {
+				if te.Draft.Appearance == "dark" {
+					return tx.ThemeEditorDark()
+				}
+				return tx.ThemeEditorLight()
+			})).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted), style.SingleLine(true))
 		})
 	})
-	if dialog.Dismissed() {
-		te.DefaultName = false
-		te.Preview = false
-		s.host.InvalidateAllWindows()
-	}
 }
 
-func (s *Controller) ThemeEditorView(c *ui.Context) {
-	t, p, _ := s.host.ApplyTheme(c)
-	_, contentBg, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
-	c.Root().Background(contentBg)
-	c.OnShortcut(0, ui.KeyEscape, s.CloseThemeEditor)
-	s.renderThemeEditorBody(c, t, p, false)
-}
-
-func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, inWindow bool) {
-	tx := s.host.Tx(c)
-	te := &s.ThemeEditor
-	prefDoc := s.host.Prefs()
-	sidebarBg, _, card, searchBg, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	fieldBg := searchBg
-	if !t.Dark {
-		fieldBg = card.Mix(t.Text, .028)
-	}
-	btnMinH := kit.WorkspaceControlSize(c, 0)
-	ui.Column(c).Fill().Children(func() {
-		hdrPadRight := float32(20)
-		if !inWindow && s.host.PlatformDesktop() {
-			if barR := float32(c.TitleBar().Right); barR > 0 {
-				hdrPadRight = max(hdrPadRight, barR+12)
-			}
-		}
-		hdr := ui.Row(c).MinHeight(56).Shrink(0).Padding(8, hdrPadRight, 8, 20).Gap(10).Wrap().AlignItems(ui.Center).Background(sidebarBg)
-		if !inWindow && s.host.PlatformDesktop() {
-			hdr.DragWindow()
-		}
-		hdr.Children(func() {
-			ui.Text(c, tx.ThemeEditorNameLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-			kit.SettingsTextField(c, "theme-name", &te.Draft.Name, tx.ThemeEditorNameAcc(), "", 220).MinHeight(btnMinH).FontSize(kit.FontBody).OnChange(func() { te.DefaultName = false })
-			ui.Box(c).Grow(1)
-			label := tx.ThemeEditorLight()
-			if te.Draft.Appearance == "dark" {
-				label = tx.ThemeEditorDark()
-			}
-			ui.Box(c).Height(22).Radius(6).Padding(0, 9).Background(trackColor).Border(1, t.Text.Alpha(.10)).Center().Children(func() {
-				ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
-			})
-		})
-		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
-		ui.Scroll(c.Key("theme-editor-scroll")).Grow(1).MinHeight(0).Clip().Children(func() {
-			ui.Column(c).Padding(18, 24, 24, 24).Gap(0).Children(func() {
-				kit.SettingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.ThemeEditorPreview()).FontSize(kit.FontBody).TextColor(p.Text)
-						kit.SettingsSwitch(c.Key("theme-preview"), &te.Preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
-							s.host.RefreshMain()
-							s.host.InvalidateSettingsWindow()
-						})
-					})
-				}, true)
-				kit.SettingsCard(c, card, func() {
-					ui.Column(c).Padding(14, 0).Gap(14).Children(func() {
-						ui.Column(c).Gap(8).Children(func() {
-							ui.Text(c, tx.ThemeEditorTerminal()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-							ui.Row(c).Wrap().Gap(6).Children(func() {
-								for i, name := range []string{tx.ThemeEditorBackground(), tx.ThemeEditorText(), tx.ThemeEditorCursor(), tx.ThemeEditorCursorText(), tx.ThemeEditorSelection(), tx.ThemeEditorSelectedText()} {
-									s.themeColorField(c, tx, i, name, p, fieldBg)
-									if !inWindow && (i == 1 || i == 3) {
-										ui.Box(c).Width(12).Shrink(0)
-									}
-								}
-							})
-						})
-						for row, title := range []string{tx.ThemeEditorAnsiStandard(), tx.ThemeEditorAnsiBright()} {
-							ui.Column(c).Gap(8).Children(func() {
-								ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
-								ui.Row(c).Wrap().Gap(6).Children(func() {
-									for i, name := range []string{tx.ThemeEditorAnsiBlack(), tx.ThemeEditorAnsiRed(), tx.ThemeEditorAnsiGreen(), tx.ThemeEditorAnsiYellow(), tx.ThemeEditorAnsiBlue(), tx.ThemeEditorAnsiMagenta(), tx.ThemeEditorAnsiCyan(), tx.ThemeEditorAnsiWhite()} {
-										s.themeColorField(c, tx, 6+row*8+i, name, p, fieldBg)
-									}
-								})
-							})
-						}
-					})
-				})
-				kit.SettingsHeading(c, p, tx.ThemeEditorExtendedPalette())
-				kit.SettingsCard(c, card, func() {
-					kit.SettingsRow(c, p, tx.ThemeEditorAutoRegenerate(), tx.ThemeEditorAutoRegenerateDesc(), func() {
-						kit.SettingsSwitch(c.Key("theme-auto-regen"), &te.Draft.Source.PaletteGenerate).Label(tx.ThemeEditorAutoRegenerate()).OnChange(func() {
-							if te.Draft.Source.PaletteGenerate {
-								RegenerateThemePalette(&te.Draft)
-							}
-						})
-					})
-					kit.SettingsRule(c, p)
-					reverse := !te.Draft.Source.PaletteHarmonious
-					kit.SettingsRow(c, p, tx.ThemeEditorReversePalette(), tx.ThemeEditorReversePaletteDesc(), func() {
-						kit.SettingsSwitchKeyed(c.Key("theme-reverse-palette"), &reverse).Label(tx.ThemeEditorReversePalette()).OnChange(func() { te.Draft.Source.PaletteHarmonious = !reverse; RegenerateThemePalette(&te.Draft) })
-					})
-					kit.SettingsRule(c, p)
-					ui.Column(c).Padding(10, 0).Gap(10).Children(func() {
-						ui.Row(c).Justify(ui.Start).Children(func() {
-							kit.SettingsButton(c, "theme-show-palette", p, tx.ThemeEditorShowPalette()).OnClick(func() { te.ShowPalette = !te.ShowPalette })
-						})
-						if te.ShowPalette {
-							themePaletteGrid(c, &te.Draft, p)
-						}
-					})
-				})
-			})
-		})
-		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
-		ui.Row(c).MinHeight(54).Shrink(0).Padding(6, 20).Gap(8).Wrap().AlignItems(ui.Center).Background(sidebarBg).Children(func() {
-			kit.SettingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() {
-				te.Draft = prefs.CloneTheme(te.Original)
-				te.SyncColors()
-				s.host.RefreshMain()
-				s.host.InvalidateSettingsWindow()
-			})
-			ui.Box(c).Grow(1)
-			kit.SettingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(s.CloseThemeEditor)
-			kit.SettingsPrimaryButton(c, "theme-save-apply", p, tx.ThemeEditorSaveApply()).MinHeight(btnMinH).Disabled(!te.validDraft()).OnClick(func() {
-				saved := prefs.CloneTheme(te.Draft)
-				saved.Name = strings.TrimSpace(saved.Name)
-				if saved.ID == "" || !isCustomTheme(saved) {
-					saved.ID = newThemeID()
-				}
-				index := slices.IndexFunc(prefDoc.Themes.Custom, func(t prefs.AppTheme) bool { return t.ID == saved.ID })
-				if index < 0 {
-					prefDoc.Themes.Custom = append(prefDoc.Themes.Custom, saved)
-				} else {
-					prefDoc.Themes.Custom[index] = saved
-				}
-				if prefDoc.Themes.DeletedIDs != nil {
-					delete(prefDoc.Themes.DeletedIDs, saved.ID)
-					if len(prefDoc.Themes.DeletedIDs) == 0 {
-						prefDoc.Themes.DeletedIDs = nil
+func (s *Controller) themeEditorColors(p kit.Palette, card style.Color, inWindow bool) {
+	tx, te := s.host.Tx(), &s.ThemeEditor
+	kit.SettingsHeadingRow(p, tx.ThemeEditorColors(), func() {
+		ui.Text(tx.ThemeEditorPreview()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+		kit.SettingsSwitch(live.Field(func() *bool { return &te.Preview })).Key("theme-preview").Label(tx.ThemeEditorPreview())
+	}, true)
+	group := func(title string, first int, names ...string) {
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Text(title).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Muted))
+			ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
+				for i, name := range names {
+					s.themeColorField(p, card, first+i, name)
+					if first == 0 && !inWindow && (i == 1 || i == 3) {
+						ui.Box().Style(style.Width(12), style.NoShrink(true))
 					}
 				}
-				s.host.SelectTheme(saved)
-				s.CloseThemeEditor()
 			})
+		})
+	}
+	ansi := []string{tx.ThemeEditorAnsiBlack(), tx.ThemeEditorAnsiRed(), tx.ThemeEditorAnsiGreen(), tx.ThemeEditorAnsiYellow(), tx.ThemeEditorAnsiBlue(), tx.ThemeEditorAnsiMagenta(), tx.ThemeEditorAnsiCyan(), tx.ThemeEditorAnsiWhite()}
+	kit.SettingsCard(card, func() {
+		ui.Column().Style(style.Padding(14, 0), style.Gap(14)).Children(func() {
+			group(tx.ThemeEditorTerminal(), 0, tx.ThemeEditorBackground(), tx.ThemeEditorText(), tx.ThemeEditorCursor(), tx.ThemeEditorCursorText(), tx.ThemeEditorSelection(), tx.ThemeEditorSelectedText())
+			group(tx.ThemeEditorAnsiStandard(), 6, ansi...)
+			group(tx.ThemeEditorAnsiBright(), 14, ansi...)
 		})
 	})
 }
 
-func (s *Controller) themeColorField(c *ui.Context, tx locales.Messages, index int, name string, p kit.Palette, fieldBg ui.Color) {
-	t := c.Theme()
+func (s *Controller) themeEditorPalette(p kit.Palette, card style.Color) {
+	tx, te := s.host.Tx(), &s.ThemeEditor
+	kit.SettingsHeading(p, tx.ThemeEditorExtendedPalette())
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.ThemeEditorAutoRegenerate(), tx.ThemeEditorAutoRegenerateDesc(), func() {
+			kit.SettingsSwitch(live.Field(func() *bool { return &te.Draft.Source.PaletteGenerate })).Key("theme-auto-regen").Label(tx.ThemeEditorAutoRegenerate()).OnChange(func() {
+				if te.Draft.Source.PaletteGenerate {
+					RegenerateThemePalette(&te.Draft)
+				}
+			})
+		})
+		kit.SettingsRule(p)
+		reverse := live.Via(func() bool { return !te.Draft.Source.PaletteHarmonious }, func(on bool) {
+			te.Draft.Source.PaletteHarmonious = !on
+			RegenerateThemePalette(&te.Draft)
+		})
+		kit.SettingsRow(p, tx.ThemeEditorReversePalette(), tx.ThemeEditorReversePaletteDesc(), func() {
+			kit.SettingsSwitch(reverse).Key("theme-reverse-palette").Label(tx.ThemeEditorReversePalette())
+		})
+		kit.SettingsRule(p)
+		ui.Column().Style(style.Padding(10, 0), style.Gap(10)).Children(func() {
+			ui.Row().Children(func() {
+				kit.SettingsButton("theme-show-palette", p, tx.ThemeEditorShowPalette()).OnClick(func() { te.ShowPalette = !te.ShowPalette })
+			})
+			live.Show(func() bool { return te.ShowPalette }, func() { themePaletteGrid(&te.Draft) })
+		})
+	})
+}
+
+func (s *Controller) themeEditorFooter(p kit.Palette, bar style.Color) {
+	tx, te := s.host.Tx(), &s.ThemeEditor
+	ui.Row().Style(style.MinHeight(54), style.NoShrink(true), style.Padding(6, 20), style.Gap(8), style.Wrap(true), style.AlignContent(style.Center), style.Background(bar)).Children(func() {
+		kit.SettingsButton("theme-revert", p, tx.ThemeEditorRevert()).OnClick(func() {
+			te.Draft = prefs.CloneTheme(te.Original)
+			te.SyncColors()
+		})
+		ui.Box().Style(style.Grow(1))
+		kit.SettingsButton("theme-cancel", p, tx.ThemeEditorCancel()).OnClick(s.CloseThemeEditor)
+		kit.SettingsPrimaryButton("theme-save-apply", p, tx.ThemeEditorSaveApply()).Disabled(live.Of(func() bool { return !te.validDraft() })).OnClick(s.saveThemeDraft)
+	})
+}
+
+// saveThemeDraft keeps the draft as a theme of the user's, and has the windows
+// take it on.
+func (s *Controller) saveThemeDraft() {
+	themes := &s.host.Prefs().Themes
+	saved := prefs.CloneTheme(s.ThemeEditor.Draft)
+	saved.Name = strings.TrimSpace(saved.Name)
+	if !isCustomTheme(saved) {
+		saved.ID = newThemeID()
+	}
+	if at := slices.IndexFunc(themes.Custom, func(t prefs.AppTheme) bool { return t.ID == saved.ID }); at < 0 {
+		themes.Custom = append(themes.Custom, saved)
+	} else {
+		themes.Custom[at] = saved
+	}
+	if themes.DeletedIDs != nil {
+		delete(themes.DeletedIDs, saved.ID)
+		if len(themes.DeletedIDs) == 0 {
+			themes.DeletedIDs = nil
+		}
+	}
+	s.host.SelectTheme(saved)
+	s.CloseThemeEditor()
+}
+
+func (s *Controller) themeColorField(p kit.Palette, card style.Color, index int, name string) {
 	te := &s.ThemeEditor
-	ui.Column(c.Key(fmt.Sprint("color-", index))).Grow(1).Basis(68).MinWidth(68).Gap(5).Children(func() {
-		ui.Text(c, name).FontSize(kit.FontCaption).SingleLine().TextColor(p.Muted)
-		ui.ColorWell(c, &te.ColorValues[index]).Padding(0).FillWidth().Height(26).Radius(6).Clip().
-			Background(te.ColorValues[index]).Border(1, t.Text.Alpha(.20)).Label(name).OnChange(func() {
+	_, _, _, ground, _, _, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	if !kit.IsDark() {
+		ground = card.Mix(p.Text, .028)
+	}
+	value := live.Field(func() *style.Color { return &te.ColorValues[index] })
+	ui.Column().Key(fmt.Sprint("color-", index)).Style(style.Grow(1), style.Basis(68), style.MinWidth(68), style.Gap(5)).Children(func() {
+		ui.Text(name).Style(style.FontSize(kit.FontCaption), style.SingleLine(true), style.TextColor(p.Muted))
+		ui.ColorWell(value).Label(name).Style(style.Padding(0), style.Width(style.Fill), style.Height(26), style.Radius(6), style.Overflow(style.Clip),
+			style.Background(value), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.20))).OnChange(func() {
 			v := te.ColorValues[index]
 			te.ColorText[index] = fmt.Sprintf("#%02x%02x%02x", v.R, v.G, v.B)
 			s.ThemeColorChanged(index)
 		})
-		ui.TextInput(c, &te.ColorText[index]).Label(tx.ThemeEditorHexAcc(name, index)).Height(24).FontSize(kit.FontCaption).
-			Padding(0, 6).Radius(5).Background(fieldBg).Border(1, t.Text.Alpha(.18)).FillWidth().OnChange(func() {
+		ui.TextInput(live.Field(func() *string { return &te.ColorText[index] })).OnChange(func() {
 			if hex, err := NormalizeThemeHex(te.ColorText[index]); err == nil {
-				te.ColorValues[index] = ui.Hex(hex)
+				te.ColorValues[index] = style.Hex(hex)
 				s.ThemeColorChanged(index)
 			}
-		})
+		}).Label(s.host.Tx().ThemeEditorHexAcc(name, index)).Style(style.Width(style.Fill), style.MinWidth(0), style.Height(24), style.FontSize(kit.FontCaption), style.Padding(0, 6), style.Radius(5),
+			style.Background(ground), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.18)))
 	})
 }
 
@@ -523,12 +463,8 @@ func (s *Controller) ThemeColorChanged(index int) {
 	if te.Draft.Source.PaletteGenerate {
 		RegenerateThemePalette(&te.Draft)
 	} else if index >= 6 && len(te.Draft.Palette) == 256 {
-		c := ui.Hex(hex)
+		c := style.Hex(hex)
 		te.Draft.Palette[index-6] = prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
-	}
-	if te.Preview {
-		s.host.RefreshMain()
-		s.host.InvalidateSettingsWindow()
 	}
 }
 
@@ -537,22 +473,22 @@ func (s *Controller) ThemeColorChanged(index int) {
 func RegenerateThemePalette(t *prefs.AppTheme) {
 	palette := make([]prefs.ThemeColor, 256)
 	color := func(hex string) prefs.ThemeColor {
-		c := ui.Hex(hex)
+		c := style.Hex(hex)
 		return prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
 	}
 	for i, hex := range t.Source.ANSI {
 		palette[i] = color(hex)
 	}
-	bg := ui.Hex(t.Source.Background)
-	fg := ui.Hex(t.Source.Foreground)
+	bg := style.Hex(t.Source.Background)
+	fg := style.Hex(t.Source.Foreground)
 	for i := 16; i < 232; i++ {
 		n := i - 16
 		r, g, b := n/36, (n/6)%6, n%6
-		red := ui.Hex(t.Source.ANSI[1]).Mix(ui.Hex(t.Source.ANSI[9]), float32(r)/5)
-		green := ui.Hex(t.Source.ANSI[2]).Mix(ui.Hex(t.Source.ANSI[10]), float32(g)/5)
-		blue := ui.Hex(t.Source.ANSI[4]).Mix(ui.Hex(t.Source.ANSI[12]), float32(b)/5)
+		red := style.Hex(t.Source.ANSI[1]).Mix(style.Hex(t.Source.ANSI[9]), float32(r)/5)
+		green := style.Hex(t.Source.ANSI[2]).Mix(style.Hex(t.Source.ANSI[10]), float32(g)/5)
+		blue := style.Hex(t.Source.ANSI[4]).Mix(style.Hex(t.Source.ANSI[12]), float32(b)/5)
 		// Blend the three channel families into a background-to-foreground ramp.
-		c := ui.RGB(red.R, green.G, blue.B).Mix(bg, .16).Mix(fg, float32(r+g+b)/150)
+		c := style.RGB(red.R, green.G, blue.B).Mix(bg, .16).Mix(fg, float32(r+g+b)/150)
 		palette[i] = color(fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B))
 	}
 	for i := 232; i < 256; i++ {
@@ -577,16 +513,22 @@ func RegenerateThemePalette(t *prefs.AppTheme) {
 	t.Palette = palette
 }
 
-func themePaletteGrid(c *ui.Context, t *prefs.AppTheme, _ kit.Palette) {
-	if len(t.Palette) != 256 {
-		RegenerateThemePalette(t)
-	}
-	ui.Column(c).Gap(2).Children(func() {
-		for row := 0; row < 16; row++ {
-			ui.Row(c).Gap(2).Children(func() {
-				for col := 0; col < 16; col++ {
-					v := t.Palette[row*16+col]
-					ui.Box(c).Height(16).Grow(1).Background(ui.RGBA(uint8(v.Red*255), uint8(v.Green*255), uint8(v.Blue*255), float32(v.Alpha))).Tooltip(fmt.Sprint(row*16 + col))
+// themePaletteGrid shows the 256 colors of t.
+func themePaletteGrid(t *prefs.AppTheme) {
+	live.Sync(func() {
+		if len(t.Palette) != 256 {
+			RegenerateThemePalette(t)
+		}
+	})
+	ui.Column().Style(style.Gap(2)).Children(func() {
+		for row := range 16 {
+			ui.Row().Style(style.Gap(2)).Children(func() {
+				for col := range 16 {
+					at := row*16 + col
+					ui.Box().Style(style.Height(16), style.Grow(1), style.Background(live.Of(func() style.Color {
+						v := t.Palette[at]
+						return style.RGBA(uint8(v.Red*255), uint8(v.Green*255), uint8(v.Blue*255), float32(v.Alpha))
+					}))).Tooltip(fmt.Sprint(at))
 				}
 			})
 		}
@@ -688,16 +630,16 @@ var themeDerivedTokens = []struct {
 // RebuildThemeDerivedColors synchronizes custom theme data using Kong's sRGB
 // mixing rules. It does not reproduce the reference app's palette-generation algorithm.
 func RebuildThemeDerivedColors(t *prefs.AppTheme) {
-	bg, fg, accent := ui.Hex(t.Source.Background), ui.Hex(t.Source.Foreground), ui.Hex(t.Source.Cursor)
-	colors := map[string]ui.Color{
+	bg, fg, accent := style.Hex(t.Source.Background), style.Hex(t.Source.Foreground), style.Hex(t.Source.Cursor)
+	colors := map[string]style.Color{
 		"canvas": bg, "terminalBackground": bg, "surfaceSubtle": bg.Mix(fg, .02), "surfaceRaised": bg.Mix(fg, .05), "surface": bg.Mix(fg, .025),
 		"strokeSubtle": fg.Alpha(.14), "stroke": fg.Alpha(.22), "scrollbarHover": fg.Alpha(.3),
 		"controlHover": fg.Alpha(.048), "control": fg.Alpha(.023), "controlOnOverlay": fg.Alpha(.10), "controlPressed": fg.Alpha(.085),
 		"content": fg, "contentSecondary": fg.Mix(bg, .45), "contentTertiary": fg.Mix(bg, .6),
-		"selection": ui.Hex(t.Source.SelectionBackground), "selectionForeground": ui.Hex(t.Source.SelectionForeground),
-		"terminalForeground": fg, "terminalCursor": accent, "terminalSelection": ui.Hex(t.Source.SelectionBackground), "terminalSelectionForeground": ui.Hex(t.Source.SelectionForeground),
+		"selection": style.Hex(t.Source.SelectionBackground), "selectionForeground": style.Hex(t.Source.SelectionForeground),
+		"terminalForeground": fg, "terminalCursor": accent, "terminalSelection": style.Hex(t.Source.SelectionBackground), "terminalSelectionForeground": style.Hex(t.Source.SelectionForeground),
 	}
-	family := func(name string, c ui.Color) {
+	family := func(name string, c style.Color) {
 		colors[name] = c
 		colors[name+"Solid"] = c
 		colors[name+"OnSolid"] = bg
@@ -712,11 +654,11 @@ func RebuildThemeDerivedColors(t *prefs.AppTheme) {
 	colors["accentLine"] = accent
 	colors["accentRingOuter"] = accent.Alpha(.18)
 	for name, index := range map[string]int{"danger": 1, "success": 2, "warning": 3, "info": 4} {
-		family(name, ui.Hex(t.Source.ANSI[index]))
+		family(name, style.Hex(t.Source.ANSI[index]))
 	}
-	colors["dangerBg"] = bg.Mix(ui.Hex(t.Source.ANSI[1]), .1)
+	colors["dangerBg"] = bg.Mix(style.Hex(t.Source.ANSI[1]), .1)
 	for i, hex := range t.Source.ANSI {
-		colors["terminalAnsi"+strconv.Itoa(i)] = ui.Hex(hex)
+		colors["terminalAnsi"+strconv.Itoa(i)] = style.Hex(hex)
 	}
 	t.Semantic = make(map[string]prefs.ThemeColor, len(themeDerivedTokens))
 	t.CSSVariables = make(map[string]string, len(themeDerivedTokens))
@@ -737,12 +679,12 @@ func RebuildThemeDerivedColors(t *prefs.AppTheme) {
 	}
 	t.Source.DisplayP3 = make(map[string]json.RawMessage, 7)
 	for key, hex := range map[string]string{"background": t.Source.Background, "foreground": t.Source.Foreground, "cursor": t.Source.Cursor, "cursorText": t.Source.CursorText, "selectionBackground": t.Source.SelectionBackground, "selectionForeground": t.Source.SelectionForeground} {
-		value, _ := json.Marshal(ThemeP3CSS(ui.Hex(hex)))
+		value, _ := json.Marshal(ThemeP3CSS(style.Hex(hex)))
 		t.Source.DisplayP3[key] = value
 	}
 	ansi := make(map[string]string, len(t.Source.ANSI))
 	for i, hex := range t.Source.ANSI {
-		ansi[strconv.Itoa(i)] = ThemeP3CSS(ui.Hex(hex))
+		ansi[strconv.Itoa(i)] = ThemeP3CSS(style.Hex(hex))
 	}
 	value, _ := json.Marshal(ansi)
 	t.Source.DisplayP3["ansi"] = value
@@ -750,7 +692,7 @@ func RebuildThemeDerivedColors(t *prefs.AppTheme) {
 
 // ThemeP3CSS converts the same physical sRGB color into Display P3 coordinates.
 // The transfer functions and matrix match MyGo v0.9.0 internal/gamut/gamut.go.
-func ThemeP3CSS(c ui.Color) string {
+func ThemeP3CSS(c style.Color) string {
 	decode := func(v float64) float64 {
 		if v <= .04045 {
 			return v / 12.92

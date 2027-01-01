@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -360,7 +359,7 @@ func (w *Controller) OpenRightPanelDeviceTarget(anchorBlockID string, target any
 	rp.NextSurfSeq++
 	title := w.host.SimDevTargetName(target)
 	if title == "" {
-		title = w.host.Msg().RpSurfaceDevice()
+		title = w.host.Tx().RpSurfaceDevice()
 	}
 	surf := &RightPanelSurface{
 		ID:      fmt.Sprintf("rps-%d", rp.NextSurfSeq),
@@ -639,18 +638,4 @@ func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kong
 			}
 		}
 	}
-}
-
-func renderRightPanelKbdBadge(c *ui.Context, surf kit.AgentSurfaceSpec, tones kit.AgentTones, text string, enabled bool) {
-	fg := tones.Secondary
-	bg := surf.SegmentTrackBg
-	if !enabled {
-		fg = tones.Tertiary.Alpha(0.55)
-		bg = surf.SegmentTrackBg.Alpha(0.45)
-	}
-	// One width for single-letter keys, so M and W line up with B and F.
-	ui.Box(c).Height(18).MinWidth(20).Padding(0, 4).Radius(4).Center().Shrink(0).
-		Background(bg).Border(0.5, surf.PopoverBorder.Alpha(0.45)).Children(func() {
-		ui.Text(c, text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-	})
 }

@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	chat "kong/internal/ui/chat"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/prefs"
@@ -16,6 +18,7 @@ import (
 	"kong/internal/kongrpc"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -27,15 +30,9 @@ type terminalHost struct {
 	a *app
 }
 
-func (h *terminalHost) MainWindow() *mygo.Window                 { return h.a.win }
 func (h *terminalHost) DesktopPlatform() bool                    { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *terminalHost) UseTouchUI(c *ui.Context) bool            { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *terminalHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
-func (h *terminalHost) TouchHapticLight(c *ui.Context)           { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *terminalHost) TouchHapticSelection(c *ui.Context)       { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *terminalHost) BlurFocusedInputs(c *ui.Context)          { h.a.wsCtrl().BlurFocusedInputs(c) }
-func (h *terminalHost) Tx(c *ui.Context) locales.Messages        { return h.a.tx(c) }
-func (h *terminalHost) Msg() locales.Messages                    { return h.a.msg() }
+func (h *terminalHost) BlurFocusedInputs()                       { h.a.wsCtrl().BlurFocusedInputs() }
+func (h *terminalHost) Tx() locales.Messages                     { return h.a.tx() }
 func (h *terminalHost) Material() int                            { return h.a.material }
 func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences { return h.a.prefs.Terminal }
 func (h *terminalHost) CodeFontChoice() string                   { return h.a.prefs.Interface.MonoFontFamily }
@@ -71,7 +68,7 @@ func (h *terminalHost) RecordWorkspaceNav()   { h.a.chatCtrl().RecordWorkspaceNa
 func (h *terminalHost) HandleActivity(ev terminalui.ActivityEvent) {
 	h.a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:          ev.ID,
-		Title:       ev.Title,
+		Title:       ev.Title(),
 		Body:        ev.Body,
 		Status:      ev.Status,
 		ActionLabel: ev.ActionLabel,
@@ -811,9 +808,9 @@ func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
 	return a.findTheme(settingsui.SelectedThemeID(a.prefs.Themes, dark))
 }
 
-func (h *companionHost) ResolveChatLaneInsets(c *ui.Context, blockID string, paneW, sidePad, colMaxW float32) (float32, float32) {
+func (h *companionHost) ResolveChatLaneInsets(blockID string, paneW, sidePad, colMaxW float32) (float32, float32) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	lane := h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.paneTD(blockID, false).tdState(), paneW, sidePad, colMaxW)
+	lane := h.a.threadDetails().ResolveChatLane(tdBlockRef(blk), h.a.paneTD(blockID, false).tdState(), paneW, sidePad, colMaxW)
 	return lane.InsetStart, lane.InsetEnd
 }
 func (h *companionHost) ChatColumnMaxWidth(paneW float32) float32 {
@@ -897,44 +894,60 @@ func (h *companionHost) ToggleSubagentGroupExpanded(sessionID string, sessionVie
 	}
 	return expanded, flip
 }
-func (h *companionHost) RenderTimelineLoader(c *ui.Context, sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool) {
-	chat.RenderAgentTimelineLoader(c, sessionID, fontSize, dark, p, disableMotion)
-}
-func (h *companionHost) RenderStopTaskButton(c *ui.Context, opts companionui.StopTaskButtonOpts) {
-	h.a.chatCtrl().RenderAgentStopTaskButton(c, chat.AgentStopTaskButtonOpts{
-		P: opts.Palette, Tones: opts.Tones, Tx: opts.Tx,
-		KeyPrefix: opts.KeyPrefix, ConfirmKey: opts.ConfirmKey, Hint: opts.Hint,
-		PadX: opts.PadX, DisableMotion: opts.DisableMotion, OnConfirm: opts.OnConfirm,
-	})
-}
-func (h *companionHost) IsStopTaskConfirming(c *ui.Context, confirmKey string) bool {
-	return h.a.chatCtrl().IsAgentStopTaskConfirming(c, confirmKey)
-}
-func (h *companionHost) RenderAgentMarkdown(c *ui.Context, opts companionui.AgentMarkdownOpts) ui.Element {
-	style := chat.AgentMarkdownChatStyle
-	if opts.Preview {
-		style = chat.AgentMarkdownPreviewStyle
+func (h *companionHost) RenderTimelineLoader(sessionID string, fontSize float32, dark bool, p kit.Palette, still bool) {
+	size := float32(16)
+	if fontSize > 14.5 {
+		size = max(size, float32(math.Round(float64(fontSize*1.15))))
 	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: opts.BlockID, Source: opts.Source, Style: style,
-		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
-		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+	kit.RenderSessionLoadingSprite(sessionID, size, dark, p, still).Style(s.MarginRight(3))
+}
+func (h *companionHost) RenderStopTaskButton(opts companionui.StopTaskButtonOpts) {
+	h.a.chatCtrl().RenderStopTaskButton(opts)
+}
+func (h *companionHost) IsStopTaskConfirming(confirmKey string) bool {
+	return h.a.chatCtrl().IsStopTaskConfirming(confirmKey)
+}
+func (h *companionHost) RenderAgentMarkdown(opts companionui.AgentMarkdownOpts) ui.Element {
+	type size struct {
+		lines int
+		font  float32
+	}
+	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		live.From(func() size {
+			var now size
+			if opts.MaxLines != nil {
+				now.lines = opts.MaxLines()
+			}
+			if opts.FontSize != nil {
+				now.font = opts.FontSize()
+			}
+			return now
+		}, func(now size) {
+			h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{
+				BlockID: opts.BlockID, Source: opts.Source, Style: agentMarkdownStyle(opts.Preview),
+				Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: now.lines,
+				Title: opts.FontSize != nil, FontSize: now.font, FontWeight: opts.FontWeight,
+			})
+		})
 	})
 }
-func (h *companionHost) RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color) {
-	kit.RenderAgentTraceChevron(c, rotDeg, col)
+func (h *companionHost) RenderTraceChevron(open func() bool, col func() s.Color) {
+	kit.RenderAgentTraceChevron(open, col)
 }
-func (h *companionHost) RenderTraceExternalArrow(c *ui.Context, col ui.Color) {
-	kit.RenderAgentTraceExternalArrow(c, col)
+func (h *companionHost) RenderTraceExternalArrow(col func() s.Color) {
+	kit.RenderAgentTraceExternalArrow(col)
 }
-func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color {
+func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) s.Color {
 	return kit.AgentTraceLabelColor(dark, p, active)
 }
-func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
+func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) s.Color {
 	return kit.AgentTraceMetaColor(dark, p, active)
 }
-func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element {
-	return chat.AgentTraceStatusGutter(c)
+
+// TraceStatusGutter stands left of a row, 3 points from its label.
+func (h *companionHost) TraceStatusGutter() ui.Element {
+	return ui.Box().Style(s.Position(s.Absolute), s.Left(-9), s.Top(0), s.Bottom(0), s.Width(12), s.Align(s.Center), s.Justify(s.Center)).
+		IgnoreInput(true).AccessHidden(true)
 }
 func (h *companionHost) FormatWorkDuration(ms int64) string { return chat.FormatAgentWorkDuration(ms) }
 func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
@@ -942,52 +955,18 @@ func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
 }
 func (h *companionHost) ScaledDocFont(base float32) float32 { return h.a.scaledDocFont(base) }
 func (h *companionHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
-func (h *companionHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, base)
-}
 func (h *companionHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }
 func (h *companionHost) ChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return h.a.agentChatTones(t, p)
 }
-func (h *companionHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
-	return h.a.agentProgress(el, key, active, c)
-}
-func (h *companionHost) SetDisclosureAnimating(blockID string) {
-	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
-		pv.ScrollAnchor.DisclosureAnimating = true
-	}
-}
-func (h *companionHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
-func (h *companionHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *companionHost) TouchHapticMedium(c *ui.Context)    { h.a.wsCtrl().TouchHapticMedium(c) }
-func (h *companionHost) TouchHapticSuccess(c *ui.Context)   { h.a.wsCtrl().TouchHapticSuccess(c) }
-func (h *companionHost) TouchHapticWarning(c *ui.Context)   { h.a.wsCtrl().TouchHapticWarning(c) }
-func (h *companionHost) Msg() locales.Messages              { return h.a.msg() }
-func (h *companionHost) Tx(c *ui.Context) locales.Messages  { return h.a.tx(c) }
+func (h *companionHost) Tx() locales.Messages { return h.a.tx() }
 func (h *companionHost) QueueToast(kind, title, detail string) {
 	h.a.shell().QueueToast(kind, title, detail)
 }
 func (h *companionHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
 func (h *companionHost) ActionBlockedToast(title, reason string) {
 	h.a.shell().ActionBlockedToast(title, reason)
-}
-func (h *companionHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) bool {
-	sheet, _ := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
-	return sheet
-}
-func (h *companionHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts companionui.AdaptivePanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet: opts.Sheet, BorderColor: opts.BorderColor, DesktopRadius: opts.DesktopRadius,
-		TopPad: opts.TopPad, HorizPad: opts.HorizPad, BottomPad: opts.BottomPad,
-	})
-}
-func (h *companionHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts companionui.SheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key: opts.Key, Sheet: opts.Sheet, Open: opts.Open, OnDismiss: opts.OnDismiss,
-		BaseAlpha: opts.BaseAlpha, BorderColor: opts.BorderColor,
-		DragHeaderHeight: opts.DragHeaderHeight, TrackUnderlay: opts.TrackUnderlay,
-	})
 }
 func (h *companionHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }

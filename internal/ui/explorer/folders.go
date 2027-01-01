@@ -163,7 +163,7 @@ func (ep *explorerPane) ensureDir(ex *Controller, dir string) {
 			}
 			ep.dataRev++
 			if ep.asking == 0 {
-				ep.refresh.Refreshing = false
+				ep.refreshing = false
 			}
 			ex.host.InvalidateAllWindows()
 		}
@@ -213,13 +213,14 @@ func (ep *explorerPane) takeFolder(ex *Controller, dir string, f *shownFolder, d
 
 // missedAnswer is why a folder that is open on screen may be out of date.
 func (ep *explorerPane) missedAnswer(blk *BlockRef, root string) string {
+	first, why := "", ""
 	for dir, f := range ep.folders {
-		if f.missed != "" && !f.hushed && f.data != nil && f.data.Err == "" &&
+		if f.missed != "" && !f.hushed && f.data != nil && f.data.Err == "" && (first == "" || dir < first) &&
 			(dir == root || blk.ExplorerExpanded[dir] && explorerDirShows(blk, root, dir)) {
-			return f.missed
+			first, why = dir, f.missed
 		}
 	}
-	return ""
+	return why
 }
 
 // offMain runs work off the main thread, and what it returns on it.
@@ -315,22 +316,30 @@ func (ep *explorerPane) outdateOlder(then time.Time) {
 	}
 }
 
-// folderOnScreen notes a closed folder of which nothing is known.
-func (ep *explorerPane) folderOnScreen(ex *Controller, r explorerRow) {
-	if r.Hidden || ep.folders[r.Path] != nil || ex.known.has(pathAt{kit.NormalizeServerID(ep.serverID), r.Path}) {
-		return
+// listsAhead reports whether server can be asked for closed folders, which spares
+// a wait as they open. On this computer there is none.
+func (ex *Controller) listsAhead(server string) bool {
+	return !ex.noAhead[server] && !ex.host.CanOpenInLocalHostShell(server) && ex.host.HasControlBackendFor(server)
+}
+
+// folderOnScreen notes a closed folder that is to be fetched ahead, as nothing is
+// known of it, and reports whether it was not noted yet.
+func (ep *explorerPane) folderOnScreen(ex *Controller, r explorerRow) bool {
+	server := kit.NormalizeServerID(ep.serverID)
+	if r.Hidden || ep.ahead[r.Path] || ep.folders[r.Path] != nil || ex.known.has(pathAt{server, r.Path}) || !ex.listsAhead(server) {
+		return false
 	}
 	if ep.ahead == nil {
 		ep.ahead = make(map[string]bool)
 	}
 	ep.ahead[r.Path] = true
+	return true
 }
 
-// fetchAhead asks for the closed folders on screen, so that they open without
-// a wait. On this computer there is none.
+// fetchAhead asks for the folders noted.
 func (ep *explorerPane) fetchAhead(ex *Controller) {
 	server := kit.NormalizeServerID(ep.serverID)
-	if len(ep.ahead) == 0 || ep.fetchingAhead || ex.noAhead[server] || ex.host.CanOpenInLocalHostShell(server) || !ex.host.HasControlBackendFor(server) {
+	if len(ep.ahead) == 0 || ep.fetchingAhead || !ex.listsAhead(server) {
 		return
 	}
 	ep.fetchingAhead = true
@@ -361,9 +370,7 @@ func (ep *explorerPane) fetchAhead(ex *Controller) {
 					return
 				}
 				ep.fetchingAhead = false
-				if len(ep.ahead) > 0 {
-					ex.host.InvalidateAllWindows()
-				}
+				ep.fetchAhead(ex)
 			}
 		})
 	}

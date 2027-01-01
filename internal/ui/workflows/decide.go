@@ -1,14 +1,17 @@
 package workflows
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The question of a run with all it takes to answer it (docs/specs/workflows.md
@@ -176,92 +179,82 @@ func (b *board) letAskedGo() {
 }
 
 // question draws what the run on b asks, and how it is answered.
-func (d *pen) question(c *ui.Context, b *board, o askPlace) {
+func (d *pen) question(b *board, o askPlace) {
 	q := d.ctl.questionOf(b)
 	r := q.reply(o.place)
 	dec := b.ask
-	box := ui.Column(c.Key("question")).FillWidth().MinWidth(0).Gap(10).Shrink(0).Children(func() {
-		d.questionText(c, b)
+	ui.Column().Style(wide, s.MinWidth(0), s.Gap(10), stays, d.fades(r)).Children(func() {
+		d.questionText(b)
 		if dec.Kind == agentproto.FlowDecidePlan {
-			d.questionItems(c, dec.Items, o)
+			d.questionItems(dec.Items, o)
 		}
-		d.questionOpen(c, b, q)
-		d.pictures(c, b.picturesOf(d, dec.Pictures), o.w)
-		d.questionFacts(c, b, o)
+		d.questionOpen(b, q)
+		d.pictures(b.picturesOf(d, dec.Pictures), o.w)
+		d.questionFacts(b, o)
 		if dec.Leaves != "" {
-			d.text(c.Key("leaves"), agentproto.PlainDigestText(dec.Leaves), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.5).Selectable()
+			d.text(agentproto.PlainDigestText(dec.Leaves), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.5)).Selectable()
 		}
 		if len(dec.Differs) > 0 {
-			d.questionDiffers(c, b)
+			d.questionDiffers(b)
 		}
-		if r.whole {
-			d.whole(c, dec.Whole)
-		}
+		live.Show(func() bool { return r.whole }, func() { d.whole(dec.Whole) })
 		if !o.foot {
-			d.questionAnswers(c, b, o, q, r)
+			d.questionAnswers(b, o, q, r)
 		}
 	})
-	if r.busy {
-		box.Opacity(.6)
-	}
 }
 
 // questionText is the sentence of the question: what is planned, what came of
 // it, or what is asked.
-func (d *pen) questionText(c *ui.Context, b *board) {
+func (d *pen) questionText(b *board) {
 	dec := b.ask
-	line := func(key, words string, tone ui.Color) {
+	line := func(words string, tone s.Color) {
 		if words != "" {
-			d.text(c.Key(key), words, kit.FontBody, kit.WeightRegular, tone).LineHeight(1.5).Selectable()
+			d.text(words, kit.FontBody, kit.WeightRegular, tone).Style(s.LineHeight(1.5)).Selectable()
 		}
 	}
 	asks := kit.FlowWhy(d.tx, say(d.tx, dec.Asks))
 	switch dec.Kind {
 	case agentproto.FlowDecideRun, agentproto.FlowDecideScript, agentproto.FlowDecideStuck:
-		line("asks", asks, d.p.Text)
-		return
+		line(asks, d.p.Text)
 	case agentproto.FlowDecideOpen:
-		line("short", dec.Short, d.p.Text)
+		line(dec.Short, d.p.Text)
 		if len(dec.Answers) > 0 {
-			line("asks", asks, d.tones.Secondary)
+			line(asks, d.tones.Secondary)
 		}
-		return
+	default:
+		line(cmp.Or(dec.Short, asks), d.p.Text)
 	}
-	if dec.Short == "" {
-		line("asks", asks, d.p.Text)
-		return
-	}
-	line("short", dec.Short, d.p.Text)
 }
 
 // questionItems are the pieces of a plan, each with what proves it.
-func (d *pen) questionItems(c *ui.Context, items []agentproto.FlowItem, o askPlace) {
+func (d *pen) questionItems(items []agentproto.FlowItem, o askPlace) {
 	if len(items) == 0 {
 		return
 	}
-	ui.Column(c.Key("items")).FillWidth().Gap(7).Children(func() {
+	ui.Column().Style(wide, s.Gap(7)).Children(func() {
 		for i, it := range items {
 			it.Text, it.Proof = agentproto.PlainDigestText(it.Text), agentproto.PlainDigestText(it.Proof)
-			ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Box(c.Key("n")).MinWidth(18).Height(18).Radius(9).Margin(1, 0, 0, 0).Center().Shrink(0).Background(d.p.Text.Alpha(.07)).Children(func() {
-					d.line(c, strconv.Itoa(i+1), kit.FontCaption, kit.WeightStrong, d.tones.Secondary).FontFeatures("tnum")
+			ui.Row().Key(i).Style(wide, s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Box().Style(s.MinWidth(18), s.Height(18), s.Radius(9), s.Margin(1, 0, 0, 0), centre, stays, s.Background(d.p.Text.Alpha(.07))).Children(func() {
+					d.line(strconv.Itoa(i+1), kit.FontCaption, kit.WeightStrong, d.tones.Secondary).Style(digits)
 				})
 				proof := ""
 				if it.Proof != "" {
 					proof = d.tx.FlowItemProof(it.Proof)
 				}
 				if o.narrow() {
-					ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-						d.text(c, it.Text, kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.45).Selectable()
+					ui.Column().Style(takesRest, s.Gap(2)).Children(func() {
+						d.text(it.Text, kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.45)).Selectable()
 						if proof != "" {
-							d.text(c, proof, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.45).Selectable()
+							d.text(proof, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.45)).Selectable()
 						}
 					})
 					return
 				}
-				d.text(c, it.Text, kit.FontBody, kit.WeightMedium, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).Selectable()
+				d.text(it.Text, kit.FontBody, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.45), takesRest).Selectable()
 				if proof != "" {
-					d.text(c, proof, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.55).MaxWidth(o.w * .46).Shrink(0).TextAlign(ui.End).Selectable()
+					d.text(proof, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.55), s.MaxWidth(o.w*.46), stays, s.TextAlign(s.End)).Selectable()
 				}
 			})
 		}
@@ -270,61 +263,63 @@ func (d *pen) questionItems(c *ui.Context, items []agentproto.FlowItem, o askPla
 
 // questionOpen are the findings the answer is about. Where it hands them on,
 // each has a tick, and the ones without stay behind.
-func (d *pen) questionOpen(c *ui.Context, b *board, q *asking) {
+func (d *pen) questionOpen(b *board, q *asking) {
 	if len(b.ask.Open) == 0 {
 		return
 	}
 	ticks := b.ticks()
-	ui.Column(c.Key("open")).FillWidth().Gap(4).Children(func() {
+	ui.Column().Style(wide, s.Gap(4)).Children(func() {
 		for _, f := range b.ask.Open {
 			key := f.Key
-			on := !q.off[key] && !b.filed(f)
 			if !ticks {
-				d.findingRow(c, "open:"+key, b, f, false, func() {
-					ui.Row(c.Key("found")).Grow(1).Basis(0).MinWidth(0).Padding(8, 0, 8, 10).Gap(8).AlignItems(ui.Start).Children(func() {
-						kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(7, 4, 0, 3)
-						d.findingWords(c, b, f, d.p.Text)
+				d.findingRow("open:"+key, b, f, false, func() {
+					ui.Row().Style(takesRest, s.Padding(8, 0, 8, 10), s.Gap(8), s.Align(s.Start)).Children(func() {
+						kit.RenderStatusDot(6, d.st.Pending).Key("dot").Style(s.Margin(7, 4, 0, 3))
+						d.findingWords(b, f, live.Just(d.p.Text))
 					})
 				})
 				continue
 			}
+			on := live.Of(func() bool { return !q.off[key] && !b.filed(f) })
 			// What makes a task of it stands beside the box to tick, not in it:
 			// a button inside another cannot be reached with the keyboard.
-			d.findingRow(c, "open:"+key, b, f, !b.filed(f), func() {
-				box := ui.ButtonBase(c.Key("found")).Role(ui.RoleCheckBox).Checked(on).Grow(1).Basis(0).MinWidth(0).Padding(8, 0, 8, 10).Radius(9).Gap(10).AlignItems(ui.Start).Justify(ui.Start).
-					KeepFocus().FocusRing(false).Label(b.finding(d.tx, f, false)).Disabled(b.filed(f))
-				box.OnClick(func() {
-					if on {
+			d.findingRow("open:"+key, b, f, !b.filed(f), func() {
+				ui.ButtonBase().Key("found").Role(ui.RoleCheckBox).Checked(on).Style(takesRest, s.Padding(8, 0, 8, 10), s.Radius(9), s.Gap(10), s.Align(s.Start), s.Justify(s.Start)).
+					KeepFocus().FocusRing(false).Label(b.finding(d.tx, f, false)).Disabled(b.filed(f)).OnClick(func() {
+					if on() {
 						q.off[key] = true
 					} else {
 						delete(q.off, key)
 					}
-				})
-				box.Children(func() {
-					d.tick(c, on)
-					tone := d.p.Text
-					if !on {
-						tone = d.tones.Secondary
-					}
-					d.findingWords(c, b, f, tone)
+				}).Children(func() {
+					d.tick(on)
+					d.findingWords(b, f, func() s.Color {
+						if on() {
+							return d.p.Text
+						}
+						return d.tones.Secondary
+					})
 				})
 			})
 		}
 		if ticks {
-			d.fileAll(c, b, slices.DeleteFunc(slices.Clone(b.ask.Open), func(f agentproto.FlowFinding) bool { return !q.off[f.Key] }), d.tx.FlowFileUnticked)
+			live.View(func() {
+				left := live.Read(func() []agentproto.FlowFinding {
+					return slices.DeleteFunc(slices.Clone(b.ask.Open), func(f agentproto.FlowFinding) bool { return !q.off[f.Key] })
+				})
+				d.fileAll(b, left, d.tx.FlowFileUnticked)
+			})
 		} else if len(b.ask.Open) > 1 {
-			d.fileAll(c, b, b.ask.Open, d.tx.FlowFileAll)
+			d.fileAll(b, b.ask.Open, d.tx.FlowFileAll)
 		}
 	})
 }
 
-func (d *pen) tick(c *ui.Context, on bool) {
-	box := ui.Box(c.Key("tick")).Size(16, 16).Radius(4.5).Center().Shrink(0).Margin(1, 0, 0, 0)
-	if !on {
-		box.Border(1, d.p.Text.Alpha(.28))
-		return
-	}
-	box.Background(d.p.Accent).Children(func() { doneIcon.DrawView(c, 9, d.p.AccentOnSolid, sfsymbols.Bold, true) })
+func (d *pen) tick(on func() bool) {
+	ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4.5), centre, stays, s.Margin(1, 0, 0, 0), s.BorderWidth(1), s.BorderColor(d.p.Text.Alpha(.28)),
+		s.When(on, s.BorderWidth(0), s.Background(d.p.Accent))).Children(func() {
+		ui.Show(on, func() { doneIcon.DrawView(9, d.p.AccentOnSolid, sfsymbols.Bold, true) })
+	})
 }
 
 // picturesOf says on which computer each picture of a run lies: on that of the
@@ -347,7 +342,7 @@ func (b *board) picturesOf(d *pen, all []agentproto.FlowPicture) []PictureRef {
 
 // pictures are the pictures of a question or a result in one line. A press
 // shows them large.
-func (d *pen) pictures(c *ui.Context, all []PictureRef, room float32) {
+func (d *pen) pictures(all []PictureRef, room float32) {
 	var refs []PictureRef
 	var shots []kit.Picture
 	for _, ref := range all {
@@ -356,7 +351,7 @@ func (d *pen) pictures(c *ui.Context, all []PictureRef, room float32) {
 			refs, shots = append(refs, ref), append(shots, p)
 		}
 	}
-	kit.PictureStrip(c, d.p, shots, room, func(i int) { d.ctl.host.OpenPictures(refs, i) })
+	kit.PictureStrip(d.p, shots, room, func(i int) { d.ctl.host.OpenPictures(refs, i) })
 }
 
 // facts are what Kong knows of a piece of work for sure, each in a few words.
@@ -377,63 +372,58 @@ func (d *pen) facts(checks, settled, items, open int) []string {
 	return out
 }
 
-func (d *pen) factRow(c *ui.Context, facts []string, narrow bool) {
+func (d *pen) factRow(facts []string, narrow bool) {
 	if len(facts) == 0 {
 		return
 	}
-	box := ui.Box(c.Key("facts")).FillWidth()
+	along := s.Of(s.Direction(s.Horizontal), s.Gap(16), middle)
 	if narrow {
-		box.Column().Gap(5)
-	} else {
-		box.Row().Gap(16).AlignItems(ui.Center)
+		along = s.Of(s.Direction(s.Vertical), s.Gap(5))
 	}
-	box.Children(func() {
+	ui.Box().Style(wide, along).Children(func() {
 		for i, f := range facts {
-			ui.Row(c.Key(i)).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Image(c, doneMark).Size(13, 13).TextColor(d.p.Success)
-				d.line(c, f, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
+			ui.Row().Key(i).Style(s.Gap(5), middle, stays).Children(func() {
+				ui.Image(doneMark).Style(s.Width(13), s.Height(13), s.TextColor(d.p.Success))
+				d.line(f, kit.FontLabel, kit.WeightRegular, d.tones.Secondary)
 			})
 		}
 	})
 }
 
-func (d *pen) questionFacts(c *ui.Context, b *board, o askPlace) {
+func (d *pen) questionFacts(b *board, o askPlace) {
 	dec := b.ask
-	d.factRow(c, d.facts(dec.Checks, dec.Settled, dec.ItemsDone, len(dec.Open)), o.narrow())
+	d.factRow(d.facts(dec.Checks, dec.Settled, dec.ItemsDone, len(dec.Open)), o.narrow())
 }
 
 // questionDiffers says what the run changed against its Workflow since the
 // user said yes last: this yes is for that too. A press shows the list.
-func (d *pen) questionDiffers(c *ui.Context, b *board) {
+func (d *pen) questionDiffers(b *board) {
 	parts := make([]string, 0, len(b.ask.Differs))
 	for _, fit := range b.ask.Differs {
 		parts = append(parts, d.fitShort(fit))
 	}
 	words, run := d.tx.FlowFitsLine(strings.Join(parts, d.tx.FlowListSep())), b.key.run
-	line := ui.ButtonBase(c.Key("differs")).FillWidth().MinHeight(kit.TouchReach(c, 20)).Gap(5).AlignItems(ui.Center).Justify(ui.Start).KeepFocus().FocusRing(false).Label(words)
-	line.OnClick(func() {
+	ui.ButtonBase().Key("differs").Group().Style(wide, s.MinHeight(kit.TouchReach(20)), s.Gap(5), middle, s.Justify(s.Start)).KeepFocus().FocusRing(false).Label(words).OnClick(func() {
 		if d.ctl.board == b {
 			d.ctl.openFits(b)
 			return
 		}
 		d.ctl.showRun(run, "")
 		d.ctl.board.fits = &fitList{}
-	})
-	line.Children(func() {
-		tone := d.tones.Tertiary
-		if kit.TouchHover(c, line) {
-			tone = d.tones.Secondary
+	}).Children(func() {
+		line := d.text(words, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.5), s.MaxLines(2), gives)
+		if !kit.HasTouchPointer() {
+			line.Style(s.GroupHover(s.TextColor(d.tones.Secondary)))
 		}
-		d.text(c, words, kit.FontLabel, kit.WeightRegular, tone).LineHeight(1.5).MaxLines(2).Shrink(1).MinWidth(0)
-		goIcon.DrawView(c, 8, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+		goIcon.DrawView(8, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
 	})
 }
 
 // whole is all that a node left, in a room of its own.
-func (d *pen) whole(c *ui.Context, text string) {
-	ui.Scroll(c.Key("whole")).FillWidth().MaxHeight(wholeH).Radius(9).Shrink(0).Background(d.p.Text.Alpha(.035)).Children(func() {
-		ui.Column(c.Key("col")).FillWidth().Padding(10, 12).Children(func() {
-			d.ctl.host.RenderText(c, text, d.p.Text)
+func (d *pen) whole(text string) {
+	ui.ScrollView().Style(wide, s.MaxHeight(wholeH), s.Radius(9), stays, s.Background(d.p.Text.Alpha(.035))).Children(func() {
+		ui.Column().Style(wide, s.Padding(10, 12)).Children(func() {
+			d.ctl.host.RenderText(text, d.p.Text)
 		})
 	})
 }
@@ -457,28 +447,34 @@ func (d *pen) wholeWord(dec agentproto.FlowDecision) string {
 
 // questionAnswers is the foot of a question: its answers, or while the user
 // writes, what sending that does.
-func (d *pen) questionAnswers(c *ui.Context, b *board, o askPlace, q *asking, r *reply) {
-	words := b.takesWords()
-	if words && !o.chat {
-		r.write(r.own.text, d.now)
-		all := d.meanings(b, false)
-		d.read(c, b, r, all)
-		if _, known := d.means(b, r, all); known && r.sent && !r.busy {
-			d.answerIn(b, r, all) // Return came before the words were read
+func (d *pen) questionAnswers(b *board, o askPlace, q *asking, r *reply) {
+	own := b.takesWords() && !o.chat
+	if own {
+		live.Sync(func() {
+			if !b.asks || !b.takesWords() {
+				return
+			}
+			r.write(r.own.text, d.ctl.now())
+			all := d.meanings(b, false)
+			d.read(b, r, all)
+			if _, known := d.means(b, r, all); known && r.sent && !r.busy {
+				d.answerIn(b, r, all) // Return came before the words were read
+			}
+		})
+	}
+	live.View(func() {
+		if live.Read(func() bool { return b.takesWords() && r.text != "" }) {
+			d.says(b, o, r)
+			return
 		}
-	}
-	switch {
-	case words && r.text != "":
-		d.says(c, b, o, r)
-	default:
-		d.answerRow(c, b, o, q, r)
-	}
-	if words && !o.chat {
-		d.sayField(c, b, r)
+		d.answerRow(b, o, q, r)
+	})
+	if own {
+		d.sayField(b, r)
 	}
 }
 
-func (d *pen) answerRow(c *ui.Context, b *board, o askPlace, q *asking, r *reply) {
+func (d *pen) answerRow(b *board, o askPlace, q *asking, r *reply) {
 	dec := b.ask
 	whole, tools := d.wholeWord(dec), d.stuckTools(b)
 	hint := ""
@@ -495,40 +491,39 @@ func (d *pen) answerRow(c *ui.Context, b *board, o askPlace, q *asking, r *reply
 	if len(dec.Answers) == 0 && whole == "" && len(tools) == 0 && hint == "" {
 		return
 	}
-	h := kit.TouchReach(c, 28)
-	quiet := func(key, word string, off bool, run func()) {
-		btn := kit.PageGhostButton(c, key, d.p, word, func() { d.line(c, word, kit.FontLabel, kit.WeightMedium, d.p.Text) }).
-			Padding(0, 10).Height(h).Border(.5, d.p.Text.Alpha(.16)).Disabled(off).OnClick(run)
-		if off {
-			btn.Opacity(.45)
-		}
+	h := kit.TouchReach(28)
+	faint := s.Disabled(s.Opacity(.225)) // half of what a button that is off shows
+	quiet := func(key, word string, off func() bool, run func()) {
+		kit.PageGhostButton(key, d.p, word, func() { d.line(word, kit.FontLabel, kit.WeightMedium, d.p.Text) }).
+			Style(s.Padding(0, 10), s.Height(h), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.16)), faint).Disabled(off).OnClick(run)
 	}
-	none := b.ticks() && len(b.ticked(q.off)) == 0
-	ui.Row(c.Key("answers")).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	busy := live.Of(func() bool { return r.busy })
+	ui.Row().Style(wide, s.Gap(8), s.Wrap(true), middle).Children(func() {
 		for i, a := range dec.Answers {
-			word, off := d.answerLabel(b, a), r.busy || none && b.takesPicked(a)
+			word := d.answerLabel(b, a)
+			off := live.Of(func() bool { return r.busy || b.takesPicked(a) && b.ticks() && len(b.ticked(q.off)) == 0 })
 			give := func() { d.give(b, r, d.answerAct(b, a)) }
 			if i > 0 {
 				quiet(answerKey(a), word, off, give)
 				continue
 			}
-			btn := kit.PageSolidButton(c, answerKey(a), d.p, word, h, kit.FontLabel, false).Disabled(off).OnClick(give)
-			if off {
-				btn.Opacity(.45)
-			}
+			kit.PageSolidButton(answerKey(a), d.p, word, h, kit.FontLabel, false).Style(faint).Disabled(off).OnClick(give)
 		}
 		for _, t := range tools {
-			quiet("tool:"+t.do, d.toolWord(b.node(dec.Node), t.do), r.busy, func() { d.doTool(b, b.node(dec.Node), t.do) })
+			quiet("tool:"+t.do, d.toolWord(b.node(dec.Node), t.do), busy, func() { d.doTool(b, b.node(dec.Node), t.do) })
 		}
 		if whole != "" {
-			if r.whole {
-				whole = d.tx.FlowWholeLess()
-			}
-			quiet("whole", whole, false, func() { r.whole = !r.whole })
+			live.From(func() bool { return r.whole }, func(open bool) {
+				word := whole
+				if open {
+					word = d.tx.FlowWholeLess()
+				}
+				quiet("whole", word, live.Just(false), func() { r.whole = !r.whole })
+			})
 		}
 		if hint != "" {
-			ui.Spacer(c)
-			d.line(c, hint, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(1).MinWidth(0)
+			ui.Spacer()
+			d.line(hint, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(gives)
 		}
 	})
 }
@@ -543,81 +538,99 @@ func (d *pen) stuckTools(b *board) []tool {
 	return slices.DeleteFunc(b.tools(n), func(t tool) bool { return t.do == agentproto.FlowDoBack || t.do == agentproto.FlowDoGive })
 }
 
-// says is what sending the words does, over where they are written. A press
-// opens what else it could do.
-func (d *pen) says(c *ui.Context, b *board, o askPlace, r *reply) {
-	all := d.meanings(b, o.chat)
-	m, known := d.means(b, r, all)
-	words, ic, tone := m.says, m.icon, d.st.Pending
+// saysNow is what sending the words under a question does.
+type saysNow struct {
+	words string
+	icon  kit.IconRef
+	tone  s.Color
+}
+
+func (d *pen) saysNow(b *board, o askPlace, r *reply) saysNow {
+	if !b.takesWords() {
+		return saysNow{} // the question was answered meanwhile
+	}
+	m, known := d.means(b, r, d.meanings(b, o.chat))
 	switch {
 	case !known && (r.unread == r.text || !d.ctl.flows().CanChoose(d.ctl.models(b.home()))):
-		words, ic, tone = d.tx.FlowSaysPick(), moreIcon, d.p.Text
+		return saysNow{d.tx.FlowSaysPick(), moreIcon, d.p.Text}
 	case !known:
-		words, ic, tone = d.tx.FlowSaysReading(), kit.IconRef{}, d.p.Text
+		return saysNow{d.tx.FlowSaysReading(), kit.IconRef{}, d.p.Text}
 	case m.holds && r.sure == r.text:
-		words = d.tx.FlowSaysAgain(m.pick)
+		return saysNow{d.tx.FlowSaysAgain(m.pick), m.icon, d.st.Pending}
 	case m.chat:
-		tone = d.p.Text
+		return saysNow{m.says, m.icon, d.p.Text}
 	case m.to == "":
-		tone = d.p.Success
+		return saysNow{m.says, m.icon, d.p.Success}
 	}
-	if d.ctl.board == b && known && !r.busy {
-		b.aim = m.to
-	}
-	fill := tone.Alpha(.12)
-	if tone == d.p.Text {
-		fill = d.p.Text.Alpha(.06)
-	}
-	pill := ui.ButtonBase(c.Key("says")).MinHeight(kit.TouchReach(c, 30)).MaxWidth(o.w).Padding(4, 10).Gap(7).Radius(8).AlignItems(ui.Center).AlignSelf(ui.Start).Shrink(0).
-		KeepFocus().FocusRing(false).Label(words).Background(fill)
-	d.menu(c, pill, "flow-says:"+o.place+":"+b.key.run, d.tx.FlowSaysMenu(), func() []menuItem {
-		var items []menuItem
-		pick := func(m meaning) menuItem {
-			return menuItem{icon: &m.icon, label: m.pick, on: known && m.key == d.keyOf(b, r, all), run: func() { r.picked, r.sure = m.key, "" }}
+	return saysNow{m.says, m.icon, d.st.Pending}
+}
+
+// says is what sending the words does, over where they are written. A press
+// opens what else it could do.
+func (d *pen) says(b *board, o askPlace, r *reply) {
+	live.From(func() saysNow { return d.saysNow(b, o, r) }, func(now saysNow) {
+		fill := now.tone.Alpha(.12)
+		if now.tone == d.p.Text {
+			fill = d.p.Text.Alpha(.06)
 		}
-		for i, o := range all {
-			if i > 0 && (o.to == "") != (all[i-1].to == "") {
-				items = append(items, menuItem{line: true})
+		pill := ui.ButtonBase().Key("says").Style(s.MinHeight(kit.TouchReach(30)), s.MaxWidth(o.w), s.Padding(4, 10), s.Gap(7), s.Radius(8), middle, s.AlignSelf(s.Start), stays, s.Background(fill)).KeepFocus().FocusRing(false).Label(now.words)
+		d.menu(pill, "flow-says:"+o.place+":"+b.key.run, d.tx.FlowSaysMenu(), func() []menuItem { return d.saysItems(b, o, r) })
+		if d.phone || kit.IsPhoneWorkspace() {
+			pill.Role(ui.RolePopUpButton)
+		}
+		pill.Children(func() {
+			if now.icon.SVG != nil {
+				now.icon.DrawView(11, now.tone, sfsymbols.Medium, true).Style(stays)
+			} else {
+				kit.RenderPixelOrbitSpinner(11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
 			}
-			items = append(items, pick(o))
-		}
-		for i, o := range all {
-			if over, ok := d.startsOver(b, o); ok {
-				if i == 0 {
-					items = append(items, menuItem{line: true})
-				}
-				items = append(items, pick(over))
-			}
-		}
-		return items
-	})
-	if d.phone || kit.IsPhoneWorkspace(c) {
-		pill.Role(ui.RolePopUpButton)
-	}
-	pill.Children(func() {
-		if ic.SVG != nil {
-			ic.DrawView(c, 11, tone, sfsymbols.Medium, true).Shrink(0)
-		} else {
-			kit.RenderPixelOrbitSpinner(c, 11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
-		}
-		d.text(c, words, kit.FontLabel, kit.WeightMedium, d.p.Text).LineHeight(1.4).Shrink(1).MinWidth(0)
-		downIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
+			d.text(now.words, kit.FontLabel, kit.WeightMedium, d.p.Text).Style(s.LineHeight(1.4), gives)
+			downIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+		})
 	})
 }
 
-func (d *pen) keyOf(b *board, r *reply, all []meaning) string {
-	m, _ := d.means(b, r, all)
-	return m.key
+// saysItems are the things the words could do.
+func (d *pen) saysItems(b *board, o askPlace, r *reply) (items []menuItem) {
+	all := d.meanings(b, o.chat)
+	if len(all) == 0 {
+		return nil
+	}
+	now, known := d.means(b, r, all)
+	pick := func(m meaning) menuItem {
+		return menuItem{icon: &m.icon, label: m.pick, on: known && m.key == now.key, run: func() { r.picked, r.sure = m.key, "" }}
+	}
+	for i, m := range all {
+		if i > 0 && (m.to == "") != (all[i-1].to == "") {
+			items = append(items, menuItem{line: true})
+		}
+		items = append(items, pick(m))
+	}
+	for i, m := range all {
+		if over, ok := d.startsOver(b, m); ok {
+			if i == 0 {
+				items = append(items, menuItem{line: true})
+			}
+			items = append(items, pick(over))
+		}
+	}
+	return items
 }
 
 // sayField is the field of a question that shows away from a message box:
 // what is written there answers it.
-func (d *pen) sayField(c *ui.Context, b *board, r *reply) {
-	focus := b.write
-	b.write = false
-	d.wordsField(c, wordsField{
-		draft: &r.own, hint: d.sayHint(b), off: r.busy, focus: focus,
-		wrote: func(text string) { r.write(text, d.now) },
-		send:  func() { d.answerIn(b, r, d.meanings(b, false)) },
+func (d *pen) sayField(b *board, r *reply) {
+	in := d.wordsField(wordsField{
+		draft: &r.own, hint: d.sayHint(b), off: live.Of(func() bool { return r.busy }),
+		send: func() {
+			r.write(r.own.text, d.ctl.now())
+			d.answerIn(b, r, d.meanings(b, false))
+		},
+	})
+	live.Sync(func() {
+		if b.write {
+			b.write = false
+			in.Focus()
+		}
 	})
 }

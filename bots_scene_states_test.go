@@ -87,11 +87,11 @@ func TestBotsScreenScenes(t *testing.T) {
 		s.shot(t, "05-work-closed")
 		s.a.botsUI().SetProfileOpen(true)
 		s.settle()
-		if !s.tt.HasText(s.a.msg().BotsScreenPlace("Keel", s.a.gwMgr().ServerLabel(localServerID))) {
+		if !s.tt.HasText(s.a.tx().BotsScreenPlace("Keel", s.a.gwMgr().ServerLabel(localServerID))) {
 			t.Fatalf("texts = %v", s.tt.Texts())
 		}
 		s.shot(t, "05-work-profile")
-		clickNamed(t, s.tt, ui.RoleButton, s.a.msg().BotsComputerOpen())
+		clickNamed(t, s.tt, ui.RoleButton, s.a.tx().BotsComputerOpen())
 		s.settle()
 		s.shot(t, "05-watch")
 		s.a.shell().QueueToast("error", "The page did not load", "booking.com did not answer.")
@@ -126,7 +126,7 @@ func TestBotsScreenScenes(t *testing.T) {
 		const keyboard = 336
 		s.tt.SetInsets(59, 0, keyboard, 0)
 		s.frames(4)
-		if b, ok := s.tt.AccessByRole(ui.RoleButton, s.a.msg().BotsComputerKeyboard()); !ok || b.Bounds.Y+b.Bounds.H > 844-keyboard {
+		if b, ok := s.tt.AccessByRole(ui.RoleButton, s.a.tx().BotsComputerKeyboard()); !ok || b.Bounds.Y+b.Bounds.H > 844-keyboard {
 			t.Fatalf("the buttons are under the keyboard: %+v", b.Bounds)
 		}
 		s.shot(t, "phone-8-keyboard")
@@ -146,7 +146,7 @@ func TestBotsStateScenes(t *testing.T) {
 	})
 	t.Run("new-bot", func(t *testing.T) {
 		s := newBotsScene(t, 1060, 640, nil)
-		tx := s.a.msg()
+		tx := s.a.tx()
 		openDesktopBotChat(s.a, s.gw, s.tt, "")
 		s.a.openBotChat(kit.QualifyServerEntityID(localServerID, "chat-b5"))
 		s.settle()
@@ -171,7 +171,7 @@ func TestBotsStateScenes(t *testing.T) {
 	t.Run("steps", func(t *testing.T) {
 		s := newBotsScene(t, 1060, 640, nil)
 		openDesktopBotChat(s.a, s.gw, s.tt, "", s.hotel()...)
-		clickNamed(t, s.tt, ui.RoleButton, s.a.msg().BotsDidSites(3))
+		clickNamed(t, s.tt, ui.RoleButton, s.a.tx().BotsDidSites(3))
 		s.shot(t, "14-steps")
 	})
 	t.Run("narrow", func(t *testing.T) {
@@ -211,8 +211,12 @@ func TestBotsStateScenes(t *testing.T) {
 			}
 		}
 		s.a.chatCtrl().AgentAttachFiles(blk.ID, filepath.Join(dir, "passport.png"), filepath.Join(dir, "balcony.png"))
-		s.a.chatCtrl().State.EnsurePaneView(blk.ID).Draft = strings.Repeat("Could you also check if the second one has a balcony and a late check-in? ", 5)
+		pv := s.a.chatCtrl().State.EnsurePaneView(blk.ID)
+		pv.Draft = strings.Repeat("Could you also check if the second one has a balcony and a late check-in? ", 5)
 		s.settle()
+		if !strings.Contains(pv.Draft, "passport.png") || !strings.Contains(pv.Draft, "late check-in") {
+			t.Fatalf("the files and the words given in one moment are not both in the box: %q", pv.Draft)
+		}
 		s.shot(t, "13-long")
 	})
 }

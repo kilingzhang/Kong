@@ -2,6 +2,7 @@ package browser
 
 import (
 	"image/png"
+	"kong/internal/ui/live"
 	"os"
 	"path/filepath"
 	"testing"
@@ -208,9 +209,10 @@ func TestMobileBrowserStack(t *testing.T) {
 	}
 
 	tx := locales.In("en")
-	tt := ui.NewTester(func(uc *ui.Context) {
+	tt := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderMobilePreview(uc, uc.Theme(), p, kit.ViewportProfile{SafeTop: 44})
+		ctrl.RenderMobilePreview(uc.Theme(), p, live.Just(kit.ViewportProfile{SafeTop: 44}))
 	}, 390, 844)
 	tt.Frame()
 	if !tt.HasText("github.com") {
@@ -284,14 +286,15 @@ func TestPanelBindsRemoteServerAndRendersTouchServerPills(t *testing.T) {
 	ctrl := New(newFakeHost())
 	page := &PageSurface{}
 	tx := locales.In("en")
-	tester := ui.NewTesterWith(func(uc *ui.Context) {
+	tester := ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-b-remote", ServerID: "@mac-studio",
-			AnchorBlockID: "chat-remote-1", HostLabel: "Mac Studio",
-			DevServerPorts: []int{3000},
+			AnchorBlockID: "chat-remote-1", HostLabel: live.Just("Mac Studio"),
+			DevServerPorts: live.Just([]int{3000}),
 		})
 	}, 402, 874, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: false})
 	tester.Frame()
@@ -324,9 +327,10 @@ func TestPanelLoadingShowsStopInsteadOfReload(t *testing.T) {
 		Loading:      true,
 	}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-loading", ServerID: "node-a",
@@ -367,9 +371,10 @@ func TestPanelFindBarShowsCountAndCloses(t *testing.T) {
 		FindActive:       2,
 	}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-find", ServerID: "node-a",
@@ -409,9 +414,10 @@ func TestPanelAddressBarCollapsesGoIntoReload(t *testing.T) {
 		BrowserDraft: "https://example.com",
 	}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-go-collapse", ServerID: "node-a",
@@ -443,9 +449,10 @@ func TestPanelAddressFocusAndEscapeRestore(t *testing.T) {
 		address:      pageAddress{focusRequested: true},
 	}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-address", ServerID: "node-a",
@@ -501,9 +508,10 @@ func TestPanelEmptyAddressSubmissionKeepsPage(t *testing.T) {
 		address:      pageAddress{focusRequested: true},
 	}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-empty-submit", ServerID: "node-a",
@@ -528,9 +536,10 @@ func TestPanelEmptyErrorOffersRetry(t *testing.T) {
 	ctrl := New(newFakeHost())
 	page := &PageSurface{BrowserURL: "https://example.com", BrowserDraft: "https://example.com", BrowserErr: "boom"}
 	tx := locales.In("en")
-	tester := ui.NewTester(func(uc *ui.Context) {
+	tester := ui.NewTester(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		ctrl.RenderPanel(uc, page, PanelOpts{
+		ctrl.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: tx, SurfaceID: "rp-error", ServerID: "node-a",

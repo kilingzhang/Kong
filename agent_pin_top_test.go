@@ -72,7 +72,7 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap2)
 
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -89,14 +89,14 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	msgRect, ok := tt.Find(sentPrompt)
 	if !ok {
-		t.Fatalf("expected sent message %q visible (scrollY=%.1f maxY=%.1f turnErr=%q texts=%v)", sentPrompt, pv.Scroll.Y, pv.Scroll.MaxY, sv.TurnError, tt.Texts())
+		t.Fatalf("expected sent message %q visible (scrollY=%.1f maxY=%.1f turnErr=%q texts=%v)", sentPrompt, pv.Scroll.Y(), pv.Scroll.MaxY(), sv.TurnError, tt.Texts())
 	}
 	if topOff := msgRect.Y - vp.Y; topOff < 8 || topOff > 36 {
 		t.Fatalf("expected sent message pinned near top of viewport (8..36pt), got %.1f (msgY=%.1f vpY=%.1f scrollY=%.1f maxY=%.1f)",
-			topOff, msgRect.Y, vp.Y, pv.Scroll.Y, pv.Scroll.MaxY)
+			topOff, msgRect.Y, vp.Y, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 	if prevRect, prevOK := tt.Find("Turn 05 answer referencing sample.go and docs."); prevOK && prevRect.Y+prevRect.H > vp.Y+1 {
 		t.Fatalf("expected previous turn scrolled above viewport top (vpY=%.1f, prevBottom=%.1f)", vp.Y, prevRect.Y+prevRect.H)
@@ -131,7 +131,7 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
-	stopped, ok := tt.Find(a.msg().AgentTurnInterrupted())
+	stopped, ok := tt.Find(a.tx().AgentTurnInterrupted())
 	if !ok || stopped.Y+stopped.H > vp.Y+vp.H/2 {
 		t.Fatalf("the stopped turn's notice is at %+v (found=%v) in %+v", stopped, ok, vp)
 	}
@@ -173,18 +173,18 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	}
 	if topOff := msgRect.Y - vp.Y; topOff < 8 || topOff > 36 {
 		t.Fatalf("expected sent message to stay pinned at top when reply exceeds viewport, got %.1f (scrollY=%.1f maxY=%.1f)",
-			topOff, pv.Scroll.Y, pv.Scroll.MaxY)
+			topOff, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
-	if pv.Creating.PinnedBottom {
-		t.Fatal("expected PinnedBottom=false while prompt remains pinned at top")
+	if pv.Reading.Held == "" {
+		t.Fatal("expected the prompt to stay held at the top")
 	}
 
 	// Clicking Jump to Latest unpins top and jumps to the bottom.
 	click(t, tt, "Streaming")
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
-		t.Fatalf("expected Jump to Latest click to follow bottom (scrollY=%.1f maxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected Jump to Latest click to follow bottom (scrollY=%.1f maxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	// Queuing then clicking Steer promotes the queued message into the timeline and pins it to the top.
@@ -205,7 +205,7 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	}
 	if topOff := msgRect2.Y - vp.Y; topOff < 8 || topOff > 48 {
 		t.Fatalf("expected second prompt pinned near top of viewport, got %.1f (vp=%+v msg=%+v scrollY=%.1f maxY=%.1f)",
-			topOff, vp, msgRect2, pv.Scroll.Y, pv.Scroll.MaxY)
+			topOff, vp, msgRect2, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 	if prevRect, prevOK := tt.Find("Long streamed reply paragraph filling multiple lines below the pinned prompt."); prevOK && prevRect.Y+prevRect.H > vp.Y+1 {
 		t.Fatalf("expected previous reply scrolled completely above viewport top (vpY=%.1f prevBottom=%.1f)", vp.Y, prevRect.Y+prevRect.H)
@@ -213,13 +213,13 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 
 	// Manual wheel scroll up must not snap back to the pinned prompt.
 	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
-	beforeWheelY := pv.Scroll.Y
-	tt.Move(cx, cy)
-	tt.Wheel(cx, cy, 0, -180)
+	beforeWheelY := pv.Scroll.Y()
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -180, false, 0)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if pv.Scroll.Y >= beforeWheelY-10 {
-		t.Fatalf("expected wheel up to scroll freely away from top pin (before=%.1f after=%.1f)", beforeWheelY, pv.Scroll.Y)
+	if pv.Scroll.Y() >= beforeWheelY-10 {
+		t.Fatalf("expected wheel up to scroll freely away from top pin (before=%.1f after=%.1f)", beforeWheelY, pv.Scroll.Y())
 	}
 
 	// Switching to another session clears the pin-top stage and opens at bottom.
@@ -227,8 +227,8 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	tt.Frame()
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
-		t.Fatalf("expected switched session to open pinned at bottom (scrollY=%.1f maxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		t.Fatalf("expected switched session to open pinned at bottom (scrollY=%.1f maxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }
 
@@ -252,7 +252,7 @@ func TestMidTurnSteerPinsSteerMessageToTopOfViewport(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -279,14 +279,14 @@ func TestMidTurnSteerPinsSteerMessageToTopOfViewport(t *testing.T) {
 	tt.Frame()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pin-top-desktop-steer", tt.Tester)
 
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	steerRect, ok := tt.Find(steerPrompt)
 	if !ok {
-		t.Fatalf("expected steer message %q visible (scrollY=%.1f maxY=%.1f turnErr=%q texts=%v)", steerPrompt, pv.Scroll.Y, pv.Scroll.MaxY, sv.TurnError, tt.Texts())
+		t.Fatalf("expected steer message %q visible (scrollY=%.1f maxY=%.1f turnErr=%q texts=%v)", steerPrompt, pv.Scroll.Y(), pv.Scroll.MaxY(), sv.TurnError, tt.Texts())
 	}
 	if topOff := steerRect.Y - vp.Y; topOff < 8 || topOff > 36 {
 		t.Fatalf("expected steer message pinned near top of viewport (8..36pt), got %.1f (steerY=%.1f vpY=%.1f scrollY=%.1f maxY=%.1f)",
-			topOff, steerRect.Y, vp.Y, pv.Scroll.Y, pv.Scroll.MaxY)
+			topOff, steerRect.Y, vp.Y, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 	if firstRect, firstOK := tt.Find(firstInTurn); firstOK && firstRect.Y+firstRect.H > vp.Y+1 {
 		t.Fatalf("expected earlier user message in same turn scrolled above viewport top (vpY=%.1f, firstBottom=%.1f)", vp.Y, firstRect.Y+firstRect.H)
@@ -301,7 +301,7 @@ func TestMobileSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 5)
 
 	tt := newTester(t, a)
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
 	tt.Frame()
@@ -316,14 +316,14 @@ func TestMobileSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	tt.Frame()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pin-top-mobile-followup", tt.Tester)
 
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	msgRect, ok := tt.Find(mobilePrompt)
 	if !ok {
 		t.Fatalf("expected mobile sent message %q visible", mobilePrompt)
 	}
 	if topOff := msgRect.Y - vp.Y; topOff < 8 || topOff > 36 {
 		t.Fatalf("expected mobile sent message pinned near top of viewport (8..36pt), got %.1f (msgY=%.1f vpY=%.1f scrollY=%.1f maxY=%.1f)",
-			topOff, msgRect.Y, vp.Y, pv.Scroll.Y, pv.Scroll.MaxY)
+			topOff, msgRect.Y, vp.Y, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }
 
@@ -347,7 +347,7 @@ func TestQueuedTurnDispatchedPinsMessageToTopOfViewport(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -366,7 +366,7 @@ func TestQueuedTurnDispatchedPinsMessageToTopOfViewport(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	msgRect, ok := tt.Find(dispatchedPrompt)
 	if !ok {
 		t.Fatalf("expected dispatched queued prompt %q visible", dispatchedPrompt)
@@ -427,7 +427,7 @@ func TestMobileOfflineOutboxPinsMessageToTopOfViewport(t *testing.T) {
 	a.server.Client = nil
 
 	tt := newTester(t, a)
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true, TextScale: 1})
 	tt.Frame()
 	tt.Frame()
@@ -436,19 +436,18 @@ func TestMobileOfflineOutboxPinsMessageToTopOfViewport(t *testing.T) {
 	a.chatCtrl().AgentSubmitPrompt(blk.ID, offlinePrompt, false)
 	for f := range 3 {
 		tt.Frame()
-		t.Logf("frame %d: scrollY=%.1f maxY=%.1f spacer=%.1f pinKey=%q follow=%v",
-			f, pv.Scroll.Y, pv.Scroll.MaxY, pv.ScrollAnchor.PinnedTopOutboxSpacerH,
-			pv.ScrollAnchor.PinnedTopStageKey, pv.ScrollAnchor.PinnedTopFollow)
+		t.Logf("frame %d: scrollY=%.1f maxY=%.1f held=%q follow=%v",
+			f, pv.Scroll.Y(), pv.Scroll.MaxY(), pv.Reading.Held, pv.Follows())
 	}
 
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	msgRect, ok := tt.Find(offlinePrompt)
 	if !ok {
 		t.Fatalf("expected offline outbox prompt %q visible", offlinePrompt)
 	}
 	if topOff := msgRect.Y - vp.Y; topOff < 8 || topOff > 36 {
-		t.Fatalf("expected offline outbox prompt pinned near top of viewport (8..36pt), got %.1f (msgY=%.1f vpY=%.1f scrollY=%.1f maxY=%.1f spacer=%.1f)",
-			topOff, msgRect.Y, vp.Y, pv.Scroll.Y, pv.Scroll.MaxY, pv.ScrollAnchor.PinnedTopOutboxSpacerH)
+		t.Fatalf("expected offline outbox prompt pinned near top of viewport (8..36pt), got %.1f (msgY=%.1f vpY=%.1f scrollY=%.1f maxY=%.1f)",
+			topOff, msgRect.Y, vp.Y, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pin-top-mobile-outbox", tt.Tester)
 }
@@ -473,7 +472,7 @@ func TestFailedTurnShowsItsErrorInView(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -494,13 +493,13 @@ func TestFailedTurnShowsItsErrorInView(t *testing.T) {
 			tt.Frame()
 		}
 	}
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	msg, ok := tt.Find(prompt)
 	if !ok || msg.Y < vp.Y {
 		t.Fatalf("the prompt is out of view: %+v in %+v", msg, vp)
 	}
-	retry, ok := tt.Find(a.msg().AgentRetryAction())
+	retry, ok := tt.Find(a.tx().AgentRetryAction())
 	if !ok || retry.Y+retry.H > vp.Y+vp.H {
-		t.Fatalf("the error is out of view: %+v in %+v, pin %q, bottom %v, y %.0f of %.0f", retry, vp, pv.ScrollAnchor.PinnedTopStageKey, pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+		t.Fatalf("the error is out of view: %+v in %+v, held %q, follows %v, y %.0f of %.0f", retry, vp, pv.Reading.Held, pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }

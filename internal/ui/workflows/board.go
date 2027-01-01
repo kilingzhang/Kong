@@ -5,12 +5,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/workflows/layout"
 	"kong/locales"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // A node that does something is a card: who does it at the top (headH high)
@@ -160,9 +161,20 @@ type minimap struct {
 	scale, ox, oy float32
 }
 
+// boardLists are the lists beside the canvas while they are open: past has the
+// Workflow's versions, fits what a run changed, and cost what it used.
+type boardLists struct {
+	past *past
+	fits *fitList
+	cost *costList
+}
+
 // board is the canvas of one Workflow or one run of it.
 type board struct {
 	key shown
+	// rev counts what was taken onto the canvas: a drawing, or what a run says
+	// of it.
+	rev int
 	// run is the run it follows, nil for a Workflow, entry what the app
 	// holds of it, and seq the record it was last read at.
 	run   *agentproto.Flow
@@ -177,15 +189,16 @@ type board struct {
 	areas   []area
 
 	view kit.CanvasView
-	// rect is the canvas in the window, as last drawn.
+	// rect is the room of the canvas, as last drawn, and grew that it became
+	// another since things moved on last.
 	rect  ui.Rect
+	grew  bool
 	last  time.Time
 	clock float32
 	// sized says every node has its width, placed its place, and fitted
 	// that the view was put on the whole once. full has a phone show the
 	// canvas in place of the list of nodes.
 	sized, placed, fitted, full bool
-	moving                      bool
 
 	ptr  pointer
 	sel  string
@@ -200,8 +213,6 @@ type board struct {
 	// keep is the node that stays in sight while the room of the canvas
 	// changes.
 	keep string
-	// shown is how far the panel of the picked node has come in.
-	shown float32
 	// far is how much the canvas shows as from far away: names only.
 	far  float32
 	mini minimap
@@ -214,11 +225,9 @@ type board struct {
 	// what its panels keep of rules and scripts.
 	ed   edits
 	code codeUI
-	// past is the list of the Workflow's versions while it is open, fits the
-	// list of what a run changed, and cost that of what it used.
-	past *past
-	fits *fitList
-	cost *costList
+	// askH is how tall the question where a change counts was drawn last.
+	askH float32
+	boardLists
 	// unfold are the lists of a result that show all they have.
 	unfold map[string]bool
 	// marks say what does not add up in the Workflow, menu asks what a new
@@ -306,6 +315,7 @@ func (b *board) node(id string) *node {
 // load takes a drawing onto the canvas. Nodes and wires that were there keep
 // their place and what they were doing; new ones come in.
 func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
+	b.rev++
 	first := b.graph == nil
 	old := map[string]*node{}
 	for _, n := range b.nodes {
@@ -429,6 +439,7 @@ func (b *board) wireLabel(w agentproto.FlowWire, back bool, tx locales.Messages)
 
 // follow takes what a run says of its nodes and wires onto the canvas.
 func (b *board) follow(e *agentchat.FlowEntry, f *agentproto.Flow) {
+	b.rev++
 	seen := b.run != nil
 	b.run, b.entry, b.seq = f, e, f.LastSeq
 	b.ask, b.asks = f.Decision()
@@ -731,10 +742,6 @@ func (b *board) tick(now time.Time, still bool) bool {
 		far = 1
 	}
 	step(&b.far, far, 12)
-	if b.sel == "" {
-		b.shown = 0
-	}
-	step(&b.shown, 1, 14)
 	for _, n := range b.nodes {
 		if n.born < 2 {
 			n.born += dt
@@ -793,13 +800,6 @@ func (b *board) tick(now time.Time, still bool) bool {
 			moving = true // its dashes walk
 		}
 	}
-	if c := b.card; c != nil && c.born < 1 {
-		c.born, moving = min(1, c.born+dt/.16), true
-	}
-	if m := b.menu; m != nil && m.born < 1 {
-		m.born, moving = min(1, m.born+dt/.14), true
-	}
-	b.moving = moving
 	return moving
 }
 

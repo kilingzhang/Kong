@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -172,34 +172,36 @@ func (s *Controller) setSettingsTarget(target string) {
 	s.host.CancelShortcutRecording()
 }
 
-// pathDevice is the device the current page's path goes through: the one
-// whose page opened it, or the one picked on the path since.
-func (s *Controller) pathDevice() (string, bool) {
-	if s.Scope.TargetServerID == "" || oneComputersPage(s.Nav.Subpage) {
+// pathDevice is the device a page's path goes through: the one whose page
+// opened it, or the one picked on the path since.
+func (s *Controller) pathDevice(at pageRef) (string, bool) {
+	if at.target == "" || oneComputersPage(at.subpage) {
 		return "", false
 	}
-	target := s.EffectiveSettingsTarget()
+	target := s.resolveTarget(at.target)
 	// A device that is gone resolves to this device and leaves no path.
-	return target, target != kit.LocalServerID || s.Scope.TargetServerID == kit.LocalServerID
+	return target, target != kit.LocalServerID || at.target == kit.LocalServerID
 }
 
 // switchPathDevice shows the same page for another device of the path.
 func (s *Controller) switchPathDevice(serverID string) {
-	s.navigateTo(s.Nav.Selected, s.Nav.Subpage, kit.NormalizeServerID(serverID))
+	to := s.currentPage()
+	to.target = kit.NormalizeServerID(serverID)
+	s.goTo(to)
 }
 
-// shownDevice is the device the page names as the one whose settings it
+// shownDevice is the device a page names as the one whose settings it
 // shows: the path's, or on a phone the computer the phone goes through,
 // whose agents and tools these are.
-func (s *Controller) shownDevice() (string, bool) {
-	if target, ok := s.pathDevice(); ok {
+func (s *Controller) shownDevice(at pageRef) (string, bool) {
+	if target, ok := s.pathDevice(at); ok {
 		return target, true
 	}
-	if s.host.PlatformDesktop() || oneComputersPage(s.Nav.Subpage) ||
-		!s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) {
+	if s.host.PlatformDesktop() || oneComputersPage(at.subpage) ||
+		!s.isNodeScopedPage(at.category(), at.subpage) {
 		return "", false
 	}
-	target := s.EffectiveSettingsTarget()
+	target := s.resolveTarget(at.target)
 	if target == kit.LocalServerID && !s.host.HasIngressGatewayTarget() {
 		return "", false
 	}
@@ -209,7 +211,7 @@ func (s *Controller) shownDevice() (string, bool) {
 // highlightedCategory is the sidebar's selected row: Devices for a page on
 // a device path, since that is where the path starts.
 func (s *Controller) highlightedCategory() int {
-	if _, ok := s.pathDevice(); ok {
+	if _, ok := s.pathDevice(s.currentPage()); ok {
 		return CategoryIndex("devices")
 	}
 	return s.Nav.Selected
@@ -225,7 +227,7 @@ func (s *Controller) deviceName(tx locales.Messages, serverID string) string {
 
 // deviceDotColor is a device's status dot: green online, amber connecting,
 // grey otherwise.
-func (s *Controller) deviceDotColor(p kit.Palette, serverID string) ui.Color {
+func (s *Controller) deviceDotColor(p kit.Palette, serverID string) style.Color {
 	var connected, connecting bool
 	if kit.NormalizeServerID(serverID) == kit.LocalServerID {
 		connected, connecting = s.host.LocalServerConnStatus()
@@ -241,9 +243,13 @@ func (s *Controller) deviceDotColor(p kit.Palette, serverID string) ui.Color {
 	return p.Muted.Alpha(.45)
 }
 
-// openDevicePage goes to a device's page under this device's Devices.
+// devicePage is a device's page under this device's Devices.
+func devicePage(serverID string) pageRef {
+	return pageRef{index: CategoryIndex("devices"), subpage: devicePagePrefix + kit.NormalizeServerID(serverID)}
+}
+
 func (s *Controller) openDevicePage(serverID string) {
-	s.navigateTo(CategoryIndex("devices"), devicePagePrefix+kit.NormalizeServerID(serverID), "")
+	s.goTo(devicePage(serverID))
 	s.Nav.ShowCategories = false
 	s.RefreshActiveSettingsTargetData(false)
 }
@@ -265,7 +271,7 @@ func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage str
 		serverID = ""
 	}
 	if categoryID != "" {
-		s.navigateTo(CategoryIndex(categoryID), subpage, serverID)
+		s.goTo(pageRef{index: CategoryIndex(categoryID), subpage: subpage, target: serverID})
 		s.Nav.ShowCategories = false
 	}
 	s.RefreshActiveSettingsTargetData(true)
@@ -276,7 +282,7 @@ func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage str
 // gives way to that device's page, so Settings opened from the sidebar or
 // the menu are this device's.
 func (s *Controller) LeaveDevicePath() {
-	if target, ok := s.pathDevice(); ok {
+	if target, ok := s.pathDevice(s.currentPage()); ok {
 		s.openDevicePage(target)
 	}
 }

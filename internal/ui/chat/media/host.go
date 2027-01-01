@@ -59,19 +59,12 @@ type VideoPreviewOpenOpts struct {
 
 // Host supplies localization, viewport metrics, storage access, and external actions to Controller.
 type Host interface {
-	Tx(c *ui.Context) locales.Messages
+	Tx() locales.Messages
 	MonoFontFamily() string
-	Viewport(c *ui.Context) kit.ViewportProfile
+	Viewport() kit.ViewportProfile
 	IsDesktopPlatform() bool
 	IsMainWindowLive() bool
 	IsSettingsWindowLive() bool
-	TouchControlSize(c *ui.Context, base float32) float32
-	UseTouchUI(c *ui.Context) bool
-	MotionDisabled(c *ui.Context) bool
-	MotionMode() kit.MotionMode
-	GestureSheetAnim(c *ui.Context) ui.Animation
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticLight(c *ui.Context)
 	IsRuntimeReady() bool
 	InvalidateAllWindows()
 	ReadEditorSourceBytes(serverID string, m agentproto.MediaInput) ([]byte, string, error)
@@ -89,9 +82,9 @@ type Host interface {
 	// FileSaveItems are the ways to save a file to the device in hand.
 	FileSaveItems(f kit.FileToSave) []kit.ActionSheetItem
 	// AttachContextMenu opens items on a right click or a long press of el.
-	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
+	AttachContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
 	// AttachMenuButton opens items on a press of btn.
-	AttachMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem)
+	AttachMenuButton(p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem)
 }
 
 func colorLabel(tx locales.Messages, idx int) string {

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/locales"
 )
@@ -121,8 +120,6 @@ type MagpieView struct {
 
 	address magpieAddressForm
 
-	bars     magpieBars
-	plot     ui.Handle
 	unfolded map[string]bool
 }
 
@@ -268,9 +265,9 @@ func (u *Controller) keepMagpieAnswer(gen uint64, ask magpieAsk, usage kongproto
 	}
 	answer := magpieAnswer{usage: usage, err: usage.Problem}
 	if kongproto.IsUnsupportedByPeer(err) {
-		answer.err = u.host.Msg().UsageHostNeedsUpdate()
+		answer.err = u.host.Tx().UsageHostNeedsUpdate()
 	} else if err != nil {
-		answer.err = u.host.FormatAppError(u.host.Msg(), err)
+		answer.err = u.host.FormatAppError(u.host.Tx(), err)
 	}
 	if m.answers == nil {
 		m.answers, m.newest = make(map[kongproto.MagpieUsageInput]map[string]magpieAnswer), make(map[string]magpieAnswer)

@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"kong/internal/ui/live"
 	"testing"
 	"time"
 
@@ -43,8 +44,8 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	stD.decoder.jpeg = mockScreen
 	stD.softKB.modifiers = map[string]bool{}
 
-	ttDesk := ui.NewTester(func(c *ui.Context) {
-		rDesk.remoteDesktopDesktopStage(c, kit.Colors(true), hDesk.Tx(c), true, func() {})
+	ttDesk := ui.NewTester(func() {
+		rDesk.renderRDDesktop(rdDesktopStageArgs{tx: hDesk.Tx(), st: stD, nativeWindow: true, closePanel: func() {}})
 	}, 1280, 800)
 	ttDesk.Frame()
 	for _, want := range []string{"kong-dev-remote", "Kuycon P32U", "控制中"} {
@@ -124,9 +125,9 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 	st.softKB.modLocked = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(true))
+	tt := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844)
 	tt.Frame()
 	for _, want := range []string{"返回", "断开", "键盘", "语音", "更多"} {
@@ -147,7 +148,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 		}
 	}
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-kb-capsules-zh")
-	tt.Scroll(200, 844-rdPhoneKeysH/2, 900, 0) // the rest of the keys lie to the right
+	tt.Scroll(ui.Point{X: 200, Y: 844 - rdPhoneKeysH/2}, 900, 0) // the rest of the keys lie to the right
 	tt.Advance(time.Second)
 	tt.Click("Fn")
 	tt.Frame()
@@ -170,9 +171,9 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.menusA.mobileSheetOpen = false
 	st.zoom = 1.5
 	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 844, 390
-	ttLand := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(true))
+	ttLand := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 844, 390)
 	ttLand.Frame()
 	for _, want := range []string{"返回", "断开", "键盘", "更多"} {
@@ -254,8 +255,8 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 	st.unlockUI.showDebugHUD = true
 	st.cursorClip.dropHover = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	tt := ui.NewTester(func() {
+		r.WindowView()
 	}, 1240, 780)
 	tt.Frame()
 	for _, want := range []string{"HEVC HDR", "14 ms", "2.4 ms", "12.5 Mbps", "卡顿次数", "松手，发送到桌面"} {
@@ -323,8 +324,8 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	st.status.AccessibilityReady = true
 	st.leaseID = "lease-1"
 	st.menusA.infoMenuOpen = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	tt := ui.NewTester(func() {
+		r.WindowView()
 	}, 1240, 780)
 	tt.Frame()
 	if !tt.HasText("HEVC 4:4:4 锐利文字") {
@@ -336,7 +337,7 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	saveRemoteHostSnapshot(t, tt, "routea-desktop-toolbar-list-zh")
-	for id, name := range map[string]string{"privacy": h.Tx(nil).RemoteDesktopPrivacyTitle(), "mini_monitor": h.Tx(nil).RemoteDesktopMiniMonitor()} {
+	for id, name := range map[string]string{"privacy": h.Tx().RemoteDesktopPrivacyTitle(), "mini_monitor": h.Tx().RemoteDesktopMiniMonitor()} {
 		// The button in the toolbar has the same name and lies above its switch.
 		var row ui.Rect
 		for _, info := range tt.AccessAll() {
@@ -344,16 +345,16 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 				row = info.Bounds
 			}
 		}
-		tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+		tt.ClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 		if !h.IsToolbarItemHidden(id) {
 			t.Fatalf("%s has no switch; texts=%v", id, tt.Texts())
 		}
 		h.ToggleToolbarItemHidden(id)
 	}
 	// The switches make it taller than the window, and its end can be reached.
-	tt.Scroll(220, 600, 0, 2000)
+	tt.Scroll(ui.Point{X: 220, Y: 600}, 0, 2000)
 	tt.Advance(time.Second)
-	if btn, ok := tt.Access(h.Tx(nil).RemoteDesktopReconnect()); !ok || btn.Bounds.Y+btn.Bounds.H > 780 {
+	if btn, ok := tt.AccessNamed(h.Tx().RemoteDesktopReconnect()); !ok || btn.Bounds.Y+btn.Bounds.H > 780 {
 		t.Fatalf("Reconnect is out of reach: %+v", btn.Bounds)
 	}
 	st.appShot.toolbarCustomOpen = false
@@ -369,9 +370,9 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	st.appLib.viewMode = rdViewModeDesktop
 	st.menusA.targetMenuOpen = false
 	st.menusA.mobileSheetOpen = true
-	ttMob := ui.NewTester(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(true))
+	ttMob := ui.NewTester(func() {
+		h.follow()
+		overlay(r)
 	}, 393, 852)
 	ttMob.Frame()
 	for _, want := range []string{"指针大小", "1.5×", "自适应虚拟屏", "HEVC 4:4:4 锐利文字"} {
@@ -403,30 +404,32 @@ func TestRemoteDesktopEmbeddedStageToolbarAndPopOut(t *testing.T) {
 	st.leaseID = "lease-embedded"
 
 	poppedOut := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopEmbeddedStage(c, kit.Colors(false), h.Tx(c), 520, func() {}, func() { poppedOut = true })
+	tt := ui.NewTester(func() {
+		r.remoteDesktopEmbeddedStage(rdDesktopStageArgs{
+			tx: h.Tx(), st: st, paneW: live.Just(float32(520)), closePanel: func() {}, popOut: func() { poppedOut = true },
+		})
 	}, 520, 680)
 	tt.Frame()
 	if !tt.HasText("Studio Display") {
 		t.Fatalf("expected embedded toolbar display name Studio Display; texts=%v", tt.Texts())
 	}
-	popBtn, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopPopOutWindow())
+	popBtn, found := tt.AccessByRole(ui.RoleButton, h.Tx().RemoteDesktopPopOutWindow())
 	if !found {
 		t.Fatalf("expected pop-out to separate window button in embedded toolbar; texts=%v", tt.Texts())
 	}
-	if _, foundClose := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopClose()); foundClose {
+	if _, foundClose := tt.AccessByRole(ui.RoleButton, h.Tx().RemoteDesktopClose()); foundClose {
 		t.Fatalf("did not expect redundant modal Close button inside embedded toolbar")
 	}
-	tt.ClickAt(popBtn.Bounds.X+popBtn.Bounds.W/2, popBtn.Bounds.Y+popBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: popBtn.Bounds.X + popBtn.Bounds.W/2, Y: popBtn.Bounds.Y + popBtn.Bounds.H/2})
 	if !poppedOut {
 		t.Fatal("clicking pop-out button did not invoke callback")
 	}
 
-	ttWin := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	ttWin := ui.NewTester(func() {
+		r.WindowView()
 	}, 1024, 680)
 	ttWin.Frame()
-	if _, found := ttWin.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopDockInSidebar()); !found {
+	if _, found := ttWin.AccessByRole(ui.RoleButton, h.Tx().RemoteDesktopDockInSidebar()); !found {
 		t.Fatalf("expected Move to right panel button in standalone window; texts=%v", ttWin.Texts())
 	}
 }
@@ -446,9 +449,9 @@ func TestRemoteDesktopMobileNotYoursStageClosable(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(false))
+	tt := ui.NewTesterWith(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
@@ -456,7 +459,7 @@ func TestRemoteDesktopMobileNotYoursStageClosable(t *testing.T) {
 	if !r.remoteDesktopIsAppMode(st) {
 		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.appLib.viewMode)
 	}
-	tx := h.Msg()
+	tx := h.Tx()
 	if !tt.HasText(tx.DevicesNotYoursFmt("Mac Studio")) || !tt.HasText(tx.RemoteDesktopNotYoursDetail()) {
 		t.Fatalf("expected the not-yours notice, got %v", tt.Texts())
 	}
@@ -490,14 +493,14 @@ func TestRemoteDesktopWindowsNotYoursOffersNoAppleShare(t *testing.T) {
 	st.phase = remoteDesktopNotYours
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		h.ViewportSize(c)
-		r.remoteDesktopDialog(c, kit.Colors(false))
+	tt := ui.NewTesterWith(func() {
+		h.follow()
+		overlay(r)
 	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 
-	tx := h.Msg()
+	tx := h.Tx()
 	if !tt.HasText(tx.RemoteDesktopNotYoursDetail()) {
 		t.Fatalf("expected the not-yours detail, got %v", tt.Texts())
 	}
@@ -505,8 +508,8 @@ func TestRemoteDesktopWindowsNotYoursOffersNoAppleShare(t *testing.T) {
 		t.Fatalf("did not expect Apple Screen Sharing action for a Windows host, got %v", tt.Texts())
 	}
 
-	ttMode := ui.NewTester(func(c *ui.Context) {
-		r.renderRDConnectionModeSwitch(c, remoteDesktopChrome(kit.Colors(false)), tx, st, false)
+	ttMode := ui.NewTester(func() {
+		r.renderRDConnectionMode(remoteDesktopChrome(kit.Colors(false)), tx, st, false)
 	}, 420, 120)
 	ttMode.Frame()
 	if ttMode.HasText(tx.RemoteDesktopConnModeAppleShare()) {
@@ -534,8 +537,8 @@ func TestRemoteDesktopModifierLabelsFollowHostOS(t *testing.T) {
 	st.status.Platform = "windows"
 	st.softKB.modifiers = map[string]bool{}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.renderDesktopCommandModifiersAndFnKeys(c, remoteDesktopChrome(kit.Colors(false)), h.Msg(), st)
+	tt := ui.NewTester(func() {
+		r.renderDesktopCommandKeys(remoteDesktopChrome(kit.Colors(false)), h.Tx(), st)
 	}, 460, 240)
 	tt.Frame()
 	for _, want := range []string{"Win", "Ctrl", "Alt", "Shift"} {
@@ -548,15 +551,15 @@ func TestRemoteDesktopModifierLabelsFollowHostOS(t *testing.T) {
 			t.Fatalf("did not expect %q modifier for a Windows host, got %v", unwanted, tt.Texts())
 		}
 	}
-	if got := r.remoteDesktopModifierSymbol(st, h.Msg(), "cmd"); got != "Win" {
+	if got := r.remoteDesktopModifierSymbol(st, h.Tx(), "cmd"); got != "Win" {
 		t.Fatalf("Windows touch cmd label = %q, want Win", got)
 	}
 
 	st.status.Platform = "darwin"
-	if got := r.remoteDesktopModifierSymbol(st, h.Msg(), "cmd"); got != "⌘" {
+	if got := r.remoteDesktopModifierSymbol(st, h.Tx(), "cmd"); got != "⌘" {
 		t.Fatalf("macOS touch cmd label = %q, want ⌘", got)
 	}
-	if got := r.remoteDesktopModifierLabel(st, h.Msg(), "alt"); got != "Opt" {
+	if got := r.remoteDesktopModifierLabel(st, h.Tx(), "alt"); got != "Opt" {
 		t.Fatalf("macOS alt label = %q, want Opt", got)
 	}
 }
@@ -602,8 +605,8 @@ func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
 	}
 	st.unlockUI.showDebugHUD = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	tt := ui.NewTester(func() {
+		r.WindowView()
 	}, 1240, 780)
 	tt.Frame()
 	for _, want := range []string{
@@ -617,7 +620,7 @@ func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
 	saveRemoteHostSnapshot(t, tt, "remote-desktop-hud-expanded")
 
 	// Click HUD surface to toggle to Compact 8-line Corner HUD.
-	tt.Click(h.Msg().RemoteDesktopHUDCollapseTip())
+	tt.Click(h.Tx().RemoteDesktopHUDCollapseTip())
 	tt.Frame()
 	if st.viewportHUD.hudMode != rdHUDModeCompact {
 		t.Fatalf("expected hudMode=%q after click, got %q", rdHUDModeCompact, st.viewportHUD.hudMode)
@@ -650,7 +653,7 @@ func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
 	if !tt.HasText("QUIC Tailscale") || tt.HasText("QUIC Relay") {
 		t.Fatalf("tailnet HUD should say QUIC Tailscale; texts=%v", tt.Texts())
 	}
-	if got := r.remoteDesktopRouteSummary(h.Msg()); got != "Iroh P2P · Tailscale" {
+	if got := r.remoteDesktopRouteSummary(h.Tx()); got != "Iroh P2P · Tailscale" {
 		t.Fatalf("route summary on the tailnet path = %q", got)
 	}
 	if got := r.remoteDesktopLinkPath(st); got != "tailnet" {
@@ -667,7 +670,7 @@ func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
 	}
 
 	// Click Compact HUD to switch back to Expanded HUD.
-	tt.Click(h.Msg().RemoteDesktopHUDExpandTip())
+	tt.Click(h.Tx().RemoteDesktopHUDExpandTip())
 	tt.Frame()
 	if st.viewportHUD.hudMode != rdHUDModeExpanded {
 		t.Fatalf("expected hudMode=%q after second click, got %q", rdHUDModeExpanded, st.viewportHUD.hudMode)
@@ -693,8 +696,8 @@ func TestRemoteDesktopPrivacyLabelsLocalizedAndMiniMonitorToggle(t *testing.T) {
 
 	ps := r.privacyUIState()
 	ps.menuOpen = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		r.remoteDesktopWindowView(c)
+	tt := ui.NewTester(func() {
+		r.WindowView()
 	}, 1240, 780)
 	tt.Frame()
 	for _, want := range []string{"被控端防窥", "关闭防窥", "防窥遮罩", "熄灭物理屏幕", "静音被控端扬声器"} {
@@ -710,7 +713,7 @@ func TestRemoteDesktopPrivacyLabelsLocalizedAndMiniMonitorToggle(t *testing.T) {
 	ps.menuOpen = false
 
 	// Toggle Mini Monitor via toolbar button.
-	tt.Click(h.Msg().RemoteDesktopMiniMonitor())
+	tt.Click(h.Tx().RemoteDesktopMiniMonitor())
 	tt.Frame()
 	if !st.appLib.miniMonitor.active || !st.decoder.userViewOnly || st.leaseID != "" {
 		t.Fatalf("mini monitor state mismatch: active=%v viewOnly=%v lease=%q", st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.leaseID)
@@ -718,14 +721,14 @@ func TestRemoteDesktopPrivacyLabelsLocalizedAndMiniMonitorToggle(t *testing.T) {
 	if st.decoder.targetFPS < 15 || st.decoder.targetFPS > 30 {
 		t.Fatalf("mini monitor fps = %d, want in [15, 30]", st.decoder.targetFPS)
 	}
-	for _, want := range []string{"Mac mini", h.Msg().RemoteDesktopMiniMonitorExit(), h.Msg().RemoteDesktopDisconnect()} {
+	for _, want := range []string{"Mac mini", h.Tx().RemoteDesktopMiniMonitorExit(), h.Tx().RemoteDesktopDisconnect()} {
 		if !tt.HasText(want) {
 			t.Fatalf("mini monitor bar missing %q; texts=%v", want, tt.Texts())
 		}
 	}
 
 	// Restore full window via Mini Monitor exit button.
-	tt.Click(h.Msg().RemoteDesktopMiniMonitorExit())
+	tt.Click(h.Tx().RemoteDesktopMiniMonitorExit())
 	tt.Frame()
 	if st.appLib.miniMonitor.active || st.decoder.userViewOnly || st.decoder.targetFPS != 120 {
 		t.Fatalf("expected mini monitor exit to restore state: active=%v viewOnly=%v fps=%d", st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.decoder.targetFPS)
@@ -791,8 +794,8 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	st.softKB.modLocked = map[string]bool{}
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		r.remoteDesktopEmbeddedStage(c, kit.Colors(true), h.Tx(c), 402, func() {}, func() {})
+	tt := ui.NewTesterWith(func() {
+		r.remoteDesktopEmbeddedStage(rdDesktopStageArgs{tx: h.Tx(), st: st, paneW: live.Just(float32(402)), closePanel: func() {}, popOut: func() {}})
 	}, 402, 720, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(0, 0, 34, 0)
 	tt.Frame()
@@ -804,10 +807,10 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	}
 
 	// Before the first picture there is nothing to type into.
-	if key, ok := tt.Access(h.Msg().RemoteDesktopPhoneType()); !ok || !key.Disabled {
+	if key, ok := tt.AccessNamed(h.Tx().RemoteDesktopPhoneType()); !ok || !key.Disabled {
 		t.Fatalf("the keyboard is offered before the first picture: %+v", key)
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopStageStarting()) {
+	if !tt.HasText(h.Tx().RemoteDesktopStageStarting()) {
 		t.Fatalf("expected honest starting indicator while awaiting first frame; texts=%v", tt.Texts())
 	}
 
@@ -817,13 +820,13 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	st.detail = "control_lease_conflict"
 	tt.Frame()
 
-	if key, ok := tt.Access(h.Msg().RemoteDesktopPhoneType()); !ok || key.Disabled {
+	if key, ok := tt.AccessNamed(h.Tx().RemoteDesktopPhoneType()); !ok || key.Disabled {
 		t.Fatalf("the keyboard is not offered with a picture on: %+v", key)
 	}
-	if _, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopPhoneMore()); !found {
+	if _, found := tt.AccessByRole(ui.RoleButton, h.Tx().RemoteDesktopPhoneMore()); !found {
 		t.Fatalf("expected More on the bar; texts=%v", tt.Texts())
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopLeaseConflict()) {
+	if !tt.HasText(h.Tx().RemoteDesktopLeaseConflict()) {
 		t.Fatalf("expected wrapped lease conflict banner; texts=%v", tt.Texts())
 	}
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-embedded-402")
@@ -834,8 +837,8 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 		tt.Advance(25 * time.Millisecond)
 		tt.Frame()
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopClose()) {
-		t.Fatalf("expected full-window mobile control sheet close label %q; texts=%v", h.Msg().RemoteDesktopClose(), tt.Texts())
+	if !tt.HasText(h.Tx().RemoteDesktopClose()) {
+		t.Fatalf("expected full-window mobile control sheet close label %q; texts=%v", h.Tx().RemoteDesktopClose(), tt.Texts())
 	}
 	if !tt.HasText("Studio Display") {
 		t.Fatalf("expected display name inside mobile control sheet; texts=%v", tt.Texts())
@@ -852,7 +855,7 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	}
 	r.remoteDesktopSetViewMode(rdViewModeApp)
 	tt.Frame()
-	if !st.appLib.appModeHome || !tt.HasText(h.Msg().RemoteDesktopAppLibraryTitle()) || !tt.HasText("GitHub — embedded") {
+	if !st.appLib.appModeHome || !tt.HasText(h.Tx().RemoteDesktopAppLibraryTitle()) || !tt.HasText("GitHub — embedded") {
 		t.Fatalf("expected embedded App Library with selectable Safari window; home=%v texts=%v", st.appLib.appModeHome, tt.Texts())
 	}
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-embedded-app-library-402")

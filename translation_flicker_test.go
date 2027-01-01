@@ -23,12 +23,13 @@ type standing struct {
 }
 
 func (s *standing) find(words string) (ui.Rect, bool) {
+	best, found := ui.Rect{}, false
 	for _, n := range s.tt.AccessAll() {
-		if strings.Contains(n.Name, words) {
-			return n.Bounds, true
+		if r := n.Bounds; (n.Role == ui.RoleText || n.Role == ui.RoleHeading) && strings.Contains(n.Name, words) && (!found || r.W*r.H < best.W*best.H) {
+			best, found = r, true
 		}
 	}
-	return ui.Rect{}, false
+	return best, found
 }
 
 // look fails when words on screen are gone, went back where they came from, or
@@ -89,7 +90,7 @@ func TestTranslationsComeInWithoutFlickering(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.chatCtrl().ApplyAgentIndex(snap)
-			tt := ui.NewTester(a.view, 1000, 900)
+			tt := newClockTester(a.inWindow(), 1000, 900)
 			a.chatCtrl().BindActivePaneToSession(s.ID)
 			sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 			sv.Hydration.Hydrated = true
@@ -126,9 +127,9 @@ func TestTranslationsComeInWithoutFlickering(t *testing.T) {
 				}})
 				tt.Frame()
 				all := append([]string{"第一处", "第二个标题", "第三处", "第四处", "第五处"}, marks...)
-				for range 6 {
+				for range 12 {
 					see.look(t, fmt.Sprintf("%s %d", status, ms), all...)
-					tt.Advance(16 * time.Millisecond)
+					tt.Frame()
 				}
 			}
 			send("translating", "")
@@ -140,8 +141,8 @@ func TestTranslationsComeInWithoutFlickering(t *testing.T) {
 				t.Error("nothing of the list showed before the translation was done")
 			}
 			send("ready", translation)
-			for range 30 {
-				tt.Advance(16 * time.Millisecond)
+			for range 60 {
+				tt.Frame()
 				see.look(t, "at the end", marks...)
 			}
 			for i, zh := range []string{"第一处", "第二个标题", "第三处", "第四处", "第五处", "第六处"} {
@@ -171,7 +172,7 @@ func TestSentTranslationOpensUnderTheMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := newClockTester(a.inWindow(), 1000, 900)
 	a.chatCtrl().BindActivePaneToSession(s.ID)
 	sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 	sv.Hydration.Hydrated = true
@@ -195,12 +196,12 @@ func TestSentTranslationOpensUnderTheMessage(t *testing.T) {
 		},
 	}})
 	tt.Frame()
-	for range 30 {
+	for range 60 {
 		x := see.at[said].X
 		if see.look(t, "sent", said); see.at[said].X < x-12 {
 			t.Errorf("the message went %.1f to the side at once", see.at[said].X-x)
 		}
-		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
 	}
 	if _, ok := see.find(sent); !ok {
 		t.Error("what was sent is not shown")
@@ -245,7 +246,7 @@ func TestTranslationBeginsWithoutTouchingTheReply(t *testing.T) {
 		}
 		frames = append(frames, g)
 	}
-	tt = ui.NewTester(func(c *ui.Context) { grab(); a.view(c) }, 1000, 900)
+	tt = newClockTester(filmed(a.inWindow(), grab), 1000, 900)
 	a.chatCtrl().BindActivePaneToSession(s.ID)
 	sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 	sv.Hydration.Hydrated = true
@@ -272,7 +273,7 @@ func TestTranslationBeginsWithoutTouchingTheReply(t *testing.T) {
 	}})
 	tt.Frame()
 	for range 20 {
-		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
 	}
 	tt.Frame()
 	grab()

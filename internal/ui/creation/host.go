@@ -3,6 +3,7 @@ package creation
 import (
 	"context"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -18,9 +19,9 @@ const VirtualProjectID = agentproto.CreationVirtualProjectID
 type PopoverButtonOpts struct {
 	Palette       kit.Palette
 	Key           string
-	Label         string
+	Label         func() string
 	Primary       bool
-	Disabled      bool
+	Disabled      func() bool
 	DisableMotion bool
 	OnClick       func()
 }
@@ -45,8 +46,7 @@ type Host interface {
 	RunOnMain(fn func())
 	ConnectServerAsync()
 
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	InvalidateAllWindows()
 	RecordLocalMutationAgentIndex(idx *agentproto.IndexSnapshot)
 	SwitchToWorkspaceSession(sessionID, draft string)
@@ -66,14 +66,14 @@ type Host interface {
 	AllowQuitAndExit()
 
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
-	ChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary, cardBorder ui.Color)
-	PillMotionDisabled(c *ui.Context) bool
-	HD2DEnergyScale(c *ui.Context) float32
+	ChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary, cardBorder s.Color)
+	PillMotionDisabled() bool
+	HD2DEnergyScale() float32
 	MonoFontFamily() string
 	ScaledCardMonoFont(base float32) float32
-	RenderNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string)
-	StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette)
-	RenderPopoverActionButton(c *ui.Context, o PopoverButtonOpts)
+	RenderNoticeBanner(p kit.Palette, key, status, msg string)
+	StyleTrayFieldSurface(el ui.Element, dark bool, p kit.Palette)
+	RenderPopoverActionButton(o PopoverButtonOpts)
 }
 
 func clamp01(v float32) float32 {

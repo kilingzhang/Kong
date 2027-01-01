@@ -2,9 +2,6 @@ package sidebar
 
 import (
 	"fmt"
-	"image/png"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,13 +13,13 @@ import (
 	"kong/locales"
 )
 
-func clickRoleAtCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) ui.Rect {
+func clickRoleAtCenter(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) ui.Rect {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, label)
 	if !ok || info.Bounds.H <= 0 {
 		t.Fatalf("missing role=%v label=%q; texts=%v", role, label, tt.Texts())
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 	return info.Bounds
 }
@@ -36,7 +33,6 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	pinTs := now.Add(-10 * time.Minute).UnixMilli()
 
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		pending:  map[string]int{"sess-pending": 1},
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		shortcutDisplays: map[string]string{
@@ -66,19 +62,10 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 
 	tx := locales.In("zh-Hans")
 	var paletteEntries []PaletteEntry
-	capturePalette := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-		if capturePalette {
-			paletteEntries = ctrl.QuickPaletteEntries(c, tTheme, tx, ">")
-		}
-		ctrl.RenderSettleReadConfirmOverlay(c, tTheme, p, m)
-	}, 288, 1200)
+	tt := window(inWindow(func(p kit.Palette) {
+		onSidebar(ctrl, p, wide)
+		ctrl.RenderSettleReadConfirmOverlay(p)
+	}), 288, 1200)
 	tt.Frame()
 
 	// Verify default All view keeps sessions in their stable buckets: no Attention shelf above Pinned, running and
@@ -215,9 +202,7 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 
 	// Verify Quick Palette includes desktop triage commands with shortcuts.
 	host.activeID = "sess-read-1"
-	capturePalette = true
-	tt.Frame()
-	capturePalette = false
+	inside(func() { paletteEntries = ctrl.QuickPaletteEntries(tx, ">") })
 	var cmdIDs []string
 	var nextAttnShortcut, settleShortcut string
 	var paletteSettleReadRun func()
@@ -305,7 +290,6 @@ func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 	}
 
 	host := &testHost{
-		motion: int(kit.MotionOff),
 		projects: []agentproto.Project{
 			{ID: "proj-alpha", Name: "AlphaCore"},
 			{ID: "proj-beta", Name: "BetaTools"},
@@ -324,14 +308,7 @@ func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 680, 900)
+	tt := window(listed(ctrl), 680, 900)
 	tt.Frame()
 
 	tx := locales.In("zh-Hans")
@@ -352,9 +329,9 @@ func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing Child Active Runner button; texts=%v", tt.Texts())
 	}
-	tt.Move(runBtn.Bounds.X+runBtn.Bounds.W/2, runBtn.Bounds.Y+runBtn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: runBtn.Bounds.X + runBtn.Bounds.W/2, Y: runBtn.Bounds.Y + runBtn.Bounds.H/2})
 	tt.Frame()
-	shelves.HoverCard.Since = time.Now().Add(-time.Second)
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	for _, want := range []string{
 		tx.SidebarPreviewRunning(),
@@ -367,7 +344,7 @@ func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 	}
 
 	// Move pointer away and switch to Group by Project mode.
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByProject())
 	if ctrl.shelves.Triage.GroupMode != SidebarGroupByProject {
@@ -389,8 +366,6 @@ func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 }
 
 func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
-	renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
-
 	now := time.Now()
 	m1 := now.Add(-45 * time.Second).UnixMilli()
 	m3 := now.Add(-3 * time.Minute).UnixMilli()
@@ -452,7 +427,6 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 	}
 
 	host := &testHost{
-		motion:         int(kit.MotionOff),
 		hasRemoteHosts: true,
 		activeID:       "rec-rollback",
 		pending:        map[string]int{"sess-pending-dev": 1},
@@ -523,47 +497,18 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		},
 	}
 
-	savePNG := func(name string, imgHost *testHost, shelves ShelfState, dark bool, w, h int, beforeSave func(*ui.Tester, *Controller)) {
+	savePNG := func(name string, imgHost *testHost, shelves ShelfState, dark bool, w, h float32, beforeSave func(*ui.Tester, *Controller)) {
 		ctrl := New(imgHost, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
-		tt := ui.NewTester(func(c *ui.Context) {
-			tTheme := &ui.Theme{Dark: dark}
-			p := kit.Colors(dark)
-			m := kit.Metrics(false)
-			if w <= 300 {
-				ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-					ctrl.RenderBody(c, tTheme, p, m, 10)
-				})
-				return
-			}
-			ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-				ui.Row(c).Fill().Children(func() {
-					ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-						ctrl.RenderBody(c, tTheme, p, m, 10)
-					})
-					ui.Box(c).Width(0.5).FillHeight().Background(p.Border.Alpha(0.75))
-					ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
-				})
-				ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
-			})
-		}, w, h)
+		view := listed(ctrl)
+		if w > 300 {
+			view = besideChat(ctrl, ctrl.RenderDecisionDeckOverlay)
+		}
+		tt := ui.NewTesterWith(view, w, h, ui.TesterOptions{Dark: dark, Now: now})
 		tt.Frame()
 		if beforeSave != nil {
 			beforeSave(tt, ctrl)
 		}
-		if renderDir == "" {
-			return
-		}
-		if err := os.MkdirAll(renderDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		f, err := os.Create(filepath.Join(renderDir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
+		saveSidebarSnapshot(t, name, tt)
 	}
 
 	savePNG("sidebar-triage-status-light.png", host, ShelfState{}, false, 288, 780, nil)
@@ -594,9 +539,9 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing attention target button; texts=%v", tt.Texts())
 		}
-		tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 		tt.Frame()
-		ctrl.shelves.HoverCard.Since = time.Now().Add(-time.Second)
+		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
 		if !tt.HasText(locales.In("zh-Hans").SidebarPreviewChangedFiles(4)) {
 			t.Fatalf("expected hover preview card in snapshot; texts=%v", tt.Texts())
@@ -631,7 +576,6 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	t3 := now.Add(-3 * time.Minute).UnixMilli()
 
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		activeID: "sess-read-active",
 		pending:  map[string]int{"sess-pend": 1},
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
@@ -662,17 +606,7 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
-			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-				ctrl.RenderBody(c, tTheme, p, m, 10)
-			})
-			ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
-		})
-	}, 720, 760)
+	tt := window(besideChat(ctrl), 720, 760)
 	tt.Frame()
 
 	// 1. Default All view keeps sessions in their stable buckets and what asks the user in Recents, also while it works;
@@ -707,9 +641,9 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}
 
 	// 2. Hover pending row -> card shows Risk Pill + inline action buttons.
-	tt.Move(bPend.Bounds.X+bPend.Bounds.W/2, bPend.Bounds.Y+bPend.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: bPend.Bounds.X + bPend.Bounds.W/2, Y: bPend.Bounds.Y + bPend.Bounds.H/2})
 	tt.Frame()
-	shelves.HoverCard.Since = time.Now().Add(-time.Second)
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	for _, want := range []string{tx.DecisionDeckRiskLow() + " · " + tx.DecisionDeckRiskLocalBuild(), tx.SidebarHoverAllow(), tx.SidebarHoverAllowRemember(), tx.SidebarHoverDeny()} {
 		if !tt.HasText(want) {
@@ -718,7 +652,7 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}
 
 	// 3. Move pointer into the 4pt bridge gap -> card remains open within 180ms grace.
-	tt.Move(bPend.Bounds.X+bPend.Bounds.W+2, bPend.Bounds.Y+10)
+	tt.MoveTo(ui.Point{X: bPend.Bounds.X + bPend.Bounds.W + 2, Y: bPend.Bounds.Y + 10})
 	tt.Advance(80 * time.Millisecond)
 	if !tt.HasText(tx.SidebarHoverAllowRemember()) {
 		t.Fatalf("hover card closed prematurely inside 4pt gap grace period; texts=%v", tt.Texts())
@@ -729,12 +663,12 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	if !okBtn {
 		t.Fatalf("missing interactive hover button %q", tx.SidebarHoverAllowRemember())
 	}
-	tt.Move(allowRememberBtn.Bounds.X+allowRememberBtn.Bounds.W/2, allowRememberBtn.Bounds.Y+allowRememberBtn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: allowRememberBtn.Bounds.X + allowRememberBtn.Bounds.W/2, Y: allowRememberBtn.Bounds.Y + allowRememberBtn.Bounds.H/2})
 	tt.Advance(220 * time.Millisecond)
 	if !tt.HasText(tx.SidebarHoverAllowRemember()) {
 		t.Fatalf("hover card closed while pointer hovered inline button; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(allowRememberBtn.Bounds.X+allowRememberBtn.Bounds.W/2, allowRememberBtn.Bounds.Y+allowRememberBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: allowRememberBtn.Bounds.X + allowRememberBtn.Bounds.W/2, Y: allowRememberBtn.Bounds.Y + allowRememberBtn.Bounds.H/2})
 	tt.Frame()
 	if len(host.quickResponds) != 1 || !host.quickResponds[0].RememberForProject || host.quickResponds[0].RulePattern != "prefix:go test" {
 		t.Fatalf("unexpected RespondPendingQuick call: %+v", host.quickResponds)
@@ -750,7 +684,6 @@ func TestHoverCardRendersLatestReplyAsMarkdown(t *testing.T) {
 	const title = "示例服务器流量统计异常排查"
 	longReply := strings.Repeat("**先说明计算方式**：示例机网卡上的收发都会统计，所以“内容量”约为账单的一半。\n\n", 20)
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{{ID: "sess-md", ProjectID: "proj-1", Title: title, Status: "idle", HasUnread: true, UpdatedAt: t1}},
 		previews: map[string]SessionPreview{
@@ -766,26 +699,16 @@ func TestHoverCardRendersLatestReplyAsMarkdown(t *testing.T) {
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
-			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-				ctrl.RenderBody(c, tTheme, p, m, 10)
-			})
-			ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
-		})
-	}, 720, 760)
+	tt := window(besideChat(ctrl), 720, 760)
 	tt.Frame()
 
 	row, ok := tt.AccessByRole(ui.RoleButton, title)
 	if !ok {
 		t.Fatalf("missing session row; texts=%v", tt.Texts())
 	}
-	tt.Move(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 	tt.Frame()
-	shelves.HoverCard.Since = time.Now().Add(-time.Second)
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 
 	card, ok := tt.AccessByRole(ui.RolePopup, title)
@@ -808,19 +731,7 @@ func TestHoverCardRendersLatestReplyAsMarkdown(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHoverOpen()); !ok {
 		t.Fatalf("hover card actions must still render below the Markdown preview; texts=%v", tt.Texts())
 	}
-	if renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); renderDir != "" {
-		if err := os.MkdirAll(renderDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		f, err := os.Create(filepath.Join(renderDir, "sidebar-hover-card-markdown.png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
-	}
+	saveSidebarSnapshot(t, "sidebar-hover-card-markdown.png", tt)
 }
 
 func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
@@ -830,7 +741,6 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	t3 := now.Add(-3 * time.Minute).UnixMilli()
 
 	host := &testHost{
-		motion:  int(kit.MotionOff),
 		pending: map[string]int{"sess-1": 1},
 		projects: []agentproto.Project{{
 			ID:            "proj-1",
@@ -893,17 +803,7 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-				ctrl.RenderBody(c, tTheme, p, m, 10)
-			})
-			ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
-		})
-	}, 920, 720)
+	tt := window(besideChat(ctrl, ctrl.RenderDecisionDeckOverlay), 920, 720)
 	tt.Frame()
 
 	// 1. Sidebar does not render a Decision Deck button (All or Attention tab); open Deck directly.
@@ -943,11 +843,25 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	}
 
 	// 4. Steer note + N declines & redirects and auto-advances to Retry Recovery Task (1 / 2).
-	ctrl.palette.DecisionDeck.SteerDraft = "skip integration tag"
-	tt.Frame()
+	// The letters of the note are not taken for keys of the deck.
+	write := func(hint, text string) {
+		t.Helper()
+		clickRoleAtCenter(t, tt, ui.RoleTextField, hint)
+		tt.Type(text)
+		tt.Frame()
+		if len(host.quickResponds) != 0 && hint == tx.DecisionDeckSteerPlaceholder() || !ctrl.DecisionDeckOpen() {
+			t.Fatalf("writing %q did more than write: %+v", text, host.quickResponds)
+		}
+	}
+	write(tx.DecisionDeckSteerPlaceholder(), "yes, skip integration tag")
+	if got := ctrl.palette.DecisionDeck.SteerDraft; got != "yes, skip integration tag" {
+		t.Fatalf("the note is %q", got)
+	}
+	title, _ := tt.Find(tx.DecisionDeckTitle())
+	tt.ClickAt(middleOf(title))
 	tt.Key(0, ui.KeyN)
 	tt.Frame()
-	if len(host.quickResponds) != 1 || host.quickResponds[0].Action != "decline" || host.quickResponds[0].SteerNote != "skip integration tag" {
+	if len(host.quickResponds) != 1 || host.quickResponds[0].Action != "decline" || host.quickResponds[0].SteerNote != "yes, skip integration tag" {
 		t.Fatalf("expected N to deny & steer, got %+v", host.quickResponds)
 	}
 	if !tt.HasText("Retry Recovery Task") || !tt.HasText("1 / 2") {
@@ -967,8 +881,7 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	}
 
 	// 6. Send inline reply, then settle both remaining cards with E until All-Clear shows, then Esc closes.
-	ctrl.palette.DecisionDeck.ReplyDraft = "Ship it"
-	tt.Frame()
+	write(tx.DecisionDeckReplyPlaceholder(), "Ship it")
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.DecisionDeckSendReply())
 	if len(host.quickReplies) != 1 || host.quickReplies[0].prompt != "Ship it" {
 		t.Fatalf("expected inline reply sent, got %+v", host.quickReplies)
@@ -994,6 +907,11 @@ type globalCompactTestHost struct {
 
 func (h *globalCompactTestHost) UsesPhoneSessionRoot() bool { return h.phoneRoot }
 
+// look is that of a window the size of a phone, or of a computer's.
+func (h *globalCompactTestHost) look() {
+	kit.SetWorkspacePresentation(h.phoneRoot, !h.phoneRoot, false)
+}
+
 func (h *globalCompactTestHost) MatchingSessions(query string) []agentproto.Session {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var out []agentproto.Session
@@ -1014,7 +932,6 @@ func TestSidebarGlobalCompactAppliesToSearchDrawersAndDesktopOnly(t *testing.T) 
 
 	host := &globalCompactTestHost{
 		testHost: &testHost{
-			motion:   int(kit.MotionOff),
 			projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 			sessions: []agentproto.Session{
 				{ID: "sess-work", ProjectID: "proj-1", Title: "Drawer Working Task", Status: "running", TurnStartedAt: &tRun, UpdatedAt: tRun},
@@ -1035,14 +952,7 @@ func TestSidebarGlobalCompactAppliesToSearchDrawersAndDesktopOnly(t *testing.T) 
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, &searchQuery)
 	tx := locales.In("zh-Hans")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 900)
+	tt := window(listed(ctrl, host.look), 288, 900)
 	tt.Frame()
 
 	mustBounds := func(label string) ui.Rect {
@@ -1102,7 +1012,6 @@ func TestSidebarRunningTabFlattensRunningChildWithoutFolder(t *testing.T) {
 	pinTs := now.Add(-24 * time.Hour).UnixMilli()
 
 	host := &testHost{
-		motion: int(kit.MotionOff),
 		projects: []agentproto.Project{
 			{ID: "proj-kong", Name: "Kong"},
 			{ID: "proj-p1", Name: "P1"},
@@ -1122,14 +1031,7 @@ func TestSidebarRunningTabFlattensRunningChildWithoutFolder(t *testing.T) {
 	shelves := ShelfState{}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 900)
+	tt := window(listed(ctrl), 288, 900)
 	tt.Frame()
 
 	// Top Running tab pill counts all 3 distinct running sessions across standalone + folder children.
@@ -1183,7 +1085,6 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 
 	host := &globalCompactTestHost{
 		testHost: &testHost{
-			motion:  int(kit.MotionOff),
 			pending: map[string]int{"sess-pending": 1},
 			projects: []agentproto.Project{
 				{ID: "proj-kong", Name: "Kong"},
@@ -1234,19 +1135,8 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 	tx := locales.In("zh-Hans")
 	var paletteEntries []PaletteEntry
-	capturePalette := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-		if capturePalette {
-			paletteEntries = ctrl.QuickPaletteEntries(c, tTheme, tx, ">")
-		}
-	}, 288, 1200)
+	tt := window(listed(ctrl, host.look), 288, 1200)
 	tt.Frame()
 
 	// 1. Verify header placement: immediately left of density toggle, same Y, search box keeps positive width.
@@ -1398,9 +1288,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	}
 
 	// 5. Quick Palette includes cmd-toggle-hide-idle and toggles HideIdle.
-	capturePalette = true
-	tt.Frame()
-	capturePalette = false
+	inside(func() { paletteEntries = ctrl.QuickPaletteEntries(tx, ">") })
 	var toggleHideIdleCmd *PaletteEntry
 	for i := range paletteEntries {
 		if paletteEntries[i].Key == "cmd-toggle-hide-idle" {
@@ -1419,9 +1307,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	if ctrl.shelves.Triage.HideIdle {
 		t.Fatal("expected cmd-toggle-hide-idle to disable HideIdle")
 	}
-	capturePalette = true
-	tt.Frame()
-	capturePalette = false
+	inside(func() { paletteEntries = ctrl.QuickPaletteEntries(tx, ">") })
 	for _, e := range paletteEntries {
 		if e.Key == "cmd-toggle-hide-idle" {
 			if e.Title != tx.SidebarPulseOnly() {
@@ -1480,7 +1366,6 @@ func TestSidebarFocusedBucketsIncludeReadWithinThirtyMinutes(t *testing.T) {
 	read31 := now.Add(-31 * time.Minute).UnixMilli()
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong"}
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		projects: []agentproto.Project{proj},
 		sessions: []agentproto.Session{
 			{ID: "read-29", ProjectID: proj.ID, Title: "Read 29m", Status: "idle", LastReadAt: &read29, UpdatedAt: read29},
@@ -1513,7 +1398,6 @@ func TestSidebarFocusedBucketsIncludeRecentlyReadFromOlderBucket(t *testing.T) {
 	readAt := now.Add(-5 * time.Minute).UnixMilli()
 	oldActivity := now.Add(-48 * time.Hour).UnixMilli()
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
 			{ID: "older-read", ProjectID: "proj-1", Title: "Read From Older", Status: "idle", LastReadAt: &readAt, UpdatedAt: oldActivity},
@@ -1548,7 +1432,6 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 	tApproval := now.Add(-5 * time.Minute).UnixMilli()
 
 	host := &testHost{
-		motion:   int(kit.MotionOff),
 		pending:  map[string]int{"sess-approval": 1, "sess-input": 1},
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
@@ -1589,14 +1472,7 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 	}
 
 	tx := locales.In("zh-Hans")
-	ttSidebar := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 760)
+	ttSidebar := window(listed(ctrl), 288, 760)
 	ttSidebar.Frame()
 	clickRoleAtCenter(t, ttSidebar, ui.RoleTab, tx.SidebarFilterAttention())
 	if !ttSidebar.HasText(tx.SidebarStatusAwaitingInput()) {
@@ -1606,13 +1482,7 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 		t.Fatalf("expected plan-ready badge %q in Attention tab; texts=%v", tx.SidebarStatusPlanReady(), ttSidebar.Texts())
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
-		})
-	}, 920, 720)
+	tt := window(inWindow(ctrl.RenderDecisionDeckOverlay), 920, 720)
 	ctrl.OpenDecisionDeck()
 	ctrl.palette.DecisionDeck.SelectedID = "sess-legacy-decision"
 	tt.Frame()

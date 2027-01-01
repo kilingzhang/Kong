@@ -28,7 +28,7 @@ func (a *Controller) noteAgentUpdate(st agentproto.ProviderBinaryState) {
 		return
 	}
 	log := &a.notices
-	name := kit.ExternalCLIRuntimeName(a.Host.Msg(), st.Driver)
+	name := kit.ExternalCLIRuntimeName(a.Host.Tx(), st.Driver)
 	openAgents := func() { a.Host.OpenSettingsCategory("agents") }
 
 	if kit.BinaryInstallFailed(st) && st.TargetVersion != "" && st.OperationID != "" && st.UpdateAvailable {
@@ -44,9 +44,9 @@ func (a *Controller) noteAgentUpdate(st agentproto.ProviderBinaryState) {
 		if !seen && len(log.failed[key]) == 2 {
 			a.Host.QueueToastSpec(ui.Toast{
 				ID: "agent-update-" + st.Driver, Type: "error",
-				Title:       a.Host.Msg().AgentUpdateFailedToast(name),
-				Description: a.Host.Msg().AgentUpdateFailedDetail(st.InstalledVersion),
-				Action:      a.Host.Msg().AgentNoticeView(), OnAction: openAgents, Timeout: agentNoticeTimeout,
+				Title:       a.Host.Tx().AgentUpdateFailedToast(name),
+				Description: a.Host.Tx().AgentUpdateFailedDetail(st.InstalledVersion),
+				Action:      a.Host.Tx().AgentNoticeView(), OnAction: openAgents, Timeout: agentNoticeTimeout,
 			})
 		}
 		return
@@ -61,8 +61,8 @@ func (a *Controller) noteAgentUpdate(st agentproto.ProviderBinaryState) {
 	log.update[st.Driver] = st.LatestVersion
 	a.Host.QueueToastSpec(ui.Toast{
 		ID: "agent-update-" + st.Driver, Type: "info",
-		Title:  a.Host.Msg().AgentUpdateFoundToast(name, st.LatestVersion),
-		Action: a.Host.Msg().AgentNoticeView(), OnAction: openAgents, Timeout: agentNoticeTimeout,
+		Title:  a.Host.Tx().AgentUpdateFoundToast(name, st.LatestVersion),
+		Action: a.Host.Tx().AgentNoticeView(), OnAction: openAgents, Timeout: agentNoticeTimeout,
 	})
 }
 
@@ -81,7 +81,7 @@ func (a *Controller) noteExpiredLogin(sid, driver string, now agentproto.Account
 		log.login = make(map[string]bool)
 	}
 	log.login[key] = true
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	name := kit.ExternalCLIRuntimeName(tx, driver)
 	title := tx.AgentLoginExpiredToast(name)
 	openAgents := func() { a.Host.OpenSettingsCategory("agents") }

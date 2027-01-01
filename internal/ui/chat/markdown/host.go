@@ -3,30 +3,18 @@ package markdown
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-type shellCmdCacheKey struct {
-	lang string
-	len  int
-	hash uint64
-}
-
-type shellCmdCacheVal struct {
-	code string
-	cmd  string
-	ok   bool
-}
-
 // Controller owns shared interactive Markdown behavior for chat and preview views:
 // shell code-block run buttons, rich inline tokens, and inline media cards/playback.
 type Controller struct {
-	host         Host
-	InlineVideo  InlineVideoState
-	inlineStats  map[string]inlineMediaStat
-	shellCmdMemo map[shellCmdCacheKey]shellCmdCacheVal
+	host        Host
+	InlineVideo InlineVideoState
+	inlineStats map[string]inlineMediaStat
 }
 
 // New constructs a Markdown Controller backed by host.
@@ -57,15 +45,16 @@ const (
 
 // Tones carries resolved foreground, card, and popover colors for Markdown tokens and cards.
 type Tones struct {
-	Secondary     ui.Color
-	Tertiary      ui.Color
-	CardBg        ui.Color
-	CardBorder    ui.Color
-	PopoverBg     ui.Color
-	PopoverBorder ui.Color
+	Secondary     s.Color
+	Tertiary      s.Color
+	CardBg        s.Color
+	CardBorder    s.Color
+	PopoverBg     s.Color
+	PopoverBorder s.Color
 }
 
-// ImageThumb describes a cached inline Markdown image lookup result.
+// ImageThumb is what is known of an inline image: the zero one is of an address
+// that Kong does not load, of which only the name shows.
 type ImageThumb struct {
 	Src     ui.ImageSource
 	OK      bool
@@ -77,7 +66,7 @@ type ImageThumb struct {
 // PreviewImage is one image of a document, which its preview can move to.
 type PreviewImage struct {
 	Label string
-	Load  func() *ImageThumb
+	Load  func() ImageThumb
 }
 
 // VideoPreviewRequest describes an inline video handover to the modal lightbox player.
@@ -95,13 +84,11 @@ type VideoPreviewRequest struct {
 // Host provides application state and sibling UI navigation callbacks needed by
 // Markdown widgets without importing sibling internal/ui packages.
 type Host interface {
-	Messages(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	Language() string
 	Viewport() kit.ViewportProfile
 	RuntimeReady() bool
 	InvalidateAllWindows()
-	MotionDisabled(c *ui.Context) bool
 	ThemePalette(dark bool, base kit.Palette) kit.Palette
 	ChatTones(t *ui.Theme, p kit.Palette) Tones
 	MonoFontFamily() string
@@ -112,11 +99,11 @@ type Host interface {
 	CanOpenInLocalHostShell(serverID string) bool
 	StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string
 
-	LoadMarkdownImage(serverID, baseDir, rawDest string) *ImageThumb
+	LoadMarkdownImage(serverID, baseDir, rawDest string) ImageThumb
 	RetryMarkdownImage(serverID, baseDir, rawDest string)
 	// LoadWebPicture loads the picture at an https address, and
 	// RetryWebPicture asks again for one that failed.
-	LoadWebPicture(address string) *ImageThumb
+	LoadWebPicture(address string) ImageThumb
 	RetryWebPicture(address string)
 	// OpenImagePreview previews images[index] of the images of a document.
 	OpenImagePreview(images []PreviewImage, index int)

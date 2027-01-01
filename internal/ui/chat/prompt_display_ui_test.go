@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -14,11 +13,10 @@ import (
 const testSessionReferenceWire = `<session_reference>{"session_id":"s-1","thread_id":"t-1","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
 
 func TestGoalPresentationHidesSessionReferenceWireText(t *testing.T) {
-	ctrl := &Controller{}
-	pres := ctrl.agentGoalPresentationAt(locales.In("en"), &agentproto.GoalState{
+	pres := agentGoalPresentationOf(locales.In("en"), &agentproto.GoalState{
 		Status:    "active",
 		Objective: testSessionReferenceWire + " 再检查日志",
-	}, false, time.Unix(0, 0))
+	}, false)
 	if strings.Contains(pres.objective, "session_") {
 		t.Fatalf("goal objective leaked wire text: %q", pres.objective)
 	}

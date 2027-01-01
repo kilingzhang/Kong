@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,12 +19,11 @@ type pillWarpStar struct {
 
 // PillWarpState holds animated state for a Starship Warp Capsule button.
 type PillWarpState struct {
-	initialized  bool
 	stars        [22]pillWarpStar
 	lastTick     time.Time
+	awake        *ui.Signal[bool] // while it moves
 	hovered      bool
 	pressed      bool
-	wasPressed   bool
 	highContr    bool
 	mx, my       float32
 	smx, smy     float32
@@ -36,30 +36,19 @@ type PillWarpState struct {
 	releaseBurst float32
 }
 
-// PillWarpOpts configures Starship Warp Capsule rendering on a pill button.
-type PillWarpOpts struct {
-	Palette       Palette
-	Radius        float32
-	GlassMaterial bool
-	Motion        MotionMode
-	HasRightBadge bool
-	DisableMotion bool
-}
-
 type pillWarpDrawCfg struct {
-	p             Palette
-	faceBase      ui.Color
-	primary       ui.Color
-	secondary     ui.Color
-	tertiary      ui.Color
-	warning       ui.Color
-	radius        float32
-	dark          bool
-	hasRightBadge bool
+	p         Palette
+	faceBase  style.Color
+	primary   style.Color
+	secondary style.Color
+	tertiary  style.Color
+	warning   style.Color
+	radius    float32
+	dark      bool
 }
 
-func newPillWarpState() PillWarpState {
-	st := PillWarpState{initialized: true}
+func newPillWarpState() *PillWarpState {
+	st := &PillWarpState{}
 	seed := uint32('D') * 9973
 	nextRng := func() float32 {
 		seed += 0x6D2B79F5
@@ -107,7 +96,7 @@ func pillMod32(v, m float32) float32 {
 	return r
 }
 
-func pillWarpHueColor(hue uint8, primary, secondary, tertiary, warning ui.Color) ui.Color {
+func pillWarpHueColor(hue uint8, primary, secondary, tertiary, warning style.Color) style.Color {
 	switch hue {
 	case 0:
 		return primary
@@ -120,14 +109,21 @@ func pillWarpHueColor(hue uint8, primary, secondary, tertiary, warning ui.Color)
 	}
 }
 
-// RenderPillPixelKongIcon draws the 7x7 square-pixel Kong Eclipsed Ring emblem inside a warp pill.
-func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool, p Palette, st *PillWarpState, disableMotion bool) ui.Element {
+// RenderPillPixelKongIcon draws Kong's ringed planet in seven by seven pixels,
+// which moves with the stars of the pill it is in.
+func RenderPillPixelKongIcon(boxSize, iconSize float32, p Palette, st *PillWarpState) ui.Element {
+	dark, still := IsDark(), MotionContextDisabled()
 	primary, secondary, tertiary := PixelAccents(dark, p)
 	warning := p.Warning
 	if warning.A == 0 {
 		warning = Colors(dark).Warning
 	}
-	return ui.Box(c).Size(boxSize, boxSize).Shrink(0).IgnoreInput(true).AccessHidden(true).Draw(func(pt *ui.Painter, box ui.Rect) {
+	icon := ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.NoShrink(true)).IgnoreInput(true).AccessHidden(true)
+	repaintOn(icon, st.awake.Get)
+	return icon.Draw(func(pt *ui.Painter, box ui.Rect) {
+		if ui.Untrack(st.awake.Get) {
+			pt.RepaintNext()
+		}
 		var rows = [7]string{
 			"..CC..T",
 			".A...ST",
@@ -144,10 +140,10 @@ func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 		}
 		ox := box.X + float32(math.Round(float64((box.W-cell*7)/2)))
 		oy := box.Y + float32(math.Round(float64((box.H-cell*7)/2)))
-		pulse := !disableMotion && st != nil && st.energy > 0.15 && math.Sin(float64(st.phase*6)) > 0.2
+		pulse := !still && st.energy > 0.15 && math.Sin(float64(st.phase*6)) > 0.2
 		od := float32(0)
 		spinAngle := float64(0)
-		if !disableMotion && st != nil {
+		if !still {
 			od = max(st.holdCharge, st.releaseBurst*0.70)
 			if od > 0.04 {
 				spinAngle = float64(st.phase * (4.2 + 5.0*od))
@@ -155,7 +151,7 @@ func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 		}
 		twinkleCol := tertiary
 		if pulse {
-			twinkleCol = tertiary.Mix(ui.Hex("#ffffff"), 0.72)
+			twinkleCol = tertiary.Mix(style.Hex("#ffffff"), 0.72)
 		}
 		for r := 0; r < 7; r++ {
 			for col := 0; col < 7; col++ {
@@ -163,7 +159,7 @@ func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 				if ch == '.' {
 					continue
 				}
-				var fill ui.Color
+				var fill style.Color
 				switch ch {
 				case 'A':
 					fill = warning
@@ -179,7 +175,7 @@ func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 				if od > 0.04 && (ch == '#' || ch == 'V' || ch == 'S') {
 					theta := math.Atan2(float64(r-3), float64(col-3))
 					wave := float32(0.5 + 0.5*math.Cos(theta-spinAngle))
-					hotCol := tertiary.Mix(ui.Hex("#ffffff"), 0.55*od)
+					hotCol := tertiary.Mix(style.Hex("#ffffff"), 0.55*od)
 					fill = fill.Mix(hotCol, od*wave*0.85)
 				}
 				x := ox + float32(math.Round(float64(float32(col)*cell)))
@@ -190,82 +186,86 @@ func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 	})
 }
 
-// AttachPillStarshipWarp binds the Starship Warp Capsule crystal/constellation visual layer onto btn.
-func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *PillWarpState {
-	t := c.Theme()
-	dark := t.Dark
-	glass := o.GlassMaterial && !c.Preferences().ReduceTransparency
-	primary, secondary, tertiary := PixelAccents(dark, o.Palette)
-	warning := o.Palette.Warning
+// AttachPillStarshipWarp draws the warp capsule behind and over btn, a pill of a
+// corner radius: its stars wake as the mouse comes over it, and stream while it
+// is held. What it returns moves the mark that RenderPillPixelKongIcon draws in
+// btn.
+func AttachPillStarshipWarp(btn ui.Element, p Palette, radius float32) *PillWarpState {
+	dark, still, mode := IsDark(), MotionContextDisabled(), MotionContextMode()
+	primary, secondary, tertiary := PixelAccents(dark, p)
+	warning := p.Warning
 	if warning.A == 0 {
 		warning = Colors(dark).Warning
 	}
 	cfg := pillWarpDrawCfg{
-		p: o.Palette, faceBase: pillSurfaceBaseFace(t, o.Palette, glass, false),
+		p: p, faceBase: pillFace(p, pillGlass(), false),
 		primary: primary, secondary: secondary, tertiary: tertiary, warning: warning,
-		radius: o.Radius, dark: dark, hasRightBadge: o.HasRightBadge,
+		radius: radius, dark: dark,
 	}
-
-	st := ui.Local(btn, "pill-warp", newPillWarpState)
-	if !st.initialized {
-		*st = newPillWarpState()
-	}
-	resizing := WorkspaceResizeMoving(c)
-	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion, UsesTouchControls(c), resizing)
+	st := newPillWarpState()
+	st.highContr = HighContrast()
+	st.awake = ui.NewSignal(false)
+	st.follow(btn, still)
 
 	btn.Draw(func(pt *ui.Painter, box ui.Rect) {
 		if box.W < 24 || box.H < 16 {
 			return
 		}
-		stepPillWarpMotion(pt, box, st, o.Motion, o.DisableMotion || resizing)
+		if !still && !ui.Untrack(WorkspaceResizeMoving) {
+			st.step(pt, box, mode)
+		}
 		inner := ui.Rect{X: box.X + 0.5, Y: box.Y + 0.5, W: max(0, box.W-1), H: max(0, box.H-1)}
-		innerRad := max(0, o.Radius-0.5)
+		innerRad := max(0, radius-0.5)
 		pxShift, pyShift := st.smx*5.5, st.smy*2.5
 		pt.Clip(inner, innerRad, func() {
 			drawPillWarpNebulaAndLattice(pt, box, inner, innerRad, st, cfg, pxShift)
 			drawPillWarpStarStreaks(pt, box, inner, st, cfg, pxShift, pyShift)
 		})
 	})
-
 	btn.DrawOver(func(pt *ui.Painter, box ui.Rect) {
 		drawPillWarpSpecularOver(pt, box, st, cfg)
 	})
-
 	return st
 }
 
-func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion, touchOnly, pauseTracking bool) {
-	hovered := !touchOnly && btn.Hovered()
-	pressed := btn.Pressed()
-	st.highContr = highContrast
-	if disableMotion {
-		st.hovered, st.pressed, st.wasPressed = hovered, pressed, pressed
-		st.energy, st.smx, st.smy, st.pressFlash, st.holdElapsed, st.holdCharge, st.releaseBurst = 0, 0, 0, 0, 0, 0, 0
-		st.lastTick = time.Time{}
+// follow has the stars follow the pointer over btn.
+func (st *PillWarpState) follow(btn ui.Element, still bool) {
+	if still {
 		return
 	}
-	if !touchOnly && hovered && !pauseTracking {
-		if px, py, over := btn.PointerPosition(); over {
-			hovered = true
-			st.mx, st.my = px, py
+	wakes := func() {
+		st.awake.Set(true)
+		btn.Repaint()
+	}
+	if !UsesTouchControls() {
+		btn.OnHover(func(in bool) {
+			st.hovered = in
+			wakes()
+		})
+		btn.OnPointerMove(func(x, y float32) {
+			if !ui.Untrack(WorkspaceResizeMoving) {
+				st.mx, st.my = x, y
+			}
+		})
+	}
+	btn.OnPress(func(down bool) {
+		switch {
+		case down:
+			st.pressFlash = 1.0
+			st.warpOffset += 46
+			st.holdElapsed = 0
+		case st.holdCharge > 0.15:
+			st.releaseBurst = st.holdCharge
+			st.pressFlash = max(st.pressFlash, min(float32(1.0), 0.55+0.45*st.holdCharge))
+			st.warpOffset += 84 * st.holdCharge
 		}
-	}
-	if pressed && !st.wasPressed {
-		st.pressFlash = 1.0
-		st.warpOffset += 46
-		st.holdElapsed = 0
-	} else if !pressed && st.wasPressed && st.holdCharge > 0.15 {
-		st.releaseBurst = st.holdCharge
-		st.pressFlash = max(st.pressFlash, min(float32(1.0), 0.55+0.45*st.holdCharge))
-		st.warpOffset += 84 * st.holdCharge
-	}
-	st.hovered, st.pressed, st.wasPressed = hovered, pressed, pressed
+		st.pressed = down
+		wakes()
+	})
 }
 
-func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *PillWarpState, mode MotionMode, disableMotion bool) {
-	if disableMotion {
-		return
-	}
+// step moves the stars on to now, and asks for the next frame while they move.
+func (st *PillWarpState) step(pt *ui.Painter, box ui.Rect, mode MotionMode) {
 	now := pt.Now()
 	var dt float64
 	if st.lastTick.IsZero() {
@@ -343,15 +343,16 @@ func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *PillWarpState, mode Mot
 		math.Abs(float64(st.smx)) > 0.004 || math.Abs(float64(st.smy)) > 0.004 ||
 		st.pressFlash > 0.01
 	if awake {
-		pt.AnimationFrame()
-	} else {
-		st.lastTick = time.Time{}
+		pt.RepaintNext()
+		return
 	}
+	st.lastTick = time.Time{}
+	st.awake.Set(false)
 }
 
 func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad float32, st *PillWarpState, cfg pillWarpDrawCfg, pxShift float32) {
 	p, secondary, tertiary := cfg.p, cfg.secondary, cfg.tertiary
-	dark, hasRightBadge := cfg.dark, cfg.hasRightBadge
+	dark := cfg.dark
 	od := max(st.holdCharge, st.releaseBurst*0.72)
 	if !st.highContr {
 		gridShift := float32(0)
@@ -365,7 +366,7 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 		}
 		latticeCol := p.Text.Alpha(latAlpha)
 		if dark {
-			latticeCol = ui.RGBA(255, 255, 255, min(float32(0.11), latAlpha))
+			latticeCol = style.RGBA(255, 255, 255, min(float32(0.11), latAlpha))
 		}
 		startGx := float32(16) - gridShift
 		for gx := startGx; gx < box.W; gx += 16 {
@@ -378,11 +379,7 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 		pt.Fill(ui.Rect{X: box.X, Y: box.Y + midY, W: box.W, H: 1}, latticeCol, 0)
 	}
 
-	nebulaCx := float32(0.66)
-	if hasRightBadge {
-		nebulaCx = 0.60
-	}
-	nebulaCx += (pxShift * 0.6) / max(1, box.W)
+	nebulaCx := 0.66 + (pxShift*0.6)/max(1, box.W)
 	glowAlpha := float32(0.062)
 	if dark {
 		glowAlpha = 0.145
@@ -393,7 +390,7 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 	glowAlpha *= 0.45 + 0.55*st.energy + 0.90*od
 	nebRadius := min(72, max(44, box.W*0.26)) * (1 + 0.32*od)
 	nebInner := secondary.Mix(tertiary, 0.35*od)
-	nebMid := tertiary.Mix(ui.Hex("#ffffff"), 0.28*od)
+	nebMid := tertiary.Mix(style.Hex("#ffffff"), 0.28*od)
 	pt.FillRadialGradient(inner, ui.RadialGradient{
 		Center: ui.Point{X: nebulaCx, Y: 0.5},
 		Radius: nebRadius,
@@ -415,7 +412,7 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 				Center: ui.Point{X: nebulaCx, Y: 0.5},
 				Radius: min(36, box.H*0.95) * (0.65 + 0.55*od),
 				Stops: []ui.GradientStop{
-					{Color: ui.Hex("#ffffff").Alpha(coreAlpha * 0.85), At: 0},
+					{Color: style.Hex("#ffffff").Alpha(coreAlpha * 0.85), At: 0},
 					{Color: tertiary.Alpha(coreAlpha), At: 0.45},
 					{Color: tertiary.Alpha(0), At: 1},
 				},
@@ -435,7 +432,7 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 			}
 			rx := max(float32(6), wp*box.W*0.48)
 			ry := max(float32(4), wp*box.H*0.62)
-			ringCol := tertiary.Mix(ui.Hex("#ffffff"), (1-wp)*0.65).Alpha(ringA)
+			ringCol := tertiary.Mix(style.Hex("#ffffff"), (1-wp)*0.65).Alpha(ringA)
 			for k := 0; k < 16; k++ {
 				ang := float64(k) * 2 * math.Pi / 16
 				sx := float32(math.Round(float64(cxNeb+float32(math.Cos(ang))*rx))) - 1
@@ -453,24 +450,18 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 				Y: float32(math.Round(float64(cyNeb))) - 1,
 				W: 2,
 				H: 2,
-			}, tertiary.Mix(ui.Hex("#ffffff"), 0.80).Alpha(sparkA), 0)
+			}, tertiary.Mix(style.Hex("#ffffff"), 0.80).Alpha(sparkA), 0)
 		}
 	}
 }
 
 func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *PillWarpState, cfg pillWarpDrawCfg, pxShift, pyShift float32) {
 	faceBase, primary, secondary, tertiary, warning := cfg.faceBase, cfg.primary, cfg.secondary, cfg.tertiary, cfg.warning
-	dark, hasRightBadge := cfg.dark, cfg.hasRightBadge
+	dark := cfg.dark
 	od := max(st.holdCharge, st.releaseBurst*0.72)
 	xMin := float32(14)
 	spanW := max(float32(28), box.W-28)
-	if hasRightBadge && box.W > 76 {
-		spanW = max(float32(32), box.W-48)
-	}
-	labelMaxX := min(box.W-12, float32(106))
-	if !hasRightBadge {
-		labelMaxX = box.W - 10
-	}
+	labelMaxX := box.W - 10
 	ySpan := max(float32(6), box.H-10.5)
 	for i := range st.stars {
 		s := st.stars[i]
@@ -493,9 +484,6 @@ func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *PillWarpSta
 				alpha *= 0.48
 			}
 		}
-		if hasRightBadge && lx > box.W-54 {
-			alpha *= 0.24
-		}
 		col := pillWarpHueColor(s.hue, primary, secondary, tertiary, warning)
 		segs := 1
 		if st.energy > 0.52 {
@@ -511,7 +499,7 @@ func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *PillWarpSta
 		}
 		ry := box.Y + float32(math.Round(float64(ly)))
 		baseX := box.X + float32(math.Round(float64(lx)))
-		hotHead := tertiary.Mix(ui.Hex("#ffffff"), 0.72*od)
+		hotHead := tertiary.Mix(style.Hex("#ffffff"), 0.72*od)
 		for k := 0; k < segs; k++ {
 			segCol := col
 			if k == 0 && od > 0.12 {
@@ -533,23 +521,17 @@ func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *PillWarpSta
 		}
 	}
 
-	if !st.highContr && ((hasRightBadge && box.W > 130) || (od > 0.08 && box.W > 96)) {
+	if !st.highContr && od > 0.08 && box.W > 96 {
 		scrimCol := faceBase
 		scrimCol.A = 255
 		scrimAlpha := float32(0.44 + 0.18*od)
 		if dark {
 			scrimAlpha = 0.30 + 0.16*od
 		}
-		scrimX := box.X + 28
-		scrimW := min(96, inner.W-36)
-		if !hasRightBadge {
-			scrimX = box.X + 24
-			scrimW = min(108, inner.W-30)
-		}
 		scrimRect := ui.Rect{
-			X: scrimX,
+			X: box.X + 24,
 			Y: inner.Y,
-			W: scrimW,
+			W: min(108, inner.W-30),
 			H: inner.H,
 		}
 		if scrimRect.W > 12 {
@@ -598,9 +580,9 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 		pt.FillGradient(sheenRect, ui.LinearGradient{
 			Angle: 112,
 			Stops: []ui.GradientStop{
-				{Color: ui.RGBA(255, 255, 255, 0), At: 0},
-				{Color: ui.RGBA(255, 255, 255, sheenAlpha), At: 0.5},
-				{Color: ui.RGBA(255, 255, 255, 0), At: 1},
+				{Color: style.RGBA(255, 255, 255, 0), At: 0},
+				{Color: style.RGBA(255, 255, 255, sheenAlpha), At: 0.5},
+				{Color: style.RGBA(255, 255, 255, 0), At: 1},
 			},
 		}, 0)
 
@@ -624,7 +606,7 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 				Stops: []ui.GradientStop{
 					{Color: secondary.Alpha(0), At: 0},
 					{Color: secondary.Alpha(wingA), At: 0.28},
-					{Color: ui.Hex("#ffffff").Alpha(coreA), At: 0.50},
+					{Color: style.Hex("#ffffff").Alpha(coreA), At: 0.50},
 					{Color: tertiary.Alpha(wingA), At: 0.72},
 					{Color: primary.Alpha(0), At: 1},
 				},
@@ -644,7 +626,7 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 			Y: box.Y + 0.5,
 			W: crestW,
 			H: 1,
-		}, ui.RGBA(255, 255, 255, min(float32(1.0), topA)), 0)
+		}, style.RGBA(255, 255, 255, min(float32(1.0), topA)), 0)
 		botInset := crestInset + 4
 		if box.W > 2*botInset+4 {
 			botW := box.W - 2*botInset
@@ -653,7 +635,7 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 				Y: box.Y + box.H - 1.25,
 				W: botW,
 				H: 0.75,
-			}, ui.RGBA(255, 255, 255, min(float32(1.0), botA)), 0)
+			}, style.RGBA(255, 255, 255, min(float32(1.0), botA)), 0)
 			if od > 0.03 && !st.highContr {
 				botChargeW := botW * od
 				if botChargeW > 2 {
@@ -668,7 +650,7 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 							{Color: primary.Alpha(0), At: 0},
 							{Color: secondary.Alpha(0.58 * od), At: 0.55},
 							{Color: tertiary.Alpha(0.85 * od), At: 0.85},
-							{Color: ui.Hex("#ffffff").Alpha(0.92 * od), At: 1},
+							{Color: style.Hex("#ffffff").Alpha(0.92 * od), At: 1},
 						},
 					}, 0)
 				}
@@ -688,7 +670,7 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cf
 						{Color: primary.Alpha(0), At: 0},
 						{Color: secondary.Alpha(0.75 * od), At: 0.45},
 						{Color: tertiary.Alpha(0.95 * od), At: 0.85},
-						{Color: ui.Hex("#ffffff").Alpha(0.98 * od), At: 1},
+						{Color: style.Hex("#ffffff").Alpha(0.98 * od), At: 1},
 					},
 				}, 0)
 			}

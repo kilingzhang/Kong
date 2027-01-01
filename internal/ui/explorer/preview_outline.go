@@ -1,18 +1,18 @@
 package explorer
 
 import (
-	"hash/fnv"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 func parseMarkdownOutline(src string) []mdOutlineItem {
@@ -46,109 +46,65 @@ func parseMarkdownOutline(src string) []mdOutlineItem {
 	return items
 }
 
-func (fp *filePreviewPane) ensureMarkdownOutline() []mdOutlineItem {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(fp.textContent))
-	sum := h.Sum64()
-	if fp.outline.textHash == sum && fp.outline.items != nil {
-		return fp.outline.items
-	}
-	items := parseMarkdownOutline(fp.textContent)
-	if items == nil {
-		items = []mdOutlineItem{}
-	}
-	fp.outline.textHash = sum
-	fp.outline.items = items
-	return items
-}
-
 const (
-	outlineListH  = 340
-	outlineRowH   = 26
+	outlineListH = 340
+	outlineRowH  = 26
+	// outlineRowGap is between two rows.
 	outlineRowGap = 2
 )
 
-// onScreen returns the headings in view of the open list, and one more to
-// either side.
-func (o *fpOutlineState) onScreen() []mdOutlineItem {
-	at := func(y float32) int { return min(len(o.items), max(0, int(y/(outlineRowH+outlineRowGap)))) }
-	return o.items[at(o.scroll.Y-outlineRowH):at(o.scroll.Y+outlineListH+2*outlineRowH)]
-}
-
-func (ex *Controller) jumpToOutlineItem(fp *filePreviewPane, item mdOutlineItem) {
-	if fp == nil {
-		return
-	}
+// goToHeading goes to a heading, in whichever view the file shows.
+func (fp *filePreviewPane) goToHeading(item mdOutlineItem) {
 	fp.outline.open = false
-	if fp.isShowingDiff() || fp.showingSourceText() || !fp.mdView.mdPreviewMode {
+	switch {
+	case fp.isShowingDiff() || fp.showingSourceText():
 		fp.diffView.diffViewMode = false
 		fp.setTargetRange(item.line, 0, 0)
 		fp.triggerJump()
-		return
-	}
-	if fp.writesFormatted() {
+	case fp.writesFormatted():
 		fp.mdView.writing.GoToLine(item.line - 1)
-		return
-	}
-	fp.mdView.mdAnchor = item.slug
-	fp.mdView.mdAnchorVer++
-	if !fp.mdView.mdVirtual.virtualize && fp.lineCount > 1 {
-		frac := float32(max(0, item.line-1)) / float32(max(1, fp.lineCount))
-		targetY := frac * max(float32(480), float32(fp.lineCount)*18)
-		fp.mdView.mdScroll.ScrollTo(0, targetY, ui.Smooth)
+	default:
+		fp.mdView.jumpTo(item.slug)
 	}
 }
 
-func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	if fp.kind != fileKindMarkdown || fp.isShowingDiff() {
-		return
-	}
-	items := fp.ensureMarkdownOutline()
-	btn := explorerToolIconBtn(c, explorerToolBtnOpts{
-		p: p, key: "fp-outline-" + blockID, icon: kit.OutlineIcon, label: tx.FilePreviewOutline(),
-		active: fp.outline.open, disableMotion: ex.host.MotionDisabled(c),
-		onClick: func() { fp.outline.open = !fp.outline.open },
-	}).Tooltip(tx.FilePreviewOutline())
-	surf := ex.host.AgentSurfaces(t, p)
-	kit.AnchoredPopover(c, "fp-outline-pop-"+blockID, btn, &fp.outline.open, 276, surf, func() {
-		if len(items) == 0 {
-			ui.Text(c, tx.FilePreviewOutlineEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(8, 10)
-			return
+// outlineButton opens the list of the file's headings.
+func (d *preview) outlineButton() {
+	p, fp, label := d.p, d.fp, d.tx.FilePreviewOutline()
+	open := live.Field(func() *bool { return &fp.outline.open })
+	btn := d.tool(tool{key: "fp-outline-" + d.id, icon: kit.OutlineIcon, label: func() string { return label }, on: open.Get, click: func() { open.Set(!open.Peek()) }}).Tooltip(label)
+	kit.AnchoredPopover("fp-outline-pop-"+d.id, btn, open, 276, d.surf, func() {
+		// The headings come out of the text as it is while the list shows.
+		items := live.Memo(func() []mdOutlineItem { return parseMarkdownOutline(fp.textContent) })
+		live.Show(func() bool { return len(items()) == 0 }, func() {
+			ui.Text(d.tx.FilePreviewOutlineEmpty()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.Padding(8, 10))
+		}, func() {
+			list := live.Rows(items, func(item mdOutlineItem) string { return strconv.Itoa(item.line) }, func(_ string, now func() mdOutlineItem, _ ui.ListRow) {
+				d.heading(now)
+			}).EstimatedRowHeight(outlineRowH + outlineRowGap).RowStyle(s.PaddingBottom(outlineRowGap))
+			d.translateHeadings(items, list)
+			list.TrackScroll(fp.outline.scroll).Key("fp-outline-scroll-"+d.id).
+				Style(s.Width(s.Fill), s.Height(live.Of(func() float32 { return min(outlineListH, float32(len(items()))*(outlineRowH+outlineRowGap)) })))
+		})
+	})
+}
+
+func (d *preview) heading(now func() mdOutlineItem) {
+	p, fp := d.p, d.fp
+	live.From(now, func(item mdOutlineItem) {
+		title := live.Of(func() string { return d.headingTitle(item) })
+		look := s.Of(s.FontSize(kit.FontLabel), s.TextColor(p.Text))
+		switch {
+		case item.level == 1:
+			look = s.Of(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+		case item.level >= 3:
+			look = s.Of(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
 		}
-		ui.Scroll(c.Key("fp-outline-scroll-" + blockID)).FillWidth().MaxHeight(outlineListH).TrackScroll(&fp.outline.scroll).Children(func() {
-			ui.Column(c).FillWidth().Gap(outlineRowGap).Children(func() {
-				for idx, it := range items {
-					item := it
-					title := fp.translation.headingTitle(item)
-					indent := float32(8 + max(0, item.level-1)*12)
-					row := ui.ButtonBase(c.Key("fp-out-it-"+strconv.Itoa(idx)+"-"+blockID)).FillWidth().
-						MinHeight(outlineRowH).Padding(4, 10, 4, indent).Radius(7).AlignItems(ui.Center).Gap(6).Label(title)
-					if row.Pressed() {
-						row.Background(p.Pressed)
-					} else if row.Hovered() {
-						row.Background(surf.RowHover)
-					}
-					row.Children(func() {
-						weight := kit.WeightRegular
-						fontSize := kit.FontLabel
-						col := p.Text
-						if item.level == 1 {
-							weight = kit.WeightStrong
-							fontSize = kit.FontBody
-						} else if item.level >= 3 {
-							col = p.Muted
-							fontSize = kit.FontLabel
-						}
-						ui.Text(c, title).FontSize(fontSize).FontWeight(weight).TextColor(col).
-							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						ui.Text(c, "L"+strconv.Itoa(item.line)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
-							TextColor(p.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-					})
-					row.OnClick(func() {
-						ex.jumpToOutlineItem(fp, item)
-					})
-				}
-			})
+		ui.ButtonBase().Label(title).Style(s.Width(s.Fill), s.MinHeight(outlineRowH), s.Padding(4, 10, 4, float32(8+max(0, item.level-1)*12)),
+			s.Radius(7), s.Gap(6), s.Justify(s.Start), kit.Hovered(s.Background(d.surf.RowHover)), s.Pressed(s.Background(p.Pressed))).
+			OnClick(func() { fp.goToHeading(item) }).Children(func() {
+			ui.Text(title).Style(look, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			line("L"+strconv.Itoa(item.line), kit.FontMicro, d.monoFont(), s.TextColor(p.Tertiary), s.FontFeatures("tnum"), s.NoShrink(true))
 		})
 	})
 }
@@ -156,13 +112,13 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 // ensureSiblings asks for the folder of the file once each time the list opens.
 // What is known of it shows until then.
 func (fp *filePreviewPane) ensureSiblings(ex *Controller) {
-	s, dir := &fp.siblings, explorerParentDir(fp.path)
-	if dir == "" || s.dir == dir {
+	sib, dir := &fp.siblings, explorerParentDir(fp.path)
+	if dir == "" || sib.dir == dir {
 		return
 	}
 	at := pathAt{kit.NormalizeServerID(fp.serverID), dir}
 	known, _ := ex.known.look(at)
-	s.dir, s.folder = dir, known.data
+	sib.dir, sib.folder = dir, known.data
 	asked := time.Now()
 	ex.offMain(func() func() {
 		folder, answered := ex.readFolder(at.server, at.path)
@@ -170,8 +126,8 @@ func (fp *filePreviewPane) ensureSiblings(ex *Controller) {
 			if folder.Err == "" {
 				ex.keepFolder(at, folder, asked)
 			}
-			if s.dir == dir && (answered || s.folder == nil) {
-				s.folder = folder
+			if sib.dir == dir && (answered || sib.folder == nil) {
+				sib.folder = folder
 			}
 			ex.host.InvalidateAllWindows()
 		}
@@ -189,65 +145,59 @@ func (fp *filePreviewPane) siblingFiles() []explorerEntry {
 	return files
 }
 
-func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, anchor ui.Element) {
-	if !fp.siblings.open {
-		return
-	}
-	fp.ensureSiblings(ex)
-	surf := ex.host.AgentSurfaces(t, p)
-	kit.AnchoredPopover(c, "fp-siblings-pop-"+blockID, anchor, &fp.siblings.open, 256, surf, func() {
-		ui.Text(c, tx.FilePreviewSiblings()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Tertiary).Padding(2, 6)
-		if fp.siblings.folder == nil {
-			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, ex.host.MotionDisabled(c))
-				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-			return
+// siblings is the list of the files beside the one on screen.
+func (d *preview) siblings(anchor ui.Element) {
+	p, tx, fp := d.p, d.tx, d.fp
+	open := live.Field(func() *bool { return &fp.siblings.open })
+	live.Sync(func() {
+		if fp.siblings.open {
+			fp.ensureSiblings(d.ex)
+		} else {
+			fp.siblings.dir = ""
 		}
-		files := fp.siblingFiles()
-		if len(files) == 0 {
-			why := kit.FirstNonEmptyString(pathfmt.ShortenHomeInText(fp.siblings.folder.Err), tx.ExplorerNoFiles())
-			ui.Text(c, why).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(6, 10)
-			return
-		}
-		ui.Scroll(c.Key("fp-siblings-scroll-" + blockID)).FillWidth().MaxHeight(320).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, item := range files {
-					active := item.Path == fp.path
-					btn := ui.ButtonBase(c.Key("fp-sib-" + item.Path)).FillWidth().Label(item.Name)
-					kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
-						Palette:       p,
-						Surface:       surf,
-						Active:        active,
-						DisableMotion: ex.host.MotionDisabled(c),
-						MinHeight:     28,
-					})
-					btn.Children(func() {
-						ic, col := kit.FileTreeIconSpec(item.Path, false, false, t.Dark, p)
-						if active {
-							col = p.Accent
-						}
-						ic.StandardView(c, col)
-						txtCol := p.Text
-						if active {
-							txtCol = p.Accent
-						}
-						ui.Text(c, item.Name).FontSize(kit.FontLabel).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						if active {
-							kit.CheckIcon.StandardView(c, p.Accent)
-						}
-					})
-					btn.OnClick(func() {
-						fp.siblings.open = false
-						if item.Path != fp.path {
-							ex.OpenPreviewTarget(blockID, kit.FilePreviewTarget{
-								Path:     item.Path,
-								ServerID: fp.serverID,
-							}, fp.projectRoot)
-						}
-					})
-				}
-			})
+	})
+	kit.AnchoredPopover("fp-siblings-pop-"+d.id, anchor, open, 256, d.surf, func() {
+		ui.Text(tx.FilePreviewSiblings()).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Tertiary), s.Padding(2, 6))
+		live.From(func() *explorerDirData { return fp.siblings.folder }, func(folder *explorerDirData) {
+			if folder == nil {
+				ui.Row().Style(s.Padding(8, 10), s.Gap(8)).Children(func() {
+					kit.RenderPixelOrbitSpinner(14, d.t.Dark, p, d.still)
+					ui.Text(tx.ExplorerLoading()).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted))
+				})
+				return
+			}
+			files := fp.siblingFiles()
+			if len(files) == 0 {
+				why := kit.FirstNonEmptyString(pathfmt.ShortenHomeInText(folder.Err), tx.ExplorerNoFiles())
+				ui.Text(why).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Muted), s.Padding(6, 10))
+				return
+			}
+			high := float32(28)
+			if d.touch {
+				high = 44
+			}
+			ui.List(files, func(file explorerEntry) string { return file.Path }, func(file explorerEntry, _ ui.ListRow) {
+				d.sibling(file)
+			}).EstimatedRowHeight(high+2).RowStyle(s.PaddingBottom(2)).
+				Style(s.Width(s.Fill), s.Height(min(320, float32(len(files))*(high+2)))).Key("fp-siblings-scroll-" + d.id)
 		})
+	})
+}
+
+func (d *preview) sibling(file explorerEntry) {
+	p, fp := d.p, d.fp
+	here := live.Of(func() bool { return file.Path == fp.path })
+	btn := ui.ButtonBase().Label(file.Name).Style(s.Width(s.Fill), s.Justify(s.Start))
+	kit.StyleThreadDetailsRow(btn, kit.ThreadDetailsRowOpts{Palette: p, Surface: d.surf, Active: here, MinHeight: 28})
+	btn.OnClick(func() {
+		fp.siblings.open = false
+		if file.Path != fp.path {
+			d.ex.OpenPreviewTarget(d.id, kit.FilePreviewTarget{Path: file.Path, ServerID: fp.serverID}, fp.projectRoot)
+		}
+	}).Children(func() {
+		icon, tone := kit.FileTreeIconSpec(file.Path, false, false, d.t.Dark, p)
+		icon.StandardView(func() s.Color { return pick(here(), p.Accent, tone) })
+		line(file.Name, kit.FontLabel, s.TextColor(func() s.Color { return pick(here(), p.Accent, p.Text) }), s.Grow(1), s.MinWidth(0))
+		ui.Show(here, func() { kit.CheckIcon.StandardView(p.Accent) })
 	})
 }

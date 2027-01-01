@@ -4,10 +4,12 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,64 +20,80 @@ type OverviewArgs struct {
 	Tones         kit.AgentTones
 	Tx            locales.Messages
 	RoomKey       string
-	Width, Height float32
+	Width, Height func() float32
 }
 
 // RenderOverview is the body of a room's card in the session overview: what
 // waits on the person, what each member does now, and how far the tasks got
 // (docs/specs/hive.md 7.5). The card itself opens the room, so nothing here
 // takes a click.
-func (ctrl *Controller) RenderOverview(c *ui.Context, args OverviewArgs) {
-	e, ok := ctrl.host.Rooms().Room(args.RoomKey)
-	if !ok {
-		return
-	}
-	p, tx := args.Palette, args.Tx
-	v := &view{ctrl: ctrl, p: p, tx: tx, tones: args.Tones, e: e, now: ctrl.now(), names: names{e: e, tx: tx},
-		args: Args{Theme: args.Theme, Palette: p, Tx: tx, BlockID: "overview-" + e.Key, RoomKey: e.Key, PaneW: args.Width}}
-	ui.Column(c.Key("room-overview-"+e.Key)).Width(args.Width).Height(args.Height).Padding(10, 12).Gap(3).Clip().Children(func() {
-		v.glance(c, kit.FontLabel, 0)
+func (ctrl *Controller) RenderOverview(args OverviewArgs) {
+	e, ok := live.Two(func() (*agentchat.RoomEntry, bool) { return ctrl.host.Rooms().Room(args.RoomKey) })
+	live.Show(ok, func() {
+		p, tx, blockID := args.Palette, args.Tx, "overview-"+args.RoomKey
+		v := &view{ctrl: ctrl, p: p, tx: tx, tones: args.Tones, e: e, now: ctrl.now, names: names{e: e, tx: tx},
+			args: Args{Theme: args.Theme, Palette: p, Tx: tx, BlockID: blockID, RoomKey: args.RoomKey, PaneW: args.Width}}
+		ui.Column().Key("room-"+blockID).Style(s.Width(args.Width), s.Height(args.Height), s.Padding(10, 12), s.Gap(3), s.Overflow(s.Clip)).Children(func() {
+			v.glance(kit.FontLabel, 0)
+		})
 	})
 }
 
 // glance is how a room goes at a glance: what waits on the person, what each
-// member does now, and how far the tasks got. maxMembers > 0 keeps the
-// member lines to that many.
-func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
+// member does now, and how far the tasks got. most > 0 keeps the member lines
+// to that many.
+func (v *view) glance(size float32, most int) {
 	p, tx, e := v.p, v.tx, v.e
-	for _, line := range v.overviewWaiting() {
-		ui.Row(c).FillWidth().MinHeight(size + 10).Gap(7).AlignItems(ui.Center).Children(func() {
-			kit.RenderStatusDot(c, 6, kit.WaitingColor(c.Theme().Dark))
-			ui.Text(c, line.text).FontSize(size).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		})
-	}
-	for i, m := range v.activeMembers() {
-		if maxMembers > 0 && i == maxMembers {
-			break
+	live.Sync(func() {
+		if d := v.turns(); d > 0 {
+			live.Again(d)
 		}
-		a := v.activityOf(m)
-		ui.Row(c.Key("room-glance-member-" + v.args.BlockID + "-" + m.ID)).FillWidth().Height(size + 14).Gap(7).AlignItems(ui.Center).Children(func() {
-			v.face(c, m, size+6)
-			ui.Text(c, m.Name).FontSize(size).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
-			v.activityText(c, a, true)
-		})
-	}
-	if total := len(e.Tasks); total > 0 {
-		done := e.DoneCount()
-		ui.Row(c).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				kit.RenderShareBar(c, "tasks", p, float32(done)/float32(total), p.Success)
+	})
+	live.From(func() []string {
+		var texts []string
+		for _, line := range v.overviewWaiting() {
+			texts = append(texts, line.text)
+		}
+		return texts
+	}, func(texts []string) {
+		for _, text := range texts {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(size+10), s.Gap(7), s.Align(s.Center)).Children(func() {
+				kit.RenderStatusDot(6, kit.WaitingColor(kit.IsDark()))
+				ui.Text(text).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 			})
-			ui.Text(c, tx.RoomTasksProgressFmt(strconv.Itoa(done), strconv.Itoa(total))).FontSize(kit.Smaller(size)).TextColor(p.Muted).SingleLine().Shrink(0)
+		}
+	})
+	live.Each(func() []agentproto.RoomMember {
+		all := v.activeMembers()
+		if most > 0 && len(all) > most {
+			all = all[:most]
+		}
+		return all
+	}, func(m agentproto.RoomMember) string { return m.ID }, func(id string, now func() agentproto.RoomMember) {
+		ui.Row().Key("room-glance-member-"+v.args.BlockID+"-"+id).Style(s.Width(s.Fill), s.Height(size+14), s.Gap(7), s.Align(s.Center)).Children(func() {
+			v.face(now(), size+6)
+			ui.Text(live.Of(func() string { return now().Name })).Style(s.FontSize(size), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.NoShrink(true))
+			v.activityText(id)
 		})
-	}
+	})
+	live.Show(func() bool { return len(e().Tasks) > 0 }, func() {
+		done := live.Of(func() float32 { return float32(e().DoneCount()) / float32(max(1, len(e().Tasks))) })
+		ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Gap(8), s.Align(s.Center), s.Margin(4, 0, 0, 0)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() { kit.RenderShareBar("tasks", p, done, p.Success) })
+			ui.Text(live.Of(func() string { return progress(tx, e()) })).Style(s.FontSize(kit.Smaller(size)), s.TextColor(p.Muted), s.SingleLine(true), s.NoShrink(true))
+		})
+	})
+}
+
+// progress says how many of the tasks are done.
+func progress(tx locales.Messages, e *agentchat.RoomEntry) string {
+	return tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(len(e.Tasks)))
 }
 
 // NeedsYou counts what in a room waits on the person, besides a pause of
 // their own: what the sidebar and the overview flag.
 func (ctrl *Controller) NeedsYou(e *agentchat.RoomEntry, tx locales.Messages) int {
-	v := &view{ctrl: ctrl, tx: tx, e: e, names: names{e: e, tx: tx}}
-	n := len(v.overviewWaiting())
+	n := len(ctrl.glimpse(e, tx).overviewWaiting())
 	if e.State == agentproto.RoomStatePaused && e.PausedBy == agentproto.RoomAuthorPerson {
 		n--
 	}
@@ -90,7 +108,7 @@ type waitLine struct {
 }
 
 func (v *view) overviewWaiting() []waitLine {
-	e, tx := v.e, v.tx
+	e, tx := v.e(), v.tx
 	var out []waitLine
 	add := func(text string, open func()) { out = append(out, waitLine{text, open}) }
 	atTask := func(t agentproto.RoomTask) func() { return func() { v.show(v.taskRecord(t)) } }
@@ -139,8 +157,7 @@ func (v *view) overviewWaiting() []waitLine {
 // waits on the person first, then who works and how far the tasks got, or
 // how the group ended.
 func (ctrl *Controller) SidebarStatus(e *agentchat.RoomEntry, tx locales.Messages) string {
-	v := &view{ctrl: ctrl, tx: tx, e: e, now: ctrl.now(), names: names{e: e, tx: tx}}
-	text, _ := v.status(true)
+	text, _ := ctrl.glimpse(e, tx).status(true)
 	return text
 }
 
@@ -148,7 +165,7 @@ func (ctrl *Controller) SidebarStatus(e *agentchat.RoomEntry, tx locales.Message
 // person. full adds the progress and the conclusion, for a place that shows
 // neither.
 func (v *view) status(full bool) (text string, waiting bool) {
-	e, tx := v.e, v.tx
+	e, tx := v.e(), v.tx
 	if e.Starting {
 		return tx.RoomStartCalling(), false
 	}
@@ -184,17 +201,15 @@ func (v *view) status(full bool) (text string, waiting bool) {
 		// A narrow line has no room for all their names and the progress.
 		work = tx.RoomSidebarWorkingManyFmt(len(busy))
 	}
-	progress := ""
-	if total := len(e.Tasks); total > 0 && full {
-		progress = tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(total))
+	got := ""
+	if len(e.Tasks) > 0 && full {
+		got = progress(tx, e)
 	}
 	switch {
-	case len(busy) > 0 && progress != "":
-		return work + " · " + progress, false
 	case len(busy) > 0:
-		return work, false
-	case progress != "":
-		return progress, false
+		return kit.JoinWords(work, got), false
+	case got != "":
+		return got, false
 	}
 	return tx.RoomSidebarMetaFmt(len(active)), false
 }

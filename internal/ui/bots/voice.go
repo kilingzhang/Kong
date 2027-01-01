@@ -1,10 +1,12 @@
 package bots
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -62,54 +64,44 @@ func voiceSetting(tx locales.Messages, when string) (name, more string) {
 	return tx.BotsVoiceInbound(), ""
 }
 
-func (ctl *Controller) renderVoice(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
+func (ctl *Controller) renderVoice(p kit.Palette, tx locales.Messages) {
 	st := &ctl.voice
-	ctl.dialog(c, dialogSpec{key: "bots-voice", open: &st.open, width: 380, close: ctl.closeVoice, body: func(float32) {
-		dialogTitle(c, p, tx.BotsVoice(), tx.BotsVoiceDesc(st.bot.Name))
-		ui.Column(c.Key("bots-voice-when")).FillWidth().Gap(2).Role(ui.RoleRadioGroup).Label(tx.BotsVoice()).Children(func() {
+	busy := live.Of(func() bool { return st.busy })
+	ctl.dialog(dialogSpec{key: "bots-voice", open: func() *bool { return &st.open }, width: 380, close: ctl.closeVoice, body: func(func() float32) {
+		live.From(func() string { return st.bot.Name }, func(name string) { dialogTitle(p, tx.BotsVoice(), tx.BotsVoiceDesc(name)) })
+		ui.Column().Key("bots-voice-when").Role(ui.RoleRadioGroup).Label(tx.BotsVoice()).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			for _, when := range agentproto.BotVoiceSettings {
-				ctl.voiceChoice(c, p, when)
+				ctl.voiceChoice(p, tx, when)
 			}
 		})
-		ui.Text(c, tx.BotsVoiceNote()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Tertiary)
-		dialogError(c, p, "bots-voice-err", st.err)
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ctl.dialogButtons(c,
-				kit.SettingsButton(c, "bots-voice-cancel", p, tx.BotsCancel()).Disabled(st.busy).OnClick(ctl.closeVoice),
-				kit.SettingsPrimaryButton(c, "bots-voice-ok", p, tx.BotsSave()).Disabled(st.busy).OnClick(ctl.saveVoice))
+		ui.Text(tx.BotsVoiceNote()).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.4), s.TextColor(p.Tertiary))
+		dialogError(p, "bots-voice-err", func() string { return st.err })
+		dialogButtons(func() (no, yes ui.Element) {
+			no = kit.SettingsButton("bots-voice-cancel", p, tx.BotsCancel()).Disabled(busy).OnClick(ctl.closeVoice)
+			yes = kit.SettingsPrimaryButton("bots-voice-ok", p, tx.BotsSave()).Disabled(busy).OnClick(ctl.saveVoice)
+			return no, yes
 		})
 	}})
 }
 
-func (ctl *Controller) voiceChoice(c *ui.Context, p kit.Palette, when string) {
+func (ctl *Controller) voiceChoice(p kit.Palette, tx locales.Messages, when string) {
 	st := &ctl.voice
-	name, more := voiceSetting(ctl.host.Tx(c), when)
-	on := st.when == when
-	row := ui.ButtonBase(c.Key("bots-voice-"+when)).FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 36)).
-		Padding(6, 10).Radius(9).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
-		Role(ui.RoleRadio).Checked(on).Label(name).Disabled(st.busy)
-	if on {
-		row.Background(p.Text.Alpha(.06))
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, row)
-	kit.BindTouchClick(c, row, func() {
-		ctl.host.TouchHapticSelection(c)
-		st.when = when
-	})
+	name, more := voiceSetting(tx, when)
+	on := live.Of(func() bool { return st.when == when })
+	row := ui.ButtonBase().Key("bots-voice-"+when).Role(ui.RoleRadio).Checked(on).Label(name).Disabled(live.Of(func() bool { return st.busy })).
+		Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(kit.WorkspaceControlSize(36)), s.Padding(6, 10), s.Radius(9), s.Gap(10), s.Align(s.Center), s.Justify(s.Start),
+			kit.Hovered(s.Background(p.Hover)), kit.Holds(on, s.Background(p.Text.Alpha(.06))))
+	kit.ApplyHoverColorTransition(row)
+	press(row, func() { st.when = when })
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(kit.FontBody).TextColor(p.Text)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(name).Style(s.FontSize(kit.FontBody), s.TextColor(p.Text))
 			if more != "" {
-				ui.Text(c, more).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Tertiary)
+				ui.Text(more).Style(s.FontSize(kit.FontLabel), s.LineHeight(1.35), s.TextColor(p.Tertiary))
 			}
 		})
-		ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() {
-			if on {
-				kit.CheckIcon.StandardView(c, p.Accent)
-			}
+		ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			live.Show(on, func() { kit.CheckIcon.StandardView(p.Accent) })
 		})
 	})
 }

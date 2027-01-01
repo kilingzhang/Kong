@@ -2,210 +2,300 @@ package chat
 
 import (
 	"context"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/citation"
+
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/prefs"
 	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"math"
-	"strings"
+	"kong/internal/ui/live"
 )
 
-func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
-	tx := a.Host.Tx(c)
-	tones := a.Host.AgentChatTones(t, p)
+// chatShown is what the pane of a chat is built for. It is the same for as long
+// as the chat goes on, also as the computer makes the session of a new one.
+type chatShown struct {
+	Kind chatShownKind
+	View *SessionView
+	// Root is the folder of the project, and Server and Files the computers that
+	// the chat and its files are on.
+	Root, Server, Files string
+	// Creation is a chat in which Kong works on itself, and Workflow one of a run.
+	Creation, Workflow bool
+	chatSort
+	ForkedFrom string
+}
+
+// chatSort says whose chat it is, if not the user's own with an agent.
+type chatSort struct{ Bot, Side, Sub, Provider, Helper bool }
+
+type chatShownKind uint8
+
+const (
+	// showsNothing is for a pane without a project.
+	showsNothing chatShownKind = iota
+	// showsNewChat is a chat in which nothing was said yet, and showsBegunChat
+	// one of them that the computer has made already.
+	showsNewChat
+	showsBegunChat
+	showsChat
+	// showsRoom is a group in the place of the chat.
+	showsRoom
+)
+
+// chatShown is how a session is shown with its messages.
+func (a *Controller) chatShown(sess agentproto.Session, sv *SessionView) chatShown {
+	proj, _ := a.AgentFindProject(sess.ProjectID)
+	server, _ := kit.SplitServerEntityID(sess.ID)
+	return chatShown{
+		Kind: showsChat, View: sv, Root: proj.RootPath, Server: server, Files: kit.SessionFilesServerID(sess),
+		Creation: sess.IsCreation() || proj.IsCreation(), Workflow: companionui.IsWorkflowSession(sess),
+		chatSort:   chatSort{Bot: sess.IsBotChat(), Side: sess.IsSideChat(), Sub: sess.IsSubagent(), Provider: sess.IsProviderNativeSubagent(), Helper: sess.IsHelper()},
+		ForkedFrom: strings.TrimSpace(sess.Lineage.ForkedFromID),
+	}
+}
+
+// paneSession is the session that a pane shows, with what was said in it. One
+// that the computer is still making has no ID.
+func (a *Controller) paneSession(blk *kit.UIBlock, pv *PaneView) (sess agentproto.Session, sv *SessionView, ok bool) {
+	if sess, ok = a.AgentFindSession(blk.SessionID); ok {
+		return sess, a.State.EnsureSessionView(sess.ID), true
+	}
+	at := &pv.Creating
+	starts := at.CreatingSession && at.CreatingSessionView != nil
+	if kit.IsDraftSideChatBlock(blk) {
+		if sess, ok = a.Host.Companion().DraftSideChatPreviewSession(blk.ID); ok {
+			if starts {
+				sess.Status = "running"
+				return sess, at.CreatingSessionView, true
+			}
+			if at.Drafted == nil {
+				at.Drafted = NewAgentSessionView()
+				at.Drafted.Hydration.Hydrated = true
+			}
+			return sess, at.Drafted, true
+		}
+		return agentproto.Session{}, nil, false
+	}
+	if !starts {
+		return agentproto.Session{}, nil, false
+	}
+	proj, ok := a.AgentFindProject(at.CreatingProjectID)
+	if !ok {
+		return agentproto.Session{}, nil, false
+	}
+	return agentproto.Session{
+		ProjectID:     proj.ID,
+		UserSelection: agentproto.ExecutionProfile{ID: agentproto.ProfileSlotInherit, Model: at.CreatingModel, Effort: at.CreatingEffort},
+		RuntimeMode:   at.CreatingSandbox,
+		Status:        "running",
+	}, at.CreatingSessionView, true
+}
+
+// untouched reports whether nothing was said in a session yet, which then shows
+// the page of a new chat. A chat with a Bot offers things to ask instead.
+func (a *Controller) untouched(sess agentproto.Session, sv *SessionView) bool {
+	return !sess.IsHiddenChild() && !sess.IsBotChat() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" &&
+		len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && len(sv.Sched.PendingSystemEvents) == 0 &&
+		len(a.Host.Outbox().EntriesForSession(sess.ID)) == 0 && sess.MessageCount == 0 &&
+		sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" &&
+		a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil && !a.startedFlow(sess)
+}
+
+// newChatProject is the project that a new chat in the pane is for, if there is
+// one to take. A chat docked beside a folder is for that folder.
+func (a *Controller) newChatProject(blk *kit.UIBlock) (agentproto.Project, bool) {
+	if proj, ok := a.AgentPaneProject(blk); ok {
+		return proj, true
+	}
+	root := strings.TrimSpace(blk.ExplorerRoot)
+	if !kit.IsWorkbenchDockedChatBlock(blk) || root == "" && blk.WorkbenchMode != kit.WorkbenchModeHost {
+		return agentproto.Project{}, false
+	}
+	if root == "" {
+		root = "~"
+	}
+	proj := agentproto.Project{Name: kit.RemotePathBase(root), RootPath: root}
+	if proj.Name == "" || proj.Name == "." || proj.Name == "/" || root == "~" {
+		proj.Name = a.gwMgr.ServerLabel(kit.ServerIDForBlock(blk))
+	}
+	return proj, true
+}
+
+func (a *Controller) paneShows(blk *kit.UIBlock, pv *PaneView) chatShown {
+	if blk.RoomID != "" {
+		return chatShown{Kind: showsRoom}
+	}
+	sess, sv, ok := a.paneSession(blk, pv)
+	if !ok {
+		if _, ok := a.newChatProject(blk); ok {
+			return chatShown{Kind: showsNewChat}
+		}
+		return chatShown{}
+	}
+	now := a.chatShown(sess, sv)
+	if a.untouched(sess, sv) {
+		now.Kind = showsBegunChat
+	}
+	return now
+}
+
+// RenderAgentChatBlock draws the pane of a chat.
+func (a *Controller) RenderAgentChatBlock(t *ui.Theme, p kit.Palette, _ kit.UIMetrics, blk *kit.UIBlock, paneW func() float32) {
 	pv := a.State.EnsurePaneView(blk.ID)
-	a.AgentScheduleAudioPlaybackRefresh(c, a.Host.AgentMotionDisabled(c))
-
-	root := ui.Column(c.Key("chat-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
-	root.Draw(func(_ *ui.Painter, r ui.Rect) {
-		a.Host.SetTDChatPaneBounds(blk.ID, r)
+	live.Sync(func() { a.followPane(blk, pv) })
+	ui.Column().Key("chat-root-"+blk.ID).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		ui.Watch(kit.Space(), func(room, _ ui.Size) { a.Host.ChatPaneRoom(blk.ID, room) })
+		live.From(func() chatShown { return a.paneShows(blk, pv) }, func(now chatShown) {
+			look := a.lookHere()
+			sess := live.Memo(func() agentproto.Session { sess, _, _ := a.paneSession(blk, pv); return sess })
+			cp := chatPane{look: look, Blk: blk, Pv: pv, Sv: now.View, Sess: sess, Root: now.Root, Bot: now.Bot, PaneW: paneW}
+			switch now.Kind {
+			case showsRoom:
+				a.Host.RenderRoomPane(RoomPaneOpts{Theme: t, Palette: p, Tx: look.Tx, Block: blk, PaneW: paneW})
+				return
+			case showsNothing:
+				noChat{look: look, Blk: blk, Pv: pv}.render()
+			case showsNewChat:
+				newChat{chatPane: cp, Proj: live.Memo(func() agentproto.Project { proj, _ := a.newChatProject(blk); return proj })}.render()
+			case showsBegunChat:
+				cp.over()
+				newChat{chatPane: cp, Begun: true, Proj: live.Memo(func() agentproto.Project { proj, _ := a.AgentFindProject(sess().ProjectID); return proj })}.render()
+			case showsChat:
+				cp.over()
+				cp.chat(now)
+			}
+			a.Host.RenderTDResidentOverlay(TDResidentOverlayOpts{Theme: t, Palette: p, Tx: look.Tx, Block: blk, PaneW: paneW})
+		})
+		_, _, inactive, _ := a.Host.MainSurfaces(t, p)
+		kit.RenderInactivePaneFadeScrim(t.Dark, p, inactive)
 	})
+}
 
-	root.Children(func() {
-		back := p.Canvas
-		if fadeContent {
-			_, _, back, _ = kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
-			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, back)
+// followPane keeps the pane in step with the session it shows.
+func (a *Controller) followPane(blk *kit.UIBlock, pv *PaneView) {
+	if blk.RoomID == "" && blk.SessionID != "" {
+		// The chat on screen became a group: show the group in its place.
+		if key := a.chatGroupKey(blk, blk.SessionID); key != "" {
+			blk.RoomID = key
+			live.Changed()
 		}
-		if blk.RoomID == "" && blk.SessionID != "" {
-			// The chat on screen became a group: show the group in its place.
-			if key := a.chatGroupKey(blk, blk.SessionID); key != "" {
-				blk.RoomID = key
-				a.Host.InvalidateAllWindows()
-			}
+	}
+	a.showRoomHome(blk)
+	if blk.RoomID != "" {
+		return
+	}
+	sess, sv, ok := a.paneSession(blk, pv)
+	if !ok {
+		return
+	}
+	a.ensurePaneComposerDraftRestored(blk, pv, "")
+	if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.gwMgr.IsInlineTestGateway() {
+		owner, _ := kit.SplitServerEntityID(sess.ID)
+		if hyd, _, err := a.chatPort().AttachSession(context.Background(), owner, agentchat.AttachRequest{SessionID: sess.ID, Hydrate: true}); err == nil {
+			a.ApplyAgentHydrateResult(hyd)
 		}
-		a.showRoomHome(blk)
-		if blk.RoomID != "" {
-			a.Host.RenderRoomPane(c, RoomPaneOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
-			return
+	}
+	if a.untouched(sess, sv) {
+		if pv.Reading.HeldIn != "" && pv.Reading.HeldIn != sess.ID {
+			pv.letGo()
 		}
-		defer a.Host.RenderTDResidentOverlay(c, TDResidentOverlayOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
-		a.Host.ReconcilePaneProjectPicker(blk)
-		rc := &chatPaneRenderCtx{
-			T: t, P: p, Tx: tx, Tones: tones,
-			Blk: blk, Pv: pv, PaneW: paneW, back: back,
-		}
-		sess, sv, ok := a.resolveChatPaneSessionOrEmpty(c, rc)
-		if !ok {
-			return
-		}
-		if sv == nil {
-			sv = a.State.EnsureSessionView(sess.ID)
-		}
-		a.ensurePaneComposerDraftRestored(blk, pv, "")
-		if a.Host.IsCompanionBlock(blk) {
-			a.Host.Companion().RenderCompanionTabStrip(c, companionui.CompanionTabStripArgs{
-				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
+		pv.Shown = sess.ID
+	}
+}
+
+// over is what stands over any chat: the chats beside the same one, or the group
+// that the session belongs to.
+func (cp chatPane) over() {
+	if cp.Host.IsCompanionBlock(cp.Blk) {
+		live.From(cp.sid, func(sid string) {
+			cp.Host.Companion().RenderCompanionTabStrip(companionui.CompanionTabStripArgs{
+				Theme: cp.T, Palette: cp.P, Tones: cp.Tones, Tx: cp.Tx, BlockID: cp.Blk.ID, SessionID: sid,
 			})
-		} else if sess.ID != "" {
-			a.Host.RenderRoomMemberLine(c, RoomMemberLineOpts{Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, SessionID: sess.ID})
-		}
-		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.gwMgr.IsInlineTestGateway() {
-			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
-			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
-				SessionID: sess.ID,
-				Hydrate:   true,
-			}); err == nil {
-				a.ApplyAgentHydrateResult(hyd)
-			}
-		}
-		proj, _ := a.AgentFindProject(sess.ProjectID)
-		hasMobileOutbox := len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
-		// A bot chat never shows the new session hero: its empty state offers
-		// things to ask instead.
-		if !sess.IsHiddenChild() && !sess.IsBotChat() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && len(sv.Sched.PendingSystemEvents) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil && !a.startedFlow(sess) {
-			if pv.ScrollAnchor.PinnedTopSessionID != "" && pv.ScrollAnchor.PinnedTopSessionID != sess.ID {
-				clearChatPanePinTop(pv)
-			}
-			pv.ScrollAnchor.LastSessionID = sess.ID
-			pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
-			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, Sess: sess, hasSession: true, PaneW: paneW})
-			return
-		}
-
-		colMaxW := a.chatColumnMaxWidth(sess, paneW)
-		sidePad := float32(16)
-		lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
-		rf := &pv.MdLayout.ResizeFreeze
-		if kit.WorkspaceResizeMoving(c) {
-			if !rf.frozen {
-				if curColW := pv.MdLayout.ChatColHandle.Bounds(c).W; curColW > 1 {
-					*rf = chatResizeFreeze{
-						frozen:        true,
-						frozenColW:    curColW,
-						frozenColMaxW: colMaxW,
-						frozenPaneW:   paneW,
-						frozenLane:    lane,
-					}
-				}
-			}
-		} else {
-			rf.frozen = false
-		}
-		transcriptColMaxW, transcriptPaneW, transcriptLane := colMaxW, paneW, lane
-		if rf.frozen {
-			transcriptColMaxW = rf.frozenColMaxW
-			transcriptPaneW = rf.frozenPaneW
-			transcriptLane = rf.frozenLane
-		}
-		a.noteTurnMetrics(c, pv, sess.ID, sv, transcriptColMaxW)
-		rc.Sv = sv
-		rc.Sess = sess
-		rc.Proj = proj
-		rc.lane = transcriptLane
-		rc.PaneW = transcriptPaneW
-		rc.livePaneW = paneW
-		rc.ColMaxW = transcriptColMaxW
-		rc.sidePad = sidePad
-		rc.flags = chatPaneRenderFlags{hasMobileOutbox: hasMobileOutbox}
-		a.syncChatPaneScrollLock(c, rc)
-		a.renderChatPaneTopStrips(c, rc)
-		a.renderChatPaneTimelineViewport(c, rc)
-
-		if (sess.IsCreation() || proj.IsCreation()) && !a.creationEnabledForProject(sess.ProjectID) && !sess.HasActiveWork() {
-			a.RenderAgentNoticeBanner(c, p, "creation-disabled-"+sess.ID, "info", tx.CreationModeDisabled())
-			return
-		}
-		a.RenderAgentComposer(c, AgentComposerPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sess: sess, PaneW: paneW})
-		if pv != nil && !a.Host.Viewport().DockedComposer {
-			orbH := pv.ComposerH
-			if orbH <= 0 {
-				orbH = 112
-			}
-			a.Host.Translation().RenderSideOrb(c, translationui.SideOrbOpts{
-				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
-				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
-				Pane: &pv.TransUI, BottomOffset: max(float32(158), orbH+14),
-				HasMessages: (sv != nil && len(sv.Items) > 0) || sess.MessageCount > 0,
-			})
+		})
+		return
+	}
+	live.From(cp.sid, func(sid string) {
+		if sid != "" {
+			cp.Host.RenderRoomMemberLine(RoomMemberLineOpts{Palette: cp.P, Tones: cp.Tones, Tx: cp.Tx, BlockID: cp.Blk.ID, SessionID: sid})
 		}
 	})
 }
 
-func (a *Controller) turnHeightsTranslationSig(sessionID string) uint8 {
-	if a == nil || a.prefs == nil {
-		return 0
+// chat draws the messages of a chat, and the box for the next one.
+func (cp chatPane) chat(now chatShown) {
+	m := cp.messages(false)
+	// A member of a hive has a line of its own over its chat.
+	if now.Helper && !now.Bot && !cp.Host.IsCompanionBlock(cp.Blk) {
+		live.Show(func() bool { return cp.Host.RoomMemberName(cp.sid()) == "" }, func() { m.strip(cp.ownerBar) })
 	}
-	tp := a.Host.Translation().PrefsForSession(sessionID)
-	var sig uint8
-	if tp.Enabled {
-		sig |= 1 << 0
+	if now.ForkedFrom != "" {
+		m.strip(cp.forkedFrom)
 	}
-	if tp.LearningEnabled {
-		sig |= 1 << 1
+	view := ui.Box().Key("chat-view-"+cp.Blk.ID).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.MinWidth(0), s.Overflow(s.Clip))
+	view.Children(func() { cp.view(m, view) })
+	offInside := func() bool {
+		return now.Creation && !cp.creationEnabledForProject(cp.Sess().ProjectID) && !cp.Sess().HasActiveWork()
 	}
-	if tp.LearningExpanded {
-		sig |= 1 << 2
-	}
-	switch tp.ReadingMode {
-	case prefs.TranslationModeChinese:
-		sig |= 1 << 3
-	case prefs.TranslationModeEnglish:
-		sig |= 2 << 3
-	}
-	return sig
+	live.Show(offInside, func() {
+		cp.RenderNotice("creation-disabled-"+cp.sid(), "info", cp.Tx.CreationModeDisabled())
+	}, func() {
+		live.From(cp.written, cp.writes)
+	})
+	live.Show(func() bool { return !cp.Host.Viewport().DockedComposer }, func() {
+		cp.sideOrb(func() float32 {
+			box := cp.Pv.ComposerH
+			if box <= 0 {
+				box = 112
+			}
+			return max(158, box+14)
+		})
+	})
 }
 
-func (a *Controller) noteTurnMetrics(c *ui.Context, pv *PaneView, sessionID string, sv *SessionView, colMaxW float32) {
-	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
-	if !a.Host.IsDesktopPlatform() {
-		touchMode = true
-	}
-	transSig := a.turnHeightsTranslationSig(sessionID)
-	key := pv.MdLayout.turnHeightKey
-	if math.Abs(float64(colMaxW-key.colW)) > 0.5 ||
-		key.fontSize != fontSz ||
-		key.lineHeight != lineHt ||
-		key.transSig != transSig ||
-		key.touch != touchMode {
-		// The turns off screen keep the height they had, as a guess: measuring
-		// them again takes drawing all of them.
-		if sv != nil {
-			clear(sv.Disclosures.UserMsgMeasured)
-			clear(sv.Disclosures.UserMsgOverflow)
-		}
-		pv.MdLayout.turnHeightKey = paneTurnHeightKey{
-			colW: colMaxW, fontSize: fontSz, lineHeight: lineHt, transSig: transSig, touch: touchMode,
-		}
-	}
+// strip is a line over the messages, as wide as they are.
+func (m *messageList) strip(line func()) {
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.PaddingTop(8), s.PaddingBottom(2),
+		s.PaddingLeft(func() float32 { return m.column().Left }), s.PaddingRight(func() float32 { return m.column().Right })).Children(func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(line)
+	})
 }
 
-func AgentDisplayTurnPreviewLabel(turn []AgentTurnSegment) string {
-	for _, seg := range turn {
-		if seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
-			line := FirstSingleLine(citation.PromptDisplayText(seg.UserItem.Text))
-			if line == "" {
-				continue
+// view is the part that scrolls, and what floats over it.
+func (cp chatPane) view(m *messageList, box ui.Element) {
+	m.render()
+	// Not on the list, which scrolls by what it hears itself.
+	box.OnScroll(m.onScroll())
+	if cp.Bot {
+		dim := kit.PaneDim()
+		_, _, inactive, _ := cp.Host.MainSurfaces(cp.T, cp.P)
+		live.From(func() bool { return dim() > .5 }, func(back bool) {
+			if back {
+				cp.botChatEdges(inactive)
+			} else {
+				cp.botChatEdges(cp.P.Canvas)
 			}
-			runes := []rune(line)
-			if len(runes) > 42 {
-				return string(runes[:42]) + "…"
-			}
-			return line
-		}
+		})
+	} else {
+		live.Show(func() bool { return cp.Host.Viewport().DockedComposer }, func() { kit.RenderMobileTopScrollEdge(cp.P.Canvas, 18) })
 	}
-	return ""
+	m.turnsBeside()
+	m.floatsOver()
+	cp.followSelection(box, cp.Pv.Messages)
+	cp.cardViewer()
+	live.Show(func() bool { return cp.Host.Viewport().DockedComposer }, func() { cp.sideOrb(cp.mobileFloatingBottomInset) })
+}
+
+// sideOrb is the button for how the chat is translated.
+func (cp chatPane) sideOrb(bottom func() float32) {
+	cp.Host.Translation().RenderSideOrb(translationui.SideOrbOpts{
+		P: cp.P, Secondary: cp.Tones.Secondary, Tertiary: cp.Tones.Tertiary, CardBorder: cp.Tones.CardBorder, Tx: cp.Tx, BlockID: cp.Blk.ID, Pane: &cp.Pv.TransUI,
+		Chat: func() translationui.PaneChat {
+			return translationui.PaneChat{SessionID: cp.Blk.SessionID, Engine: cp.engine(), HasMessages: len(cp.Sv.Items) > 0 || cp.Sess().MessageCount > 0}
+		},
+		BottomOffset: bottom,
+	})
 }

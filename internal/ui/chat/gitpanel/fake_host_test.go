@@ -25,6 +25,7 @@ type fakeHost struct {
 	diffCalls    int
 	branchCalls  int
 	invalids     int
+	touch        bool
 
 	holdBranches    bool
 	holdDiffs       bool
@@ -135,7 +136,7 @@ func (f *fakeHost) InvalidateAllWindows() {
 	f.invalids++
 }
 
-func (f *fakeHost) Tx(_ *ui.Context) locales.Messages {
+func (f *fakeHost) Tx() locales.Messages {
 	return locales.In("en")
 }
 
@@ -151,32 +152,17 @@ func (f *fakeHost) CardColors(_ *ui.Theme, p kit.Palette, _ kit.AgentTones) Card
 	return CardPalette{HeaderBg: p.SurfaceRaised, Sep: p.Border}
 }
 
-func (f *fakeHost) MotionDisabled(_ *ui.Context) bool { return true }
-func (f *fakeHost) DisclosureAnim() ui.Animation      { return ui.Animation{} }
-func (f *fakeHost) AnimateProgress(el ui.Element, key string, open bool, _ *ui.Context) float32 {
-	return el.Jump(key, kit.BoolToFloat(open))
+func (f *fakeHost) MonoFontFamily() string                  { return "Menlo" }
+func (f *fakeHost) ScaledCardMonoFont(base float32) float32 { return base }
+func (f *fakeHost) DockedComposerBottomInset() float32      { return 0 }
+func (f *fakeHost) Viewport() kit.ViewportProfile           { return kit.ViewportProfile{} }
+func (f *fakeHost) IsRightPanelSubBlock(_ string) bool      { return false }
+func (f *fakeHost) AttachSelectable(_ string, _ kit.TextSelectionSource, _ ui.Element) {
 }
-func (f *fakeHost) UseTouchUI(_ *ui.Context) bool                     { return false }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, s float32) float32 { return s }
-func (f *fakeHost) TouchHapticSelection(_ *ui.Context)                {}
-func (f *fakeHost) TouchHapticLight(_ *ui.Context)                    {}
-func (f *fakeHost) TouchHapticSuccess(_ *ui.Context)                  {}
-func (f *fakeHost) MonoFontFamily() string                            { return "Menlo" }
-func (f *fakeHost) ScaledCardMonoFont(base float32) float32           { return base }
-func (f *fakeHost) DockedComposerBottomInset() float32                { return 0 }
-func (f *fakeHost) Msg() locales.Messages                             { return locales.In("en") }
-func (f *fakeHost) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
-func (f *fakeHost) IsRightPanelSubBlock(_ string) bool                { return false }
-func (f *fakeHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelectionSource, _ ui.Element) {
-}
-func (f *fakeHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ SelectionOverlayArgs) {}
-func (f *fakeHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string, _ bool) {
+func (f *fakeHost) RenderSelectionOverlay(_ ui.Element, _ SelectionOverlayArgs) {}
+func (f *fakeHost) RenderSummaryActionButton(_ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string) {
 }
 func (f *fakeHost) OpenFilePreview(_, _, _, _ string) {}
-func (f *fakeHost) AttachFileMenu(*ui.Context, kit.Palette, ui.Element, string, string, string, string) {
+func (f *fakeHost) AttachFileMenu(kit.Palette, ui.Element, string, string, string, string) {
 }
-func (f *fakeHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {}
-func (f *fakeHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool                { return false }
-func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _ ui.Element, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
-	return false
-}
+func (f *fakeHost) SendReviewCommentsToAgent(_, _ string) bool { return false }

@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/flow"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // botOwner is a Bot of the sample computer as what a run belongs to.
@@ -19,7 +21,7 @@ var botOwner = agentproto.FlowOwner{Kind: agentproto.FlowOwnerBot, ID: "bot-1", 
 // botLine is what the chat of the Bot shows of its runs, over its message box.
 func botLine(a Args) OwnerArgs {
 	return OwnerArgs{
-		Args: a, Place: "chat:b1", Owner: botOwner, Fixed: true, Compact: true, Fold: true,
+		Args: a, Place: "chat:b1", Owner: botOwner, Fixed: live.Just(true), Compact: live.Just(true), Fold: true,
 	}
 }
 
@@ -115,7 +117,7 @@ func TestTheRunsOfABotAreLinesOverItsChat(t *testing.T) {
 	// On a phone they keep to the screen.
 	s = showOwner(t, a, phoneW, phoneH, func(o *OwnerArgs) { *o = botLine(o.Args) })
 	for _, node := range s.AccessAll() {
-		if node.Role == ui.RoleButton && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
+		if isButton(node) && node.Bounds.W > 0 && node.Bounds.X+node.Bounds.W > phoneW {
 			t.Errorf("%q reaches to %v, the screen is %v wide", node.Name, node.Bounds.X+node.Bounds.W, phoneW)
 		}
 	}
@@ -144,26 +146,22 @@ func TestARunSaysWhichBotItBelongsTo(t *testing.T) {
 }
 
 // showRoutine draws the field of a routine's editor.
-func showRoutine(t *testing.T, a *fakeApp, f *RoutineArgs) *screen {
+func showRoutine(t *testing.T, a *fakeApp, server string, f *Routine) *screen {
 	t.Helper()
 	ctl := newPage(a)
 	s := &screen{t: t, app: a, ctl: ctl, w: 340, h: 420}
-	s.Tester = ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		f.Args = Args{Theme: th, Palette: p, Tx: tx, W: 300}
-		f.Set = func(next *agentproto.BotRoutineFlow) { f.Flow = next }
-		ui.Column(c.Key("root")).Fill().Padding(16).Gap(4).Background(p.Canvas).Children(func() { ctl.RenderRoutineField(c, *f) })
-	}, s.w, s.h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
-	a.screen = s
-	s.settle()
+	s.draw(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, func(th *ui.Theme, p kit.Palette) {
+		ui.Column().Key("root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16), style.Gap(4), style.Background(p.Canvas)).Children(func() {
+			ctl.RenderRoutineField(RoutineArgs{Args: s.args(th, p), ServerID: server, Now: func() Routine { return *f }, Set: func(next *agentproto.BotRoutineFlow) { f.Flow = next }})
+		})
+	})
 	return s
 }
 
 func TestARoutineIsSetToAWorkflow(t *testing.T) {
 	a := newFakeApp()
-	f := &RoutineArgs{ServerID: devRemote}
-	s := showRoutine(t, a, f)
+	f := &Routine{}
+	s := showRoutine(t, a, devRemote, f)
 	// Without one the Bot does its runs, and there is nothing more to set.
 	s.has(tx.BotsRoutineFlowNone())
 	s.hasNot(tx.FlowBeginProject())
@@ -207,16 +205,16 @@ func TestARoutineIsSetToAWorkflow(t *testing.T) {
 	// A computer whose Kong knows no Workflows offers none.
 	a = newFakeApp()
 	a.homes[devRemote].bare = true
-	s = showRoutine(t, a, &RoutineArgs{ServerID: devRemote})
+	s = showRoutine(t, a, devRemote, &Routine{})
 	s.has(tx.SchedTaskFlowNoneThere(devRemote))
 }
 
 func TestARoutineOfABusyBotCannotBeSet(t *testing.T) {
 	a := newFakeApp()
-	f := &RoutineArgs{ServerID: devRemote, Disabled: true, Flow: &agentproto.BotRoutineFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
-	s := showRoutine(t, a, f)
+	f := &Routine{Disabled: true, Flow: &agentproto.BotRoutineFlow{Template: flow.BuiltInSmallFix, Name: "Small fix"}}
+	s := showRoutine(t, a, devRemote, f)
 	for _, n := range s.AccessAll() {
-		if (n.Role == ui.RoleButton || n.Role == ui.RoleSwitch) && !n.Disabled {
+		if (isButton(n) || n.Role == ui.RoleSwitch) && !n.Disabled {
 			t.Errorf("%q can be changed while the routine is being saved", n.Name)
 		}
 	}

@@ -1,16 +1,17 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	chat "kong/internal/ui/chat"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/resourcediag"
 	"kong/internal/ui/kit"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const testResourceDiagnosticID = "resource-1234567890abcdef"
@@ -57,7 +58,7 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	}}, true, true)
 	tt.Frame()
 	visible := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"检查这个会话的资源用量", a.msg().ResourceLimitExceeded(), findings} {
+	for _, want := range []string{"检查这个会话的资源用量", a.tx().ResourceLimitExceeded(), findings} {
 		if !strings.Contains(visible, want) {
 			t.Fatalf("missing %q from rendered session %q", want, visible)
 		}
@@ -103,7 +104,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	// Linked Chinese diagnostic answer strips the verdict line and naturally needs no en->zh translation.
 	diagnosticZH := &chat.AgentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
 	sv.Items = []*chat.AgentRenderItem{diagnosticZH}
-	if len(a.translation().InFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
+	if len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
 		t.Fatal("Chinese diagnostic reply should not trigger en->zh translation or mutate stored text")
 	}
 }

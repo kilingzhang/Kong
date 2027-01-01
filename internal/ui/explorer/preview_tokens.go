@@ -8,7 +8,6 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
 )
@@ -86,17 +85,6 @@ func (ex *Controller) filePreviewContextText(fp *filePreviewPane) string {
 	return b.String()
 }
 
-func (ex *Controller) filePreviewCopyContext(c *ui.Context, services ui.Services, fp *filePreviewPane) {
-	text := ex.filePreviewContextText(fp)
-	if text == "" {
-		return
-	}
-	services.WriteClipboard(text)
-	if c != nil {
-		fp.contextCopiedAt = c.Now()
-	}
-}
-
 func filePreviewTokenLabel(tx locales.Messages, n int) string {
 	return tx.FilePreviewStatusTokens(formatTokenCount(n))
 }
@@ -134,7 +122,7 @@ func (ex *Controller) openFilePreviewGitDiff(fp *filePreviewPane) {
 			}, true)
 			fp.diffView.diffViewMode = true
 		} else {
-			ex.host.QueueToast("info", ex.host.Msg().GitChangesCleanTitle(), "")
+			ex.host.QueueToast("info", ex.host.Tx().GitChangesCleanTitle(), "")
 		}
 		ex.host.InvalidateAllWindows()
 	}

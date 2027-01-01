@@ -4,111 +4,91 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func TestSessionProposalCardRendersTLDRThroughMarkdown(t *testing.T) {
-	tx := locales.In("en")
-	var calls []struct {
-		src      string
-		maxLines int
-	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		RenderSessionProposalCard(c, SessionProposalCardOpts{
-			Palette: p,
-			Tones:   kit.AgentChatTones(0, c.Theme(), p),
-			Tx:      tx,
-			ItemKey: "proposal-1",
-			Proposal: &agentproto.SessionProposalMeta{
-				ProposalID: "proposal-1",
-				Status:     agentproto.SessionProposalPending,
-				Title:      "**Plan** title",
-				TLDR:       "**Bold token** and `code token`",
-			},
-			RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color, maxLines int) ui.Element {
-				calls = append(calls, struct {
-					src      string
-					maxLines int
-				}{src: src, maxLines: maxLines})
-				rendered := strings.NewReplacer("**", "", "`", "").Replace(src)
-				return ui.Text(mc.Key("rendered-"+src), rendered)
-			},
-		})
-	}, 520, 300)
-	tester.Frame()
+// proposalHost keeps what comes back from the computer until the test takes it.
+type proposalHost struct {
+	*nativeCardTestHost
+	updates chan func()
+}
 
-	// A tester frame measures and paints, so each element can reach the
-	// renderer more than once. Compare the distinct requests in order.
-	var unique []struct {
-		src      string
-		maxLines int
+func (h *proposalHost) PostHubUIUpdate(fn func())                           { h.updates <- fn }
+func (*proposalHost) EnterPhoneThreadView()                                 {}
+func (*proposalHost) ChatBlockOwnerKey(*kit.UIBlock, string, string) string { return "" }
+func (*proposalHost) ResetTDTransientState(string)                          {}
+func (*proposalHost) Voice() *voice.Controller                              { return nil }
+func (*proposalHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string, string) {
+}
+func (*proposalHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string) {}
+func (*proposalHost) RecordWorkspaceNav()                                                        {}
+func (*proposalHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool {
+	return false
+}
+func (*proposalHost) ModelWords(_ locales.Messages, _, _, model, _ string) string { return model }
+
+// proposalCards draws the cards of proposals one below the other, in the chat of
+// a session that asked for them.
+func proposalCards(t *testing.T, w, h float32, proposals ...*agentproto.SessionProposalMeta) (*ui.Tester, *Controller, *kit.UIBlock, chan string) {
+	t.Helper()
+	ctrl, inner, backend := newHistoryTestController(t)
+	asked := make(chan string, 4)
+	backend.call = func(method string, _, _ any) error {
+		asked <- method
+		return nil
 	}
-	seen := make(map[struct {
-		src      string
-		maxLines int
-	}]bool)
-	for _, call := range calls {
-		key := struct {
-			src      string
-			maxLines int
-		}{call.src, call.maxLines}
-		if seen[key] {
-			continue
+	native := newNativeCardTestHost(inner.fakeChatHost, true, w, h)
+	native.layout = inner.layout
+	ctrl.Host = &proposalHost{nativeCardTestHost: native, updates: make(chan func(), 8)}
+	blk := inner.layout.Blocks[inner.layout.ShowSessions().FocusedBlockID]
+	blk.SessionID = "sess-proposal"
+	ctrl.State.Index.Sessions = []agentproto.Session{{ID: blk.SessionID}}
+	tester := ui.NewTester(func() {
+		cp := testPane(ctrl, blk, w)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(cp.P.Canvas)).Children(func() {
+			for _, prop := range proposals {
+				cp.sessionProposal(&AgentRenderItem{ID: prop.ProposalID, SessionProposal: prop})
+			}
+		})
+	}, w, h)
+	t.Cleanup(tester.Close)
+	tester.Frame()
+	return tester, ctrl, blk, asked
+}
+
+func TestSessionProposalCardRendersTLDRThroughMarkdown(t *testing.T) {
+	tester, _, _, _ := proposalCards(t, 520, 300, &agentproto.SessionProposalMeta{
+		ProposalID: "proposal-1",
+		Status:     agentproto.SessionProposalPending,
+		Title:      "**Plan** title",
+		TLDR:       "**Bold token** and `code token`",
+	})
+	for _, want := range []string{"Plan title", "Bold token and code token"} {
+		if !tester.HasText(want) {
+			t.Fatalf("%q is missing; texts=%v", want, tester.Texts())
 		}
-		seen[key] = true
-		unique = append(unique, call)
 	}
-	if len(unique) != 2 || unique[0].src != "**Plan** title" || unique[0].maxLines != 1 ||
-		unique[1].src != "**Bold token** and `code token`" || unique[1].maxLines != 4 {
-		t.Fatalf("proposal prose did not reach the Markdown renderer with the expected bounds: %+v", calls)
-	}
-	if !tester.HasText("Plan title") {
-		t.Fatalf("rendered proposal title is missing; texts=%v", tester.Texts())
-	}
-	if !tester.HasText("Bold token and code token") {
-		t.Fatalf("rendered TLDR is missing; texts=%v", tester.Texts())
-	}
-	if tester.HasText("**Plan** title") {
-		t.Fatalf("raw proposal title still shows; texts=%v", tester.Texts())
-	}
-	if tester.HasText("**Bold token** and `code token`") {
-		t.Fatalf("raw proposal TLDR still shows; texts=%v", tester.Texts())
+	if tester.HasText("**") || tester.HasText("`") {
+		t.Fatalf("the marks of the Markdown still show; texts=%v", tester.Texts())
 	}
 }
 
 func TestSessionProposalCardHidesSessionReferenceWireText(t *testing.T) {
-	tx := locales.In("en")
-	var sources []string
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		RenderSessionProposalCard(c, SessionProposalCardOpts{
-			Palette: p,
-			Tones:   kit.AgentChatTones(0, c.Theme(), p),
-			Tx:      tx,
-			ItemKey: "proposal-ref",
-			Proposal: &agentproto.SessionProposalMeta{
-				ProposalID: "proposal-ref",
-				Status:     agentproto.SessionProposalPending,
-				Title:      "排查 " + testSessionReferenceWire,
-				TLDR:       "对比 " + testSessionReferenceWire + " 的日志",
-			},
-			RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color, maxLines int) ui.Element {
-				sources = append(sources, src)
-				return ui.Text(mc.Key("rendered-"+src), src)
-			},
-		})
-	}, 520, 300)
-	tester.Frame()
-
+	tester, _, _, _ := proposalCards(t, 520, 300, &agentproto.SessionProposalMeta{
+		ProposalID: "proposal-ref",
+		Status:     agentproto.SessionProposalPending,
+		Title:      "排查 " + testSessionReferenceWire,
+		TLDR:       "对比 " + testSessionReferenceWire + " 的日志",
+	})
 	if tester.HasText("session_") {
-		t.Fatalf("proposal card leaked wire text; texts=%v sources=%v", tester.Texts(), sources)
+		t.Fatalf("proposal card leaked wire text; texts=%v", tester.Texts())
 	}
 	if !tester.HasText("排查 排查设备卡死") || !tester.HasText("对比 排查设备卡死 的日志") {
 		t.Fatalf("proposal card does not show the referenced session titles; texts=%v", tester.Texts())
@@ -118,7 +98,6 @@ func TestSessionProposalCardHidesSessionReferenceWireText(t *testing.T) {
 func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 	tx := locales.In("en")
 
-	var startedID, dismissedID, openedID string
 	pending := &agentproto.SessionProposalMeta{
 		ProposalID:  "prop-1",
 		Title:       "Fix flaky worktree test",
@@ -142,44 +121,7 @@ func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 		Status:     agentproto.SessionProposalDismissed,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tones := kit.AgentChatTones(0, c.Theme(), p)
-		ui.Column(c.Key("proposal-card-harness")).Fill().Padding(16).Gap(12).Background(p.Canvas).Children(func() {
-			RenderSessionProposalCard(c, SessionProposalCardOpts{
-				Palette: p, Tones: tones, Tx: tx, ItemKey: "p1", Proposal: pending,
-				OnStart:   func(id string) { startedID = id },
-				OnDismiss: func(id string) { dismissedID = id },
-			})
-			RenderSessionProposalCard(c, SessionProposalCardOpts{
-				Palette: p, Tones: tones, Tx: tx, ItemKey: "p2", Proposal: started,
-				OnOpenSession: func(id string) { openedID = id },
-			})
-			RenderSessionProposalCard(c, SessionProposalCardOpts{
-				Palette: p, Tones: tones, Tx: tx, ItemKey: "p3", Proposal: dismissed,
-			})
-		})
-	}, 640, 440)
-	tester.Frame()
-
-	if err := tester.Click(tx.SessionProposalStart()); err != nil {
-		t.Fatalf("failed to click Start session button: %v", err)
-	}
-	if startedID != "prop-1" {
-		t.Fatalf("expected startedID=prop-1, got %q", startedID)
-	}
-	if err := tester.Click(tx.SessionProposalDismiss()); err != nil {
-		t.Fatalf("failed to click Dismiss button: %v", err)
-	}
-	if dismissedID != "prop-1" {
-		t.Fatalf("expected dismissedID=prop-1, got %q", dismissedID)
-	}
-	if err := tester.Click(tx.SessionProposalOpen()); err != nil {
-		t.Fatalf("failed to click Open session button: %v", err)
-	}
-	if openedID != "sess-created-99" {
-		t.Fatalf("expected openedID=sess-created-99, got %q", openedID)
-	}
+	tester, ctrl, blk, asked := proposalCards(t, 640, 440, pending, started, dismissed)
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -208,26 +150,35 @@ func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 		}
 	}
 
-	var busyClicks int
-	busyTester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		tones := kit.AgentChatTones(0, c.Theme(), p)
-		RenderSessionProposalCard(c, SessionProposalCardOpts{
-			Palette: p, Tones: tones, Tx: tx, ItemKey: "busy",
-			Proposal:   pending,
-			BusyAction: "starting",
-			OnStart:    func(string) { busyClicks++ },
-			OnDismiss:  func(string) { busyClicks++ },
-		})
-	}, 640, 180)
-	busyTester.Frame()
-	if !busyTester.HasText(tx.SessionProposalStarting()) {
-		t.Fatalf("expected %q while starting, got %v", tx.SessionProposalStarting(), busyTester.Texts())
+	for _, answer := range []struct{ press, method, busy string }{
+		{tx.SessionProposalStart(), "agent.session.start_proposal", tx.SessionProposalStarting()},
+		{tx.SessionProposalDismiss(), "agent.session.dismiss_proposal", ""},
+	} {
+		if err := tester.Click(answer.press); err != nil {
+			t.Fatalf("failed to press %q: %v", answer.press, err)
+		}
+		if got := <-asked; got != answer.method {
+			t.Fatalf("%q asked for %q, want %q", answer.press, got, answer.method)
+		}
+		tester.Frame()
+		if answer.busy != "" && !tester.HasText(answer.busy) {
+			t.Fatalf("expected %q meanwhile, got %v", answer.busy, tester.Texts())
+		}
+		// The card takes nothing else until the computer answered.
+		_ = tester.Click(tx.SessionProposalStarting())
+		_ = tester.Click(tx.SessionProposalDismiss())
+		if len(asked) != 0 {
+			t.Fatalf("the card asked for %q while it was busy", <-asked)
+		}
+		(<-ctrl.Host.(*proposalHost).updates)()
+		tells()
+		tester.Frame()
 	}
-	_ = busyTester.Click(tx.SessionProposalStarting())
-	_ = busyTester.Click(tx.SessionProposalDismiss())
-	if busyClicks != 0 {
-		t.Fatalf("expected zero clicks while proposal action busy, got %d", busyClicks)
+	if err := tester.Click(tx.SessionProposalOpen()); err != nil {
+		t.Fatalf("failed to click Open session button: %v", err)
+	}
+	if blk.SessionID != "sess-created-99" {
+		t.Fatalf("the pane shows %q, want the session that was made", blk.SessionID)
 	}
 }
 

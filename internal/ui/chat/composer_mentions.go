@@ -527,7 +527,7 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 	model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
 	if _, isSideChat := companionui.ParseSideChatCommand(prompt); !isSideChat {
 		sid := a.paneExecutionServerID(blk, pv)
-		if reason := a.Host.AntigravitySendBlockReason(a.Host.Msg(), sid, effEngine, model); reason != "" {
+		if reason := a.Host.AntigravitySendBlockReason(a.Host.Tx(), sid, effEngine, model); reason != "" {
 			a.Host.QueueToast("warning", reason, "")
 			return
 		}
@@ -573,11 +573,11 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 		hasNonText := len(atts) > 0 || len(media) > 0 || len(skills) > 0
 		if gCmd := agentproto.ParseGoalCommand(prompt, hasNonText); gCmd != nil {
 			if gCmd.Type != agentproto.GoalCommandSet {
-				a.Host.QueueToast("info", a.Host.Msg().AgentGoalNone(), "")
+				a.Host.QueueToast("info", a.Host.Tx().AgentGoalNone(), "")
 				return
 			}
 			if strings.TrimSpace(gCmd.Objective) == "" {
-				a.Host.QueueToast("info", a.Host.Msg().AgentGoalNone(), "")
+				a.Host.QueueToast("info", a.Host.Tx().AgentGoalNone(), "")
 				RestoreAgentFailedDraft(pv, a.Host.Translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt), atts, media, skills, mentions)
 				return
 			}
@@ -802,7 +802,7 @@ func (a *Controller) agentResumeSession(blockID, continuePrompt string) {
 	if resumeTurn {
 		prompt := strings.TrimSpace(continuePrompt)
 		if prompt == "" {
-			prompt = a.Host.Msg().AgentContinuePrompt()
+			prompt = a.Host.Tx().AgentContinuePrompt()
 		}
 		a.SubmitAgentTurn(AgentTurnSubmitRequest{
 			SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt,

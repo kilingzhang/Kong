@@ -184,7 +184,7 @@ func (a *Controller) SettleActiveOrSelectedAndAdvance() bool {
 		return false
 	}
 	if sess.HasActiveWork() {
-		a.Host.ActionBlockedToast(a.Host.Msg().AgentSettleSession(), a.Host.Msg().SidebarSettleBlockedRunning())
+		a.Host.ActionBlockedToast(a.Host.Tx().AgentSettleSession(), a.Host.Tx().SidebarSettleBlockedRunning())
 		return true
 	}
 	if sess.SettledAt != nil {
@@ -209,7 +209,7 @@ func (a *Controller) SettleActiveOrSelectedAndAdvance() bool {
 func (a *Controller) JumpNextAttentionSession() bool {
 	cands := a.rankedAttentionSessions()
 	if len(cands) == 0 {
-		a.Host.QueueToast("info", a.Host.Msg().SidebarNoAttentionToast(), "")
+		a.Host.QueueToast("info", a.Host.Tx().SidebarNoAttentionToast(), "")
 		return true
 	}
 	curID := a.ActiveSidebarSessionID(a.Host.EnsureLayout())
@@ -234,7 +234,7 @@ func (a *Controller) JumpNextAttentionSession() bool {
 // AgentSessionPreviewInfo summarizes in-memory session state and persisted triage metadata
 // for the sidebar hover card, Decision Deck, and menu bar mini-triage strip.
 func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	sess, ok := a.AgentFindSession(sessionID)
 	sv := a.State.Sessions[sessionID]
 	var (
@@ -387,7 +387,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 // settledPreviewStatus names the status a settled session's preview shows
 // based on structured unread and proposed-plan state.
 func (a *Controller) settledPreviewStatus(unread, planReady bool) (kind, title string) {
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	if !unread {
 		return "idle", tx.SidebarPreviewLatestReply()
 	}
@@ -506,7 +506,7 @@ func (a *Controller) AgentQuickSendTurn(sessionID, prompt, engine, model string)
 func (a *Controller) AgentRetrySession(sessionID, engine, model, prompt string) {
 	text := strings.TrimSpace(prompt)
 	if text == "" {
-		text = a.Host.Msg().AgentContinuePrompt()
+		text = a.Host.Tx().AgentContinuePrompt()
 	}
 	a.AgentQuickSendTurn(sessionID, text, engine, model)
 }
@@ -514,7 +514,7 @@ func (a *Controller) AgentRetrySession(sessionID, engine, model, prompt string) 
 // AgentAlternateModelsForSession returns up to 6 distinct alternate engine/model choices for session retry.
 func (a *Controller) AgentAlternateModelsForSession(sess agentproto.Session) []sidebarui.RetryModelOption {
 	sid := kit.AgentSessionServerID(sess)
-	tx := a.Host.Msg()
+	tx := a.Host.Tx()
 	curEng := sess.EffectiveUserSelectionEngine()
 	curModel := strings.TrimSpace(sess.EffectiveUserSelection().Model)
 	seen := make(map[string]bool)

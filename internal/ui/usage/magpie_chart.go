@@ -5,9 +5,11 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -16,39 +18,36 @@ const (
 	magpieValueHeight = float32(18) // the number over the marked bar
 )
 
-// magpieBars moves the bars from the heights they had to the ones they get.
+// magpieBars are the heights of the bars, as shares of the plot. They move from
+// what they were to what they get.
 type magpieBars struct {
-	epoch    int
 	from, to []float32
+	part     *ui.Animated // of the way
 }
 
-// heights are the bars now, as shares of the plot.
-func (b *magpieBars) heights(el ui.Element, want []float32, anim ui.Animation, still bool) []float32 {
-	move := func() []float32 {
-		at := float32(b.epoch)
-		if still {
-			at = el.Jump("bars", at)
-		} else {
-			at = el.AnimateTo("bars", at, anim)
-		}
-		part := max(0, at-float32(b.epoch-1))
-		now := make([]float32, len(b.to))
-		for i, to := range b.to {
-			now[i] = max(0, b.from[i]+(to-b.from[i])*part)
-		}
-		return now
+func (b *magpieBars) heights() []float32 {
+	now, part := make([]float32, len(b.to)), max(0, b.part.Peek())
+	for i, to := range b.to {
+		now[i] = max(0, b.from[i]+(to-b.from[i])*part)
 	}
-	now := move()
+	return now
+}
+
+func (b *magpieBars) turn(want []float32) {
 	if slices.Equal(b.to, want) {
-		return now
+		return
 	}
+	now := b.heights()
 	if len(now) != len(want) {
 		now = make([]float32, len(want)) // another period grows from the ground
 	}
-	el.Jump("bars", float32(b.epoch))
-	b.epoch++
 	b.from, b.to = now, want
-	return move()
+	if kit.MotionContextDisabled() {
+		b.part.Jump(1)
+		return
+	}
+	b.part.Jump(0)
+	b.part.Set(1)
 }
 
 // magpieTicks are the lines of the axis: round numbers from nothing to just
@@ -84,7 +83,7 @@ func magpiePointLabel(tx locales.Messages, bucket kongproto.MagpieBucket, start 
 }
 
 // span is the days a bar covers inside the shown period, false for an hour.
-func (sc *magpieScene) span(i int) (magpieSpan, bool) {
+func (sc magpieScene) span(i int) (magpieSpan, bool) {
 	start := sc.usage.Points[i].Start
 	switch sc.usage.Bucket {
 	case kongproto.MagpieBucketDay:
@@ -97,160 +96,191 @@ func (sc *magpieScene) span(i int) (magpieSpan, bool) {
 	return magpieSpan{}, false
 }
 
-func (s magpieSpan) title(tx locales.Messages) string {
-	if s.since == s.until {
-		return usageFormatDayLabel(s.since, tx)
+func (span magpieSpan) title(tx locales.Messages) string {
+	if span.since == span.until {
+		return usageFormatDayLabel(span.since, tx)
 	}
-	return tx.UsageDateRange(usageFormatDayLabel(s.since, tx), usageFormatDayLabel(s.until, tx))
+	return tx.UsageDateRange(usageFormatDayLabel(span.since, tx), usageFormatDayLabel(span.until, tx))
 }
 
 // pointTitle names a bar in full.
-func (sc *magpieScene) pointTitle(i int) string {
+func (sc magpieScene) pointTitle(i int) string {
 	if span, ok := sc.span(i); ok {
 		return span.title(sc.tx)
 	}
 	return usageFormatDateTimeShort(sc.usage.Points[i].Start, sc.tx)
 }
 
-// renderMagpieChart draws the bars and returns the one under the pointer, or
-// the one a finger left marked, -1 for none.
-func (u *Controller) renderMagpieChart(c *ui.Context, sc *magpieScene, height float32) int {
-	m, p, points := &u.Magpie, sc.p, sc.usage.Points
+// magpieBarNumbers is what the bars are drawn from.
+type magpieBarNumbers struct {
+	points  []kongproto.MagpieUsagePoint
+	bucket  kongproto.MagpieBucket
+	measure magpieMeasure
+}
+
+func (n magpieBarNumbers) same(o magpieBarNumbers) bool {
+	return n.bucket == o.bucket && n.measure == o.measure && slices.Equal(n.points, o.points)
+}
+
+// magpieAxis is what stands around the bars, laid out.
+type magpieAxis struct {
+	ticks  []*ui.TextLayout
+	gutter float32 // left of the bars, for the ticks
+	names  []*ui.TextLayout
+	widest float32 // of the names
+	bars   []float32
+	color  s.Color
+}
+
+func (pg page) magpieAxis(n magpieBarNumbers) magpieAxis {
 	peak := 0.0
-	for _, pt := range points {
-		peak = max(peak, m.measure.of(pt.MagpieTotals))
+	for _, pt := range n.points {
+		peak = max(peak, n.measure.of(pt.MagpieTotals))
 	}
-	counted := m.measure == magpieRequests || m.measure == magpieFailed
+	small := s.Of(s.FontSize(kit.FontCaption))
+	ax := magpieAxis{color: pg.p.Accent}
+	if n.measure == magpieFailed {
+		ax.color = pg.p.Danger
+	}
+	counted := n.measure == magpieRequests || n.measure == magpieFailed
 	ticks := magpieTicks(peak, counted)
-	top := ticks[len(ticks)-1]
-	want := make([]float32, len(points))
-	for i, pt := range points {
-		want[i] = float32(m.measure.of(pt.MagpieTotals) / top)
-	}
-	tickText := make([]string, len(ticks))
-	tickW := make([]float32, len(ticks))
-	gutter := float32(0)
-	for i, v := range ticks {
+	for _, v := range ticks {
+		text := formatChartTick(v, n.measure == magpieCost)
 		if counted {
-			tickText[i] = kongproto.FormatCount(int64(v + 0.5))
-		} else {
-			tickText[i] = formatChartTick(v, m.measure == magpieCost)
+			text = kongproto.FormatCount(int64(v + 0.5))
 		}
-		tickW[i] = usageTextW(c, tickText[i], kit.FontCaption, kit.WeightRegular)
-		gutter = max(gutter, tickW[i])
+		tick := ui.ShapeText(text, small, 0)
+		ax.ticks, ax.gutter = append(ax.ticks, tick), max(ax.gutter, tick.Width)
 	}
-	gutter += 10
+	ax.gutter += 10
+	for _, pt := range n.points {
+		name := ui.ShapeText(magpiePointLabel(pg.tx, n.bucket, pt.Start), small, 0)
+		ax.names, ax.widest = append(ax.names, name), max(ax.widest, name.Width)
+		ax.bars = append(ax.bars, float32(n.measure.of(pt.MagpieTotals)/ticks[len(ticks)-1]))
+	}
+	return ax
+}
 
-	plot := kit.KeepSidewaysDrag(ui.Box(c.Key("usage-magpie-plot"))).Bind(&m.plot).FillWidth().Height(height).
-		Role(ui.RoleImage).Label(sc.title())
-	n := float32(len(points))
-	hover := -1
-	px, _, over := plot.PointerPosition()
-	if width := m.plot.Bounds(c).W - gutter; over && width > 0 && px >= gutter && n > 0 {
-		hover = min(len(points)-1, int((px-gutter)/width*n))
-	}
-	finger := u.host.UsesTouchUI(c)
-	if finger {
-		if hover >= 0 {
-			m.marked = hover + 1
-		} else {
-			hover = min(m.marked, len(points)) - 1
+// magpieChart draws the bars. The one under the mouse, or that a finger left
+// marked, is the one marked tells, -1 for none, which spot has a part in. With
+// grow they come up from the ground.
+func (pg page) magpieChart(scene func() magpieScene, spot *ui.Signal[int], marked func() int, height float32, grow bool) {
+	u, m, p := pg.Controller, &pg.Magpie, pg.p
+	finger := kit.UsesTouchControls()
+	numbers := ui.NewMemoFunc(live.Of(func() magpieBarNumbers {
+		sc := scene()
+		return magpieBarNumbers{sc.usage.Points, sc.usage.Bucket, sc.measure}
+	}), magpieBarNumbers.same)
+	axis := ui.NewMemoFunc(func() magpieAxis { return pg.magpieAxis(numbers.Get()) }, func(_, _ magpieAxis) bool { return false })
+
+	plot := ui.Box().Key("usage-magpie-plot").DragAxis(s.Horizontal).Style(s.Width(s.Fill), s.Height(height)).
+		Role(ui.RoleImage).Label(live.Of(func() string { return scene().title() }))
+	pointed(plot, func(x, _ float32, in bool) {
+		at, n := -1, len(numbers.Peek().points)
+		gutter := axis.Peek().gutter
+		if w := plot.LayoutBounds().W - gutter; in && w > 0 && x >= gutter && n > 0 {
+			at = min(n-1, int((x-gutter)/w*float32(n)))
 		}
+		spot.Set(at)
+		if finger && at >= 0 {
+			m.marked = at + 1
+		}
+	})
+	if !finger {
+		plot.OnClick(func() {
+			if at := marked(); at >= 0 {
+				if span, ok := ui.Untrack(scene).span(at); ok {
+					u.openMagpieSpan(span)
+				}
+			}
+		})
 	}
 
-	anim, still := kit.MotionControlAnim(u.host.MotionMode()), u.host.MotionDisabled(c)
-	heights := m.bars.heights(plot, want, anim, still)
-	dim := float32(0)
-	if hover >= 0 {
-		dim = 1
+	anim := kit.MotionControlAnim(kit.MotionContextMode())
+	bars := &magpieBars{to: axis.Peek().bars, part: ui.NewAnimated(1, anim)}
+	bars.from = bars.to
+	if grow {
+		bars.to = nil
 	}
-	if still {
-		dim = plot.Jump("dim", dim)
-	} else {
-		dim = plot.AnimateTo("dim", dim, anim)
+	dim := kit.Moving(func() float32 { return kit.BoolToFloat(marked() >= 0) }, anim, kit.MotionContextDisabled())
+	ui.WatchFunc(axis.Get, func(ax, _ magpieAxis) {
+		bars.turn(ax.bars)
+		plot.Repaint()
+	}, func(_, _ magpieAxis) bool { return false })
+	type mark struct {
+		at           int
+		title, value string
 	}
-
-	labels := make([]string, len(points))
-	labelW := make([]float32, len(points))
-	widest := float32(0)
-	for i, pt := range points {
-		labels[i] = magpiePointLabel(sc.tx, sc.usage.Bucket, pt.Start)
-		labelW[i] = usageTextW(c, labels[i], kit.FontCaption, kit.WeightRegular)
-		widest = max(widest, labelW[i])
-	}
-	title, value := "", ""
-	var titleW, valueW float32
-	if hover >= 0 {
-		title, value = sc.pointTitle(hover), m.measure.text(sc.tx, points[hover].MagpieTotals)
-		titleW = usageTextW(c, title, kit.FontCaption, kit.WeightRegular)
-		valueW = usageTextW(c, value, kit.FontLabel, kit.WeightRegular)
-	}
-
-	color := p.Accent
-	if m.measure == magpieFailed {
-		color = p.Danger
+	named := ui.NewMemo(live.Of(func() mark {
+		at, sc := marked(), scene()
+		if at < 0 {
+			return mark{at: -1}
+		}
+		return mark{at, sc.pointTitle(at), sc.measure.text(pg.tx, sc.usage.Points[at].MagpieTotals)}
+	}))
+	ui.Watch(named.Get, func(mark, mark) { plot.Repaint() })
+	for _, moving := range []*ui.Animated{bars.part, dim} {
+		ui.Watch(moving.Get, func(float32, float32) { plot.Repaint() })
 	}
 	plot.Draw(func(pt *ui.Painter, r ui.Rect) {
-		x, w := r.X+gutter, r.W-gutter
+		ax, now, heights := axis.Peek(), named.Peek(), bars.heights()
+		x, w := r.X+ax.gutter, r.W-ax.gutter
 		ground := r.Y + r.H - magpieAxisHeight
 		full := ground - r.Y - magpieValueHeight
-		for i := range ticks {
-			y := ground - full*float32(i)/float32(len(ticks)-1)
+		for i, tick := range ax.ticks {
+			y := ground - full*float32(i)/float32(len(ax.ticks)-1)
 			line := p.BorderStrong.Alpha(0.45)
 			if i == 0 {
 				line = p.BorderStrong
 			}
 			pt.Fill(ui.Rect{X: x, Y: y - 0.5, W: w, H: 1}, line, 0)
-			pt.Text(x-10-tickW[i], y-kit.FontCaption*0.68, tickText[i], kit.FontCaption, p.Tertiary)
+			pt.Text(tick, x-10-tick.Width, y-kit.FontCaption*0.68, p.Tertiary)
 		}
+		n := min(len(ax.names), len(heights))
 		if n == 0 {
 			return
 		}
-		slot := w / n
+		slot := w / float32(n)
 		barW := min(slot*0.66, 34)
 		middle := func(i int) float32 { return x + slot*(float32(i)+0.5) }
 		// Names may reach into the card's margin, so they stay under their bar.
 		within := func(at, wide float32) float32 { return max(x-8, min(at-wide/2, x+w+8-wide)) }
 		for i, h := range heights {
-			alpha := 0.92 - 0.60*dim
-			if i == hover {
+			alpha := 0.92 - 0.60*dim.Peek()
+			if i == now.at {
 				alpha = 1
 			}
 			barH := full * min(h, 1)
-			if want[i] > 0 {
+			if ax.bars[i] > 0 {
 				barH = max(barH, 2)
 			}
 			radius := min(3, barW/2, barH)
-			pt.FillRadii(ui.Rect{X: middle(i) - barW/2, Y: ground - barH, W: barW, H: barH},
-				[4]float32{radius, radius, 0, 0}, color.Alpha(alpha))
+			pt.FillRadii(ui.Rect{X: middle(i) - barW/2, Y: ground - barH, W: barW, H: barH}, [4]float32{radius, radius, 0, 0}, ax.color.Alpha(alpha))
+		}
+		dateY := ground + 6
+		var title *ui.TextLayout
+		titleX := float32(0)
+		if now.at >= 0 && now.at < n {
+			title = pt.ShapeText(now.title, s.FontSize(kit.FontCaption), 0)
+			titleX = within(middle(now.at), title.Width)
 		}
 		// The dates count back from the last bar, as many as fit.
-		dateY := ground + 6
-		titleX := float32(0)
-		if hover >= 0 {
-			titleX = within(middle(hover), titleW)
-		}
 		step := 1
-		for float32(step)*slot < widest+16 {
+		for float32(step)*slot < ax.widest+16 {
 			step++
 		}
-		for i := len(points) - 1; i >= 0; i -= step {
-			at := within(middle(i), labelW[i])
-			if hover >= 0 && at < titleX+titleW+10 && at+labelW[i] > titleX-10 {
+		for i := n - 1; i >= 0; i -= step {
+			name := ax.names[i]
+			at := within(middle(i), name.Width)
+			if title != nil && at < titleX+title.Width+10 && at+name.Width > titleX-10 {
 				continue
 			}
-			pt.Text(at, dateY, labels[i], kit.FontCaption, p.Tertiary)
+			pt.Text(name, at, dateY, p.Tertiary)
 		}
-		if hover >= 0 {
-			pt.Text(titleX, dateY, title, kit.FontCaption, p.Text)
-			y := ground - full*min(heights[hover], 1) - magpieValueHeight
-			pt.Text(within(middle(hover), valueW), y, value, kit.FontLabel, p.Text)
+		if title != nil {
+			pt.Text(title, titleX, dateY, p.Text)
+			value := pt.ShapeText(now.value, s.FontSize(kit.FontLabel), 0)
+			pt.Text(value, within(middle(now.at), value.Width), ground-full*min(heights[now.at], 1)-magpieValueHeight, p.Text)
 		}
 	})
-	if hover >= 0 && !finger {
-		if span, ok := sc.span(hover); ok {
-			plot.OnClick(func() { u.openMagpieSpan(span) })
-		}
-	}
-	return hover
 }

@@ -1,11 +1,13 @@
 package settings
 
 import (
-	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -130,136 +132,133 @@ func (s *Controller) setDefaultOpenerFromInput() {
 	}()
 }
 
-func (s *Controller) defaultOpenerSummaryCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	if !s.host.PlatformDesktop() || runtime.GOOS != "darwin" {
+func (s *page) defaultOpenerSummaryCard(p kit.Palette, card style.Color) {
+	if !s.onMac() {
 		return
 	}
-	tx := s.host.Tx(c)
-	kit.SettingsCardGap(c)
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "general-default-opener-row", p, tx.DefaultOpenerTitle(), tx.DefaultOpenerRowDesc(), "", func() {
+	tx := s.host.Tx()
+	kit.SettingsCardGap()
+	kit.SettingsCard(card, func() {
+		kit.SettingsDrillRow("general-default-opener-row", p, tx.DefaultOpenerTitle(), tx.DefaultOpenerRowDesc(), "", func() {
 			s.NavigateSubpage("default_opener")
 			s.refreshDefaultOpenerPresets()
 		})
 	})
 }
 
-func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	s.ensureDefaultOpenerLoaded()
+func (s *page) generalDefaultOpenerSubpage(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	st := &s.DefaultOpener
+	live.Sync(s.ensureDefaultOpenerLoaded)
 
-	kit.SettingsCard(c, card, func() {
-		ui.Row(c).FillWidth().Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.DefaultOpenerIntroTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				ui.Text(c, tx.DefaultOpenerIntroDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(4)
+	kit.SettingsCard(card, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(12, 16), style.Gap(10)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text(tx.DefaultOpenerIntroTitle()).Style(style.FontSize(kit.FontBody), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+				ui.Text(tx.DefaultOpenerIntroDesc()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.MaxLines(4))
 			})
-			kit.SettingsButton(c, "default-opener-refresh", p, tx.DefaultOpenerRefresh()).
-				OnClick(func() { s.refreshDefaultOpenerPresets() })
+			kit.SettingsButton("default-opener-refresh", p, tx.DefaultOpenerRefresh()).OnClick(s.refreshDefaultOpenerPresets)
 		})
 	})
 
-	kit.SettingsHeading(c, p, tx.DefaultOpenerExtLabel())
-	kit.SettingsCard(c, card, func() {
-		ui.Column(c).FillWidth().Padding(12, 16).Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInputBase(c.Key("default-opener-ext-input"), &s.DefaultOpener.ExtInput).
-					Grow(1).MinWidth(0).Height(30).Padding(0, 10, 0, 10).Radius(6).
-					Background(p.Pane).Border(1, p.Border).
-					Font(s.host.MonoFontFamily()).FontSize(kit.FontBody).TextColor(p.Text).
-					Placeholder(tx.DefaultOpenerExtPlaceholder()).PlaceholderColor(p.Tertiary).
-					Label(tx.DefaultOpenerExtLabel()).SingleLine()
-				in.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter {
-						s.inspectDefaultOpenerInput()
-						return true
-					}
-					return false
-				})
-				kit.SettingsButton(c, "default-opener-check", p, tx.DefaultOpenerCheck()).
-					OnClick(func() { s.inspectDefaultOpenerInput() })
-				canApply := s.DefaultOpener.WaitingExt == "" && strings.TrimSpace(s.DefaultOpener.ExtInput) != "" &&
-					(!s.DefaultOpener.HasCurrent || (s.DefaultOpener.Current.CanSetDefault && !s.DefaultOpener.Current.IsKongDefault))
-				kit.SettingsPrimaryButton(c, "default-opener-set", p, tx.DefaultOpenerSetDefault()).
-					Disabled(!canApply).
-					OnClick(func() { s.setDefaultOpenerFromInput() })
+	kit.SettingsHeading(p, tx.DefaultOpenerExtLabel())
+	kit.SettingsCard(card, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(12, 16), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				kit.SettingsTextField("default-opener-ext-input", live.Field(func() *string { return &st.ExtInput }), tx.DefaultOpenerExtLabel(), tx.DefaultOpenerExtPlaceholder(), 0).
+					OnSubmit(s.inspectDefaultOpenerInput).
+					Style(style.Grow(1), style.MinWidth(0), style.Font(s.host.MonoFontFamily()))
+				kit.SettingsButton("default-opener-check", p, tx.DefaultOpenerCheck()).OnClick(s.inspectDefaultOpenerInput)
+				kit.SettingsPrimaryButton("default-opener-set", p, tx.DefaultOpenerSetDefault()).Disabled(live.Of(func() bool {
+					return st.WaitingExt != "" || strings.TrimSpace(st.ExtInput) == "" || st.HasCurrent && (!st.Current.CanSetDefault || st.Current.IsKongDefault)
+				})).OnClick(s.setDefaultOpenerFromInput)
 			})
-			if s.DefaultOpener.HasCurrent {
-				s.renderDefaultOpenerStatusLine(c, p, tx, s.DefaultOpener.Current)
-			}
-			s.renderDefaultOpenerNotice(c, p, tx)
+			live.Show(func() bool { return st.HasCurrent }, func() {
+				live.From(func() FileAssociationStatus { return st.Current }, func(info FileAssociationStatus) { s.defaultOpenerStatusLine(p, tx, info) })
+			})
+			live.From(func() openerRemark { return st.remark(tx) }, func(r openerRemark) {
+				if r.text == "" {
+					return
+				}
+				color := p.Muted
+				if r.wrong {
+					color = p.Danger
+				}
+				ui.Text(r.text).Style(style.FontSize(kit.FontLabel), style.TextColor(color), style.MaxLines(4))
+			})
 		})
 	})
 
-	kit.SettingsHeading(c, p, tx.DefaultOpenerPresetsHeading())
-	kit.SettingsCard(c, card, func() {
+	kit.SettingsHeading(p, tx.DefaultOpenerPresetsHeading())
+	kit.SettingsCard(card, func() {
 		for i, ext := range defaultOpenerPresetExts {
 			if i > 0 {
-				kit.SettingsRule(c, p)
+				kit.SettingsRule(p)
 			}
-			info, ok := s.DefaultOpener.Presets[ext]
-			if !ok {
-				info = FileAssociationStatus{Extension: ext}
-			}
-			s.renderDefaultOpenerPresetRow(c, p, tx, info)
+			s.defaultOpenerPresetRow(p, tx, ext)
 		}
 	})
 }
 
-func (s *Controller) renderDefaultOpenerStatusLine(c *ui.Context, p kit.Palette, tx locales.Messages, info FileAssociationStatus) {
-	statusText := defaultOpenerStatusText(tx, info)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "."+info.Extension).Font(s.host.MonoFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
+func (s *page) defaultOpenerStatusLine(p kit.Palette, tx locales.Messages, info FileAssociationStatus) {
+	mono := style.Font(s.host.MonoFontFamily())
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		ui.Text("."+info.Extension).Style(mono, style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
 		if info.UTI != "" {
-			ui.Text(c, "("+info.UTI+")").Font(s.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text("("+info.UTI+")").Style(mono, style.FontSize(kit.FontCaption), style.TextColor(p.Tertiary), style.SingleLine(true))
 		}
-		ui.Box(c).Grow(1)
-		col := p.Muted
+		ui.Box().Style(style.Grow(1))
+		color := p.Muted
 		if info.IsKongDefault {
-			col = p.Accent
+			color = p.Accent
 		}
-		ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(col).SingleLine().Ellipsis("…")
+		ui.Text(defaultOpenerStatusText(tx, info)).Style(style.FontSize(kit.FontLabel), style.TextColor(color), style.SingleLine(true))
 	})
 	if !info.CanSetDefault {
-		ui.Text(c, tx.DefaultOpenerBundleRequired()).FontSize(kit.FontCaption).TextColor(p.Muted).MaxLines(2)
+		ui.Text(tx.DefaultOpenerBundleRequired()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted), style.MaxLines(2))
 	}
 }
 
-func (s *Controller) renderDefaultOpenerNotice(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.DefaultOpener
-	text, color := "", p.Muted
+// openerRemark is what the page says about the extension that was looked up
+// last.
+type openerRemark struct {
+	text  string
+	wrong bool
+}
+
+func (st *DefaultOpenerState) remark(tx locales.Messages) openerRemark {
 	switch {
 	case st.HasCurrent && st.WaitingExt == st.Current.Extension:
-		text = tx.DefaultOpenerWaiting()
+		return openerRemark{text: tx.DefaultOpenerWaiting()}
 	case st.Notice == defaultOpenerNoticeUnreadable:
-		text, color = tx.DefaultOpenerUnreadable(), p.Danger
+		return openerRemark{tx.DefaultOpenerUnreadable(), true}
 	case st.Notice == defaultOpenerNoticeKept && st.Current.DefaultAppName != "":
-		text = tx.DefaultOpenerKeptFmt(st.Current.DefaultAppName, st.Current.Extension)
+		return openerRemark{text: tx.DefaultOpenerKeptFmt(st.Current.DefaultAppName, st.Current.Extension)}
 	case st.Notice == defaultOpenerNoticeKept:
-		text = tx.DefaultOpenerKeptNoAppFmt(st.Current.Extension)
-	default:
-		return
+		return openerRemark{text: tx.DefaultOpenerKeptNoAppFmt(st.Current.Extension)}
 	}
-	ui.Text(c, text).FontSize(kit.FontLabel).TextColor(color).MaxLines(4)
+	return openerRemark{}
 }
 
-func (s *Controller) renderDefaultOpenerPresetRow(c *ui.Context, p kit.Palette, tx locales.Messages, info FileAssociationStatus) {
-	ext := info.Extension
-	detail := defaultOpenerStatusText(tx, info)
-	if s.DefaultOpener.WaitingExt == ext {
-		detail = tx.DefaultOpenerWaiting()
-	}
-	kit.SettingsRow(c, p, "."+ext, detail, func() {
-		if info.IsKongDefault {
-			ui.Text(c, tx.DefaultOpenerAlreadyDefault()).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine()
-			return
+func (s *page) defaultOpenerPresetRow(p kit.Palette, tx locales.Messages, ext string) {
+	st := &s.DefaultOpener
+	info := live.Of(func() FileAssociationStatus { return st.Presets[ext] })
+	kit.SettingsRow(p, "."+ext, func() string {
+		if st.WaitingExt == ext {
+			return tx.DefaultOpenerWaiting()
 		}
-		kit.SettingsButton(c, "default-opener-preset-"+ext, p, tx.DefaultOpenerSetDefault()).
-			Disabled(!info.CanSetDefault || s.DefaultOpener.WaitingExt != "").
-			OnClick(func() {
-				s.DefaultOpener.ExtInput = ext
-				s.setDefaultOpenerFromInput()
-			})
+		return defaultOpenerStatusText(tx, info())
+	}, func() {
+		ui.Show(func() bool { return info().IsKongDefault }, func() {
+			ui.Text(tx.DefaultOpenerAlreadyDefault()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Accent), style.SingleLine(true))
+		}, func() {
+			kit.SettingsButton("default-opener-preset-"+ext, p, tx.DefaultOpenerSetDefault()).
+				Disabled(live.Of(func() bool { return !info().CanSetDefault || st.WaitingExt != "" })).
+				OnClick(func() {
+					st.ExtInput = ext
+					s.setDefaultOpenerFromInput()
+				})
+		})
 	})
 }
 

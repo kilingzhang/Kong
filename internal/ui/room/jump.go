@@ -7,10 +7,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -27,19 +29,14 @@ const (
 	// one above it, and landsFor how long they all take at most.
 	landStep = 60 * time.Millisecond
 	landsFor = time.Second
-	// maxBackGlides is how many glides the way back takes at most before it
-	// goes to the end at once, and backSettles how long a glide's last bit
-	// takes.
-	maxBackGlides = 3
-	backSettles   = 40 * time.Millisecond
 )
 
-// revealRow finds the row that shows record seq, or the last one before it.
-func revealRow(rows []feedRow, seq int64) int64 {
+// revealRow finds the line that shows record seq, or the last one before it.
+func revealRow(lines []line, seq int64) int64 {
 	at := int64(0)
-	for _, r := range rows {
-		if r.seq <= seq && r.seq > at {
-			at = r.seq
+	for _, l := range lines {
+		if l.key <= seq && l.key > at {
+			at = l.key
 		}
 	}
 	return at
@@ -48,41 +45,24 @@ func revealRow(rows []feedRow, seq int64) int64 {
 // show takes the conversation to record seq: it scrolls to the record's row
 // and lights it for a moment.
 func (v *view) show(seq int64) {
-	rows := v.shown(v.rows())
-	at := revealRow(rows, seq)
-	i := slices.IndexFunc(rows, func(r feedRow) bool { return r.seq == at })
-	if i < 0 {
+	lines, f := v.lines(), &v.st.feed
+	at := revealRow(lines, seq)
+	i := slices.IndexFunc(lines, func(l line) bool { return l.key == at })
+	if i < 0 || f.list == nil {
 		return
 	}
-	f := &v.st.feed
-	f.reveal, f.revealAt = at, v.now
-	align := ui.Center
-	if utf8.RuneCountInString(rows[i].text) > 400 {
+	f.reveal, f.revealAt = at, v.now()
+	align := style.Center
+	if utf8.RuneCountInString(lines[i].row.text) > 400 {
 		// A long message reads from its start.
-		align = ui.Start
+		align = style.Start
 	}
-	// The line that leads to what was said before stands over the rows.
-	f.list.ScrollTo(i+1, align)
+	f.list.ScrollTo(i, align)
 	v.st.shown.tasks = false
-	if !v.beside {
+	if !v.beside() {
 		// The details lie over the conversation: out of the way.
 		v.st.shown.details = false
 	}
-}
-
-// lit reports whether r is the row the person was taken to, and still lit.
-func (v *view) lit(c *ui.Context, r feedRow) bool {
-	f := &v.st.feed
-	if f.reveal != r.seq {
-		return false
-	}
-	left := revealFor - v.now.Sub(f.revealAt)
-	if left <= 0 {
-		f.reveal = 0
-		return false
-	}
-	c.After(left)
-	return true
 }
 
 // ShowRecord has the pane that shows roomKey go to the record find picks, once
@@ -168,66 +148,35 @@ func unseen(records []agentproto.RoomRecord, since int64) int {
 	return n
 }
 
-// jumpPill floats over a conversation scrolled away from its end: it says how
-// much came in since, and goes back there.
-func (v *view) jumpPill(c *ui.Context) {
-	p, tx, f := v.p, v.tx, &v.st.feed
-	if f.list.AtEnd() || f.scroll.MaxY-f.scroll.Y <= awayFromEnd {
-		return
-	}
-	size := kit.WorkspaceControlSize(c, 32)
-	n := unseen(v.e.Records, f.seen)
-	btn := ui.ButtonBase(c.Key("room-jump-"+v.args.BlockID)).Absolute().Bottom(10).LeftPercent(50).TranslatePercent(-50, 0).ZIndex(6).
-		Height(size).MinWidth(size).Radius(size/2).Padding(0, 9).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Label(tx.AgentJumpToLatest())
-	btn.KeepFocus()
-	kit.ApplyPillSurfaceSolid(btn, c, p, size/2, btn.Hovered(), btn.Pressed(), v.ctrl.host.Material() == 0)
-	kit.ApplyTouchPressScale(c, btn, .94, v.still(c))
-	btn.Children(func() {
-		if n > 0 {
-			ui.Text(c, tx.RoomNewMessagesFmt(n)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		}
-		ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
-			kit.AgentChevronRight.StandardView(c, p.Text)
+// jumpPill floats over a conversation in wrap that is scrolled away from its end:
+// it says how much came in since, and goes back there.
+func (v *view) jumpPill(wrap ui.Element) {
+	p, tx, f, size := v.p, v.tx, &v.st.feed, kit.WorkspaceControlSize(32)
+	room := wrap.Size()
+	ui.Show(func() bool {
+		// A sliver of conversation has no place for the button.
+		return !f.list.AtEnd() && f.scroll.MaxY()-f.scroll.Y() > awayFromEnd && room.Get().Height >= jumpNeeds
+	}, func() {
+		n := live.Of(func() int { return unseen(v.e().Records, f.seen.Get()) })
+		btn := ui.ButtonBase().Key("room-jump-"+v.args.BlockID).Style(style.Position(style.Absolute), style.Bottom(10), style.Left(style.Percent(50)), style.ZIndex(6), style.Height(size), style.MinWidth(size), style.Padding(0, 9), style.Gap(6), style.Align(style.Center), style.Justify(style.Center), style.TranslatePercent(-50, 0)).
+			Label(tx.AgentJumpToLatest())
+		btn.KeepFocus()
+		kit.ApplyPillSurfaceSolid(btn, p, size/2, btn)
+		kit.ApplyTouchPressScale(btn, .94, v.still())
+		btn.Children(func() {
+			live.Show(func() bool { return n() > 0 }, func() {
+				ui.Text(live.Of(func() string { return tx.RoomNewMessagesFmt(n()) })).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text), style.SingleLine(true))
+			})
+			ui.Box().Style(style.Width(15), style.Height(15), style.Align(style.Center), style.Justify(style.Center), style.Rotate(90)).Children(func() {
+				kit.AgentChevronRight.StandardView(p.Text)
+			})
+		})
+		btn.OnClick(func() {
+			if v.still() {
+				f.list.ScrollToEnd()
+				return
+			}
+			f.list.ScrollTo(len(v.lines())-1, style.End, kit.MotionDisclosureAnimForMode(kit.MotionContextMode()))
 		})
 	})
-	btn.OnClick(func() {
-		if v.still(c) {
-			f.list.ScrollToEnd()
-			return
-		}
-		f.back = maxBackGlides
-		v.glideBack(c)
-	})
-}
-
-// glideBack glides toward the end of the conversation. The height of messages
-// not drawn yet is a guess, so the end may have moved when the glide lands:
-// backLands goes on from there.
-func (v *view) glideBack(c *ui.Context) {
-	f := &v.st.feed
-	anim := kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c))
-	f.back--
-	f.backAt = c.Now().Add(anim.Spring.Duration + backSettles)
-	f.scroll.ScrollTo(0, math.MaxFloat32, anim)
-}
-
-// backLands sees to it that the way back ends at the end.
-func (v *view) backLands(c *ui.Context) {
-	f := &v.st.feed
-	if f.backAt.IsZero() {
-		return
-	}
-	if left := f.backAt.Sub(c.Now()); left > 0 {
-		c.After(left)
-		return
-	}
-	f.backAt = time.Time{}
-	switch {
-	case f.list.AtEnd():
-	case f.back > 0:
-		v.glideBack(c)
-		c.After(f.backAt.Sub(c.Now()))
-	default:
-		f.list.ScrollToEnd()
-	}
 }

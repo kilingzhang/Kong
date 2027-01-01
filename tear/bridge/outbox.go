@@ -19,8 +19,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/ui/chat/outbox"
 	"kong/internal/ui/kit"
-
-	"github.com/egoist/mygo/ui"
 )
 
 const obOutboxFile = "mobile-outbox.json"
@@ -165,14 +163,10 @@ func (h *obHost) FormatError(err error) string {
 	}
 	return "formatted: " + err.Error()
 }
-func (h *obHost) ContentFontSize() float32                      { return 13 }
-func (h *obHost) ProseLineHeight() float32                      { return 1.5 }
-func (h *obHost) MotionDisabled(*ui.Context) bool               { return false }
-func (h *obHost) TouchControlSize(*ui.Context, float32) float32 { return 0 }
-func (h *obHost) TouchHapticLight(*ui.Context)                  {}
-func (h *obHost) TouchHapticSelection(*ui.Context)              {}
-func (h *obHost) IsAudioPath(string) bool                       { return false }
-func (h *obHost) FileIcon(string) kit.IconRef                   { return kit.IconRef{} }
+func (h *obHost) ContentFontSize() float32    { return 13 }
+func (h *obHost) ProseLineHeight() float32    { return 1.5 }
+func (h *obHost) IsAudioPath(string) bool     { return false }
+func (h *obHost) FileIcon(string) kit.IconRef { return kit.IconRef{} }
 func (h *obHost) OptimisticMediaLabel(string, []agentproto.MediaInput, []string) string {
 	return ""
 }

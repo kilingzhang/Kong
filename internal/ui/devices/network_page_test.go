@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // networkJargon is the words of docs/specs/devices.md 3.1 that only
@@ -156,13 +158,16 @@ func TestNetworkPageChecksTheNetwork(t *testing.T) {
 	h.localSnap.Status.StartedAt = time.Now().Add(-3 * time.Hour)
 	tx := h.Msg()
 	renderTheme := ui.LightTheme()
-	tt := ui.NewTester(func(c *ui.Context) {
-		*c.Theme() = *renderTheme
-		p := kit.Colors(c.Theme().Dark)
-		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("network-test-scroll")).Fill().Background(bg).Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				d.RenderDevicesSettings(c, p, card)
+	tt := ui.NewTester(func() {
+		live.From(func() *ui.Theme { return renderTheme }, func(theme *ui.Theme) {
+			c := ui.Current()
+			*c.Theme() = *theme
+			p := kit.Colors(c.Theme().Dark)
+			bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+			ui.ScrollView().Key("network-test-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+					d.showSettings(p, card)
+				})
 			})
 		})
 	}, 760, 1500)
@@ -270,12 +275,13 @@ func TestNetworkPageOnAPhone(t *testing.T) {
 	h.subpage = networkPage
 	d := New(h)
 	tx := h.Msg()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("network-phone-scroll")).Fill().Background(bg).Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				d.RenderDevicesSettings(c, p, card)
+		ui.ScrollView().Key("network-phone-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+				d.showSettings(p, card)
 			})
 		})
 	}, 390, 1100)
@@ -318,12 +324,15 @@ func TestNetworkThisPhonePinsAComputer(t *testing.T) {
 		h.subpage = networkPage
 		d := New(h)
 		tx := h.Msg()
-		tt := ui.NewTester(func(c *ui.Context) {
-			p := kit.Colors(c.Theme().Dark)
-			bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-			ui.Scroll(c.Key("network-phone-scroll")).Fill().Background(bg).Children(func() {
-				ui.Column(c).FillWidth().Padding(16).Children(func() {
-					d.RenderDevicesSettings(c, p, card)
+		tt := ui.NewTester(func() {
+			kit.InLook(nil, func() {
+				c := ui.Current()
+				p := kit.Colors(c.Theme().Dark)
+				bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+				ui.ScrollView().Key("network-phone-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+						d.showSettings(p, card)
+					})
 				})
 			})
 		}, 390, 1100)
@@ -345,7 +354,7 @@ func TestNetworkThisPhonePinsAComputer(t *testing.T) {
 		assertNoNetworkJargon(t, tt.Texts())
 		saveDeviceRender(t, tt, "network-this-iphone-"+tc.loc)
 
-		tt.ClickAt(pick.Bounds.X+pick.Bounds.W/2, pick.Bounds.Y+pick.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: pick.Bounds.X + pick.Bounds.W/2, Y: pick.Bounds.Y + pick.Bounds.H/2})
 		tt.Advance(time.Second)
 		saveDeviceRender(t, tt, "network-this-iphone-pick-"+tc.loc)
 		if err := tt.Click("Mac mini"); err != nil {

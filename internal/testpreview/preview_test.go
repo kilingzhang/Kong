@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -93,14 +94,16 @@ func TestFrameTransportAndReceipts(t *testing.T) {
 
 func TestPreviewPreservesAnimationClockAndClickValidation(t *testing.T) {
 	type state struct {
-		target, value float32
-		clicks        int
+		target ui.Signal[float32]
+		value  *ui.Animated
+		clicks int
 	}
-	view := func(s *state) func(*ui.Context) {
-		return func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() {
-				s.value = ui.Box(c.Key("motion")).AnimateTo("x", s.target, ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut})
-				ui.Button(c, "Increment").OnClick(func() { s.clicks++ })
+	view := func(s *state) func() {
+		return func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				s.value = ui.AnimateTo(s.target.Get, ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut})
+				ui.Box().Style(style.Height(4), style.Dynamic(func() style.Attr { return style.Width(100 * s.value.Get()) }))
+				ui.Button("Increment").OnClick(func() { s.clicks++ })
 			})
 		}
 	}
@@ -110,14 +113,14 @@ func TestPreviewPreservesAnimationClockAndClickValidation(t *testing.T) {
 	preview := &Tester{Tester: ui.NewTester(view(b), 320, 200), t: t, live: true,
 		sink: func(*image.RGBA, frame, time.Duration) error { frames++; return nil }}
 	for _, duration := range []time.Duration{45 * time.Millisecond, 60 * time.Millisecond, time.Second} {
-		a.target, b.target = 1-a.target, 1-b.target
+		a.target.Set(1 - a.target.Peek())
+		b.target.Set(1 - b.target.Peek())
 		plain.Frame()
 		preview.Frame()
-		start := preview.Now()
 		plain.Advance(duration)
 		preview.Advance(duration)
-		if preview.Now().Sub(start) != duration || a.value != b.value {
-			t.Fatalf("sampling changed virtual time or animation: %v vs %v", a.value, b.value)
+		if !preview.Now().Equal(plain.Now()) || a.value.Peek() != b.value.Peek() {
+			t.Fatalf("sampling changed virtual time or animation: %v vs %v", a.value.Peek(), b.value.Peek())
 		}
 	}
 	if frames < 60 {

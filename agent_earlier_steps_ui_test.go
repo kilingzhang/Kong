@@ -46,7 +46,7 @@ func TestEarlierStepsLoadAsThePersonScrollsUp(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	for range 3 {
@@ -102,15 +102,14 @@ func TestEarlierStepsLoadAsThePersonScrollsUp(t *testing.T) {
 	}
 
 	sv.Disclosures.WorkedFor = map[string]bool{"t1": true}
-	sv.Disclosures.DisclosureExpandSeq++
 	sv.ContentSeq++
 	settle()
 	if calls.Load() != 1 {
 		t.Fatalf("opening the steps loaded %d times before scrolling", calls.Load()-1)
 	}
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
-	pv.Creating.PinnedBottom, pv.Scroll.Y = true, 1e9
+	pv.OpenAtNewest()
 	settle()
 	if calls.Load() != 1 {
 		t.Fatalf("at the bottom it loaded %d times", calls.Load()-1)
@@ -126,23 +125,23 @@ func TestEarlierStepsLoadAsThePersonScrollsUp(t *testing.T) {
 	}
 
 	for i := 0; i < 160 && calls.Load() == 1; i++ {
-		tt.Wheel(cx, cy, 0, -200)
+		tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -200, false, 0)
 		settle()
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("scrolling up to the row loaded %d times, want 1", calls.Load()-1)
 	}
 	settle()
-	if pv.Scroll.Y < 200 {
-		t.Errorf("the view did not hold its place: y=%.0f", pv.Scroll.Y)
+	if pv.Scroll.Y() < 200 {
+		t.Errorf("the view did not hold its place: y=%.0f", pv.Scroll.Y())
 	}
 
 	for i := 0; i < 400 && sv.OlderPull.EarlierSteps["t1"] != nil; i++ {
-		tt.Wheel(cx, cy, 0, -200)
+		tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -200, false, 0)
 		settle()
 	}
 	for range 30 {
-		tt.Wheel(cx, cy, 0, -2000)
+		tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -2000, false, 0)
 		settle()
 	}
 	var got []string

@@ -1,17 +1,38 @@
 package sidebar
 
 import (
-	"kong/internal/agentproto"
 	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/locales"
-
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
+// ProjectPickerProps describe a picker of projects.
+type ProjectPickerProps struct {
+	// KeyID names the picker among others, and SheetTitle says what it is on a
+	// phone.
+	KeyID, SheetTitle string
+	Open              *ui.Signal[bool]
+	// CurrentProjID is the project there is now.
+	CurrentProjID func() string
+	// Pick takes the ID of the project the user picked, kit.PickNewProject or
+	// kit.PickRemoteProject.
+	Pick func(value string)
+	// Place is where it stands beside its anchor on a computer: below it when not
+	// set.
+	Place ui.Placement
+	// OnRunElsewhere, when set, adds Run on Another Device… under the projects.
+	// The picker closes before it runs.
+	OnRunElsewhere func()
+}
+
+// agentProjectPickerHost is a computer with its projects.
 type agentProjectPickerHost struct {
 	id            string
 	label         string
@@ -20,767 +41,465 @@ type agentProjectPickerHost struct {
 	projects      []agentproto.Project
 }
 
-type agentProjectPickerStateKey struct {
-	keyID string
-}
-
-type projectPickerCache struct {
-	hostsValid bool
-	idxRev     uint64
-	idxMut     uint64
-	gwRev      uint64
-	localConn  bool
-	isDesktop  bool
-	hosts      []agentProjectPickerHost
-	total      int
-
-	widthValid bool
-	widthLoc   string
-	railW      float32
-	rightW     float32
-
-	listScroll ui.ScrollState
-	lastViewH  float32
-}
-
+// agentProjectPickerState is what a picker shows.
 type agentProjectPickerState struct {
-	query            string
-	scopeServerID    string
-	highlightIdx     int
-	shownKey         string
-	wasOpen          bool
-	pendingFocus     bool
-	scrolledToActive bool
+	open  bool
+	query string
+	// scopeServerID is the computer whose projects show, empty for the recent
+	// ones of all.
+	scopeServerID string
+	highlightIdx  int // of the row that the keys are on, -1 for none
+	pendingFocus  bool
 	// used is when each project was last used, taken when the picker opens so
 	// that no row moves under the pointer.
-	used      map[string]int64
-	usedTotal int
+	used map[string]int64
 	// kept are the projects pinned or unpinned since the picker opened. They
 	// stay listed until it closes, so an unpinned one can be pinned again.
-	kept  map[string]bool
-	cache projectPickerCache
+	kept map[string]bool
+
+	hosts     []agentProjectPickerHost
+	total     int // projects of all
+	multiHost bool
+	rows      []projectPickerRow
+
+	// names is what railW and rightW are measured for: how wide the computers
+	// and the projects are.
+	names         []string
+	railW, rightW float32
 }
 
 // showDevice lists the projects of one device, or with no device the recent
 // ones, as the picker opens.
 func (st *agentProjectPickerState) showDevice(serverID string) {
 	st.scopeServerID = serverID
-	st.query = ""
-	st.highlightIdx = -1
-	st.shownKey = ""
+	st.search("")
 }
 
-type projectPickerRenderCtx struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         kit.AgentTones
-	surf          kit.AgentSurfaceSpec
-	tx            locales.Messages
-	props         ProjectPickerProps
-	st            *agentProjectPickerState
-	hosts         []agentProjectPickerHost
-	rows          []projectPickerRow
-	totalProjects int
-	multiHost     bool
-	activeSID     string
-	disableMotion bool
-	sheet         bool
-	listViewH     float32
-	listGap       float32
-}
-
-func (s *Controller) collectProjectPickerHostsCached(tx locales.Messages, st *agentProjectPickerState) ([]agentProjectPickerHost, int) {
-	idxRev := s.h.IndexRevision()
-	idxMut := s.h.IndexMutationSeq()
-	gwRev := s.h.GatewayStateRev()
-	localConn := s.h.LocalServerConnected()
-	isDesktop := s.h.IsDesktopPlatform()
-	pc := &st.cache
-	if pc.hostsValid &&
-		pc.idxRev == idxRev && pc.idxMut == idxMut && pc.gwRev == gwRev &&
-		pc.localConn == localConn && pc.isDesktop == isDesktop {
-		return pc.hosts, pc.total
+func (st *agentProjectPickerState) search(query string) {
+	st.query, st.highlightIdx = query, -1
+	if strings.TrimSpace(query) != "" {
+		st.highlightIdx = 0
 	}
-	hosts, total := s.collectProjectPickerHosts(tx)
-	pc.hostsValid = true
-	pc.idxRev = idxRev
-	pc.idxMut = idxMut
-	pc.gwRev = gwRev
-	pc.localConn = localConn
-	pc.isDesktop = isDesktop
-	pc.hosts = hosts
-	pc.total = total
-	pc.widthValid = false
-	return hosts, total
 }
 
-func (s *Controller) collectProjectPickerHosts(tx locales.Messages) ([]agentProjectPickerHost, int) {
-	allProjs := s.h.FilteredProjects("")
+func (st *agentProjectPickerState) searching() bool { return strings.TrimSpace(st.query) != "" }
 
-	buckets := make(map[string]*agentProjectPickerHost)
-	remotes := s.h.RemoteHosts()
-	remoteByID := make(map[string]RemoteHostInfo, len(remotes))
-	for _, r := range remotes {
-		remoteByID[r.ID] = r
+// host is the computer whose projects show.
+func (st *agentProjectPickerState) host() (agentProjectPickerHost, bool) {
+	if i := slices.IndexFunc(st.hosts, func(h agentProjectPickerHost) bool { return h.id == st.scopeServerID }); i >= 0 {
+		return st.hosts[i], true
 	}
-	order := make([]string, 0, 8)
-	ensureBucket := func(sid string) *agentProjectPickerHost {
-		if b, ok := buckets[sid]; ok {
-			return b
+	return agentProjectPickerHost{}, false
+}
+
+func (ctl *Controller) collectProjectPickerHosts(tx locales.Messages) ([]agentProjectPickerHost, int) {
+	remotes := ctl.h.RemoteHosts()
+	var hosts []agentProjectPickerHost
+	of := func(sid string) *agentProjectPickerHost {
+		if i := slices.IndexFunc(hosts, func(h agentProjectPickerHost) bool { return h.id == sid }); i >= 0 {
+			return &hosts[i]
 		}
-		label := ""
-		if rec, ok := remoteByID[sid]; ok && sid != kit.LocalServerID {
-			label = kit.FirstDisplayHostLabel(rec.Label)
-		}
-		if label == "" {
-			label = s.deviceName(tx, sid)
-		}
-		b := &agentProjectPickerHost{
-			id:    sid,
-			label: label,
-		}
+		h := agentProjectPickerHost{id: sid}
 		if sid == kit.LocalServerID {
-			b.connected = s.h.IsDesktopPlatform() || s.h.LocalServerConnected()
-			b.canOpenFolder = s.h.IsDesktopPlatform()
-		} else if rc, ok := remoteByID[sid]; ok {
-			b.connected = rc.Connected
-			b.canOpenFolder = rc.Connected
+			h.canOpenFolder = ctl.h.IsDesktopPlatform()
+			h.connected = h.canOpenFolder || ctl.h.LocalServerConnected()
+		} else if i := slices.IndexFunc(remotes, func(r RemoteHostInfo) bool { return r.ID == sid }); i >= 0 {
+			h.label = kit.FirstDisplayHostLabel(remotes[i].Label)
+			h.connected, h.canOpenFolder = remotes[i].Connected, remotes[i].Connected
 		}
-		buckets[sid] = b
-		order = append(order, sid)
-		return b
+		if h.label == "" {
+			h.label = ctl.deviceName(tx, sid)
+		}
+		hosts = append(hosts, h)
+		return &hosts[len(hosts)-1]
 	}
-
-	ensureBucket(kit.LocalServerID)
+	of(kit.LocalServerID)
 	for _, rec := range remotes {
-		if rec.Disabled {
-			continue
+		if !rec.Disabled {
+			of(rec.ID)
 		}
-		ensureBucket(rec.ID)
 	}
-	for _, proj := range allProjs {
+	total := 0
+	for _, proj := range ctl.h.FilteredProjects("") {
 		sid := kit.LocalServerID
 		if proj.ID != agentproto.CreationVirtualProjectID {
 			sid, _ = kit.SplitServerEntityID(proj.ID)
 		}
-		b := ensureBucket(sid)
-		b.projects = append(b.projects, proj)
+		h := of(sid)
+		h.projects = append(h.projects, proj)
+		total++
 	}
-
-	hosts := make([]agentProjectPickerHost, 0, len(order))
-	total := 0
-	for _, sid := range order {
-		b := buckets[sid]
-		if len(b.projects) == 0 && !b.connected && sid != kit.LocalServerID {
-			continue
-		}
-		if sid == kit.LocalServerID && len(b.projects) == 0 && !s.h.IsDesktopPlatform() && !b.connected {
-			continue
-		}
-		hosts = append(hosts, *b)
-		total += len(b.projects)
-	}
-	return hosts, total
+	return slices.DeleteFunc(hosts, func(h agentProjectPickerHost) bool { return len(h.projects) == 0 && !h.connected }), total
 }
 
-func projectPickerFooterAction(tx locales.Messages, hosts []agentProjectPickerHost, scopeSID string, isDesktop bool) (label, value string, connected bool, hostLabel string) {
-	if scopeSID == "" || scopeSID == kit.LocalServerID {
-		if isDesktop {
-			return tx.ChatOpenFolder(), "__add_project__", true, ""
-		}
-		for _, h := range hosts {
-			if h.canOpenFolder {
-				if h.id == kit.LocalServerID {
-					return tx.ChatOpenFolder(), "__add_project__", true, h.label
-				}
-				return tx.RemoteOpenFolderOnHost(h.label), "__add_remote_project__:" + h.id, true, h.label
-			}
-		}
-		return "", "", false, ""
+// projectPickerFooterAction is what opens a folder on the device in view: its
+// label and the value it picks. Without one, offline names the device that is
+// not there.
+func projectPickerFooterAction(tx locales.Messages, hosts []agentProjectPickerHost, scopeSID string, isDesktop bool) (label, value, offline string) {
+	open := func(h agentProjectPickerHost) (string, string, string) {
+		return tx.RemoteOpenFolderOnHost(h.label), kit.PickRemoteProject + h.id, ""
+	}
+	local := scopeSID == "" || scopeSID == kit.LocalServerID
+	if local && isDesktop {
+		return tx.ChatOpenFolder(), kit.PickNewProject, ""
 	}
 	for _, h := range hosts {
-		if h.id == scopeSID {
-			if h.canOpenFolder {
-				return tx.RemoteOpenFolderOnHost(h.label), "__add_remote_project__:" + h.id, true, h.label
-			}
-			return "", "", false, h.label
+		switch {
+		case !local && h.id != scopeSID:
+		case h.canOpenFolder:
+			return open(h)
+		case !local:
+			return "", "", h.label
 		}
 	}
-	return "", "", false, ""
+	return "", "", ""
 }
 
-func (s *Controller) RenderProjectPickerPopover(
-	c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	anchor ui.Element, props ProjectPickerProps,
-) {
-	if props.Open == nil {
+// projectPicker draws a picker while it is open.
+type projectPicker struct {
+	*pen
+	ProjectPickerProps
+	tones kit.AgentTones
+	st    *agentProjectPickerState
+	sheet bool // from the bottom of a phone
+}
+
+// follow keeps what a picker shows in step with the projects.
+func (v *projectPicker) follow() {
+	ctl, st := v.ctl, v.st
+	hosts, total := ctl.collectProjectPickerHosts(v.tx)
+	if st.used == nil || st.total != total {
+		st.used = projectPickerUse(ctl.h.ProjectUsedAt(), ctl.h.IndexSessions(), ctl.h.IndexArchivedSessions())
+	}
+	st.hosts, st.total, st.multiHost = hosts, total, ctl.h.HasRemoteHosts() && len(hosts) > 1
+	if _, there := st.host(); !there || !st.multiHost {
+		st.scopeServerID = ""
+	}
+	st.rows = projectPickerRows(v.tx, hosts, st, st.multiHost, v.CurrentProjID(), st.query)
+	st.highlightIdx = min(st.highlightIdx, len(st.rows)-1)
+	if !v.sheet {
+		v.measure()
+	}
+}
+
+// measure tells how wide the names in a picker are.
+func (v *projectPicker) measure() {
+	st, tx := v.st, v.tx
+	var names []string
+	for _, h := range st.hosts {
+		names = append(names, h.label, strconv.Itoa(len(h.projects)))
+		for _, proj := range h.projects {
+			names = append(names, kit.ProjectDisplayName(tx, proj))
+		}
+	}
+	if st.names != nil && slices.Equal(names, st.names) {
 		return
 	}
-	st := ui.Local(c.Root(), agentProjectPickerStateKey{props.KeyID}, func() agentProjectPickerState {
-		return agentProjectPickerState{highlightIdx: -1}
-	})
-	if !*props.Open {
-		st.wasOpen = false
-		st.scrolledToActive = false
-		if !kit.PhoneSheetShown(c, props.KeyID) {
-			return
-		}
-	} else if !st.wasOpen {
-		st.wasOpen = true
-		st.showDevice("")
-		st.used, st.kept = nil, nil
-		st.pendingFocus = true
-		st.scrolledToActive = false
+	st.names = names
+	wide := func(text string, size float32, weight int) float32 {
+		return ui.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(s.Weight(weight))), 0).Width
 	}
-
-	surf := s.h.AgentSurfaces(t, p)
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: props.KeyID, Open: props.Open, Title: props.SheetTitle, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: props.OnOpenSheet}, func(panel ui.Element, sheet bool) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() { *props.Open = false })
-		hosts, total := s.collectProjectPickerHostsCached(tx, st)
-		if st.used == nil || st.usedTotal != total {
-			st.used = projectPickerUse(s.h.ProjectUsedAt(), s.h.IndexSessions(), s.h.IndexArchivedSessions())
-			st.usedTotal = total
-		}
-		multiHost := s.h.HasRemoteHosts() && len(hosts) > 1
-		if st.scopeServerID != "" && (!multiHost || !slices.ContainsFunc(hosts, func(h agentProjectPickerHost) bool { return h.id == st.scopeServerID })) {
-			st.scopeServerID = ""
-		}
-		rows := projectPickerRows(tx, hosts, st, multiHost, props.CurrentProjID, st.query)
-		st.highlightIdx = min(st.highlightIdx, len(rows)-1)
-		activeSID := ""
-		if props.CurrentProjID != "" {
-			if props.CurrentProjID == agentproto.CreationVirtualProjectID {
-				activeSID = kit.LocalServerID
-			} else {
-				activeSID, _ = kit.SplitServerEntityID(props.CurrentProjID)
-			}
-		}
-
-		fc := &projectPickerRenderCtx{
-			t:             t,
-			p:             p,
-			tones:         tones,
-			surf:          surf,
-			tx:            tx,
-			props:         props,
-			st:            st,
-			hosts:         hosts,
-			rows:          rows,
-			totalProjects: total,
-			multiHost:     multiHost,
-			activeSID:     activeSID,
-			disableMotion: kit.MotionDisabled(s.h.Motion(), c),
-			sheet:         sheet,
-		}
-
-		if sheet {
-			s.renderProjectPickerMobileSheet(c, fc)
-			return
-		}
-		winW, _ := c.Size()
-		if fc.multiHost && winW >= 460 {
-			s.renderProjectPickerDesktopSplit(c, fc, anchor, panel)
-			return
-		}
-		s.renderProjectPickerDesktopSingle(c, fc, anchor, panel)
-	})
-}
-
-func (s *Controller) selectProjectPickerValue(c *ui.Context, fc *projectPickerRenderCtx, value string) {
-	s.h.TouchHapticSelection(c)
-	if fc.props.Selected != nil {
-		*fc.props.Selected = value
-	}
-	*fc.props.Open = false
-	c.Invalidate()
-}
-
-func (s *Controller) configureProjectPickerDesktopPanel(fc *projectPickerRenderCtx, anchor, panel ui.Element, width, maxH, radius float32, rowLayout bool) {
-	attachFrom, attachTo := fc.props.AttachFrom, fc.props.AttachTo
-	if attachFrom == 0 && attachTo == 0 {
-		attachFrom, attachTo = ui.AnchorBottomStart, ui.AnchorTopStart
-	}
-	if rowLayout {
-		panel.Row().AlignItems(ui.Stretch).Clip()
-	} else {
-		panel.Column().Clip()
-	}
-	if attachFrom == ui.AnchorTopStart {
-		panel.Margin(0, 0, 6, 0)
-	} else {
-		panel.Margin(6, 0, 0, 0)
-	}
-	panel.Width(width).MaxWidthPercent(95).MaxHeight(maxH).Padding(0).Gap(0).Radius(radius).
-		Background(fc.surf.PopoverBg).Border(1, fc.surf.PopoverBorder).AttachEdgeMargin(10).
-		AttachTo(anchor, attachFrom, attachTo).
-		Label(fc.tx.PaletteSectionProjects())
-	if fc.t.Dark {
-		panel.Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.44))
-	} else {
-		panel.Shadow(0, 10, 28, -2, ui.RGBA(15, 15, 22, 0.14))
-	}
-}
-
-func (s *Controller) measureProjectPickerWidths(c *ui.Context, fc *projectPickerRenderCtx) (railW, rightW float32) {
-	loc := s.h.EffectiveLocale(c)
-	pc := &fc.st.cache
-	if pc.widthValid && pc.widthLoc == loc {
-		return pc.railW, pc.rightW
-	}
-	tx := fc.tx
-	railW = 136
-	measureRail := func(lbl string) {
-		if lbl == "" {
-			return
-		}
-		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: kit.FontLabel, Weight: kit.WeightStrong})
-		if need := w + 76; need > railW {
-			railW = need
-		}
-	}
-	measureRail(tx.ProjectPickerRecent())
-	for _, h := range fc.hosts {
-		measureRail(h.label)
-	}
-	if railW > 174 {
-		railW = 174
-	}
-
-	rightW = 248
-	for _, h := range fc.hosts {
-		deviceW := float32(0)
-		if fc.multiHost {
-			w, _ := c.MeasureText(0, ui.Span{Text: h.label, Size: kit.FontCaption})
-			deviceW = min(w, projectPickerDeviceMaxW) + 8
+	rail, right := max(136, wide(tx.ProjectPickerRecent(), kit.FontLabel, kit.WeightStrong)+76), float32(248)
+	for _, h := range st.hosts {
+		rail = max(rail, wide(h.label, kit.FontLabel, kit.WeightStrong)+76)
+		device := float32(0)
+		if st.multiHost {
+			device = min(wide(h.label, kit.FontCaption, kit.WeightRegular), projectPickerDeviceMaxW) + 8
 		}
 		for _, proj := range h.projects {
-			w, _ := c.MeasureText(0, ui.Span{Text: kit.ProjectDisplayName(tx, proj), Size: kit.FontBody, Weight: kit.WeightStrong})
-			rightW = max(rightW, w+deviceW+88)
+			right = max(right, wide(kit.ProjectDisplayName(tx, proj), kit.FontBody, kit.WeightStrong)+device+88)
 		}
 		// Every device's footer counts, so the picker keeps its width when
 		// one is picked.
-		if lbl, _, ok, _ := projectPickerFooterAction(tx, fc.hosts, h.id, s.h.IsDesktopPlatform()); ok {
-			w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: kit.FontBody, Weight: kit.WeightMedium})
-			rightW = max(rightW, w+68)
+		if label, _, _ := projectPickerFooterAction(tx, st.hosts, h.id, v.ctl.h.IsDesktopPlatform()); label != "" {
+			right = max(right, wide(label, kit.FontBody, kit.WeightMedium)+68)
 		}
 	}
-	if rightW > 332 {
-		rightW = 332
-	}
-	pc.widthValid = true
-	pc.widthLoc = loc
-	pc.railW = railW
-	pc.rightW = rightW
-	return railW, rightW
+	st.railW, st.rightW = min(rail, 174), min(right, 332)
 }
 
-// projectPickerSplitH is the height of the two-column picker: enough for the
-// recent projects and for every device, and the same whichever device is
-// picked, so nothing moves while the user looks around.
-func (s *Controller) projectPickerSplitH(c *ui.Context, fc *projectPickerRenderCtx) float32 {
-	n := len(recentProjectPickerRows(fc.hosts, fc.st.used, fc.st.kept, fc.props.CurrentProjID))
-	for _, h := range fc.hosts {
+// splitHigh is how high the picker with two columns is: enough for the recent
+// projects and for every device, and the same whichever device is picked, so
+// that nothing moves while the user looks around.
+func (v *projectPicker) splitHigh() float32 {
+	st := v.st
+	n := len(recentProjectPickerRows(st.hosts, st.used, st.kept, v.CurrentProjID()))
+	for _, h := range st.hosts {
 		n = max(n, len(h.projects))
 	}
 	n = min(max(n, 3), projectPickerRecentLimit)
-	rowH := kit.WorkspaceControlSize(c, 30)
-	listH := 38 + 34 + float32(n)*(rowH+2) + 12 + rowH + projectPickerFooterRowsH(c, fc)
-	railH := 74 + float32(len(fc.hosts))*30
-	return min(max(listH, railH), 420)
+	high := kit.WorkspaceControlSize(30)
+	list := 38 + 34 + float32(n)*(high+2) + 12 + high
+	if v.OnRunElsewhere != nil {
+		list += high + 1
+	}
+	return min(max(list, 74+float32(len(st.hosts))*30), 420)
 }
 
-func (s *Controller) renderProjectPickerDesktopSplit(c *ui.Context, fc *projectPickerRenderCtx, anchor, panel ui.Element) {
-	winW, winH := c.Size()
-	panelMaxH := min(s.projectPickerSplitH(c, fc), max(float32(236), winH*0.54))
-	railW, rightW := s.measureProjectPickerWidths(c, fc)
-	maxPanelW := max(float32(380), min(float32(496), winW-24))
-	panelW := min(railW+rightW, maxPanelW)
-	s.configureProjectPickerDesktopPanel(fc, anchor, panel, panelW, panelMaxH, 12, true)
-	panel.Height(panelMaxH)
-
-	s.renderProjectPickerMachineRail(c, fc, railW, panelMaxH)
-
-	rightCol := ui.Column(c.Key("proj-picker-right-" + fc.props.KeyID)).
-		Grow(1).MinWidth(0).MinHeight(0).Gap(0)
-	rightCol.Children(func() {
-		s.renderProjectPickerSearchBar(c, fc, false)
-		scrollMaxH := max(float32(96), panelMaxH-84-projectPickerFooterRowsH(c, fc))
-		s.renderProjectPickerScrollList(c, fc, scrollMaxH)
-		s.renderProjectPickerFooter(c, fc)
-	})
-}
-
-func (s *Controller) renderProjectPickerDesktopSingle(c *ui.Context, fc *projectPickerRenderCtx, anchor, panel ui.Element) {
-	winW, winH := c.Size()
-	panelMaxH := min(float32(360), max(float32(220), winH*0.54))
-	_, rightW := s.measureProjectPickerWidths(c, fc)
-	maxPanelW := max(float32(232), min(float32(328), winW-24))
-	panelW := min(max(float32(236), rightW), maxPanelW)
-	s.configureProjectPickerDesktopPanel(fc, anchor, panel, panelW, panelMaxH, 10, false)
-
-	showSearch := fc.totalProjects > 6 || fc.multiHost
-	if showSearch {
-		s.renderProjectPickerSearchBar(c, fc, false)
-	}
-	if fc.multiHost {
-		ui.Box(c).Padding(5, 8, 2, 8).FillWidth().Shrink(0).Children(func() {
-			s.renderProjectPickerMachinePills(c, fc, false)
-		})
-	}
-	reservedH := 44 + projectPickerFooterRowsH(c, fc)
-	if showSearch {
-		reservedH += 36
-	}
-	if fc.multiHost {
-		reservedH += 34
-	}
-	scrollMaxH := max(float32(96), panelMaxH-reservedH)
-	s.renderProjectPickerScrollList(c, fc, scrollMaxH)
-	s.renderProjectPickerFooter(c, fc)
-}
-
-func (s *Controller) renderProjectPickerMobileSheet(c *ui.Context, fc *projectPickerRenderCtx) {
-	surf := fc.surf
-	showSearch := fc.totalProjects > 6 || fc.multiHost
-	ui.Column(c.Key("proj-picker-sheet-top-"+fc.props.KeyID)).FillWidth().Shrink(0).Gap(8).Padding(0, 0, 4, 0).Children(func() {
-		if fc.multiHost {
-			s.renderProjectPickerMachinePills(c, fc, true)
-		}
-		if showSearch {
-			s.renderProjectPickerSearchBar(c, fc, true)
+// RenderProjectPickerPopover opens a picker of projects beside anchor, or as a
+// sheet on a phone.
+func (ctl *Controller) RenderProjectPickerPopover(p kit.Palette, anchor ui.Element, props ProjectPickerProps) {
+	c, d, st := ui.Current(), ctl.pen(p), live.Keep("project-picker-"+props.KeyID, func() agentProjectPickerState { return agentProjectPickerState{highlightIdx: -1} })
+	ui.Watch(props.Open.Get, func(on, _ bool) {
+		if on != st.open {
+			*st = agentProjectPickerState{open: on, highlightIdx: -1, pendingFocus: on}
+			live.Changed()
 		}
 	})
-	sc := ui.Scroll(c.Key("proj-picker-sheet-scroll-"+fc.props.KeyID+"-"+fc.st.scopeServerID)).
-		FillWidth().Grow(1).MinHeight(0).TrackScroll(&fc.st.cache.listScroll).ScrollbarAxes(false, true)
-	if vh := sc.LayoutBounds().H; vh > 0 {
-		fc.st.cache.lastViewH = vh
-		fc.listViewH = vh
-	} else if fc.st.cache.lastViewH > 0 {
-		fc.listViewH = fc.st.cache.lastViewH
-	} else if _, winH := c.Size(); winH > 0 {
-		fc.listViewH = winH * 0.6
+	if props.Place == (ui.Placement{}) {
+		props.Place = ui.Placement{Side: ui.SideBottom, Align: s.Start}
 	}
-	fc.listGap = 3
-	sc.Children(func() {
-		ui.Column(c).FillWidth().Gap(3).Padding(2, 0, 10, 0).Children(func() {
-			s.renderProjectPickerListBody(c, fc)
+	props.Place.Offset, props.Place.EdgeMargin = 6, 10
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: props.KeyID, Open: props.Open, Title: props.SheetTitle, SheetBg: d.surf.PopoverBg, BorderCol: d.surf.PopoverBorder, Place: props.Place,
+	}, func(panel ui.Element, sheet bool) {
+		v := &projectPicker{pen: d, ProjectPickerProps: props, tones: kit.AgentChatTones(ctl.h.Material(), d.t, p), st: st, sheet: sheet}
+		live.Sync(v.follow)
+		if sheet {
+			v.drawSheet()
+			return
+		}
+		room := c.Size().Get
+		split := live.Of(func() bool { return st.multiHost && room().Width >= 460 })
+		shadow := s.BoxShadow{Y: 10, Blur: 28, Spread: -2, Color: s.RGBA(15, 15, 22, .14)}
+		if d.t.Dark {
+			shadow = s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, .44)}
+		}
+		panel.Label(d.tx.PaletteSectionProjects()).Style(
+			s.Overflow(s.Clip), s.Background(d.surf.PopoverBg), s.BorderWidth(1), s.BorderColor(d.surf.PopoverBorder), s.Shadow(shadow),
+			live.Style(func() s.Attr {
+				size := room()
+				if split() {
+					return s.Of(s.Radius(12), s.Width(min(st.railW+st.rightW, max(380, min(496, size.Width-24)))),
+						s.Height(min(v.splitHigh(), max(236, size.Height*.54))))
+				}
+				return s.Of(s.Radius(10), s.Width(min(max(236, st.rightW), max(232, min(328, size.Width-24)))), s.MaxHeight(min(360, max(220, size.Height*.54))))
+			}),
+		)
+		live.From(split, func(split bool) {
+			if split {
+				ui.Row().Style(wide, s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+					v.rail()
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+						v.searchBar()
+						v.list()
+						v.footer()
+					})
+				})
+				return
+			}
+			live.Show(v.searchable, v.searchBar)
+			live.Show(func() bool { return st.multiHost }, func() {
+				ui.Box().Style(wide, stays, s.Padding(5, 8, 2)).Children(v.pills)
+			})
+			v.list()
+			v.footer()
 		})
 	})
-	lbl, val, ok, hostLbl := projectPickerFooterAction(fc.tx, fc.hosts, fc.st.scopeServerID, s.h.IsDesktopPlatform())
-	if !ok && hostLbl == "" && fc.props.OnRunElsewhere == nil {
-		return
-	}
-	ui.Box(c).Height(0.5).FillWidth().Margin(4, 0, 6, 0).Background(surf.PopoverBorder).Shrink(0)
-	switch {
-	case ok:
-		s.renderProjectPickerSheetAction(c, fc, "proj-picker-sheet-add-"+fc.props.KeyID, lbl, kit.AgentFolderPlusIcon, func() {
-			s.selectProjectPickerValue(c, fc, val)
-		})
-	case hostLbl != "":
-		ui.Row(c).FillWidth().Padding(8, 12).Shrink(0).Children(func() {
-			ui.Text(c, fc.tx.RemoteHostNotConnected(hostLbl)).FontSize(kit.FontBody).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…")
-		})
-	}
-	if fc.props.OnRunElsewhere != nil {
-		s.renderProjectPickerSheetAction(c, fc, "proj-picker-sheet-run-elsewhere-"+fc.props.KeyID, fc.tx.RunElsewhereMenu(), kit.SidebarMachineIcon, func() {
-			s.runElsewhereFromPicker(c, fc)
-		})
-	}
 }
 
-func (s *Controller) renderProjectPickerSheetAction(c *ui.Context, fc *projectPickerRenderCtx, key, label string, icon kit.IconRef, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).
-		FillWidth().Height(46).Padding(0, 12).Radius(10).Gap(10).Shrink(0).Margin(0, 0, 4, 0).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	if btn.Pressed() {
-		btn.Background(fc.p.Pressed)
+func (v *projectPicker) searchable() bool { return v.st.total > 6 || v.st.multiHost }
+
+func (v *projectPicker) drawSheet() {
+	ui.Column().Style(wide, stays, s.Gap(8), s.PaddingBottom(4)).Children(func() {
+		live.Show(func() bool { return v.st.multiHost }, v.pills)
+		live.Show(v.searchable, v.searchBar)
+	})
+	v.list()
+	v.footer()
+}
+
+// pick closes the picker and tells what the user picked.
+func (v *projectPicker) pick(value string) {
+	kit.PlayTouchHapticSelection()
+	v.Open.Set(false)
+	v.Pick(value)
+}
+
+// device is one of the choices beside or above the projects: a computer, or the
+// recent projects of all.
+type device struct {
+	id, label  string
+	count      int
+	off, holds bool // offline, and with the project there is now
+}
+
+func (v *projectPicker) device(h agentProjectPickerHost) device {
+	current, holder := v.CurrentProjID(), ""
+	switch current {
+	case "":
+	case agentproto.CreationVirtualProjectID:
+		holder = kit.LocalServerID
+	default:
+		holder, _ = kit.SplitServerEntityID(current)
+	}
+	return device{id: h.id, label: h.label, count: len(h.projects), off: !h.connected, holds: holder == h.id}
+}
+
+// devices draws one after the other.
+func (v *projectPicker) devices(draw func(device)) {
+	live.Each(func() []agentProjectPickerHost { return v.st.hosts }, func(h agentProjectPickerHost) string { return h.id }, func(_ string, now func() agentProjectPickerHost) {
+		live.From(func() device { return v.device(now()) }, draw)
+	})
+}
+
+// shows reports whether the projects of a computer show, or the recent ones.
+func (v *projectPicker) shows(id string) func() bool {
+	return live.Of(func() bool { return v.st.scopeServerID == id && !v.st.searching() })
+}
+
+// rail has the computers in a column beside the projects.
+func (v *projectPicker) rail() {
+	line := func(d device, icon kit.IconRef, more func()) {
+		on := v.shows(d.id)
+		btn := ui.ButtonBase().Label(d.label).AccessSelected(on).Style(
+			wide, s.Height(28), stays, s.Padding(0, 8), s.Radius(7), s.Gap(6), s.Justify(s.Start), s.TextColor(v.tones.Secondary),
+			kit.Hovered(s.Background(v.surf.RowHover)), s.Pressed(s.Background(v.p.Pressed)), kit.Holds(on, s.Background(v.surf.SegmentActiveBg), s.TextColor(v.p.Text)),
+			s.Opacity(1-.45*kit.BoolToFloat(d.off)),
+		).OnClick(tapped(func() {
+			v.st.showDevice(d.id)
+			v.st.pendingFocus = true
+		}))
+		btn.Children(func() {
+			icon.StandardView(func() s.Color {
+				if on() {
+					return v.p.Accent
+				}
+				return v.tones.Secondary
+			}).Style(stays)
+			v.line(d.label, kit.FontLabel, kit.WeightRegular, s.Color{}).Style(takes, s.When(on, s.FontWeight(kit.WeightStrong)))
+			more()
+		})
+	}
+	ui.Column().Style(
+		s.Width(live.Of(func() float32 { return v.st.railW })), stays, s.MinHeight(0), s.Padding(7, 6), s.Gap(3),
+		s.Background(v.p.SurfaceSubtle.Alpha(.48)), s.BorderWidth(0, 1, 0, 0), s.BorderColor(v.surf.PopoverBorder),
+	).Children(func() {
+		line(device{label: v.tx.ProjectPickerRecent()}, kit.ClockIcon, func() {})
+		v.rule()
+		ui.Row().Style(wide, s.Padding(3, 8, 1), stays).Children(func() {
+			v.pen.line(v.tx.SidebarDevices(), kit.FontCaption, kit.WeightStrong, v.tones.Tertiary)
+		})
+		ui.ScrollView().Style(wide, s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(wide, s.Gap(2)).Children(func() {
+				v.devices(func(d device) {
+					line(d, kit.SidebarMachineIcon, func() {
+						if d.holds {
+							kit.RenderStatusDot(6, v.p.Accent)
+						}
+						v.pen.line(strconv.Itoa(d.count), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Style(digits, stays)
+					})
+				})
+			})
+		})
+	})
+}
+
+// pills has the computers in a row above the projects.
+func (v *projectPicker) pills() {
+	high, size := float32(26), kit.FontLabel
+	if v.sheet {
+		high, size = 34, kit.FontBody
+	}
+	pill := func(d device, counted bool) {
+		on := v.shows(d.id)
+		btn := ui.ButtonBase().Label(d.label).AccessSelected(on).Style(
+			s.Height(high), s.Padding(0, 10), s.Radius(high/2), s.Gap(5), stays, s.Background(v.surf.SegmentTrackBg), s.TextColor(v.tones.Secondary),
+			s.Pressed(s.Background(v.p.Pressed), s.TextColor(v.p.Text)),
+			kit.Holds(on, s.Background(v.surf.SegmentActiveBg), s.BorderWidth(1), s.BorderColor(v.p.Accent.Alpha(.35)), s.TextColor(v.p.Text)),
+			s.Opacity(1-.45*kit.BoolToFloat(d.off)),
+		).OnClick(tapped(func() { v.st.showDevice(d.id) }))
+		kit.ApplyTouchPressScale(btn, .96, v.still)
+		btn.Children(func() {
+			if d.holds {
+				live.Show(func() bool { return !on() }, func() { kit.RenderStatusDot(6, v.p.Accent) })
+			}
+			v.line(d.label, size, kit.WeightRegular, s.Color{}).Style(s.When(on, s.FontWeight(kit.WeightStrong)))
+			if counted {
+				v.line(strconv.Itoa(d.count), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary).Style(digits)
+			}
+		})
+	}
+	ui.ScrollView().Style(wide, s.Overflow(s.ScrollX)).ScrollbarAxes(false, false).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Padding(1, 2)).Children(func() {
+			pill(device{label: v.tx.ProjectPickerRecent()}, false)
+			v.devices(func(d device) { pill(d, true) })
+		})
+	})
+}
+
+func (v *projectPicker) searchBar() {
+	st, p := v.st, v.p
+	row, high, size, clear := ui.Row(), float32(28), kit.FontBody, float32(18)
+	if v.sheet {
+		high, size, clear = 38, kit.FontReading, 28
+		row.Style(s.Padding(0, 10), s.Radius(10), s.Background(v.surf.SegmentTrackBg), s.BorderWidth(1), s.BorderColor(v.surf.PopoverBorder.Alpha(.65)))
 	} else {
-		btn.Background(fc.p.SurfaceSubtle)
+		row.Style(s.Padding(0, 6), s.Margin(7, 8, 3), s.BorderWidth(0, 0, 1, 0), s.BorderColor(v.surf.PopoverBorder))
 	}
-	kit.ApplyTouchPressScale(c, btn, 0.98, fc.disableMotion)
-	btn.Children(func() {
-		icon.StandardView(c, fc.p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-	})
-	btn.OnClick(onClick)
-}
-
-func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPickerRenderCtx, railW, panelMaxH float32) {
-	p, tones, surf, tx, st := fc.p, fc.tones, fc.surf, fc.tx, fc.st
-	keyID := fc.props.KeyID
-	q := strings.TrimSpace(st.query)
-	ui.Column(c.Key("proj-picker-rail-"+keyID)).Width(railW).Shrink(0).MinHeight(0).
-		Padding(7, 6).Gap(3).
-		Background(p.SurfaceSubtle.Alpha(0.48)).
-		BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
-		recentActive := st.scopeServerID == "" && q == ""
-		recentBtn := ui.ButtonBase(c.Key("proj-picker-rail-recent-"+keyID)).
-			FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).Shrink(0).
-			AlignItems(ui.Center).Justify(ui.Start).
-			Label(tx.ProjectPickerRecent()).AccessSelected(recentActive)
-		iconCol, txtCol := tones.Secondary, tones.Secondary
-		if recentActive {
-			recentBtn.Background(surf.SegmentActiveBg)
-			iconCol, txtCol = p.Accent, p.Text
-		} else if recentBtn.Pressed() {
-			recentBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, recentBtn) {
-			recentBtn.Background(surf.RowHover)
+	row.Style(s.Height(high), s.Gap(6), stays).Children(func() {
+		kit.AgentSearchIcon.StandardView(v.tones.Tertiary).Style(stays)
+		hint := live.Of(func() string {
+			if st.multiHost {
+				return v.tx.ProjectPickerSearchAllDevices()
+			}
+			return v.tx.SidebarProjectSearchPlaceholder()
+		})
+		query := live.Field(func() *string { return &st.query })
+		in := ui.TextInputBase(query).Placeholder(hint).OnChange(func() { st.search(query.Peek()) }).OnTextKey(v.searchKey)
+		in.Label(hint).Style(s.Grow(1), s.MinWidth(0), s.Height(high-4), s.FontSize(size), s.TextColor(p.Text), s.PlaceholderColor(v.tones.Tertiary))
+		lit := p.Accent
+		if v.sheet {
+			lit = p.Accent.Alpha(.75)
 		}
-		recentBtn.Children(func() {
-			kit.ClockIcon.StandardView(c, iconCol).Shrink(0)
-			lbl := ui.Text(c, tx.ProjectPickerRecent()).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(txtCol)
-			if recentActive {
-				lbl.FontWeight(kit.WeightStrong)
-			}
-		})
-		recentBtn.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			st.showDevice("")
-			st.pendingFocus = true
-		})
-
-		ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder).Shrink(0)
-		ui.Row(c).FillWidth().Padding(3, 8, 1, 8).Shrink(0).Children(func() {
-			ui.Text(c, tx.SidebarDevices()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
-		})
-
-		railScrollMaxH := max(float32(72), panelMaxH-78)
-		ui.Scroll(c.Key("proj-picker-rail-scroll-"+keyID)).FillWidth().Grow(1).Shrink(1).MinHeight(0).MaxHeight(railScrollMaxH).
-			ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, h := range fc.hosts {
-					host := h
-					selected := st.scopeServerID == host.id && q == ""
-					hostBtn := ui.ButtonBase(c.Key("proj-picker-rail-host-"+keyID+"-"+host.id)).
-						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
-						AlignItems(ui.Center).Justify(ui.Start).
-						Label(host.label).AccessSelected(selected)
-					iconCol, txtCol := tones.Secondary, tones.Secondary
-					if selected {
-						hostBtn.Background(surf.SegmentActiveBg)
-						iconCol, txtCol = p.Accent, p.Text
-					} else if hostBtn.Pressed() {
-						hostBtn.Background(p.Pressed)
-					} else if kit.TouchHover(c, hostBtn) {
-						hostBtn.Background(surf.RowHover)
-					}
-					if !host.connected {
-						hostBtn.Opacity(0.55)
-					}
-					hostBtn.Children(func() {
-						kit.SidebarMachineIcon.StandardView(c, iconCol).Shrink(0)
-						lbl := ui.Text(c, host.label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(txtCol)
-						if selected {
-							lbl.FontWeight(kit.WeightStrong)
-						}
-						if host.id == fc.activeSID {
-							kit.RenderStatusDot(c, 6, p.Accent)
-						}
-						ui.Text(c, strconv.Itoa(len(host.projects))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
-					})
-					hostBtn.OnClick(func() {
-						s.h.TouchHapticSelection(c)
-						st.showDevice(host.id)
-						st.pendingFocus = true
-					})
-				}
-			})
-		})
-	})
-}
-
-func (s *Controller) renderProjectPickerMachinePills(c *ui.Context, fc *projectPickerRenderCtx, touch bool) {
-	p, tones, surf, tx, st := fc.p, fc.tones, fc.surf, fc.tx, fc.st
-	keyID := fc.props.KeyID
-	q := strings.TrimSpace(st.query)
-	scrollSt := ui.Local(c.Root(), "proj-picker-pills-st-"+keyID, func() ui.ScrollState { return ui.ScrollState{} })
-	sc := ui.ScrollHorizontal(c.Key("proj-picker-pills-"+keyID)).FillWidth().TrackScroll(scrollSt).ScrollbarAxes(false, false)
-	kit.ApplyHorizontalScrollFadeMask(sc, scrollSt)
-	pillH := float32(26)
-	pillR := float32(13)
-	fontSz := kit.FontLabel
-	if touch {
-		pillH, pillR, fontSz = 34, 17, kit.FontBody
-	}
-	sc.Children(func() {
-		ui.Row(c).Gap(6).Padding(1, 2).AlignItems(ui.Center).Children(func() {
-			renderPill := func(pillKey, scopeID, label, count string, connected, activeHost bool) {
-				active := st.scopeServerID == scopeID && q == ""
-				pill := ui.ButtonBase(c.Key(pillKey)).Height(pillH).Padding(0, 10).Radius(pillR).Gap(5).
-					Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-					Label(label).AccessSelected(active)
-				txtCol := tones.Secondary
-				if active {
-					pill.Background(surf.SegmentActiveBg).Border(1, p.Accent.Alpha(0.35))
-					txtCol = p.Text
-				} else if pill.Pressed() {
-					pill.Background(p.Pressed)
-					txtCol = p.Text
-				} else {
-					pill.Background(surf.SegmentTrackBg)
-				}
-				if !connected {
-					pill.Opacity(0.55)
-				}
-				kit.ApplyTouchPressScale(c, pill, 0.96, fc.disableMotion)
-				pill.Children(func() {
-					if activeHost && !active {
-						kit.RenderStatusDot(c, 6, p.Accent)
-					}
-					lbl := ui.Text(c, label).FontSize(fontSz).SingleLine().TextColor(txtCol)
-					if active {
-						lbl.FontWeight(kit.WeightStrong)
-					}
-					if count != "" {
-						ui.Text(c, count).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-					}
-				})
-				pill.OnClick(func() {
-					s.h.TouchHapticSelection(c)
-					st.showDevice(scopeID)
-				})
-			}
-			renderPill("proj-pill-recent-"+keyID, "", tx.ProjectPickerRecent(), "", true, false)
-			for _, h := range fc.hosts {
-				renderPill("proj-pill-"+keyID+"-"+h.id, h.id, h.label, strconv.Itoa(len(h.projects)), h.connected, h.id == fc.activeSID)
-			}
-		})
-	})
-}
-
-func (s *Controller) renderProjectPickerSearchBar(c *ui.Context, fc *projectPickerRenderCtx, touch bool) {
-	p, tones, surf, tx, st := fc.p, fc.tones, fc.surf, fc.tx, fc.st
-	keyID := fc.props.KeyID
-	wrapPadTop, wrapPadBot, wrapPadX := float32(7), float32(3), float32(8)
-	rowH := float32(28)
-	fontSize := kit.FontBody
-	if touch {
-		wrapPadTop, wrapPadBot, wrapPadX, rowH, fontSize = 0, 0, 0, 38, kit.FontReading
-	}
-	ui.Box(c).Padding(wrapPadTop, wrapPadX, wrapPadBot, wrapPadX).FillWidth().Shrink(0).Children(func() {
-		searchRow := ui.Row(c.Key("proj-picker-search-box-"+keyID)).FillWidth().Height(rowH).
-			Padding(0, 6).Gap(6).AlignItems(ui.Center)
-		if touch {
-			searchRow.Padding(0, 10).Radius(10).Background(surf.SegmentTrackBg).Border(1, surf.PopoverBorder.Alpha(0.65))
-		} else {
-			searchRow.BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder)
-		}
-		searchRow.Children(func() {
-			kit.AgentSearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			placeholder := tx.SidebarProjectSearchPlaceholder()
-			if fc.multiHost {
-				placeholder = tx.ProjectPickerSearchAllDevices()
-			}
-			in := ui.TextInputBase(c.Key("proj-picker-search-"+keyID), &st.query).
-				Grow(1).MinWidth(0).Height(rowH - 4).
-				FontSize(fontSize).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
-				Placeholder(placeholder).Label(placeholder)
-			if !touch && st.pendingFocus {
+		row.Style(s.When(in.Focused, s.BorderColor(lit)))
+		live.Sync(func() {
+			if st.pendingFocus {
 				st.pendingFocus = false
-				in.Focus()
-			}
-			if in.Focused() {
-				if touch {
-					searchRow.Border(1, p.Accent.Alpha(0.75))
-				} else {
-					searchRow.BorderColor(p.Accent)
+				if !v.sheet {
+					in.Focus()
 				}
 			}
-			in.OnChange(func() {
-				st.shownKey = ""
-				if strings.TrimSpace(st.query) != "" {
-					st.highlightIdx = 0
-				} else {
-					st.highlightIdx = -1
+		})
+		live.Show(func() bool { return st.query != "" }, func() {
+			btn := ui.ButtonBase().KeepFocus().Label(v.tx.SidebarSearchClear()).Tooltip(v.tx.SidebarSearchClear()).Style(
+				s.Width(clear), s.Height(clear), s.Radius(clear/2), centre, stays, kit.Hovered(s.Background(v.surf.RowHover)), s.Pressed(s.Background(p.Pressed)),
+			).OnClick(func() {
+				kit.PlayTouchHapticLight()
+				st.search("")
+				if !v.sheet {
+					in.Focus()
 				}
 			})
-			in.OnTextKey(func(k ui.TextKey) bool {
-				return s.handleProjectPickerSearchKey(c, fc, k)
-			})
-			if st.query != "" {
-				clrSz := float32(18)
-				if touch {
-					clrSz = 28
-				}
-				clr := ui.ButtonBase(c.Key("proj-picker-search-clear-"+keyID)).
-					Size(clrSz, clrSz).Radius(clrSz / 2).Center().Shrink(0).KeepFocus().
-					Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
-				if clr.Pressed() {
-					clr.Background(p.Pressed)
-				} else if !touch && kit.TouchHover(c, clr) {
-					clr.Background(surf.RowHover)
-				}
-				clr.Children(func() { kit.CloseIcon.StandardView(c, tones.Tertiary) })
-				clr.OnClick(func() {
-					s.h.TouchHapticLight(c)
-					st.query = ""
-					st.highlightIdx = -1
-					st.shownKey = ""
-					if !touch {
-						in.Focus()
-					}
-				})
-			}
+			btn.Children(func() { kit.CloseIcon.StandardView(v.tones.Tertiary) })
 		})
 	})
 }
 
-func (s *Controller) handleProjectPickerSearchKey(c *ui.Context, fc *projectPickerRenderCtx, k ui.TextKey) bool {
-	st := fc.st
-	n := len(fc.rows)
-	switch k.Key {
-	case ui.KeyDown:
-		if n == 0 {
-			return false
-		}
-		if st.highlightIdx < 0 {
-			st.highlightIdx = 0
-		} else {
-			st.highlightIdx = (st.highlightIdx + 1) % n
-		}
-		return true
-	case ui.KeyUp:
-		if n == 0 {
-			return false
-		}
-		if st.highlightIdx < 0 {
-			st.highlightIdx = n - 1
-		} else {
-			st.highlightIdx = (st.highlightIdx - 1 + n) % n
-		}
-		return true
-	case ui.KeyEnter:
-		curQ := k.Text()
-		rows := fc.rows
-		idx := st.highlightIdx
-		if curQ != st.query {
-			rows = projectPickerRows(fc.tx, fc.hosts, st, fc.multiHost, fc.props.CurrentProjID, curQ)
-			idx = -1
-		}
-		if idx < 0 && strings.TrimSpace(curQ) != "" && len(rows) > 0 {
-			idx = 0
-		}
-		if idx >= 0 && idx < len(rows) {
-			if !rows[idx].offline() {
-				s.selectProjectPickerValue(c, fc, rows[idx].proj.ID)
-			}
-			return true
-		}
+// searchKey has the arrows go through the projects, and Return pick one.
+func (v *projectPicker) searchKey(k ui.TextKey) bool {
+	st := v.st
+	n := len(st.rows)
+	switch {
+	case k.Key == ui.KeyEscape && v.sheet && st.query != "":
+		st.search("")
+	case k.Key == ui.KeyEscape:
+		v.Open.Set(false)
+	case n == 0:
 		return false
-	case ui.KeyEscape:
-		if fc.sheet && st.query != "" {
-			st.query = ""
-			st.highlightIdx = -1
-			st.shownKey = ""
-			k.SetText("")
-			return true
+	case k.Key == ui.KeyDown:
+		st.highlightIdx = (st.highlightIdx + 1) % n
+	case k.Key == ui.KeyUp:
+		if st.highlightIdx <= 0 {
+			st.highlightIdx = n
 		}
-		st.query = ""
-		st.highlightIdx = -1
-		st.shownKey = ""
-		*fc.props.Open = false
-		return true
+		st.highlightIdx--
+	case k.Key == ui.KeyEnter && st.highlightIdx >= 0:
+		if r := st.rows[st.highlightIdx]; !r.offline() {
+			v.pick(r.proj.ID)
+		}
+	default:
+		return false
 	}
-	return false
+	return true
 }

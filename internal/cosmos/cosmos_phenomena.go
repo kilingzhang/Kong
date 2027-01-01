@@ -1,6 +1,7 @@
 package cosmos
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"time"
@@ -497,7 +498,7 @@ func cosmosPaintGridDot(pt *ui.Painter, spec cosmosGridDotSpec) {
 	hue = Clamp(hue, 0, 1)
 	rad := cell * (0.16 + 0.28*float32(math.Sqrt(float64(intensity))))
 
-	var deep, mid, core ui.Color
+	var deep, mid, core style.Color
 	switch {
 	case hue < 0.20:
 		deep, mid, core = ramp.sapphireDeep, ramp.sapphireMid, ramp.sapphireCore
@@ -518,7 +519,7 @@ func cosmosPaintGridDot(pt *ui.Painter, spec cosmosGridDotSpec) {
 		core = ramp.clayCore.Mix(ramp.violetCore, k)
 	}
 
-	var col ui.Color
+	var col style.Color
 	if intensity < 0.54 {
 		col = deep.Mix(mid, intensity/0.54)
 	} else {

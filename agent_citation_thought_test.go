@@ -44,61 +44,41 @@ func TestAgentCitationSettledThoughtSelection(t *testing.T) {
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
-	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentThoughtDone())
+	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentThoughtDone())
 	if !ok {
 		t.Fatalf("thought row not found: %v", tt.Texts())
 	}
-	tt.ClickAt(thoughtRow.Bounds.X+thoughtRow.Bounds.W/2, thoughtRow.Bounds.Y+thoughtRow.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: thoughtRow.Bounds.X + thoughtRow.Bounds.W/2, Y: thoughtRow.Bounds.Y + thoughtRow.Bounds.H/2})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "Alpha beta gamma") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		var names []string
-		for _, info := range tt.AccessAll() {
-			if strings.Contains(info.Name, "Alpha") || strings.Contains(info.Name, "Thinking") || strings.Contains(info.Name, "beta") {
-				names = append(names, fmt.Sprintf("%q %+v", info.Name, info.Bounds))
-			}
-			if info.Name != "" && len(names) < 20 {
-				names = append(names, info.Name)
-			}
-		}
-		t.Fatalf("thinking text not found: %v", names)
-	}
-	tt.Press(bounds.X+4, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	bounds := wordsAt(t, tt, "Alpha beta gamma")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
 	sel := chat.CitationSelectionFor(pv)
 	if sel == nil {
-		t.Fatalf("selection in thinking did not produce a citation: selected=%v ids=%v elements=%v",
-			tt.SelectedTexts(pv.MdLayout.ChatColID), pv.Citations.CitationMessageIDs, pv.Citations.CitationMessageElementIDs)
+		t.Fatalf("selection in thinking did not produce a citation: selected=%v", pv.Messages.SelectedTexts())
 	}
 	if sel.Citation.MessageID != "th1" {
 		t.Fatalf("citation source: %#v", sel.Citation)
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCiteSelection()); !ok {
 		t.Fatal("Cite button did not appear")
 	}
 	saveCitationSnapshot(t, tt, "thought-selection")
-	click(t, tt, a.msg().AgentCiteSelection())
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
 	if !strings.Contains(pv.Draft, "[Assistant quote](kong-citation://v1/") {
 		t.Fatalf("composer draft has no citation link: %q", pv.Draft)
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.tx().AgentCitationComment()); !ok {
 		t.Fatal("Cite did not open the comment popover")
 	}
 	saveCitationSnapshot(t, tt, "thought-comment")
@@ -138,40 +118,29 @@ func TestAgentCitationSelectsTheThoughtItemThatOwnsTheText(t *testing.T) {
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
-	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentThoughtDone())
+	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentThoughtDone())
 	if !ok {
 		t.Fatalf("thought row not found: %v", tt.Texts())
 	}
-	tt.ClickAt(thoughtRow.Bounds.X+thoughtRow.Bounds.W/2, thoughtRow.Bounds.Y+thoughtRow.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: thoughtRow.Bounds.X + thoughtRow.Bounds.W/2, Y: thoughtRow.Bounds.Y + thoughtRow.Bounds.H/2})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "Alpha beta gamma") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("thinking text not found: %v", tt.Texts())
-	}
-	tt.Press(bounds.X+4, bounds.Y+bounds.H/2)
-	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
-	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	bounds := wordsAt(t, tt, "Alpha beta gamma")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.55, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
 	sel := chat.CitationSelectionFor(pv)
 	if sel == nil {
-		t.Fatalf("selection in thinking did not produce a citation: selected=%v ids=%v elements=%v",
-			tt.SelectedTexts(pv.MdLayout.ChatColID), pv.Citations.CitationMessageIDs, pv.Citations.CitationMessageElementIDs)
+		t.Fatalf("selection in thinking did not produce a citation: selected=%v", pv.Messages.SelectedTexts())
 	}
 	if sel.Citation.MessageID != "th1" {
-		t.Fatalf("citation source = %q, want th1; text=%q ids=%v", sel.Citation.MessageID, sel.Citation.Text, pv.Citations.CitationMessageIDs)
+		t.Fatalf("citation source = %q, want th1; text=%q", sel.Citation.MessageID, sel.Citation.Text)
 	}
 }
 
@@ -216,11 +185,11 @@ func TestAgentCitationLinkInThoughtRevealsSource(t *testing.T) {
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
-	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentThoughtDone())
+	thoughtRow, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentThoughtDone())
 	if !ok {
 		t.Fatalf("thought row not found: %v", tt.Texts())
 	}
-	tt.ClickAt(thoughtRow.Bounds.X+thoughtRow.Bounds.W/2, thoughtRow.Bounds.Y+thoughtRow.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: thoughtRow.Bounds.X + thoughtRow.Bounds.W/2, Y: thoughtRow.Bounds.Y + thoughtRow.Bounds.H/2})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
@@ -233,13 +202,13 @@ func TestAgentCitationLinkInThoughtRevealsSource(t *testing.T) {
 		t.Fatalf("thought citation still shows the wire label: %v", tt.Texts())
 	}
 	saveCitationSnapshot(t, tt, "thought-link")
-	tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: link.Bounds.X + link.Bounds.W/2, Y: link.Bounds.Y + link.Bounds.H/2})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
-	if pv == nil || pv.Citations.CitationHighlight.MessageID != "a1" {
-		t.Fatalf("thought citation link did not reveal its source: %+v", pv.Citations.CitationHighlight)
+	if pv == nil || pv.Reveal.Item != "a1" {
+		t.Fatalf("thought citation link did not reveal its source: %+v", pv.Reveal)
 	}
 }
 
@@ -292,11 +261,11 @@ func TestAgentCitationOpensSettledWorkedForThought(t *testing.T) {
 	if sv.Disclosures.WorkedFor["t1"] {
 		t.Fatal("settled worked trace should start collapsed")
 	}
-	card, ok := tt.AccessByRole(ui.RoleLink, a.msg().AgentCitationCardLabel())
+	card, ok := tt.AccessByRole(ui.RoleLink, a.tx().AgentCitationCardLabel())
 	if !ok {
 		t.Fatalf("citation card not found: %v", tt.Texts())
 	}
-	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2})
 	for range 6 {
 		tt.Frame()
 	}
@@ -305,7 +274,7 @@ func TestAgentCitationOpensSettledWorkedForThought(t *testing.T) {
 	}
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
-	if pv == nil || pv.Citations.CitationHighlight.MessageID != "th1" {
+	if pv == nil || pv.Reveal.Item != "th1" {
 		t.Fatalf("settled worked-for citation did not reveal its source: %+v", pv)
 	}
 	saveCitationSnapshot(t, tt, "settled-worked-thought-reveal")
@@ -360,7 +329,7 @@ func TestAgentCitationIgnoresStaleBoundsAfterWorkedForCollapse(t *testing.T) {
 		tt.Frame()
 	}
 
-	workedPrefix := strings.TrimSuffix(a.msg().AgentWorkedFor("%s"), "%s")
+	workedPrefix := strings.TrimSuffix(a.tx().AgentWorkedFor("%s"), "%s")
 	findWorked := func() (ui.AccessInfo, bool) {
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, workedPrefix) {
@@ -379,7 +348,7 @@ func TestAgentCitationIgnoresStaleBoundsAfterWorkedForCollapse(t *testing.T) {
 	if !ok {
 		t.Fatalf("worked-for disclosure not found: %v", tt.Texts())
 	}
-	tt.ClickAt(worked.Bounds.X+16, worked.Bounds.Y+worked.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: worked.Bounds.X + 16, Y: worked.Bounds.Y + worked.Bounds.H/2})
 	for range 3 {
 		tt.Frame()
 	}
@@ -390,26 +359,26 @@ func TestAgentCitationIgnoresStaleBoundsAfterWorkedForCollapse(t *testing.T) {
 	if !ok {
 		t.Fatalf("worked-for disclosure disappeared after expanding: %v", tt.Texts())
 	}
-	tt.ClickAt(worked.Bounds.X+16, worked.Bounds.Y+worked.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: worked.Bounds.X + 16, Y: worked.Bounds.Y + worked.Bounds.H/2})
 	for range 3 {
 		tt.Frame()
 	}
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 
-	card, ok := tt.AccessByRole(ui.RoleLink, a.msg().AgentCitationCardLabel())
+	card, ok := tt.AccessByRole(ui.RoleLink, a.tx().AgentCitationCardLabel())
 	if !ok {
 		t.Fatalf("citation card not found: %v", tt.Texts())
 	}
-	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2})
 	for range 6 {
 		tt.Frame()
 	}
 	if !sv.Disclosures.WorkedFor["t1"] {
 		t.Fatalf("citation did not reopen the collapsed worked-for trace: %v", tt.Texts())
 	}
-	if pv.Citations.CitationHighlight.MessageID != "cm1" {
-		t.Fatalf("citation did not reveal the reopened commentary: %+v", pv.Citations.CitationHighlight)
+	if pv.Reveal.Item != "cm1" {
+		t.Fatalf("citation did not reveal the reopened commentary: %+v", pv.Reveal)
 	}
 	saveCitationSnapshot(t, tt, "worked-for-reopened")
 }
@@ -470,16 +439,16 @@ func TestAgentCitationScrollsInsideLongThought(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	card, ok := tt.AccessByRole(ui.RoleLink, a.msg().AgentCitationCardLabel())
+	card, ok := tt.AccessByRole(ui.RoleLink, a.tx().AgentCitationCardLabel())
 	if !ok {
 		t.Fatalf("citation card not found: %v", tt.Texts())
 	}
-	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2})
 	for range 8 {
 		tt.Frame()
 	}
 	gs := sv.TimelineGroupState("t1:think:th1")
-	if gs.Scroll == nil || gs.Scroll.Y <= 0 {
+	if gs.Scroll == nil || gs.Scroll.Y() <= 0 {
 		t.Fatalf("citation did not scroll inside the long thought: %+v", gs.Scroll)
 	}
 	if !hasAccessContaining(tt, targetLine) {
@@ -551,29 +520,29 @@ func TestAgentCitationCollapsedThoughtRevealsSource(t *testing.T) {
 	if n := countThought(); n != 1 {
 		t.Fatalf("settled thought should start collapsed, got %d thought-text nodes", n)
 	}
-	card, ok := tt.AccessByRole(ui.RoleLink, a.msg().AgentCitationCardLabel())
+	card, ok := tt.AccessByRole(ui.RoleLink, a.tx().AgentCitationCardLabel())
 	if !ok {
 		t.Fatalf("citation card not found: %v", tt.Texts())
 	}
-	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2})
 	for range 5 {
 		tt.Frame()
 	}
 	if n := countThought(); n < 2 {
 		t.Fatalf("citation did not expand its collapsed thought, got %d thought-text nodes", n)
 	}
-	if pv == nil || pv.Citations.CitationHighlight.MessageID != "th1" {
+	if pv == nil || pv.Reveal.Item != "th1" {
 		t.Fatalf("collapsed thought citation did not reveal its source: %+v", pv)
 	}
 	saveCitationSnapshot(t, tt, "collapsed-thought-reveal")
 
 	tt.Advance(4 * time.Second)
 	tt.Frame()
-	revealedRow, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentThoughtDone())
+	revealedRow, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentThoughtDone())
 	if !ok {
 		t.Fatalf("thought row not found after reveal: %v", tt.Texts())
 	}
-	tt.ClickAt(revealedRow.Bounds.X+revealedRow.Bounds.W/2, revealedRow.Bounds.Y+revealedRow.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: revealedRow.Bounds.X + revealedRow.Bounds.W/2, Y: revealedRow.Bounds.Y + revealedRow.Bounds.H/2})
 	for range 3 {
 		tt.Frame()
 	}

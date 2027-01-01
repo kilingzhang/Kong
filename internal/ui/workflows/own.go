@@ -1,14 +1,17 @@
 package workflows
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -120,7 +123,7 @@ func fieldKindName(tx locales.Messages, kind string) string {
 // formOwn is the panel of a node of the user's own kind in a Workflow that
 // can be changed: its fields to fill in, then what its kind does and may
 // use, which is changed for every node of the kind in the kind's sheet.
-func (d *pen) formOwn(c *ui.Context, b *board, n *node, k agentproto.FlowKind) {
+func (d *pen) formOwn(b *board, n *node, k agentproto.FlowKind) {
 	id := n.ID
 	set := func(field, value string) {
 		d.ctl.setNode(b, d.tx, id, changedField, func(n *agentproto.FlowNode) {
@@ -133,23 +136,23 @@ func (d *pen) formOwn(c *ui.Context, b *board, n *node, k agentproto.FlowKind) {
 		})
 	}
 	if len(k.Fields) > 0 {
-		d.part(c, "fields", d.tx.FlowOwnFields(), func() {
+		d.part("fields", d.tx.FlowOwnFields(), func() {
 			for _, f := range k.Fields {
-				d.formField(c, id, f, n.Fields, set)
+				d.formField(b, id, f, n.Fields, set)
 			}
 		})
 	}
 	// What the kind does now: a run takes it as it is when it starts.
 	now := *n
 	now.Script = &k.Script
-	d.panelCode(c, b, &now)
+	d.panelCode(b, &now)
 	kind := k.ID
-	d.ghost(c, "change-own", codeIcon, d.tx.FlowOwnChange(), d.tones.Secondary).AlignSelf(ui.Start).Margin(-6, 0, 0, -6).OnClick(func() { d.ctl.changeOwn(b, d.tx, kind) })
+	d.ghost("change-own", codeIcon, d.tx.FlowOwnChange(), d.tones.Secondary).Style(s.AlignSelf(s.Start), s.Margin(-6, 0, 0, -6)).OnClick(func() { d.ctl.changeOwn(b, d.tx, kind) })
 }
 
 // formField is one field of a node of the user's own kind: a line, several
 // lines, one of a few choices, or a switch.
-func (d *pen) formField(c *ui.Context, id string, f agentproto.FlowField, values map[string]string, set func(field, value string)) {
+func (d *pen) formField(b *board, id string, f agentproto.FlowField, values map[string]string, set func(field, value string)) {
 	name, field := fieldName(f), f.ID
 	value, given := values[field]
 	if !given {
@@ -157,30 +160,34 @@ func (d *pen) formField(c *ui.Context, id string, f agentproto.FlowField, values
 	}
 	key := "ownf:" + id + ":" + field
 	label := func() {
-		d.line(c, name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+		d.line(name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
 	}
 	switch f.Kind {
 	case agentproto.FlowFieldSwitch:
-		ui.Row(c.Key(key)).FillWidth().MinHeight(32).Padding(4, 10).Radius(9).Gap(10).AlignItems(ui.Center).Background(d.p.Text.Alpha(.042)).Children(func() {
-			d.line(c, name, kit.FontLabel, kit.WeightMedium, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-			on := value == agentproto.FlowFieldOn
-			shown := on
-			kit.SettingsSwitchKeyed(c.Key("switch"), &shown).Label(name).Shrink(0).OnChange(func() {
+		ui.Row().Key(key).Style(wide, s.MinHeight(32), s.Padding(4, 10), s.Radius(9), s.Gap(10), middle, s.Background(d.p.Text.Alpha(.042))).Children(func() {
+			d.line(name, kit.FontLabel, kit.WeightMedium, d.p.Text).Style(takesRest)
+			d.toggle(name, func() bool {
+				if n := b.node(id); n != nil {
+					value, given := n.Fields[field]
+					return value == agentproto.FlowFieldOn || !given && f.Default == agentproto.FlowFieldOn
+				}
+				return false
+			}, func(on bool) {
 				if on {
-					set(field, "")
-				} else {
 					set(field, agentproto.FlowFieldOn)
+				} else {
+					set(field, "")
 				}
 			})
 		})
 	case agentproto.FlowFieldChoice:
-		ui.Row(c.Key(key)).FillWidth().MinHeight(32).Gap(10).AlignItems(ui.Center).Children(func() {
-			d.line(c, name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)
+		ui.Row().Key(key).Style(wide, s.MinHeight(32), s.Gap(10), middle).Children(func() {
+			d.line(name, kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Style(takesRest)
 			word := value
 			if word == "" {
 				word = d.tx.FlowOwnChoose()
 			}
-			d.menu(c, d.choice(c, key, name, word), "flows-"+key, name, func() []menuItem {
+			d.menu(d.choice(key, name, word), "flows-"+key, name, func() []menuItem {
 				var items []menuItem
 				for _, o := range f.Options {
 					items = append(items, menuItem{label: o, on: o == value, run: func() { set(field, o) }})
@@ -189,16 +196,16 @@ func (d *pen) formField(c *ui.Context, id string, f agentproto.FlowField, values
 			})
 		})
 	case agentproto.FlowFieldLines:
-		ui.Column(c.Key(key)).FillWidth().Gap(4).Children(func() {
+		ui.Column().Key(key).Style(wide, s.Gap(4)).Children(func() {
 			label()
-			d.area(c, key, value, name, "", false, func(text string) { set(field, text) })
+			d.area(key, value, name, "", false, func(text string) { set(field, text) })
 		})
 	default:
-		ui.Column(c.Key(key)).FillWidth().Gap(4).Children(func() {
+		ui.Column().Key(key).Style(wide, s.Gap(4)).Children(func() {
 			label()
-			ui.Row(c.Key("box")).FillWidth().Height(32).Padding(0, 10).Radius(9).AlignItems(ui.Center).Background(d.p.Text.Alpha(.042)).Children(func() {
-				d.entry(key, value, func(text string) { set(field, text) }, func(text *string) ui.Element {
-					return d.oneLine(c, "in", text, name, "", false)
+			ui.Row().Style(wide, s.Height(32), s.Padding(0, 10), s.Radius(9), middle, s.Background(d.p.Text.Alpha(.042))).Children(func() {
+				d.entry(key, value, func(text string) { set(field, text) }, func(text *ui.Signal[string]) *ui.TextInputElement {
+					return d.oneLine(text, name, "", false)
 				})
 			})
 		})
@@ -208,7 +215,7 @@ func (d *pen) formField(c *ui.Context, id string, f agentproto.FlowField, values
 // panelFields shows what the fields of a node of the user's own kind hold,
 // where nothing can be changed: under the names its kind gives them when
 // this computer has the kind, else under their IDs.
-func (d *pen) panelFields(c *ui.Context, b *board, n *node) {
+func (d *pen) panelFields(b *board, n *node) {
 	if len(n.Fields) == 0 {
 		return
 	}
@@ -219,7 +226,7 @@ func (d *pen) panelFields(c *ui.Context, b *board, n *node) {
 			fields = append(fields, agentproto.FlowField{ID: id})
 		}
 	}
-	d.part(c, "fields", d.tx.FlowOwnFields(), func() {
+	d.part("fields", d.tx.FlowOwnFields(), func() {
 		for _, f := range fields {
 			value := n.Fields[f.ID]
 			switch {
@@ -230,9 +237,9 @@ func (d *pen) panelFields(c *ui.Context, b *board, n *node) {
 			case value == "":
 				value = "–"
 			}
-			ui.Row(c.Key(f.ID)).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-				d.line(c, fieldName(f), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Width(96).Shrink(0)
-				d.text(c, value, kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).Selectable()
+			ui.Row().Key(f.ID).Style(wide, s.Gap(10), s.Align(s.Start)).Children(func() {
+				d.line(fieldName(f), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(s.Width(96), stays)
+				d.text(value, kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.45), takesRest).Selectable()
 			})
 		}
 	})
@@ -545,162 +552,187 @@ func (ctl *Controller) dropOwn() {
 // ownDialog is the sheet of a node of the user's own: its name, the words
 // about it, and its mark; what it is to do, written, tried, and granted as
 // the script of any node; its fields; and its exits.
-func (d *pen) ownDialog(c *ui.Context) {
+func (d *pen) ownDialog() {
 	ctl, st := d.ctl, &d.ctl.own
 	shut := func() {
 		if !st.busy {
 			ctl.shutOwn()
 		}
 	}
-	d.dialog(c, "flows-own", &st.open, 560, shut, func(maxH float32) {
-		if st.b == nil {
-			return
-		}
-		n := st.b.node(draftNode)
-		if n == nil || !ctl.canEdit(st.b) {
+	live.Sync(func() {
+		switch {
+		case st.b == nil:
+		case st.b.node(draftNode) == nil || !ctl.canEdit(st.b):
 			shut() // its computer went out of reach
-			return
+		default:
+			st.handed()
 		}
-		st.handed()
-		keep := func() { ctl.keepOwn(d.tx) }
-		c.OnShortcut(ui.Cmd, ui.KeyEnter, keep)
-		ui.Row(c.Key("head")).FillWidth().Padding(14, 12, 4, 18).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			markIcon(st.mark).DrawView(c, 15, d.tones.Secondary, markIcon(st.mark).Weight, true).Shrink(0)
-			d.line(c, d.tx.FlowOwnTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).Grow(1).Basis(0).MinWidth(0)
-			d.iconButton(c, "close", crossIcon, 24, 10, d.tx.FlowCancel(), d.tones.Secondary).OnClick(shut)
-		})
-		ui.Scroll(c.Key("body")).FillWidth().MaxHeight(max(200, maxH-110)).Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Padding(8, 18, 16, 18).Gap(14).Children(func() {
-				d.ownBody(c, n)
-			})
-		})
-		// What Keep found missing stands only while it is missing; what the
-		// computer said stands until Keep is pressed again.
-		said := st.err
-		if st.tried && said == "" {
-			said = st.lacks(d.tx)
-		}
-		if said != "" {
-			d.text(c, said, kit.FontLabel, kit.WeightRegular, d.p.Danger).Margin(0, 18, 10, 18).LineHeight(1.4)
-		}
-		ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(d.p.Text.Alpha(.10)).Shrink(0)
-		ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			cancel := func(run func()) {
-				kit.PageGhostButton(c, "cancel", d.p, d.tx.FlowCancel(), func() {
-					d.line(c, d.tx.FlowCancel(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
-				}).Disabled(st.busy).OnClick(run)
+	})
+	d.dialog("flows-own", d.tx.FlowOwnTitle(), 560, func() bool { return st.open }, shut, func(room func() float32) {
+		live.From(func() *board { return st.b }, func(b *board) {
+			if b != nil {
+				d.ownSheet(b, room, shut)
 			}
-			if st.asked {
-				// Taking it out is asked once more, where the button stood.
-				d.text(c, d.tx.FlowOwnDropAsk(st.kind.Name), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.4).Margin(0, 0, 0, 6).Grow(1).Basis(0).MinWidth(0)
-				cancel(func() { st.asked = false })
-				kit.PageSolidButton(c, "drop", d.p, d.tx.FlowOwnDropYes(), 28, kit.FontLabel, false).Disabled(st.busy).OnClick(ctl.dropOwn)
-				return
-			}
-			if st.kind.ID != "" {
-				d.ghost(c, "drop-ask", trashIcon, d.tx.FlowOwnDrop(), d.tones.Secondary).Disabled(st.busy).OnClick(func() { st.asked = true })
-			}
-			ui.Box(c.Key("room")).Grow(1).Basis(0).MinWidth(0)
-			cancel(shut)
-			kit.PageSolidButton(c, "keep", d.p, d.tx.FlowOwnKeep(), 28, kit.FontLabel, false).Disabled(st.locked()).OnClick(keep)
 		})
 	})
-	if !st.open && st.b != nil && !st.busy {
-		ctl.shutOwn() // closed by a press beside it, or pulled down
-	}
+}
+
+// ownSheet is what stands in it.
+func (d *pen) ownSheet(b *board, room func() float32, shut func()) {
+	ctl, st := d.ctl, &d.ctl.own
+	keep := func() { ctl.keepOwn(d.tx) }
+	busy, locked := live.Of(func() bool { return st.busy }), live.Of(st.locked)
+	ui.Row().Style(wide, s.Padding(14, 12, 4, 18), s.Gap(8), middle, stays).OverlayShortcut(ui.Cmd, ui.KeyEnter, keep).Children(func() {
+		live.From(func() string { return st.mark }, func(mark string) {
+			markIcon(mark).DrawView(15, d.tones.Secondary, markIcon(mark).Weight, true).Style(stays)
+		})
+		d.line(d.tx.FlowOwnTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).Style(takesRest)
+		d.iconButton("close", crossIcon, 24, 10, d.tx.FlowCancel(), d.tones.Secondary).OnClick(shut)
+	})
+	ui.ScrollView().Style(wide, s.MaxHeight(live.Of(func() float32 { return max(200, room()-110) })), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(wide, s.Padding(8, 18, 16, 18), s.Gap(14)).Children(func() { d.ownBody(b) })
+	})
+	// What Keep found missing stands only while it is missing; what the
+	// computer said stands until Keep is pressed again.
+	live.From(func() string {
+		if st.tried && st.err == "" {
+			return st.lacks(d.tx)
+		}
+		return st.err
+	}, func(said string) {
+		if said != "" {
+			d.text(said, kit.FontLabel, kit.WeightRegular, d.p.Danger).Style(s.Margin(0, 18, 10, 18), s.LineHeight(1.4))
+		}
+	})
+	ui.Box().Style(wide, s.Height(0.5), s.Background(d.p.Text.Alpha(.10)), stays)
+	ui.Row().Style(wide, s.Padding(10, 12, 10, 12), s.Gap(8), middle, stays).Children(func() {
+		cancel := func(run func()) {
+			kit.PageGhostButton("cancel", d.p, d.tx.FlowCancel(), func() {
+				d.line(d.tx.FlowCancel(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+			}).Disabled(busy).OnClick(run)
+		}
+		live.Show(func() bool { return st.asked }, func() {
+			// Taking it out is asked once more, where the button stood.
+			d.text(d.tx.FlowOwnDropAsk(st.kind.Name), kit.FontLabel, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.4), s.Margin(0, 0, 0, 6), takesRest)
+			cancel(func() { st.asked = false })
+			kit.PageSolidButton("drop", d.p, d.tx.FlowOwnDropYes(), 28, kit.FontLabel, false).Disabled(busy).OnClick(ctl.dropOwn)
+		}, func() {
+			if st.kind.ID != "" {
+				d.ghost("drop-ask", trashIcon, d.tx.FlowOwnDrop(), d.tones.Secondary).Disabled(busy).OnClick(func() { st.asked = true })
+			}
+			ui.Box().Style(takesRest)
+			cancel(shut)
+			kit.PageSolidButton("keep", d.p, d.tx.FlowOwnKeep(), 28, kit.FontLabel, false).Disabled(locked).OnClick(keep)
+		})
+	})
 }
 
 // ownNames are the name of the kind, the words about it that the menu of
-// kinds shows, and its mark.
-func (d *pen) ownNames(c *ui.Context) {
+// kinds shows, and its mark. fresh gives the name the caret.
+func (d *pen) ownNames(fresh bool) {
 	st := &d.ctl.own
-	box := func(key string, text *string, label string, size float32) ui.Element {
-		return ui.TextInputBase(c.Key(key), text).FillWidth().Height(kit.TouchReach(c, 32)).Padding(0, 10).Radius(9).FontSize(size).TextColor(d.p.Text).
-			Background(d.p.Text.Alpha(.045)).Placeholder(label).PlaceholderColor(d.tones.Tertiary).Label(label).Disabled(st.locked())
+	box := func(key string, text func() *string, label string, size float32) *ui.TextInputElement {
+		in := ui.TextInputBase(live.Field(text)).Placeholder(label)
+		in.Key(key).Style(wide, s.Height(kit.TouchReach(32)), s.Padding(0, 10), s.Radius(9), s.FontSize(size), s.TextColor(d.p.Text), s.Background(d.p.Text.Alpha(.045)), s.PlaceholderColor(d.tones.Tertiary)).
+			Label(label).Disabled(live.Of(st.locked))
+		return in
 	}
-	ui.Column(c.Key("names")).FillWidth().Gap(6).Children(func() {
-		name := box("name", &st.name, d.tx.FlowFieldName(), kit.FontBody)
-		if !d.touch && st.name == "" && st.kind.ID == "" && !d.ctl.writes(st.b) {
-			// A new one is named first. A sheet of a phone raises no keyboard
-			// as it opens.
+	ui.Column().Style(wide, s.Gap(6)).Children(func() {
+		name := box("name", func() *string { return &st.name }, d.tx.FlowFieldName(), kit.FontBody)
+		if fresh {
 			name.AutoFocus()
 		}
-		box("about", &st.about, d.tx.FlowOwnAbout(), kit.FontLabel)
-		ui.Row(c.Key("marks")).FillWidth().Gap(2).Wrap().AlignItems(ui.Center).Margin(2, 0, 0, -4).Children(func() {
+		box("about", func() *string { return &st.about }, d.tx.FlowOwnAbout(), kit.FontLabel)
+		ui.Row().Style(wide, s.Gap(2), s.Wrap(true), middle, s.Margin(2, 0, 0, -4)).Children(func() {
 			for i, m := range agentproto.FlowKindMarks {
-				on := markIcon(st.mark) == markIcon(m)
-				tone := d.tones.Tertiary
-				b := ui.ButtonBase(c.Key(m)).Size(kit.TouchReach(c, 30), kit.TouchReach(c, 30)).Radius(8).Center().KeepFocus().FocusRing(false).Label(d.tx.FlowOwnMark(i + 1))
-				switch {
-				case on:
-					tone = d.p.Text
-					b.Background(d.p.Text.Alpha(.09))
-				case kit.TouchHover(c, b):
-					b.Background(d.p.Hover)
-				}
-				b.OnClick(func() { st.mark = m })
-				b.Children(func() { markIcon(m).DrawView(c, 15, tone, markIcon(m).Weight, true) })
+				on := live.Of(func() bool { return markIcon(st.mark) == markIcon(m) })
+				ui.ButtonBase().Key(m).Style(s.Width(kit.TouchReach(30)), s.Height(kit.TouchReach(30)), s.Radius(8), centre,
+					s.When(func() bool { return !on() }, kit.Hovered(s.Background(d.p.Hover))), s.When(on, s.Background(d.p.Text.Alpha(.09)))).
+					KeepFocus().FocusRing(false).Label(d.tx.FlowOwnMark(i + 1)).AccessSelected(on).OnClick(func() { st.mark = m }).Children(func() {
+					markIcon(m).DrawView(15, func() s.Color {
+						if on() {
+							return d.p.Text
+						}
+						return d.tones.Tertiary
+					}, markIcon(m).Weight, true)
+				})
 			}
 		})
 	})
+}
+
+// field is a field of the sheet by its key. One that was taken away is an empty
+// one while its line goes.
+func (st *ownState) field(key int) *fieldDraft {
+	if i := slices.IndexFunc(st.fields, func(f fieldDraft) bool { return f.key == key }); i >= 0 {
+		return &st.fields[i]
+	}
+	return &fieldDraft{}
 }
 
 // ownFields are the fields of the kind: what whoever uses a node of it fills
 // in, and its script reads.
-func (d *pen) ownFields(c *ui.Context) {
+func (d *pen) ownFields() {
 	st := &d.ctl.own
-	line := func(key string, text *string, hint string) ui.Element {
-		return ui.TextInputBase(c.Key(key), text).Grow(1).Basis(0).MinWidth(0).Height(kit.TouchReach(c, 30)).Padding(0, 9).Radius(8).FontSize(kit.FontLabel).TextColor(d.p.Text).
-			Background(d.p.Text.Alpha(.05)).Placeholder(hint).PlaceholderColor(d.tones.Tertiary).Label(hint).Disabled(st.locked())
-	}
-	d.part(c, "fields", d.tx.FlowOwnFields(), func() {
-		d.text(c, d.tx.FlowOwnFieldsNote(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).LineHeight(1.45)
-		for i := range st.fields {
-			f := &st.fields[i]
-			key := f.key
-			ui.Column(c.Key(key)).FillWidth().Padding(6).Radius(10).Gap(6).Background(d.p.Text.Alpha(.035)).Children(func() {
-				ui.Row(c.Key("top")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					line("label", &f.Label, d.tx.FlowOwnFieldLabel())
-					pick := fmt.Sprintf("own-field-%d", key)
-					d.menu(c, d.choice(c, pick, d.tx.FlowOwnFieldKind(), fieldKindName(d.tx, f.Kind)), "flows-"+pick, d.tx.FlowOwnFieldKind(), func() []menuItem {
-						var items []menuItem
-						for _, kind := range []string{agentproto.FlowFieldText, agentproto.FlowFieldLines, agentproto.FlowFieldChoice, agentproto.FlowFieldSwitch} {
-							was := f.Kind == kind || f.Kind == "" && kind == agentproto.FlowFieldText
-							items = append(items, menuItem{label: fieldKindName(d.tx, kind), on: was, run: func() {
-								if !was {
-									f.Kind, f.Default = kind, ""
-								}
-							}})
-						}
-						return items
-					})
-					d.iconButton(c, "drop", crossIcon, 22, 9, d.tx.FlowFieldRemove(), d.tones.Tertiary).OnClick(func() {
-						st.fields = slices.DeleteFunc(st.fields, func(o fieldDraft) bool { return o.key == key })
-					})
-				})
-				switch f.Kind {
-				case agentproto.FlowFieldSwitch:
-					ui.Row(c.Key("first")).FillWidth().MinHeight(30).Padding(0, 4, 0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
-						d.line(c, d.tx.FlowOwnFieldOn(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)
-						on := f.Default == agentproto.FlowFieldOn
-						shown := on
-						kit.SettingsSwitchKeyed(c.Key("on"), &shown).Label(d.tx.FlowOwnFieldOn()).Shrink(0).OnChange(func() {
-							f.Default = ""
-							if !on {
-								f.Default = agentproto.FlowFieldOn
-							}
-						})
-					})
-				case agentproto.FlowFieldChoice:
-					ui.Row(c.Key("first")).FillWidth().Children(func() { line("options", &f.options, d.tx.FlowOwnFieldOptions()) })
-				default:
-					ui.Row(c.Key("first")).FillWidth().Children(func() { line("default", &f.Default, d.tx.FlowOwnFieldFirst()) })
-				}
-			})
-		}
-		d.ghost(c, "add-field", kit.NewTabIcon, d.tx.FlowOwnFieldAdd(), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).Disabled(st.locked()).OnClick(func() {
+	locked := live.Of(st.locked)
+	d.part("fields", d.tx.FlowOwnFields(), func() {
+		d.text(d.tx.FlowOwnFieldsNote(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.LineHeight(1.45))
+		live.Each(func() []fieldDraft { return st.fields }, func(f fieldDraft) int { return f.key }, func(key int, _ func() fieldDraft) {
+			ui.Column().Style(wide, s.Padding(6), s.Radius(10), s.Gap(6), s.Background(d.p.Text.Alpha(.035))).Children(func() { d.ownField(key, locked) })
+		})
+		d.ghost("add-field", kit.NewTabIcon, d.tx.FlowOwnFieldAdd(), d.tones.Secondary).Style(s.AlignSelf(s.Start), s.Margin(0, 0, 0, -6)).Disabled(locked).OnClick(func() {
 			st.seq++
 			st.fields = append(st.fields, fieldDraft{key: st.seq})
 		})
+	})
+}
+
+// ownField is one of them: what it is called and takes, and what it holds at
+// first.
+func (d *pen) ownField(key int, locked func() bool) {
+	st := &d.ctl.own
+	line := func(at string, text func(*fieldDraft) *string, hint string) {
+		in := ui.TextInputBase(live.Field(func() *string { return text(st.field(key)) })).Placeholder(hint)
+		in.Key(at).Style(takesRest, s.Height(kit.TouchReach(30)), s.Padding(0, 9), s.Radius(8), s.FontSize(kit.FontLabel), s.TextColor(d.p.Text), s.Background(d.p.Text.Alpha(.05)), s.PlaceholderColor(d.tones.Tertiary)).
+			Label(hint).Disabled(locked)
+	}
+	kind := func() string { return cmp.Or(st.field(key).Kind, agentproto.FlowFieldText) }
+	ui.Row().Style(wide, s.Gap(6), middle).Children(func() {
+		line("label", func(f *fieldDraft) *string { return &f.Label }, d.tx.FlowOwnFieldLabel())
+		pick := fmt.Sprintf("own-field-%d", key)
+		live.From(kind, func(now string) {
+			d.menu(d.choice(pick, d.tx.FlowOwnFieldKind(), fieldKindName(d.tx, now)), "flows-"+pick, d.tx.FlowOwnFieldKind(), func() []menuItem {
+				var items []menuItem
+				for _, to := range []string{agentproto.FlowFieldText, agentproto.FlowFieldLines, agentproto.FlowFieldChoice, agentproto.FlowFieldSwitch} {
+					items = append(items, menuItem{label: fieldKindName(d.tx, to), on: to == kind(), run: func() {
+						if f := st.field(key); to != kind() {
+							f.Kind, f.Default = to, ""
+						}
+					}})
+				}
+				return items
+			})
+		})
+		d.iconButton("drop", crossIcon, 22, 9, d.tx.FlowFieldRemove(), d.tones.Tertiary).OnClick(func() {
+			st.fields = slices.DeleteFunc(st.fields, func(o fieldDraft) bool { return o.key == key })
+		})
+	})
+	live.From(kind, func(now string) {
+		switch now {
+		case agentproto.FlowFieldSwitch:
+			ui.Row().Style(wide, s.MinHeight(30), s.Padding(0, 4, 0, 9), s.Gap(10), middle).Children(func() {
+				d.line(d.tx.FlowOwnFieldOn(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Style(takesRest)
+				d.toggle(d.tx.FlowOwnFieldOn(), func() bool { return st.field(key).Default == agentproto.FlowFieldOn }, func(on bool) {
+					f := st.field(key)
+					if f.Default = ""; on {
+						f.Default = agentproto.FlowFieldOn
+					}
+				})
+			})
+		case agentproto.FlowFieldChoice:
+			ui.Row().Style(wide).Children(func() { line("options", func(f *fieldDraft) *string { return &f.options }, d.tx.FlowOwnFieldOptions()) })
+		default:
+			ui.Row().Style(wide).Children(func() { line("default", func(f *fieldDraft) *string { return &f.Default }, d.tx.FlowOwnFieldFirst()) })
+		}
 	})
 }

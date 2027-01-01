@@ -6,16 +6,15 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 func TestAgentVisualToolRefReadsSavedFragment(t *testing.T) {
@@ -136,24 +135,22 @@ func TestAgentVisualCardFrameHeightMatchesPageUnderUIZoom(t *testing.T) {
 	const pageHeight = 1782
 	wv := &mygo.WebView{}
 	for _, zoom := range []float32{0.8, 1.0, 1.05, 1.25, 1.5} {
-		var wvBounds ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.SetZoom(zoom)
-			frame := ui.Box(c.Key("card-frame")).FillWidth().
-				Height(agentVisualCardFrameHeight(c, pageHeight)).
-				Border(agentVisualCardBorder, ui.RGB(200, 200, 200)).Clip()
-			frame.Children(func() {
-				wvEl := ui.WebView(c.Key("card-wv"), wv).Fill()
-				wvBounds = wvEl.Bounds()
+		var page ui.Element
+		tt := ui.NewTester(func() {
+			ui.Current().SetZoom(zoom)
+			ui.Box().Style(s.Width(s.Fill), s.BorderWidth(agentVisualCardBorder), s.BorderColor(s.RGB(200, 200, 200)), s.Overflow(s.Clip)).Children(func() {
+				page = ui.WebView(wv).Style(s.Width(s.Fill), s.Height(cardPageHeight(pageHeight)))
 			})
 		}, 1200, 2400)
+		t.Cleanup(tt.Close)
 		tt.Frame()
 		// mygo's windowWebViews multiplies the element's content DIPs by zoom
 		// to get the window DIPs the page lays out at.
-		windowH := float64(wvBounds.H) * float64(zoom)
+		high := page.LayoutBounds().H
+		windowH := float64(high) * float64(zoom)
 		if math.Abs(windowH-float64(pageHeight)) > 1.0 {
 			t.Errorf("zoom %.2f: webview window height = %.2f (content %.2f), want %d",
-				zoom, windowH, wvBounds.H, pageHeight)
+				zoom, windowH, high, pageHeight)
 		}
 	}
 }
@@ -182,34 +179,18 @@ type visualCardTransHost struct {
 	tp prefs.TranslationPluginPreferences
 }
 
+func (visualCardTransHost) UseAdaptiveSheetViewport() bool { return false }
+
 func (h visualCardTransHost) TranslationPrefs(string) prefs.TranslationPluginPreferences {
 	return h.tp
 }
 
-type visualCardChatHost struct {
-	*fakeChatHost
-	trans *translationui.Controller
-}
-
-func (h *visualCardChatHost) Translation() *translationui.Controller   { return h.trans }
-func (h *visualCardChatHost) BlockWorkspaceServerIDByID(string) string { return gateway.LocalServerID }
-func (h *visualCardChatHost) AgentRunOnMain(fn func()) {
-	if fn != nil {
-		fn()
-	}
-}
-
 func TestRenderAgentAssistantBodyPreservesCardUnderChineseTranslation(t *testing.T) {
 	fake := newFakeChatHost()
-	host := &visualCardChatHost{
-		fakeChatHost: fake,
-		trans: translationui.NewController(visualCardTransHost{
-			tp: prefs.TranslationPluginPreferences{
-				Enabled:     true,
-				ReadingMode: prefs.TranslationModeChinese,
-			},
-		}),
-	}
+	host := newNativeCardTestHost(fake, true, 720, 480)
+	host.trans = translationui.NewController(visualCardTransHost{
+		tp: prefs.TranslationPluginPreferences{Enabled: true, ReadingMode: prefs.TranslationModeChinese},
+	})
 	ctrl, _ := newTestChatController(fake)
 	ctrl.Host = host
 	item := &agentchat.RenderItem{
@@ -222,15 +203,11 @@ func TestRenderAgentAssistantBodyPreservesCardUnderChineseTranslation(t *testing
 			},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := c.Theme()
-		p := kit.Colors(tTheme.Dark)
-		tones := kit.AgentChatTones(1, tTheme, p)
-		ctrl.renderAgentAssistantBody(c, agentCitationCardArgs{
-			T: tTheme, P: p, Tones: tones, Tx: locales.In("en"),
-			BlockID: "blk-1", Item: item, mdOpts: &markdown.Options{Theme: markdown.DefaultTheme(tTheme)},
-		})
+	tt := ui.NewTester(func() {
+		cp := testPane(ctrl, &kit.UIBlock{ID: "blk-1", SessionID: "sess-1"}, 720)
+		answerItem{chatPane: cp, Item: item, Hovered: live.Just(false), Latest: live.Just(true), Footer: live.Just(false), Ended: live.Just(true)}.render()
 	}, 720, 480)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if !tt.HasText("这是图表。") {
 		t.Fatalf("expected translated prose, got texts=%v", tt.Texts())

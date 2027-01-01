@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/prefs"
@@ -40,15 +39,9 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) MainWindow() *mygo.Window                 { return nil }
 func (f *fakeHost) DesktopPlatform() bool                    { return f.desktopPlatform }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool              { return !f.desktopPlatform }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool          { return true }
-func (f *fakeHost) TouchHapticLight(*ui.Context)             {}
-func (f *fakeHost) TouchHapticSelection(*ui.Context)         {}
-func (f *fakeHost) BlurFocusedInputs(*ui.Context)            {}
-func (f *fakeHost) Tx(*ui.Context) locales.Messages          { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                    { return locales.In("en") }
+func (f *fakeHost) BlurFocusedInputs()                       {}
+func (f *fakeHost) Tx() locales.Messages                     { return locales.In("en") }
 func (f *fakeHost) Material() int                            { return f.material }
 func (f *fakeHost) TerminalPrefs() prefs.TerminalPreferences { return f.termPrefs }
 func (f *fakeHost) CodeFontChoice() string                   { return "" }

@@ -1,14 +1,16 @@
 package gitpanel
 
 import (
-	"math"
+	"fmt"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 func TestFileListGeometryHelpers(t *testing.T) {
@@ -85,117 +87,114 @@ func TestRefreshAndInvalidateRepoAndDestroyPane(t *testing.T) {
 	}
 }
 
-func TestStackedSplitDragSinglePassShieldsAndFreezesSoftWrapDiff(t *testing.T) {
+// changesPane is a pane of eight changed files over the diff of the first, on a
+// width of 500 beside a web view.
+func changesPane(t *testing.T) (*ui.Tester, *Pane, *ui.TestWebView) {
+	t.Helper()
 	fh := newFakeHost()
 	fh.targets["b1"] = &fakeTarget{serverID: localServerID, rootPath: "/repo", baseRef: "HEAD"}
 	files := make([]kongrpc.FSGitFileChange, 8)
 	for i := range files {
-		files[i] = kongrpc.FSGitFileChange{Path: "file" + string(rune('0'+i)) + ".go", Status: "M"}
+		files[i] = kongrpc.FSGitFileChange{Path: fmt.Sprintf("file%d.go", i), Status: "M"}
 	}
 	fh.summaryFn = func(_, root, _ string, _ bool) (kongrpc.FSGitSummaryOutput, bool, string) {
-		return kongrpc.FSGitSummaryOutput{
-			IsRepo: true,
-			Root:   root,
-			Files:  files,
-		}, false, ""
+		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: root, Files: files}, false, ""
 	}
 	ctrl := New(fh)
 	ctrl.RefreshPane("b1", false)
 	gp := ctrl.Pane("b1")
-	gp.SoftWrap = true
-	gp.SelectedPath = "file0.go"
-	const lineText = "this is a long wrapped line for resize freeze verification"
-	gp.FileDiffs["file0.go"] = &FileDiffCache{
-		Data: &kit.PatchPreviewData{
-			Files: []kit.PatchFilePreview{{
-				HasHunks: true,
-				Rows: []kit.DiffRow{
-					{Kind: "hunk", Raw: "@@ -1,2 +1,2 @@"},
-					{Kind: "add", Raw: lineText, NewLine: 1},
-				},
-			}},
-		},
-	}
-
-	bgWebView := &mygo.WebView{}
-	var panelW float32 = 500
-	var horizResizeActive bool
-	var movingInFrame bool
-	var gripRect, filePaneRect, diffColRect ui.Rect
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		kit.BeginWorkspaceResizeFrame(c)
-		if horizResizeActive {
-			kit.SetWorkspaceResizePhase(c, kit.ResizeAxisHorizontal, true, c.Now())
-		}
-		rootRow := ui.Row(c).Fill()
-		rootRow.Draw(func(_ *ui.Painter, _ ui.Rect) {
-			gripRect = gp.SplitDrag.resizerHandle.Bounds(c)
-			filePaneRect = gp.SplitDrag.FilePaneHandle.Bounds(c)
-			diffColRect = gp.SplitDrag.diffColHandle.Bounds(c)
-		})
-		rootRow.Children(func() {
-			ui.Box(c).Width(panelW).FillHeight().Children(func() {
-				ctrl.RenderBlock(c, c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false), "b1", false, panelW)
+	gp.FileDiffs["file0.go"] = &FileDiffCache{Data: &kit.PatchPreviewData{Files: []kit.PatchFilePreview{{
+		HasHunks: true,
+		Rows:     []kit.DiffRow{{Kind: "hunk", Raw: "@@ -1,2 +1,2 @@"}, {Kind: "add", Raw: "a changed line", NewLine: 1}},
+	}}}}
+	web := &ui.TestWebView{}
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		p := kit.Colors(c.Theme().Dark)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(500), s.Height(s.Fill)).Children(func() {
+				ctrl.RenderBlock(c.Theme(), p, "b1", live.Just[float32](500))
 			})
-			ui.Box(c).Grow(1).FillHeight().Children(func() {
-				kit.RenderResizeSmoothWebView(c, "git-bg-wv", bgWebView, kit.ResizeSmoothWebViewOpts{
-					Background: kit.Colors(c.Theme().Dark).Canvas,
-				}).Fill()
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+				kit.RenderResizeSmoothWebView("git-bg-wv", web, kit.ResizeSmoothWebViewOpts{Background: p.Canvas})
 			})
 		})
-		movingInFrame = kit.WorkspaceResizeMoving(c)
-		kit.RenderWorkspaceResizeOverlay(c)
+		kit.RenderWorkspaceResizeOverlay()
 	}, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-
 	tt.Frame()
-	if tt.WebViewAt(750, 300) != bgWebView {
-		t.Fatalf("expected adjacent WebView hit before vertical split drag, got %v", tt.WebViewAt(750, 300))
-	}
-	if gripRect.H <= 0 || filePaneRect.H <= 0 {
-		t.Fatalf("expected valid resizer and file-pane bounds, got grip=%+v filePane=%+v", gripRect, filePaneRect)
-	}
+	return tt, gp, web
+}
 
-	// Drag vertical resizer downward by +40 DIPs in a single pass and check WebView shielding.
-	startY := gripRect.Y + gripRect.H/2
-	startListH := filePaneRect.H
-	tt.Press(gripRect.X+gripRect.W/2, startY)
-	if tt.WebViewAt(750, 300) != nil {
-		t.Fatal("expected vertical split drag shield to block adjacent WebView")
+// The divider between the files and the diff follows the pointer, which keeps it
+// also over a web view, and a double click brings back how it was at first.
+func TestTheDividerFollowsThePointer(t *testing.T) {
+	tt, gp, web := changesPane(t)
+	beside := ui.Point{X: 750, Y: 300}
+	divider := func() ui.Rect {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleSplitter, locales.In("en").GitChangesResizeFileList())
+		if !ok {
+			t.Fatal("there is no divider")
+		}
+		return info.Bounds
 	}
-	tt.Move(gripRect.X+gripRect.W/2, startY+40)
-	if !gp.SplitDrag.fileListDragging || !gp.SplitDrag.fileListMoving {
-		t.Fatalf("expected active moving split drag, got dragging=%v moving=%v", gp.SplitDrag.fileListDragging, gp.SplitDrag.fileListMoving)
+	if tt.WebViewAt(beside) != web {
+		t.Fatal("the web view beside the pane takes no press")
 	}
-	if math.Abs(float64(filePaneRect.H-(startListH+40))) > 2 {
-		t.Fatalf("expected single-pass file list height ~%v, got %v", startListH+40, filePaneRect.H)
+	at := divider().Center()
+	tt.Press(at, 0)
+	if tt.WebViewAt(beside) != nil {
+		t.Fatal("the web view would take the pointer off the divider")
 	}
-
-	// Pausing past ResizePauseSettleDelay settles Moving while still held.
+	tt.MoveTo(ui.Point{X: at.X, Y: at.Y + 40})
+	if got := divider().Center().Y - at.Y; got != 40 {
+		t.Fatalf("the divider went %v, want 40", got)
+	}
+	if gp.SplitDrag.FileListHeight != defaultFileListH+40 {
+		t.Fatalf("the files are %v high, want %v", gp.SplitDrag.FileListHeight, defaultFileListH+40)
+	}
+	tt.MoveTo(ui.Point{X: at.X, Y: 10})
+	if gp.SplitDrag.FileListHeight != minFileListH {
+		t.Fatalf("the files are %v high above the least, want %v", gp.SplitDrag.FileListHeight, minFileListH)
+	}
+	tt.Release(ui.Point{X: at.X, Y: 10})
+	if tt.WebViewAt(beside) != web {
+		t.Fatal("the web view is still covered")
+	}
 	tt.Advance(kit.ResizePauseSettleDelay + 20*time.Millisecond)
-	tt.Frame()
-	if movingInFrame || gp.SplitDrag.fileListMoving {
-		t.Fatal("expected pause settle to clear Moving")
-	}
-	tt.Release(gripRect.X+gripRect.W/2, startY+40)
-	if tt.WebViewAt(750, 300) != bgWebView || tt.FramePending() {
-		t.Fatalf("expected adjacent WebView hit restored and zero pending frames after release")
+	if tt.FrameRequested() {
+		t.Error("frames are drawn after the drag")
 	}
 
-	// Horizontal workspace drag moving phase freezes SoftWrap diff column width.
-	colWBefore := diffColRect.W
-	if math.Abs(float64(colWBefore-500)) > 20 {
-		t.Fatalf("expected initial diff column width ~500, got %.1f", colWBefore)
+	tt.ClickCount(divider().Center(), 2)
+	if gp.SplitDrag.FileListHeight != defaultFileListH || divider().Center() != at {
+		t.Fatalf("a double click left the files %v high and the divider at %v", gp.SplitDrag.FileListHeight, divider())
 	}
-	horizResizeActive = true
-	panelW = 340
-	tt.Frame()
-	if math.Abs(float64(diffColRect.W-colWBefore)) > 2 {
-		t.Fatalf("expected SoftWrap diff column width frozen near %.1f while Moving, got %.1f", colWBefore, diffColRect.W)
+	tt.Key(0, ui.KeyUp)
+	if gp.SplitDrag.FileListHeight != defaultFileListH-20 {
+		t.Errorf("the arrow up left the files %v high, want %v", gp.SplitDrag.FileListHeight, defaultFileListH-20)
 	}
-	horizResizeActive = false
-	tt.Frame()
-	if diffColRect.W >= colWBefore-80 {
-		t.Fatalf("expected SoftWrap diff column width to reflow narrower after settle (before=%.1f settled=%.1f)", colWBefore, diffColRect.W)
+}
+
+// Picking a file shows its diff; the bar over the diff folds the files away.
+func TestPickAFileAndFoldTheFiles(t *testing.T) {
+	tt, gp, _ := changesPane(t)
+	if err := tt.Click("file3.go"); err != nil {
+		t.Fatal(err)
+	}
+	if gp.SelectedPath != "file3.go" || !tt.HasText(locales.In("en").FilePreviewPatchEmpty()) {
+		t.Fatalf("picked %q (%v)", gp.SelectedPath, tt.Texts())
+	}
+	var bar ui.AccessInfo
+	for _, b := range tt.AccessAll() {
+		if b.Role == ui.RoleButton && b.Name == "file3.go" {
+			bar = b // the last one, below the row in the list
+		}
+	}
+	tt.ClickAt(bar.Bounds.Center())
+	tt.Advance(time.Second)
+	if !gp.SplitDrag.FilesCollapsed || tt.HasText("file5.go") {
+		t.Fatalf("the files are still there: %v", tt.Texts())
 	}
 }
 
@@ -282,8 +281,9 @@ func TestDiffStaysUntilTheNextIsLoaded(t *testing.T) {
 		t.Helper()
 		fh.flushDiff(kongrpc.FSGitDiffOutput{IsRepo: true, Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -0,0 +1 @@\n+" + line + "\n"}, nil)
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ctrl.RenderBlock(c, c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false), "b1", false, 900)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		ctrl.RenderBlock(c.Theme(), kit.Colors(c.Theme().Dark), "b1", live.Just[float32](900))
 	}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	gp := ctrl.Pane("b1")

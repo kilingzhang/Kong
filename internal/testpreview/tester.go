@@ -25,10 +25,10 @@ type Tester struct {
 
 // NewTester displays the initial frame by default on macOS desktop runs. CI and
 // other platforms keep the ordinary in-memory test path.
-func NewTester(t testing.TB, view func(*ui.Context), width, height int) *Tester {
+func NewTester(t testing.TB, view func(), width, height float32) *Tester {
 	t.Helper()
 	ci := strings.ToLower(os.Getenv("CI"))
-	tt := &Tester{Tester: ui.NewTester(view, width, height), t: t, frame: frame{Name: t.Name()}, sink: publish,
+	tt := &Tester{Tester: ui.NewTesterWith(view, width, height, ui.TesterOptions{Now: time.Now()}), t: t, frame: frame{Name: t.Name()}, sink: publish,
 		live: runtime.GOOS == "darwin" && (ci == "" || ci == "0" || ci == "false")}
 	tt.Show("Start test")
 	t.Cleanup(func() {
@@ -55,64 +55,72 @@ func (t *Tester) show(action string, hold time.Duration) {
 	}
 }
 
-// Advance samples the same virtual-time interval at 60 Hz. Wall-clock pacing is
-// only for viewing; it never supplies time to MyGo or changes the target time.
+// frameTime is how far a frame moves MyGo's test clock.
+const frameTime = 16 * time.Millisecond
+
+// Advance samples the same virtual-time interval frame by frame. Wall-clock
+// pacing is only for viewing; it never supplies time to MyGo or changes the
+// target time.
 func (t *Tester) Advance(d time.Duration) {
-	if !t.live || d <= 0 {
-		t.Tester.Advance(d)
-		return
+	if t.live {
+		for ; d >= frameTime; d -= frameTime {
+			t.Tester.Frame()
+			t.show("Animation", frameTime)
+		}
 	}
-	for remaining := d; remaining > 0; {
-		step := min(remaining, time.Second/60)
-		t.Tester.Advance(step)
-		t.show("Animation", step)
-		remaining -= step
-	}
+	t.Tester.Advance(d)
 }
 
 func (t *Tester) Frame()                   { t.Tester.Frame(); t.Show("Update frame") }
 func (t *Tester) Click(label string) error { return t.ClickWith(0, label) }
+
+// ClickWith clicks label with mods held.
 func (t *Tester) ClickWith(mods ui.Modifiers, label string) error {
 	// Retain MyGo's target visibility and occlusion checks. The preview marker
 	// identifies a requested target; it does not inject another input event.
 	if r, ok := t.Find(label); ok {
 		t.frame.X, t.frame.Y, t.frame.Pointer = r.X+r.W/2, r.Y+r.H/2, true
 	}
-	err := t.Tester.ClickWith(mods, label)
+	t.HoldModifiers(mods)
+	err := t.Tester.Click(label)
+	t.HoldModifiers(0)
 	if err == nil {
 		t.Show("Click: " + label)
 	}
 	return err
 }
-func (t *Tester) ClickAt(x, y float32) {
-	t.frame.X, t.frame.Y, t.frame.Pointer = x, y, true
-	t.Tester.ClickAt(x, y)
+func (t *Tester) ClickAt(p ui.Point) {
+	t.frame.X, t.frame.Y, t.frame.Pointer = p.X, p.Y, true
+	t.Tester.ClickAt(p)
 	t.Show("Click")
 }
-func (t *Tester) Press(x, y float32) {
-	t.frame.X, t.frame.Y, t.frame.Pointer, t.frame.Pressed = x, y, true, true
-	t.Tester.Press(x, y)
+func (t *Tester) Press(p ui.Point, mods ui.Modifiers) {
+	t.frame.X, t.frame.Y, t.frame.Pointer, t.frame.Pressed = p.X, p.Y, true, true
+	t.Tester.Press(p, mods)
 	t.Show("Press")
 }
-func (t *Tester) Move(x, y float32) {
-	t.frame.X, t.frame.Y, t.frame.Pointer = x, y, true
-	t.Tester.Move(x, y)
-	t.show("Move", time.Second/60)
+func (t *Tester) MoveTo(p ui.Point) {
+	t.frame.X, t.frame.Y, t.frame.Pointer = p.X, p.Y, true
+	t.Tester.MoveTo(p)
+	t.show("Move", frameTime)
 }
-func (t *Tester) Release(x, y float32) {
-	t.frame.X, t.frame.Y, t.frame.Pointer, t.frame.Pressed = x, y, true, false
-	t.Tester.Release(x, y)
+func (t *Tester) Release(p ui.Point) {
+	t.frame.X, t.frame.Y, t.frame.Pointer, t.frame.Pressed = p.X, p.Y, true, false
+	t.Tester.Release(p)
 	t.Show("Release")
 }
 func (t *Tester) Key(mods ui.Modifiers, key ui.Key) {
 	t.Tester.Key(mods, key)
 	t.Show(fmt.Sprintf("Key: %v", key))
 }
-func (t *Tester) Type(text string)            { t.Tester.Type(text); t.Show("Type text") }
-func (t *Tester) Scroll(x, y, dx, dy float32) { t.Tester.Scroll(x, y, dx, dy); t.Show("Scroll") }
-func (t *Tester) SetSize(w, h int) {
-	t.Tester.SetSize(w, h)
-	t.Show(fmt.Sprintf("Size: %d × %d", w, h))
+func (t *Tester) Type(text string) { t.Tester.Type(text); t.Show("Type text") }
+func (t *Tester) Scroll(p ui.Point, dx, dy float32) {
+	t.Tester.Scroll(p, dx, dy)
+	t.Show("Scroll")
+}
+func (t *Tester) Resize(w, h float32) {
+	t.Tester.Resize(w, h)
+	t.Show(fmt.Sprintf("Size: %.0f × %.0f", w, h))
 }
 func (t *Tester) SetScale(scale float32) { t.Tester.SetScale(scale); t.Show("Display scale") }
 func (t *Tester) SetDark(dark bool)      { t.Tester.SetDark(dark); t.Show("Switch theme") }

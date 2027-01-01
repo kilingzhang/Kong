@@ -22,11 +22,12 @@ type fakeHost struct {
 	auxiliaryWindow   *mygo.Window
 }
 
-func (f *fakeHost) Prefs() *prefs.Preferences            { return &f.prefs }
-func (f *fakeHost) Messages() locales.Messages           { return locales.In("en") }
-func (f *fakeHost) EffectiveLocale(_ *ui.Context) string { return "en" }
-func (f *fakeHost) PreferencesChanged()                  { f.prefChanges++ }
-func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
+func (f *fakeHost) Prefs() *prefs.Preferences { return &f.prefs }
+func (f *fakeHost) Tx() locales.Messages      { return locales.In("en") }
+func (f *fakeHost) EffectiveLocale() string   { return "en" }
+func (f *fakeHost) PreferencesChanged()       { f.prefChanges++ }
+func (f *fakeHost) WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	c := ui.Current()
 	return c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false)
 }
 func (f *fakeHost) MainWindow() *mygo.Window               { return f.fullscreenTarget }
@@ -66,10 +67,9 @@ func (f *fakeHost) VersionClipboardText(fb string) string  { return fb }
 func (f *fakeHost) DebugSummaryClipboardText() string      { return "" }
 func (f *fakeHost) ClientStateConfigPath() string          { return "" }
 func (f *fakeHost) ActionBlockedToast(_, _ string)         {}
-func (f *fakeHost) BindConfigurationMenuButton(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, _ []MenuActionItem) {
+func (f *fakeHost) BindConfigurationMenuButton(_ kit.Palette, _ ui.Element, _, _ string, _ []MenuActionItem) {
 }
 func (f *fakeHost) ContentFontSizeFloat() float64         { return 14 }
-func (f *fakeHost) InvalidateAllWindows()                 {}
 func (f *fakeHost) TabNew() bool                          { return true }
 func (f *fakeHost) TabClose() bool                        { return false }
 func (f *fakeHost) TabCloseOthers() bool                  { return false }

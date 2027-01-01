@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const phoneW, phoneH = 393, 852
@@ -17,33 +19,32 @@ func showPhone(t *testing.T, a *fakeApp) *screen {
 	t.Helper()
 	ctl := newController(a)
 	var scroll ui.ScrollState
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		kit.SetWorkspacePresentation(c, true, false, false)
-		th := c.Theme()
+	view := func() {
+		th := kit.Theme()
 		p := kit.Colors(th.Dark)
 		back := kit.PhonePageCanvas(th.Dark, p)
-		args := Args{Theme: th, Palette: p, Tx: tx, W: phoneW, H: phoneH - 44}
-		ui.Column(c.Key("root")).Fill().Background(back).Children(func() {
-			ui.Row(c.Key("bar")).FillWidth().Height(44).Shrink(0).Padding(0, 14).AlignItems(ui.Center).Children(func() {
-				if ctl.Shown() != "" {
-					ctl.RenderPhoneBar(c, args)
-					return
-				}
-				ui.Spacer(c)
-				kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
-					Theme: th, Palette: p, Tx: tx, KeyPrefix: "tasks", ButtonSize: 44, LeadingItems: []kit.PhoneTopBarUtilityItem{ctl.PhoneFilter(c, args)},
+		args := Args{Theme: th, Palette: p, Tx: tx, W: live.Just(float32(phoneW)), H: live.Just(float32(phoneH - 44))}
+		task := func() bool { return ctl.Shown() != "" }
+		ui.Column().Style(wide, style.Height(style.Fill), style.Background(back)).Children(func() {
+			ui.Row().Style(wide, style.Height(44), stays, style.Padding(0, 14), middle).Children(func() {
+				live.Show(task, func() { ctl.RenderPhoneBar(args) }, func() {
+					ui.Spacer()
+					kit.PhoneHomeTopBarUtilities(kit.PhoneHomeTopBarUtilitiesOpts{
+						Theme: th, Palette: p, Tx: tx, KeyPrefix: "tasks", ButtonSize: 44, LeadingItems: []kit.PhoneTopBarUtilityItem{ctl.PhoneFilter(args)},
+					})
 				})
 			})
-			ui.Box(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				if ctl.Shown() != "" {
-					ctl.RenderPage(c, PageArgs{Args: args, Back: back})
-				} else {
-					ctl.RenderPhoneTab(c, PhoneArgs{Args: args, Left: 14, Right: 14, Bottom: 90, Scroll: &scroll, Back: back})
-				}
+			ui.Column().Style(wide, style.Grow(1), style.MinHeight(0)).Children(func() {
+				live.Show(task, func() { ctl.RenderPage(PageArgs{Args: args, Back: live.Just(back)}) }, func() {
+					ctl.RenderPhoneTab(PhoneArgs{Args: args, Left: live.Just(float32(14)), Right: live.Just(float32(14)), Bottom: live.Just(float32(90)), Scroll: &scroll})
+				})
 			})
-			ctl.RenderDialogs(c, args)
+			ctl.RenderDialogs(args)
 		})
-	}, phoneW, phoneH, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	}
+	tt := ui.NewTesterWith(func() {
+		kit.InLook(func() { kit.SetWorkspacePresentation(true, false, true); kit.SetMotionContext(kit.MotionOff) }, view)
+	}, phoneW, phoneH, ui.TesterOptions{Now: testNow, ReduceMotion: true, Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 	s := &screen{Tester: tt, t: t, app: a, ctl: ctl}
 	s.settle()
 	return s
@@ -80,7 +81,7 @@ func TestPhoneList(t *testing.T) {
 	a := sampleTasks()
 	s := showPhone(t, a)
 	s.has("T-128 · dev-remote", activityLabel(tx, agentproto.IssueWaiting))
-	if card, ok := s.Access("T-128 · dev-remote " + a.view("remote-128").Title); !ok || card.Bounds.H < kit.MinTouchTarget {
+	if card, ok := s.AccessNamed("T-128 · dev-remote " + a.view("remote-128").Title); !ok || card.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("a task should be a card to press: %+v", card)
 	}
 	s.press("T-128 · dev-remote " + a.view("remote-128").Title)

@@ -61,14 +61,14 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	if !ok {
 		t.Fatal("citation card link did not render")
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
-	if pv == nil || pv.Citations.CitationHighlight.MessageID != "a0" {
+	if pv == nil || pv.Reveal.Item != "a0" {
 		t.Fatalf("citation did not reveal its source: %#v", pv)
 	}
-	if parts := tt.SelectedTexts(pv.MdLayout.ChatColID); len(parts) != 0 {
+	if parts := pv.Messages.SelectedTexts(); len(parts) != 0 {
 		t.Fatalf("revealing a citation changed text selection: %#v", parts)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
@@ -256,15 +256,15 @@ func TestAgentSentCitationCard(t *testing.T) {
 	}
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.Panes[blockID]
-	tt.ClickAt(commentText.Bounds.X+3, commentText.Bounds.Y+commentText.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: commentText.Bounds.X + 3, Y: commentText.Bounds.Y + commentText.Bounds.H/2})
 	tt.Frame()
-	if pv.Citations.CitationHighlight.MessageID != "" {
+	if pv.Reveal.Item != "" {
 		t.Fatal("clicking the comment followed the citation")
 	}
-	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: card.Bounds.X + card.Bounds.W/2, Y: card.Bounds.Y + card.Bounds.H/2})
 	tt.Frame()
-	if pv.Citations.CitationHighlight.MessageID != citation.MessageID {
-		t.Fatalf("sent citation did not reveal the source: %q", pv.Citations.CitationHighlight.MessageID)
+	if pv.Reveal.Item != citation.MessageID {
+		t.Fatalf("sent citation did not reveal the source: %q", pv.Reveal.Item)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "sent-en")
@@ -343,7 +343,7 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1100, 780)
+	tt.Resize(1100, 780)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 

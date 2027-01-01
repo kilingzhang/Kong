@@ -8,11 +8,13 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -38,17 +40,16 @@ func TestRenderChatHostOfflineStripCompactStatesAndClicks(t *testing.T) {
 		p := kit.Colors(tc.dark)
 		canvas := kit.PhonePageCanvas(tc.dark, p)
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(canvas).Padding(16, 0).Gap(10).Children(func() {
-				d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.Padding(16, 0), s.Gap(10)).Children(func() {
+				d.RenderChatHostOfflineStrip(OfflineStripOpts{
 					Palette:       p,
 					Tx:            tx,
 					CardBorder:    p.Border,
 					TextSecondary: p.Muted,
 					BlockID:       "b1",
-					ServerID:      localServerID,
-					SidePad:       14,
-					ColMaxW:       362,
+					ServerID:      live.Just(localServerID),
+					Width:       live.Just[float32](362),
 				})
 			})
 		}, 390, 160)
@@ -98,9 +99,9 @@ func TestOfflineStripOfTheComputerWithTheFiles(t *testing.T) {
 	h.remoteConns = map[string]RemoteConnInfo{"pc": {}, "mac": {Connected: true}}
 	d := New(h)
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) {
-		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
-			Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "mac", FilesServerID: "pc", SidePad: 14, ColMaxW: 700,
+	tt := ui.NewTester(func() {
+		d.RenderChatHostOfflineStrip(OfflineStripOpts{
+			Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: live.Just("mac"), FilesServerID: live.Just("pc"), Width: live.Just[float32](700),
 		})
 	}, 760, 160)
 	tt.Frame()
@@ -115,7 +116,7 @@ func TestOfflineStripOfTheComputerWithTheFiles(t *testing.T) {
 	text := tx.ChatFilesOfflineFmt(h.ServerLabel("pc"))
 	oneLine, _ := tt.Find(text)
 	h.desktop = false
-	tt.SetSize(390, 160)
+	tt.Resize(390, 160)
 	tt.Frame()
 	if got, ok := tt.Find(text); !ok || got.H < 1.5*oneLine.H {
 		t.Fatalf("the text is %v high on a phone and %v on a desktop, want more lines", got.H, oneLine.H)
@@ -130,8 +131,8 @@ func TestOfflineStripWakesTheComputer(t *testing.T) {
 	h.wakeable = map[string]bool{"pc": true}
 	d := New(h)
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) {
-		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "pc", SidePad: 14, ColMaxW: 362})
+	tt := ui.NewTester(func() {
+		d.RenderChatHostOfflineStrip(OfflineStripOpts{Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: live.Just("pc"), Width: live.Just[float32](362)})
 	}, 390, 160)
 	tt.Frame()
 	if err := tt.Click(tx.DevicesWake()); err != nil || !slices.Equal(h.woken, []string{"pc"}) {
@@ -162,9 +163,11 @@ func TestStripOfAMessageThatWaitsForTheFiles(t *testing.T) {
 	d := New(h)
 	tx := locales.In("en")
 	wait := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
-			Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "mac", FilesServerID: "pc", FilesWait: wait, SidePad: 14, ColMaxW: 700,
+	tt := ui.NewTester(func() {
+		live.View(func() {
+			d.RenderChatHostOfflineStrip(OfflineStripOpts{
+				Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: live.Just("mac"), FilesServerID: live.Just("pc"), FilesWait: func() bool { return wait }, Width: live.Just[float32](700),
+			})
 		})
 	}, 760, 160)
 	tt.Frame()
@@ -202,14 +205,13 @@ func TestRenderChatHostOfflineStripDefersConnectingToComposerBanner(t *testing.T
 		CardBorder:    kit.Colors(false).Border,
 		TextSecondary: kit.Colors(false).Muted,
 		BlockID:       "b1",
-		ServerID:      localServerID,
-		SidePad:       14,
-		ColMaxW:       362,
+		ServerID:      live.Just(localServerID),
+		Width:       live.Just[float32](362),
 	}
 
 	var visible bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		visible = d.RenderChatHostOfflineStrip(c, opts)
+	tt := ui.NewTester(func() {
+		visible = d.RenderChatHostOfflineStrip(opts)()
 	}, 390, 160)
 	tt.Frame()
 
@@ -238,10 +240,10 @@ func TestOfflineBannerNamesTheDeviceAndOpensItsPage(t *testing.T) {
 			} {
 				h.remoteConns["studio"] = RemoteConnInfo{Record: h.remoteHosts[0], Presence: PresenceView{State: state, LastSeenMs: 1}}
 				h.subpage = ""
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Column(c).Fill().Background(p.Canvas).Padding(16, 16).Children(func() {
-						d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
-							Palette: p, Tx: tx, CardBorder: p.Border, TextSecondary: p.Muted, BlockID: "b1", ServerID: "studio", ColMaxW: 720,
+				tt := ui.NewTester(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(16, 16)).Children(func() {
+						d.RenderChatHostOfflineStrip(OfflineStripOpts{
+							Palette: p, Tx: tx, CardBorder: p.Border, TextSecondary: p.Muted, BlockID: "b1", ServerID: live.Just("studio"), Width: live.Just[float32](720),
 						})
 					})
 				}, 760, 90)

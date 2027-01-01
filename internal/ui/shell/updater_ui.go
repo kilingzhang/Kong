@@ -1,16 +1,19 @@
 package shell
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/pathfmt"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -57,7 +60,7 @@ func (ctl *Controller) syncUpdateMenuItemLabel() {
 	if item == nil {
 		return
 	}
-	m := ctl.host.Messages(nil)
+	m := ctl.host.Tx()
 	if ctl.Updater.Phase == UpdatePhaseReady {
 		item.SetLabel(m.MenuRestartToUpdate())
 	} else {
@@ -66,7 +69,7 @@ func (ctl *Controller) syncUpdateMenuItemLabel() {
 }
 
 func (ctl *Controller) CheckUpdatesMenuItem() *mygo.MenuItem {
-	m := ctl.host.Messages(nil)
+	m := ctl.host.Tx()
 	label := m.MenuCheckUpdates()
 	if ctl.Updater.Phase == UpdatePhaseReady {
 		label = m.MenuRestartToUpdate()
@@ -104,7 +107,7 @@ func (ctl *Controller) SyncUpdateActivityPill() {
 }
 
 func (ctl *Controller) postUpdatePillForPhase() {
-	tx := ctl.host.Messages(nil)
+	tx := ctl.host.Tx()
 	switch ctl.Updater.Phase {
 	case UpdatePhaseChecking:
 		ctl.HandleActivity(ActivityEvent{
@@ -318,73 +321,41 @@ func (ctl *Controller) switchToUpdateChannelBeta() {
 	ctl.updateChannelChanged()
 }
 
-// renderPrereleaseChannelNotice explains why a pre-release build sees no
-// updates on the stable feed and offers the switch to Beta in one step.
-func (ctl *Controller) renderPrereleaseChannelNotice(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	stacked := kit.NoticeCompactStack(c, 0)
-	var banner ui.Element
+// prereleaseNotice explains why a pre-release build sees no updates on the stable
+// feed and offers the switch to Beta in one step.
+func (ctl *Controller) prereleaseNotice(p kit.Palette, tx locales.Messages) {
+	stacked := kit.NoticeCompactStack(0)
+	shape := s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(kit.NoticeRowHeight()), s.Padding(6, 10, 6, 12), s.Gap(10))
 	if stacked {
-		banner = ui.Column(c.Key("updates-prerelease-channel-notice")).FillWidth().Padding(8, 12).Margin(4, 0, 10, 0).Gap(8)
-	} else {
-		banner = ui.Row(c.Key("updates-prerelease-channel-notice")).FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(6, 10, 6, 12).Margin(4, 0, 10, 0).Gap(10).AlignItems(ui.Center)
+		shape = s.Of(s.Padding(8, 12), s.Gap(8))
 	}
-	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
-		Palette: p, BaseBg: p.SurfaceRaised, Tone: kit.NoticeToneWarning, Radius: 11, Flat: true,
-	})
+	notice := ui.Box().Key("updates-prerelease-channel-notice").Style(shape, s.Width(s.Fill), s.Margin(4, 0, 10, 0))
+	look := kit.ApplyNoticeSurface(notice, kit.NoticeSurfaceOpts{Palette: p, BaseBg: p.SurfaceRaised, Tone: kit.NoticeToneWarning, Radius: 11, Flat: true})
 	switchBeta := func() {
-		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+		kit.NoticeActionButton(kit.NoticeActionButtonOpts{
 			Palette: p, Key: "updates-switch-to-beta", Label: tx.UpdatesSwitchToBeta(),
-			Variant: kit.NoticeActionWarningTint, DisableMotion: ctl.host.MotionDisabled(c),
-			OnClick: ctl.switchToUpdateChannelBeta,
+			Variant: kit.NoticeActionWarningTint, OnClick: ctl.switchToUpdateChannelBeta,
 		})
 	}
-	banner.Children(func() {
-		if !stacked {
-			ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0)
-			switchBeta()
+	notice.Children(func() {
+		words := ui.Text(tx.UpdatesPrereleaseOnStable()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(look.Text), s.MinWidth(0))
+		if stacked {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(switchBeta)
 			return
 		}
-		ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).FillWidth().MinWidth(0)
-		ui.Row(c).FillWidth().MinWidth(0).Justify(ui.End).Children(switchBeta)
+		words.Style(s.Grow(1))
+		switchBeta()
 	})
 }
 
-func (ctl *Controller) UpdatesSubpageSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := ctl.host.Messages(c)
-	kit.SettingsHeading(c, p, tx.UpdatesHeading(), true)
-	ctl.RenderUpdatesSettingsCard(c, p, card, true)
+func (ctl *Controller) UpdatesSubpageSettings(p kit.Palette, card s.Color) {
+	kit.SettingsHeading(p, ctl.host.Tx().UpdatesHeading(), true)
+	ctl.RenderUpdatesSettingsCard(p, card, true)
 }
 
-var instantMarkdownReveal = &markdown.Reveal{
-	Unit: markdown.AtOnce,
-	Fade: -1,
-}
-
-func (ctl *Controller) updaterMarkdownOptions(c *ui.Context, p kit.Palette) *markdown.Options {
-	dark := c.Theme().Dark
-	slot := &ctl.Updater.MdOptsLight
-	if dark {
-		slot = &ctl.Updater.MdOptsDark
-	}
-	if *slot == nil {
-		*slot = &markdown.Options{
-			Reveal:         instantMarkdownReveal,
-			ShareSelection: false,
-		}
-	}
-	opts := *slot
-	updServices := c.Services()
-	updTx := ctl.host.Messages(c)
-	ctl.host.ConfigureMarkdownRichTokens(MarkdownRichTokensRequest{
-		Opts:        opts,
-		GetServices: func() ui.Services { return updServices },
-		GetTx:       func() locales.Messages { return updTx },
-		Dark:        dark,
-		Palette:     p,
-	})
-	opts.Reveal = instantMarkdownReveal
-	tones := ctl.host.UpdaterMarkdownTones(c.Theme(), p)
-	opts.Theme = &markdown.Theme{
+func (ctl *Controller) updaterMarkdownOptions(p kit.Palette) *markdown.Options {
+	tones := ctl.host.UpdaterMarkdownTones(kit.Theme(), p)
+	opts := &markdown.Options{Theme: &markdown.Theme{
 		Font:                ctl.host.UIFontFamily(),
 		CodeFont:            ctl.host.MonoFontFamily(),
 		FontSize:            kit.FontLabel,
@@ -406,91 +377,103 @@ func (ctl *Controller) updaterMarkdownOptions(c *ui.Context, p kit.Palette) *mar
 		ListIndent:          1.25,
 		QuoteBar:            p.Accent.Alpha(0.55),
 		QuoteText:           p.Muted,
-	}
+	}}
+	opts.Theme.Headings = markdown.DefaultTheme(kit.Theme()).Headings
+	kit.HeadingLines(opts.Theme)
+	ctl.host.ConfigureMarkdownRichTokens(opts)
 	return opts
 }
 
-func (ctl *Controller) RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Color, includeAutomation bool) {
-	tx := ctl.host.Messages(c)
-	u := &ctl.host.Prefs().Updates
-	commitUpdates := ctl.UpdatePreferencesChanged
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.UpdatesCurrentVersion(ctl.AppVersion()), ctl.UpdateStatusDetail(tx), func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				switch ctl.Updater.Phase {
-				case UpdatePhaseChecking:
-					kit.RenderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, ctl.host.MotionDisabled(c))
-					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
-				case UpdatePhaseDownloading:
-					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
-				case UpdatePhaseAvailable:
-					if u.SkippedVersion != ctl.Updater.AvailableVersion && ctl.Updater.AvailableVersion != "" {
-						kit.SettingsButton(c, "updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(ctl.skipAvailableUpdate)
-					}
-					kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(ctl.downloadAndStageUpdate)
-				case UpdatePhaseReady:
-					if ctl.host.HasActiveLocalAgentTurn() && !ctl.Updater.ApplyWhenIdle {
-						kit.SettingsButton(c, "updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(ctl.relaunchForUpdate)
-						kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionWhenIdle()).OnClick(func() {
-							ctl.AcceptUpdateWhenIdle(ctl.host.SettingsWindow())
-						})
-					} else {
-						kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(ctl.relaunchForUpdate)
-					}
-				case UpdatePhaseError:
-					switch ctl.Updater.ErrKind {
-					case UpdateErrInstall:
-						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(ctl.downloadAndStageUpdate)
-					case UpdateErrCheck:
-						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(func() { ctl.CheckForUpdatesInteractive(ctl.host.SettingsWindow()) })
-					default:
-						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { ctl.CheckForUpdatesInteractive(ctl.host.SettingsWindow()) })
-					}
-				default:
-					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { ctl.CheckForUpdatesInteractive(ctl.host.SettingsWindow()) })
-				}
+// RenderUpdatesSettingsCard shows the version that runs, how its update goes, and
+// where updates come from; with automation also when they are looked for.
+func (ctl *Controller) RenderUpdatesSettingsCard(p kit.Palette, card s.Color, automation bool) {
+	tx, u := ctl.host.Tx(), &ctl.Updater
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.UpdatesCurrentVersion(ctl.AppVersion()), live.Of(func() string { return ctl.UpdateStatusDetail(tx) }), func() {
+			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() { live.From(ctl.updateSteps, func(now updateSteps) { ctl.updateButtons(p, tx, now) }) })
+		})
+		live.Show(func() bool { return u.Phase == UpdatePhaseDownloading }, func() {
+			kit.ApplyCollapseTransition(ui.Box().Style(s.Width(s.Fill), s.PaddingBottom(10))).Children(func() {
+				kit.RenderHD2DDitherProgressBar("updates-download-bar", p, pixelart.DitherProgressBarSpec{
+					Height: 7, Dark: kit.IsDark(), DisableMotion: kit.MotionContextDisabled(),
+					Frac: live.Of(func() float32 { return float32(max(2, min(100, u.ProgressPct))) / 100 }),
+				})
 			})
 		})
-		if ctl.Updater.Phase == UpdatePhaseDownloading {
-			kit.ApplyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
-				pct := float32(max(2, min(100, ctl.Updater.ProgressPct))) / 100.0
-				kit.RenderHD2DDitherProgressBar(c, "updates-download-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: pct, Dark: c.Theme().Dark, DisableMotion: ctl.host.MotionDisabled(c)})
-			})
-		}
-		if (ctl.Updater.Phase == UpdatePhaseAvailable || ctl.Updater.Phase == UpdatePhaseReady) && strings.TrimSpace(ctl.Updater.ReleaseNotes) != "" {
-			notesVer := ctl.Updater.AvailableVersion
-			if notesVer == "" {
-				notesVer = ctl.Updater.StagedVersion
-			}
-			_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
-			kit.SettingsRule(c, p)
-			kit.ApplyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
-				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
-					ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
-						workbench.RenderMarkdown(c, strings.TrimSpace(ctl.Updater.ReleaseNotes), ctl.updaterMarkdownOptions(c, p), false)
+		notes := live.Of(func() string { return strings.TrimSpace(u.ReleaseNotes) })
+		live.Show(func() bool { return (u.Phase == UpdatePhaseAvailable || u.Phase == UpdatePhaseReady) && notes() != "" }, func() {
+			_, _, _, _, _, track, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+			kit.SettingsRule(p)
+			kit.ApplyCollapseTransition(ui.Column().Style(s.Padding(10, 0), s.Gap(6))).Children(func() {
+				ui.Text(live.Of(func() string { return tx.UpdatesReleaseNotesHeading(cmp.Or(u.AvailableVersion, u.StagedVersion)) })).
+					Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+				ui.Box().Style(s.Width(s.Fill), s.MaxHeight(160), s.Radius(8), s.Padding(8, 10), s.Background(track), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.08))).Children(func() {
+					ui.ScrollView().Key("updates-release-notes-scroll").Style(s.Width(s.Fill), s.MaxHeight(144)).Children(func() {
+						workbench.ShowMarkdown(notes, ctl.updaterMarkdownOptions(p))
 					})
 				})
 			})
-		}
-		if includeAutomation {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
-				kit.SettingsSelect(c.Key("updates-automation"), &u.Automation, UpdateAutomationOptions(tx)).
-					MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
+		})
+		choice := func(title, detail string, width float32, of func() *string, options []kit.SelectOption, changed func()) {
+			kit.SettingsRule(p)
+			kit.SettingsRow(p, title, detail, func() {
+				kit.SettingsSelect(live.Field(of), live.Just(options)).Style(s.MinWidth(width)).Label(title).OnChange(changed)
 			})
 		}
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
-			kit.SettingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
-				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(ctl.updateChannelChanged)
-		})
-		// Development builds cannot update on any channel, so the feed
-		// mismatch only matters where the updater is live.
-		if ctl.updateBackend().Enabled() && ctl.prereleaseOnStableChannel() {
-			ctl.renderPrereleaseChannelNotice(c, p, tx)
+		if automation {
+			choice(tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), 190, func() *string { return &ctl.host.Prefs().Updates.Automation }, UpdateAutomationOptions(tx), ctl.UpdatePreferencesChanged)
 		}
+		choice(tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), 160, func() *string { return &ctl.host.Prefs().Updates.Channel }, updateChannelOptions(tx), ctl.updateChannelChanged)
+		// A development build updates on no channel, so there the wrong one does
+		// not matter.
+		live.Show(func() bool { return ctl.updateBackend().Enabled() && ctl.prereleaseOnStableChannel() }, func() { ctl.prereleaseNotice(p, tx) })
 	})
+}
+
+// updateSteps is what decides which buttons an update has.
+type updateSteps struct {
+	phase UpdatePhase
+	err   UpdateErrKind
+	// skip says that this version can be skipped, and waits that work is going on
+	// for which the restart can wait.
+	skip, waits bool
+}
+
+func (ctl *Controller) updateSteps() updateSteps {
+	u := &ctl.Updater
+	return updateSteps{
+		phase: u.Phase, err: u.ErrKind,
+		skip:  u.AvailableVersion != "" && ctl.host.Prefs().Updates.SkippedVersion != u.AvailableVersion,
+		waits: !u.ApplyWhenIdle && ctl.host.HasActiveLocalAgentTurn(),
+	}
+}
+
+func (ctl *Controller) updateButtons(p kit.Palette, tx locales.Messages, now updateSteps) {
+	const main = "updates-primary-action"
+	check := func() { ctl.CheckForUpdatesInteractive(ctl.host.SettingsWindow()) }
+	switch {
+	case now.phase == UpdatePhaseChecking:
+		kit.RenderPixelOrbitSpinner(13, kit.IsDark(), p, kit.MotionContextDisabled())
+		kit.SettingsButton(main, p, tx.UpdatesActionChecking()).Disabled(true)
+	case now.phase == UpdatePhaseDownloading:
+		kit.SettingsButton(main, p, tx.UpdatesActionDownloading()).Disabled(true)
+	case now.phase == UpdatePhaseAvailable:
+		if now.skip {
+			kit.SettingsButton("updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(ctl.skipAvailableUpdate)
+		}
+		kit.SettingsPrimaryButton(main, p, tx.UpdatesActionDownload()).OnClick(ctl.downloadAndStageUpdate)
+	case now.phase == UpdatePhaseReady && now.waits:
+		kit.SettingsButton("updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(ctl.relaunchForUpdate)
+		kit.SettingsPrimaryButton(main, p, tx.UpdatesActionWhenIdle()).OnClick(func() { ctl.AcceptUpdateWhenIdle(ctl.host.SettingsWindow()) })
+	case now.phase == UpdatePhaseReady:
+		kit.SettingsPrimaryButton(main, p, tx.UpdatesActionRelaunch()).OnClick(ctl.relaunchForUpdate)
+	case now.phase == UpdatePhaseError && now.err == UpdateErrInstall:
+		kit.SettingsButton(main, p, tx.UpdatesActionRetry()).OnClick(ctl.downloadAndStageUpdate)
+	case now.phase == UpdatePhaseError && now.err == UpdateErrCheck:
+		kit.SettingsButton(main, p, tx.UpdatesActionRetry()).OnClick(check)
+	default:
+		kit.SettingsButton(main, p, tx.UpdatesActionCheck()).OnClick(check)
+	}
 }
 
 func plainUpdateNotesSummary(notes string) string {
@@ -511,127 +494,104 @@ func plainUpdateNotesSummary(notes string) string {
 	return strings.Join(parts, " · ")
 }
 
-func (ctl *Controller) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	phase := ctl.Updater.Phase
-	var label string
-	var onClick func()
-	switch phase {
+// updateBadge is what the sidebar's button says about an update, and what a press
+// does: nothing to say when label is empty.
+func (ctl *Controller) updateBadge(tx locales.Messages) (label string, press func()) {
+	u := &ctl.Updater
+	version := strings.TrimSpace(u.AvailableVersion)
+	switch u.Phase {
 	case UpdatePhaseAvailable:
-		ver := strings.TrimSpace(ctl.Updater.AvailableVersion)
-		if ver == "" {
-			return
+		if version != "" {
+			return tx.SidebarUpdateAvailable(version), ctl.downloadAndStageUpdate
 		}
-		label = tx.SidebarUpdateAvailable(ver)
-		onClick = ctl.downloadAndStageUpdate
 	case UpdatePhaseDownloading:
-		ver := strings.TrimSpace(ctl.Updater.AvailableVersion)
-		pct := max(0, min(100, ctl.Updater.ProgressPct))
-		label = tx.SidebarUpdateDownloading(ver, strconv.Itoa(pct))
-		onClick = ctl.ShowUpdateStatus
+		return tx.SidebarUpdateDownloading(version, strconv.Itoa(max(0, min(100, u.ProgressPct)))), ctl.ShowUpdateStatus
 	case UpdatePhaseReady:
-		ver := strings.TrimSpace(ctl.Updater.StagedVersion)
-		if ver == "" {
-			ver = strings.TrimSpace(ctl.Updater.AvailableVersion)
-		}
-		label = tx.SidebarUpdateReady(ver)
-		onClick = ctl.relaunchForUpdate
+		staged := cmp.Or(strings.TrimSpace(u.StagedVersion), version)
 		switch {
-		case ctl.Updater.ApplyWhenIdle:
-			label = tx.SidebarUpdateReadyIdle(ver)
+		case u.ApplyWhenIdle:
+			return tx.SidebarUpdateReadyIdle(staged), ctl.relaunchForUpdate
 		case ctl.host.HasActiveLocalAgentTurn():
-			onClick = func() { ctl.AcceptUpdateWhenIdle(ctl.focusedOrMainWindow()) }
+			return tx.SidebarUpdateReady(staged), func() { ctl.AcceptUpdateWhenIdle(ctl.focusedOrMainWindow()) }
 		case ctl.installsWhileAway():
-			label = tx.SidebarUpdateReadyAway(ver)
+			return tx.SidebarUpdateReadyAway(staged), ctl.relaunchForUpdate
 		}
+		return tx.SidebarUpdateReady(staged), ctl.relaunchForUpdate
 	case UpdatePhaseError:
-		if ctl.Updater.ErrKind != UpdateErrInstall || ctl.Updater.Candidate == nil {
-			return
-		}
-		ver := strings.TrimSpace(ctl.Updater.AvailableVersion)
-		if ver == "" {
-			ver = strings.TrimSpace(ctl.Updater.Candidate.Version)
-		}
-		label = tx.SidebarUpdateRetry(ver)
-		onClick = ctl.downloadAndStageUpdate
-	default:
-		return
-	}
-
-	disableMotion := ctl.host.MotionDisabled(c)
-	size := kit.SideColumnTile(c, ctl.host.Viewport())
-	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(size, size).MinWidth(0).Shrink(1).Radius(8).Center().
-		Label(label)
-	kit.TooltipBeside(c, btn, label)
-	if !disableMotion {
-		btn.Transition(ui.ElementTransition{
-			Colors:       true,
-			Duration:     160 * time.Millisecond,
-			ExitDuration: 120 * time.Millisecond,
-			Ease:         kit.MotionEaseOut,
-			Enter:        &ui.Motion{Scale: 0.86, Opacity: 0},
-			Exit:         &ui.Motion{Scale: 0.86, Opacity: 0},
-		})
-	}
-
-	switch phase {
-	case UpdatePhaseReady:
-		if btn.Pressed() {
-			btn.Background(p.Success.Alpha(0.26))
-		} else if btn.Hovered() {
-			btn.Background(p.Success.Alpha(0.20))
-		} else {
-			btn.Background(p.Success.Alpha(0.12))
-		}
-	case UpdatePhaseAvailable:
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
-		} else {
-			btn.Background(p.Accent.Alpha(0.08))
-		}
-	case UpdatePhaseError:
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
-		} else {
-			btn.Background(p.Warning.Alpha(0.10))
-		}
-	case UpdatePhaseDownloading:
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
+		if u.ErrKind == UpdateErrInstall && u.Candidate != nil {
+			return tx.SidebarUpdateRetry(cmp.Or(version, strings.TrimSpace(u.Candidate.Version))), ctl.downloadAndStageUpdate
 		}
 	}
+	return "", nil
+}
 
-	kit.ApplyInteractivePressScale(c, btn, 0.95, 0.92, disableMotion)
-	btn.OnClick(onClick)
-
-	btn.Children(func() {
-		glyphBox := ui.Box(c.Key("sidebar-update-glyph")).Size(20, 20).Center().Shrink(0)
-		if phase == UpdatePhaseReady {
-			glyphBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, kit.MapBoolFloat(t.Dark, 0.30, 0.20))
-			})
-		}
-		glyphBox.Children(func() {
-			switch phase {
-			case UpdatePhaseAvailable:
-				availCol := p.Accent.Alpha(0.88)
-				if btn.Hovered() || btn.Pressed() {
-					availCol = p.Accent
+// RenderSidebarUpdateButton is a button that shows while there is an update, and
+// how it goes.
+func (ctl *Controller) RenderSidebarUpdateButton(p kit.Palette) {
+	tx, still, dark := ctl.host.Tx(), kit.MotionContextDisabled(), kit.IsDark()
+	label := live.Of(func() string {
+		label, _ := ctl.updateBadge(tx)
+		return label
+	})
+	phase := live.Of(func() UpdatePhase { return ctl.Updater.Phase })
+	ui.Show(func() bool { return label() != "" }, func() {
+		size := live.Of(func() float32 { return kit.SideColumnTile(ctl.host.Viewport()) })
+		btn := ui.ButtonBase().Key("sidebar-update-btn").Label(label).
+			Style(s.Width(size), s.Height(size), s.MinWidth(0), s.Shrink(1), s.Radius(8)).
+			OnClick(func() {
+				if _, press := ctl.updateBadge(tx); press != nil {
+					press()
 				}
-				kit.RenderPixelStatusGlyph(c, "available", 14, availCol, t.Dark, p, true)
-			case UpdatePhaseDownloading:
-				targetPct := float32(max(4, min(100, ctl.Updater.ProgressPct)))
-				kit.RenderPixelProgressRing(c, "sidebar-update-pct", 15, targetPct, p.Accent, disableMotion)
+			})
+		kit.TooltipBeside(btn, label)
+		over, down := kit.Over(btn), kit.Down(btn)
+		btn.Style(s.Background(func() s.Color {
+			rest, hover, pressed := s.Transparent, p.Hover, p.Pressed
+			switch phase() {
 			case UpdatePhaseReady:
-				kit.RenderPixelStatusGlyph(c, "ready", 14, p.Success, t.Dark, p, true)
+				rest, hover, pressed = p.Success.Alpha(0.12), p.Success.Alpha(0.20), p.Success.Alpha(0.26)
+			case UpdatePhaseAvailable:
+				rest = p.Accent.Alpha(0.08)
 			case UpdatePhaseError:
-				kit.RenderPixelStatusGlyph(c, "blocked", 14, p.Warning, t.Dark, p, true)
+				rest = p.Warning.Alpha(0.10)
 			}
+			switch {
+			case down():
+				return pressed
+			case over():
+				return hover
+			}
+			return rest
+		}))
+		if !still {
+			away := s.Of(s.Scale(0.86), s.Opacity(0))
+			btn.Style(s.Enter(away), s.Exit(away), ui.Animate(&ui.Transition{
+				Colors: true, Pose: true, Opacity: true, ExitDuration: 120 * time.Millisecond,
+				Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: kit.MotionEaseOut},
+			}))
+		}
+		kit.ApplyInteractivePressScale(btn, 0.95, 0.92, still)
+		btn.Children(func() {
+			ui.DynamicOn(phase, func(phase UpdatePhase) {
+				glyph := ui.Box().Style(s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+				if phase == UpdatePhaseReady {
+					glyph.Draw(func(pt *ui.Painter, r ui.Rect) {
+						kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, kit.MapBoolFloat(dark, 0.30, 0.20))
+					})
+				}
+				glyph.Children(func() {
+					switch phase {
+					case UpdatePhaseAvailable:
+						kit.RenderPixelStatusGlyph("available", 14, p.Accent.Alpha(0.88), dark, p, true)
+					case UpdatePhaseDownloading:
+						kit.RenderPixelProgressRing("sidebar-update-pct", 15, live.Of(func() float32 { return float32(max(4, min(100, ctl.Updater.ProgressPct))) }), p.Accent, still)
+					case UpdatePhaseReady:
+						kit.RenderPixelStatusGlyph("ready", 14, p.Success, dark, p, true)
+					case UpdatePhaseError:
+						kit.RenderPixelStatusGlyph("blocked", 14, p.Warning, dark, p, true)
+					}
+				})
+			})
 		})
 	})
 }

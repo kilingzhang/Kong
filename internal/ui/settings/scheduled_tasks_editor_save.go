@@ -198,7 +198,6 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 	ed.EditorErr, ed.tried = bad.text, bad.text != ""
 	if ed.tried {
 		ed.goTo = bad.part
-		s.host.InvalidateAllWindows()
 		return
 	}
 	sched, _ := d.schedule(tx, now)

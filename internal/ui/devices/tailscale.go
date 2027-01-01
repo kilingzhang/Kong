@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -111,63 +113,61 @@ func tailscaleTagsMatch(a, b []string) bool {
 
 type tailscaleTagControlOpts struct {
 	p            kit.Palette
-	trackColor   ui.Color
+	trackColor   style.Color
 	tx           locales.Messages
 	keyPrefix    string
-	tags         []string
+	tags         func() []string
 	input        *string
 	fieldWidth   float32
-	disabled     bool
+	disabled     func() bool
 	onRemove     func(string)
 	onAutoCommit func()
 	onSubmit     func()
 }
 
-func (d *Controller) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) {
-	t := c.Theme()
-	if len(o.tags) == 0 {
-		return
-	}
-	ui.Row(c.Key(o.keyPrefix + "-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		for _, tag := range o.tags {
-			tagVal := tag
-			ui.Row(c.Key(o.keyPrefix+"-chip-"+tagVal)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
-				Background(o.trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tagVal).Font(d.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(o.p.Text).SingleLine()
-				if !o.disabled && o.onRemove != nil {
-					rm := ui.ButtonBase(c.Key(o.keyPrefix+"-rm-"+tagVal)).Size(16, 16).Radius(4).Center().
-						Label(o.tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(o.tx.ServerTagRemoveTooltipFmt(tagVal))
-					if rm.Hovered() {
-						rm.Background(t.Text.Alpha(.10))
-					}
-					rm.Children(func() { kit.CloseIcon.StandardView(c, o.p.Muted) })
-					rm.OnClick(func() { o.onRemove(tagVal) })
+func (d *Controller) renderTailscaleTagChips(o tailscaleTagControlOpts) {
+	live.Show(func() bool { return len(o.tags()) != 0 }, func() {
+		ui.Row().Key(o.keyPrefix+"-chips").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+			live.View(func() {
+				for _, tag := range live.Read(o.tags) {
+					tagVal := tag
+					ui.Row().Key(o.keyPrefix+"-chip-"+tagVal).Style(style.Height(24), style.Radius(6), style.Padding(0, 4, 0, 8), style.Gap(4), style.Background(o.trackColor), style.BorderWidth(1), style.BorderColor(style.Palette.
+						Text.Alpha(.12)), style.Align(style.Center)).Children(func() {
+						ui.Text(tagVal).Style(live.Style(func() style.Attr { return style.Font(d.host.MonoFontFamily()) }), style.FontSize(kit.FontLabel), style.TextColor(o.p.Text), style.SingleLine(true))
+						live.Show(func() bool { return !o.disabled() && o.onRemove != nil }, func() {
+							rm := ui.ButtonBase().Key(o.keyPrefix+"-rm-"+tagVal).Style(style.Width(16), style.Height(16), style.Radius(4), style.Align(style.Center), style.Justify(style.Center)).
+								Label(o.tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(o.tx.ServerTagRemoveTooltipFmt(tagVal))
+							rm.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.10))))
+							rm.Children(func() { kit.CloseIcon.StandardView(o.p.Muted) })
+							rm.OnClick(func() { o.onRemove(tagVal) })
+						})
+					})
 				}
 			})
-		}
+		})
 	})
 }
 
-func (d *Controller) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpts) {
-	ui.Row(c.Key(o.keyPrefix + "-input-row")).Gap(6).AlignItems(ui.Center).Children(func() {
-		in := kit.SettingsTextField(c, o.keyPrefix+"-input", o.input, o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
-			Font(d.host.MonoFontFamily()).Disabled(o.disabled).
-			OnChange(func() {
-				if o.onAutoCommit != nil {
-					o.onAutoCommit()
-				}
-			}).
+func (d *Controller) renderTailscaleTagInputRow(o tailscaleTagControlOpts) {
+	ui.Row().Key(o.keyPrefix+"-input-row").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+		in := kit.SettingsTextField(o.keyPrefix+"-input", live.Field(func() *string { return o.input }), o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
 			OnSubmit(func() {
 				if o.onSubmit != nil {
 					o.onSubmit()
 				}
+			}).
+			Style(live.Style(func() style.Attr { return style.Font(d.host.MonoFontFamily()) })).Disabled(o.disabled).
+			OnChange(func() {
+				if o.onAutoCommit != nil {
+					o.onAutoCommit()
+				}
 			})
 		if o.fieldWidth <= 0 {
-			in.Grow(1).MinWidth(0)
+			in.Style(style.Grow(1), style.MinWidth(0))
 		}
-		kit.SettingsButton(c, o.keyPrefix+"-add", o.p, o.tx.ServerTagAdd()).
-			Height(28).
-			Disabled(o.disabled || strings.TrimSpace(*o.input) == "").
+		kit.SettingsButton(o.keyPrefix+"-add", o.p, o.tx.ServerTagAdd()).
+			Style(style.Height(28)).
+			Disabled(live.Of(func() bool { return o.disabled() || strings.TrimSpace(*o.input) == "" })).
 			OnClick(func() {
 				if o.onSubmit != nil {
 					o.onSubmit()
@@ -182,7 +182,7 @@ func (d *Controller) CommitMainTailscaleTags(onlyOnDelimiter bool) {
 	nextRaw, remaining, changed, invalid := appendTailscaleTags(s.Draft.AdvertiseTags, d.Tailscale.TagsInput, onlyOnDelimiter)
 	d.Tailscale.TagsInput = remaining
 	if invalid {
-		d.Tailscale.TagsInputErr = d.host.Msg().ServerSignInTagsError()
+		d.Tailscale.TagsInputErr = d.host.Tx().ServerSignInTagsError()
 		d.host.InvalidateAllWindows()
 		return
 	}
@@ -219,10 +219,10 @@ func (d *Controller) commitTailscaleNodeTags(m deviceNodeView, onlyOnDelimiter b
 		if d.Tailscale.RemoteTagsInputErr == nil {
 			d.Tailscale.RemoteTagsInputErr = make(map[string]string)
 		}
-		nextRaw, remaining, changed, invalid := appendTailscaleTags(m.draft.AdvertiseTags, d.Tailscale.RemoteTagsInput[m.serverID], onlyOnDelimiter)
+		nextRaw, remaining, changed, invalid := appendTailscaleTags(m.draft().AdvertiseTags, d.Tailscale.RemoteTagsInput[m.serverID], onlyOnDelimiter)
 		d.Tailscale.RemoteTagsInput[m.serverID] = remaining
 		if invalid {
-			d.Tailscale.RemoteTagsInputErr[m.serverID] = d.host.Msg().ServerSignInTagsError()
+			d.Tailscale.RemoteTagsInputErr[m.serverID] = d.host.Tx().ServerSignInTagsError()
 			d.host.InvalidateAllWindows()
 			return
 		}
@@ -231,7 +231,7 @@ func (d *Controller) commitTailscaleNodeTags(m deviceNodeView, onlyOnDelimiter b
 			d.host.InvalidateAllWindows()
 			return
 		}
-		next := m.draft
+		next := m.draft()
 		next.AdvertiseTags = nextRaw
 		m.onApplySettings(next)
 		return
@@ -244,11 +244,11 @@ func (d *Controller) removeTailscaleNodeTag(m deviceNodeView, tag string) {
 		if d.Tailscale.RemoteTagsInputErr != nil {
 			d.Tailscale.RemoteTagsInputErr[m.serverID] = ""
 		}
-		nextRaw := removeTailscaleTag(m.draft.AdvertiseTags, tag)
-		if nextRaw == m.draft.AdvertiseTags && m.status.Network.SignedIn && len(m.status.Network.Tags) > 0 && m.draft.AdvertiseTags == "" {
+		nextRaw := removeTailscaleTag(m.draft().AdvertiseTags, tag)
+		if nextRaw == m.draft().AdvertiseTags && m.status.Network.SignedIn && len(m.status.Network.Tags) > 0 && m.draft().AdvertiseTags == "" {
 			nextRaw = removeTailscaleTag(strings.Join(m.status.Network.Tags, ","), tag)
 		}
-		next := m.draft
+		next := m.draft()
 		next.AdvertiseTags = nextRaw
 		m.onApplySettings(next)
 		return
@@ -256,74 +256,92 @@ func (d *Controller) removeTailscaleNodeTag(m deviceNodeView, tag string) {
 	d.RemoveMainTailscaleTag(tag)
 }
 
-func (d *Controller) tailscaleNodeTagsSection(c *ui.Context, p kit.Palette, tx locales.Messages, trackColor ui.Color, m deviceNodeView) {
-	n := m.status.Network
-	tagsDetail := tx.ServerTagsDetailSignedOut()
-	if n.SignedIn {
-		tagsDetail = tx.ServerTagsDetailSignedIn()
-	}
-	var tagsInput *string
-	var tagsErr string
-	draftReady := d.host.LocalServerSnapshot().DraftReady
-	if !m.isIngress {
-		if d.Tailscale.RemoteTagsInput == nil {
-			d.Tailscale.RemoteTagsInput = make(map[string]string)
+func (d *Controller) tailscaleNodeTagsSection(p kit.Palette, tx locales.Messages, trackColor style.Color, m deviceNodeView) {
+	live.View(func() {
+		n := m.status.Network
+		tagsDetail := tx.ServerTagsDetailSignedOut()
+		if n.SignedIn {
+			tagsDetail = tx.ServerTagsDetailSignedIn()
 		}
-		cur := d.Tailscale.RemoteTagsInput[m.serverID]
-		tagsInput = &cur
-		if d.Tailscale.RemoteTagsInputErr != nil {
-			tagsErr = d.Tailscale.RemoteTagsInputErr[m.serverID]
-		}
-		draftReady = m.draft.AdvertiseTags != ""
-	} else {
-		tagsInput = &d.Tailscale.TagsInput
-		tagsErr = d.Tailscale.TagsInputErr
-	}
-	displayTags := parseDisplayTags(m.draft.AdvertiseTags)
-	if len(displayTags) == 0 && !draftReady && n.SignedIn && len(n.Tags) > 0 {
-		displayTags = n.Tags
-	}
-	ui.Column(c.Key("server-tags-section-"+m.serverID)).FillWidth().Padding(9, 0).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.ServerTags()).FontSize(kit.FontBody).TextColor(p.Text)
-				ui.Text(c, tagsDetail).FontSize(kit.FontLabel).TextColor(p.Muted)
+		var tagsInput *string
+		if !m.isIngress {
+			live.Sync(func() {
+				if d.Tailscale.RemoteTagsInput == nil {
+					d.Tailscale.RemoteTagsInput = make(map[string]string)
+				}
 			})
-			d.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
-				p: p, tx: tx, keyPrefix: "server-tags-" + m.serverID, input: tagsInput,
-				disabled: m.disabled, fieldWidth: 180,
-				onAutoCommit: func() {
-					if !m.isIngress {
-						d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
-					}
-					d.commitTailscaleNodeTags(m, true)
-				},
-				onSubmit: func() {
-					if !m.isIngress {
-						d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
-					}
-					d.commitTailscaleNodeTags(m, false)
-				},
+			cur := live.Read(func() string { return d.Tailscale.RemoteTagsInput[m.serverID] })
+			tagsInput = live.Read(func() *string { return &cur })
+		} else {
+			tagsInput = &d.Tailscale.TagsInput
+		}
+		tagsErr := live.Of(func() string {
+			var tagsErr string
+			if !m.isIngress {
+				if d.Tailscale.RemoteTagsInputErr != nil {
+					tagsErr = d.Tailscale.RemoteTagsInputErr[m.serverID]
+				}
+			} else {
+				tagsErr = d.Tailscale.TagsInputErr
+			}
+			return tagsErr
+		})
+		displayTags := live.Of(func() []string {
+			draftReady := d.host.LocalServerSnapshot().DraftReady
+			if !m.isIngress {
+				draftReady = m.draft().AdvertiseTags != ""
+			}
+			displayTags := parseDisplayTags(m.draft().AdvertiseTags)
+			if len(displayTags) == 0 && !draftReady && n.SignedIn && len(n.Tags) > 0 {
+				displayTags = n.Tags
+			}
+			return displayTags
+		})
+		ui.Column().Key("server-tags-section-"+m.serverID).Style(style.Width(style.Fill), style.Padding(9, 0), style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(tx.ServerTags()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text))
+					ui.Text(tagsDetail).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+				})
+				d.renderTailscaleTagInputRow(tailscaleTagControlOpts{
+					tags: live.Just([]string(nil)),
+					p:    p, tx: tx, keyPrefix: "server-tags-" + m.serverID, input: live.Read(func() *string { return tagsInput }),
+					disabled: m.disabled, fieldWidth: 180,
+					onAutoCommit: func() {
+						if !m.isIngress {
+							d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
+						}
+						d.commitTailscaleNodeTags(m, true)
+					},
+					onSubmit: func() {
+						if !m.isIngress {
+							d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
+						}
+						d.commitTailscaleNodeTags(m, false)
+					},
+				})
+			})
+			live.Sync(func() {
+				if !m.isIngress {
+					d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
+				}
+			})
+			live.Show(func() bool { return len(displayTags()) == 0 }, func() {
+				ui.Text(tx.ServerNone()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+			}, func() {
+				d.renderTailscaleTagChips(tailscaleTagControlOpts{
+					p: p, trackColor: trackColor, tx: tx, keyPrefix: "server-tags-" + m.serverID,
+					tags: displayTags, disabled: m.disabled,
+					onRemove: func(tag string) { d.removeTailscaleNodeTag(m, tag) },
+				})
+			})
+			live.Show(func() bool { return tagsErr() != "" }, func() {
+				ui.Text(tagsErr).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Danger)).Selectable()
+			})
+			live.Show(func() bool { return n.SignedIn && len(n.Tags) > 0 && !tailscaleTagsMatch(n.Tags, displayTags()) }, func() {
+				ui.Text(tx.ServerTagsPendingSyncFmt(strings.Join(n.Tags, ", "))).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Warning)).Selectable()
 			})
 		})
-		if !m.isIngress {
-			d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
-		}
-		if len(displayTags) == 0 {
-			ui.Text(c, tx.ServerNone()).FontSize(kit.FontLabel).TextColor(p.Muted)
-		} else {
-			d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
-				p: p, trackColor: trackColor, tx: tx, keyPrefix: "server-tags-" + m.serverID,
-				tags: displayTags, disabled: m.disabled,
-				onRemove: func(tag string) { d.removeTailscaleNodeTag(m, tag) },
-			})
-		}
-		if tagsErr != "" {
-			ui.Text(c, tagsErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-		}
-		if n.SignedIn && len(n.Tags) > 0 && !tailscaleTagsMatch(n.Tags, displayTags) {
-			ui.Text(c, tx.ServerTagsPendingSyncFmt(strings.Join(n.Tags, ", "))).FontSize(kit.FontLabel).TextColor(p.Warning).Selectable()
-		}
 	})
 }
 
@@ -680,14 +698,11 @@ func (d *Controller) tailnetSignInErrorText(tx locales.Messages) string {
 }
 
 // RenderTailnetSignInDialog renders the interactive Tailscale sign-in dialog when open.
-func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
+func (d *Controller) RenderTailnetSignInDialog(p kit.Palette) {
 	ts := &d.Tailscale
-	if !ts.SignInOpen {
-		return
-	}
-	s := d.host.LocalServerSnapshot()
-	tx := d.host.Tx(c)
-	t := c.Theme()
+	s := live.Of(func() LocalServerSnapshot { return d.host.LocalServerSnapshot() })
+	tx := d.host.Tx()
+	t := kit.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeSheet := func() {
@@ -698,127 +713,127 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 		d.host.InvalidateAllWindows()
 	}
 
-	kit.DialogBase(c.Key("tailnet-signin-sheet"), &ts.SignInOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.13)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 448)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "tailnet-signin-sheet", Sheet: sheet, Open: &ts.SignInOpen, OnDismiss: closeSheet, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := d.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, closeSheet)
+	scrimAlpha := float32(.30)
+	shadowAlpha := float32(.26)
+	borderAlpha := float32(.13)
+	if t.Dark {
+		scrimAlpha = .58
+		shadowAlpha = .54
+		borderAlpha = .18
+	}
+	kit.Dialog(live.Field(func() *bool { return &ts.SignInOpen }), kit.DialogOpts{
+		Key:   "tailnet-signin-room.Sheet",
+		Width: 448, Radius: 12, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+		Ground: popupColor, Edge: style.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: style.BoxShadow{X: 0, Y: 20, Blur: 52, Spread: 0, Color: style.Hex("#000000").Alpha(shadowAlpha)},
+		Shut: closeSheet,
+	}, func(_ ui.Element, room kit.DialogRoom) {
+		btnH := kit.WorkspaceControlSize(30)
+		ui.Shortcut(0, ui.KeyEscape, closeSheet)
 
-			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, tx.ServerTailscaleSignInTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.ServerSignInSheetDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
+		ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.NoShrink(true)).Children(func() {
+			ui.Text(tx.ServerTailscaleSignInTitle()).Style(style.FontSize(kit.FontHeading), style.FontWeight(kit.WeightStrong), style.TextColor(p.Text))
+			ui.Text(tx.ServerSignInSheetDesc()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+		})
 
-			ui.Scroll(c.Key("tailnet-signin-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(14).Children(func() {
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.ServerSignInHostnameLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-						kit.SettingsTextField(c, "tailnet-signin-hostname", &ts.SignInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
-							FillWidth().AutoFocus().
-							OnChange(func() {
-								if ts.SignInErrKind == "hostname" {
-									ts.SignInErrKind = ""
-								}
-							}).
-							OnSubmit(d.SubmitTailnetSignIn)
-						ui.Text(c, tx.ServerSignInHostnameHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-					})
-
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, tx.ServerTags()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-						signInTagList := parseDisplayTags(ts.SignInTags)
-						if len(signInTagList) > 0 {
-							d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
-								p: p, trackColor: trackColor, tx: tx, keyPrefix: "tailnet-signin-tags",
-								tags: signInTagList,
-								onRemove: func(tag string) {
-									ts.SignInTags = removeTailscaleTag(ts.SignInTags, tag)
-									if ts.SignInErrKind == "tags" {
-										ts.SignInErrKind = ""
-									}
-									d.host.InvalidateAllWindows()
-								},
-							})
-						}
-						d.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
-							p: p, tx: tx, keyPrefix: "tailnet-signin-tags", input: &ts.SignInTagInput,
-							onAutoCommit: func() { d.CommitSignInTags(true) },
-							onSubmit:     func() { d.CommitSignInTags(false) },
-						})
-						ui.Text(c, tx.ServerSignInTagsHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-					})
-
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.ServerSignInControlLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-						kit.SettingsTextField(c, "tailnet-signin-control", &ts.SignInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
-							FillWidth().Font(d.host.MonoFontFamily()).
-							OnChange(func() {
-								if ts.SignInErrKind == "control" {
-									ts.SignInErrKind = ""
-								}
-							}).
-							OnSubmit(d.SubmitTailnetSignIn)
-						ui.Text(c, tx.ServerSignInControlHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-					})
-
-					if !ts.SignInAuthKeyOpen {
-						ui.Row(c).FillWidth().Children(func() {
-							toggle := ui.ButtonBase(c.Key("tailnet-signin-toggle-authkey")).
-								MinHeight(d.host.TouchControlSize(c, 22)).Padding(0, 6).Margin(0, -6).Radius(5).Center().
-								Label(tx.ServerSignInUseAuthKey())
-							if toggle.Hovered() {
-								toggle.Background(p.Hover)
+		ui.ScrollView().Key("tailnet-signin-scroll").Style(style.Width(style.Fill), live.Style(func() style.Attr { return style.MaxHeight(room.Height()) }), style.Shrink(1)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+					ui.Text(tx.ServerSignInHostnameLabel()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+					kit.SettingsTextField("tailnet-signin-hostname", live.Field(func() *string { return &ts.SignInHostname }), tx.ServerSignInHostnameLabel(), "kong-mac", 0).
+						OnSubmit(d.SubmitTailnetSignIn).
+						Style(style.Width(style.Fill)).AutoFocus().
+						OnChange(func() {
+							if ts.SignInErrKind == "hostname" {
+								ts.SignInErrKind = ""
 							}
-							toggle.Children(func() {
-								ui.Text(c, tx.ServerSignInUseAuthKey()).FontSize(kit.FontLabel).TextColor(p.Muted)
-							})
-							toggle.OnClick(func() {
-								ts.SignInAuthKeyOpen = true
-								d.host.InvalidateAllWindows()
-							})
 						})
-					} else {
-						ui.Column(c).FillWidth().Gap(5).Children(func() {
-							ui.Text(c, tx.ServerAuthKey()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-							kit.SettingsTextField(c, "tailnet-signin-authkey", &ts.SignInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
-								FillWidth().Password().
-								OnSubmit(d.SubmitTailnetSignIn)
-							ui.Text(c, tx.ServerAuthKeyDetail()).FontSize(kit.FontCaption).TextColor(p.Muted)
-						})
-					}
+					ui.Text(tx.ServerSignInHostnameHint()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted))
+				})
 
-					if errText := d.tailnetSignInErrorText(tx); errText != "" {
-						kit.ServerErrorRow(c, "tailnet-signin-error", p, tx, errText, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+					ui.Text(tx.ServerTags()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+					signInTagList := live.Of(func() []string { return parseDisplayTags(ts.SignInTags) })
+					live.Show(func() bool { return len(signInTagList()) > 0 }, func() {
+						d.renderTailscaleTagChips(tailscaleTagControlOpts{
+							disabled: live.Just(false),
+							p:        p, trackColor: trackColor, tx: tx, keyPrefix: "tailnet-signin-tags",
+							tags: signInTagList,
+							onRemove: func(tag string) {
+								ts.SignInTags = removeTailscaleTag(ts.SignInTags, tag)
+								if ts.SignInErrKind == "tags" {
+									ts.SignInErrKind = ""
+								}
+								d.host.InvalidateAllWindows()
+							},
+						})
+					})
+					d.renderTailscaleTagInputRow(tailscaleTagControlOpts{
+						disabled: live.Just(false),
+						tags:     live.Just([]string(nil)),
+						p:        p, tx: tx, keyPrefix: "tailnet-signin-tags", input: &ts.SignInTagInput,
+						onAutoCommit: func() { d.CommitSignInTags(true) },
+						onSubmit:     func() { d.CommitSignInTags(false) },
+					})
+					ui.Text(tx.ServerSignInTagsHint()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted))
+				})
+
+				ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+					ui.Text(tx.ServerSignInControlLabel()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+					kit.SettingsTextField("tailnet-signin-control", live.Field(func() *string { return &ts.SignInControlURL }), tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
+						OnSubmit(d.SubmitTailnetSignIn).
+						Style(style.Width(style.Fill), live.Style(func() style.Attr { return style.Font(d.host.MonoFontFamily()) })).
+						OnChange(func() {
+							if ts.SignInErrKind == "control" {
+								ts.SignInErrKind = ""
+							}
+						})
+					ui.Text(tx.ServerSignInControlHint()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted))
+				})
+
+				live.Show(func() bool { return !ts.SignInAuthKeyOpen }, func() {
+					ui.Row().Style(style.Width(style.Fill)).Children(func() {
+						toggle := ui.ButtonBase().Key("tailnet-signin-toggle-authkey").
+							Style(style.MinHeight(kit.WorkspaceControlSize(22)), style.Padding(0, 6), style.Margin(0, -6), style.Radius(5), style.Align(style.Center), style.Justify(style.Center)).
+							Label(tx.ServerSignInUseAuthKey())
+						toggle.Style(style.Hover(style.Background(p.Hover)))
+						toggle.Children(func() {
+							ui.Text(tx.ServerSignInUseAuthKey()).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
+						})
+						toggle.OnClick(func() {
+							ts.SignInAuthKeyOpen = true
+							d.host.InvalidateAllWindows()
+						})
+					})
+				}, func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+						ui.Text(tx.ServerAuthKey()).Style(style.FontSize(kit.FontLabel), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text))
+						kit.SettingsTextField("tailnet-signin-authkey", live.Field(func() *string { return &ts.SignInAuthKey }), tx.ServerAuthKey(), "tskey-auth-…", 0).Password(true).
+							OnSubmit(d.SubmitTailnetSignIn).
+							Style(style.Width(style.Fill))
+						ui.Text(tx.ServerAuthKeyDetail()).Style(style.FontSize(kit.FontCaption), style.TextColor(p.Muted))
+					})
+				})
+
+				live.View(func() {
+					if errText := live.Read(func() string { return d.tailnetSignInErrorText(tx) }); errText != "" {
+						kit.ServerErrorRow("tailnet-signin-error", p, tx, errText, func() {
 							ts.SignInErrKind = ""
 							d.host.InvalidateAllWindows()
 						})
 					}
 				})
 			})
+		})
 
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Shrink(0).Children(func() {
-				kit.SettingsButton(c, "tailnet-signin-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeSheet)
-				kit.SettingsPrimaryButton(c, "tailnet-signin-submit", p, tx.ServerSignIn()).
-					MinHeight(btnH).
-					Disabled(s.Ops.Busy || strings.TrimSpace(ts.SignInHostname) == "").
-					OnClick(d.SubmitTailnetSignIn)
-			})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End), style.NoShrink(true)).Children(func() {
+			kit.SettingsButton("tailnet-signin-cancel", p, tx.ServerCancel()).Style(style.MinHeight(btnH)).OnClick(closeSheet)
+			kit.SettingsPrimaryButton("tailnet-signin-submit", p, tx.ServerSignIn()).
+				Style(style.MinHeight(btnH)).
+				Disabled(live.Of(func() bool { return s().Ops.Busy || strings.TrimSpace(ts.SignInHostname) == "" })).
+				OnClick(d.SubmitTailnetSignIn)
 		})
 	})
+
 }
 
 func isDefaultTailscaleControlURL(raw string) bool {

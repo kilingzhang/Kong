@@ -53,19 +53,17 @@ func TestConfigureMarkdownPreviewLinksRemotePendingAndProjectRootFallback(t *tes
 		return existingPaths[path], false
 	}
 
-	fp := &filePreviewPane{
-		serverID:    "win-magic",
-		projectRoot: `F:\Game\g0`,
-		path:        `F:\Game\g0\docs\guide.md`,
-	}
+	fp := newFilePreviewPane()
+	fp.serverID, fp.projectRoot, fp.path = "win-magic", `F:\Game\g0`, `F:\Game\g0\docs\guide.md`
 	opts := &markdown.Options{}
-	fp.configureMarkdownPreviewLinks(ex, "prev-1", `F:\Game\g0\docs`, true, ui.Services{}, opts)
+	(&preview{pen: pen{ex: ex}, fp: fp, id: "prev-1", host: "prev-1"}).
+		markdownLinks(opts, mdSetting{root: fp.projectRoot, remote: true}, `F:\Game\g0\docs`)
 
 	if u, ok := opts.CodeLink("a.py"); ok || u != "" {
 		t.Fatalf("pending CodeLink(a.py) = (%q, %v), want (\"\", false)", u, ok)
 	}
-	if _, cached := fp.mdView.mdCodeLinkCache["a.py"]; cached {
-		t.Fatalf("expected pending stat result not to be cached in mdCodeLinkCache")
+	if _, cached := fp.mdView.codeLinks["a.py"]; cached {
+		t.Fatalf("expected pending stat result not to be cached in codeLinks")
 	}
 
 	delete(pendingPaths, `F:\Game\g0\docs\a.py`)
@@ -73,7 +71,7 @@ func TestConfigureMarkdownPreviewLinksRemotePendingAndProjectRootFallback(t *tes
 	if u, ok := opts.CodeLink("a.py"); !ok || u != "file:///F:/Game/g0/docs/a.py" {
 		t.Fatalf("resolved CodeLink(a.py) = (%q, %v), want (file:///F:/Game/g0/docs/a.py, true)", u, ok)
 	}
-	if entry, cached := fp.mdView.mdCodeLinkCache["a.py"]; !cached || !entry.ok {
+	if entry, cached := fp.mdView.codeLinks["a.py"]; !cached || !entry.ok {
 		t.Fatalf("expected resolved CodeLink(a.py) cached, got %+v (cached=%v)", entry, cached)
 	}
 
@@ -81,7 +79,8 @@ func TestConfigureMarkdownPreviewLinksRemotePendingAndProjectRootFallback(t *tes
 		t.Fatalf("fallback CodeLink(src\\util.py) = (%q, %v), want (file:///F:/Game/g0/src/util.py, true)", u, ok)
 	}
 
-	opts.OnLink(`src\util.py#L12`)
+	// A link opens by a press in a window.
+	ui.NewTester(func() { ui.Current().Do(func() { opts.OnLink(`src\util.py#L12`) }) }, 10, 10).Close()
 	if len(h.shownTargets) != 1 {
 		t.Fatalf("shownTargets len = %d, want 1", len(h.shownTargets))
 	}

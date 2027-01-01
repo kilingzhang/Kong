@@ -11,13 +11,15 @@ import (
 )
 
 const (
-	// ScrollMaxHeight caps expandable scrollable tool-card bodies.
+	// ScrollMaxHeight caps the body of an opened card, which scrolls from there.
 	ScrollMaxHeight = float32(240)
-	// FullMaxHeadLines caps leading lines in expanded tool cards.
+	// shellMaxHeight caps the output of a command.
+	shellMaxHeight = float32(208)
+	// FullMaxHeadLines caps the first lines an opened card shows.
 	FullMaxHeadLines = 900
-	// FullMaxTailLines caps trailing lines in expanded tool cards.
+	// FullMaxTailLines caps the last lines it shows.
 	FullMaxTailLines = 100
-	// FullDiffBudget caps rendered diff rows in expanded file_change cards.
+	// FullDiffBudget caps the lines of all files of an opened change.
 	FullDiffBudget = 1000
 
 	maxThumbCacheEntries              = 64
@@ -55,94 +57,133 @@ type Item struct {
 	FoundCount         int
 }
 
-// CardAction describes a floating open or copy button on a tool card.
-type CardAction struct {
-	Kind    string // "open" | "copy"
-	Key     string
-	Label   string
-	Tooltip string
-	Payload string
-	OnOpen  func()
+// key names an item's card among those of its session.
+func (it Item) key() string {
+	if it.ItemKey != "" {
+		return it.ItemKey
+	}
+	return it.ID
 }
 
-// CardPrep holds the prepared header, body renderer, and disclosure metadata of a tool card.
+// failed reports whether the tool ended in an error.
+func (it Item) failed() bool {
+	return it.Status != "interrupted" && (it.Status == "failed" || it.ExitCode != nil && *it.ExitCode != 0)
+}
+
+// CardAction is a button in the corner of a card: Open runs, or else the text
+// that Copy tells is copied.
+type CardAction struct {
+	Label   string
+	Tooltip string
+	Open    func()
+	Copy    func() string
+}
+
+// CardPrep is what a card of a certain kind holds.
 type CardPrep struct {
-	HasMore      bool
-	HiddenLines  int
-	StickyTop    bool
+	// HasMore says that the body is longer when the card is opened, by
+	// HiddenLines if they were counted.
+	HasMore     bool
+	HiddenLines int
+	// Sections says that the body of the opened card has a header for each of its
+	// files, which has the buttons.
+	Sections bool
+	// ScrollAlways has the body scroll without being opened.
 	ScrollAlways bool
 	Actions      []CardAction
 	RenderHeader func()
-	RenderBody   func(expandedView bool)
+	RenderBody   func(full bool)
 }
 
-// LineWindow describes a compacted head/tail line slice with hidden count.
+// LineWindow says which lines a card shows: those before HeadEnd and those from
+// TailStart on.
 type LineWindow struct {
 	HeadEnd     int
 	TailStart   int
 	HiddenCount int
 }
 
-// CardArgs configures rendering of a single tool card.
+// CardArgs says which step a card is of. Item tells it as it is now, and Image is
+// the picture the step shows, if any.
 type CardArgs struct {
-	T           *ui.Theme
 	P           kit.Palette
 	Tones       kit.AgentTones
 	Tx          locales.Messages
-	TraceMdOpts *markdown.Options
 	BlockID     string
-	Session     SessionView
 	ProjectRoot string
-	Item        *Item
+	Session     SessionView
+	Item        func() Item
 	Image       *ImageView
 }
 
-// SchedulerEventCardArgs configures rendering of a chronological scheduler/goal milestone card.
-type SchedulerEventCardArgs struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	Session       SessionView
-	BlockID       string
-	ProjectRoot   string
-	ProseMdOpts   *markdown.Options
-	PreviewMdOpts *markdown.Options
-	Item          *Item
+// CardState is what a card keeps for its user in a pane: where it is scrolled to,
+// and that its text was just copied.
+type CardState struct {
+	scroll ui.ScrollState
+	// low is how high the body is before the card is opened.
+	low    ui.Signal[float32]
+	copied ui.Signal[bool]
+	forget func()
 }
 
-// MarkdownOptsArgs configures markdown options resolution for a tool card.
+// Rest puts a card back to its start, as when its step is opened again.
+func (st *CardState) Rest() { st.scroll.ScrollTo(0, 0) }
+
+// AtRest says that nothing would be lost with the state.
+func (st *CardState) AtRest() bool { return st.scroll.Y() == 0 }
+
+// copy puts text on the clipboard and says so for a moment.
+func (st *CardState) copy(text string) {
+	kit.PlayTouchHapticSuccess()
+	window := ui.Current()
+	window.WriteClipboard(text)
+	if st.forget != nil {
+		st.forget()
+	}
+	st.copied.Set(true)
+	st.forget = window.After(1500*time.Millisecond, func() { st.copied.Set(false) })
+}
+
+// SchedulerEventCardArgs says which event of a chat a card is of.
+type SchedulerEventCardArgs struct {
+	P           kit.Palette
+	Tones       kit.AgentTones
+	Tx          locales.Messages
+	Session     SessionView
+	BlockID     string
+	ProjectRoot string
+	// ProseMdOpts is for its text, and PreviewMdOpts for its title and the one line
+	// of the text beside it.
+	ProseMdOpts   *markdown.Options
+	PreviewMdOpts *markdown.Options
+	Item          func() Item
+}
+
+// MarkdownOptsArgs says which card Markdown is shown in.
 type MarkdownOptsArgs struct {
-	T           *ui.Theme
 	P           kit.Palette
 	Tones       kit.AgentTones
 	CardPalette kit.CardPalette
+	Tx          locales.Messages
 	BlockID     string
 	ProjectRoot string
-	Tx          locales.Messages
 }
 
-// TraceStepCardArgs configures host-provided fallback trace step card preparation.
+// TraceStepCardArgs says which step the host makes the card of, one that this
+// package has none for.
 type TraceStepCardArgs struct {
-	Palette     kit.Palette
-	Tones       kit.AgentTones
-	CardPalette kit.CardPalette
-	Tx          locales.Messages
-	CardMdOpts  *markdown.Options
-	BlockID     string
-	ProjectRoot string
-	Item        *Item
+	MarkdownOptsArgs
+	CardMdOpts *markdown.Options
+	Item       Item
 }
 
-// PullStatusArgs configures truncated item detail pull status rendering.
+// PullStatusArgs says of which card it is shown that the rest of its output is
+// being fetched.
 type PullStatusArgs struct {
-	T         *ui.Theme
 	P         kit.Palette
 	Tones     kit.AgentTones
 	Tx        locales.Messages
 	SessionID string
-	Session   SessionView
-	Item      *Item
 	Key       string
 }
 
@@ -184,7 +225,8 @@ type ThumbEntry struct {
 	LastUsedAt time.Time
 }
 
-// ImageView keeps the last successful image decode bound to a timeline step element.
+// ImageView is the picture a step shows. It keeps the last one that loaded while a
+// newer version is on its way.
 type ImageView struct {
 	Target   kit.FilePreviewTarget
 	Thumb    *ThumbEntry
@@ -192,7 +234,7 @@ type ImageView struct {
 	serverID string
 }
 
-// HasThumbnail reports whether a decoded image source is ready to draw.
+// HasThumbnail reports whether there is a picture to show.
 func (v *ImageView) HasThumbnail() bool {
 	return v != nil && v.LastGood.Src != nil
 }
@@ -212,22 +254,4 @@ type RemoteImage struct {
 	// with, and that nothing was sent.
 	Tag       string
 	Unchanged bool
-}
-
-type cardPrepArgs struct {
-	t            *ui.Theme
-	p            kit.Palette
-	tones        kit.AgentTones
-	ct           kit.CardPalette
-	tx           locales.Messages
-	cardMdOpts   *markdown.Options
-	blockID      string
-	sv           SessionView
-	projectRoot  string
-	item         *Item
-	primaryAct   *agentproto.CommandActionMeta
-	image        *ImageView
-	failed       bool
-	cardHovered  bool
-	showFullBody bool
 }

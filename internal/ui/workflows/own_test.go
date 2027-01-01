@@ -345,7 +345,7 @@ func manyKinds(a *fakeApp, n int) {
 // a part of the window.
 func (s *screen) within(name string, in ui.Rect) (ui.Rect, bool) {
 	for _, n := range s.AccessAll() {
-		if n.Name == name && n.Role == ui.RoleButton && n.Bounds.W > 0 {
+		if n.Name == name && isButton(n) && n.Bounds.W > 0 {
 			return n.Bounds, n.Bounds.X >= in.X && n.Bounds.X+n.Bounds.W <= in.X+in.W && n.Bounds.Y >= in.Y && n.Bounds.Y+n.Bounds.H <= in.Y+in.H
 		}
 	}
@@ -378,7 +378,7 @@ func TestTheMenuOfKindsFitsALowWindow(t *testing.T) {
 	}
 	s.shot("own-menu-low")
 	view := b.view
-	s.Scroll(first.X+first.W/2, first.Y+first.H/2, 0, 600)
+	s.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2}, 0, 600)
 	s.settle()
 	if at, ok := s.within(tx.FlowOwnMake(), s.canvas()); !ok || b.view != view {
 		t.Fatalf("after scrolling the last line lies at %+v, the canvas moved: %v", at, b.view != view)
@@ -415,7 +415,7 @@ func TestTheSheetOfKindsFitsThePhone(t *testing.T) {
 		t.Fatalf("the last kind lies at %+v on the screen: %v, the sentence is on it: %v", at, ok, said)
 	}
 	s.shot("phone-own-kinds-many")
-	s.Scroll(first.X+first.W/2, first.Y+first.H/2, 0, 2000)
+	s.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2}, 0, 2000)
 	s.settle()
 	if at, ok := s.within(tx.FlowOwnMake(), screen); !ok {
 		t.Fatalf("after scrolling the last kind lies at %+v", at)

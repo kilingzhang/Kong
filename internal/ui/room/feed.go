@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -65,7 +66,7 @@ func (r feedRow) bubble() bool { return r.kind != rowSystem && r.kind != rowWarn
 
 // names gives the display name of a record's author or a member id.
 type names struct {
-	e  *agentchat.RoomEntry
+	e  func() *agentchat.RoomEntry
 	tx locales.Messages
 }
 
@@ -76,15 +77,15 @@ func (n names) of(id string) string {
 	case agentproto.RoomAuthorKong, "":
 		return "Kong"
 	}
-	if m, ok := n.e.Member(id); ok && m.Name != "" {
+	if m, ok := n.e().Member(id); ok && m.Name != "" {
 		return m.Name
 	}
 	return id
 }
 
 func (n names) task(id string) string {
-	if t, ok := n.e.Task(id); ok && strings.TrimSpace(t.Title) != "" {
-		return taskTitle(n.tx, n.e, t)
+	if t, ok := n.e().Task(id); ok && strings.TrimSpace(t.Title) != "" {
+		return taskTitle(n.tx, n.e(), t)
 	}
 	return id
 }
@@ -235,7 +236,7 @@ func (b *feedBuild) tell(rec agentproto.RoomRecord, verb, who, task string) {
 func buildChatFeed(e *agentchat.RoomEntry, tx locales.Messages, fromChat bool) []feedRow {
 	// A room that grew out of a chat has that chat's agent as its first
 	// member: it was there already, so it does not join.
-	b := &feedBuild{n: names{e: e, tx: tx}, each: e.Mode == agentproto.RoomModeEach, homeJoined: e.Home == "" || !fromChat, stuck: map[string]string{}}
+	b := &feedBuild{n: names{e: live.Just(e), tx: tx}, each: e.Mode == agentproto.RoomModeEach, homeJoined: e.Home == "" || !fromChat, stuck: map[string]string{}}
 	for _, rec := range e.Records {
 		if rec.Trouble == nil {
 			delete(b.stuck, rec.Author)
@@ -379,14 +380,14 @@ func (b *feedBuild) event(rec agentproto.RoomRecord) {
 		}
 		b.line(rec, rowSystem, text, stands{})
 	case rec.Brought != nil && rec.Brought.Commit != "":
-		b.line(rec, rowSystem, tx.RoomBroughtIntoFmt(n.e.BaseBranch, len(rec.Brought.Files)), stands{})
+		b.line(rec, rowSystem, tx.RoomBroughtIntoFmt(n.e().BaseBranch, len(rec.Brought.Files)), stands{})
 	}
 }
 
 // shownText is what row i's bubble says, as Markdown.
 func shownText(n names, rows []feedRow, i int) string {
 	r := rows[i]
-	text := keepLines(boldMentions(n.tx, r.text, n.e.Members), r.kind == rowPerson)
+	text := keepLines(boldMentions(n.tx, r.text, n.e().Members), r.kind == rowPerson)
 	to := ""
 	switch {
 	case r.all:
@@ -395,11 +396,11 @@ func shownText(n names, rows []feedRow, i int) string {
 		}
 	case r.kind == rowPerson && r.task != "":
 		// An answer right under its question needs no name.
-		if t, ok := n.e.Task(r.task); ok && t.Holder != "" && (i == 0 || rows[i-1].kind != rowQuestion || rows[i-1].task != r.task) {
+		if t, ok := n.e().Task(r.task); ok && t.Holder != "" && (i == 0 || rows[i-1].kind != rowQuestion || rows[i-1].task != r.task) {
 			to = n.of(t.Holder)
 		}
 	case r.to != "" && r.to != agentproto.RoomAuthorPerson:
-		if !slices.Contains(agentproto.MentionedMembers(r.text, n.e.Members), r.to) {
+		if !slices.Contains(agentproto.MentionedMembers(r.text, n.e().Members), r.to) {
 			to = n.of(r.to)
 		}
 	}

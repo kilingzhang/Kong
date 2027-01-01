@@ -1,11 +1,69 @@
 package workspace
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
 )
+
+const (
+	splitMinPct  = float32(15)
+	splitMaxPct  = float32(85)
+	splitMinPane = float32(40)
+)
+
+func clampSplitPct(v float32) float32 {
+	return min(splitMaxPct, max(splitMinPct, v))
+}
+
+// pane is where a block stands in its layer. The panes of a layer lie side by
+// side in one box, so that one keeps what it shows while the splits around it
+// come and go.
+type pane struct {
+	id string
+	// at is its place, in its whole size, and seen the part of the layer it may
+	// show in while it moves.
+	at, seen ui.Rect
+	// left, right and top tell that it has these edges of the window's title bar.
+	left, right, top bool
+	// gone is one that has closed, on its way out.
+	gone bool
+	role paneRole
+}
+
+// paneRole is how a pane stands to the others.
+type paneRole uint8
+
+const (
+	paneTiled paneRole = iota // beside them
+	paneUnder                 // the page of a phone that another comes over
+	paneOver                  // that other
+	paneAside                 // over the first one, at the right
+)
+
+func (r paneRole) z() int { return [...]int{paneTiled: 0, paneUnder: 0, paneOver: 2, paneAside: 19}[r] }
+
+// shown is the part of its place that is in sight.
+func (p pane) shown() ui.Rect {
+	x, y := max(p.at.X, p.seen.X), max(p.at.Y, p.seen.Y)
+	return ui.Rect{X: x, Y: y, W: max(0, min(p.at.X+p.at.W, p.seen.X+p.seen.W)-x), H: max(0, min(p.at.Y+p.at.H, p.seen.Y+p.seen.H)-y)}
+}
+
+// divider is the line between the two sides of a split.
+type divider struct {
+	split    *kit.SplitNode
+	vertical bool    // one side stands over the other
+	at       ui.Rect // of the line
+	from     float32 // where the split begins, along the way the line moves
+	total    float32 // the room both sides share
+	still    bool    // a pane beside it is on its way
+}
+
+// frame is how a layer is laid out.
+type frame struct {
+	panes    []pane
+	dividers []divider
+}
 
 // paneGlide has a pane that opens beside the others come in from the edge it
 // stands at, and one that closes go back there, while the pane next to it makes
@@ -14,19 +72,21 @@ import (
 // itself changes at once. Another chat's panes are just there: going somewhere
 // else moves nothing.
 type paneGlide struct {
-	shown *kit.SplitNode    // the layout of the last frame, a copy
-	looks map[string]string // what its panes showed
+	anim ui.Animation
+	// out is how much of the panes that move is in sight, from 0 to 1.
+	out *ui.Animated
 
-	on      bool
-	leaving bool
-	splits  []glidingSplit // from the window inwards, each with a pane that moves
-	stays   string         // the node in the place of the splits once their panes have left
-	out     float32        // how much of the panes is in sight, from 0 to 1
+	layout *kit.SplitNode
+	shown  *kit.SplitNode    // the layout as it was looked at last, a copy
+	looks  map[string]string // what its panes showed
+
+	on, leaving bool
+	splits      []glidingSplit // from the window inwards, each with a pane that moves
+	stays       string         // the node in the place of the splits once their panes have left
 
 	// The layout gives the panes around the one that moves new sizes. Their
-	// splits go there with it.
-	percents map[string]float32 // of the splits as the last frame drew them
-	from     map[string]float32 // as they were when the pane began to move
+	// splits go there with it, from what they were as it began to move.
+	from map[string]float32
 }
 
 // glidingSplit is a split of which one side moves: its second, or its first.
@@ -35,14 +95,14 @@ type glidingSplit struct {
 	second bool
 }
 
-type paneGlideKey struct{}
+func newPaneGlide(mode kit.MotionMode) *paneGlide {
+	anim := kit.SidebarAnimation(mode)
+	return &paneGlide{anim: anim, out: ui.NewAnimated(1, anim)}
+}
 
-// paneLeaves outlasts the way out: what is left of a pane's picture then is of
-// no width.
-const paneLeaves = 500 * time.Millisecond
-
-func (w *Controller) paneGlide(c *ui.Context, canvas ui.Element, layout *kit.SplitNode, blocks map[string]*kit.UIBlock) *paneGlide {
-	g := ui.Local(canvas, paneGlideKey{}, func() paneGlide { return paneGlide{} })
+// follow looks at the layout as state has changed. blocks are what its panes
+// show, and still has nothing move.
+func (g *paneGlide) follow(layout *kit.SplitNode, blocks map[string]*kit.UIBlock, still, dragged bool) {
 	looks := map[string]string{}
 	var ids []string
 	kit.CollectLeafBlockIDs(layout, &ids)
@@ -51,53 +111,180 @@ func (w *Controller) paneGlide(c *ui.Context, canvas ui.Element, layout *kit.Spl
 			looks[id] = blk.Kind + "/" + blk.SessionID + "/" + blk.RoomID
 		}
 	}
-	still := kit.MotionDisabled(w.host.Motion(), c) || c.Instant() || kit.WorkspaceResizeMoving(c)
-	if wasOn, wasLeaving := g.on, g.leaving; !still && g.change(g.shown, layout, looks) {
-		if !wasOn || wasLeaving == g.leaving {
-			canvas.Jump("pane-glide", kit.BoolToFloat(g.leaving))
-		}
-		g.from = g.percents
-	} else if still || g.on && !g.same(g.shown, layout, looks) {
+	if g.on && g.out.Peek() == kit.BoolToFloat(!g.leaving) {
+		g.on = false // it is there
+	}
+	percents := map[string]float32{}
+	g.note(g.shown, percents)
+	wasOn, wasLeaving := g.on, g.leaving
+	switch {
+	case still:
 		g.on = false
-	} else if !g.on && !w.SplitResize.Active && g.resized(layout) {
-		// Shared out anew: the dividers alone go to their new places.
-		g.on, g.leaving, g.splits, g.stays, g.from = true, false, nil, "", g.percents
-		canvas.Jump("pane-glide", 0)
-	}
-	if g.on {
-		g.out = max(0, min(1, canvas.AnimateTo("pane-glide", kit.BoolToFloat(!g.leaving), kit.SidebarAnimation(kit.MotionMode(w.host.Motion())))))
-		if canvas.Settled("pane-glide") {
-			g.on = false
+	case g.change(g.shown, layout, looks):
+		if !wasOn || wasLeaving == g.leaving {
+			g.out.Jump(kit.BoolToFloat(g.leaving))
 		}
+		g.from = percents
+		g.out.Animate(kit.BoolToFloat(!g.leaving), g.anim)
+	case g.on && !g.same(g.shown, layout, looks):
+		g.on = false
+	case !g.on && !dragged && resized(percents, layout):
+		// Shared out anew: the dividers alone go to their new places.
+		g.on, g.leaving, g.splits, g.stays, g.from = true, false, nil, "", percents
+		g.out.Jump(0)
+		g.out.Animate(1, g.anim)
 	}
-	g.shown, g.looks, g.percents = copySplit(layout), looks, map[string]float32{}
-	return g
+	if g.out.Settled() {
+		g.on = false // nothing moves at the moment
+	}
+	g.layout, g.shown, g.looks = layout, copySplit(layout), looks
+}
+
+// note writes down how much of each split in n its first pane has now.
+func (g *paneGlide) note(n *kit.SplitNode, percents map[string]float32) {
+	if n != nil && isSplit(n) {
+		percents[n.ID] = g.percent(n)
+		g.note(n.First, percents)
+		g.note(n.Second, percents)
+	}
 }
 
 // resized reports whether a divider is to go farther than a key moves it.
-func (g *paneGlide) resized(n *kit.SplitNode) bool {
+func resized(was map[string]float32, n *kit.SplitNode) bool {
 	if n == nil || !isSplit(n) {
 		return false
 	}
-	was, ok := g.percents[n.ID]
-	return ok && kit.AbsF(was-n.Percent) > 6 || g.resized(n.First) || g.resized(n.Second)
+	before, ok := was[n.ID]
+	return ok && kit.AbsF(before-n.Percent) > 6 || resized(was, n.First) || resized(was, n.Second)
 }
 
-// percent returns how much of a split its first pane has in this frame.
+// percent is how much of a split its first pane has now.
 func (g *paneGlide) percent(split *kit.SplitNode) float32 {
-	if g == nil {
+	from, ok := g.from[split.ID]
+	if !ok || !g.on || g.moving(split) != nil {
 		return split.Percent
 	}
-	shown := split.Percent
-	if from, ok := g.from[split.ID]; ok && g.on && g.at(split) == nil {
-		there := g.out
-		if g.leaving {
-			there = 1 - g.out
-		}
-		shown = from + (split.Percent-from)*there
+	there := g.sight()
+	if g.leaving {
+		there = 1 - there
 	}
-	g.percents[split.ID] = shown
-	return shown
+	return from + (split.Percent-from)*there
+}
+
+func (g *paneGlide) sight() float32 { return max(0, min(1, g.out.Get())) }
+
+// frame lays the panes out in room, which has the window's title bar at its top
+// if bar is set.
+func (g *paneGlide) frame(room ui.Size, bar bool) frame {
+	var f frame
+	all := ui.Rect{W: room.Width, H: room.Height}
+	g.put(&f, g.layout, pane{at: all, seen: all, left: bar, right: bar, top: bar}, false)
+	return f
+}
+
+// put lays n out in the place of p. moves has everything there on its way.
+func (g *paneGlide) put(f *frame, n *kit.SplitNode, p pane, moves bool) {
+	if n == nil {
+		return
+	}
+	if g.on && g.leaving && n.ID == g.stays && !p.gone {
+		// The panes around it have closed, and are on their way out.
+		g.around(f, n, g.splits, p)
+		return
+	}
+	g.lay(f, n, p, moves)
+}
+
+func (g *paneGlide) lay(f *frame, n *kit.SplitNode, p pane, moves bool) {
+	if n.BlockID != "" {
+		p.id = n.BlockID
+		f.panes = append(f.panes, p)
+		return
+	}
+	if !isSplit(n) {
+		return
+	}
+	m := g.moving(n)
+	if p.gone {
+		m = nil
+	}
+	g.split(f, n, m, p, moves, func(p pane, moves bool) { g.put(f, n.First, p, moves) }, func(p pane, moves bool) { g.put(f, n.Second, p, moves) })
+}
+
+// around lays out the splits that n was in, with their other sides leaving.
+func (g *paneGlide) around(f *frame, n *kit.SplitNode, splits []glidingSplit, p pane) {
+	if len(splits) == 0 {
+		g.lay(f, n, p, true)
+		return
+	}
+	m := &splits[0]
+	inner := func(p pane, _ bool) { g.around(f, n, splits[1:], p) }
+	outer := func(side *kit.SplitNode) func(pane, bool) {
+		return func(p pane, _ bool) {
+			p.gone = true
+			g.lay(f, side, p, true)
+		}
+	}
+	if m.second {
+		g.split(f, &m.SplitNode, m, p, true, inner, outer(m.Second))
+	} else {
+		g.split(f, &m.SplitNode, m, p, true, outer(m.First), inner)
+	}
+}
+
+// split shares the place of p between the two sides of n. The one that m says
+// moves has its whole size all the way, of which the edge between them shows as
+// much as is out.
+func (g *paneGlide) split(f *frame, n *kit.SplitNode, m *glidingSplit, p pane, moves bool, first, second func(p pane, moves bool)) {
+	vertical := n.Direction == "vertical"
+	from, total := p.at.X, p.at.W
+	if vertical {
+		from, total = p.at.Y, p.at.H
+	}
+	span := max(0, total-1)
+	percent := n.Percent
+	if !p.gone {
+		percent = g.percent(n)
+	}
+	one := span * clampSplitPct(percent) / 100
+	if span > 2*splitMinPane {
+		one = min(span-splitMinPane, max(splitMinPane, one))
+	}
+	two := span - one
+	line, a, b := one, one, two // where the edge is, and how large the sides are
+	if m != nil {
+		if m.second {
+			line = span - two*g.sight()
+			a = line
+		} else {
+			line = one * g.sight()
+			b = span - line
+		}
+	}
+	side := func(at, size, start, end float32) pane {
+		q := p
+		cut := ui.Rect{X: p.at.X, Y: p.at.Y, W: p.at.W, H: p.at.H}
+		if vertical {
+			q.at.Y, q.at.H, cut.Y, cut.H = at, size, start, end-start
+		} else {
+			q.at.X, q.at.W, cut.X, cut.W = at, size, start, end-start
+		}
+		q.seen = pane{at: cut, seen: p.seen}.shown()
+		return q
+	}
+	edge := from + line
+	p1, p2 := side(edge-a, a, from, edge), side(edge+1, b, edge+1, from+total)
+	p1.right = p.right && vertical
+	p2.left = false
+	p2.right = p.right && !vertical
+	p2.top = p.top && !vertical
+	first(p1, moves || m != nil && !m.second)
+	at := ui.Rect{X: edge, Y: p.at.Y, W: 1, H: p.at.H}
+	if vertical {
+		at = ui.Rect{X: p.at.X, Y: edge, W: p.at.W, H: 1}
+	}
+	f.dividers = append(f.dividers, divider{split: n, vertical: vertical, at: at, from: from, total: total, still: moves || m != nil})
+	second(p2, moves || m != nil && m.second)
 }
 
 func copySplit(n *kit.SplitNode) *kit.SplitNode {
@@ -166,21 +353,9 @@ func splitsAround(n *kit.SplitNode, stays func(*kit.SplitNode) bool) []glidingSp
 	return nil
 }
 
-// beside is the glide for what stays next to a pane that leaves.
-func (g *paneGlide) beside() *paneGlide {
-	out := *g
-	out.stays = ""
-	return &out
-}
-
-// leavesAt reports whether a pane goes from beside node.
-func (g *paneGlide) leavesAt(node *kit.SplitNode) bool {
-	return g != nil && g.on && g.leaving && node.ID == g.stays
-}
-
-// at returns what moves in a split, nil if nothing does.
-func (g *paneGlide) at(split *kit.SplitNode) *glidingSplit {
-	if g == nil || !g.on {
+// moving returns what moves in a split, nil if nothing does.
+func (g *paneGlide) moving(split *kit.SplitNode) *glidingSplit {
+	if !g.on {
 		return nil
 	}
 	for i := range g.splits {
@@ -189,42 +364,6 @@ func (g *paneGlide) at(split *kit.SplitNode) *glidingSplit {
 		}
 	}
 	return nil
-}
-
-// slot draws the pane that moves, or what its place shows of the one that has
-// closed, at its whole size full, of which the box shows as much as is out.
-func (g *paneGlide) slot(c *ui.Context, box ui.Element, vertical, second bool, full float32, draw func()) {
-	out := full * g.out
-	if vertical {
-		box.Height(out).Shrink(0).MinHeight(0).MinWidth(0)
-	} else {
-		box.Width(out).Shrink(0).MinHeight(0).MinWidth(0)
-	}
-	before := float32(0) // the part of a first pane that is past the window's edge
-	if !second {
-		before = out - full
-	}
-	box.Children(func() {
-		if g.leaving {
-			return // its picture (paneSlot)
-		}
-		pane := paneSlot(c)
-		if vertical {
-			pane.FillWidth().Height(full).Margin(before, 0, 0, 0)
-		} else {
-			pane.FillHeight().Width(full).Margin(0, 0, 0, before)
-		}
-		pane.Children(draw)
-	})
-}
-
-// paneSlot holds a pane in its half of a split. One that closes leaves its
-// picture there, for the half to take along.
-func paneSlot(c *ui.Context) ui.Element {
-	return ui.Box(c.Key("pane")).Shrink(0).Transition(ui.ElementTransition{
-		// The engine keeps no picture that changes nothing.
-		Duration: -1, ExitDuration: paneLeaves, Exit: &ui.Motion{Opacity: 0.98},
-	})
 }
 
 // leafOf finds the pane of a block in a layout.

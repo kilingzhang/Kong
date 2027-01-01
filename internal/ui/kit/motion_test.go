@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,59 +33,43 @@ func TestMotionSnappyUsesInterruptibleSprings(t *testing.T) {
 
 func TestMotionHelpersHonorMotionOffAndAnimateInSnappy(t *testing.T) {
 	type matchKey struct{}
-	selected := 0
-	motionMode := MotionOff
-	var activeTransitioning bool
-
-	tt := ui.NewTester(func(c *ui.Context) {
-		SetMotionContext(c, motionMode)
-		activeTransitioning = false
-		ui.Column(c).Size(320, 200).Children(func() {
-			for i := 0; i < 2; i++ {
-				row := ui.Row(c.Key(i)).Height(32).FillWidth()
-				ApplyHoverColorTransition(c, row)
-				ApplySmoothWidthTransition(c, row)
-				row.Children(func() {
-					if selected == i {
-						bg := ui.Box(c.Key("sel")).Absolute().Fill().Background(ui.Hex("#e0e3ef"))
-						ApplySharedSelectionMatch(c, bg, matchKey{})
-						activeTransitioning = bg.Transitioning()
-					}
-					lbl := ui.Text(c, "Item")
-					ApplyContentMorphTransition(c, lbl)
-				})
-			}
-			banner := ui.Row(c.Key("banner")).Height(24).FillWidth()
-			ApplySubtleFadeEnterExit(c, banner, -4)
-		})
-	}, 320, 200)
-
-	tt.Frame()
-	selected = 1
-	tt.Frame()
-	tt.Advance(16 * time.Millisecond)
-	tt.Frame()
-	if activeTransitioning {
-		t.Fatalf("expected zero active transition when MotionOff is active")
-	}
-
-	// Switch to Snappy mode and verify shared-element selection triggers a live transition.
-	motionMode = MotionSnappy
-	tt.Frame()
-	selected = 0
-	tt.Frame()
-	tt.Advance(16 * time.Millisecond)
-	tt.Frame()
-	if !activeTransitioning {
-		t.Fatalf("expected shared selection Match to transition in Snappy mode")
-	}
-
-	// Settle the spring and confirm zero residual motion at rest.
-	for range 40 {
-		tt.Advance(20 * time.Millisecond)
+	for _, mode := range []MotionMode{MotionOff, MotionSnappy} {
+		selected, moving := ui.NewSignal(0), false
+		tt := ui.NewTester(func() {
+			SetMotionContext(mode)
+			ui.Column().Style(s.Width(320), s.Height(200)).Children(func() {
+				for i := range 2 {
+					row := ui.Row().Key(i).Style(s.Height(32), s.Width(s.Fill))
+					ApplyHoverColorTransition(row)
+					ApplySmoothWidthTransition(row)
+					row.Children(func() {
+						ui.Show(func() bool { return selected.Get() == i }, func() {
+							bg := ui.Box().Key("sel").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#e0e3ef")))
+							ApplySharedSelectionMatch(bg, matchKey{})
+							moves := bg.Transitioning()
+							ui.Effect(func() { moving = moves.Get() })
+						})
+						ApplyContentMorphTransition(ui.Text("Item"))
+					})
+				}
+				ApplySubtleFadeEnterExit(ui.Row().Key("banner").Style(s.Height(24), s.Width(s.Fill)), -4)
+			})
+		}, 320, 200)
 		tt.Frame()
-	}
-	if activeTransitioning {
-		t.Fatalf("expected shared selection Match to settle cleanly at rest")
+		selected.Set(1)
+		tt.Frame()
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if want := mode != MotionOff; moving != want {
+			t.Fatalf("motion %v: the selection moves %v, want %v", mode, moving, want)
+		}
+		// The spring settles, and nothing moves on at rest.
+		for range 40 {
+			tt.Advance(20 * time.Millisecond)
+			tt.Frame()
+		}
+		if moving {
+			t.Fatalf("motion %v: the selection does not come to rest", mode)
+		}
 	}
 }

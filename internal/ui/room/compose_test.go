@@ -1,6 +1,7 @@
 package room
 
 import (
+	"kong/internal/ui/live"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 func TestHearsIsWhoTheWordsAreFor(t *testing.T) {
 	e := testRoom()
 	e.Lead = "m1"
-	v := &view{e: e, tx: tx, st: &paneState{}}
+	v := &view{e: live.Just(e), tx: tx, st: &paneState{}}
 	check := func(text, to, task, who string) {
 		t.Helper()
 		h := v.hears(text)

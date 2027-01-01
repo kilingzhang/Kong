@@ -3,28 +3,26 @@
 package explorer
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
-type mobileVideoPreviewState struct{}
+// openMovie opens the video at source, which stands still at its start. There
+// is neither a player nor an error while the window is not there to show it.
+func (ex *Controller) openMovie(source string, muted, loop bool) (moviePlayer, error) {
+	player, err := kit.OpenVideo(source)
+	if err != nil {
+		return nil, err
+	}
+	player.SetMuted(muted).SetLoop(loop).Pause()
+	return player, nil
+}
 
-func (*filePreviewPane) hasPlatformVideoPlayer() bool               { return false }
-func (*filePreviewPane) ensurePlatformVideoPlayer(*Controller) bool { return false }
-func (*filePreviewPane) closePlatformVideoPlayer()                  {}
-func (*filePreviewPane) pausePlatformVideoPlayer()                  {}
-func (*filePreviewPane) platformVideoState() (pos time.Duration, playing, ready, failed bool) {
-	return 0, false, false, false
+func drawMovie(movie moviePlayer, key string, _ s.Color) {
+	ui.Video(movie.(*ui.VideoPlayer)).Fit(ui.Contain).Key(key).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
 }
-func (*filePreviewPane) seekPlatformVideo(time.Duration) {}
-func (*filePreviewPane) playPlatformVideo()              {}
-func (*filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
-	return 0, 0, 0
-}
-func (*filePreviewPane) renderPlatformVideoView(*Controller, *ui.Context, *ui.Theme, kit.Palette, locales.Messages, string) bool {
-	return false
-}
+
+func muteMovie(movie moviePlayer, on bool) { movie.(*ui.VideoPlayer).SetMuted(on) }
+func loopMovie(movie moviePlayer, on bool) { movie.(*ui.VideoPlayer).SetLoop(on) }

@@ -1,240 +1,102 @@
 package workspace
 
 import (
-	"math"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
-	splitMinPct   = float32(15)
-	splitMaxPct   = float32(85)
-	splitMinPane  = float32(40)
 	splitGripSize = float32(8)
-	// splitGripTouchSize widens only the invisible drag handle on touch
-	// devices; the visible divider stays a 1 DIP line, but a finger-sized
-	// target is needed to grab and double-click it on iPad.
+	// splitGripTouchSize widens only what takes the finger: the line stays one
+	// point wide, but nobody could take hold of that on an iPad.
 	splitGripTouchSize = float32(24)
 	splitKeyStep       = float32(24)
 )
 
-func clampSplitPct(v float32) float32 {
-	return min(splitMaxPct, max(splitMinPct, v))
-}
-
-type splitMeasureState struct {
-	lastTotal float32
-}
-
-func (w *Controller) renderWorkspaceSplit(
-	c *ui.Context,
-	spec leafPaneRenderSpec,
-	node *kit.SplitNode,
-	firstFn, secondFn func(float32),
-	resetPct float32,
-) {
-	node.Percent = clampSplitPct(node.Percent)
-	vertical := node.Direction == "vertical"
-	cursor := ui.CursorResizeEW
+// renderDivider draws the line between the two sides of a split, which the
+// pointer and the arrow keys move. A double click gives the sides back the sizes
+// they have at first.
+func (l *tiles) renderDivider(now func() divider) {
+	first := now()
+	vertical, id := first.vertical, first.split.ID
+	axis, way, cursor, back, forth := kit.ResizeAxisHorizontal, s.Horizontal, s.CursorResizeEW, ui.KeyLeft, ui.KeyRight
 	if vertical {
-		cursor = ui.CursorResizeNS
+		axis, way, cursor, back, forth = kit.ResizeAxisVertical, s.Vertical, s.CursorResizeNS, ui.KeyUp, ui.KeyDown
 	}
-
-	var in ui.Element
-	if vertical {
-		in = ui.Column(c.Key(node.ID)).Fill().AlignItems(ui.Stretch).MinWidth(0).MinHeight(0)
-	} else {
-		in = ui.Row(c.Key(node.ID)).Fill().AlignItems(ui.Stretch).MinWidth(0).MinHeight(0)
+	size := splitGripSize
+	if l.touch {
+		size = splitGripTouchSize
 	}
-
-	fallbackTotal := spec.availW
-	if vertical {
-		fallbackTotal = max(float32(100), w.host.Viewport().WindowH-80)
+	share := func(percent float32) { now().split.Percent = clampSplitPct(percent) }
+	step := func(by float32) {
+		d := now()
+		percent := float32(4)
+		if d.total > 1 {
+			percent = splitKeyStep / (d.total - 1) * 100
+		}
+		share(d.split.Percent + by*percent)
 	}
-	inBounds := in.Bounds()
-	total := inBounds.W
-	if vertical {
-		total = inBounds.H
+	held := live.Of(func() bool { return l.held.Get() == id })
+	let := func() {
+		if l.held.Peek() == id {
+			l.held.Set("")
+			kit.ClearWorkspaceResizePhase()
+		}
 	}
-	if total <= 1 {
-		total = fallbackTotal
-	}
-
-	mSt := ui.Local(in, "split-measure", func() splitMeasureState {
-		return splitMeasureState{}
-	})
-	in.Draw(func(_ *ui.Painter, r ui.Rect) {
-		measured := r.W
+	ui.OnCleanup(let)
+	var from, line float32
+	along := func(p ui.Point) float32 {
 		if vertical {
-			measured = r.H
+			return p.Y
 		}
-		if measured <= 1 {
-			return
-		}
-		prev := mSt.lastTotal
-		mSt.lastTotal = measured
-		if (prev <= 1 && math.Abs(float64(measured-total)) > 0.5) ||
-			(prev > 1 && math.Abs(float64(measured-prev)) > 0.5 && !kit.WorkspaceResizeMoving(c)) {
-			c.Invalidate()
-		}
-	})
-
-	in.Children(func() {
-		// Create handle BEFORE in-flow children so PointerPosition/PressedButton
-		// updates node.Percent and drag phase in the same pass before child panes
-		// build; mygo still commits and paints .Absolute() children above panes.
-		handle := ui.Box(c.Key("split-handle-" + node.ID)).Absolute().Cursor(cursor)
-		stood := spec.glide.percent(node)
-		grip := w.dragSplit(c, in, handle, node, total, resetPct)
-		if grip.reset {
-			c.Invalidate() // the divider glides there from the next frame on
-		} else {
-			stood = spec.glide.percent(node)
-		}
-
-		span := max(float32(0), total-1)
-		gripSize := splitGripSize
-		if kit.UsesTouchControls(c) {
-			gripSize = splitGripTouchSize
-		}
-		firstShare := stood / 100
-		glide, moves := spec.glide, spec.glide.at(node)
-		if moves != nil {
-			if moves.second {
-				firstShare = 1 - (1-firstShare)*glide.out
-			} else {
-				firstShare *= glide.out
+		return p.X
+	}
+	grip := ui.Box().Key("split-handle-"+id).Role(ui.RoleSplitter).Label(l.tx.WorkspacePaneResize()).Focusable().FocusRing(false).
+		Style(s.Position(s.Absolute), s.ZIndex(1), s.Cursor(cursor), live.Style(func() s.Attr {
+			at := now().at
+			if vertical {
+				return s.Of(s.Left(at.X), s.Top(at.Y-(size-1)/2), s.Width(at.W), s.Height(size))
 			}
-			handle.IgnoreInput(true)
+			return s.Of(s.Left(at.X-(size-1)/2), s.Top(at.Y), s.Width(size), s.Height(at.H))
+		})).IgnoreInput(live.Of(func() bool { return now().still }))
+	grip.DragAxis(way).OnPointer(func(ev ui.PointerEvent) {
+		switch d := now(); {
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			let()
+		case ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2:
+			share(l.firstShare(d.split))
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			from, line = along(ev.Window), along(ui.Point{X: d.at.X, Y: d.at.Y})-d.from
+			l.held.Set(id)
+			kit.SetPointerDragShield(axis)
+		case ev.Kind == ui.PointerMove && l.held.Peek() == id:
+			share((line + along(ev.Window) - from) / max(1, d.total-1) * 100)
+			kit.SetWorkspaceResizePhase(axis)
 		}
-		handleStart := span*firstShare - (gripSize-1)/2
+	})
+	grip.OnShortcut(0, back, func() { step(-1) }).OnShortcut(0, forth, func() { step(1) })
+	over, color := kit.Over(grip), l.host.SplitDividerColor(l.t.Dark, l.p)
+	grip.Children(func() {
+		place := s.Of(s.Left((size-1)/2), s.Top(0), s.Bottom(0), s.Width(1))
 		if vertical {
-			handle.Left(0).Right(0).Top(handleStart).Height(gripSize)
-		} else {
-			handle.Top(0).Bottom(0).Left(handleStart).Width(gripSize)
+			place = s.Of(s.Top((size-1)/2), s.Left(0), s.Right(0), s.Height(1))
 		}
-
-		firstW, secondW := spec.availW, spec.availW
-		if !vertical {
-			firstW = spec.availW * firstShare
-			secondW = spec.availW * (1 - firstShare)
-		}
-
-		firstBox := ui.Box(c.Key("split-a-" + node.ID)).Basis(0).Grow(firstShare).Shrink(1).Clip()
-		if vertical {
-			firstBox.MinHeight(splitMinPane).MinWidth(0)
-		} else {
-			firstBox.MinWidth(splitMinPane).MinHeight(0)
-		}
-		if moves != nil && !moves.second {
-			full := span * node.Percent / 100
-			glide.slot(c, firstBox, vertical, false, full, func() { firstFn(full) })
-		} else {
-			firstBox.Children(func() { paneSlot(c).Fill().Children(func() { firstFn(firstW) }) })
-		}
-
-		div := ui.Box(c.Key("split-div-" + node.ID)).Shrink(0).Focusable().
-			Role(ui.RoleSplitter).Label(w.host.Tx(c).WorkspacePaneResize())
-		if vertical {
-			div.Height(1)
-		} else {
-			div.Width(1)
-		}
-		lineColor := w.host.SplitDividerColor(spec.t.Dark, spec.p)
-		if grip.pressed || handle.Hovered() {
-			lineColor = spec.t.Accent
-		}
-		div.Background(lineColor)
-		if grip.taken || grip.reset {
-			div.Focus(ui.FocusOptions{PreventScroll: true})
-		}
-
-		backKey, forthKey := ui.KeyLeft, ui.KeyRight
-		if vertical {
-			backKey, forthKey = ui.KeyUp, ui.KeyDown
-		}
-		stepPct := float32(4)
-		if total > 1 {
-			stepPct = (splitKeyStep / (total - 1)) * 100
-		}
-		div.OnShortcut(0, backKey, func() {
-			node.Percent = clampSplitPct(node.Percent - stepPct)
-		})
-		div.OnShortcut(0, forthKey, func() {
-			node.Percent = clampSplitPct(node.Percent + stepPct)
-		})
-
-		secondBox := ui.Box(c.Key("split-b-" + node.ID)).Basis(0).Grow(1 - firstShare).Shrink(1).Clip()
-		if vertical {
-			secondBox.MinHeight(splitMinPane).MinWidth(0)
-		} else {
-			secondBox.MinWidth(splitMinPane).MinHeight(0)
-		}
-		if moves != nil && moves.second {
-			full := span * (100 - node.Percent) / 100
-			glide.slot(c, secondBox, vertical, true, full, func() { secondFn(full) })
-		} else {
-			secondBox.Children(func() { paneSlot(c).Fill().Children(func() { secondFn(secondW) }) })
-		}
+		ui.Box().Style(s.Position(s.Absolute), place, s.Background(func() s.Color {
+			if held() || over() || grip.FocusVisible() {
+				return l.t.Accent
+			}
+			return color
+		}))
 	})
 }
 
-// splitGrip is what the pointer does with a divider in this frame.
-type splitGrip struct {
-	pressed, taken bool // held down, and held since this frame
-	reset          bool // clicked twice: the panes get their usual sizes back
-}
-
-// dragSplit has the divider follow the pointer that holds its handle.
-func (w *Controller) dragSplit(c *ui.Context, in, handle ui.Element, node *kit.SplitNode, total, resetPct float32) (out splitGrip) {
-	vertical := node.Direction == "vertical"
-	axis := kit.ResizeAxisHorizontal
-	if vertical {
-		axis = kit.ResizeAxisVertical
+// firstShare is how much of a split its first side has at first.
+func (v *canvas) firstShare(n *kit.SplitNode) float32 {
+	if n.Direction == "horizontal" && n.Second != nil && n.Second.BlockID != "" && kit.IsWorkbenchDockedChatBlock(v.wl.Blocks[n.Second.BlockID]) {
+		return kit.GoldenSplitPct
 	}
-	if out.reset = handle.DoubleClicked(); out.reset {
-		node.Percent = clampSplitPct(resetPct)
-		if w.SplitResize.NodeID == node.ID {
-			w.SplitResize = WorkspaceResizeState{}
-		}
-	}
-
-	btn, ok := handle.PressedButton()
-	out.pressed = ok && btn == 0
-	if out.pressed {
-		handle.PressedPointer()
-		px, py, _ := in.PointerPosition()
-		ptrPos := px
-		if vertical {
-			ptrPos = py
-		}
-		span := max(float32(1), total-1)
-		now := c.Now()
-		if !w.SplitResize.Active || w.SplitResize.NodeID != node.ID {
-			out.taken = true
-			divCenter := span*(node.Percent/100) + 0.5
-			w.SplitResize = WorkspaceResizeState{
-				Active:     true,
-				Moving:     false,
-				NodeID:     node.ID,
-				Axis:       axis,
-				GrabOffset: ptrPos - divCenter,
-				LastPtrPos: ptrPos,
-				LastMoveAt: now,
-			}
-		} else if math.Abs(float64(ptrPos-w.SplitResize.LastPtrPos)) >= 0.5 {
-			w.SplitResize.Moving = true
-			w.SplitResize.LastPtrPos = ptrPos
-			w.SplitResize.LastMoveAt = now
-			rawPct := ((ptrPos - w.SplitResize.GrabOffset - 0.5) / span) * 100
-			node.Percent = clampSplitPct(rawPct)
-		} else if w.SplitResize.Moving && now.Sub(w.SplitResize.LastMoveAt) >= kit.ResizePauseSettleDelay {
-			w.SplitResize.Moving = false
-		}
-		kit.SetWorkspaceResizePhase(c, axis, w.SplitResize.Moving, w.SplitResize.LastMoveAt)
-	} else if w.SplitResize.Active && w.SplitResize.NodeID == node.ID {
-		w.SplitResize = WorkspaceResizeState{}
-	}
-	return out
+	return 50
 }

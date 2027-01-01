@@ -32,7 +32,7 @@ func TestAgentRunningTimelineSpacingSnapshots(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1120, 900)
+	tt.Resize(1120, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
@@ -55,9 +55,9 @@ func TestAgentRunningTimelineSpacingSnapshots(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	status, okStatus := findAccessContaining(tt, a.msg().AgentThinkingNow())
+	status, okStatus := findAccessContaining(tt, a.tx().AgentThinkingNow())
 	if !okStatus {
-		status, okStatus = findAccessContaining(tt, a.msg().AgentWorkingLive())
+		status, okStatus = findAccessContaining(tt, a.tx().AgentWorkingLive())
 	}
 	thought, okThought := tt.Find("search header's top offset")
 	if okStatus && okThought {
@@ -102,7 +102,7 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	tt.SetSize(1480, 900)
+	tt.Resize(1480, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.wsCtrl().ToggleSidebar()
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
@@ -180,7 +180,7 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 
 	// Wide window with docked sidebar open (1632w - 48 sides - 288 sidebar = 1296 paneW, colLeft=128):
 	// rail anchors near the outer edge at 20pt from sidebar (~108pt from column).
-	tt.SetSize(1632, 900)
+	tt.Resize(1632, 900)
 	a.wsCtrl().ToggleSidebar()
 	tt.Frame()
 	tt.Frame()
@@ -197,18 +197,18 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	// Dark theme rail hover capsule check.
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	tt.Move(wideSideDot1.Bounds.X+wideSideDot1.Bounds.W/2, wideSideDot1.Bounds.Y+wideSideDot1.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: wideSideDot1.Bounds.X + wideSideDot1.Bounds.W/2, Y: wideSideDot1.Bounds.Y + wideSideDot1.Bounds.H/2})
 	tt.Frame()
 	saveSnapshot(t, tt, "turn-minimap-dark-hover")
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
-	tt.Move(800, 100)
+	tt.MoveTo(ui.Point{X: 800, Y: 100})
 	tt.Frame()
 
 	// Small desktop window (700x800, narrower than colMaxW=1040): compact quiet rail
 	// inside the 34pt margin, waking up with hover capsule and click-to-jump.
 	a.wsCtrl().ToggleSidebar()
-	tt.SetSize(700, 800)
+	tt.Resize(700, 800)
 	tt.Frame()
 	tt.Frame()
 	smallDot1, okSmall1 := tt.AccessByRole(ui.RoleButton, firstLabel)
@@ -222,28 +222,32 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "turn-minimap-small-700")
 
-	tt.Move(smallCenterX, smallDot1.Bounds.Y+smallDot1.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: smallCenterX, Y: smallDot1.Bounds.Y + smallDot1.Bounds.H/2})
 	tt.Frame()
 	saveSnapshot(t, tt, "turn-minimap-small-700-hover")
 
 	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
-	beforeY := pv.Scroll.Y
-	tt.ClickAt(smallCenterX, smallDot1.Bounds.Y+smallDot1.Bounds.H/2)
+	beforeY := pv.Scroll.Y()
+	tt.ClickAt(ui.Point{X: smallCenterX, Y: smallDot1.Bounds.Y + smallDot1.Bounds.H/2})
 	tt.Frame()
-	if pv.Scroll.Y >= beforeY {
-		t.Fatalf("expected clicking first dot in 700px small window to scroll up from %.1f, got %.1f", beforeY, pv.Scroll.Y)
+	if pv.Scroll.Y() >= beforeY {
+		t.Fatalf("expected clicking first dot in 700px small window to scroll up from %.1f, got %.1f", beforeY, pv.Scroll.Y())
+	}
+	tt.Frame()
+	if pv.Scroll.Y() != 0 {
+		t.Fatalf("the first dot goes %.1f below the top of the chat", pv.Scroll.Y())
 	}
 
 	// Narrow desktop window with docked sidebar open (760w - 288 sidebar = 472 paneW).
-	tt.Move(500, 100)
-	tt.SetSize(760, 800)
+	tt.MoveTo(ui.Point{X: 500, Y: 100})
+	tt.Resize(760, 800)
 	a.wsCtrl().ToggleSidebar()
 	tt.Frame()
 	tt.Frame()
 	sidebarDot1, okSide1 := tt.AccessByRole(ui.RoleButton, firstLabel)
-	sidebarColR, okSideCol := tt.Find("如果还需要调整，请告诉我。")
-	if !okSide1 || !okSideCol {
-		t.Fatalf("expected minimap dot visible with sidebar open at 760w, okDot=%v okCol=%v", okSide1, okSideCol)
+	sidebarColR := chatColumn(pv)
+	if !okSide1 {
+		t.Fatal("expected minimap dot visible with sidebar open at 760w")
 	}
 	if sidebarDot1.Bounds.X+sidebarDot1.Bounds.W >= sidebarColR.X {
 		t.Fatalf("expected sidebar-open minimap dot left of column (dot=%+v colX=%.1f)", sidebarDot1.Bounds, sidebarColR.X)
@@ -252,7 +256,7 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 
 	// Short viewport (1200x360) keeps rail comfortably inside viewport bounds.
 	a.wsCtrl().ToggleSidebar()
-	tt.SetSize(1200, 360)
+	tt.Resize(1200, 360)
 	tt.Frame()
 	tt.Frame()
 	shortDot1, okShort1 := tt.AccessByRole(ui.RoleButton, firstLabel)

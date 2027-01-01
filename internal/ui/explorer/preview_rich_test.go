@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"io"
 	"kong/internal/assetviewer"
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
@@ -260,26 +259,20 @@ func TestFilePreviewCSVSortAndVideoControlsHeadless(t *testing.T) {
 	if err := os.WriteFile(csvPath, []byte("name,age,score\nAda,36,92\nCara,41,98\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-			Theme:   c.Theme(),
-			Palette: kit.Colors(c.Theme().Dark),
-			BlockID: "fp-1",
-			PaneW:   900,
-		})
-	}, 900, 600)
 	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: csvPath})
-	tt.Frame()
+	tt := h.tab(t, "fp-1", 900, 600)
 	fp := ex.previews["fp-1"]
-	fp.richView.csvSort = ui.SortOrder{Column: "c2", Descending: true}
-	tt.Frame()
-	if got := fp.csvCell(0, 2); got != "98" {
-		t.Fatalf("descending sort first score = %q, want 98", got)
+	first := func() string {
+		data := fp.richView.csvData
+		return data.cell(data.sorted(fp.richView.csvSort)[0].row, 2)
 	}
-	fp.richView.csvSort = ui.SortOrder{Column: "c2"}
-	tt.Frame()
-	if got := fp.csvCell(0, 2); got != "92" {
-		t.Fatalf("ascending sort first score = %q, want 92", got)
+	tt.click("score")
+	if got := first(); got != "92" {
+		t.Fatalf("a click on the column starts with %q", got)
+	}
+	tt.click("score")
+	if got := first(); got != "98" {
+		t.Fatalf("a second click starts with %q", got)
 	}
 
 	videoPath := filepath.Join(dir, "controls.mp4")
@@ -287,46 +280,39 @@ func TestFilePreviewCSVSortAndVideoControlsHeadless(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: videoPath})
-	tt.Frame()
+	tt.again()
 	player, err := ui.NewVideoPlayer(&explorerRichTestVideoDecoder{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	player.Pause()
 	defer player.Close()
-	fp.mediaView.videoPlayer = player
-	tt.Frame()
+	fp.mediaView.movie = player
+	tt.again()
 	if player.Playing() {
 		t.Fatal("video must open paused")
 	}
 
-	tx := h.Msg()
-	testClick(t, tt, tx.FilePreviewVideoPlay())
-	tt.Frame()
+	tx := h.Tx()
+	tt.click(tx.FilePreviewVideoPlay())
 	if !player.Playing() {
 		t.Fatal("play control did not start playback")
 	}
-	testClick(t, tt, tx.FilePreviewVideoPause())
-	tt.Frame()
+	tt.click(tx.FilePreviewVideoPause())
 	if player.Playing() {
 		t.Fatal("pause control did not pause playback")
 	}
-	testClick(t, tt, tx.FilePreviewVideoMute())
-	tt.Frame()
+	tt.click(tx.FilePreviewVideoMute())
 	if !player.Muted() {
 		t.Fatal("mute control did not mute")
 	}
-	testClick(t, tt, tx.FilePreviewVideoUnmute())
-	tt.Frame()
+	tt.click(tx.FilePreviewVideoUnmute())
 	if player.Muted() {
 		t.Fatal("unmute control did not restore sound")
 	}
-	testClick(t, tt, tx.FilePreviewVideoLoop())
-	tt.Frame()
+	tt.click(tx.FilePreviewVideoLoop())
 	if !player.Loop() {
 		t.Fatal("loop control did not enable looping")
 	}
-	if !tt.HasText("480 × 270 px") || !tt.HasText("00:12") {
-		t.Fatalf("video metadata missing from footer: %v", tt.Texts())
-	}
+	tt.wants("480 × 270 px", "00:12")
 }

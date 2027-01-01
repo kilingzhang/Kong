@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -58,17 +58,7 @@ func TestSecretCard(t *testing.T) {
 	if got, want := rowsOf(items), "bot-secret-s0 bot-secret-s1 t2-user"; got != want {
 		t.Fatalf("rows = %s, want %s", got, want)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Column(c).Fill().Padding(20).Gap(14).Background(th.Background).Children(func() {
-			for _, it := range items[:2] {
-				if !ctrl.renderBotTimelineRow(c, botTimelineRowArgs{T: th, P: p, Tones: h.AgentChatTones(th, p), Tx: tx, Session: agentproto.Session{ID: "chat-b1"}, Item: it}) {
-					t.Errorf("%s was not drawn", it.ID)
-				}
-			}
-		})
-	}, 560, 420)
+	tt := ui.NewTester(func() { drawBotRows(ctrl, tx, ctrl.State.EnsureSessionView("chat-b1"), live.Just(items[:2])) }, 560, 420)
 	frames := func() { tt.Frame(); tt.Frame() }
 	shot := func(name string) {
 		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
@@ -89,7 +79,7 @@ func TestSecretCard(t *testing.T) {
 	if !ok {
 		t.Fatal("no field")
 	}
-	tt.ClickAt(box.Bounds.X+20, box.Bounds.Y+box.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: box.Bounds.X + 20, Y: box.Bounds.Y + box.Bounds.H/2})
 	tt.Type("lin_123")
 	frames()
 	if slices.Contains(tt.Texts(), "lin_123") {

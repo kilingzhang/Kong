@@ -3,7 +3,6 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
@@ -12,26 +11,22 @@ import (
 // (docs/specs/workflows.md 7.2). The lines over the message box say what
 // sending it does.
 
-// answers reports whether the next message answers a run.
-func (fc *composerRenderCtx) answers() bool { return fc.flow.ask.Run != "" }
-
 // syncAnswer says which run asks the user something that the next message
 // answers. What starts a run or a hive, and a command, are no answers.
-func (a *Controller) syncAnswer(c *ui.Context, fc *composerRenderCtx) {
-	blk, pv := fc.Blk, fc.Pv
+func (b composer) syncAnswer() {
+	pv, start := b.Pv, b.Host.FlowStart()
 	pv.flowAsked = ""
-	start := a.Host.FlowStart()
-	if start == nil || fc.takesOver() || fc.hasPendingReq || blk == nil || blk.SessionID == "" || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) || strings.HasPrefix(strings.TrimSpace(pv.Draft), "/") {
+	if start == nil || b.takesOver() || b.now.Asked || b.sid() == "" || b.Bot || !b.isRootChatPane(b.Blk) || strings.HasPrefix(strings.TrimSpace(pv.Draft), "/") {
 		return
 	}
-	_, raw := kit.SplitServerEntityID(blk.SessionID)
-	ask, ok := start.FlowAsk(c, fc.Tx, blk.ID, raw, pv.Draft)
+	_, raw := kit.SplitServerEntityID(b.sid())
+	ask, ok := start.FlowAsk(b.Tx, b.Blk.ID, raw, pv.Draft)
 	if !ok {
 		return
 	}
-	fc.flow.ask, pv.flowAsked = ask, ask.Run
+	b.now.Flow.ask, pv.flowAsked = ask, ask.Run
 	if ask.Go {
-		a.sendWhenKnown(fc, func() bool { return pv.flowAsked == ask.Run })
+		b.sendWhenKnown(func() bool { return pv.flowAsked == ask.Run })
 	}
 }
 
@@ -44,7 +39,7 @@ func (a *Controller) submitAnswer(blk *kit.UIBlock, prompt string) bool {
 		return false
 	}
 	start := a.Host.FlowStart()
-	reply := start.FlowReply(a.Host.Msg(), blk.ID, run, prompt)
+	reply := start.FlowReply(a.Host.Tx(), blk.ID, run, prompt)
 	switch {
 	case reply.ToChat:
 		return false

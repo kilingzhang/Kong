@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // devicePageFixture is this Mac, a Mac mini on a relay with a chat
@@ -84,13 +86,16 @@ func TestDevicesPageListsEveryDeviceAndOpensItsPage(t *testing.T) {
 	h, d := devicePageFixture(t)
 	tx := h.Msg()
 	theme := ui.LightTheme()
-	tt := ui.NewTester(func(c *ui.Context) {
-		*c.Theme() = *theme
-		p := kit.Colors(c.Theme().Dark)
-		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("devices-page-scroll")).Fill().Background(bg).Children(func() {
-			ui.Column(c).FillWidth().Padding(20, 24).Children(func() {
-				d.RenderDevicesSettings(c, p, card)
+	tt := ui.NewTester(func() {
+		live.From(func() *ui.Theme { return theme }, func(theme *ui.Theme) {
+			c := ui.Current()
+			*c.Theme() = *theme
+			p := kit.Colors(c.Theme().Dark)
+			bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+			ui.ScrollView().Key("devices-page-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 24)).Children(func() {
+					d.showSettings(p, card)
+				})
 			})
 		})
 	}, 680, 820)
@@ -255,11 +260,12 @@ func TestPhoneComputerPageOpensItsDesktop(t *testing.T) {
 	h.hasIngress = true
 	h.subpage = DevicePageSubpage(localServerID)
 	tx := h.Msg()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Column(c).Fill().Background(bg).Padding(20, 14).Children(func() {
-			d.RenderDevicesSettings(c, p, card)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg), s.Padding(20, 14)).Children(func() {
+			d.showSettings(p, card)
 		})
 	}, 390, 844)
 
@@ -285,12 +291,13 @@ func TestStatusPopoverListsDevices(t *testing.T) {
 	h, d := devicePageFixture(t)
 	tx := h.Msg()
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		*c.Theme() = *ui.LightTheme()
 		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Fill().Background(p.Pane).Justify(ui.End).Padding(12).Children(func() {
-			btn := ui.ButtonBase(c.Key("status-btn")).Size(32, 32).Label("status")
-			d.RenderStatusPopover(c, p, btn, &open)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Pane), s.Justify(s.End), s.Padding(12)).Children(func() {
+			btn := ui.ButtonBase().Key("status-btn").Style(s.Width(32), s.Height(32)).Label("status")
+			d.RenderStatusPopover(p, btn, live.Field(func() *bool { return &open }))
 		})
 	}, 900, 520)
 	// Let the popover finish appearing.
@@ -335,13 +342,14 @@ func TestADeviceWhoseOpenFilesRunLowSaysSo(t *testing.T) {
 	h, d := devicePageFixture(t)
 	tx := h.Msg()
 	word := tx.DevicesStatusOnline() + " · " + tx.DevicesStatusOpenFiles()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		*c.Theme() = *ui.LightTheme()
 		p := kit.Colors(c.Theme().Dark)
 		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("devices-page-scroll")).Fill().Background(bg).Children(func() {
-			ui.Column(c).FillWidth().Padding(20, 24).Children(func() {
-				d.RenderDevicesSettings(c, p, card)
+		ui.ScrollView().Key("devices-page-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 24)).Children(func() {
+				d.showSettings(p, card)
 			})
 		})
 	}, 680, 820)

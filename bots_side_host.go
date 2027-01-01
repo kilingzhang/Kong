@@ -1,9 +1,11 @@
 package main
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	botsui "kong/internal/ui/bots"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/ui/workspace"
 )
 
@@ -65,7 +67,7 @@ func (h *botsUIHost) OpenPhotos(serverID string, paths []string, index int) {
 }
 
 func (h *botsUIHost) BotNow(chatSessionID string) kit.BotNow {
-	n := h.a.chatCtrl().BotNow(h.a.msg(), chatSessionID)
+	n := h.a.chatCtrl().BotNow(h.a.tx(), chatSessionID)
 	if blk, shown := h.a.shownBotBlock(); shown && blk.SessionID == chatSessionID {
 		n.Typing = h.a.chatCtrl().WritingIn(blk.ID)
 	}
@@ -79,51 +81,51 @@ func (h *workspaceHost) BotsWaiting() bool { return h.a.bots().Roster().Unread()
 
 // RenderBotPane draws the pane of a Bot's chat. Without a chat it is the
 // meeting with a new Bot, or it turns to the main Bot as soon as that is known.
-func (h *workspaceHost) RenderBotPane(c *ui.Context, p kit.Palette, args workspace.BotPaneArgs) {
-	bots := h.a.botsUI()
-	body := args.Body
-	if args.Block.SessionID == "" {
-		body = func(float32) { bots.RenderMeeting(c, p) }
-		if e, ok := h.a.bots().Primary(); ok && !bots.Meeting() {
+func (h *workspaceHost) RenderBotPane(a workspace.PageArgs) {
+	bots, ws, cc := h.a.botsUI(), h.a.wsCtrl(), h.a.chatCtrl()
+	chat := func() string { return a.Block.SessionID }
+	live.Sync(func() {
+		if e, ok := h.a.bots().Primary(); ok && chat() == "" && !bots.Meeting() {
 			h.a.postHubUIUpdate(func() {
 				if blk, shown := h.a.shownBotBlock(); shown && blk.SessionID == "" && !bots.Meeting() {
-					h.a.chatCtrl().BindActivePaneToSession(e.ChatSessionID)
+					cc.BindActivePaneToSession(e.ChatSessionID)
 				}
 			})
 		}
+	})
+	body := func(width func() float32) {
+		live.Show(func() bool { return chat() == "" }, func() { bots.RenderMeeting(a.Palette) }, func() {
+			cc.RenderAgentChatBlock(a.Theme, a.Palette, a.Metrics, a.Block, width)
+		})
 	}
-	if h.a.wsCtrl().UsesPhoneSessionRoot() {
-		body(args.Width)
-		return
-	}
-	bots.RenderPane(c, p, botsui.PaneArgs{
-		Chat: args.Block.SessionID, Width: args.Width, Left: args.Left, Right: args.Right, Lead: args.Lead, Body: body,
+	live.Show(ws.UsesPhoneSessionRoot, func() { body(a.W) }, func() {
+		bots.RenderPane(a.Palette, botsui.PaneArgs{Chat: chat, Width: a.W, Left: a.Left, Right: a.Right, Lead: a.Lead, Body: body})
 	})
 }
 
-func (h *workspaceHost) RenderBotPhoneHeader(c *ui.Context, p kit.Palette, chatSessionID string) {
-	h.a.botsUI().RenderPhoneHeader(c, p, chatSessionID)
+func (h *workspaceHost) RenderBotPhoneHeader(p kit.Palette, chat func() string) {
+	h.a.botsUI().RenderPhoneHeader(p, chat)
 }
 func (h *workspaceHost) MobileMeetBot() { h.a.botsUI().MeetNew() }
-func (h *workspaceHost) MobileRenderBots(c *ui.Context, p kit.Palette) {
-	h.a.botsUI().RenderPhoneHome(c, p)
+func (h *workspaceHost) MobileRenderBots(p kit.Palette) {
+	h.a.botsUI().RenderPhoneHome(p)
 }
 func (h *workspaceHost) MobileBotHasProfile() bool { return h.a.botsUI().HasPhoneProfile() }
 func (h *workspaceHost) MobilePullBotProfile(x float32, there bool) {
 	h.a.botsUI().PullPhoneProfile(x, there)
 }
 func (h *workspaceHost) MobileWaitingBots() (bots, attention int) { return h.a.botsUI().Waiting() }
-func (h *workspaceHost) MobileRenderWaitingBots(c *ui.Context, p kit.Palette) {
-	h.a.botsUI().RenderWaiting(c, p)
+func (h *workspaceHost) MobileRenderWaitingBots(p kit.Palette) {
+	h.a.botsUI().RenderWaiting(p)
 }
 
 // renderBotsSidebar draws the Bots side of the sidebar.
-func (a *app) renderBotsSidebar(c *ui.Context, p kit.Palette) {
+func (a *app) renderBotsSidebar(p kit.Palette) {
 	bots := a.botsUI()
-	ui.Column(c.Key("bots-sidebar")).Grow(1).MinHeight(0).MinWidth(0).Padding(workspace.SidebarBodyTop, 8, 6, 8).Children(func() {
-		bots.RenderSidebar(c, p)
-		ui.Row(c.Key("bots-foot")).FillWidth().Shrink(0).Padding(4, 0, 0, 0).Children(func() {
-			bots.RenderAppsButton(c, p, kit.WorkspaceControlSize(c, 32))
+	ui.Column().Key("bots-sidebar").Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Padding(workspace.SidebarBodyTop, 8, 6, 8)).Children(func() {
+		bots.RenderSidebar(p)
+		ui.Row().Key("bots-foot").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 0, 0, 0)).Children(func() {
+			bots.RenderAppsButton(p, kit.WorkspaceControlSize(32))
 		})
 	})
 }

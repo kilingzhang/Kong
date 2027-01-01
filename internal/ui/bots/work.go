@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
@@ -42,7 +43,7 @@ func workSessionTitle(tx locales.Messages, w WorkSession) string {
 	return tx.AgentUntitledSession()
 }
 
-func workSessionStatus(tx locales.Messages, p kit.Palette, w WorkSession) (string, ui.Color) {
+func workSessionStatus(tx locales.Messages, p kit.Palette, w WorkSession) (string, s.Color) {
 	switch {
 	case w.Running:
 		return tx.BotsWorkStatusRunning(), p.Accent
@@ -57,18 +58,18 @@ func workSessionStatus(tx locales.Messages, p kit.Palette, w WorkSession) (strin
 
 // renderWorkMark is the small mark in front of a session: it moves while the
 // session runs, and is a dot while it waits for the user.
-func (ctl *Controller) renderWorkMark(c *ui.Context, p kit.Palette, tx locales.Messages, w WorkSession) {
+func renderWorkMark(p kit.Palette, tx locales.Messages, w WorkSession) {
 	_, tone := workSessionStatus(tx, p, w)
-	ui.Box(c.Key("mark")).Size(markWidth, markWidth).Center().Shrink(0).Children(func() {
+	ui.Box().Key("mark").Style(s.Width(markWidth), s.Height(markWidth), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 		switch {
 		case w.Running:
-			kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(tone), kit.MotionDisabled(ctl.host.Motion(), c))
+			kit.RenderPixelOrbitSpinner(11, kit.IsDark(), kit.SidebarStatusSpritePalette(tone), kit.MotionContextDisabled())
 		case w.Waiting:
-			kit.RenderStatusDot(c.Key("dot"), 8, tone)
+			kit.RenderStatusDot(8, tone)
 		case w.Failed:
-			kit.StatusErrorIcon.DrawView(c, 16, tone, 0, true)
+			kit.StatusErrorIcon.DrawView(16, tone, 0, true)
 		default:
-			kit.AgentSettleCheckIcon.DrawView(c, 17, tone, 0, true)
+			kit.AgentSettleCheckIcon.DrawView(17, tone, 0, true)
 		}
 	})
 }
@@ -76,7 +77,7 @@ func (ctl *Controller) renderWorkMark(c *ui.Context, p kit.Palette, tx locales.M
 // workNote is a piece of the quiet line under a session's title.
 type workNote struct {
 	text string
-	tone ui.Color
+	tone s.Color
 }
 
 // workNotes says where a session belongs, and what its heading and its mark
@@ -98,16 +99,16 @@ func workNotes(tx locales.Messages, p kit.Palette, w WorkSession) []workNote {
 	return notes
 }
 
-func renderWorkNotes(c *ui.Context, p kit.Palette, notes []workNote, font float32) {
+func renderWorkNotes(p kit.Palette, notes []workNote, font float32) {
 	if len(notes) == 0 {
 		return
 	}
-	ui.Row(c.Key("notes")).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("notes").Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 		for i, n := range notes {
 			if i > 0 {
-				ui.Text(c.Key("dot"+strconv.Itoa(i)), "·").FontSize(font).TextColor(p.Tertiary).SingleLine().Shrink(0).Padding(0, 4)
+				ui.Text("·").Key("dot"+strconv.Itoa(i)).Style(s.FontSize(font), s.TextColor(p.Tertiary), s.SingleLine(true), s.NoShrink(true), s.Padding(0, 4))
 			}
-			ui.Text(c.Key(i), n.text).FontSize(font).FontFeatures("tnum").TextColor(n.tone).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(n.text).Key(i).Style(s.FontSize(font), s.FontFeatures("tnum"), s.TextColor(n.tone), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 		}
 	})
 }
@@ -140,13 +141,26 @@ func (ctl *Controller) syncWorkPreview(sessionID string) {
 	ctl.host.SetWorkSessionPreview(sessionID)
 }
 
+// followWork keeps the work session that shows live, and leaves one that is gone.
+func (v *profile) followWork() {
+	st, shown := v.st, ""
+	if at := st.spot(); at.showsWork() {
+		e := v.bot()
+		if _, ok := findWorkSession(v.ctl.host.BotWorkSessions(e.ServerID, e.ID), at.work); ok {
+			shown = at.work
+		} else {
+			st.workDetailID, st.workDraft = "", ""
+		}
+	}
+	v.ctl.syncWorkPreview(shown)
+}
+
 func (ctl *Controller) openWorkDetail(st *pageState, id string) {
 	if id == "" {
 		return
 	}
 	if st.workDetailID != id {
 		st.workDraft = ""
-		st.workInput = ui.Handle{}
 	}
 	st.profileTab = profileTabSessions
 	st.workDetailID = id
@@ -154,9 +168,7 @@ func (ctl *Controller) openWorkDetail(st *pageState, id string) {
 }
 
 func (ctl *Controller) closeWorkDetail(st *pageState) {
-	st.workDetailID = ""
-	st.workDraft = ""
-	st.workInput = ui.Handle{}
+	st.workDetailID, st.workDraft = "", ""
 	ctl.syncWorkPreview("")
 }
 

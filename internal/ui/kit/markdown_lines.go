@@ -10,8 +10,8 @@ import (
 // MarkdownText shows source as a MarkdownField writes it, with its lines as they
 // were typed. It loads nothing: a picture shows as its description, so the text
 // may come from outside.
-func MarkdownText(c *ui.Context, source string, th *markdown.Theme) ui.Element {
-	return markdown.View(c, KeepLines(source, nil), &markdown.Options{Theme: th})
+func MarkdownText(source string, th *markdown.Theme) ui.Element {
+	return markdown.View(KeepLines(source, nil), &markdown.Options{Theme: th}).Element
 }
 
 // KeepLines keeps the lines of text apart where Markdown would run them

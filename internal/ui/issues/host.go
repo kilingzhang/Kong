@@ -6,6 +6,7 @@ package issues
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -106,13 +107,10 @@ type Surfaces interface {
 	Material() int
 	Motion() int
 	ShortcutDisplayFor(id string) string
-	RenderMarkdown(c *ui.Context, o MarkdownOpts) ui.Element
+	RenderMarkdown(o MarkdownOpts) ui.Element
 	// RenderWorkflow draws the part of a task that shows the Workflow it is
 	// handed to, and what hands it to one.
-	RenderWorkflow(c *ui.Context, o WorkflowOpts)
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, width float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+	RenderWorkflow(o WorkflowOpts)
 }
 
 // Device is a computer that keeps tasks.
@@ -138,9 +136,9 @@ type Project struct {
 // MarkdownOpts selects how a text is drawn.
 type MarkdownOpts struct {
 	Key      string
-	Source   string
+	Source   func() string
 	FontSize float32
-	Tone     ui.Color
+	Tone     s.Color
 	// OnTask ticks the check box on a line of the text, from 1. Nil leaves the
 	// boxes as they are.
 	OnTask func(line int, on bool)
@@ -151,12 +149,12 @@ type MarkdownOpts struct {
 // WorkflowOpts describe the Workflow part of a task.
 type WorkflowOpts struct {
 	Args
-	Task *agentchat.IssueEntry
+	Task func() *agentchat.IssueEntry
 	// Place tells the surfaces that show the same task apart.
 	Place string
 	// Fixed says that the task cannot be handed to a Workflow here, and
 	// Compact that the room is narrow.
-	Fixed, Compact bool
+	Fixed, Compact func() bool
 }
 
 // Args are what every part is drawn with.
@@ -165,7 +163,7 @@ type Args struct {
 	Palette kit.Palette
 	Tx      locales.Messages
 	// W and H are the room the part has.
-	W, H float32
+	W, H func() float32
 }
 
 // Controller draws the tasks and keeps what each place shows of them.
@@ -186,9 +184,11 @@ type Controller struct {
 	undo  undoState
 	// stages is a project's list of stages being changed.
 	stages stagesState
-	// menus are the menus that are open, by the place they belong to.
-	menus map[string]*menuState
-	links linkState
+	// menus are the menus that are open, by the place they belong to, and
+	// lastMenus the two that opened last.
+	menus     map[string]*menuState
+	lastMenus [2]string
+	links     linkState
 	// autos is what Kong found for each chat.
 	autos map[string]*autoState
 }
@@ -214,14 +214,23 @@ func (ctl *Controller) show(issueID string) {
 	ctl.host.Moved()
 }
 
+// settle goes back to the list once the task that shows is gone.
+func (ctl *Controller) settle() {
+	if _, ok := ctl.issues().Get(ctl.open); !ok && !ctl.issues().Loading() {
+		ctl.open = ""
+	}
+}
+
 // entry is a task as the client holds it.
 type entry = agentchat.IssueEntry
 
 // New returns a Controller backed by host.
 func New(host Host) *Controller {
-	return &Controller{
+	ctl := &Controller{
 		host: host, now: time.Now, pages: map[string]*pageState{}, menus: map[string]*menuState{}, autos: map[string]*autoState{},
 	}
+	ctl.list.scroll = ui.NewScrollState()
+	return ctl
 }
 
 func (ctl *Controller) issues() *agentchat.IssuesController { return ctl.host.Issues() }

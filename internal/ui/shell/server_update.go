@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,9 +9,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 // ServerUpdateState tracks local bundle server-domain comparison and graceful
@@ -121,7 +125,7 @@ func (ctl *Controller) NoteServerUpdateStatus(runningDomain string) {
 	if !pending && u.UpdatePending && u.UpdateRestarting {
 		u.UpdateRestarting = false
 		u.UpdateRestartAt = time.Time{}
-		tx := ctl.host.Messages(nil)
+		tx := ctl.host.Tx()
 		ctl.QueueToast("success", tx.ServerUpdateAppliedTitle(), tx.ServerUpdateAppliedBody())
 	}
 	if !pending {
@@ -325,55 +329,40 @@ func (ctl *Controller) RelaunchForInstall() {
 
 // RenderServerUpdateOverlay asks how to apply a server update when running turns
 // would be interrupted.
-func (ctl *Controller) RenderServerUpdateOverlay(c *ui.Context, p kit.Palette) {
+func (ctl *Controller) RenderServerUpdateOverlay(p kit.Palette) {
 	u := &ctl.ServerUpdate
-	if !u.UpdatePromptOpen || !u.UpdatePending {
-		return
-	}
-	tx := ctl.host.Messages(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	snap := ctl.host.ServerUpdateSnapshot()
-	active := ctl.host.LocalServerActiveTurns()
-	detail := tx.ServerUpdatePendingDetail()
-	if active > 0 {
-		detail = tx.ServerUpdateDetailFmt(active)
-	}
-	if snap.ScreenViewers > 0 {
-		detail = tx.ServerStopDetailSharing(snap.ScreenViewers)
-	} else if snap.ControlLeases > 0 {
-		detail = tx.ServerStopDetailSharing(snap.ControlLeases)
-	}
-	kit.DialogBase(c.Key("server-update-prompt"), &u.UpdatePromptOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
-		shadowAlpha := float32(.24)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			scrimAlpha = .56
-			shadowAlpha = .52
-			borderAlpha = .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 396)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		ctl.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{Key: "server-update-prompt", Sheet: sheet, Open: &u.UpdatePromptOpen, OnDismiss: ctl.deferServerUpdate, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := ctl.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.ServerUpdateTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, detail).FontSize(kit.FontBody).TextColor(p.Muted)
+	live.Show(func() bool { return u.UpdatePending }, func() {
+		tx := ctl.host.Tx()
+		button := kit.WorkspaceControlSize(30)
+		kit.Dialog(live.Field(func() *bool { return &u.UpdatePromptOpen }), kit.DialogOpts{
+			Key: "server-update-prompt", Title: tx.ServerUpdateTitle(),
+			Width: 396, Radius: 10, Top: 18, Side: 18, Bottom: 18, Gap: 14,
+			Shut: ctl.deferServerUpdate,
+		}, func(ui.Element, kit.DialogRoom) {
+			ui.Column().Style(s.Gap(6)).Children(func() {
+				ui.Text(tx.ServerUpdateTitle()).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+				ui.Text(live.Of(func() string { return ctl.serverUpdateDetail(tx) })).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
 			})
-			ui.Row(c).Gap(8).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
-				kit.SettingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).
-					Grow(1).MinHeight(btnH).OnClick(ctl.deferServerUpdate)
-				kit.SettingsButton(c, "server-update-idle", p, tx.ServerUpdateWhenIdle()).
-					Grow(1).MinHeight(btnH).OnClick(ctl.ApplyServerUpdateWhenIdle)
-				kit.SettingsDangerButton(c, "server-update-now", p, tx.ServerUpdateNow()).
-					Grow(1).MinHeight(btnH).OnClick(ctl.applyServerUpdateNow)
+			ui.Row().Style(s.Gap(8), s.Width(s.Fill), s.Wrap(true)).Children(func() {
+				kit.SettingsButton("server-update-later", p, tx.ServerUpdateLater()).
+					Style(s.Grow(1), s.MinHeight(button)).OnClick(ctl.deferServerUpdate)
+				kit.SettingsButton("server-update-idle", p, tx.ServerUpdateWhenIdle()).
+					Style(s.Grow(1), s.MinHeight(button)).OnClick(ctl.ApplyServerUpdateWhenIdle)
+				kit.SettingsDangerButton("server-update-now", p, tx.ServerUpdateNow()).
+					Style(s.Grow(1), s.MinHeight(button)).OnClick(ctl.applyServerUpdateNow)
 			})
 		})
 	})
+}
+
+// serverUpdateDetail says what a restart of the server would interrupt now.
+func (ctl *Controller) serverUpdateDetail(tx locales.Messages) string {
+	snap := ctl.host.ServerUpdateSnapshot()
+	if sharing := cmp.Or(snap.ScreenViewers, snap.ControlLeases); sharing > 0 {
+		return tx.ServerStopDetailSharing(sharing)
+	}
+	if active := ctl.host.LocalServerActiveTurns(); active > 0 {
+		return tx.ServerUpdateDetailFmt(active)
+	}
+	return tx.ServerUpdatePendingDetail()
 }

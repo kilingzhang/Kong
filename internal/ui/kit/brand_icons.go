@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	brandresources "kong/resources/brand"
 )
@@ -90,7 +91,7 @@ func EngineBrandOpticalSize(engine string, targetSize float32) float32 {
 
 // EngineBrandColor returns the semantic brand tint for an AI engine icon so
 // Sessions, Pulse, and Usage render matching provider colors.
-func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
+func EngineBrandColor(engine string, dark bool, fallback s.Color, emphasized, compactRest bool) s.Color {
 	if compactRest {
 		return fallback
 	}
@@ -105,31 +106,31 @@ func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, c
 	switch v {
 	case "codex", "openai":
 		if dark {
-			return ui.Hex("#7c6df0").Alpha(alpha)
+			return s.Hex("#7c6df0").Alpha(alpha)
 		}
-		return ui.Hex("#6c63ff").Alpha(alpha)
+		return s.Hex("#6c63ff").Alpha(alpha)
 	case "claudecode", "claude":
-		return ui.Hex("#d97757").Alpha(alpha)
+		return s.Hex("#d97757").Alpha(alpha)
 	case "antigravity":
-		return ui.Hex("#5b87bf").Alpha(alpha)
+		return s.Hex("#5b87bf").Alpha(alpha)
 	case "gemini", "geminicli":
-		return ui.Hex("#4c8bf5").Alpha(alpha)
+		return s.Hex("#4c8bf5").Alpha(alpha)
 	case "grok":
 		if dark {
-			return ui.Hex("#a5b4fc").Alpha(alpha)
+			return s.Hex("#a5b4fc").Alpha(alpha)
 		}
-		return ui.Hex("#4f46e5").Alpha(alpha)
+		return s.Hex("#4f46e5").Alpha(alpha)
 	case "opencode":
-		return ui.Hex("#5b9bbd").Alpha(alpha)
+		return s.Hex("#5b9bbd").Alpha(alpha)
 	case "pi":
-		return ui.Hex("#4d9f8a").Alpha(alpha)
+		return s.Hex("#4d9f8a").Alpha(alpha)
 	case "cursor":
 		if dark {
-			return ui.Hex("#8ea6c2").Alpha(alpha)
+			return s.Hex("#8ea6c2").Alpha(alpha)
 		}
-		return ui.Hex("#6b7f99").Alpha(alpha)
+		return s.Hex("#6b7f99").Alpha(alpha)
 	case "muse":
-		return ui.Hex("#0866ff").Alpha(alpha)
+		return s.Hex("#0866ff").Alpha(alpha)
 	default:
 		if emphasized {
 			return fallback.Alpha(0.88)

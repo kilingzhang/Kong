@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/genui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -741,22 +743,6 @@ func ControlMCPStepActions(item *AgentRenderItem) (openSessionID, copyTranscript
 	return "", ""
 }
 
-// ControlMCPStepActionsOpts configures inline action pills alongside a completed kong-ctrlmcp step.
-type ControlMCPStepActionsOpts struct {
-	Palette       kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	ItemKey       string
-	Item          *AgentRenderItem
-	OnOpenSession func(sessionID string)
-	// OnCopyTranscript copies the transcript that the step read, of which a
-	// closed step holds only the beginning.
-	OnCopyTranscript func()
-	// OnOpenTask opens the task that the step is about, and OnUndoTask takes
-	// back what the agent did with it.
-	OnOpenTask, OnUndoTask func()
-}
-
 // TaskStep is what the answer of the tool for tasks says of a change.
 type TaskStep struct {
 	Address string
@@ -787,61 +773,52 @@ func controlMCPTaskStep(item *AgentRenderItem) (TaskStep, bool) {
 	return step, step.Address != ""
 }
 
-// RenderControlMCPStepActions renders inline action pills ("Open session", "Undo")
-// alongside a completed built-in MCP timeline step.
-func RenderControlMCPStepActions(c *ui.Context, opts ControlMCPStepActionsOpts) {
-	p, tones, tx, itemKey := opts.Palette, opts.Tones, opts.Tx, opts.ItemKey
-	pill := func(key, label string, back, tone ui.Color, do func()) {
-		if do == nil {
+// controlActs are the buttons behind a step in which the agent used Kong: to open
+// or undo what it did, or to copy what it read.
+func (cp chatPane) controlActs(item *AgentRenderItem) {
+	sid, block := cp.sid(), cp.Blk.ID
+	pill := func(shown func() bool, label string, back, tone s.Color, do func()) {
+		live.Show(shown, func() {
+			ui.ButtonBase().Label(label).Style(s.Padding(2, 7), s.Radius(6), s.MarginLeft(4), s.Background(back), s.NoShrink(true)).Children(func() {
+				ui.Text(label).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(tone), s.SingleLine(true))
+			}).OnClick(do)
+		})
+	}
+	strong, quiet, accent := cp.P.Accent.Alpha(0.12), cp.P.Hover, cp.P.Accent
+	// What the step came back with says what to offer. It stays as it is once the
+	// step is done.
+	type came struct{ status, asked, text, output string }
+	live.From(func() came {
+		if !item.Completed {
+			return came{}
+		}
+		return came{item.Status, item.Query, item.Text, item.Output}
+	}, func(now came) {
+		if now == (came{}) {
 			return
 		}
-		btn := ui.ButtonBase(c.Key(key+itemKey)).Padding(2, 7).Radius(6).Margin(0, 0, 0, 4).Background(back).Label(label).Shrink(0)
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
-		})
-		btn.OnClick(func() {
-			do()
-			c.Services().Invalidate()
-		})
-	}
-	pill("ctrlmcp-task-", tx.IssueOpen(), p.Accent.Alpha(0.12), p.Accent, opts.OnOpenTask)
-	pill("ctrlmcp-undo-", tx.IssuesUndo(), p.Hover, tones.Secondary, opts.OnUndoTask)
-	openSID, copyText := ControlMCPStepActions(opts.Item)
-	if openSID != "" && opts.OnOpenSession != nil {
-		pill("ctrlmcp-open-", tx.SysNotifOpenSession(), p.Accent.Alpha(0.12), p.Accent, func() { opts.OnOpenSession(openSID) })
-	}
-	if copyText != "" {
-		pill("ctrlmcp-copy-", tx.CtrlMcpCopyTranscript(), p.Hover, tones.Secondary, opts.OnCopyTranscript)
-	}
-}
-
-func (a *Controller) renderControlMCPStepActions(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	blockID, itemKey string, item *AgentRenderItem,
-) {
-	sessionID := a.agentBlockSessionID(blockID)
-	ownerSID, _ := kit.SplitServerEntityID(sessionID)
-	services := c.Services()
-	var openTask, undoTask func()
-	if step, ok := controlMCPTaskStep(item); ok {
-		openTask, undoTask = a.Host.TaskStepActs(sessionID, step)
-	}
-	RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
-		OnOpenTask: openTask, OnUndoTask: undoTask,
-		Palette: p,
-		Tones:   tones,
-		Tx:      tx,
-		ItemKey: itemKey,
-		Item:    item,
-		OnOpenSession: func(targetSessionID string) {
-			a.OpenLinkedSession(ownerSID, targetSessionID, blockID)
-		},
-		OnCopyTranscript: func() {
-			a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
-				if _, transcript := ControlMCPStepActions(step); transcript != "" {
-					services.WriteClipboard(transcript)
-				}
+		if step, ok := controlMCPTaskStep(item); ok {
+			open, undo := live.Two(func() (func(), func()) { return cp.Host.TaskStepActs(sid, step) })
+			pill(func() bool { return open() != nil }, cp.Tx.IssueOpen(), strong, accent, func() { open()() })
+			pill(func() bool { return undo() != nil }, cp.Tx.IssuesUndo(), quiet, cp.Tones.Secondary, func() { undo()() })
+		}
+		session, transcript := ControlMCPStepActions(item)
+		if session != "" {
+			pill(live.Just(true), cp.Tx.SysNotifOpenSession(), strong, accent, func() {
+				owner, _ := kit.SplitServerEntityID(sid)
+				cp.OpenLinkedSession(owner, session, block)
 			})
-		},
+		}
+		if transcript != "" {
+			pill(live.Just(true), cp.Tx.CtrlMcpCopyTranscript(), quiet, cp.Tones.Secondary, func() {
+				window := ui.Current()
+				// A closed step holds only the beginning of what it read.
+				cp.withWholeStep(sid, item, func(step *AgentRenderItem) {
+					if _, whole := ControlMCPStepActions(step); whole != "" {
+						window.WriteClipboard(whole)
+					}
+				})
+			})
+		}
 	})
 }

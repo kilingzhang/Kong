@@ -21,7 +21,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 		name          string
 		desktop, dark bool
 		lang          string
-		w, h          int
+		w, h          float32
 	}{
 		{"desktop", true, false, "zh-Hans", 1200, 840},
 		{"desktop-dark", true, true, "en", 1200, 840},
@@ -36,14 +36,14 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 				a.prefs.Interface.Scheme = 2
 			}
 			a.invalidateThemeCache()
-			tx := a.msg()
+			tx := a.tx()
 			seedLongScrollSession(t, a, sess.ID, t.TempDir(), 4)
 			a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 			prefs := ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}
 			if !c.desktop {
 				prefs = ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 			}
-			tt := ui.NewTesterWith(a.view, c.w, c.h, ui.TesterOptions{Preferences: prefs, Dark: c.dark})
+			tt := ui.NewTesterWith(a.inWindow(), c.w, c.h, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: c.dark})
 			if dir != "" {
 				tt.SetScale(2)
 			}
@@ -65,7 +65,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 				if !ok {
 					t.Fatalf("no button %q", name)
 				}
-				tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: b.Bounds.X + b.Bounds.W/2, Y: b.Bounds.Y + b.Bounds.H/2})
 				frames()
 			}
 			frames()
@@ -74,7 +74,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 			click(tx.AgentKeepWaitingMore())
 			saveMobileRenderPNG(t, dir, "keep-waiting-"+c.name+"-menu", tt)
 			for _, n := range tt.AccessAll() {
-				if n.Role == ui.RoleButton && n.Name == tx.AgentKeepWaitingHours(8) && (n.Bounds.X < 0 || n.Bounds.X+n.Bounds.W > float32(c.w) || n.Bounds.Y+n.Bounds.H > float32(c.h)) {
+				if n.Role == ui.RoleButton && n.Name == tx.AgentKeepWaitingHours(8) && (n.Bounds.X < 0 || n.Bounds.X+n.Bounds.W > c.w || n.Bounds.Y+n.Bounds.H > c.h) {
 					t.Fatalf("the menu leaves the window: %+v", n.Bounds)
 				}
 			}
@@ -97,7 +97,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 			if !ok {
 				t.Fatal("no field for the user's own wait")
 			}
-			tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 			frames()
 			tt.Type("5")
 			frames()
@@ -105,7 +105,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 			if got := a.prefs.Interface.KeepWaitingMinutes; got != 120 {
 				t.Fatalf("5 minutes should not be taken, kept %d", got)
 			}
-			tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 			tt.Type("0")
 			frames()
 			saveMobileRenderPNG(t, dir, "keep-waiting-"+c.name+"-own", tt)

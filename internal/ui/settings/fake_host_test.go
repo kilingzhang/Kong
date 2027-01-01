@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -35,9 +36,7 @@ type fakeHost struct {
 	motionSeg                int
 	sidebarWidth             float32
 	desktop                  bool
-	touch                    bool
 	viewport                 kit.ViewportProfile
-	backOffset               ui.Point
 	errorText                string
 	targetID                 string
 	remoteHosts              bool
@@ -129,24 +128,13 @@ func (f *fakeHost) Prefs() *prefs.Preferences { return &f.prefs }
 func (f *fakeHost) AppearanceMirrors() (*int, *int, *int, *int, *int) {
 	return &f.material, &f.density, &f.paneStyle, &f.motion, &f.motionSeg
 }
-func (f *fakeHost) PreferencesChanged()            {}
-func (f *fakeHost) UpdatePreferencesChanged()      {}
-func (f *fakeHost) FollowUpBehavior() string       { return f.prefs.Interface.FollowUpBehavior }
-func (f *fakeHost) AppVersion() string             { return "1.0.0-test" }
-func (f *fakeHost) PlatformDesktop() bool          { return f.desktop }
-func (f *fakeHost) UsesTouchUI(_ *ui.Context) bool { return f.touch }
-func (f *fakeHost) Viewport() kit.ViewportProfile  { return f.viewport }
-func (f *fakeHost) EnsureViewport(_ *ui.Context) kit.ViewportProfile {
-	return f.viewport
-}
-func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 { return base }
-func (f *fakeHost) MotionDisabled(_ *ui.Context) bool                    { return f.motion == int(kit.MotionOff) }
-func (f *fakeHost) PillMotionDisabled(_ *ui.Context) bool                { return f.motion == int(kit.MotionOff) }
-func (f *fakeHost) GestureNavAnim(_ *ui.Context) ui.Animation            { return ui.Animation{} }
-func (f *fakeHost) ScrollGlideAnim() ui.Animation                        { return ui.Animation{} }
-func (f *fakeHost) TouchHapticSelection(_ *ui.Context)                   {}
-func (f *fakeHost) TouchHapticLight(_ *ui.Context)                       {}
-func (f *fakeHost) EffectiveLocale(_ *ui.Context) string {
+func (f *fakeHost) PreferencesChanged()           {}
+func (f *fakeHost) UpdatePreferencesChanged()     {}
+func (f *fakeHost) FollowUpBehavior() string      { return f.prefs.Interface.FollowUpBehavior }
+func (f *fakeHost) AppVersion() string            { return "1.0.0-test" }
+func (f *fakeHost) PlatformDesktop() bool         { return f.desktop }
+func (f *fakeHost) Viewport() kit.ViewportProfile { return f.viewport }
+func (f *fakeHost) EffectiveLocale() string {
 	if f.prefs.Interface.Language != "" {
 		return f.prefs.Interface.Language
 	}
@@ -159,31 +147,23 @@ func (f *fakeHost) Msg() locales.Messages {
 	}
 	return locales.In(loc)
 }
-func (f *fakeHost) Tx(c *ui.Context) locales.Messages {
-	return locales.In(f.EffectiveLocale(c))
+func (f *fakeHost) Tx() locales.Messages {
+	return locales.In(f.EffectiveLocale())
 }
 func (f *fakeHost) PaletteFor(dark bool) kit.Palette { return kit.Colors(dark) }
-func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
+func (f *fakeHost) WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	c := ui.Current()
 	t := c.Theme()
 	return t, kit.Colors(t.Dark), kit.Metrics(f.density == 1)
 }
-func (f *fakeHost) RegisterShortcuts(_ *ui.Context)         {}
-func (f *fakeHost) ShortcutSettingsDidNavigate()            {}
-func (f *fakeHost) CancelShortcutRecording()                {}
-func (f *fakeHost) SyncShortcutsMenu()                      {}
-func (f *fakeHost) ShortcutConfigurationMenu(_ *ui.Context) {}
-func (f *fakeHost) ConfigureAdaptiveDialog(_ *ui.Context, _, _ ui.Element, _ float32) (bool, float32) {
-	return false, 0
-}
-func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, _ ui.Element, _ AdaptiveDialogPanelOpts) {
-}
-func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
-	return false
-}
+func (f *fakeHost) RegisterShortcuts()            {}
+func (f *fakeHost) ShortcutSettingsDidNavigate()  {}
+func (f *fakeHost) CancelShortcutRecording()      {}
+func (f *fakeHost) SyncShortcutsMenu()            {}
+func (f *fakeHost) ShortcutConfigurationMenu()    {}
 func (f *fakeHost) InvalidateAllWindows()         {}
 func (f *fakeHost) InvalidateSettingsWindow()     {}
 func (f *fakeHost) PostHubUIUpdate(fn func())     { fn() }
-func (f *fakeHost) RefreshMain()                  {}
 func (f *fakeHost) MarkVisibleActiveSessionRead() {}
 func (f *fakeHost) OpenSettings()                 {}
 func (f *fakeHost) CloseSettingsWindow()          {}
@@ -204,30 +184,30 @@ func (f *fakeHost) OpenBotAlertSettings()            { f.alertSettingsOpened++ }
 func (f *fakeHost) SetBotAlertsOff(off bool)         { f.prefs.Notifications.BotAlertsOff = off }
 func (f *fakeHost) ShowMainWindow()                  {}
 func (f *fakeHost) BindActivePaneToSession(_ string) {}
-func (f *fakeHost) BackOffset() *ui.Point            { return &f.backOffset }
 func (f *fakeHost) QueueToast(kind, title, body string) {
 	f.toasts = append(f.toasts, kind+":"+title+":"+body)
 }
 func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
 	f.openedURLs = append(f.openedURLs, serverID+"|"+rawURL)
 }
-func (f *fakeHost) RenderSettingsOverlaysExtra(_ *ui.Context, _ kit.Palette, _ bool) {}
-func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Context, _ *ui.Theme, _ kit.Palette) {
+func (f *fakeHost) RenderSettingsOverlaysExtra(_ kit.Palette, _ bool) {}
+func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Theme, _ kit.Palette) {
 }
-func (f *fakeHost) SettingsErrorText(_ locales.Messages) string                    { return f.errorText }
-func (f *fakeHost) ClearSettingsError()                                            { f.errorText = "" }
-func (f *fakeHost) HasRemoteHosts() bool                                           { return f.remoteHosts }
-func (f *fakeHost) HasIngressGatewayTarget() bool                                  { return false }
-func (f *fakeHost) LocalServerConnStatus() (bool, bool)                            { return f.localConn, false }
-func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool)                   { return false, false, false }
-func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState                   { return &f.detailScroll }
-func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool                 { return f.resourceProt }
-func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                       { return f.creationOK }
-func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
+func (f *fakeHost) SettingsErrorText(_ locales.Messages) string  { return f.errorText }
+func (f *fakeHost) ClearSettingsError()                          { f.errorText = "" }
+func (f *fakeHost) HasRemoteHosts() bool                         { return f.remoteHosts }
+func (f *fakeHost) HasIngressGatewayTarget() bool                { return false }
+func (f *fakeHost) LocalServerConnStatus() (bool, bool)          { return f.localConn, false }
+func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool) { return false, false, false }
+
+func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState                 { return &f.detailScroll }
+func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool               { return f.resourceProt }
+func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                     { return f.creationOK }
+func (f *fakeHost) RenderDevicesCategory(_ kit.Palette, _ style.Color, _ string) {}
 func (f *fakeHost) DevicesPageTitle(_ locales.Messages, subpage string) string {
 	return "title of " + subpage
 }
-func (f *fakeHost) ReachableDevices(_ *ui.Context, _ locales.Messages, _ kit.Palette) []kit.DeviceSummary {
+func (f *fakeHost) ReachableDevices(_ locales.Messages, _ kit.Palette) []kit.DeviceSummary {
 	return f.devices
 }
 func (f *fakeHost) DiscoverRemoteHostsAsync()     {}
@@ -238,14 +218,14 @@ func (f *fakeHost) OpenDeviceConfirmModal(title, _, _ string, yes func()) {
 func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile) {}
 func (f *fakeHost) ApplyRemoteWorktreeSettings(_ string, _ agentproto.WorktreeSettings) {
 }
-func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
-func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
-func (f *fakeHost) RenderSystemDebugAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
+func (f *fakeHost) RenderCreationSettings(_ kit.Palette, _ style.Color)        {}
+func (f *fakeHost) RenderCreationWorkshopSubpage(_ kit.Palette, _ style.Color) {}
+func (f *fakeHost) RenderSystemDebugAdvancedSection(_ kit.Palette, _ style.Color) {
 }
-func (f *fakeHost) RenderPendingCrashBanner(_ *ui.Context, _ kit.Palette)         {}
-func (f *fakeHost) RenderLogsSummaryRows(_ *ui.Context, _ kit.Palette)            {}
-func (f *fakeHost) RenderUpdatesSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
-func (f *fakeHost) RenderUpdatesSettingsCard(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
+func (f *fakeHost) RenderPendingCrashBanner(_ kit.Palette)            {}
+func (f *fakeHost) RenderLogsSummaryRows(_ kit.Palette)               {}
+func (f *fakeHost) RenderUpdatesSubpage(_ kit.Palette, _ style.Color) {}
+func (f *fakeHost) RenderUpdatesSettingsCard(_ kit.Palette, _ style.Color, _ bool) {
 }
 func (f *fakeHost) UpdateStatusDetail(_ locales.Messages) string { return "Up to date" }
 func (f *fakeHost) UpdatePhase() (bool, bool)                    { return false, false }
@@ -253,36 +233,35 @@ func (f *fakeHost) CheckForUpdatesInteractive()                  {}
 func (f *fakeHost) UpdateAutomationOptions(_ locales.Messages) []kit.SelectOption {
 	return nil
 }
-func (f *fakeHost) RenderShortcutSettings(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
-func (f *fakeHost) RenderTranslationSettingsMainCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
+func (f *fakeHost) RenderShortcutSettings(_ kit.Palette, _ style.Color) {}
+func (f *fakeHost) RenderTranslationSettingsMainCard(_ kit.Palette, _ style.Color) {
 }
-func (f *fakeHost) RenderTranslationSettingsAdvancedCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
+func (f *fakeHost) RenderTranslationSettingsAdvancedCard(_ kit.Palette, _ style.Color) {
 }
 func (f *fakeHost) EnsureTranslationSettingsDrafts(_ string) {}
 func (f *fakeHost) TranslationPluginEnabled(_ string) bool   { return false }
-func (f *fakeHost) RenderMobileDevicesMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
+func (f *fakeHost) RenderMobileDevicesMainSection(_ kit.Palette, _ style.Color, _ bool) {
 }
-func (f *fakeHost) RenderMobileDeviceSourcesSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
+func (f *fakeHost) RenderMobileDeviceSourcesSection(_ kit.Palette, _ style.Color, _ bool) {
 }
-func (f *fakeHost) RenderMobileDevicesSummaryRow(_ *ui.Context, _ kit.Palette) {}
-func (f *fakeHost) RenderTranslationSummaryRow(_ *ui.Context, _ kit.Palette)   {}
-func (f *fakeHost) SetLanguage(lang string)                                    { f.prefs.Interface.Language = lang }
-func (f *fakeHost) UpdateAppIcon()                                             { f.appIconCalled++ }
-func (f *fakeHost) ContentFontSizeFloat() float32                              { return float32(f.prefs.Interface.FontSize) }
-func (f *fakeHost) ResolvedUIZoom() float32                                    { return 1 }
-func (f *fakeHost) ContentMaxWidthSetting() float64                            { return 840 }
+func (f *fakeHost) RenderMobileDevicesSummaryRow(_ kit.Palette) {}
+func (f *fakeHost) RenderTranslationSummaryRow(_ kit.Palette)   {}
+func (f *fakeHost) SetLanguage(lang string)                     { f.prefs.Interface.Language = lang }
+func (f *fakeHost) UpdateAppIcon()                              { f.appIconCalled++ }
+func (f *fakeHost) ContentFontSizeFloat() float32               { return float32(f.prefs.Interface.FontSize) }
+func (f *fakeHost) ResolvedUIZoom() float32                     { return 1 }
+func (f *fakeHost) ContentMaxWidthSetting() float64             { return 840 }
 func (f *fakeHost) ContentMaxWidthBounds() (float64, float64, float64) {
 	return 640, 1400, 20
 }
-func (f *fakeHost) ContentWidthDisplay(_ locales.Messages) string        { return "840" }
-func (f *fakeHost) HasCustomTypography() bool                            { return false }
-func (f *fakeHost) ResetTypography()                                     {}
-func (f *fakeHost) SyncAgentExperimentalSettings()                       {}
-func (f *fakeHost) SyncAgentArchivePolicySettings()                      {}
-func (f *fakeHost) RefreshAgentArchivePolicyAsync()                      {}
-func (f *fakeHost) RefreshAgentExperimentalStatusAsync()                 {}
-func (f *fakeHost) EnsureNodeConfigLoadedAsync(_ string, _ bool)         {}
-func (f *fakeHost) PushNodeConfigAsync(_ string, _ kongproto.NodeConfig) {}
+func (f *fakeHost) ContentWidthDisplay(_ locales.Messages) string { return "840" }
+func (f *fakeHost) HasCustomTypography() bool                     { return false }
+func (f *fakeHost) ResetTypography()                              {}
+func (f *fakeHost) SyncAgentExperimentalSettings()                {}
+func (f *fakeHost) SyncAgentArchivePolicySettings()               {}
+func (f *fakeHost) RefreshAgentArchivePolicyAsync()               {}
+func (f *fakeHost) RefreshAgentExperimentalStatusAsync()          {}
+func (f *fakeHost) EnsureNodeConfigLoadedAsync(_ string, _ bool)  {}
 func (f *fakeHost) MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig)) {
 	f.MutateNodeConfigWithCallback(serverID, mutate, nil)
 }
@@ -364,7 +343,7 @@ func (f *fakeHost) SaveTerminalNodeShell(serverID, shellMode, customShell string
 	}
 }
 func (f *fakeHost) TargetNodeOS(_ string) string { return f.nodeOS }
-func (f *fakeHost) TerminalPreviewTheme(_ *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme {
+func (f *fakeHost) TerminalPreviewTheme(tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme {
 	size := float32(13)
 	lh := float32(1.15)
 	family := "SF Mono"
@@ -380,9 +359,9 @@ func (f *fakeHost) TerminalPreviewTheme(_ *ui.Context, tp *prefs.TerminalPrefere
 		}
 	}
 	return TerminalPreviewTheme{
-		Background: ui.Hex("#10131e"),
-		Foreground: ui.Hex("#eef0f8"),
-		Cursor:     ui.Hex("#e07a5f"),
+		Background: style.Hex("#10131e"),
+		Foreground: style.Hex("#eef0f8"),
+		Cursor:     style.Hex("#e07a5f"),
 		ShellDark:  previewDark,
 		FontFamily: family,
 		FontSize:   size,
@@ -439,17 +418,17 @@ func (f *fakeHost) DeleteTheme(id string) {
 	f.prefs.Themes.Custom = out
 }
 func (f *fakeHost) ImportThemeFile() (prefs.AppTheme, bool) { return prefs.AppTheme{}, false }
-func (f *fakeHost) OpenThemeEditorWindow(_ func(*ui.Context), _ func(w *mygo.Window)) *mygo.Window {
+func (f *fakeHost) OpenThemeEditorWindow(_ func(), _ func(w *mygo.Window)) *mygo.Window {
 	return nil
 }
-func (f *fakeHost) AgentChatTones(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
+func (f *fakeHost) AgentChatTones(_ *ui.Theme, p kit.Palette) (style.Color, style.Color) {
 	return p.Muted, p.Tertiary
 }
-func (f *fakeHost) RenderModelEffortPopover(_ *ui.Context, _ ui.Element, opts ModelEffortPopoverOpts) {
+func (f *fakeHost) RenderModelEffortPopover(_ ui.Element, opts ModelEffortPopoverOpts) {
 	f.modelPopover = &opts
 }
-func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelectOpts) ui.Element {
-	return ui.Box(c.Key(key))
+func (f *fakeHost) RenderSandboxSelect(key string, _ SandboxSelectOpts) ui.Element {
+	return ui.Box().Key(key)
 }
 func (f *fakeHost) LeaveSettings()                                 {}
 func (f *fakeHost) EnsureScheduledTaskModelCatalogsAsync(_ string) {}
@@ -503,13 +482,13 @@ func (f *fakeHost) RunScheduledTaskNowAsync(_, _ string, onDone func(agentproto.
 		onDone(agentproto.ScheduledTaskRunNowResult{}, nil)
 	}
 }
-func (f *fakeHost) RenderScheduleIssueField(*ui.Context, *ui.Theme, kit.Palette, ScheduleIssueField) {
+func (f *fakeHost) RenderScheduleIssueField(*ui.Theme, kit.Palette, ScheduleIssueField) {
 }
-func (f *fakeHost) RenderScheduleIssueTag(*ui.Context, *ui.Theme, kit.Palette, agentproto.IssueRef) {}
-func (f *fakeHost) RenderScheduleFlowField(*ui.Context, *ui.Theme, kit.Palette, ScheduleFlowField)  {}
-func (f *fakeHost) RenderScheduleFlowTag(*ui.Context, *ui.Theme, kit.Palette, string, agentproto.ScheduledFlow) {
+func (f *fakeHost) RenderScheduleIssueTag(*ui.Theme, kit.Palette, agentproto.IssueRef) {}
+func (f *fakeHost) RenderScheduleFlowField(*ui.Theme, kit.Palette, ScheduleFlowField)  {}
+func (f *fakeHost) RenderScheduleFlowTag(*ui.Theme, kit.Palette, string, agentproto.ScheduledFlow) {
 }
-func (f *fakeHost) ScheduleFlowRun(*ui.Context, *ui.Theme, kit.Palette, string) (ScheduleFlowRun, bool) {
+func (f *fakeHost) ScheduleFlowRun(*ui.Theme, kit.Palette, string) (ScheduleFlowRun, bool) {
 	return ScheduleFlowRun{}, false
 }
 func (f *fakeHost) OpenFlowRun(string) {}
@@ -549,12 +528,12 @@ func (f *fakeHost) RunKongCLIRPC(_, _ string)                  {}
 func (f *fakeHost) NotificationPermission() (string, string, error) {
 	return f.notifPerm, f.notifProblem, f.notifErr
 }
-func (f *fakeHost) RunNotificationPermissionAction(_ *ui.Context) {}
-func (f *fakeHost) NotificationPreferencesChanged()               {}
-func (f *fakeHost) PreviewNotificationSound(_ *ui.Context, _ *prefs.NotificationPreferences, _ string) {
+func (f *fakeHost) RunNotificationPermissionAction() {}
+func (f *fakeHost) NotificationPreferencesChanged()  {}
+func (f *fakeHost) PreviewNotificationSound(_ *prefs.NotificationPreferences, _ string) {
 }
 func (f *fakeHost) SetNotificationPositionPreview(_ int, _, _ string) {}
-func (f *fakeHost) RenderNotificationStatusGlyph(_ *ui.Context, _ kit.Palette, _ string) {
+func (f *fakeHost) RenderNotificationStatusGlyph(_ kit.Palette, _ string) {
 }
 func (f *fakeHost) SystemPermissionsForTarget(targetServerID string) SystemPermissionsSnapshot {
 	return SystemPermissionsSnapshot{TargetServerID: targetServerID}
@@ -594,25 +573,21 @@ func (f *fakeHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
 	}
 	return agentproto.Session{}, false
 }
-func (f *fakeHost) ProjectDisplayName(_ locales.Messages, proj agentproto.Project) string {
-	return proj.Name
-}
 func (f *fakeHost) ServerLabel(serverID string) string           { return serverID }
 func (f *fakeHost) SessionCopyID(sess agentproto.Session) string { return sess.ID }
-func (f *fakeHost) AttachContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, _ func() []ContextActionItem) {
+func (f *fakeHost) AttachAdaptiveContextMenuLazy(_ kit.Palette, _ ui.Element, _, _ string, _ func() []kit.ActionSheetItem) {
 }
-func (f *fakeHost) AttachMenuButtonLazy(_ *ui.Context, _ kit.Palette, button ui.Element, _, _ string, build func() []ContextActionItem) {
+func (f *fakeHost) AttachAdaptiveMenuButtonLazy(_ kit.Palette, button ui.Element, _, _ string, build func() []kit.ActionSheetItem) {
 	button.Menu(func(m *ui.Menu) {
 		for _, item := range build() {
 			if item.Separator {
 				m.Separator()
-			} else if m.Item(item.Label).Checked(item.Checked).Disabled(item.Disabled).Chosen() {
-				item.Run()
+			} else {
+				m.Item(item.Label).Checked(item.Checked).Disabled(item.Disabled).OnClick(item.Run)
 			}
 		}
 	})
 }
-func (f *fakeHost) RenderProjectMonogram(_ *ui.Context, _ ProjectMonogramOpts) {}
 func (f *fakeHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {
 	return f.active, f.groups
 }

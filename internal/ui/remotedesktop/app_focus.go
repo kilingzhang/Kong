@@ -92,7 +92,7 @@ func (r *Controller) remoteDesktopAwaitWindow(
 func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 	ctx context.Context, plan rdFocusWindowPlan, isCurrent func() bool,
 ) (uint32, int, int, int, bool) {
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	vdID, curW, curH := plan.prevVDID, plan.prevVDW, plan.prevVDH
 	baseW, baseH := plan.prevBaseW, plan.prevBaseH
 	if baseW <= 0 || baseH <= 0 {
@@ -191,7 +191,7 @@ func (r *Controller) remoteDesktopStepFocusMinWidth(
 	ctx context.Context, plan rdFocusWindowPlan, vdID uint32, curW, curH int,
 	placement kongproto.RemoteHostWindowPlacement, isCurrent func() bool,
 ) (int, kongproto.RemoteHostWindowPlacement, bool) {
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	finalW := curW
 	if !placement.MinWidthExceeded || placement.ActualWidth <= 0 || curW <= 0 || curH <= 0 {
 		return finalW, placement, true
@@ -298,7 +298,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 		return
 	}
 
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	st.appStage.appOpGen++
 	iconKey := strings.ToLower(strings.TrimSpace(win.BundleID))
 	if iconKey == "" {
@@ -437,7 +437,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 	if st.client == nil {
 		return
 	}
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	client := st.client
 	gen := st.gen
 	st.appStage.appOpGen++
@@ -553,7 +553,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 	if st.client == nil || grp.pid <= 0 {
 		return
 	}
-	tx := r.host.Msg()
+	tx := r.host.Tx()
 	client := st.client
 	gen := st.gen
 	st.appStage.appOpGen++

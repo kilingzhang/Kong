@@ -59,26 +59,10 @@ func TestAgentCitationSettledFallbackSelection(t *testing.T) {
 	sv.TurnCache.CachedTurnsAnsweredLen = len(sv.Disclosures.AnsweredUserInputs)
 	tt.Frame()
 
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "citation regression") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		var names []string
-		for _, info := range tt.AccessAll() {
-			if info.Name != "" {
-				names = append(names, info.Name)
-			}
-		}
-		t.Fatalf("settled fallback text not found: %v", names)
-	}
-	tt.Press(bounds.X+4, bounds.Y+4)
-	tt.Move(bounds.X+bounds.W-4, bounds.Y+bounds.H-4)
-	tt.Release(bounds.X+bounds.W-4, bounds.Y+bounds.H-4)
+	bounds := wordsAt(t, tt, "citation regression")
+	tt.Press(ui.Point{X: bounds.X + 4, Y: bounds.Y + 4}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W - 4, Y: bounds.Y + bounds.H - 4})
+	tt.Release(ui.Point{X: bounds.X + bounds.W - 4, Y: bounds.Y + bounds.H - 4})
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -90,7 +74,7 @@ func TestAgentCitationSettledFallbackSelection(t *testing.T) {
 	if sel.Citation.MessageID != commentary.ID {
 		t.Fatalf("citation source = %q, want %q", sel.Citation.MessageID, commentary.ID)
 	}
-	click(t, tt, a.msg().AgentCiteSelection())
+	click(t, tt, a.tx().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
 	if !strings.Contains(pv.Draft, "[Assistant quote](kong-citation://v1/") {
@@ -99,7 +83,7 @@ func TestAgentCitationSettledFallbackSelection(t *testing.T) {
 	if strings.HasPrefix(strings.TrimSpace(pv.Draft), ">") {
 		t.Fatalf("quote fell back to a plain blockquote: %q", pv.Draft)
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.tx().AgentCitationComment()); !ok {
 		t.Fatal("cite action did not open the comment popover")
 	}
 	saveCitationSnapshot(t, tt, "settled-fallback")

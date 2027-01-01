@@ -57,7 +57,7 @@ func composerFormatApp(t *testing.T) (*app, *FakeGateway, *ui.Tester) {
 	a.chatCtrl().State.StatCaches.SkillsByProject[proj.ID] = []agentproto.SkillMeta{{Name: "slides", Description: "Build slide decks", Enabled: true}}
 	tt := newTester(t, a)
 	tt.Frame()
-	focusedPane(a).CompFocus.ComposerHandle.Focus()
+	focusedPane(a).FocusComposer()
 	tt.Frame()
 	tt.Frame()
 	return a, gw, tt.Tester
@@ -98,7 +98,7 @@ func TestTheMessageBoxFormatsWhatIsTyped(t *testing.T) {
 	snapshotBothSchemes(t, a, tt, "ink-chat")
 
 	// The panel of the code stands out beside the text.
-	field, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder())
+	field, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatal("no message box")
 	}
@@ -119,7 +119,7 @@ func TestTheMessageBoxFormatsWhatIsTyped(t *testing.T) {
 	if !ok {
 		t.Fatal("no box to tick in the message")
 	}
-	tt.ClickAt(tick.Bounds.X+tick.Bounds.W/2, tick.Bounds.Y+tick.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: tick.Bounds.X + tick.Bounds.W/2, Y: tick.Bounds.Y + tick.Bounds.H/2})
 	draft(strings.Replace(typedMessage, "[ ]", "[x]", 1))
 	tt.Type("!")
 	draft(strings.Replace(typedMessage, "[ ]", "[x]", 1) + "!")
@@ -128,7 +128,7 @@ func TestTheMessageBoxFormatsWhatIsTyped(t *testing.T) {
 	pv.Draft = "$slides **plan** the deck\n- one"
 	tt.Frame()
 	tt.Frame()
-	if n := len(pv.ComposerChips.Rects); n != 1 {
+	if n := len(pv.ComposerCards()); n != 1 {
 		t.Fatalf("%d chips beside formatted words", n)
 	}
 	snapshotBothSchemes(t, a, tt, "ink-chat-skill")
@@ -136,7 +136,7 @@ func TestTheMessageBoxFormatsWhatIsTyped(t *testing.T) {
 	// While an input method composes, nothing is sent and nothing is lost.
 	pv.Draft = "看**重点**"
 	tt.Frame()
-	pv.CompFocus.ComposerHandle.Focus()
+	pv.FocusComposer()
 	tt.Key(ui.Cmd, ui.KeyDown)
 	tt.Compose("ni hao", 6)
 	tt.Frame()
@@ -172,7 +172,7 @@ func TestTheMessageBoxStaysAsHigh(t *testing.T) {
 		for range 3 {
 			tt.Frame()
 		}
-		field, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder())
+		field, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentComposerPlaceholder())
 		if !ok {
 			t.Fatal("no message box")
 		}
@@ -195,7 +195,7 @@ func TestTheMessageBoxOfAPhoneFormats(t *testing.T) {
 	snapshotBothSchemes(t, a, tt, "ink-phone-rest")
 	pv.Draft = ""
 	tt.Frame()
-	if err := tt.Click(a.msg().AgentComposerPlaceholder()); err != nil {
+	if err := tt.Click(a.tx().AgentComposerPlaceholder()); err != nil {
 		t.Fatal(err)
 	}
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
@@ -235,7 +235,7 @@ func TestTheMessageBoxOfAHiveFormats(t *testing.T) {
 	rt.put(r, records)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	if err := rt.tt.Click(rt.a.msg().RoomComposerLabel()); err != nil {
+	if err := rt.tt.Click(rt.a.tx().RoomComposerLabel()); err != nil {
 		t.Fatal(err)
 	}
 	rt.settle()

@@ -48,18 +48,18 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	blk := layout.Blocks[layout.ActiveWindow().FocusedBlockID]
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
-	field, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder())
+	field, ok := tt.AccessByRole(ui.RoleTextField, a.tx().AgentComposerPlaceholder())
 	if !ok || field.Bounds.W < 100 {
 		t.Fatalf("composer text field not found: %+v", field)
 	}
-	tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + 20, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Type("/goal 2333")
 	tt.Frame()
 
-	if len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected one command chip, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected one command chip, got %+v", pv.ComposerCards())
 	}
-	chip := pv.ComposerChips.Rects[0]
+	chip := pv.ComposerCards()[0]
 	if chip.W <= 0 || chip.H <= 0 {
 		t.Fatalf("command chip has no box: %+v", chip)
 	}
@@ -85,21 +85,21 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 		tt.Key(0, ui.KeyBackspace)
 	}
 	tt.Frame()
-	if pv.Draft != "/goal " || len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected '/goal ' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal " || len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected '/goal ' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerCards())
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if pv.Draft != "/goal" || len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("expected '/goal' unfolded with 0 chips, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal" || len(pv.ComposerCards()) != 0 {
+		t.Fatalf("expected '/goal' unfolded with 0 chips, got draft=%q rects=%+v", pv.Draft, pv.ComposerCards())
 	}
 
 	// Re-type " 2333", step left across "2333" and space, jump left/right across
 	// the chip atomically, then backspace the entire "/goal" token in one key.
 	tt.Type(" 2333")
 	tt.Frame()
-	if pv.Draft != "/goal 2333" || len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected '/goal 2333' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal 2333" || len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected '/goal 2333' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerCards())
 	}
 	for range 5 {
 		tt.Key(0, ui.KeyLeft)
@@ -116,22 +116,22 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if pv.Draft != " 2333" || len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("expected atomic backspace to remove '/goal', got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != " 2333" || len(pv.ComposerCards()) != 0 {
+		t.Fatalf("expected atomic backspace to remove '/goal', got draft=%q rects=%+v", pv.Draft, pv.ComposerCards())
 	}
 
 	pv.Draft = "plain message without a command"
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("plain draft kept stale chips: %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 0 {
+		t.Fatalf("plain draft kept stale chips: %+v", pv.ComposerCards())
 	}
 
 	pv.Draft = "/notacommand hello"
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("unknown command was rendered as a chip: %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 0 {
+		t.Fatalf("unknown command was rendered as a chip: %+v", pv.ComposerCards())
 	}
 
 	a.chatCtrl().State.StatCaches.SkillsByProject[sess.ProjectID] = []agentproto.SkillMeta{{
@@ -141,7 +141,7 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	pv.Draft = ""
 	pv.TriggerUI.PendingTextReplace = &agentchat.PendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 	tt.Frame()
-	tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + 20, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Type("$sli")
 	tt.Frame()
 	if pv.TriggerUI.ComposerTriggerKind != "$" {
@@ -153,48 +153,48 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	if pv.Draft != "$slides " || len(pv.SelectedSkills) != 0 {
 		t.Fatalf("expected popup selection to inline $slides, got draft=%q selected=%+v", pv.Draft, pv.SelectedSkills)
 	}
-	if len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected one inline skill chip after popup selection, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected one inline skill chip after popup selection, got %+v", pv.ComposerCards())
 	}
 	saveSnapshot(t, tt, "composer-token-chips-selected-skill")
 
 	pv.Draft = "$slides plan the deck"
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected one skill chip, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected one skill chip, got %+v", pv.ComposerCards())
 	}
-	verifyChipInternalSymmetryAndExternalGap(t, tt.Image(), pv.ComposerChips.Rects[0])
+	verifyChipInternalSymmetryAndExternalGap(t, tt.Image(), pv.ComposerCards()[0])
 	saveSnapshot(t, tt, "composer-token-chips-skill")
 
 	pv.Draft = "/goal $slides fix it"
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 2 {
-		t.Fatalf("expected two chips for command + skill, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 2 {
+		t.Fatalf("expected two chips for command + skill, got %+v", pv.ComposerCards())
 	}
-	if pv.ComposerChips.Rects[1].X <= pv.ComposerChips.Rects[0].X+pv.ComposerChips.Rects[0].W+1 {
-		t.Fatalf("expected external space between adjacent chips: %+v", pv.ComposerChips.Rects)
+	if pv.ComposerCards()[1].X <= pv.ComposerCards()[0].X+pv.ComposerCards()[0].W+1 {
+		t.Fatalf("expected external space between adjacent chips: %+v", pv.ComposerCards())
 	}
 	saveSnapshot(t, tt, "composer-token-chips-multi")
 
 	tt.SetDark(true)
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 2 {
-		t.Fatalf("expected two chips in dark mode, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 2 {
+		t.Fatalf("expected two chips in dark mode, got %+v", pv.ComposerCards())
 	}
 	saveSnapshot(t, tt, "composer-token-chips-dark")
 
 	tt.SetDark(false)
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.Frame()
 	tt.Frame()
 	pv.Draft = "/btw xxxxxx"
 	tt.Frame()
 	tt.Frame()
-	if len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected one phone command chip, got %+v", pv.ComposerChips.Rects)
+	if len(pv.ComposerCards()) != 1 {
+		t.Fatalf("expected one phone command chip, got %+v", pv.ComposerCards())
 	}
 	saveSnapshot(t, tt, "composer-token-chips-phone")
 }
@@ -297,13 +297,13 @@ func TestAgentComposerInlineImagePreviewAndDirectEdit(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected composer inline image link shot.png, access=%v", tt.AccessAll())
 	}
-	editInfo, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEdit())
+	editInfo, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentImageEdit())
 	if !ok {
-		t.Fatalf("expected inline image edit button %q beside shot.png, access=%v", a.msg().AgentImageEdit(), tt.AccessAll())
+		t.Fatalf("expected inline image edit button %q beside shot.png, access=%v", a.tx().AgentImageEdit(), tt.AccessAll())
 	}
 
 	// 1. Clicking the filename opens the image lightbox even when thumbnail cache was cold, with EditTarget wired.
-	tt.ClickAt(linkInfo.Bounds.X+linkInfo.Bounds.W/2, linkInfo.Bounds.Y+linkInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: linkInfo.Bounds.X + linkInfo.Bounds.W/2, Y: linkInfo.Bounds.Y + linkInfo.Bounds.H/2})
 	tt.Frame()
 	if !a.media().ImagePreview.Open || a.media().ImagePreview.EditTarget == nil {
 		t.Fatalf("expected lightbox open with EditTarget, got open=%v editTarget=%+v", a.media().ImagePreview.Open, a.media().ImagePreview.EditTarget)
@@ -312,7 +312,7 @@ func TestAgentComposerInlineImagePreviewAndDirectEdit(t *testing.T) {
 	tt.Frame()
 
 	// 2. Clicking the trailing inline edit button opens the image editor directly.
-	tt.ClickAt(editInfo.Bounds.X+editInfo.Bounds.W/2, editInfo.Bounds.Y+editInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: editInfo.Bounds.X + editInfo.Bounds.W/2, Y: editInfo.Bounds.Y + editInfo.Bounds.H/2})
 	tt.Frame()
 	if !a.media().Editor.Open {
 		t.Fatalf("expected inline edit button to open image editor directly")
@@ -361,7 +361,7 @@ func TestAgentComposerInlineVideoAndAudioCards(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline video link demo.mp4, access=%v", tt.AccessAll())
 	}
-	wantAudioLabel := chat.AgentMediaDisplayName(a.msg(), agentproto.MediaInput{
+	wantAudioLabel := chat.AgentMediaDisplayName(a.tx(), agentproto.MediaInput{
 		Kind: agentproto.MediaKindLocalAudio,
 		Path: audioPath,
 	})
@@ -369,16 +369,16 @@ func TestAgentComposerInlineVideoAndAudioCards(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline audio link %q, access=%v", wantAudioLabel, tt.AccessAll())
 	}
-	playBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentAudioPlay())
+	playBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentAudioPlay())
 	if !ok {
-		t.Fatalf("expected inline audio play button %q beside %+v, access=%v", a.msg().AgentAudioPlay(), audioLink, tt.AccessAll())
+		t.Fatalf("expected inline audio play button %q beside %+v, access=%v", a.tx().AgentAudioPlay(), audioLink, tt.AccessAll())
 	}
 	if playBtn.Bounds.W <= 0 || playBtn.Bounds.H <= 0 {
 		t.Fatalf("expected non-zero play button bounds, got %+v", playBtn.Bounds)
 	}
 
 	// Clicking the inline video link opens the video preview overlay directly.
-	tt.ClickAt(videoLink.Bounds.X+videoLink.Bounds.W/2, videoLink.Bounds.Y+videoLink.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: videoLink.Bounds.X + videoLink.Bounds.W/2, Y: videoLink.Bounds.Y + videoLink.Bounds.H/2})
 	tt.Frame()
 	if !a.media().VideoPreview.Open || a.media().VideoPreview.Path != videoPath {
 		t.Fatalf("expected VideoPreview open for %q, got open=%v path=%q", videoPath, a.media().VideoPreview.Open, a.media().VideoPreview.Path)

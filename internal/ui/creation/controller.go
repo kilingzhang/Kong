@@ -12,23 +12,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+
+	"github.com/egoist/mygo/ui"
 )
 
 type ModalInputState struct {
 	PendingVersionName     string
-	PendingNameHandle      ui.Handle
+	PendingNameHandle      ui.Element
 	SavingCurrentOpen      bool
 	SavingCurrentDraft     string
 	SavingCurrentSlot      string
 	SavingCurrentFocus     bool
-	SavingNameHandle       ui.Handle
+	SavingNameHandle       ui.Element
 	RenamingVersionID      string
 	RenamingDraft          string
 	RenamingFocus          bool
-	RenameHandle           ui.Handle
+	RenameHandle           ui.Element
 	ConfirmDeleteVersionID string
 }
 
@@ -88,7 +89,6 @@ type Controller struct {
 	PendingAdaptPrompt      string
 	BootFallbackReason      string
 	UpgradedFromSlot        string
-	TimelineScroll          ui.ScrollState
 	SettingsScroll          ui.ScrollState
 	SlotSwitchHook          func(SwitchPlan) error
 	mainMu                  sync.Mutex
@@ -336,10 +336,10 @@ func (u *Controller) HandleBootNotices() {
 		u.UpgradedFromSlot = prevSlot
 	}
 	if u.BootFallbackReason != "" {
-		tx := u.host.Msg()
+		tx := u.host.Tx()
 		u.host.HandleActivity("creation-fallback", tx.CreationBannerTitle(), tx.CreationFallbackNotice(u.BootFallbackReason), "error")
 	} else if u.UpgradedFromSlot != "" {
-		tx := u.host.Msg()
+		tx := u.host.Tx()
 		u.host.HandleActivity("creation-upgrade", tx.CreationBannerTitle(), tx.CreationUpgradeToast(u.UpgradedFromSlot), "done")
 	}
 }
@@ -452,7 +452,7 @@ func (u *Controller) revealError(errMsg string) {
 		return
 	}
 	u.LastErr = errMsg
-	tx := u.host.Msg()
+	tx := u.host.Tx()
 	u.host.HandleActivity("creation-open-error", tx.CreationBannerTitle(), errMsg, "danger")
 	u.host.RevealErrorInSettings()
 	u.host.InvalidateAllWindows()
@@ -470,7 +470,7 @@ func (u *Controller) OpenSession(createNew bool) {
 		if !u.host.ServerConnected() && u.host.RuntimeReady() {
 			u.host.ConnectServerAsync()
 		}
-		u.revealError(u.host.Msg().SidebarNotConnected())
+		u.revealError(u.host.Tx().SidebarNotConnected())
 		return
 	}
 	gen := u.host.ServerGen()
@@ -528,7 +528,7 @@ func (u *Controller) OpenWorkshop() {
 
 func (u *Controller) callSetupMethod(method string) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.OpenCreationPopoverOnFocusedPane()
 		u.host.InvalidateAllWindows()
 		return
@@ -565,7 +565,7 @@ func (u *Controller) SetupToolchain() { u.callSetupMethod("creation.toolchain.se
 
 func (u *Controller) TriggerBuild(featureID, title string) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.OpenCreationPopoverOnFocusedPane()
 		u.host.InvalidateAllWindows()
 		return
@@ -605,7 +605,7 @@ func (u *Controller) TriggerBuild(featureID, title string) {
 
 func (u *Controller) ToggleFeature(featureID string, enabled bool) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -639,7 +639,7 @@ func (u *Controller) ToggleFeature(featureID string, enabled bool) {
 
 func (u *Controller) ExportPatch(featureID string, now time.Time, copyClipboard func(string)) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}

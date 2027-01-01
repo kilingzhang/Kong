@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,7 +259,7 @@ func (ctl *Controller) OnMobileCaptureEvent(event string, now time.Time) {
 	}
 }
 
-func (ctl *Controller) dismissCapturePrompt(_ time.Time) {
+func (ctl *Controller) dismissCapturePrompt() {
 	f := &ctl.Feedback
 	f.Capture.CapturePromptVisible = false
 	f.Capture.CapturePromptExpiresAt = time.Time{}
@@ -480,15 +481,13 @@ func (ctl *Controller) addFeedbackPastedImage(pngBytes []byte) bool {
 	return true
 }
 
-func (ctl *Controller) removeFeedbackAttachment(index int) {
+func (ctl *Controller) removeFeedbackAttachment(attID string) {
 	f := &ctl.Feedback
-	if index < 0 || index >= len(f.Attachments) {
+	index, _ := ctl.FindFeedbackAttachmentByID(attID)
+	if index < 0 {
 		return
 	}
-	f.Attachments = append(f.Attachments[:index], f.Attachments[index+1:]...)
-	if len(f.Attachments) == 0 {
-		f.Attachments = nil
-	}
+	f.Attachments = slices.Delete(slices.Clone(f.Attachments), index, index+1)
 	if f.ErrKind == "attachment_read_failed" {
 		f.ErrKind = ""
 		f.ErrDetail = ""
@@ -576,7 +575,7 @@ func (ctl *Controller) ReplaceFeedbackAttachmentImage(attID string, pngBytes []b
 }
 
 func (ctl *Controller) OpenFeedbackFilePicker() {
-	tx := ctl.host.Messages(nil)
+	tx := ctl.host.Tx()
 	parentWin := ctl.host.MainWindow()
 	settingsWin := ctl.host.SettingsWindow()
 	if ctl.Feedback.OpenInSettings && settingsWin != nil && !settingsWin.IsDestroyed() {

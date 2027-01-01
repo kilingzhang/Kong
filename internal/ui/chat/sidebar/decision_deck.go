@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -11,16 +12,16 @@ import (
 )
 
 // OpenDecisionDeck closes overlapping popups and opens the standalone Decision Deck overlay.
-func (s *Controller) OpenDecisionDeck() {
-	s.CloseQuickPalette()
-	s.shelves.HoverCard = SidebarHoverCardState{}
-	dd := &s.palette.DecisionDeck
+func (ctl *Controller) OpenDecisionDeck() {
+	ctl.CloseQuickPalette()
+	ctl.hover.close()
+	dd := &ctl.palette.DecisionDeck
 	dd.Open = true
 	dd.SteerDraft = ""
 	dd.ReplyDraft = ""
 	dd.ModelPickerOpen = false
 	dd.RulesExpanded = false
-	queue := s.decisionDeckQueue()
+	queue := ctl.decisionDeckQueue()
 	if len(queue) > 0 {
 		if dd.SelectedID == "" || !containsSessionID(queue, dd.SelectedID) {
 			dd.SelectedID = queue[0].ID
@@ -33,8 +34,8 @@ func (s *Controller) OpenDecisionDeck() {
 }
 
 // CloseDecisionDeck dismisses the standalone Decision Deck overlay and resets transient inputs.
-func (s *Controller) CloseDecisionDeck() {
-	dd := &s.palette.DecisionDeck
+func (ctl *Controller) CloseDecisionDeck() {
+	dd := &ctl.palette.DecisionDeck
 	dd.Open = false
 	dd.ModelPickerOpen = false
 	dd.SteerDraft = ""
@@ -42,48 +43,48 @@ func (s *Controller) CloseDecisionDeck() {
 }
 
 // ToggleDecisionDeck toggles the Decision Deck overlay visibility.
-func (s *Controller) ToggleDecisionDeck() {
-	if s.palette.DecisionDeck.Open {
-		s.CloseDecisionDeck()
+func (ctl *Controller) ToggleDecisionDeck() {
+	if ctl.palette.DecisionDeck.Open {
+		ctl.CloseDecisionDeck()
 		return
 	}
-	s.OpenDecisionDeck()
+	ctl.OpenDecisionDeck()
 }
 
 // DecisionDeckOpen reports whether the standalone Decision Deck overlay is open.
-func (s *Controller) DecisionDeckOpen() bool {
-	return s.palette.DecisionDeck.Open
+func (ctl *Controller) DecisionDeckOpen() bool {
+	return ctl.palette.DecisionDeck.Open
 }
 
-func (s *Controller) decisionDeckQueue() []agentproto.Session {
+func (ctl *Controller) decisionDeckQueue() []agentproto.Session {
 	type rankedSess struct {
 		sess agentproto.Session
 		rank int
 	}
 	var ranked []rankedSess
-	rows := s.h.SessionRows()
-	for _, sess := range s.h.IndexSessions() {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || s.h.IsUntouchedEmptySession(sess) {
+	rows := ctl.h.SessionRows()
+	for _, sess := range ctl.h.IndexSessions() {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || ctl.h.IsUntouchedEmptySession(sess) {
 			continue
 		}
 		// A helper is here with its own question, which is answered on its card.
-		own, approvals := s.OwnPendingCounts(sess)
+		own, approvals := ctl.OwnPendingCounts(sess)
 		row := sess
 		if !rows.Has(&sess) {
-			found, ok := s.h.FindSession(rows.Row(sess.ID))
+			found, ok := ctl.h.FindSession(rows.Row(sess.ID))
 			if own == 0 || !ok {
 				continue
 			}
 			row = found
 		}
-		if !s.h.IsSessionInScope(row) {
+		if !ctl.h.IsSessionInScope(row) {
 			continue
 		}
 		rank, ok := sidebarAttentionAwaitingInput, own > 0
 		if kit.SessionHasPendingApproval(sess, own, approvals) {
 			rank = sidebarAttentionPendingApproval
-		} else if _, room := s.roomRow(sess.ID); own == 0 && s.helpers(sess.ID).Waiting == 0 && !room {
-			rank, ok = s.sessionAttentionRank(sess)
+		} else if _, room := ctl.roomRow(sess.ID); own == 0 && ctl.helpers(sess.ID).Waiting == 0 && !room {
+			rank, ok = ctl.sessionAttentionRank(sess)
 		}
 		if ok {
 			ranked = append(ranked, rankedSess{sess: sess, rank: rank})
@@ -109,8 +110,8 @@ func (s *Controller) decisionDeckQueue() []agentproto.Session {
 	return out
 }
 
-func (s *Controller) syncDecisionDeckSelection(queue []agentproto.Session) int {
-	dd := &s.palette.DecisionDeck
+func (ctl *Controller) syncDecisionDeckSelection(queue []agentproto.Session) int {
+	dd := &ctl.palette.DecisionDeck
 	if len(queue) == 0 {
 		if dd.SelectedID != "" {
 			dd.SelectedID = ""
@@ -152,7 +153,7 @@ func (s *Controller) syncDecisionDeckSelection(queue []agentproto.Session) int {
 	if nextID == "" {
 		nextID = queue[0].ID
 	}
-	s.selectDecisionDeckSession(nextID)
+	ctl.selectDecisionDeckSession(nextID)
 	dd.SessionIDsSnapshot = sessionIDsOf(queue)
 	for i := range queue {
 		if queue[i].ID == nextID {
@@ -162,8 +163,8 @@ func (s *Controller) syncDecisionDeckSelection(queue []agentproto.Session) int {
 	return 0
 }
 
-func (s *Controller) selectDecisionDeckSession(id string) {
-	dd := &s.palette.DecisionDeck
+func (ctl *Controller) selectDecisionDeckSession(id string) {
+	dd := &ctl.palette.DecisionDeck
 	if dd.SelectedID != id {
 		dd.SelectedID = id
 		dd.SteerDraft = ""
@@ -173,19 +174,19 @@ func (s *Controller) selectDecisionDeckSession(id string) {
 	}
 }
 
-func (s *Controller) stepDecisionDeck(queue []agentproto.Session, delta int) {
+func (ctl *Controller) stepDecisionDeck(queue []agentproto.Session, delta int) {
 	if len(queue) <= 1 || delta == 0 {
 		return
 	}
 	cur := 0
 	for i := range queue {
-		if queue[i].ID == s.palette.DecisionDeck.SelectedID {
+		if queue[i].ID == ctl.palette.DecisionDeck.SelectedID {
 			cur = i
 			break
 		}
 	}
 	next := (cur + delta + len(queue)) % len(queue)
-	s.selectDecisionDeckSession(queue[next].ID)
+	ctl.selectDecisionDeckSession(queue[next].ID)
 }
 
 func containsSessionID(list []agentproto.Session, id string) bool {
@@ -233,30 +234,19 @@ func approvalRiskReasonLabel(tx locales.Messages, reason string) string {
 	}
 }
 
-func renderApprovalRiskPill(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	level agentproto.ApprovalRiskLevel,
-	reason string,
-) {
-	statusColors := kit.SidebarSessionStatusColors(t.Dark)
-	lbl := tx.DecisionDeckRiskMedium()
-	fg := statusColors.Pending
+// riskPill says how much an approval could do, and why.
+func (d *pen) riskPill(level agentproto.ApprovalRiskLevel, reason string) {
+	label, tone := d.tx.DecisionDeckRiskMedium(), d.states.Pending
 	switch level {
 	case agentproto.ApprovalRiskLow:
-		lbl = tx.DecisionDeckRiskLow()
-		fg = statusColors.Completed
+		label, tone = d.tx.DecisionDeckRiskLow(), d.states.Completed
 	case agentproto.ApprovalRiskHigh:
-		lbl = tx.DecisionDeckRiskHigh()
-		fg = statusColors.Failed
+		label, tone = d.tx.DecisionDeckRiskHigh(), d.states.Failed
 	}
-	if reasonLbl := approvalRiskReasonLabel(tx, reason); reasonLbl != "" {
-		lbl += " · " + reasonLbl
+	if why := approvalRiskReasonLabel(d.tx, reason); why != "" {
+		label += " · " + why
 	}
-	ui.Row(c).Padding(2, 7).Radius(5).Shrink(0).
-		Background(fg.Alpha(0.14)).Border(0.5, fg.Alpha(0.28)).Children(func() {
-		ui.Text(c, lbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+	ui.Row().Style(s.Padding(2, 7), s.Radius(5), stays, s.Background(tone.Alpha(.14)), s.BorderWidth(.5), s.BorderColor(tone.Alpha(.28))).Children(func() {
+		d.line(label, kit.FontCaption, kit.WeightMedium, tone)
 	})
 }

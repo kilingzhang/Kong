@@ -1,252 +1,241 @@
 package sidebar
 
 import (
-	"strings"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-// showPhonePage turns to a page, which slides in from its side.
-func (s *Controller) showPhonePage(c *ui.Context, page kit.PhoneSessionPage) {
-	s.shelves.phonePager.Show(c, int(page))
-}
+const (
+	// phoneRowGap is the room between two rows of a page of the phone, and
+	// phoneShelfGap that between its shelves.
+	phoneRowGap   = float32(6)
+	phoneShelfGap = kit.PhonePageGap - 2
+)
 
-// renderPhoneBody draws the Sessions tab of the phone below its top bar: the
-// tabs, which stay while the list scrolls, and their pages.
-func (s *Controller) renderPhoneBody(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	s.search.PhonePage = kit.PhoneSessionPage(s.shelves.phonePager.Turn(int(s.search.PhonePage), &s.shelves.SidebarListScroll))
-	vp := s.h.Viewport()
-	padL, padR := 14+vp.SafeLeft, 14+vp.SafeRight
-	drag := sidebarDragFrame{isDraggingAny: s.shelves.Drag.SessionID != ""}
-	pageBg := kit.PhonePageCanvas(t.Dark, p)
-	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
-	wrap := ui.Box(c.Key("sidebar-projects-wrap")).Grow(1).MinHeight(0).MinWidth(0)
-	s.attachSidebarListDetachTarget(c, wrap, &drag)
-	wrap.Children(func() {
-		scroll := &s.shelves.SidebarListScroll
-		list := agentSidebarScroll(c, "sidebar-projects-scroll", scroll)
-		previews := sidebarPreviewRequests{}
-		previews.ensureFrame(s, c, t, p)
-		if s.h.UseTouchUI(c) {
-			previews.initSwipeGate(false)
-			// A refresh indicator pinned to the viewport would draw over
-			// rows the list scrolls under it. Release the hold once the
-			// list leaves the top; the fetch continues in the background.
-			if s.shelves.SidebarRefresh.Refreshing && scroll.Y > 1 {
-				s.shelves.SidebarRefresh.Refreshing = false
-			}
-			if list.PullToRefresh(&s.shelves.SidebarRefresh) {
-				s.h.TriggerSidebarPullRefresh()
-			}
-		}
-		viewH := list.LayoutBounds().H
-		if viewH <= 0 {
-			_, winH := c.Size()
-			viewH = max(1, winH-kit.PhoneTopSafeInset(vp, s.h.IsDesktopPlatform())-kit.PhoneTopBarRowHeight)
-		}
-		padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
-		list.Children(func() {
-			ui.Column(c.Key("sidebar-scroll-inner")).MinHeight(viewH).MinWidth(0).Padding(kit.PhonePageTabsY, 0, padBottom, 0).
-				Gap(kit.PhonePageGap).Shrink(0).Children(func() {
-				s.renderPhonePageTabs(c, t, p, tx, padL, padR)
-				s.renderPhonePages(c, sidebarSectionArgs{
-					t: t, p: p, sideTones: kit.AgentSidebarTextTones(t, p), tx: tx, previews: &previews,
-					scrollY: scroll.Y, viewH: viewH, sectionY: kit.PhonePagesY, drag: &drag,
-				}, padL, padR, viewH-kit.PhonePagesY-padBottom)
+// phoneBody draws the Sessions tab of the phone below its top bar: the tabs, which
+// stay as the list scrolls, and their pages.
+func (d *pen) phoneBody() {
+	ctl, scroll := d.ctl, &d.ctl.shelves.SidebarListScroll
+	page := live.Via(func() int { return int(ctl.search.PhonePage) }, func(i int) { ctl.search.PhonePage = kit.PhoneSessionPage(i) })
+	vp := live.Of(ctl.h.Viewport)
+	left, right := func() float32 { return 14 + vp().SafeLeft }, func() float32 { return 14 + vp().SafeRight }
+	bottom := func() float32 {
+		low, keys := kit.PhoneBottomInsets(vp())
+		return kit.PhoneDockScrollPadBottom(vp(), low, keys)
+	}
+	ui.Box().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		at := d.sheet(scroll, func(at sheet) {
+			high := func() float32 { return at.view.Size().Get().Height }
+			at.page.Style(s.MinHeight(high), s.PaddingTop(kit.PhonePageTabsY), s.PaddingBottom(bottom), s.Gap(kit.PhonePageGap)).Children(func() {
+				pager := &ctl.shelves.phonePager
+				tabs := []kit.PhonePageTab{{Label: d.tx.MobileTabPulse(), Badge: live.Of(ctl.PhoneWaiting)}, {Label: d.tx.MobileFilterAll()}, {Label: d.tx.SidebarSettledShelf()}}
+				pager.Tabs(kit.PhonePageTabs{
+					Key: "phone-session-tabs", Pal: d.p, Page: page, Tabs: tabs, Scroll: scroll, Left: left, Right: right,
+				})
+				pager.Pages(kit.PhonePages{
+					Page: page, Count: len(tabs), Scroll: scroll, MinH: func() float32 { return high() - kit.PhonePagesY - bottom() },
+				}, func(i int, page ui.Element) {
+					page.Style(s.PaddingLeft(left), s.PaddingRight(right), s.Gap(phoneShelfGap))
+					switch kit.PhoneSessionPage(i) {
+					case kit.PhonePagePulse:
+						d.pulse()
+					case kit.PhonePageSettled:
+						d.phoneSettled()
+					default:
+						d.phoneAll()
+					}
+				})
 			})
 		})
-		if !kbOpen {
-			dockFadeH := kit.PhoneDockBottomOffset(vp, hwBottom) + kit.PhoneDockHeightFor(vp)*0.65
-			kit.RenderMobileBottomScrollEdge(c, "sidebar-bottom-edge", pageBg, dockFadeH, s.h.IsDesktopPlatform(), s.h.Material() == 0)
-		}
-		previews.flushTimer(c)
-		if !drag.isDraggingAny && drag.activeSessionID == "" {
-			s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
-		} else {
-			s.shelves.HoverCard = SidebarHoverCardState{}
-		}
-		s.renderSidebarDetachDropZone(c, t, p, tx, &drag)
-	})
-	s.reconcileSidebarDragState(c, &drag)
-}
-
-// phonePageRowGap is the room between the shelves of a page.
-const phonePageRowGap = kit.PhonePageGap - 2
-
-func (s *Controller) renderPhonePages(c *ui.Context, base sidebarSectionArgs, padL, padR, minH float32) {
-	s.shelves.phonePager.Pages(c, kit.PhonePages{
-		Page: int(s.search.PhonePage), Count: int(kit.PhonePageCount), Scroll: &s.shelves.SidebarListScroll, MinH: minH,
-		Still: kit.MotionDisabled(s.h.Motion(), c),
-	}, func(i int, page ui.Element, scroll *ui.ScrollState) {
-		sec := base
-		sec.scrollY = scroll.Y
-		page.Padding(0, padR, 0, padL).Gap(phonePageRowGap)
-		s.renderPhonePage(c, kit.PhoneSessionPage(i), page, sec)
+		d.refreshes(at)
+		live.From(func() float32 {
+			low, keys := kit.PhoneBottomInsets(vp())
+			if keys {
+				return 0
+			}
+			return kit.PhoneDockBottomOffset(vp(), low) + kit.PhoneDockHeightFor(vp())*.65
+		}, func(high float32) { kit.RenderMobileBottomScrollEdge(kit.PhonePageCanvas(d.t.Dark, d.p), high) })
 	})
 }
 
-func (s *Controller) renderPhonePage(c *ui.Context, which kit.PhoneSessionPage, page ui.Element, sec sidebarSectionArgs) {
-	if which == kit.PhonePagePulse {
-		s.renderPhonePulse(c, sec, page, phonePageRowGap)
-		return
-	}
-	working, pinned, recents, scheduled, older, settled, _ := s.FamilyBuckets(c.Now())
-	args := sidebarSessionListsArgs{
-		baseSec: sec, pinned: pinned, recents: recents, working: working, scheduled: scheduled, older: older, settled: settled, listGap: phonePageRowGap,
-	}
-	if which == kit.PhonePageSettled {
-		s.renderPhoneSettled(c, args)
-		return
-	}
-	s.renderPhoneAllSessionLists(c, args)
+// phoneAll is the page with every chat, by its shelves.
+func (d *pen) phoneAll() {
+	ctl := d.ctl
+	live.From(func() bool { return len(ctl.list.sections) == 0 }, func(none bool) {
+		if !none {
+			d.sections(func(shelf) bool { return true })
+			return
+		}
+		d.phoneEmpty(d.tx.AgentNoSessionsHint(), live.Of(func() string {
+			if len(ctl.h.IndexProjects()) == 0 && !ctl.h.HasRemoteHosts() {
+				return d.tx.AgentNoProjectsHint()
+			}
+			return d.tx.MobileFilterAllEmptyDesc()
+		}), 280)
+	})
 }
 
-// renderPhoneSettled lists what is done, newest first.
-func (s *Controller) renderPhoneSettled(c *ui.Context, args sidebarSessionListsArgs) {
-	sec := args.baseSec
-	if len(args.settled) == 0 {
-		s.renderPhoneSessionEmptyState(c, sec, "settled", sec.tx.AgentSettledEmpty(), sec.tx.MobileFilterSettledEmptyDesc())
-		return
+// phoneSettled is the page of what is done, newest first.
+func (d *pen) phoneSettled() {
+	ctl := d.ctl
+	live.From(func() bool { return len(ctl.list.settled) == 0 }, func(none bool) {
+		if none {
+			d.phoneEmpty(d.tx.AgentSettledEmpty(), live.Just(d.tx.MobileFilterSettledEmptyDesc()), 280)
+			return
+		}
+		d.rows(sectionID{shelf: shelfSettled}, phoneRowGap, live.Of(func() []SessionFamily { return ctl.list.settled }))
+	})
+}
+
+// phoneEmpty says that a page has nothing to show, and why.
+func (d *pen) phoneEmpty(title string, why func() string, room float32) ui.Element {
+	return ui.Column().Style(wide, s.Grow(1), s.MinHeight(240), centre, s.Padding(24), s.Gap(10)).Children(func() {
+		kit.RenderEmptyMark(d.p)
+		ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(d.p.Text), s.TextAlign(s.Center))
+		ui.Text(why).Style(s.FontSize(kit.FontBody), s.TextColor(d.p.Muted), s.TextAlign(s.Center), s.MaxWidth(room))
+	})
+}
+
+// pulsePart is a part of Pulse, in the order they stand.
+type pulsePart uint8
+
+const (
+	pulseWaiting pulsePart = iota
+	pulseScreens
+	pulseBots
+	pulseLook
+	pulseRecent
+	pulseRunning
+	pulseParts
+)
+
+// pulseShown is what Pulse shows.
+type pulseShown struct {
+	phonePulse
+	screens, bots, botsWaiting int
+}
+
+func (ctl *Controller) pulseShown() pulseShown {
+	now := pulseShown{phonePulse: *ctl.phonePulse(), screens: ctl.h.PulseScreens()}
+	now.bots, now.botsWaiting = ctl.h.PulseBots()
+	return now
+}
+
+// n counts what a part holds.
+func (now *pulseShown) n(part pulsePart) int {
+	switch part {
+	case pulseWaiting:
+		return len(now.cards) + len(now.waiting)
+	case pulseScreens:
+		return now.screens
+	case pulseBots:
+		return now.bots
 	}
-	const rowGap = float32(6)
-	kit.HoldSelection(c, ui.Column(c.Key("sidebar-settled-page")).Gap(rowGap).MinWidth(0).Shrink(0), func() {
-		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
-			t: sec.t, p: sec.p, tx: sec.tx, families: args.settled, keyPrefix: "settled-sess-", compact: true, previews: sec.previews,
-			scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: sec.sectionY, rowGap: rowGap, drag: sec.drag,
+	return len(now.rows(part))
+}
+
+// rows are the chats of a part.
+func (now *pulseShown) rows(part pulsePart) []SessionFamily {
+	switch part {
+	case pulseWaiting:
+		return now.waiting
+	case pulseLook:
+		return now.look
+	case pulseRecent:
+		return now.recent
+	case pulseRunning:
+		return now.running
+	}
+	return nil
+}
+
+// pulse is the page of what is going on: what waits for the user first.
+func (d *pen) pulse() {
+	ctl := d.ctl
+	live.Sync(func() {
+		if until := ctl.phonePulse().until; !until.IsZero() {
+			live.Again(until.Sub(ui.Current().Now()))
+		}
+	})
+	shown := live.Memo(ctl.pulseShown)
+	parts := func() (parts []pulsePart) {
+		now := shown()
+		for part := range pulseParts {
+			if now.n(part) > 0 {
+				parts = append(parts, part)
+			}
+		}
+		return parts
+	}
+	live.Show(func() bool { return len(parts()) > 0 }, func() {
+		ui.Column().Style(s.MinWidth(0), stays, s.Gap(12)).Children(func() {
+			live.Each(parts, func(part pulsePart) pulsePart { return part }, func(part pulsePart, _ func() pulsePart) { d.pulsePart(part, shown) })
+		})
+	}, func() {
+		d.phoneEmpty(d.tx.MobilePulseEmptyTitle(), live.Just(d.tx.MobilePulseEmptyDesc()), 232).Children(func() {
+			all := d.tx.SidebarShowAllSessions()
+			ui.ButtonBase().Label(all).Style(
+				s.MinHeight(kit.MinTouchTarget), s.Padding(0, 18), s.Radius(12), centre, s.MarginTop(6),
+				s.Background(d.p.Accent.Alpha(.12)), s.Pressed(s.Background(d.p.Accent.Alpha(.20))),
+			).OnClick(tapped(func() { ctl.search.PhonePage = kit.PhonePageAll })).Children(func() {
+				d.line(all, kit.FontBody, kit.WeightStrong, d.p.Accent)
+			})
 		})
 	})
 }
 
-func (s *Controller) renderPhonePageTabs(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, padL, padR float32) {
-	still := kit.MotionDisabled(s.h.Motion(), c)
-	s.shelves.phonePager.Tabs(c, kit.PhonePageTabs{
-		Key: "phone-session-tabs", Theme: t, Pal: p, Page: int(s.search.PhonePage), Scroll: &s.shelves.SidebarListScroll,
-		Tabs:  []kit.PhonePageTab{{Label: tx.MobileTabPulse(), Badge: s.PhoneWaiting(c)}, {Label: tx.MobileFilterAll()}, {Label: tx.SidebarSettledShelf()}},
-		Left:  padL,
-		Right: padR, Desktop: s.h.IsDesktopPlatform(), Glass: s.h.Material() == 0, Still: still,
-		ToTop: func() { s.scrollListToTop(still) },
+func (d *pen) pulsePart(part pulsePart, shown func() pulseShown) {
+	ctl, tx := d.ctl, d.tx
+	n := func() int { now := shown(); return now.n(part) }
+	title, tone, of := tx.MobilePulseHeading(), d.states.Pending, shelfWaiting
+	var cards func(p kit.Palette)
+	switch part {
+	case pulseWaiting:
+		cards = func(p kit.Palette) {
+			live.Show(func() bool { return len(shown().cards) > 0 }, func() { ctl.h.RenderPulseApprovals(p) })
+		}
+	case pulseScreens:
+		title, tone, cards = tx.RemoteDesktopResidentSection(), d.p.Accent, ctl.h.RenderPulseScreens
+	case pulseBots:
+		title, tone, cards = tx.MobilePulseBotsHeading(), d.states.Completed, ctl.h.RenderPulseBots
+	case pulseLook:
+		title, tone, of = tx.MobilePulseLookHeading(), d.states.Completed, shelfAttention
+	case pulseRecent:
+		title, tone, of = tx.SidebarRecentlyReadShelf(), d.p.Muted, shelfRecents
+	case pulseRunning:
+		title, tone, of = tx.SidebarWorkingShelf(), d.states.Running, shelfRunning
+	}
+	waits := func() bool { return part == pulseBots && shown().botsWaiting > 0 }
+	ui.Column().Style(s.MinWidth(0), stays, s.Gap(phoneRowGap)).Children(func() {
+		ui.Row().Style(wide, s.Height(24), stays, s.Padding(0, 2), s.Gap(6)).Children(func() {
+			d.line(title, kit.FontBody, kit.WeightStrong, d.p.Muted).Style(takes)
+			pill := ui.Row().Style(s.Height(20), s.Padding(0, 7), s.Radius(10), centre, s.Background(tone.Alpha(.12)), s.TextColor(tone))
+			pill.Style(s.When(waits, s.Background(d.states.Pending.Alpha(.12)), s.TextColor(d.states.Pending)))
+			pill.Children(func() { d.count(n, kit.FontCaption, kit.WeightStrong, s.Color{}) })
+		})
+		if cards != nil {
+			cards(d.p)
+		}
+		live.Show(func() bool { now := shown(); return len(now.rows(part)) > 0 }, func() {
+			d.rows(sectionID{shelf: of}, phoneRowGap, func() []SessionFamily { now := shown(); return now.rows(part) })
+		})
 	})
 }
 
-func (s *Controller) scrollListToTop(still bool) {
-	scroll := &s.shelves.SidebarListScroll
-	switch {
-	case scroll.Y <= 1:
-	case still:
-		scroll.Y = 0
-	default:
-		scroll.ScrollTo(0, 0, kit.ScrollGlideAnim(s.h.Motion()))
-	}
-}
-
-func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
-	base := args.baseSec
-	activeSessionID := base.activeSessionID
-	const rowGap float32 = 6
-	hdrH := s.sidebarShelfHeaderHeight()
-	curY := base.sectionY
-	rendered := false
-
-	if len(args.pinned) > 0 {
-		sec := base
-		sec.families, sec.sectionY = args.pinned, curY
-		s.renderAgentPinnedShelf(c, sec)
-		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, false, args.pinned, rowGap, activeSessionID) + args.listGap
-		rendered = true
-	}
-	if len(args.recents) > 0 {
-		sec := base
-		sec.families, sec.sectionY = args.recents, curY
-		s.renderAgentRecentsShelf(c, sec)
-		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, false, args.recents, rowGap, activeSessionID) + args.listGap
-		rendered = true
-	}
-
-	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
-	if len(args.working) > 0 {
-		sec := base
-		sec.families, sec.sectionY = args.working, curY
-		s.renderAgentWorkingDrawer(c, sec)
-		curY += 4 + drawerHdrH + args.listGap
-		if s.shelves.WorkingExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, false, args.working, 2, activeSessionID)
-		}
-		rendered = true
-	} else {
-		s.shelves.WorkingExpanded = false
-	}
-	if len(args.scheduled) > 0 {
-		sec := base
-		sec.families, sec.sectionY = args.scheduled, curY
-		s.renderAgentScheduledDrawer(c, sec)
-		curY += 4 + drawerHdrH + args.listGap
-		if s.shelves.ScheduledExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, false, args.scheduled, 2, activeSessionID)
-		}
-		rendered = true
-	} else {
-		s.shelves.ScheduledExpanded = false
-	}
-	if len(args.older) > 0 {
-		sec := base
-		sec.families, sec.sectionY = args.older, curY
-		s.renderAgentOlderDrawer(c, sec)
-		curY += 4 + drawerHdrH + args.listGap
-		if s.shelves.OlderExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, false, args.older, 2, activeSessionID)
-		}
-		rendered = true
-	} else {
-		s.shelves.OlderExpanded = false
-	}
-	if len(args.settled) > 0 || s.shelves.SettledExpanded {
-		sec := base
-		sec.families, sec.sectionY = args.settled, curY
-		s.renderAgentSettledDrawer(c, sec)
-		rendered = true
-	}
-
-	if !rendered {
-		tx := base.tx
-		if len(s.h.IndexProjects()) == 0 && !s.h.HasRemoteHosts() {
-			s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.AgentNoProjectsHint())
-			return
-		}
-		s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.MobileFilterAllEmptyDesc())
-	}
-}
-
-func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSectionArgs, name, title, desc string) {
-	p, key := sec.p, "sidebar-empty-"+name
-	ui.Column(c.Key(key)).FillWidth().Grow(1).MinHeight(240).Center().Padding(24, 24).Gap(10).Children(func() {
-		kit.RenderEmptyMark(c, p)
-		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
-		ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(280)
-	})
-}
-
-// PhoneFilterItem is the button in the top bar that says whose sessions the
-// tab lists.
-func (s *Controller) PhoneFilterItem(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem {
-	tx := s.h.Tx(c)
-	label, on := s.filterLabel(tx)
+// PhoneFilterItem is the button in the top bar that says whose chats the tab
+// lists.
+func (ctl *Controller) PhoneFilterItem(p kit.Palette) kit.PhoneTopBarUtilityItem {
+	d := ctl.pen(p)
 	return kit.PhoneTopBarUtilityItem{
-		Key: "sidebar-project-filter", Label: label, Icon: kit.AgentListFilterIcon, Active: on, Busy: false,
-		OnClick: func() { s.toggleProjectFilter(c) },
-		Attach: func(btn ui.Element) {
-			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: kit.AgentChatTones(s.h.Material(), t, p), tx: tx}, btn, btn)
-		},
+		Key: "sidebar-project-filter", Icon: kit.AgentListFilterIcon, OnClick: ctl.toggleProjectFilter,
+		Label:  func() string { label, _ := ctl.filterLabel(d.tx); return label },
+		Active: func() bool { _, on := ctl.filterLabel(d.tx); return on },
+		Attach: func(btn ui.Element) { d.projectFilter(btn, btn) },
 	}
 }
 
-// RenderPhoneFilterScope names what the filter leaves, beside the title, and
-// ends the filter when pressed. Without a filter it draws nothing.
-func (s *Controller) RenderPhoneFilterScope(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	s.renderSidebarFilterScopeChip(c, p, kit.AgentSidebarTextTones(t, p), s.h.Tx(c), s.h.ScopedFilterProjects())
-}
-
-func (s *Controller) searching() bool {
-	return !s.h.UsesPhoneSessionRoot() && strings.TrimSpace(*s.searchQuery) != ""
-}
+// RenderPhoneFilterScope names what the filter leaves, beside the title, and ends
+// the filter when pressed. Without a filter it draws nothing.
+func (ctl *Controller) RenderPhoneFilterScope(p kit.Palette) { ctl.pen(p).scopeChip() }

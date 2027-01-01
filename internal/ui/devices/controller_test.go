@@ -12,12 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 type stubRemoteHostStore struct {
@@ -25,17 +27,9 @@ type stubRemoteHostStore struct {
 	hosts      []kongproto.HostRecord
 }
 
-func (s *stubRemoteHostStore) ListHosts(context.Context) (kongproto.HostsListOutput, error) {
-	return kongproto.HostsListOutput{Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
-}
-
 func (s *stubRemoteHostStore) PutHost(_ context.Context, host kongproto.HostRecord) (kongproto.HostsPutOutput, error) {
 	s.hosts = append(s.hosts, host)
 	return kongproto.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
-}
-
-func (s *stubRemoteHostStore) RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error) {
-	return kongproto.HostsRemoveOutput{}, nil
 }
 
 func (s *stubRemoteHostStore) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
@@ -136,10 +130,10 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 			d.RemoteHosts.Disc.DiscoverTimedOut, d.RemoteHosts.Disc.DiscoverErr)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill().Children(func() {
-			d.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			d.showSettings(p, style.Hex("#ffffff"))
 		})
 	}, 893, 900)
 	tt.Frame()
@@ -159,10 +153,10 @@ func TestControllerConfirmationAndAddDeviceSheet(t *testing.T) {
 	d.ConfirmServerAction("Stop Kong Server?", "All clients disconnect.", "Stop Server", func() {
 		called = true
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill()
-		d.RenderConfirmation(c, p)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
+		d.RenderConfirmation(p)
 	}, 640, 480)
 	if !tt.HasText("Stop Kong Server?") {
 		t.Fatalf("expected confirmation modal title, got %v", tt.Texts())
@@ -187,10 +181,10 @@ func TestControllerConfirmationAndAddDeviceSheet(t *testing.T) {
 		QR:     ui.NewBitmap(code.Image(256)),
 		ShowQR: true,
 	}
-	ttAdd := ui.NewTester(func(c *ui.Context) {
+	ttAdd := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill()
-		d.RenderAddDeviceSheet(c, p)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
+		d.RenderAddDeviceSheet(p)
 	}, 640, 720)
 	tx := h.Msg()
 	for _, want := range []string{tx.DevicesAddDeviceTitle(), accountLine(tx), tx.DevicesOnThisNetwork(), tx.DevicesNearbyHint(),
@@ -249,10 +243,10 @@ func TestRefusingComputerRowSaysItIsNotYoursYet(t *testing.T) {
 	h.remoteHosts = []kongproto.HostRecord{{ID: "game", HostID: "host:game", Label: "game"}}
 	h.remoteConns["game"] = RemoteConnInfo{Refused: true}
 	d := New(h)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill().Children(func() {
-			d.RenderRemoteHostsSettings(c, p, ui.Hex("#ffffff"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			d.RenderRemoteHostsSettings(p, style.Hex("#ffffff"))
 		})
 	}, 820, 480)
 	tx := h.Msg()
@@ -384,10 +378,10 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	h.bootstrapStore = store
 	d := New(h)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill().Children(func() {
-			d.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			d.showSettings(p, style.Hex("#ffffff"))
 		})
 	}, 420, 960)
 	tt.Frame()
@@ -408,10 +402,10 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 
 	// The list offers no computer to switch to: the phone picks one by
 	// itself (docs/specs/devices.md 3.10). Retry redials the one it has.
-	ttList := ui.NewTester(func(c *ui.Context) {
+	ttList := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill().Children(func() {
-			d.RenderRemoteHostsSettings(c, p, ui.Hex("#ffffff"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			d.RenderRemoteHostsSettings(p, style.Hex("#ffffff"))
 		})
 	}, 420, 640)
 	ttList.Frame()
@@ -434,10 +428,10 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	hEmpty.localSnap = LocalServerSnapshot{Ops: LocalServerOpsFlags{Connected: false, Connecting: false}, DraftReady: true}
 	hEmpty.bootstrapStore = emptyStore
 	dEmpty := New(hEmpty)
-	ttEmpty := ui.NewTester(func(c *ui.Context) {
+	ttEmpty := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ui.Column(c).Fill().Children(func() {
-			dEmpty.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			dEmpty.showSettings(p, style.Hex("#ffffff"))
 		})
 	}, 420, 960)
 	ttEmpty.Frame()
@@ -505,13 +499,16 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	d := New(h)
 	tx := h.Msg()
 	renderTheme := ui.LightTheme()
-	tt := ui.NewTester(func(c *ui.Context) {
-		*c.Theme() = *renderTheme
-		p := kit.Colors(c.Theme().Dark)
-		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("mobile-devices-settings-scroll")).Fill().Background(bg).Children(func() {
-			ui.Column(c).FillWidth().Padding(14, 16, 20, 16).Children(func() {
-				d.RenderDevicesSettings(c, p, card)
+	tt := ui.NewTester(func() {
+		live.From(func() *ui.Theme { return renderTheme }, func(theme *ui.Theme) {
+			c := ui.Current()
+			*c.Theme() = *theme
+			p := kit.Colors(c.Theme().Dark)
+			bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+			ui.ScrollView().Key("mobile-devices-settings-scroll").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(14, 16, 20, 16)).Children(func() {
+					d.showSettings(p, card)
+				})
 			})
 		})
 	}, 390, 1140)

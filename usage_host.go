@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
@@ -18,14 +19,11 @@ type usageHost struct {
 func (h *usageHost) UsagePrefs() *prefs.UsagePreferences { return &h.a.prefs.Usage }
 func (h *usageHost) PreferencesChanged()                 { h.a.preferencesChanged() }
 func (h *usageHost) Material() int                       { return h.a.material }
-func (h *usageHost) MotionMode() kit.MotionMode          { return kit.MotionMode(h.a.motion) }
-func (h *usageHost) MotionDisabled(c *ui.Context) bool   { return h.a.agentMotionDisabled(c) }
-func (h *usageHost) PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border ui.Color) {
+func (h *usageHost) PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border s.Color) {
 	specs := h.a.agentSurfaces(t, p)
 	return specs.PopoverBg, specs.PopoverBorder
 }
-func (h *usageHost) UsesTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *usageHost) IsDesktopPlatform() bool        { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *usageHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *usageHost) EmbeddedVisible() bool {
 	ws := h.a.wsCtrl()
 	return ws.UsesPhoneSessionRoot() && ws.NavA.PhoneOnSessionList && ws.PhoneShell.Tab == kit.PhoneTabUsage
@@ -43,40 +41,20 @@ func (h *usageHost) ActivateEmbeddedHost() bool {
 	return true
 }
 func (h *usageHost) Viewport() kit.ViewportProfile { return h.a.viewport }
-func (h *usageHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
-	if h.a.viewport.WindowW == 0 {
-		return h.a.wsCtrl().UpdateViewportProfile(c)
-	}
-	return h.a.viewport
-}
-func (h *usageHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, base)
-}
-func (h *usageHost) TouchHapticSelection(c *ui.Context)        { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *usageHost) Tx(c *ui.Context) locales.Messages         { return h.a.tx(c) }
-func (h *usageHost) Msg() locales.Messages                     { return h.a.msg() }
+func (h *usageHost) Tx() locales.Messages          { return h.a.tx() }
 func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
 	return h.a.gwMgr().FormatAppError(err)
 }
-func (h *usageHost) PaletteOpen() bool                { return h.a.chatCtrl().State.PaletteNav.PaletteOpen }
-func (h *usageHost) DismissOffset() *ui.Point         { return &h.a.auxScrolls.usageDismissOffset }
-func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.auxScrolls.usageRefresh }
-func (h *usageHost) CloseCompactSidebar()             { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
+func (h *usageHost) PaletteOpen() bool { return h.a.chatCtrl().State.PaletteNav.PaletteOpen }
+
+func (h *usageHost) CloseCompactSidebar() { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
 func (h *usageHost) ShowMainWindow() {
 	if h.a.winLifecycle.runtimeReady && h.a.win != nil && !h.a.win.IsDestroyed() {
 		h.a.win.Show()
 		h.a.win.Focus()
 	}
 }
-func (h *usageHost) MobileToggleAppearance(c *ui.Context) {
-	if c != nil && c.Theme().Dark {
-		h.a.prefs.Interface.Scheme = 1
-	} else {
-		h.a.prefs.Interface.Scheme = 2
-	}
-	h.a.preferencesChanged()
-}
+func (h *usageHost) MobileToggleAppearance() { h.a.toggleAppearance() }
 func (h *usageHost) OpenSettings() {
 	h.a.openSettings()
 }
@@ -90,25 +68,6 @@ func (h *usageHost) OpenInternalBrowserURL(serverID, rawURL string) {
 }
 func (h *usageHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
 func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
-
-func (h *usageHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-
-func (h *usageHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet:         opts.Sheet,
-		BorderColor:   opts.BorderColor,
-		DesktopRadius: opts.DesktopRadius,
-		TopPad:        opts.TopPad,
-		HorizPad:      opts.HorizPad,
-		BottomPad:     opts.BottomPad,
-	})
-}
-
-func (h *usageHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
 
 func (h *usageHost) AllHostIDs() []string {
 	ids := []string{localServerID}

@@ -3,10 +3,12 @@ package settings
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
 // botKeysState is what the user does with the API keys bots use in commands.
@@ -23,115 +25,109 @@ type botKeyForm struct {
 }
 
 // renderBotKeys lists the API keys on a computer, by name.
-func (s *Controller) renderBotKeys(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, target string) {
-	st := &s.Bots.Keys
-	b := s.host.Bots()
-	kit.SettingsHeadingRow(c, p, tx.BotsKeys(), func() {
-		ui.Box(c).Grow(1)
-		kit.SettingsHeaderActionButton(c, "bots-key-add", p, tx.BotsKeyAdd()).OnClick(func() { st.form = &botKeyForm{} })
+func (s *page) renderBotKeys(p kit.Palette, card style.Color) {
+	tx, st, b := s.host.Tx(), &s.Bots.Keys, s.host.Bots()
+	kit.SettingsHeadingRow(p, tx.BotsKeys(), func() {
+		ui.Box().Style(style.Grow(1))
+		kit.SettingsHeaderActionButton("bots-key-add", p, tx.BotsKeyAdd()).OnClick(func() { st.form = &botKeyForm{} })
 	})
-	list := b.Secrets(target)
-	kit.SettingsCard(c, card, func() {
-		for i, x := range list {
-			if i > 0 {
-				kit.SettingsRule(c, p)
-			}
-			if st.form != nil && st.form.had && st.form.name == x.Name {
-				s.renderBotKeyForm(c, p, tx, target)
-				continue
-			}
-			ui.Row(c.Key("bots-key-"+x.Name)).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, x.Name).FontSize(kit.FontBody).Font(s.host.MonoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
-					if x.Description != "" {
-						ui.Text(c, x.Description).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
-					}
-				})
-				kit.SettingsButton(c, "bots-key-replace-"+x.Name, p, tx.BotsKeyReplace()).OnClick(func() {
-					st.form = &botKeyForm{name: x.Name, description: x.Description, had: true}
-				})
-				kit.SettingsIconButton(c, "bots-key-remove-"+x.Name, p, tx.BotsKeyRemove()+" "+x.Name, kit.WSTrashIcon).Tooltip(tx.BotsKeyRemove()).OnClick(func() {
-					s.host.OpenDeviceConfirmModal(tx.BotsKeyRemoveTitle(x.Name), tx.BotsKeyRemoveNote(), tx.BotsKeyRemove(), func() {
-						b.RemoveSecretAsync(target, x.Name, func(err error) {
-							if err != nil {
-								s.host.QueueToast("error", tx.BotsKeys(), s.host.FormatBotError(err))
-							}
-						})
-					})
-				})
-			})
-		}
-		if st.form != nil && !st.form.had {
-			if len(list) > 0 {
-				kit.SettingsRule(c, p)
-			}
-			s.renderBotKeyForm(c, p, tx, target)
-		} else if len(list) == 0 {
-			ui.Text(c, tx.BotsKeysEmpty()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
-		}
+	list := live.Memo(func() []agentproto.BotSecret { return b.Secrets(s.target) })
+	kit.SettingsCard(card, func() {
+		ruled(p, list, func(x agentproto.BotSecret) string { return x.Name }, func(name string, now func() agentproto.BotSecret) {
+			live.Show(func() bool { return st.form != nil && st.form.had && st.form.name == name }, func() { s.renderBotKeyForm(p) }, func() { s.renderBotKey(p, name, now) })
+		})
+		live.Show(func() bool { return st.form != nil && !st.form.had }, func() {
+			live.Show(func() bool { return len(list()) > 0 }, func() { kit.SettingsRule(p) })
+			s.renderBotKeyForm(p)
+		}, func() {
+			live.Show(func() bool { return len(list()) == 0 }, func() { emptyNote(p, tx.BotsKeysEmpty()) })
+		})
 	})
-	kit.SettingsFootnote(c, p, tx.BotsKeysNote())
+	kit.SettingsFootnote(p, tx.BotsKeysNote())
 }
 
-func (s *Controller) renderBotKeyForm(c *ui.Context, p kit.Palette, tx locales.Messages, target string) {
-	st := &s.Bots.Keys
-	f := st.form
-	save := func() {
-		name, err := agentproto.NormalizeSecretName(f.name)
-		if err != nil {
-			f.err = tx.BotsKeyNameBad()
-			return
-		}
-		if st.busy || strings.TrimSpace(f.value) == "" {
-			return
-		}
-		st.busy, f.err = true, ""
-		s.host.Bots().SaveSecretAsync(target, agentproto.BotSecretSaveInput{Name: name, Value: &f.value, Description: &f.description}, func(err error) {
-			st.busy = false
-			if err != nil {
-				f.err = s.host.FormatBotError(err)
-			} else if st.form == f {
-				st.form = nil
-			}
+func (s *page) renderBotKey(p kit.Palette, name string, now func() agentproto.BotSecret) {
+	tx, st := s.host.Tx(), &s.Bots.Keys
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(9, 0), style.Gap(10)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(name).Style(style.FontSize(kit.FontBody), style.Font(s.host.MonoFontFamily()), style.TextColor(p.Text), style.SingleLine(true))
+			kit.SomeText(func() string { return now().Description }, style.FontSize(kit.FontLabel), style.TextColor(p.Muted), style.SingleLine(true))
 		})
-	}
-	field := func(label string, content func()) {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-			content()
+		kit.SettingsButton("bots-key-replace-"+name, p, tx.BotsKeyReplace()).OnClick(func() {
+			st.form = &botKeyForm{name: name, description: now().Description, had: true}
 		})
-	}
-	ui.Column(c.Key("bots-key-form")).FillWidth().MinWidth(0).Padding(12, 0).Gap(12).Children(func() {
-		if f.had {
-			ui.Text(c, f.name).FontSize(kit.FontBody).Font(s.host.MonoFontFamily()).TextColor(p.Text)
-		} else {
-			field(tx.BotsKeyName(), func() {
-				kit.SettingsTextField(c, "bots-key-name", &f.name, tx.BotsKeyName(), "LINEAR_API_KEY", 0).FillWidth().Font(s.host.MonoFontFamily()).AutoFocus().OnChange(func() { f.err = "" })
+		kit.SettingsIconButton("bots-key-remove-"+name, p, tx.BotsKeyRemove()+" "+name, kit.WSTrashIcon).Tooltip(tx.BotsKeyRemove()).OnClick(func() {
+			s.host.OpenDeviceConfirmModal(tx.BotsKeyRemoveTitle(name), tx.BotsKeyRemoveNote(), tx.BotsKeyRemove(), func() {
+				s.host.Bots().RemoveSecretAsync(s.target, name, func(err error) {
+					if err != nil {
+						s.host.QueueToast("error", tx.BotsKeys(), s.host.FormatBotError(err))
+					}
+				})
 			})
-		}
-		field(tx.BotsKeyDescription(), func() {
-			kit.SettingsTextField(c, "bots-key-description", &f.description, tx.BotsKeyDescription(), "", 0).FillWidth()
 		})
-		field(tx.BotsKeyValue(), func() {
-			in := kit.SettingsTextField(c, "bots-key-value", &f.value, tx.BotsKeyValue(), "", 0).FillWidth().Password().OnSubmit(save)
-			if f.had {
-				in.AutoFocus()
-			}
+	})
+}
+
+func (s *page) saveBotKey(f *botKeyForm) {
+	tx, st := s.host.Tx(), &s.Bots.Keys
+	name, err := agentproto.NormalizeSecretName(f.name)
+	if err != nil {
+		f.err = tx.BotsKeyNameBad()
+		return
+	}
+	if st.busy || strings.TrimSpace(f.value) == "" {
+		return
+	}
+	st.busy, f.err = true, ""
+	s.host.Bots().SaveSecretAsync(s.target, agentproto.BotSecretSaveInput{Name: name, Value: &f.value, Description: &f.description}, func(err error) {
+		st.busy = false
+		if err != nil {
+			f.err = s.host.FormatBotError(err)
+		} else if st.form == f {
+			st.form = nil
+		}
+	})
+}
+
+// renderBotKeyForm is the form that is open.
+func (s *page) renderBotKeyForm(p kit.Palette) {
+	tx, st, mono := s.host.Tx(), &s.Bots.Keys, s.host.MonoFontFamily()
+	f := live.Which(func() *botKeyForm { return st.form })
+	if f == nil {
+		return
+	}
+	save := func() { s.saveBotKey(f) }
+	field := func(key, label, hint string, text func() *string) *ui.TextInputElement {
+		var in *ui.TextInputElement
+		labeled(p, label, func() {
+			in = kit.SettingsTextField(key, live.Field(text), label, hint, 0)
+			in.Style(style.Width(style.Fill))
 		})
-		if f.err != "" {
-			ui.Text(c, f.err).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Danger)
+		return in
+	}
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(12, 0), style.Gap(12)).Children(func() {
+		if f.had {
+			ui.Text(f.name).Style(style.FontSize(kit.FontBody), style.Font(mono), style.TextColor(p.Text))
+		} else {
+			field("bots-key-name", tx.BotsKeyName(), "LINEAR_API_KEY", func() *string { return &f.name }).OnChange(func() { f.err = "" }).Style(style.Font(mono)).AutoFocus()
 		}
-		label := tx.BotsKeySave()
-		switch {
-		case st.busy:
-			label = tx.BotsKeySaving()
-		case f.had:
-			label = tx.BotsKeyReplaceValue()
+		field("bots-key-description", tx.BotsKeyDescription(), "", func() *string { return &f.description })
+		value := field("bots-key-value", tx.BotsKeyValue(), "", func() *string { return &f.value }).Password(true).OnSubmit(save)
+		if f.had {
+			value.AutoFocus()
 		}
-		off := st.busy || strings.TrimSpace(f.value) == "" || strings.TrimSpace(f.name) == ""
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			kit.SettingsPrimaryButton(c, "bots-key-save", p, label).Disabled(off).OnClick(save)
-			kit.SettingsButton(c, "bots-key-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
+		formProblem(p, func() string { return f.err })
+		ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+			kit.SettingsPrimaryButton("bots-key-save", p, func() string {
+				switch {
+				case st.busy:
+					return tx.BotsKeySaving()
+				case f.had:
+					return tx.BotsKeyReplaceValue()
+				}
+				return tx.BotsKeySave()
+			}).Disabled(live.Of(func() bool { return st.busy || strings.TrimSpace(f.value) == "" || strings.TrimSpace(f.name) == "" })).OnClick(save)
+			kit.SettingsButton("bots-key-cancel", p, tx.BotsKeyCancel()).OnClick(func() { st.form = nil })
 		})
 	})
 }

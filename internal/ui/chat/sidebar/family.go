@@ -5,10 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 // SessionFamily aliases agentproto.SessionFamily for sidebar callers.
@@ -63,24 +61,24 @@ func familyContainsSession(fam SessionFamily, sessionID string) bool {
 	return false
 }
 
-func (s *Controller) childSortTier(sess agentproto.Session) int {
+func (ctl *Controller) childSortTier(sess agentproto.Session) int {
 	switch {
-	case s.SessionPendingCount(sess) > 0:
+	case ctl.SessionPendingCount(sess) > 0:
 		return 0
-	case s.RowWorks(sess):
+	case ctl.RowWorks(sess):
 		return 1
-	case s.RowUnread(sess):
+	case ctl.RowUnread(sess):
 		return 2
 	}
 	return 3
 }
 
-func (s *Controller) sortFamilyChildren(children []agentproto.Session) {
+func (ctl *Controller) sortFamilyChildren(children []agentproto.Session) {
 	if len(children) < 2 {
 		return
 	}
 	slices.SortStableFunc(children, func(a, b agentproto.Session) int {
-		ta, tb := s.childSortTier(a), s.childSortTier(b)
+		ta, tb := ctl.childSortTier(a), ctl.childSortTier(b)
 		if ta != tb {
 			return ta - tb
 		}
@@ -110,15 +108,15 @@ func (s *Controller) sortFamilyChildren(children []agentproto.Session) {
 	})
 }
 
-func (s *Controller) summarizeFamilyChildren(fam SessionFamily) FamilyStatusSummary {
+func (ctl *Controller) summarizeFamilyChildren(fam SessionFamily) FamilyStatusSummary {
 	summary := FamilyStatusSummary{Total: len(fam.Children)}
 	for i := range fam.Children {
 		child := fam.Children[i]
-		switch prio := s.rowPriority(child); {
+		switch prio := ctl.rowPriority(child); {
 		case prio == sidebarNeedsInput:
 			summary.Pending++
-		case s.RowWorks(child):
-			if s.sessionStalled(child) {
+		case ctl.RowWorks(child):
+			if ctl.sessionStalled(child) {
 				summary.Stalled++
 			}
 			summary.Running++
@@ -131,14 +129,14 @@ func (s *Controller) summarizeFamilyChildren(fam SessionFamily) FamilyStatusSumm
 	return summary
 }
 
-func (s *Controller) familyBucketMetrics(fam SessionFamily) familyBucketMetrics {
+func (ctl *Controller) familyBucketMetrics(fam SessionFamily) familyBucketMetrics {
 	metrics := familyBucketMetrics{bestPriority: sidebarOrdinarySession}
 	consider := func(sess agentproto.Session) {
-		prio := s.rowPriority(sess)
+		prio := ctl.rowPriority(sess)
 		metrics.bestPriority = min(metrics.bestPriority, prio)
 		metrics.hasPending = metrics.hasPending || prio == sidebarNeedsInput
-		metrics.hasUnread = metrics.hasUnread || sess.HasUnread || s.helpers(sess.ID).Unread
-		metrics.hasActiveWork = metrics.hasActiveWork || s.RowWorks(sess)
+		metrics.hasUnread = metrics.hasUnread || sess.HasUnread || ctl.helpers(sess.ID).Unread
+		metrics.hasActiveWork = metrics.hasActiveWork || ctl.RowWorks(sess)
 		metrics.maxActMs = max(metrics.maxActMs, sess.UpdatedAt, sess.CreatedAt)
 	}
 	consider(fam.Parent)
@@ -161,17 +159,17 @@ func compareInt64Desc(a, b int64) int {
 // ShelfFamilyBucketsFull sorts the rows of the list into its shelves. A row is
 // a chat of the user, the newest run of a schedule, or a chat that waits for the
 // user and works for nothing in the list. Folders are what the user put together.
-func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, scheduled, settled []SessionFamily, anyRunning bool) {
+func (ctl *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, scheduled, settled []SessionFamily, anyRunning bool) {
 	// Walk the index through pointers: a session is about 1 KB, and copying
 	// the whole index into maps and pools on every status change was most of
 	// the sidebar's garbage with a large index.
-	allSessions, rows := s.h.IndexSessions(), s.h.SessionRows()
+	allSessions, rows := ctl.h.IndexSessions(), ctl.h.SessionRows()
 	allByID := make(map[string]*agentproto.Session, len(allSessions))
 	var activePool, settledPool []*agentproto.Session
 	for i := range allSessions {
 		sess := &allSessions[i]
 		allByID[sess.ID] = sess
-		if !rows.Has(sess) || s.h.IsUntouchedEmptySession(*sess) || !s.h.IsSessionInScope(*sess) {
+		if !rows.Has(sess) || ctl.h.IsUntouchedEmptySession(*sess) || !ctl.h.IsSessionInScope(*sess) {
 			continue
 		}
 		if sess.SettledAt != nil {
@@ -181,8 +179,8 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 		activePool = append(activePool, sess)
 	}
 
-	s.noteRooms()
-	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, s.h.SidebarSessionGroups(), true)
+	ctl.noteRooms()
+	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, ctl.h.SidebarSessionGroups(), true)
 	// Settled sessions are history entries, not working folders. Show each one as a
 	// standalone row so completed families never keep a folder toggle in the sidebar.
 	settled = make([]SessionFamily, 0, len(settledPool))
@@ -200,8 +198,8 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	shelves := make([]uint8, len(activeFamilies))
 	var shelfCounts [4]int
 	for i := range activeFamilies {
-		s.sortFamilyChildren(activeFamilies[i].Children)
-		m := s.familyBucketMetrics(activeFamilies[i])
+		ctl.sortFamilyChildren(activeFamilies[i].Children)
+		m := ctl.familyBucketMetrics(activeFamilies[i])
 		metricsByRoot[activeFamilies[i].Parent.ID] = m
 		anyRunning = anyRunning || m.hasActiveWork
 		shelf := uint8(shelfRecents)
@@ -233,8 +231,8 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 		}
 	}
 	for i := range settled {
-		s.sortFamilyChildren(settled[i].Children)
-		metricsByRoot[settled[i].Parent.ID] = s.familyBucketMetrics(settled[i])
+		ctl.sortFamilyChildren(settled[i].Children)
+		metricsByRoot[settled[i].Parent.ID] = ctl.familyBucketMetrics(settled[i])
 	}
 
 	slices.SortStableFunc(working, func(a, b SessionFamily) int {
@@ -318,11 +316,11 @@ func standsForSchedule(sess *agentproto.Session) bool {
 }
 
 // SplitRecentsFamiliesByAge splits idle, read, >24h-old families into the Older drawer.
-func (s *Controller) SplitRecentsFamiliesByAge(now time.Time, recents []SessionFamily) (recent, older []SessionFamily) {
+func (ctl *Controller) SplitRecentsFamiliesByAge(now time.Time, recents []SessionFamily) (recent, older []SessionFamily) {
 	isOlder := make([]bool, len(recents))
 	olderCount := 0
 	for i := range recents {
-		m := s.familyBucketMetrics(recents[i])
+		m := ctl.familyBucketMetrics(recents[i])
 		if m.maxActMs > 0 && !m.hasPending && !m.hasUnread && now.Sub(time.UnixMilli(m.maxActMs)) >= 24*time.Hour {
 			isOlder[i] = true
 			olderCount++
@@ -363,8 +361,8 @@ type liftedFamilyKey struct {
 // KeepActiveSidebarRecentFamilies then returns a surfaced family to its
 // earlier Recents position, if it had one. The inputs are cached buckets and
 // are left untouched.
-func (s *Controller) KeepActiveFamilyOutOfFoldedDrawers(activeID string, working, recents, older []SessionFamily) ([]SessionFamily, []SessionFamily, []SessionFamily) {
-	sh := s.shelves
+func (ctl *Controller) KeepActiveFamilyOutOfFoldedDrawers(activeID string, working, recents, older []SessionFamily) ([]SessionFamily, []SessionFamily, []SessionFamily) {
+	sh := ctl.shelves
 	if activeID == "" {
 		sh.LiftedFamilyID = ""
 		return working, recents, older
@@ -425,26 +423,26 @@ func (s *Controller) KeepActiveFamilyOutOfFoldedDrawers(activeID string, working
 }
 
 // KeepActiveSidebarRecentFamilies keeps the active family anchored in place while still in Recents.
-func (s *Controller) KeepActiveSidebarRecentFamilies(activeID string, recents []SessionFamily) []SessionFamily {
+func (ctl *Controller) KeepActiveSidebarRecentFamilies(activeID string, recents []SessionFamily) []SessionFamily {
 	if activeID == "" {
-		s.shelves.SidebarRecentSessionID = ""
+		ctl.shelves.SidebarRecentSessionID = ""
 		return recents
 	}
 	recentIndex := slices.IndexFunc(recents, func(fam SessionFamily) bool {
 		return familyContainsSession(fam, activeID)
 	})
 	if recentIndex < 0 {
-		s.shelves.SidebarRecentSessionID = ""
+		ctl.shelves.SidebarRecentSessionID = ""
 		return recents
 	}
 	famID := recents[recentIndex].Parent.ID
-	if s.shelves.SidebarRecentSessionID != famID && !familyContainsSession(recents[recentIndex], s.shelves.SidebarRecentSessionID) {
-		s.shelves.SidebarRecentSessionID = famID
-		s.shelves.SidebarRecentPosition = recentIndex
+	if ctl.shelves.SidebarRecentSessionID != famID && !familyContainsSession(recents[recentIndex], ctl.shelves.SidebarRecentSessionID) {
+		ctl.shelves.SidebarRecentSessionID = famID
+		ctl.shelves.SidebarRecentPosition = recentIndex
 		return recents
 	}
-	s.shelves.SidebarRecentSessionID = famID
-	if position := s.shelves.SidebarRecentPosition; position != recentIndex {
+	ctl.shelves.SidebarRecentSessionID = famID
+	if position := ctl.shelves.SidebarRecentPosition; position != recentIndex {
 		cloned := slices.Clone(recents)
 		fam := cloned[recentIndex]
 		cloned = slices.Delete(cloned, recentIndex, recentIndex+1)
@@ -454,247 +452,17 @@ func (s *Controller) KeepActiveSidebarRecentFamilies(activeID string, recents []
 }
 
 // isFamilyExpanded reports whether a folder is open. It opens by itself only for
-// the open chat, for one that waits for the user, and where the list shows only
-// what a filter asks for.
-func (s *Controller) isFamilyExpanded(fam SessionFamily, activeSessionID string) bool {
+// the open chat (openFolderOfChat), for one that waits for the user, and where the
+// list shows only what a filter asks for.
+func (ctl *Controller) isFamilyExpanded(fam *SessionFamily) bool {
 	if len(fam.Children) == 0 {
 		return false
 	}
-	activeIsChild := slices.ContainsFunc(fam.Children, func(child agentproto.Session) bool { return child.ID == activeSessionID })
-	if activeIsChild && s.shelves.LastAutoExpandedChildID != activeSessionID {
-		s.shelves.LastAutoExpandedChildID = activeSessionID
-		if s.shelves.FamilyExpanded == nil {
-			s.shelves.FamilyExpanded = make(map[string]bool)
-		}
-		s.shelves.FamilyExpanded[fam.Parent.ID] = true
-		return true
-	}
-	if expanded, ok := s.shelves.FamilyExpanded[fam.Parent.ID]; ok {
+	if expanded, ok := ctl.shelves.FamilyExpanded[fam.Parent.ID]; ok {
 		return expanded
 	}
-	if t := s.shelves.Triage; activeIsChild || t.HideIdle || t.Filter != DesktopFilterAll {
+	if t := ctl.shelves.Triage; t.HideIdle || t.Filter != DesktopFilterAll {
 		return true
 	}
-	return slices.ContainsFunc(fam.Children, func(child agentproto.Session) bool { return s.SessionPendingCount(child) > 0 })
-}
-
-func (s *Controller) sidebarFamilyBarHeight(c *ui.Context, compact bool) float32 {
-	phoneRoot := s.h.UsesPhoneSessionRoot()
-	if compact {
-		if phoneRoot {
-			return 28
-		}
-		return kit.WorkspaceControlSize(c, 22)
-	}
-	if phoneRoot {
-		return 32
-	}
-	return 24
-}
-
-func (s *Controller) familyCardMetricsForDensity(c *ui.Context, density sidebarRowDensity) (cardPad, childTopPad, childGap, barH, rowH float32) {
-	phoneRoot := s.h.UsesPhoneSessionRoot()
-	compact := density != rowDensityFull
-	cardPad = 2
-	childTopPad = 2
-	childGap = 2
-	if phoneRoot {
-		cardPad = 4
-		childTopPad = 4
-		childGap = 4
-	}
-	if compact {
-		childGap = 1
-	}
-	barH = s.sidebarFamilyBarHeight(c, compact)
-	rowH = s.sidebarSessionRowHeightForDensity(c, density)
-	return cardPad, childTopPad, childGap, barH, rowH
-}
-
-func (s *Controller) estimateFamilyHeightWithDensity(c *ui.Context, density sidebarRowDensity, fam SessionFamily, activeSessionID string) float32 {
-	rowH := s.sidebarSessionRowHeightForDensity(c, density)
-	if len(fam.Children) == 0 {
-		return rowH
-	}
-	cardPad, childTopPad, childGap, barH, childRowH := s.familyCardMetricsForDensity(c, density)
-	h := 2*cardPad + rowH + 2 + barH
-	if s.isFamilyExpanded(fam, activeSessionID) {
-		n := len(fam.Children)
-		h += childTopPad + float32(n)*childRowH + float32(n-1)*childGap
-	}
-	return h
-}
-
-func (s *Controller) sectionFamiliesHeight(c *ui.Context, compact bool, families []SessionFamily, rowGap float32, activeSessionID string) float32 {
-	density := s.activeRowDensity()
-	if compact {
-		density = rowDensityCompactSettled
-	}
-	return s.sectionFamiliesHeightForDensity(c, density, families, rowGap, activeSessionID)
-}
-
-func (s *Controller) sectionFamiliesHeightForDensity(c *ui.Context, density sidebarRowDensity, families []SessionFamily, rowGap float32, activeSessionID string) float32 {
-	if len(families) == 0 {
-		return 0
-	}
-	var total float32
-	for i := range families {
-		if i > 0 {
-			total += rowGap
-		}
-		total += s.estimateFamilyHeightWithDensity(c, density, families[i], activeSessionID)
-	}
-	return total
-}
-
-type agentSidebarFamilyRowsArgs struct {
-	t               *ui.Theme
-	p               kit.Palette
-	tx              locales.Messages
-	families        []SessionFamily
-	activeSessionID string
-	keyPrefix       string
-	previews        *sidebarPreviewRequests
-	scrollY         float32
-	viewH           float32
-	rowsTopY        float32
-	rowGap          float32
-	compact         bool
-	hideProjectMeta bool
-	trackRecentPos  bool
-	drag            *sidebarDragFrame
-}
-
-func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRowsArgs, fam SessionFamily, recentPos int) {
-	if len(fam.Children) == 0 {
-		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
-			t:               args.t,
-			p:               args.p,
-			tx:              args.tx,
-			sess:            fam.Parent,
-			active:          fam.Parent.ID == args.activeSessionID,
-			keyPrefix:       args.keyPrefix,
-			recentPosition:  recentPos,
-			previews:        args.previews,
-			rowRole:         rowStandalone,
-			drag:            args.drag,
-			hideProjectMeta: args.hideProjectMeta,
-		})
-		return
-	}
-	s.renderAgentSessionFamilyCard(c, agentSidebarFamilyCardSpec{
-		t:               args.t,
-		p:               args.p,
-		tx:              args.tx,
-		fam:             fam,
-		activeSessionID: args.activeSessionID,
-		keyPrefix:       args.keyPrefix,
-		compact:         args.compact,
-		hideProjectMeta: args.hideProjectMeta,
-		recentPosition:  recentPos,
-		previews:        args.previews,
-		drag:            args.drag,
-	})
-}
-
-func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSidebarFamilyRowsArgs) {
-	n := len(args.families)
-	if n == 0 {
-		return
-	}
-	touchUI := s.h.UseTouchUI(c)
-	virtThresh := 20
-	if touchUI {
-		virtThresh = 10
-	}
-	canVirtualize := n > virtThresh && args.viewH > 0 && s.shelves.Drag.SessionID == ""
-	if canVirtualize && s.search.RenamingSessionID != "" {
-		for i := range args.families {
-			if familyContainsSession(args.families[i], s.search.RenamingSessionID) {
-				canVirtualize = false
-				break
-			}
-		}
-	}
-	if !canVirtualize {
-		for i := range args.families {
-			pos := -1
-			if args.trackRecentPos {
-				pos = i
-			}
-			s.renderFamilySlot(c, args, args.families[i], pos)
-		}
-		return
-	}
-
-	if cap(s.shelves.virtTopsBuf) < n {
-		s.shelves.virtTopsBuf = make([]float32, n)
-	}
-	if cap(s.shelves.virtHeightsBuf) < n {
-		s.shelves.virtHeightsBuf = make([]float32, n)
-	}
-	tops := s.shelves.virtTopsBuf[:n]
-	heights := s.shelves.virtHeightsBuf[:n]
-	density := s.activeRowDensity()
-	if args.compact {
-		density = rowDensityCompactSettled
-	}
-	var cur float32
-	for i := range args.families {
-		if i > 0 {
-			cur += args.rowGap
-		}
-		tops[i] = cur
-		heights[i] = s.estimateFamilyHeightWithDensity(c, density, args.families[i], args.activeSessionID)
-		cur += heights[i]
-	}
-	totalH := cur
-	overscan := max(float32(280), args.viewH*0.55)
-	if touchUI {
-		overscan = max(float32(140), args.viewH*0.25)
-	}
-	relTop := args.scrollY - args.rowsTopY - overscan
-	relBot := args.scrollY + args.viewH - args.rowsTopY + overscan
-	if relBot <= 0 || relTop >= totalH {
-		if totalH > 0 {
-			ui.Box(c.Key(args.keyPrefix + "vpad-all")).FillWidth().Height(totalH).Shrink(0)
-		}
-		return
-	}
-	first := 0
-	for first < n && tops[first]+heights[first] < relTop {
-		first++
-	}
-	last := first
-	for last < n && tops[last] <= relBot {
-		last++
-	}
-	if first >= last {
-		if totalH > 0 {
-			ui.Box(c.Key(args.keyPrefix + "vpad-all")).FillWidth().Height(totalH).Shrink(0)
-		}
-		return
-	}
-	var topH float32
-	if first > 0 {
-		topH = max(0, tops[first]-args.rowGap)
-	}
-	var botH float32
-	if last < n {
-		lastEnd := tops[last-1] + heights[last-1]
-		botH = max(0, totalH-lastEnd-args.rowGap)
-	}
-	if topH > 0 {
-		ui.Box(c.Key(args.keyPrefix + "vpad-top")).FillWidth().Height(topH).Shrink(0)
-	}
-	for i := first; i < last; i++ {
-		pos := -1
-		if args.trackRecentPos {
-			pos = i
-		}
-		s.renderFamilySlot(c, args, args.families[i], pos)
-	}
-	if botH > 0 {
-		ui.Box(c.Key(args.keyPrefix + "vpad-bot")).FillWidth().Height(botH).Shrink(0)
-	}
+	return slices.ContainsFunc(fam.Children, func(child agentproto.Session) bool { return ctl.SessionPendingCount(child) > 0 })
 }

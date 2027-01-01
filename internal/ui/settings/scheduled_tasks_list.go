@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
-	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -62,8 +64,10 @@ func (t listedTask) key() string { return t.sid + ":" + t.ID }
 type scheduleList struct {
 	shown    []string // the computers
 	projects []agentproto.Project
-	groups   [scheduleGroups][]listedTask
-	notes    []scheduleNote
+	// filter is the project it is narrowed down to, if any.
+	filter string
+	groups [scheduleGroups][]listedTask
+	notes  []scheduleNote
 	// empty is set when none of the computers has a task, and all of them said so.
 	empty bool
 }
@@ -74,18 +78,14 @@ type scheduleNote struct {
 	failed, loading bool
 }
 
-// readScheduleList puts the list together, and reads what the app does not have.
-func (s *Controller) readScheduleList(tx locales.Messages, now time.Time) scheduleList {
-	st := &s.SchedTasks
-	l := scheduleList{shown: s.scheduledTasksShown()}
+// scheduleList puts the list together from what the app has.
+func (s *Controller) scheduleList(tx locales.Messages, now time.Time) scheduleList {
+	l := scheduleList{shown: s.scheduledTasksShown(), filter: s.SchedTasks.FilterProjectID}
 	reachable := s.host.ScheduledTasksServerIDs()
 	var all []listedTask
 	loading := false
 	for _, sid := range l.shown {
 		list := s.host.ScheduledTasksSnapshot(sid)
-		if !list.Loaded && !list.Loading && list.Err == "" {
-			s.host.RefreshScheduledTasksAsync(sid)
-		}
 		name := ""
 		if len(l.shown) > 1 {
 			name = s.SettingsTargetLabel(tx, sid) + " · "
@@ -114,11 +114,11 @@ func (s *Controller) readScheduleList(tx locales.Messages, now time.Time) schedu
 			l.projects = append(l.projects, proj)
 		}
 	}
-	if !loading && !slices.ContainsFunc(l.projects, func(proj agentproto.Project) bool { return proj.ID == st.FilterProjectID }) {
-		st.FilterProjectID = ""
+	if !loading && !slices.ContainsFunc(l.projects, func(proj agentproto.Project) bool { return proj.ID == l.filter }) {
+		l.filter = ""
 	}
 	for _, t := range all {
-		if st.FilterProjectID == "" || s.scheduleProjectID(t) == st.FilterProjectID {
+		if l.filter == "" || s.scheduleProjectID(t) == l.filter {
 			g := scheduleGroupOf(t.ScheduledTask, now)
 			l.groups[g] = append(l.groups[g], t)
 		}
@@ -134,6 +134,18 @@ func (s *Controller) readScheduleList(tx locales.Messages, now time.Time) schedu
 	return l
 }
 
+// followSchedules reads the lists that show and are not here yet, and opens the
+// task that waited for its list.
+func (s *Controller) followSchedules(l scheduleList) {
+	for _, sid := range l.shown {
+		if list := s.host.ScheduledTasksSnapshot(sid); !list.Loaded && !list.Loading && list.Err == "" {
+			s.host.RefreshScheduledTasksAsync(sid)
+		}
+	}
+	s.SchedTasks.FilterProjectID = l.filter
+	s.openAwaitedScheduledTask()
+}
+
 // scheduleMoment is a time to sort by. A task without one comes last among those
 // that wait for theirs.
 func scheduleMoment(iso string) time.Time {
@@ -145,16 +157,17 @@ func (s *Controller) scheduleProjectID(t listedTask) string {
 	return s.host.ScheduledTaskEntityID(t.sid, t.ProjectHost, t.ProjectID)
 }
 
-// schedulePen draws the list for one frame.
+// schedulePen draws the list, and the windows over it.
 type schedulePen struct {
 	s                   *Controller
 	p                   kit.Palette
 	tx                  locales.Messages
-	now                 time.Time
-	secondary, tertiary ui.Color
+	secondary, tertiary style.Color
+	// now goes on by the minute.
+	now func() time.Time
+	// list is what shows. A window has none.
+	list func() scheduleList
 	scheduleColumns
-	// named has the rows say which computer keeps the task.
-	named bool
 	// inset is the room beside the rows.
 	inset float32
 }
@@ -173,97 +186,141 @@ func scheduleColumnsFor(width float32) scheduleColumns {
 	return scheduleColumns{}
 }
 
-func (s *Controller) schedulePen(c *ui.Context, p kit.Palette, l scheduleList, now time.Time) *schedulePen {
-	d := &schedulePen{s: s, p: p, tx: s.host.Tx(c), now: now, named: len(l.shown) > 1, inset: 16}
-	d.secondary, d.tertiary = s.host.AgentChatTones(c.Theme(), p)
+func (s *Controller) schedulePen(p kit.Palette) *schedulePen {
+	d := &schedulePen{s: s, p: p, tx: s.host.Tx(), inset: 16}
+	d.secondary, d.tertiary = s.host.AgentChatTones(kit.Theme(), p)
 	return d
 }
 
-func (d *schedulePen) text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, s).FontSize(size).FontWeight(weight).TextColor(col).SingleLine().Ellipsis("…")
+// listPen is the pen of the list, which it keeps up to date.
+func (s *Controller) listPen(p kit.Palette) *schedulePen {
+	d := s.schedulePen(p)
+	d.now = scheduleClock(s.scheduleNear)
+	d.list = live.Memo(func() scheduleList { return s.scheduleList(d.tx, d.now()) })
+	live.Sync(func() { s.followSchedules(d.list()) })
+	return d
+}
+
+// scheduleNear reports whether a task that shows has a time that reads
+// differently by the minute.
+func (s *Controller) scheduleNear(now time.Time) bool {
+	for _, sid := range s.scheduledTasksShown() {
+		for _, t := range s.host.ScheduledTasksSnapshot(sid).Tasks {
+			for _, iso := range []string{t.NextRunAt, t.LastRunAt} {
+				if at, ok := agentproto.ParseScheduledISO(iso); ok && at.Sub(now).Abs() < time.Hour+time.Minute {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// scheduleClock tells the time as it was when the minute began, or the hour
+// while there is nothing near.
+func scheduleClock(near func(now time.Time) bool) func() time.Time {
+	c := ui.Current()
+	now := ui.NewSignal(ui.Untrack(c.Now))
+	live.Sync(func() {
+		at, step := c.Now(), time.Hour
+		if near(at) {
+			step = time.Minute
+		}
+		if !at.Truncate(time.Minute).Equal(now.Peek().Truncate(time.Minute)) {
+			now.Set(at)
+		}
+		live.Again(at.Truncate(step).Add(step).Sub(at))
+	})
+	return now.Get
+}
+
+func (d *schedulePen) text[V ui.StringValue](text V, size float32, weight int, tone style.Color) ui.Element {
+	return ui.Text(text).Style(style.FontSize(size), style.FontWeight(style.Weight(weight)), style.TextColor(tone), style.SingleLine(true))
 }
 
 // toolbar has what shows on the left and what can be done on the right.
-func (d *schedulePen) toolbar(c *ui.Context, l scheduleList) ui.Element {
+func (d *schedulePen) toolbar() ui.Element {
 	s, st := d.s, &d.s.SchedTasks
-	return ui.Row(c.Key("sched-tasks-toolbar")).FillWidth().Height(max(42, kit.TouchReach(c, 26)+12)).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		s.renderScheduledTasksComputer(c, d)
-		if len(l.projects) > 1 {
-			options := []kit.SelectOption{{Label: d.tx.SchedTaskAllProjects()}}
-			for _, proj := range l.projects {
-				options = append(options, kit.SelectOption{Value: proj.ID, Label: s.host.ProjectDisplayName(d.tx, proj)})
-			}
-			d.filter(c, "sched-tasks-project-filter", kit.AgentFolderIcon, d.tx.SchedTaskFieldProject(), options, st.FilterProjectID, func(id string) { st.FilterProjectID = id })
-		}
-		ui.Spacer(c)
-		d.iconButton(c, "sched-tasks-refresh", kit.RefreshIcon, d.tx.SchedTaskRefreshAction()).OnClick(func() {
+	return ui.Row().Key("sched-tasks-toolbar").Style(style.Width(style.Fill), style.Height(max(42, kit.TouchReach(26)+12)), style.Gap(4), style.NoShrink(true)).Children(func() {
+		d.computerFilter()
+		live.Show(func() bool { return len(d.list().projects) > 1 }, func() {
+			d.filter("sched-tasks-project-filter", kit.AgentFolderIcon, d.tx.SchedTaskFieldProject(), func() []kit.SelectOption {
+				options := []kit.SelectOption{{Label: d.tx.SchedTaskAllProjects()}}
+				for _, proj := range d.list().projects {
+					options = append(options, kit.SelectOption{Value: proj.ID, Label: kit.ProjectDisplayName(d.tx, proj)})
+				}
+				return options
+			}, func() string { return d.list().filter }, func(id string) { st.FilterProjectID = id })
+		})
+		ui.Spacer()
+		d.iconButton("sched-tasks-refresh", kit.RefreshIcon, d.tx.SchedTaskRefreshAction()).OnClick(func() {
 			st.rowErr = nil
 			s.rereadScheduledTasks()
 		})
-		if !l.empty {
-			d.newButton(c, "sched-tasks-new", 26, kit.FontLabel).Margin(0, 0, 0, 4)
-		}
+		live.Show(func() bool { return !d.list().empty }, func() {
+			d.newButton("sched-tasks-new", 26, kit.FontLabel).Style(style.MarginLeft(4))
+		})
 	})
 }
 
-func (d *schedulePen) newButton(c *ui.Context, key string, h, font float32) ui.Element {
-	return kit.PageSolidButton(c, key, d.p, d.tx.SchedTaskNewAction(), h, font, true).OnClick(d.s.newScheduledTask)
+func (d *schedulePen) newButton(key string, h, font float32) ui.Element {
+	return kit.PageSolidButton(key, d.p, d.tx.SchedTaskNewAction(), h, font, true).OnClick(d.s.newScheduledTask)
 }
 
-func (d *schedulePen) iconButton(c *ui.Context, key string, ic kit.IconRef, label string) ui.Element {
-	return kit.PageIconButton(c, key, d.p, kit.PageIcon{Icon: ic, Size: 26, Tone: d.secondary}, label)
+func (d *schedulePen) iconButton(key string, ic kit.IconRef, label string) ui.Element {
+	return kit.PageIconButton(key, d.p, kit.PageIcon{Icon: ic, Size: 26, Tone: d.secondary}, label)
 }
 
 // filter is a button that says what the list is narrowed down to, with a menu to
-// change it.
-func (d *schedulePen) filter(c *ui.Context, key string, ic kit.IconRef, name string, options []kit.SelectOption, picked string, pick func(string)) {
-	label := options[0].Label
-	if i := slices.IndexFunc(options, func(o kit.SelectOption) bool { return o.Value == picked }); i > 0 {
-		label = options[i].Label
+// change it. The first of options is all of it.
+func (d *schedulePen) filter(key string, ic kit.IconRef, name string, options func() []kit.SelectOption, picked func() string, pick func(string)) {
+	narrowed := live.Of(func() bool { return picked() != "" })
+	label := live.Of(func() string {
+		all, at := options(), picked()
+		if i := slices.IndexFunc(all, func(o kit.SelectOption) bool { return o.Value == at }); i > 0 {
+			return all[i].Label
+		}
+		return all[0].Label
+	})
+	tone := func() style.Color {
+		if narrowed() {
+			return d.p.Text
+		}
+		return d.secondary
 	}
-	tone := d.secondary
-	if picked != "" {
-		tone = d.p.Text
-	}
-	b := kit.PageGhostButton(c, key, d.p, name+": "+label, func() {
-		ic.StandardView(c, tone).Shrink(0)
-		d.text(c, label, kit.FontLabel, kit.WeightMedium, tone).MaxWidth(150).Shrink(1).MinWidth(0)
-		kit.WSChevronDownIcon.DrawView(c, 8, d.tertiary, sfsymbols.Bold, true).Shrink(0)
-	}).Shrink(1).MinWidth(0)
-	if picked != "" && !b.Pressed() && !b.Hovered() {
-		b.Background(d.p.Text.Alpha(.065))
-	}
-	d.s.host.AttachMenuButtonLazy(c, d.p, b, key+"-menu", name, func() []ContextActionItem {
-		items := make([]ContextActionItem, len(options))
-		for i, o := range options {
-			items[i] = ContextActionItem{Label: o.Label, Checked: o.Value == picked, Run: func() { pick(o.Value) }}
+	b := kit.PageGhostButton(key, d.p, name, func() {
+		ic.StandardView(tone).Style(style.NoShrink(true))
+		d.text(label, kit.FontLabel, kit.WeightMedium, d.secondary).Style(style.TextColor(tone), style.MaxWidth(150), style.Shrink(1), style.MinWidth(0))
+		kit.WSChevronDownIcon.DrawView(8, d.tertiary, sfsymbols.Bold, true).Style(style.NoShrink(true))
+	}).Label(func() string { return name + ": " + label() }).Style(style.Shrink(1), style.MinWidth(0), style.When(narrowed, style.Background(d.p.Text.Alpha(.065))))
+	d.s.host.AttachAdaptiveMenuButtonLazy(d.p, b, key+"-menu", name, func() []kit.ActionSheetItem {
+		all, at := options(), picked()
+		items := make([]kit.ActionSheetItem, len(all))
+		for i, o := range all {
+			items[i] = kit.ActionSheetItem{Label: o.Label, Checked: o.Value == at, Run: func() { pick(o.Value) }}
 		}
 		return items
 	})
 }
 
 // columnNames says what the columns are.
-func (d *schedulePen) columnNames(c *ui.Context) {
+func (d *schedulePen) columnNames() {
 	if d.last == 0 {
 		return
 	}
-	name := func(text string, w float32) {
-		el := d.text(c, text, kit.FontCaption, kit.WeightMedium, d.tertiary)
-		if w > 0 {
-			el.Width(w).Shrink(0)
-		} else {
-			el.Grow(1).MinWidth(0)
-		}
+	name := func(text string, size style.Attr) {
+		d.text(text, kit.FontCaption, kit.WeightMedium, d.tertiary).Style(size)
 	}
-	ui.Row(c.Key("sched-tasks-columns")).FillWidth().Height(28).Padding(0, d.inset+8, 0, d.inset).Gap(scheduleGap).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Width(scheduleMark).Shrink(0)
-		name(d.tx.SchedTaskFieldName(), 0)
+	wide := func(w float32) style.Attr { return style.Of(style.Width(w), style.NoShrink(true)) }
+	ui.Row().Key("sched-tasks-columns").Style(style.Width(style.Fill), style.Height(28), style.Padding(0, d.inset+8, 0, d.inset), style.Gap(scheduleGap), style.NoShrink(true)).Children(func() {
+		ui.Box().Style(wide(scheduleMark))
+		name(d.tx.SchedTaskFieldName(), style.Of(style.Grow(1), style.MinWidth(0)))
 		if d.project > 0 {
-			name(d.tx.IssueProject(), d.project)
+			name(d.tx.IssueProject(), wide(d.project))
 		}
-		name(d.tx.SchedTaskColumnLast(), d.last)
-		name(d.tx.SchedTaskColumnNext(), d.next)
-		ui.Box(c).Width(d.actionsWidth(c)).Shrink(0)
+		name(d.tx.SchedTaskColumnLast(), wide(d.last))
+		name(d.tx.SchedTaskColumnNext(), wide(d.next))
+		ui.Box().Style(wide(scheduleActionsWidth()))
 	})
 }
 
@@ -288,59 +345,73 @@ func (d *schedulePen) groupName(g scheduleGroup) string {
 	return d.tx.SchedTaskGroupNext()
 }
 
+// mark is the box of the icon in front of a line.
+func (d *schedulePen) mark(icon func()) ui.Element {
+	return ui.Row().Style(style.Width(scheduleMark), style.Height(16), style.Justify(style.Center), style.NoShrink(true)).Children(icon)
+}
+
 // groupMark is the icon in front of a group's name.
-func (d *schedulePen) groupMark(c *ui.Context, g scheduleGroup) {
-	ui.Box(c.Key("mark")).Size(scheduleMark, 16).Center().Shrink(0).Children(func() {
+func (d *schedulePen) groupMark(g scheduleGroup) {
+	d.mark(func() {
 		switch g {
 		case scheduleFailed:
-			kit.StatusErrorIcon.DrawView(c, 13, d.p.Danger, sfsymbols.Medium, true)
+			kit.StatusErrorIcon.DrawView(13, d.p.Danger, sfsymbols.Medium, true)
 		case scheduleRunning:
-			kit.RenderPixelOrbitSpinner(c, 12, c.Theme().Dark, d.p, d.s.host.MotionDisabled(c))
+			d.spinner(12)
 		case scheduleOnRequest:
-			kit.AgentBoltIcon.DrawView(c, 13, d.secondary, sfsymbols.Medium, true)
+			kit.AgentBoltIcon.DrawView(13, d.secondary, sfsymbols.Medium, true)
 		case schedulePaused:
-			kit.PauseIcon.DrawView(c, 11, d.tertiary, sfsymbols.Medium, true)
+			kit.PauseIcon.DrawView(11, d.tertiary, sfsymbols.Medium, true)
 		case scheduleOver:
-			kit.CheckIcon.DrawView(c, 11, d.tertiary, sfsymbols.Medium, true)
+			kit.CheckIcon.DrawView(11, d.tertiary, sfsymbols.Medium, true)
 		default:
-			kit.ClockIcon.DrawView(c, 13, d.secondary, sfsymbols.Medium, true)
+			kit.ClockIcon.DrawView(13, d.secondary, sfsymbols.Medium, true)
 		}
 	})
 }
 
+func (d *schedulePen) spinner(size float32) {
+	kit.RenderPixelOrbitSpinner(size, kit.IsDark(), d.p, kit.MotionContextDisabled())
+}
+
 // band heads a group on the page.
-func (d *schedulePen) band(c *ui.Context, g scheduleGroup, count int) {
-	ui.Row(c.Key("band")).FillWidth().Height(32).Padding(0, d.inset+8, 0, d.inset).Gap(scheduleGap).AlignItems(ui.Center).Shrink(0).
-		Background(d.p.Text.Alpha(.035)).Children(func() {
-		d.groupMark(c, g)
-		d.text(c, d.groupName(g), kit.FontLabel, kit.WeightStrong, d.p.Text)
-		d.text(c, strconv.Itoa(count), kit.FontLabel, kit.WeightRegular, d.tertiary).FontFeatures("tnum").Margin(0, 0, 0, -4)
+func (d *schedulePen) band(g scheduleGroup) {
+	ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Padding(0, d.inset+8, 0, d.inset), style.Gap(scheduleGap), style.NoShrink(true), style.Background(d.p.Text.Alpha(.035))).Children(func() {
+		d.groupMark(g)
+		d.text(d.groupName(g), kit.FontLabel, kit.WeightStrong, d.p.Text)
+		d.text(func() string { return strconv.Itoa(len(d.list().groups[g])) }, kit.FontLabel, kit.WeightRegular, d.tertiary).Style(style.FontFeatures("tnum"), style.MarginLeft(-4))
 	})
 }
 
 // notes says what is wrong with a computer, or that its list is on its way.
-func (d *schedulePen) notes(c *ui.Context, notes []scheduleNote) {
-	for _, n := range notes {
-		row := ui.Row(c.Key("sched-tasks-note-"+n.key)).FillWidth().Padding(9, d.inset+8, 9, d.inset).Gap(scheduleGap).AlignItems(ui.Center)
-		if n.loading {
-			kit.ShowLoadingLate(c, row)
-		}
-		row.Children(func() {
-			tone := d.secondary
-			ui.Box(c).Size(scheduleMark, 16).Center().Shrink(0).Children(func() {
-				switch {
-				case n.loading:
-					kit.RenderPixelOrbitSpinner(c, 12, c.Theme().Dark, d.p, d.s.host.MotionDisabled(c))
-				case n.failed:
-					tone = d.p.Danger
-					kit.StatusErrorIcon.DrawView(c, 13, tone, sfsymbols.Medium, true)
-				default:
-					kit.WSDeviceIcon.StandardView(c, d.tertiary)
-				}
-			})
-			ui.Text(c, n.text).FontSize(kit.FontLabel).TextColor(tone).Grow(1).MinWidth(0).Selectable()
-		})
+func (d *schedulePen) notes() {
+	live.Each(func() []scheduleNote { return d.list().notes }, func(n scheduleNote) string { return n.key }, func(_ string, note func() scheduleNote) {
+		live.From(note, d.note)
+	})
+}
+
+func (d *schedulePen) note(n scheduleNote) {
+	row := ui.Row().Key("sched-tasks-note-"+n.key).Style(style.Width(style.Fill), style.Padding(9, d.inset+8, 9, d.inset), style.Gap(scheduleGap))
+	if n.loading {
+		kit.ShowLoadingLate(row)
 	}
+	row.Children(func() {
+		tone := d.secondary
+		if n.failed {
+			tone = d.p.Danger
+		}
+		d.mark(func() {
+			switch {
+			case n.loading:
+				d.spinner(12)
+			case n.failed:
+				kit.StatusErrorIcon.DrawView(13, tone, sfsymbols.Medium, true)
+			default:
+				kit.WSDeviceIcon.StandardView(d.tertiary)
+			}
+		})
+		ui.Text(n.text).Style(style.FontSize(kit.FontLabel), style.TextColor(tone), style.Grow(1), style.MinWidth(0)).Selectable()
+	})
 }
 
 // away names the computers that are not connected, for the list of all.
@@ -355,152 +426,191 @@ func (d *schedulePen) away() string {
 	return d.tx.SchedTaskAwayFmt(strings.Join(names, d.tx.ListSeparator()))
 }
 
-// keepTime has the list built again when its times read differently.
-func (d *schedulePen) keepTime(c *ui.Context, l scheduleList) {
-	step := time.Hour
-	for _, group := range l.groups {
-		for _, t := range group {
-			for _, iso := range []string{t.NextRunAt, t.LastRunAt} {
-				if at, ok := agentproto.ParseScheduledISO(iso); ok && at.Sub(d.now).Abs() < time.Hour+time.Minute {
-					step = time.Minute
-				}
-			}
+// rows are the tasks of a group, with rule between them.
+func (d *schedulePen) rows(g scheduleGroup, rule func()) {
+	ruledBy(rule, func() []listedTask { return d.list().groups[g] }, listedTask.key, func(_ string, t func() listedTask) {
+		live.From(func() scheduleRow { return d.read(t(), g, d.now()) }, d.row)
+	})
+}
+
+// scheduleRow is a task as its row shows it.
+type scheduleRow struct {
+	listedTask
+	group  scheduleGroup
+	engine string
+	// name is its title in plain words, when says when it runs, and asks what the
+	// agent is asked.
+	name, when, asks string
+	// project has it, and place is where it is kept and runs. whole says that in
+	// words.
+	project, place, whole string
+	last                  scheduleRan
+	next                  scheduleRuns
+	// flow is the run of a Workflow that it started last, if the app knows it,
+	// and chat the one that it goes on in or started.
+	flow            ScheduleFlowRun
+	flows           bool
+	chat, chatTitle string
+	// problem is why the last thing the user did to it failed.
+	problem string
+	// over says that its only time has passed, and busy that something is being
+	// done to it.
+	over, busy bool
+}
+
+// scheduleRan is how the last run went. ago is empty for one that never was.
+type scheduleRan struct {
+	label, ago, at string
+	tone, mark     style.Color
+	icon           *kit.IconRef
+	never, runs    bool
+}
+
+// scheduleRuns is when a task runs next, or why it does not.
+type scheduleRuns struct {
+	main, sub string
+	tone      style.Color
+}
+
+func (d *schedulePen) read(t listedTask, g scheduleGroup, now time.Time) scheduleRow {
+	s, st := d.s, &d.s.SchedTasks
+	r := scheduleRow{listedTask: t, group: g, engine: t.Engine, name: cleanAgentLabel(t.Title), problem: strings.TrimSpace(st.rowErr[t.key()]), over: kit.ScheduledTaskOver(t.ScheduledTask, now), busy: st.BusyTaskKeys[t.key()]}
+	r.asks = strings.Join(strings.Fields(cleanAgentLabel(t.Prompt)), " ")
+	if t.LastRunFlow != "" {
+		r.flow, r.flows = s.host.ScheduleFlowRun(kit.Theme(), d.p, t.LastRunFlow)
+	}
+	r.chat, r.chatTitle = s.scheduledTaskChat(d.tx, t)
+	if r.chat != "" && t.SessionID != "" {
+		if sess, ok := s.host.FindSessionAny(r.chat); ok && sess.EffectiveEngine() != "" {
+			r.engine = sess.EffectiveEngine()
 		}
 	}
-	c.After(d.now.Truncate(step).Add(step).Sub(d.now))
+	if proj, ok := s.host.FindProject(s.scheduleProjectID(t)); ok {
+		r.project = kit.ProjectDisplayName(d.tx, proj)
+	}
+	r.place, r.whole = d.place(t)
+	r.last, r.next = d.ran(r, now), d.runs(t, now)
+	schedule := kit.FormatScheduledTaskScheduleLabel(d.tx, t.Schedule, kit.ScheduledTaskZone(t.timeZone, now))
+	switch {
+	case d.last == 0:
+		r.when = schedule + " · " + kit.ScheduledTaskState(d.tx, t.ScheduledTask, t.timeZone, now)
+	case t.Schedule.Type == agentproto.ScheduleTypeOnce:
+		r.when = d.tx.SchedTaskModeOnce() // the columns have its time
+	default:
+		r.when = schedule
+	}
+	if d.last > 0 && d.project == 0 {
+		r.when = d.join(r.when, r.project, r.place)
+	}
+	return r
 }
 
 // row draws a task. Pressing it opens the editor.
-func (d *schedulePen) row(c *ui.Context, t listedTask, g scheduleGroup) {
-	s, key := d.s, t.key()
-	title := cleanAgentLabel(t.Title)
-	edit := func() { s.OpenEditScheduledTaskEditor(t.sid, t.ScheduledTask) }
-	row := ui.ButtonBase(c.Key("sched-task-row-"+key)).FillWidth().MinHeight(56).Padding(9, d.inset+8, 9, d.inset).Gap(scheduleGap).
-		Justify(ui.Start).AlignItems(ui.Center).KeepFocus().FocusRing(false).Label(title).
-		Role(ui.RoleListItem) // a screen reader finds nothing inside a button
-	switch {
-	case row.Pressed():
-		row.Background(d.p.Text.Alpha(.05))
-	case kit.TouchHover(c, row):
-		row.Background(d.p.Text.Alpha(.02)) // lighter than the bands
-	}
+func (d *schedulePen) row(r scheduleRow) {
+	s, key := d.s, r.key()
+	edit := func() { s.OpenEditScheduledTaskEditor(r.sid, r.ScheduledTask) }
+	row := ui.ButtonBase().Key("sched-task-row-"+key).Style(style.Width(style.Fill), style.MinHeight(56), style.Padding(9, d.inset+8, 9, d.inset), style.Gap(scheduleGap), style.Justify(style.Start),
+		kit.Hovered(style.Background(d.p.Text.Alpha(.02))), // lighter than the bands
+		style.Pressed(style.Background(d.p.Text.Alpha(.05)))).
+		KeepFocus().FocusRing(false).Label(r.name).
+		Role(ui.RoleListItem). // a screen reader finds nothing inside a button
+		OnClick(edit)
 	if d.last == 0 {
-		row.AlignItems(ui.Start).Padding(9, d.inset)
+		row.Style(style.Align(style.Start), style.Padding(9, d.inset))
 	}
-	row.OnClick(edit)
-	_, ran := d.flowRun(c, t)
-	actions := func() []ContextActionItem { return d.actions(t, edit, ran) }
-	s.host.AttachContextMenuLazy(c, d.p, row, "sched-task-context-"+key, title, actions)
-	tone := d.p.Text
-	if g == schedulePaused || g == scheduleOver {
-		tone = d.secondary
-	}
+	actions := func() []kit.ActionSheetItem { return d.actions(r, edit) }
+	s.host.AttachAdaptiveContextMenuLazy(d.p, row, "sched-task-context-"+key, r.name, actions)
 	row.Children(func() {
-		d.agentMark(c, t, g)
-		ui.Column(c.Key("about")).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			d.title(c, t, tone)
+		d.agentMark(r)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			d.title(r)
 			if d.last > 0 {
-				d.about(c, t)
+				d.about(r)
 			} else {
-				d.underName(c, t)
+				d.underName(r)
 			}
-			d.trouble(c, t)
+			d.trouble(r)
 		})
 		if d.project > 0 {
-			ui.Column(c.Key("project")).Width(d.project).Shrink(0).Gap(3).Children(func() {
-				d.projectName(c, t, d.secondary)
-				if place, whole := d.place(t); place != "" {
-					d.text(c, place, kit.FontCaption, kit.WeightRegular, d.tertiary).Tooltip(whole)
+			ui.Column().Style(style.Width(d.project), style.NoShrink(true), style.Gap(3)).Children(func() {
+				d.projectName(r)
+				if r.place != "" {
+					d.text(r.place, kit.FontCaption, kit.WeightRegular, d.tertiary).Tooltip(r.whole)
 				}
 			})
 		}
 		if d.last > 0 {
-			ui.Column(c.Key("last")).Width(d.last).Shrink(0).Gap(3).AlignItems(ui.Start).Children(func() {
-				d.lastRun(c, t)
-				d.lastLink(c, t)
+			ui.Column().Style(style.Width(d.last), style.NoShrink(true), style.Gap(3), style.Align(style.Start)).Children(func() {
+				d.lastRun(r)
+				d.lastLink(r)
 			})
-			d.nextRun(c, t)
-			ui.Row(c.Key("acts")).Width(d.actionsWidth(c)).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				d.mainAction(c, t)
-				d.moreButton(c, t, title, actions)
-				ui.Box(c).Width(8).Shrink(0)
-				s.renderScheduledTaskSwitch(c, d.tx, t.sid, t.ScheduledTask)
+			d.nextRun(r)
+			ui.Row().Style(style.Width(scheduleActionsWidth()), style.NoShrink(true), style.Gap(2), style.Justify(style.End)).Children(func() {
+				d.mainAction(r)
+				d.moreButton(r, actions)
+				ui.Box().Style(style.Width(8), style.NoShrink(true))
+				d.onSwitch(r)
 			})
 			return
 		}
-		ui.Column(c.Key("acts")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			s.renderScheduledTaskSwitch(c, d.tx, t.sid, t.ScheduledTask)
-			d.moreButton(c, t, title, actions).Margin(0, 0, -7, 0) // it is taller than its dots
+		ui.Column().Style(style.NoShrink(true), style.Gap(4), style.Align(style.Center)).Children(func() {
+			d.onSwitch(r)
+			d.moreButton(r, actions).Style(style.MarginBottom(-7)) // it is taller than its dots
 		})
 	})
 }
 
+// waits says that a task does not run any more, or not for now.
+func (r scheduleRow) waits() bool { return r.group == schedulePaused || r.group == scheduleOver }
+
 // agentMark is the mark of the agent that a task runs.
-func (d *schedulePen) agentMark(c *ui.Context, t listedTask, g scheduleGroup) {
-	engine := t.Engine
-	if id, _ := d.s.scheduledTaskChat(d.tx, t); id != "" && t.SessionID != "" {
-		if sess, ok := d.s.host.FindSessionAny(id); ok && sess.EffectiveEngine() != "" {
-			engine = sess.EffectiveEngine()
-		}
-	}
-	mark := ui.Box(c.Key("agent")).Size(scheduleMark, 20).Center().Shrink(0)
-	if g == schedulePaused || g == scheduleOver {
-		mark.Opacity(.5)
+func (d *schedulePen) agentMark(r scheduleRow) {
+	mark := ui.Row().Style(style.Width(scheduleMark), style.Height(20), style.Justify(style.Center), style.NoShrink(true))
+	if r.waits() {
+		mark.Style(style.Opacity(.5))
 	}
 	mark.Children(func() {
-		kit.EngineBrandIcon(engine).DrawView(c, 16, kit.EngineBrandColor(engine, c.Theme().Dark, d.tertiary, true, false), 0, false)
+		kit.EngineBrandIcon(r.engine).DrawView(16, kit.EngineBrandColor(r.engine, kit.IsDark(), d.tertiary, true, false), 0, false)
 	})
 }
 
-func (d *schedulePen) title(c *ui.Context, t listedTask, tone ui.Color) {
-	lines := 1
+func (d *schedulePen) title(r scheduleRow) {
+	lines, tone := 1, d.p.Text
 	if d.last == 0 {
 		lines = 2
 	}
-	ui.Row(c.Key("title")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		if md, ok := d.s.renderAgentMarkdown(c, AgentMarkdownOpts{
-			Source: citation.PromptDisplayText(t.Title), Tone: tone, ToneOverride: true, MaxLines: lines,
-			Title: true, FontSize: kit.FontBody, FontWeight: kit.WeightMedium,
-		}); ok {
-			md.Shrink(1).MinWidth(0)
-		} else {
-			d.text(c, cleanAgentLabel(t.Title), kit.FontBody, kit.WeightMedium, tone).Shrink(1).MinWidth(0)
+	if r.waits() {
+		tone = d.secondary
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		d.s.agentTitle(AgentMarkdownOpts{Source: r.Title, Tone: tone, MaxLines: lines, FontSize: kit.FontBody, FontWeight: kit.WeightMedium}, r.name)
+		if r.Issue != nil && r.Issue.Ref != nil {
+			d.s.host.RenderScheduleIssueTag(kit.Theme(), d.p, *r.Issue.Ref)
 		}
-		if t.Issue != nil && t.Issue.Ref != nil {
-			d.s.host.RenderScheduleIssueTag(c, c.Theme(), d.p, *t.Issue.Ref)
-		}
-		if t.Flow != nil {
-			d.s.host.RenderScheduleFlowTag(c, c.Theme(), d.p, d.s.scheduleProjectID(t), *t.Flow)
+		if r.Flow != nil {
+			d.s.host.RenderScheduleFlowTag(kit.Theme(), d.p, d.s.scheduleProjectID(r.listedTask), *r.Flow)
 		}
 	})
 }
 
 // about is the line under a task's name: when it runs and what it is asked.
-func (d *schedulePen) about(c *ui.Context, t listedTask) {
-	when := d.tx.SchedTaskModeOnce() // the columns have its time
-	if t.Schedule.Type != agentproto.ScheduleTypeOnce {
-		when = kit.FormatScheduledTaskScheduleLabel(d.tx, t.Schedule, kit.ScheduledTaskZone(t.timeZone, d.now))
-	}
-	if d.project == 0 {
-		when = d.join(when, d.projectLabel(t), d.placeLabel(t))
-	}
-	ui.Row(c.Key("when")).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-		d.text(c, when, kit.FontLabel, kit.WeightRegular, d.secondary).Shrink(0)
-		if prompt := strings.Join(strings.Fields(cleanAgentLabel(t.Prompt)), " "); prompt != "" {
-			d.text(c, "·", kit.FontLabel, kit.WeightRegular, d.tertiary).Shrink(0)
-			d.text(c, prompt, kit.FontLabel, kit.WeightRegular, d.tertiary).Grow(1).Shrink(1).MinWidth(0)
+func (d *schedulePen) about(r scheduleRow) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+		d.text(r.when, kit.FontLabel, kit.WeightRegular, d.secondary).Style(style.NoShrink(true))
+		if r.asks != "" {
+			d.text("·", kit.FontLabel, kit.WeightRegular, d.tertiary).Style(style.NoShrink(true))
+			d.text(r.asks, kit.FontLabel, kit.WeightRegular, d.tertiary).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		}
 	})
 }
 
 // underName has the columns as lines, where there is no room beside the name.
-func (d *schedulePen) underName(c *ui.Context, t listedTask) {
-	ui.Text(c.Key("when"), kit.FormatScheduledTaskScheduleLabel(d.tx, t.Schedule, kit.ScheduledTaskZone(t.timeZone, d.now))+" · "+
-		kit.ScheduledTaskState(d.tx, t.ScheduledTask, t.timeZone, d.now)).FontSize(kit.FontLabel).TextColor(d.secondary)
-	ui.Row(c.Key("rest")).FillWidth().Wrap().GapX(8).GapY(3).AlignItems(ui.Center).Children(func() {
-		d.lastRun(c, t)
-		if where := d.join(d.projectLabel(t), d.placeLabel(t)); where != "" {
-			d.text(c, where, kit.FontLabel, kit.WeightRegular, d.tertiary).Shrink(1).MinWidth(0)
+func (d *schedulePen) underName(r scheduleRow) {
+	ui.Text(r.when).Style(style.FontSize(kit.FontLabel), style.TextColor(d.secondary))
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.GapX(8), style.GapY(3)).Children(func() {
+		d.lastRun(r)
+		if where := d.join(r.project, r.place); where != "" {
+			d.text(where, kit.FontLabel, kit.WeightRegular, d.tertiary).Style(style.Shrink(1), style.MinWidth(0))
 		}
 	})
 }
@@ -510,41 +620,28 @@ func (d *schedulePen) join(parts ...string) string {
 }
 
 // trouble says why the last run, or the last thing the user did here, failed.
-func (d *schedulePen) trouble(c *ui.Context, t listedTask) {
-	say := func(key, text string, tone ui.Color) {
-		if text = strings.TrimSpace(text); text != "" {
-			ui.Text(c.Key(key), text).FontSize(kit.FontLabel).TextColor(tone).Selectable()
+func (d *schedulePen) trouble(r scheduleRow) {
+	say := func(text string, tone style.Color) {
+		if text != "" {
+			ui.Text(text).Style(style.FontSize(kit.FontLabel), style.TextColor(tone)).Selectable()
 		}
 	}
 	tone := d.p.Danger
-	if t.LastRunStatus == agentproto.ScheduledRunStatusSkipped {
+	if r.LastRunStatus == agentproto.ScheduledRunStatusSkipped {
 		tone = d.tertiary
 	}
-	say("run-error", t.LastRunError, tone)
-	say("error", d.s.SchedTasks.rowErr[t.key()], d.p.Danger)
+	say(strings.TrimSpace(r.LastRunError), tone)
+	say(r.problem, d.p.Danger)
 }
 
-func (d *schedulePen) projectLabel(t listedTask) string {
-	if proj, ok := d.s.host.FindProject(d.s.scheduleProjectID(t)); ok {
-		return d.s.host.ProjectDisplayName(d.tx, proj)
-	}
-	return ""
-}
-
-func (d *schedulePen) projectName(c *ui.Context, t listedTask, tone ui.Color) {
-	name := d.projectLabel(t)
-	if name == "" {
+func (d *schedulePen) projectName(r scheduleRow) {
+	if r.project == "" {
 		return
 	}
-	ui.Row(c.Key("name")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		d.s.host.RenderProjectMonogram(c, ProjectMonogramOpts{Dark: c.Theme().Dark, Palette: d.p, Name: name, Size: 14, Radius: 3.5})
-		d.text(c, name, kit.FontLabel, kit.WeightRegular, tone).Shrink(1).MinWidth(0)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		kit.RenderProjectMonogram(kit.ProjectMonogramOpts{Dark: kit.IsDark(), P: d.p, Name: r.project, Size: 14, Radius: 3.5})
+		d.text(r.project, kit.FontLabel, kit.WeightRegular, d.secondary).Style(style.Shrink(1), style.MinWidth(0))
 	})
-}
-
-func (d *schedulePen) placeLabel(t listedTask) string {
-	place, _ := d.place(t)
-	return place
 }
 
 // place is the computer that keeps a task, and the one its runs are on where
@@ -572,91 +669,88 @@ func (d *schedulePen) place(t listedTask) (place, whole string) {
 	switch {
 	case runs != "" && runs != kept:
 		return kept + " → " + runs, tx.SchedTaskFieldSavedOn() + ": " + kept + "\n" + tx.RunElsewhereRunsOn() + ": " + runs
-	case d.named:
+	case len(d.list().shown) > 1:
 		return kept, tx.SchedTaskFieldSavedOn() + ": " + kept
 	}
 	return "", ""
 }
 
-// flowRun tells where the Workflow that a task started last stands, if the app
-// knows it.
-func (d *schedulePen) flowRun(c *ui.Context, t listedTask) (ScheduleFlowRun, bool) {
-	if t.LastRunFlow == "" {
-		return ScheduleFlowRun{}, false
+// ran says how the last run of a task went and how long ago that was. One that
+// started a Workflow goes as that does.
+func (d *schedulePen) ran(r scheduleRow, now time.Time) scheduleRan {
+	run := scheduleRan{tone: d.secondary, mark: d.tertiary}
+	switch status := r.LastRunStatus; {
+	case status == agentproto.ScheduledRunStatusSucceeded && r.flows:
+		run.label, run.tone = r.flow.State, r.flow.Tone
+	case status == agentproto.ScheduledRunStatusSucceeded && r.LastRunFlow != "":
+		run.label, run.icon = d.tx.SchedTaskRunStatusStarted(), &kit.CheckIcon
+	case status == agentproto.ScheduledRunStatusRunning:
+		run.label, run.mark, run.runs = d.tx.SchedTaskRunStatusRunning(), d.p.Accent, true
+	case status == agentproto.ScheduledRunStatusSucceeded:
+		run.label, run.icon, run.mark = d.tx.SchedTaskRunStatusSucceeded(), &kit.CheckIcon, d.p.Success
+	case status == agentproto.ScheduledRunStatusFailed:
+		run.label, run.icon, run.tone, run.mark = d.tx.SchedTaskRunStatusFailed(), &kit.CloseIcon, d.p.Danger, d.p.Danger
+	case status == agentproto.ScheduledRunStatusSkipped:
+		run.label, run.icon = d.tx.SchedTaskRunStatusSkipped(), &kit.PauseIcon
+	default:
+		return scheduleRan{label: d.tx.SchedTaskNeverRun(), tone: d.tertiary, never: true}
 	}
-	return d.s.host.ScheduleFlowRun(c, c.Theme(), d.p, t.LastRunFlow)
+	if at, ok := agentproto.ParseScheduledISO(r.LastRunAt); ok {
+		run.at, run.ago = kit.ChatTime(d.tx, at, now), d.tx.SidebarRelativeNow()
+		if now.Sub(at) >= time.Minute {
+			run.ago = kit.FormatScheduledRelativeTime(d.tx, r.LastRunAt, now)
+		}
+	}
+	return run
 }
 
-// lastRun says how the last run went and how long ago that was. One that
-// started a Workflow goes as that does.
-func (d *schedulePen) lastRun(c *ui.Context, t listedTask) {
-	var label string
-	var icon kit.IconRef
-	var run func()
-	tone, mark := d.secondary, d.tertiary
-	switch status := t.LastRunStatus; {
-	case status == agentproto.ScheduledRunStatusSucceeded && t.LastRunFlow != "":
-		label, icon = d.tx.SchedTaskRunStatusStarted(), kit.CheckIcon
-		if r, ok := d.flowRun(c, t); ok {
-			label, tone, run = r.State, r.Tone, r.Mark
-		}
-	case status == agentproto.ScheduledRunStatusRunning:
-		label, mark = d.tx.SchedTaskRunStatusRunning(), d.p.Accent
-	case status == agentproto.ScheduledRunStatusSucceeded:
-		label, icon, mark = d.tx.SchedTaskRunStatusSucceeded(), kit.CheckIcon, d.p.Success
-	case status == agentproto.ScheduledRunStatusFailed:
-		label, icon, tone, mark = d.tx.SchedTaskRunStatusFailed(), kit.CloseIcon, d.p.Danger, d.p.Danger
-	case status == agentproto.ScheduledRunStatusSkipped:
-		label, icon = d.tx.SchedTaskRunStatusSkipped(), kit.PauseIcon
-	default:
-		d.text(c, d.tx.SchedTaskNeverRun(), kit.FontLabel, kit.WeightRegular, d.tertiary).Shrink(0)
+func (d *schedulePen) lastRun(r scheduleRow) {
+	run := r.last
+	if run.never {
+		d.text(run.label, kit.FontLabel, kit.WeightRegular, run.tone).Style(style.NoShrink(true))
 		return
 	}
-	ui.Row(c.Key("result")).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
+	ui.Row().Style(style.Gap(5), style.NoShrink(true)).Children(func() {
+		d.smallMark(func() {
 			switch {
-			case run != nil:
-				run()
-			case t.LastRunStatus == agentproto.ScheduledRunStatusRunning:
-				kit.RenderPixelOrbitSpinner(c, 10, c.Theme().Dark, d.p, d.s.host.MotionDisabled(c))
+			case run.runs:
+				d.spinner(10)
+			case run.icon != nil:
+				run.icon.DrawView(9, run.mark, sfsymbols.Bold, true)
 			default:
-				icon.DrawView(c, 9, mark, sfsymbols.Bold, true)
+				r.flow.Mark()
 			}
 		})
-		d.text(c, label, kit.FontLabel, kit.WeightMedium, tone)
-		if at, ok := agentproto.ParseScheduledISO(t.LastRunAt); ok {
-			ago := d.tx.SidebarRelativeNow()
-			if d.now.Sub(at) >= time.Minute {
-				ago = kit.FormatScheduledRelativeTime(d.tx, t.LastRunAt, d.now)
-			}
-			d.text(c, ago, kit.FontLabel, kit.WeightRegular, d.tertiary).FontFeatures("tnum").Tooltip(kit.ChatTime(d.tx, at, d.now))
+		d.text(run.label, kit.FontLabel, kit.WeightMedium, run.tone)
+		if run.ago != "" {
+			d.text(run.ago, kit.FontLabel, kit.WeightRegular, d.tertiary).Style(style.FontFeatures("tnum")).Tooltip(run.at)
 		}
 	})
+}
+
+func (d *schedulePen) smallMark(icon func()) {
+	ui.Row().Style(style.Width(12), style.Height(12), style.Justify(style.Center), style.NoShrink(true)).Children(icon)
 }
 
 // lastLink opens what the last run started: the chat of a task, or the run of
 // its Workflow, called after what that is at.
-func (d *schedulePen) lastLink(c *ui.Context, t listedTask) {
-	if r, ok := d.flowRun(c, t); ok {
-		d.link(c, "sched-task-flow-"+t.key(), kit.WorkflowIcon, cmp.Or(r.At, d.tx.SchedTaskFlowOpenRun()), func() { d.s.host.OpenFlowRun(t.LastRunFlow) })
-		return
-	}
-	if id, title := d.s.scheduledTaskChat(d.tx, t); id != "" {
-		d.link(c, "sched-task-thread-"+t.key(), kit.MessageIcon, title, func() { d.s.openScheduledTaskChat(id) })
+func (d *schedulePen) lastLink(r scheduleRow) {
+	switch {
+	case r.flows:
+		d.link("sched-task-flow-"+r.key(), kit.WorkflowIcon, cmp.Or(r.flow.At, d.tx.SchedTaskFlowOpenRun()), func() { d.s.host.OpenFlowRun(r.LastRunFlow) })
+	case r.chat != "":
+		d.link("sched-task-thread-"+r.key(), kit.MessageIcon, r.chatTitle, func() { d.s.openScheduledTaskChat(r.chat) })
 	}
 }
 
-func (d *schedulePen) link(c *ui.Context, key string, icon kit.IconRef, title string, open func()) {
-	b := ui.ButtonBase(c.Key(key)).Label(title).Tooltip(title).MaxWidth(d.last).Gap(5).AlignItems(ui.Center).KeepFocus().FocusRing(false)
-	tone := d.tertiary
-	if b.Pressed() || kit.TouchHover(c, b) {
-		tone = d.p.Accent
-	}
-	b.Children(func() {
-		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() { icon.DrawView(c, 11, tone, sfsymbols.Medium, true) })
-		d.text(c, title, kit.FontCaption, kit.WeightRegular, tone).Shrink(1).MinWidth(0)
-	})
-	b.OnClick(open)
+func (d *schedulePen) link(key string, icon kit.IconRef, title string, open func()) {
+	lit := style.TextColor(d.p.Accent)
+	ui.ButtonBase().Key(key).Label(title).Tooltip(title).KeepFocus().FocusRing(false).
+		Style(style.MaxWidth(d.last), style.Gap(5), style.TextColor(d.tertiary), kit.Hovered(lit), style.Pressed(lit)).
+		Children(func() {
+			d.smallMark(func() { icon.DrawView(11, style.Color{}, sfsymbols.Medium, true) })
+			d.text(title, kit.FontCaption, kit.WeightRegular, style.Color{}).Style(style.Shrink(1), style.MinWidth(0))
+		}).OnClick(open)
 }
 
 // scheduledTaskChat is the chat a task goes on in, or else the one of its last
@@ -683,89 +777,86 @@ func (s *Controller) openScheduledTaskChat(id string) {
 	if s.schedulesInSettings() {
 		s.host.LeaveSettings()
 	}
-	s.host.InvalidateAllWindows()
 }
 
-// nextRun says when a task runs next, or why it does not.
-func (d *schedulePen) nextRun(c *ui.Context, t listedTask) {
-	main, sub, tone := "", "", d.tertiary
-	in, at, timed := kit.ScheduledTaskNextRun(d.tx, t.ScheduledTask, d.now)
+func (d *schedulePen) runs(t listedTask, now time.Time) scheduleRuns {
+	next := scheduleRuns{tone: d.tertiary}
+	in, at, timed := kit.ScheduledTaskNextRun(d.tx, t.ScheduledTask, now)
 	switch {
-	case kit.ScheduledTaskOver(t.ScheduledTask, d.now):
-		main = d.tx.SchedTaskStatusFinished()
+	case kit.ScheduledTaskOver(t.ScheduledTask, now):
+		next.main = d.tx.SchedTaskStatusFinished()
 		if ran, ok := agentproto.ParseScheduledISO(t.Schedule.RunAt); ok {
-			sub = kit.ChatTime(d.tx, ran, d.now)
+			next.sub = kit.ChatTime(d.tx, ran, now)
 		}
 	case !t.Enabled:
-		main = d.tx.SchedTaskStatusPaused()
+		next.main = d.tx.SchedTaskStatusPaused()
 	case t.Schedule.Type == agentproto.ScheduleTypeWebhook:
-		main, tone = d.tx.SchedTaskStatusListening(), d.secondary
+		next.main, next.tone = d.tx.SchedTaskStatusListening(), d.secondary
 	case timed:
-		main, sub, tone = in, at, d.p.Text
+		next.main, next.sub, next.tone = in, at, d.p.Text
 	default:
-		main = d.tx.SchedTaskStatusNotScheduled()
+		next.main = d.tx.SchedTaskStatusNotScheduled()
 	}
-	ui.Column(c.Key("next")).Width(d.next).Shrink(0).Gap(3).Children(func() {
-		d.text(c, main, kit.FontLabel, kit.WeightMedium, tone).FontFeatures("tnum")
-		if sub != "" {
-			d.text(c, sub, kit.FontCaption, kit.WeightRegular, d.tertiary).FontFeatures("tnum")
+	return next
+}
+
+func (d *schedulePen) nextRun(r scheduleRow) {
+	ui.Column().Style(style.Width(d.next), style.NoShrink(true), style.Gap(3)).Children(func() {
+		d.text(r.next.main, kit.FontLabel, kit.WeightMedium, r.next.tone).Style(style.FontFeatures("tnum"))
+		if r.next.sub != "" {
+			d.text(r.next.sub, kit.FontCaption, kit.WeightRegular, d.tertiary).Style(style.FontFeatures("tnum"))
 		}
 	})
 }
 
-// actionsWidth is the room for a row's two buttons and its switch.
-func (d *schedulePen) actionsWidth(c *ui.Context) float32 {
+// scheduleActionsWidth is the room for a row's two buttons and its switch.
+func scheduleActionsWidth() float32 {
 	sw := float32(36)
-	if kit.UsesTouchControls(c) {
+	if kit.UsesTouchControls() {
 		sw = 46
 	}
-	return 2*kit.TouchReach(c, 26) + 14 + sw
+	return 2*kit.TouchReach(26) + 14 + sw
 }
 
 // mainAction runs a task now, or shows the requests that a webhook got.
-func (d *schedulePen) mainAction(c *ui.Context, t listedTask) {
-	busy := d.s.SchedTasks.BusyTaskKeys[t.key()]
-	if t.Schedule.Type == agentproto.ScheduleTypeWebhook {
-		d.iconButton(c, "sched-task-deliveries-"+t.key(), kit.FileDocIcon, d.tx.SchedTaskDeliveriesAction()).
-			Disabled(busy).OnClick(func() { d.s.OpenScheduledTaskDeliveries(t.sid, t.ScheduledTask) })
+func (d *schedulePen) mainAction(r scheduleRow) {
+	if r.Schedule.Type == agentproto.ScheduleTypeWebhook {
+		d.iconButton("sched-task-deliveries-"+r.key(), kit.FileDocIcon, d.tx.SchedTaskDeliveriesAction()).
+			Disabled(r.busy).OnClick(func() { d.s.OpenScheduledTaskDeliveries(r.sid, r.ScheduledTask) })
 		return
 	}
-	busy = busy || t.LastRunStatus == agentproto.ScheduledRunStatusRunning
-	b := d.iconButton(c, "sched-task-run-"+t.key(), kit.WSPlayOutlineIcon, d.tx.SchedTaskRunNowAction()).
-		Disabled(busy).OnClick(func() { d.s.runScheduledTaskNow(d.tx, t) })
-	if busy {
-		b.Opacity(.4)
-	}
+	d.iconButton("sched-task-run-"+r.key(), kit.WSPlayOutlineIcon, d.tx.SchedTaskRunNowAction()).Style(style.Disabled(style.Opacity(.2))).
+		Disabled(r.runs()).OnClick(func() { d.s.runScheduledTaskNow(d.tx, r.listedTask) })
 }
 
-func (d *schedulePen) moreButton(c *ui.Context, t listedTask, title string, actions func() []ContextActionItem) ui.Element {
-	b := d.iconButton(c, "sched-task-more-"+t.key(), kit.RDMoreIcon, d.tx.SchedTaskMoreActions())
-	d.s.host.AttachMenuButtonLazy(c, d.p, b, "sched-task-menu-"+t.key(), title, actions)
+// runs says that a task runs now, or is asked to.
+func (r scheduleRow) runs() bool {
+	return r.busy || r.LastRunStatus == agentproto.ScheduledRunStatusRunning
+}
+
+func (d *schedulePen) moreButton(r scheduleRow, actions func() []kit.ActionSheetItem) ui.Element {
+	b := d.iconButton("sched-task-more-"+r.key(), kit.RDMoreIcon, d.tx.SchedTaskMoreActions())
+	d.s.host.AttachAdaptiveMenuButtonLazy(d.p, b, "sched-task-menu-"+r.key(), r.name, actions)
 	return b
 }
 
-// actions are the menu of a task. ran says that the run of a Workflow it
-// started last can be opened.
-func (d *schedulePen) actions(t listedTask, edit func(), ran bool) []ContextActionItem {
+// actions are the menu of a task.
+func (d *schedulePen) actions(r scheduleRow, edit func()) []kit.ActionSheetItem {
 	s, st, tx := d.s, &d.s.SchedTasks, d.tx
-	items := []ContextActionItem{{Label: tx.SchedTaskEditAction(), Icon: &kit.WSEditIcon, Run: edit}}
-	if t.Schedule.Type == agentproto.ScheduleTypeWebhook {
-		items = append(items, ContextActionItem{Label: tx.SchedTaskDeliveriesAction(), Icon: &kit.FileDocIcon, Run: func() { s.OpenScheduledTaskDeliveries(t.sid, t.ScheduledTask) }})
+	items := []kit.ActionSheetItem{{Label: tx.SchedTaskEditAction(), Icon: &kit.WSEditIcon, Run: edit}}
+	if r.Schedule.Type == agentproto.ScheduleTypeWebhook {
+		items = append(items, kit.ActionSheetItem{Label: tx.SchedTaskDeliveriesAction(), Icon: &kit.FileDocIcon, Run: func() { s.OpenScheduledTaskDeliveries(r.sid, r.ScheduledTask) }})
 	} else {
-		items = append(items, ContextActionItem{
-			Label: tx.SchedTaskRunNowAction(), Icon: &kit.WSPlayOutlineIcon, Run: func() { s.runScheduledTaskNow(tx, t) },
-			Disabled: st.BusyTaskKeys[t.key()] || t.LastRunStatus == agentproto.ScheduledRunStatusRunning,
-		})
+		items = append(items, kit.ActionSheetItem{Label: tx.SchedTaskRunNowAction(), Icon: &kit.WSPlayOutlineIcon, Disabled: r.runs(), Run: func() { s.runScheduledTaskNow(tx, r.listedTask) }})
 	}
-	if ran {
-		items = append(items, ContextActionItem{Label: tx.SchedTaskFlowOpenRun(), Icon: &kit.WorkflowIcon, Run: func() { s.host.OpenFlowRun(t.LastRunFlow) }})
-	} else if id, _ := s.scheduledTaskChat(tx, t); id != "" {
-		items = append(items, ContextActionItem{Label: tx.SchedTaskOpenThread(), Icon: &kit.MessageIcon, Run: func() { s.openScheduledTaskChat(id) }})
+	if r.flows {
+		items = append(items, kit.ActionSheetItem{Label: tx.SchedTaskFlowOpenRun(), Icon: &kit.WorkflowIcon, Run: func() { s.host.OpenFlowRun(r.LastRunFlow) }})
+	} else if r.chat != "" {
+		items = append(items, kit.ActionSheetItem{Label: tx.SchedTaskOpenThread(), Icon: &kit.MessageIcon, Run: func() { s.openScheduledTaskChat(r.chat) }})
 	}
-	return append(items, ContextActionItem{Separator: true}, ContextActionItem{
+	return append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{
 		Label: tx.SchedTaskDeleteAction(), Icon: &kit.WSTrashIcon, Destructive: true, Run: func() {
-			st.DeleteServerID, st.DeleteTaskID, st.DeleteTitle, st.DeleteOpen = t.sid, t.ID, cleanAgentLabel(t.Title), true
-			s.host.InvalidateAllWindows()
+			st.DeleteServerID, st.DeleteTaskID, st.DeleteTitle, st.DeleteOpen = r.sid, r.ID, r.name, true
 		},
 	})
 }
@@ -800,21 +891,17 @@ func (s *Controller) runScheduledTaskNow(tx locales.Messages, t listedTask) {
 	})
 }
 
-// renderScheduledTaskSwitch turns a task on or off.
-func (s *Controller) renderScheduledTaskSwitch(c *ui.Context, tx locales.Messages, serverID string, task agentproto.ScheduledTask) {
-	st, taskKey := &s.SchedTasks, serverID+":"+task.ID
-	over := kit.ScheduledTaskOver(task, time.Now())
-	enabledVal := task.Enabled && !over
-	sw := kit.SettingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
-		Label(tx.SchedTaskEnableLabelFmt(cleanAgentLabel(task.Title))).Disabled(st.BusyTaskKeys[taskKey])
-	sw.OnChange(func() {
-		if over && enabledVal {
+// onSwitch turns a task on or off.
+func (d *schedulePen) onSwitch(r scheduleRow) {
+	s, ed := d.s, &d.s.SchedTasks.EditorUI
+	toggle("sched-task-enable-"+r.key(), d.tx.SchedTaskEnableLabelFmt(r.name), live.Just(r.Enabled && !r.over), func(on bool) {
+		if on && r.over {
 			// It needs a new time first.
-			s.OpenEditScheduledTaskEditor(serverID, task)
-			st.EditorUI.Draft.Enabled, st.EditorUI.Draft.saved.enabled = true, false
+			s.OpenEditScheduledTaskEditor(r.sid, r.ScheduledTask)
+			ed.Draft.Enabled, ed.Draft.saved.enabled = true, false
 			return
 		}
-		done := s.actOnScheduledTask(serverID, task.ID)
-		s.host.SetScheduledTaskEnabledAsync(serverID, task.ID, enabledVal, func(_ agentproto.ScheduledTask, err error) { done(err) })
-	})
+		done := s.actOnScheduledTask(r.sid, r.ID)
+		s.host.SetScheduledTaskEnabledAsync(r.sid, r.ID, on, func(_ agentproto.ScheduledTask, err error) { done(err) })
+	}).Disabled(r.busy)
 }

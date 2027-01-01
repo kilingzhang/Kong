@@ -38,8 +38,8 @@ func TestSessionResourceComposerAndTimeline(t *testing.T) {
 		t.Fatalf("manual release path = %t/%t/%t", can, repeat, queue)
 	}
 	meta := agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
-	title, detail := toolcards.ResolveSchedulerEventCopy(a.msg(), &meta, "", "")
-	if title != a.msg().ResourceLimitManual() || !strings.Contains(detail, "110.5") || !strings.Contains(detail, "75.0") || !strings.Contains(detail, "8.0 MiB") || !strings.Contains(detail, "5.0 MiB") {
+	title, detail := toolcards.ResolveSchedulerEventCopy(a.tx(), &meta, "", "")
+	if title != a.tx().ResourceLimitManual() || !strings.Contains(detail, "110.5") || !strings.Contains(detail, "75.0") || !strings.Contains(detail, "8.0 MiB") || !strings.Contains(detail, "5.0 MiB") {
 		t.Fatalf("missing measured values: %q %q", title, detail)
 	}
 }
@@ -98,12 +98,9 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	sv.Interrupted = true
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
 
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		theme, palette, _ := a.applyTheme(c)
-		width, _ := c.Size()
-		a.chatCtrl().RenderAgentComposer(c, chat.AgentComposerPaneArgs{T: theme, P: palette, Tones: a.agentChatTones(theme, palette), Tx: a.tx(c), Blk: blk, Pv: pv, Sess: sess, PaneW: width})
-	}, 960, 430)
-	label := a.msg().AgentContinue()
+	tt := testpreview.NewTester(t, a.inWindow(), 960, 640)
+	tt.Frame()
+	label := a.tx().AgentContinue()
 	if button, ok := tt.AccessByRole(ui.RoleButton, label); !ok || button.Disabled {
 		t.Fatalf("expected an enabled Continue button for a paused session with a draft; visible text: %v", tt.Texts())
 	}

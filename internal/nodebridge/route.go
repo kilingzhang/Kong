@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/kongrpc"
@@ -46,11 +47,9 @@ const (
 
 // Route is the live path to one computer. Close releases every listener.
 type Route struct {
-	gateway  GatewayProvider
-	nodeID   string
-	password string
-	proxyLn  net.Listener
-	proxy    *http.Server
+	gateway GatewayProvider
+	nodeID  string
+	door    *door
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -67,8 +66,27 @@ type Route struct {
 	remotePort func(int) int
 }
 
-// NewRoute starts the proxy of a Route to nodeID through the gateway.
-func NewRoute(gateway GatewayProvider, nodeID string) (*Route, error) {
+// door is the local HTTP proxy the pages of one computer go through. The web
+// engine keeps a computer's sign-ins with the address and the password of their
+// proxy for as long as the app runs, so the door stays from one Route to the
+// computer to the next, and lets nobody through in between.
+type door struct {
+	address, password string
+	route             atomic.Pointer[Route]
+}
+
+var doors struct {
+	sync.Mutex
+	to map[string]*door
+}
+
+// doorTo opens the door to nodeID, or finds the one there is.
+func doorTo(nodeID string) (*door, error) {
+	doors.Lock()
+	defer doors.Unlock()
+	if d := doors.to[nodeID]; d != nil {
+		return d, nil
+	}
 	var raw [24]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
@@ -77,24 +95,37 @@ func NewRoute(gateway GatewayProvider, nodeID string) (*Route, error) {
 	if err != nil {
 		return nil, err
 	}
+	d := &door{address: ln.Addr().String(), password: hex.EncodeToString(raw[:])}
+	proxy := &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = proxy.Serve(ln) }()
+	if doors.to == nil {
+		doors.to = map[string]*door{}
+	}
+	doors.to[nodeID] = d
+	return d, nil
+}
+
+// NewRoute starts a Route to nodeID through the gateway.
+func NewRoute(gateway GatewayProvider, nodeID string) (*Route, error) {
 	r := &Route{
 		gateway:  gateway,
 		nodeID:   normalizeNodeTarget(nodeID),
-		password: hex.EncodeToString(raw[:]),
-		proxyLn:  ln,
 		forwards: map[int][]net.Listener{},
 		asked:    map[int]bool{},
 		failures: map[string]routeFailure{},
 	}
+	var err error
+	if r.door, err = doorTo(r.nodeID); err != nil {
+		return nil, err
+	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
-	r.proxy = &http.Server{Handler: http.HandlerFunc(r.serveConnect), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = r.proxy.Serve(ln) }()
+	r.door.route.Store(r)
 	return r, nil
 }
 
 // Proxy returns the local HTTP proxy and the credentials it requires.
 func (r *Route) Proxy() (address, username, password string) {
-	return r.proxyLn.Addr().String(), routeProxyUser, r.password
+	return r.door.address, routeProxyUser, r.door.password
 }
 
 func (r *Route) target() (*kongrpc.Client, string, error) {
@@ -160,12 +191,17 @@ func (r *Route) dial(host string, port int, first []byte) (net.Conn, error) {
 	return cli.DialBrowse(ctx, node, host, port, first)
 }
 
-// serveConnect answers the web engine's CONNECT requests.
-func (r *Route) serveConnect(w http.ResponseWriter, req *http.Request) {
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(routeProxyUser+":"+r.password))
+// ServeHTTP answers the web engine's CONNECT requests.
+func (d *door) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(routeProxyUser+":"+d.password))
 	if subtle.ConstantTimeCompare([]byte(req.Header.Get("Proxy-Authorization")), []byte(want)) != 1 {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="kong"`)
 		w.WriteHeader(http.StatusProxyAuthRequired)
+		return
+	}
+	r := d.route.Load()
+	if r == nil {
+		http.Error(w, "no route", http.StatusServiceUnavailable)
 		return
 	}
 	if req.Method != http.MethodConnect {
@@ -321,10 +357,11 @@ func closeListeners(listeners []net.Listener) {
 	}
 }
 
-// Close stops the proxy, the forwards and every connection through them.
+// Close stops the forwards and every connection through the Route, and shuts the
+// door it had.
 func (r *Route) Close() {
 	r.cancel()
-	_ = r.proxy.Close()
+	r.door.route.CompareAndSwap(r, nil)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for port, listeners := range r.forwards {

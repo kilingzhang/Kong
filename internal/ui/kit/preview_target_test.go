@@ -3,7 +3,7 @@ package kit
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"kong/internal/agentproto"
 	"kong/locales"
 )
@@ -42,7 +42,7 @@ func TestEncodeAndParseWindowsRemotePreviewURLRoundTrip(t *testing.T) {
 
 	pal := Colors(true)
 	col, colOK := MarkdownFileLinkColor(encoded, projectRoot, true, pal)
-	if !colOK || col == (ui.Color{}) {
+	if !colOK || col == (s.Color{}) {
 		t.Fatalf("MarkdownFileLinkColor(%q) = (%+v, %v), want calm ink color", encoded, col, colOK)
 	}
 	if _, iconOK := MarkdownFileLinkIcon(encoded, projectRoot, 14, true, pal); !iconOK {

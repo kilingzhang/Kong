@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -61,14 +63,14 @@ func (ctl *Controller) askStages(tx locales.Messages, p agentproto.IssueProject)
 
 func (st *stagesState) fill(tx locales.Messages, stages []string) {
 	st.rows, st.err = nil, ""
-	for i, s := range stages {
-		st.add(i, stageLabel(tx, s), s)
+	for i, stage := range stages {
+		st.add(i, stageLabel(tx, stage), stage)
 	}
 }
 
 // editStagesItem is the entry under the stages of a project that changes the
 // list, none while its computer is away.
-func (d *pen) editStagesItem(c *ui.Context, p *agentproto.IssueProject) []item {
+func (d *pen) editStagesItem(p *agentproto.IssueProject) []item {
 	if p == nil {
 		return nil
 	}
@@ -76,7 +78,7 @@ func (d *pen) editStagesItem(c *ui.Context, p *agentproto.IssueProject) []item {
 		return nil
 	}
 	return []item{{line: true}, {
-		mark: func() { editIcon.StandardView(c, d.tones.Secondary) }, label: d.tx.IssueStagesEdit(), do: func() { d.ctl.askStages(d.tx, *p) },
+		mark: func() { editIcon.StandardView(d.tones.Secondary) }, label: d.tx.IssueStagesEdit(), do: func() { d.ctl.askStages(d.tx, *p) },
 	}}
 }
 
@@ -96,89 +98,72 @@ func (d *pen) keepStages() {
 }
 
 // stagesDialog is where the stages of a project are named and put in order.
-func (d *pen) stagesDialog(c *ui.Context) {
-	p, tx, st := d.p, d.tx, &d.ctl.stages
-	shut := func() { st.open = false }
-	d.dialog(c, "issues-stages", &st.open, 440, shut, func(sheet bool, maxH float32) {
-		c.OnShortcut(ui.Cmd, ui.KeyEnter, d.keepStages)
-		ui.Column(c.Key("body")).FillWidth().Padding(18, 18, 14, 18).Gap(6).Shrink(1).MinHeight(0).Children(func() {
-			d.text(c, tx.IssueStagesTitle(st.project.Name), kit.FontHeading, kit.WeightStrong, p.Text)
-			d.text(c, tx.IssueStagesText(), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).LineHeight(1.55)
-			ui.Scroll(c.Key("list")).FillWidth().MaxHeight(max(120, maxH-180)).Margin(8, 0, 0, 0).Children(func() {
-				ui.Column(c.Key("col")).FillWidth().Gap(6).Children(func() {
-					for i, r := range slices.Clone(st.rows) {
-						d.stageField(c, i, r)
-					}
-					if len(st.rows) < agentproto.MaxIssueStages {
-						d.addStage(c)
-					}
+func (d *pen) stagesDialog() {
+	tx, st := d.tx, &d.ctl.stages
+	d.dialog("issues-stages", 440, &st.open, func(o opened) {
+		o.panel.OverlayShortcut(ui.Cmd, ui.KeyEnter, d.keepStages)
+		ui.Column().Style(wide, s.Padding(18, 18, 14, 18), s.Gap(6), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			d.asks(o, tx.IssueStagesTitle(st.project.Name), tx.IssueStagesText())
+			ui.ScrollView().Style(wide, s.MaxHeight(func() float32 { return max(120, o.room()-180) }), s.MarginTop(8)).Children(func() {
+				ui.Column().Style(wide, s.Gap(6)).Children(func() {
+					live.Each(func() []*stageRow { return st.rows }, func(r *stageRow) int { return r.id }, func(_ int, now func() *stageRow) { d.stageField(ui.Untrack(now)) })
+					live.Show(func() bool { return len(st.rows) < agentproto.MaxIssueStages }, d.addStage)
 				})
 			})
-			if st.err != "" {
-				d.text(c, st.err, kit.FontLabel, kit.WeightRegular, p.Danger).LineHeight(1.5).Margin(6, 0, 0, 0).Selectable()
-			}
+			d.fault(func() string { return st.err }, s.MarginTop(6))
 		})
-		ui.Box(c.Key("line")).FillWidth().Height(0.5).Background(p.Text.Alpha(.10)).Shrink(0)
-		foot := ui.Row(c.Key("foot")).FillWidth().Padding(10, 12, 10, 8).Gap(8).AlignItems(ui.Center).Shrink(0)
-		if sheet {
-			foot.Padding(12, 14, 20, 8)
-		}
-		foot.Children(func() {
-			if !slices.Equal(st.stages(), agentproto.DefaultIssueStages) {
-				d.word(c, "usual", tx.IssueStagesUsual()).OnClick(func() { st.fill(tx, agentproto.DefaultIssueStages) })
-			}
-			ui.Spacer(c)
-			d.quiet(c, "cancel", tx.IssueCancel()).OnClick(shut)
-			d.accent(c, "keep", tx.IssueSave(), "", st.busy, len(st.stages()) > 0).OnClick(d.keepStages)
+		d.foot(o, 8, func() {
+			live.Show(func() bool { return !slices.Equal(st.stages(), agentproto.DefaultIssueStages) }, func() {
+				d.word("usual", tx.IssueStagesUsual()).OnClick(func() { st.fill(tx, agentproto.DefaultIssueStages) })
+			})
+			ui.Spacer()
+			d.quiet("cancel", tx.IssueCancel()).OnClick(func() { st.open = false })
+			d.accent("keep", tx.IssueSave(), "", func() bool { return st.busy }, func() bool { return len(st.stages()) > 0 }).OnClick(d.keepStages)
 		})
 	})
 }
 
 // stageField is one stage: its ring, its name in a field, and the buttons that
 // move it or take it away.
-func (d *pen) stageField(c *ui.Context, i int, r *stageRow) {
+func (d *pen) stageField(r *stageRow) {
 	p, tx, st := d.p, d.tx, &d.ctl.stages
-	row := ui.Row(c.Key(r.id)).FillWidth().Height(d.reach(36)).Padding(0, 4, 0, 10).Radius(9).Gap(9).AlignItems(ui.Center).Shrink(0).Border(1, p.Text.Alpha(.12))
-	row.Children(func() {
-		mark{kind: pixelart.RingPart, step: i + 1, of: len(st.rows)}.draw(c, 16, p.Text.Alpha(.55))
+	at := func() int { return slices.Index(st.rows, r) }
+	ui.Row().Style(wide, s.Height(kit.TouchReach(36)), s.Padding(0, 4, 0, 10), s.Radius(9), s.Gap(9), middle, stays, s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.12))).Children(func() {
+		live.From(func() mark { return mark{kind: pixelart.RingPart, step: at() + 1, of: len(st.rows)} }, func(m mark) { m.draw(16, p.Text.Alpha(.55)) })
 		name := tx.IssueStagesName()
-		in := ui.TextInputBase(c.Key("name"), &r.text).Grow(1).MinWidth(0).FillHeight().FontSize(kit.FontBody).TextColor(p.Text).
-			Placeholder(name).PlaceholderColor(d.tones.Tertiary).Label(name).MaxLength(agentproto.MaxIssueStage).
-			OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || k.Mods != 0 || strings.TrimSpace(r.text) == "" || len(st.rows) >= agentproto.MaxIssueStages {
-					return false
-				}
-				st.add(i+1, "", "")
-				st.typing = st.made
-				return true
-			})
+		in := ui.TextInputBase(live.Field(func() *string { return &r.text })).Placeholder(name).MaxLength(agentproto.MaxIssueStage).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || k.Mods != 0 || strings.TrimSpace(r.text) == "" || len(st.rows) >= agentproto.MaxIssueStages {
+				return false
+			}
+			st.add(at()+1, "", "")
+			st.typing = st.made
+			return true
+		})
+		in.Key("name").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.FontSize(kit.FontBody), s.TextColor(p.Text), s.PlaceholderColor(d.tones.Tertiary)).Label(name)
 		if st.typing == r.id {
 			in.AutoFocus()
 		}
-		d.iconButton(c, "up", upIcon, 26, 11, tx.IssueStagesUp(), d.tones.Tertiary).Disabled(i == 0).OnClick(func() { st.swap(i, i-1) })
-		d.iconButton(c, "down", downIcon, 26, 11, tx.IssueStagesDown(), d.tones.Tertiary).Disabled(i == len(st.rows)-1).OnClick(func() { st.swap(i, i+1) })
-		d.iconButton(c, "remove", crossIcon, 26, 11, tx.IssueStagesRemove(), d.tones.Tertiary).OnClick(func() { st.rows = slices.DeleteFunc(st.rows, func(o *stageRow) bool { return o == r }) })
+		d.iconButton("up", upIcon, 26, 11, tx.IssueStagesUp(), d.tones.Tertiary).Disabled(live.Of(func() bool { return at() <= 0 })).OnClick(func() { st.swap(at(), at()-1) })
+		d.iconButton("down", downIcon, 26, 11, tx.IssueStagesDown(), d.tones.Tertiary).Disabled(live.Of(func() bool { return at() == len(st.rows)-1 })).OnClick(func() { st.swap(at(), at()+1) })
+		d.iconButton("remove", crossIcon, 26, 11, tx.IssueStagesRemove(), d.tones.Tertiary).OnClick(func() {
+			st.rows = slices.DeleteFunc(slices.Clone(st.rows), func(o *stageRow) bool { return o == r })
+		})
 	})
 }
 
 func (st *stagesState) swap(i, j int) {
-	if j >= 0 && j < len(st.rows) {
+	if i >= 0 && j >= 0 && j < len(st.rows) {
+		st.rows = slices.Clone(st.rows)
 		st.rows[i], st.rows[j] = st.rows[j], st.rows[i]
 	}
 }
 
-func (d *pen) addStage(c *ui.Context) {
-	st := &d.ctl.stages
-	b := ui.ButtonBase(c.Key("add")).FillWidth().Height(d.reach(32)).Padding(0, 10).Radius(9).Gap(9).AlignItems(ui.Center).Justify(ui.Start).Shrink(0).
-		KeepFocus().Label(d.tx.IssueStagesAdd())
-	if b.Pressed() || kit.TouchHover(c, b) {
-		b.Background(d.p.Text.Alpha(.05))
-	}
-	b.Children(func() {
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { kit.NewTabIcon.StandardView(c, d.tones.Secondary) })
-		d.line(c, d.tx.IssueStagesAdd(), kit.FontBody, kit.WeightRegular, d.tones.Secondary)
-	})
-	b.OnClick(func() {
+func (d *pen) addStage() {
+	st, label := &d.ctl.stages, d.tx.IssueStagesAdd()
+	ui.ButtonBase().Key("add").Style(wide, s.Height(kit.TouchReach(32)), s.Padding(0, 10), s.Radius(9), s.Gap(9), middle, s.Justify(s.Start), stays, lit(s.Background(d.p.Text.Alpha(.05)))).KeepFocus().Label(label).Children(func() {
+		ui.Box().Style(square(16)).Children(func() { kit.NewTabIcon.StandardView(d.tones.Secondary) })
+		d.line(label, kit.FontBody, kit.WeightRegular, d.tones.Secondary)
+	}).OnClick(func() {
 		st.add(len(st.rows), "", "")
 		st.typing = st.made
 	})

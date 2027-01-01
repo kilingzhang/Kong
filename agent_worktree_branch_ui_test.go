@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -50,14 +51,15 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 
 	sum := kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
-			a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(16)).Children(func() {
+			anchor := ui.Box().Key("anchor").Style(s.Width(140), s.Height(26))
+			a.threadDetails().RenderBranchPickerPopover(threaddetails.BranchPickerArgs{
 				Theme: theme, Palette: p, Tones: tones, Surface: surf, Tx: tx,
 				Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: proj.RootPath, Summary: sum,
 			}, anchor)
@@ -129,12 +131,13 @@ func TestBranchPickerKeepsItsListWhileSwitching(t *testing.T) {
 	}
 	td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: "origin/release", Remote: true})
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
-		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
-			a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(16)).Children(func() {
+			anchor := ui.Box().Key("anchor").Style(s.Width(140), s.Height(26))
+			a.threadDetails().RenderBranchPickerPopover(threaddetails.BranchPickerArgs{
 				Theme: theme, Palette: p, Tones: a.agentChatTones(theme, p), Surface: a.agentSurfaces(theme, p), Tx: tx,
 				Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: "/tmp/repo",
 				Summary: kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"},
@@ -174,7 +177,7 @@ func TestBranchPickerKeepsItsListWhileSwitching(t *testing.T) {
 			t.Fatalf("%s: the end of the list moved from %v to %v", wait.name, last, now)
 		}
 		row, _ := tt.Find("feat/two")
-		tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+		tt.ClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 		tt.Frame()
 		if td.wsGitA.BranchHold != "" {
 			t.Fatalf("%s: a branch could be picked meanwhile", wait.name)
@@ -197,11 +200,12 @@ func TestBranchPickerSaysWhyItHasNoBranches(t *testing.T) {
 	td := a.paneTD(blk.ID, true)
 	td.tdMenusA.BranchMenuOpen = true
 	td.wsGitA.BranchesErr = "not a repository any more"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
-		anchor := ui.Box(c.Key("anchor")).Size(140, 26)
-		a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+		anchor := ui.Box().Key("anchor").Style(s.Width(140), s.Height(26))
+		a.threadDetails().RenderBranchPickerPopover(threaddetails.BranchPickerArgs{
 			Theme: theme, Palette: p, Tones: a.agentChatTones(theme, p), Surface: a.agentSurfaces(theme, p), Tx: tx,
 			Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: "/tmp/repo",
 		}, anchor)
@@ -266,13 +270,14 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 		t.Fatalf("expected orphan worktree confirmation modal to open")
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newClockTester(func() {
+		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
-		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
-			a.worktreeUI().RenderOrphanDeleteModal(c, theme, p, kit.AgentTones(tones), surf, tx)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+			a.worktreeUI().RenderOrphanDeleteModal(theme, p, kit.AgentTones(tones), surf, tx)
 		})
 	}, 600, 400)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

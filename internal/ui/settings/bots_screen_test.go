@@ -138,7 +138,7 @@ func TestBotMacPagesOnPhone(t *testing.T) {
 	sh.watch.Apps = []agentproto.ActivityApp{{ID: "com.apple.Safari", Name: "Safari"}}
 	sh.info.Notices, sh.info.Status = true, agentproto.NoticesNeedAccess
 	tx := locales.In("en")
-	tt := ui.NewTester(func(c *ui.Context) { s.RenderInWindow(c, kit.Colors(c.Theme().Dark)) }, 390, 844)
+	tt := ui.NewTester(func() { c := ui.Current(); s.RenderInWindow(kit.Colors(c.Theme().Dark)) }, 390, 844)
 	for _, page := range []struct {
 		open func()
 		name string

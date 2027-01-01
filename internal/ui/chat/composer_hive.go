@@ -5,9 +5,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/voice"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -30,8 +32,8 @@ type HiveStart interface {
 	// CloseHiveCard closes the card open over the message box, and reports
 	// whether there was one.
 	CloseHiveCard(at kit.HivePlace) bool
-	RenderHiveTeam(c *ui.Context, box kit.HiveBox)
-	RenderHiveWays(c *ui.Context, box kit.HiveBox)
+	RenderHiveTeam(box kit.HiveBox)
+	RenderHiveWays(box kit.HiveBox)
 }
 
 // composerHive says whether the next message of a message box starts a hive,
@@ -72,7 +74,7 @@ func (a *Controller) startHive(blk *kit.UIBlock, pv *PaneView, at kit.HivePlace,
 		return false
 	}
 	if a.Host.HiveStart().StartHive(at, draft, keepGoing) {
-		pv.CompFocus.ComposerHandle.Focus()
+		pv.FocusComposer()
 		a.Host.InvalidateAllWindows()
 		return true
 	}
@@ -87,7 +89,7 @@ func (a *Controller) startHive(blk *kit.UIBlock, pv *PaneView, at kit.HivePlace,
 func (a *Controller) toggleHive(blk *kit.UIBlock, pv *PaneView, at kit.HivePlace) {
 	if a.Host.HiveStart().HiveStarts(at) {
 		a.Host.HiveStart().LeaveHiveStart(at)
-		pv.CompFocus.ComposerHandle.Focus()
+		pv.FocusComposer()
 		a.Host.InvalidateAllWindows()
 		return
 	}
@@ -120,7 +122,7 @@ func (a *Controller) submitHive(blk *kit.UIBlock, prompt string) bool {
 	if !a.Host.HiveStart().HiveStarts(at) {
 		return false
 	}
-	if hiveTakes(pv) && a.Host.HiveStart().OpenHive(a.Host.Msg(), at, prompt) {
+	if hiveTakes(pv) && a.Host.HiveStart().OpenHive(a.Host.Tx(), at, prompt) {
 		a.noteProjectUsed(at.ProjectID)
 		a.clearSentDraft(blk, pv)
 	}
@@ -132,37 +134,40 @@ func (a *Controller) submitHive(blk *kit.UIBlock, prompt string) bool {
 func hiveTakes(pv *PaneView) bool { return len(pv.Media) == 0 && len(pv.Attachments) == 0 }
 
 // hiveReady reports whether text can start the hive.
-func (a *Controller) hiveReady(fc *composerRenderCtx, text string) bool {
-	return strings.TrimSpace(text) != "" && hiveTakes(fc.Pv) && a.Host.HiveStart().HiveCanStart(fc.Tx, fc.hive.at)
+func (b composer) hiveReady(text string) bool {
+	return strings.TrimSpace(text) != "" && hiveTakes(b.Pv) && b.Host.HiveStart().HiveCanStart(b.Tx, b.now.Hive.at)
 }
 
 // syncHive turns a /hive the person typed into the row of people at once,
 // gives back the message of a hive that could not start, and says whether the
 // next message starts one.
-func (a *Controller) syncHive(fc *composerRenderCtx) {
-	pv := fc.Pv
-	at, ok := a.hivePlace(fc.Blk, pv)
-	if fc.hive.at = at; !ok {
+func (b composer) syncHive() {
+	pv, hive := b.Pv, &b.now.Hive
+	at, ok := b.hivePlace(b.Blk, pv)
+	if hive.at = at; !ok {
 		return
 	}
-	start := a.Host.HiveStart()
-	_, in := a.Host.Rooms().WorksIn(at.SessionID)
-	fc.hive.on = start.HiveStarts(at)
-	fc.hive.can = fc.hive.on || !in
-	if fc.hive.on {
+	start := b.Host.HiveStart()
+	_, in := b.Host.Rooms().WorksIn(at.SessionID)
+	hive.on = start.HiveStarts(at)
+	hive.can = hive.on || !in
+	if hive.on {
 		if back := start.TakeHiveDraft(at); back != "" {
 			end := math.MaxInt
 			if strings.TrimSpace(pv.Draft) != "" {
 				back, end = back+"\n", 0
 			}
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: end, Text: back}
+			if !kit.HasTouchPointer() {
+				pv.FocusComposer()
+			}
 		}
 	}
 	if pv.TriggerUI.PendingTextReplace != nil || !strings.HasPrefix(strings.TrimSpace(pv.Draft), "/") {
 		return
 	}
 	goal, keepGoing, command := ParseHiveCommand(pv.Draft)
-	if !command && fc.hive.on {
+	if !command && hive.on {
 		var name string
 		name, goal = cutSlashCommand(pv.Draft)
 		command, keepGoing = name == "goal", true
@@ -171,7 +176,7 @@ func (a *Controller) syncHive(fc *composerRenderCtx) {
 	if !command || goal == "" && typed == pv.Draft {
 		return // still being typed
 	}
-	if fc.hive.on = a.startHive(fc.Blk, pv, at, goal, keepGoing); fc.hive.on {
+	if hive.on = b.startHive(b.Blk, pv, at, goal, keepGoing); hive.on {
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{End: utf8.RuneCountInString(strings.TrimSuffix(typed, goal)), Text: ""}
 		if goal == "" {
 			pv.TriggerUI.PendingTextReplace.End = math.MaxInt
@@ -179,36 +184,36 @@ func (a *Controller) syncHive(fc *composerRenderCtx) {
 	}
 }
 
-func (fc *composerRenderCtx) hiveBox() kit.HiveBox {
-	return kit.HiveBox{Palette: fc.P, Surface: fc.Surf, Tx: fc.Tx, Place: fc.hive.at, Height: fc.barHeight}
+// hiveBox is the message box for the parts of it that the hive draws, made anew
+// where its buttons take another size.
+func (b composer) hiveBox(draw func(box kit.HiveBox)) {
+	live.From(func() float32 { return b.now.Bar }, func(high float32) {
+		draw(kit.HiveBox{Palette: b.P, Surface: b.surf(), Tx: b.Tx, BlockID: b.Blk.ID, Place: func() kit.HivePlace { return b.now.Hive.at }, Height: high})
+	})
 }
 
-// renderComposerHiveTeam draws who will work on the message, over its text. The
-// message box opens up for them, and closes as it goes back to one agent.
-func (a *Controller) renderComposerHiveTeam(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.hive.can {
-		return
-	}
-	var team func()
-	if fc.hive.on {
-		team = func() { a.Host.HiveStart().RenderHiveTeam(c, fc.hiveBox()) }
-	}
-	kit.Reveal(c, "composer-hive-team-"+fc.Blk.ID, fc.DisableMotion, team)
+// hiveTeam draws who will work on the message, over its text. The message box
+// opens up for them, and closes as it goes back to one agent.
+func (b composer) hiveTeam() {
+	kit.Reveal("composer-hive-team-"+b.Blk.ID, kit.MotionContextDisabled(), func() bool { return b.now.Hive.on }, func() {
+		b.hiveBox(b.Host.HiveStart().RenderHiveTeam)
+	})
 }
 
-// renderComposerHiveNoFiles keeps the places of the buttons that attach
-// something, which a hive does not take yet, so nothing moves under the
-// pointer as the message box goes to a hive and back.
-func (a *Controller) renderComposerHiveNoFiles(c *ui.Context, fc *composerRenderCtx) {
-	if !a.composerRoomy(c) {
+// hiveNoFiles keeps the places of the buttons that attach something, which a
+// hive does not take yet, so nothing moves under the pointer as the message box
+// goes to a hive and back.
+func (b composer) hiveNoFiles() {
+	if !b.composerRoomy() {
 		return
 	}
 	rest := func(key string, icon kit.IconRef) {
-		ui.Box(c.Key(key)).Size(fc.iconTarget, fc.iconTarget).Center().Shrink(0).Opacity(.38).Tooltip(fc.Tx.RoomStartFilesLater()).
-			Children(func() { icon.StandardView(c, fc.Tones.Secondary) })
+		size := live.Of(func() float32 { return b.now.Icon })
+		ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Opacity(.38)).Tooltip(b.Tx.RoomStartFilesLater()).
+			Children(func() { icon.StandardView(b.Tones.Secondary) })
 	}
 	rest("composer-hive-no-files", kit.AgentPaperclipIcon)
-	if a.composerRecords() {
+	if b.composerRecords() {
 		rest("composer-hive-no-voice", kit.MicIcon)
 	}
 }
@@ -218,88 +223,124 @@ func (a *Controller) composerRecords() bool {
 	return voice.Supported() || a.Host.Voice().DictationSupported()
 }
 
-// renderComposerHiveToggle draws the button that has the next message start a
-// hive, and go to one agent again. A new chat says what it is; in a chat that
-// goes on it is as quiet as the buttons beside it until it is on.
-func (a *Controller) renderComposerHiveToggle(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.hive.can {
-		return
-	}
-	p, tx, blk := fc.P, fc.Tx, fc.Blk
-	word := (fc.isDraft || fc.hive.on) && a.composerRoomy(c)
-	label, tip := tx.RoomOpenTitle(), tx.RoomOpenTitle()
-	switch {
-	case fc.hive.on:
-		label, tip = tx.RoomStartOff(), tx.RoomStartOff()
-	case word:
-		tip = tx.RoomOpenDesc()
-	}
-	btn := ui.ButtonBase(c.Key("composer-hive-" + blk.ID)).Height(fc.iconTarget).MinWidth(fc.iconTarget).Center().Shrink(0).Label(label).Tooltip(tip)
-	btn.KeepFocus()
-	kit.ApplyTouchPressScale(c, btn, .96, fc.DisableMotion)
+// starterButton is a button that has the next message start something else than
+// a turn of one agent. In a chat that goes on it is as quiet as the buttons
+// beside it until it is on.
+type starterButton struct {
+	key        string
+	label, tip func() string
+	// on says that the next message starts it, and open that what it can start
+	// is being picked.
+	on, open func() bool
+	shrink   float32
+	// roomy has its word stand with some room around it.
+	roomy func() bool
+}
+
+// starter draws one, and returns it with what the pointer sees of it, which
+// holds tile.
+func (b composer) starter(o starterButton, tile func()) ui.Element {
+	p := b.P
+	size := live.Of(func() float32 { return b.now.Icon })
+	btn := ui.ButtonBase().Key(o.key + b.Blk.ID).KeepFocus().Label(live.Of(o.label)).Tooltip(live.Of(o.tip))
+	btn.Style(s.Height(size), s.MinWidth(size), s.Shrink(o.shrink))
+	kit.ApplyTouchPressScale(btn, .96, kit.MotionContextDisabled())
+	over, down := kit.Over(btn), kit.Down(btn)
 	btn.Children(func() {
 		// On a phone the button reaches further than it looks.
-		side := min(fc.iconTarget, 34)
-		tile := ui.Row(c.Key("tile")).Height(side).MinWidth(side).Radius(side / 4).Gap(6).AlignItems(ui.Center).Justify(ui.Center)
-		if word {
-			tile.Padding(0, 10, 0, 8)
-		}
-		tone, text := fc.Tones.Secondary, fc.Tones.Secondary
-		switch {
-		case btn.Pressed():
-			tile.Background(p.Pressed)
-		case fc.hive.on:
-			tile.Background(p.Accent.Alpha(.14))
-		case kit.TouchHover(c, btn):
-			tile.Background(fc.Surf.RowHover)
-		}
-		if fc.hive.on {
-			tone, text = p.Accent, p.AccentOnContainer
-		}
-		kit.ApplyHoverColorTransition(c, tile)
-		tile.Children(func() {
-			kit.AgentCollabIcon.StandardView(c, tone)
-			if word {
-				kit.FadeIn(c, ui.Text(c.Key("word"), tx.RoomHiveWord()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(text).SingleLine(), fc.DisableMotion)
-			}
+		side := func() float32 { return min(size(), 34) }
+		el := ui.Row().Style(s.Height(side), s.MinWidth(side), s.Radius(func() float32 { return side() / 4 }), s.Gap(6), s.Justify(s.Center),
+			s.When(live.Of(o.roomy), s.Padding(0, 10, 0, 8)),
+			live.Style(func() s.Attr {
+				switch {
+				case down():
+					return s.Background(p.Pressed)
+				case o.on() && o.open():
+					return s.Background(p.Accent.Alpha(.22))
+				case o.on():
+					return s.Background(p.Accent.Alpha(.14))
+				case over():
+					return s.Background(b.surf().RowHover)
+				}
+				return s.Of()
+			}))
+		kit.ApplyHoverColorTransition(el)
+		el.Children(tile)
+	})
+	return btn
+}
+
+// hiveToggle draws the button that has the next message start a hive, and go to
+// one agent again. A new chat says what it is.
+func (b composer) hiveToggle() {
+	live.Show(func() bool { return b.now.Hive.can }, func() {
+		p, tx := b.P, b.Tx
+		on := live.Of(func() bool { return b.now.Hive.on })
+		word := live.Of(func() bool { return (b.Draft || on()) && b.composerRoomy() })
+		btn := b.starter(starterButton{
+			key: "composer-hive-", on: on, open: live.Just(false), roomy: word,
+			label: func() string {
+				if on() {
+					return tx.RoomStartOff()
+				}
+				return tx.RoomOpenTitle()
+			},
+			tip: func() string {
+				switch {
+				case on():
+					return tx.RoomStartOff()
+				case word():
+					return tx.RoomOpenDesc()
+				}
+				return tx.RoomOpenTitle()
+			},
+		}, func() {
+			kit.AgentCollabIcon.StandardView(live.Of(func() s.Color {
+				if on() {
+					return p.Accent
+				}
+				return b.Tones.Secondary
+			}))
+			live.Show(word, func() {
+				text := ui.Text(tx.RoomHiveWord()).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.SingleLine(true),
+					s.TextColor(b.Tones.Secondary), s.When(on, s.TextColor(p.AccentOnContainer)))
+				kit.FadeIn(text, kit.MotionContextDisabled())
+			})
+		})
+		kit.BindTouchClick(btn, func() {
+			kit.PlayTouchHapticSelection()
+			b.toggleHive(b.Blk, b.Pv, b.now.Hive.at)
 		})
 	})
-	kit.BindTouchClick(c, btn, func() {
-		a.Host.TouchHapticSelection(c)
-		a.toggleHive(blk, fc.Pv, fc.hive.at)
+}
+
+// hiveNote says why Send waits when the message box holds something a hive does
+// not take.
+func (b composer) hiveNote() {
+	live.Show(func() bool { return b.now.Hive.on && !hiveTakes(b.Pv) }, func() {
+		note := ui.Box().Key("composer-hive-note-" + b.Blk.ID).Style(s.Width(s.Fill))
+		kit.ApplyCollapseTransition(note)
+		note.Children(func() {
+			ui.Text(b.Tx.RoomStartNoFiles()).Style(s.FontSize(kit.FontBody), s.LineHeight(1.4), s.TextColor(b.P.Warning), s.MinWidth(0))
+		})
 	})
 }
 
-// renderComposerHiveNote says why Send waits when the message box holds
-// something a hive does not take.
-func (a *Controller) renderComposerHiveNote(c *ui.Context, fc *composerRenderCtx) {
-	if !fc.hive.on || hiveTakes(fc.Pv) {
-		return
-	}
-	note := ui.Box(c.Key("composer-hive-note-" + fc.Blk.ID)).FillWidth()
-	kit.ApplyCollapseTransition(c, note)
-	note.Children(func() {
-		ui.Text(c, fc.Tx.RoomStartNoFiles()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(fc.P.Warning).MinWidth(0)
-	})
-}
-
-// handleComposerHiveKey is what Return and Escape do while the next message
-// starts a hive.
-func (a *Controller) handleComposerHiveKey(fc *composerRenderCtx, k ui.TextKey) bool {
-	start := a.Host.HiveStart()
+// hiveKey is what Return and Escape do while the next message starts a hive.
+func (b composer) hiveKey(k ui.TextKey) bool {
+	start, at := b.Host.HiveStart(), b.now.Hive.at
 	switch {
 	case k.Key == ui.KeyEscape:
 		if k.Mods != 0 {
 			return false
 		}
-		if !start.CloseHiveCard(fc.hive.at) {
-			start.LeaveHiveStart(fc.hive.at)
+		if !start.CloseHiveCard(at) {
+			start.LeaveHiveStart(at)
 		}
-		a.Host.InvalidateAllWindows()
 		return true
-	case agentComposerSubmitKey(k, fc.vpFlags.touchTargets), AgentComposerAlternateSubmitKey(k, fc.vpFlags.touchTargets):
-		if a.hiveReady(fc, k.Text()) {
-			fc.fireSend(k.Text())
+	case composerSends(k):
+		if b.hiveReady(k.Text()) {
+			b.send(k.Text())
 		}
 		return true
 	}

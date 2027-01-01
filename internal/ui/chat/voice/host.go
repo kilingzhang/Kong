@@ -113,14 +113,12 @@ type AudioMeta struct {
 
 // ToolbarArgs bundles inputs for rendering the inline composer dictation bar.
 type ToolbarArgs struct {
-	Theme         *ui.Theme
-	Palette       kit.Palette
-	Surf          kit.AgentSurfaceSpec
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	BlockID       string
-	BarHeight     float32
-	DisableMotion bool
+	Palette   kit.Palette
+	Surf      kit.AgentSurfaceSpec
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	BlockID   string
+	BarHeight func() float32
 }
 
 // DictationErrorArgs bundles inputs for rendering the inline dictation error banner.
@@ -141,18 +139,10 @@ type Host interface {
 	Window() *mygo.Window
 
 	IsDesktopPlatform() bool
-	GlassMaterial() bool
 	BottomInset() float32
 	PreferBuiltInMic() bool
-	UseTouchUI(c *ui.Context) bool
-	MotionDisabled(c *ui.Context) bool
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones
-
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticLight(c *ui.Context)
-	TouchHapticMedium(c *ui.Context)
 
 	PauseAllVideoPreviews()
 	UsesGatewayFS(serverID string) bool

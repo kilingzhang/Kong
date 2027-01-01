@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -198,28 +198,22 @@ func singlePictureTile(pictureW, pictureH int, width float32) (w, h float32) {
 
 // messagePictureRoom is how wide the pictures of a message can be: what its
 // bubble has inside, of the column that the pane's messages stand in.
-func messagePictureRoom(c *ui.Context, pv *PaneView) float32 {
+func messagePictureRoom(pv *PaneView) float32 {
 	const widest, bubble, padding = 428, 0.8, 34 // and its border
 	if pv == nil {
 		return widest
 	}
-	column := pv.MdLayout.ChatColHandle.Bounds(c).W
-	if column <= 1 { // before the first frame
-		column = pv.MdLayout.ChatViewportBounds.W - 40
-	}
+	column := pv.Column.Get()
 	if column <= 0 {
 		return widest
 	}
 	return max(180, min(widest, column*bubble-padding))
 }
 
-// renderUserFileComment shows the note on a file or picture of a message.
-func (a *Controller) renderUserFileComment(c *ui.Context, p kit.Palette, tones kit.AgentTones, key, comment string) {
-	ui.Row(c.Key("user-file-comment-"+key)).FillWidth().MinWidth(0).
-		Gap(7).AlignItems(ui.Stretch).Padding(0, 3, 2, 3).Children(func() {
-		ui.Box(c).Width(2).Radius(1).Background(p.Accent.Alpha(0.38)).Shrink(0)
-		ui.Text(c, comment).FontSize(a.Host.ContentFontSize()).
-			LineHeight(a.Host.ProseLineHeight()).TextColor(tones.Secondary).
-			FillWidth().MinWidth(0)
+// fileComment shows the note on a file or picture of a message.
+func (m userMessage) fileComment(comment string) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(7), s.Align(s.Stretch), s.Padding(0, 3, 2, 3)).Children(func() {
+		ui.Box().Style(s.Width(2), s.Radius(1), s.Background(m.P.Accent.Alpha(0.38)), s.NoShrink(true))
+		ui.Text(comment).Style(s.FontSize(m.Host.ContentFontSize()), s.LineHeight(m.Host.ProseLineHeight()), s.TextColor(m.Tones.Secondary), s.Width(s.Fill), s.MinWidth(0))
 	})
 }

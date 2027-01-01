@@ -13,24 +13,24 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func (a *app) bindFeedbackAttachmentSheet(c *ui.Context, p kit.Palette, btn ui.Element) {
-	tx := a.msg()
-	photoIcon, cameraIcon, fileIcon := kit.FileImageIcon, kit.RDCameraIcon, kit.FileDocIcon
-	items := []kit.ActionSheetItem{{
-		Label: tx.AgentAttachPhotos(), Icon: &photoIcon,
-		Run: func() { a.feedbackPickImages(false) },
-	}}
-	if !kit.PlatformDesktop {
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.AgentAttachTakePhoto(), Icon: &cameraIcon,
-			Run: func() { a.feedbackPickImages(true) },
+func (a *app) bindFeedbackAttachmentSheet(p kit.Palette, btn ui.Element) {
+	tx := a.tx()
+	a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), func() []kit.ActionSheetItem {
+		items := []kit.ActionSheetItem{{
+			Label: tx.AgentAttachPhotos(), Icon: &kit.FileImageIcon,
+			Run: func() { a.feedbackPickImages(false) },
+		}}
+		if !kit.PlatformDesktop {
+			items = append(items, kit.ActionSheetItem{
+				Label: tx.AgentAttachTakePhoto(), Icon: &kit.RDCameraIcon,
+				Run: func() { a.feedbackPickImages(true) },
+			})
+		}
+		return append(items, kit.ActionSheetItem{
+			Label: tx.AgentAttachChooseFiles(), Icon: &kit.FileDocIcon,
+			Run: func() { a.shell().OpenFeedbackFilePicker() },
 		})
-	}
-	items = append(items, kit.ActionSheetItem{
-		Label: tx.AgentAttachChooseFiles(), Icon: &fileIcon,
-		Run: func() { a.shell().OpenFeedbackFilePicker() },
 	})
-	a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
 }
 
 // pickFiles asks for any files and hands on what the user chose.
@@ -78,7 +78,7 @@ func (a *app) usePickedPicture(paths []string, err error, onPick func(data []byt
 	}
 	a.agentRunOnMain(func() {
 		if err != nil {
-			a.shell().ActionBlockedToast(a.msg().BotsPictureFailed(), err.Error())
+			a.shell().ActionBlockedToast(a.tx().BotsPictureFailed(), err.Error())
 			return
 		}
 		onPick(data)

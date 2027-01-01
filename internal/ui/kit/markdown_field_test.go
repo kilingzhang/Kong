@@ -4,12 +4,14 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -48,43 +50,40 @@ Look at **every open task** and write a *short* report. Use ` + "`gh pr list`" +
 
 type fieldRig struct {
 	field   MarkdownField
-	text    string
+	text    *ui.Signal[string]
 	opts    MarkdownFieldOpts
 	width   float32
 	changes int
 	reading bool
-	track   *ui.ScrollState
-	box     ui.Rect
+	box     ui.Element
 }
 
-func (g *fieldRig) view(c *ui.Context) {
+func (g *fieldRig) view() {
+	c := ui.Current()
 	th := markdown.DefaultTheme(c.Theme())
 	th.FontSize, th.LineHeight = FontReading, 1.55
-	ApplyMarkdownReadingTheme(th, MarkdownNotes, c.Theme().Dark, false, th.Text, c.Theme().Border)
+	ApplyMarkdownReadingTheme(th, MarkdownNotes, c.Theme().Dark, false, th.Text, style.Palette.Border)
 	o := g.opts
 	o.Theme = th
-	ui.Scroll(c).Fill().Background(c.Theme().Background).Children(func() {
-		ui.Row(c).Padding(20).Gap(40).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Width(g.width).Children(func() {
-				out, changed := g.field.Render(c, &g.text, o)
-				if g.track != nil {
-					out.TrackScroll(g.track)
-				}
-				g.box = out.Bounds()
-				if changed {
-					g.changes++
-				}
-			})
+	o.OnChange = func() { g.changes++ }
+	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+		ui.Row().Style(style.Padding(20), style.Gap(40), style.Align(style.Start)).Children(func() {
+			ui.Column().Style(style.Width(g.width)).Children(func() { g.box = g.field.Render(g.text, o) })
 			if g.reading {
-				ui.Column(c).Width(g.width).Children(func() { markdown.View(c, g.text, &markdown.Options{Theme: th}).FillWidth() })
+				ui.Column().Style(style.Width(g.width)).Children(func() {
+					markdown.View(g.text, &markdown.Options{Theme: th}).Style(style.Width(style.Fill))
+				})
 			}
 		})
 	})
 }
 
-func newFieldRig(t *testing.T, text string, w, h int) (*fieldRig, *ui.Tester) {
+// now is the text of the field.
+func (g *fieldRig) now() string { return g.text.Peek() }
+
+func newFieldRig(t *testing.T, text string, w, h float32) (*fieldRig, *ui.Tester) {
 	t.Helper()
-	g := &fieldRig{text: text, width: float32(w - 40), opts: MarkdownFieldOpts{Label: "Prompt", Hint: "Write what to do"}}
+	g := &fieldRig{text: ui.NewSignal(text), width: w - 40, opts: MarkdownFieldOpts{Label: "Prompt", Hint: "Write what to do"}}
 	tt := ui.NewTester(g.view, w, h)
 	tt.Frame()
 	tt.Frame()
@@ -108,15 +107,29 @@ func shotField(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestMarkdownFieldGallery(t *testing.T) {
-	g, tt := newFieldRig(t, fieldSample, 1000, 1100)
-	g.width, g.reading = 460, true
-	tt.SetScale(2)
+	for _, dark := range []bool{false, true} {
+		g := &fieldRig{text: ui.NewSignal(fieldSample), width: 460, reading: true, opts: MarkdownFieldOpts{Label: "Prompt"}}
+		tt := ui.NewTesterWith(g.view, 1000, 1100, ui.TesterOptions{Dark: dark})
+		tt.SetScale(2)
+		tt.Frame()
+		tt.Frame()
+		shotField(t, tt, map[bool]string{false: "gallery-light", true: "gallery-dark"}[dark])
+	}
+}
+
+// The box of a field shows that the field has the keyboard.
+func TestMarkdownAreaShowsTheFocus(t *testing.T) {
+	f := &MarkdownField{}
+	tt := ui.NewTester(func() {
+		SettingsMarkdownArea("area", f, ui.NewSignal("Some words"), MarkdownFieldOpts{Label: "Prompt"})
+	}, 300, 120)
 	tt.Frame()
-	tt.Frame()
-	shotField(t, tt, "gallery-light")
-	tt.SetDark(true)
-	tt.Frame()
-	shotField(t, tt, "gallery-dark")
+	before := tt.Image()
+	f.Focus()
+	tt.Advance(time.Second)
+	if now := tt.Image(); now.At(150, 0) == before.At(150, 0) {
+		t.Errorf("the edge is %v with the focus and without", now.At(150, 0))
+	}
 }
 
 // press puts the caret into the field after its first n bytes.
@@ -130,7 +143,7 @@ func (g *fieldRig) press(tt *ui.Tester, n int) {
 // marks are the bytes that show as something else, or not at all.
 func (g *fieldRig) hidden() (out []string) {
 	for _, r := range g.field.st.Replacements() {
-		out = append(out, g.text[r.Start:r.End])
+		out = append(out, g.now()[r.Start:r.End])
 	}
 	return out
 }
@@ -171,8 +184,8 @@ func TestMarkdownFieldTypes(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("After")
 	tt.Frame()
-	if want := "## Plan\n- one\n- two **bold** end\nAfter"; g.text != want {
-		t.Fatalf("typed %q, want %q", g.text, want)
+	if want := "## Plan\n- one\n- two **bold** end\nAfter"; g.now() != want {
+		t.Fatalf("typed %q, want %q", g.now(), want)
 	}
 	if g.changes == 0 {
 		t.Fatal("the field does not say that it changed")
@@ -184,8 +197,8 @@ func TestMarkdownFieldTypes(t *testing.T) {
 	for range 40 {
 		tt.Key(ui.Cmd, ui.KeyZ)
 	}
-	if g.text != "" {
-		t.Fatalf("undo leaves %q", g.text)
+	if g.now() != "" {
+		t.Fatalf("undo leaves %q", g.now())
 	}
 }
 
@@ -204,7 +217,7 @@ func TestMarkdownFieldComposesChinese(t *testing.T) {
 			g, tt := newFieldRig(t, tc.before+tc.after, 500, 300)
 			g.press(tt, len(tc.before))
 			tt.Frame()
-			before := g.text
+			before := g.now()
 			hidden := len(g.field.st.Replacements())
 			for _, s := range []string{"x", "xi", "xia", "xia'w", "xia'wu"} {
 				tt.Compose(s, len(s))
@@ -217,13 +230,13 @@ func TestMarkdownFieldComposesChinese(t *testing.T) {
 			tt.Compose("", 0)
 			tt.Type("下午")
 			tt.Frame()
-			if want := tc.before + "下午" + tc.after; g.text != want {
-				t.Fatalf("composed %q, want %q", g.text, want)
+			if want := tc.before + "下午" + tc.after; g.now() != want {
+				t.Fatalf("composed %q, want %q", g.now(), want)
 			}
 			tt.Key(ui.Cmd, ui.KeyZ)
 			tt.Frame()
-			if g.text != before {
-				t.Fatalf("undo leaves %q, want %q", g.text, before)
+			if g.now() != before {
+				t.Fatalf("undo leaves %q, want %q", g.now(), before)
 			}
 		})
 	}
@@ -231,27 +244,27 @@ func TestMarkdownFieldComposesChinese(t *testing.T) {
 
 func TestMarkdownFieldLists(t *testing.T) {
 	g, tt := newFieldRig(t, "1. one\n2. two\n3. three\n", 500, 300)
-	end := func(s string) int { return strings.Index(g.text, s) + len(s) }
+	end := func(s string) int { return strings.Index(g.now(), s) + len(s) }
 	g.press(tt, end("two"))
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if want := "1. one\n   1. two\n3. three\n"; g.text != want {
-		t.Fatalf("Tab makes %q, want %q", g.text, want)
+	if want := "1. one\n   1. two\n3. three\n"; g.now() != want {
+		t.Fatalf("Tab makes %q, want %q", g.now(), want)
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
 	tt.Frame()
-	if want := "1. one\n2. two\n3. three\n"; g.text != want {
-		t.Fatalf("Shift-Tab makes %q, want %q", g.text, want)
+	if want := "1. one\n2. two\n3. three\n"; g.now() != want {
+		t.Fatalf("Shift-Tab makes %q, want %q", g.now(), want)
 	}
 	// Backspace at the start of an item takes it out of the list.
-	g.press(tt, strings.Index(g.text, "two"))
+	g.press(tt, strings.Index(g.now(), "two"))
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if want := "1. one\ntwo\n3. three\n"; g.text != want {
-		t.Fatalf("Backspace makes %q, want %q", g.text, want)
+	if want := "1. one\ntwo\n3. three\n"; g.now() != want {
+		t.Fatalf("Backspace makes %q, want %q", g.now(), want)
 	}
 	// The caret does not stop before the mark of an item.
-	g.press(tt, strings.Index(g.text, "three"))
+	g.press(tt, strings.Index(g.now(), "three"))
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
 	if got, want := g.field.st.Cursor(), end("two"); got != want {
@@ -259,7 +272,7 @@ func TestMarkdownFieldLists(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if got, want := g.field.st.Cursor(), strings.Index(g.text, "three"); got != want {
+	if got, want := g.field.st.Cursor(), strings.Index(g.now(), "three"); got != want {
 		t.Fatalf("Right goes to %d, want %d", got, want)
 	}
 }
@@ -270,8 +283,8 @@ func TestMarkdownFieldChecksATask(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if want := "- [x] Ask Sam\n- [x] Write\n"; g.text != want {
-		t.Fatalf("a press on the box makes %q, want %q", g.text, want)
+	if want := "- [x] Ask Sam\n- [x] Write\n"; g.now() != want {
+		t.Fatalf("a press on the box makes %q, want %q", g.now(), want)
 	}
 }
 
@@ -309,7 +322,7 @@ func TestMarkdownFieldPressPutsTheCaret(t *testing.T) {
 		t.Fatal("the word is not in view")
 	}
 	x, y := 20-fieldEdge+at.X, 20+at.Y+at.H/2
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if got, want := g.field.st.Cursor(), strings.Index(fieldSample, "refunds")+3; got != want {
 		t.Fatalf("a press goes to %d, want %d", got, want)
@@ -323,10 +336,10 @@ func TestMarkdownFieldPressPutsTheCaret(t *testing.T) {
 func longSample(n int) string { return strings.Repeat(fieldSample+"\n", n/len(fieldSample)+1) }
 
 func TestMarkdownFieldFollowsTheCaret(t *testing.T) {
-	g := &fieldRig{text: longSample(4000), opts: MarkdownFieldOpts{Label: "Prompt", MinLines: 5, MaxLines: 10}, width: 460}
+	g := &fieldRig{text: ui.NewSignal(longSample(4000)), opts: MarkdownFieldOpts{Label: "Prompt", MinLines: 5, MaxLines: 10}, width: 460}
 	tt := ui.NewTester(g.view, 500, 600)
 	tt.Frame()
-	g.field.FocusEnd(g.text)
+	g.field.FocusEnd(g.now())
 	tt.Frame()
 	tt.Frame()
 	tt.Type("The last words")
@@ -342,19 +355,19 @@ func TestMarkdownFieldFollowsTheCaret(t *testing.T) {
 func TestMarkdownFieldDoesNotMoveUnderTheMouse(t *testing.T) {
 	g, tt := newFieldRig(t, "First **bold** word and **more** words here\n", 700, 300)
 	at := func(s string) (float32, float32) {
-		r, _ := g.field.st.Rect(strings.Index(g.text, s))
+		r, _ := g.field.st.Rect(strings.Index(g.now(), s))
 		return 20 - fieldEdge + r.X, 20 + r.Y + r.H/2
 	}
 	x0, y := at("bold")
 	x1, _ := at("words")
-	tt.Press(x0, y)
-	tt.Move(x0+4, y)
+	tt.Press(ui.Point{X: x0, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 4, Y: y})
 	tt.Frame()
 	if n := len(g.hidden()); n != 4 {
 		t.Fatalf("%d marks are hidden while the mouse is down, want 4", n)
 	}
-	tt.Move(x1, y)
-	tt.Release(x1, y)
+	tt.MoveTo(ui.Point{X: x1, Y: y})
+	tt.Release(ui.Point{X: x1, Y: y})
 	tt.Frame()
 	if got, want := g.field.st.SelectedText(), "bold** word and **more** "; got != want {
 		t.Fatalf("selected %q, want %q", got, want)
@@ -362,31 +375,31 @@ func TestMarkdownFieldDoesNotMoveUnderTheMouse(t *testing.T) {
 }
 
 func TestMarkdownFieldUnderAFinger(t *testing.T) {
-	g := &fieldRig{text: longSample(6000), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 350}
+	g := &fieldRig{text: ui.NewSignal(longSample(6000)), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 350}
 	tt := ui.NewTesterWith(g.view, 390, 700, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 	tt.Frame()
 	tt.Frame()
 	// A finger that moves scrolls the page, and leaves the keyboard alone.
-	tt.FingerDown(200, 500)
+	tt.FingerDown(ui.Point{X: 200, Y: 500})
 	for y := float32(500); y > 200; y -= 30 {
-		tt.FingerMove(200, y)
+		tt.FingerMove(ui.Point{X: 200, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.FingerUp(200, 200)
+	tt.FingerUp(ui.Point{X: 200, Y: 200})
 	for range 200 {
 		tt.Advance(16 * time.Millisecond) // it goes on scrolling, and slows down
 	}
 	if g.field.Focused() || !g.field.st.Selection().Empty() {
 		t.Fatalf("a scroll under a finger writes: focused %v, selected %q", g.field.Focused(), g.field.st.SelectedText())
 	}
-	if g.field.down {
+	if g.field.down.Peek() {
 		t.Fatal("the field takes the finger to be down still")
 	}
 	shotField(t, tt, "finger-scrolled")
 	// A tap puts the caret there.
-	tt.FingerDown(150, 300)
+	tt.FingerDown(ui.Point{X: 150, Y: 300})
 	tt.Advance(40 * time.Millisecond)
-	tt.FingerUp(150, 300)
+	tt.FingerUp(ui.Point{X: 150, Y: 300})
 	tt.Frame()
 	tt.Frame()
 	if !g.field.Focused() {
@@ -398,28 +411,25 @@ func TestMarkdownFieldUnderAFinger(t *testing.T) {
 	}
 	tt.Type("X")
 	tt.Frame()
-	if g.text[first:first+1] != "X" && !strings.Contains(g.text, "X") {
+	if g.now()[first:first+1] != "X" && !strings.Contains(g.now(), "X") {
 		t.Fatal("what is typed does not come where the caret is")
 	}
 	shotField(t, tt, "finger-tapped")
 	// A long press chooses a word.
 	var x, y float32
-	for at := 0; y < 60; at++ {
-		next := strings.Index(g.text[at:], "Nobody")
-		if next < 0 {
-			t.Fatal("the word is not in view")
+	for at := 0; y < 60 || y > 640; at++ {
+		next := regexp.MustCompile("Nobody|notes|Println|short").FindStringIndex(g.now()[at:])
+		if next == nil {
+			t.Fatal("none of the words is in view")
 		}
-		at += next
+		at += next[0]
 		word, _ := g.field.st.Rect(at + 2)
-		x, y = g.box.X-fieldEdge+word.X, g.box.Y+word.Y+word.H/2
+		x, y = g.box.Bounds().X-fieldEdge+word.X, g.box.Bounds().Y+word.Y+word.H/2
 	}
-	if y > 690 {
-		t.Fatalf("the word is at %v, out of view", y)
-	}
-	tt.FingerDown(x, y)
+	tt.FingerDown(ui.Point{X: x, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
-	tt.FingerUp(x, y)
+	tt.FingerUp(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if g.field.st.Selection().Empty() {
 		t.Fatal("a long press chooses nothing")
@@ -430,7 +440,7 @@ func TestMarkdownFieldUnderAFinger(t *testing.T) {
 func BenchmarkMarkdownFieldType(b *testing.B) {
 	for _, size := range []int{2000, 20000, 100000} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
-			g := &fieldRig{text: longSample(size), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 700}
+			g := &fieldRig{text: ui.NewSignal(longSample(size)), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 700}
 			tt := ui.NewTester(g.view, 740, 900)
 			tt.Frame()
 			g.press(tt, 60)
@@ -443,7 +453,7 @@ func BenchmarkMarkdownFieldType(b *testing.B) {
 }
 
 func BenchmarkMarkdownFieldStill(b *testing.B) {
-	g := &fieldRig{text: longSample(20000), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 700}
+	g := &fieldRig{text: ui.NewSignal(longSample(20000)), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 700}
 	tt := ui.NewTester(g.view, 740, 900)
 	tt.Frame()
 	for b.Loop() {
@@ -455,7 +465,7 @@ func TestMarkdownFieldPressOnATableOpensIt(t *testing.T) {
 	text := "Before\n\n| Name | B |\n| - | - |\n| [web](https://example.com) | 2 |\n\nAfter\n"
 	for _, finger := range []bool{false, true} {
 		for _, word := range []string{"Name", "web"} {
-			g := &fieldRig{text: text, opts: MarkdownFieldOpts{Label: "Prompt"}, width: 350}
+			g := &fieldRig{text: ui.NewSignal(text), opts: MarkdownFieldOpts{Label: "Prompt"}, width: 350}
 			tt := ui.NewTesterWith(g.view, 390, 700, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 			tt.Frame()
 			tt.Frame()
@@ -464,11 +474,11 @@ func TestMarkdownFieldPressOnATableOpensIt(t *testing.T) {
 				t.Fatal("the table is not drawn")
 			}
 			if finger {
-				tt.FingerDown(at.X+4, at.Y+6)
+				tt.FingerDown(ui.Point{X: at.X + 4, Y: at.Y + 6})
 				tt.Advance(150 * time.Millisecond)
-				tt.FingerUp(at.X+4, at.Y+6)
+				tt.FingerUp(ui.Point{X: at.X + 4, Y: at.Y + 6})
 			} else {
-				tt.ClickAt(at.X+4, at.Y+6)
+				tt.ClickAt(ui.Point{X: at.X + 4, Y: at.Y + 6})
 			}
 			tt.Frame()
 			tt.Frame()
@@ -483,7 +493,7 @@ func TestMarkdownFieldPressOnATableOpensIt(t *testing.T) {
 }
 
 func TestMarkdownFieldCanBeScrolledAway(t *testing.T) {
-	g := &fieldRig{text: longSample(4000), opts: MarkdownFieldOpts{Label: "Prompt", MinLines: 5, MaxLines: 10}, width: 460, track: &ui.ScrollState{}}
+	g := &fieldRig{text: ui.NewSignal(longSample(4000)), opts: MarkdownFieldOpts{Label: "Prompt", MinLines: 5, MaxLines: 10, Scroll: ui.NewScrollState()}, width: 460}
 	tt := ui.NewTester(g.view, 500, 600)
 	tt.Frame()
 	g.press(tt, 30)
@@ -491,30 +501,30 @@ func TestMarkdownFieldCanBeScrolledAway(t *testing.T) {
 		tt.Frame()
 	}
 	for range 10 {
-		tt.Scroll(200, 100, 0, 60)
+		tt.Scroll(ui.Point{X: 200, Y: 100}, 0, 60)
 		tt.Advance(50 * time.Millisecond)
 	}
-	if g.track.Y < 300 {
-		t.Fatalf("the field goes back to its caret: it is at %v", g.track.Y)
+	if y := g.opts.Scroll.Y(); y < 300 {
+		t.Fatalf("the field goes back to its caret: it is at %v", y)
 	}
 }
 
 func TestMarkdownFieldStaysWhenATableOpens(t *testing.T) {
 	g, tt := newFieldRig(t, longSample(6000), 500, 700)
-	tt.Scroll(200, 300, 0, 300)
+	tt.Scroll(ui.Point{X: 200, Y: 300}, 0, 300)
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
-	before := g.box.Y
+	before := g.box.Bounds().Y
 	at, ok := tt.Find("Berlin")
 	if !ok || before > -200 {
 		t.Fatalf("the page did not scroll to a table: %v", before)
 	}
-	tt.ClickAt(at.X+4, at.Y+4)
+	tt.ClickAt(ui.Point{X: at.X + 4, Y: at.Y + 4})
 	for range 5 {
 		tt.Frame()
 	}
-	if g.box.Y != before {
-		t.Fatalf("the page went from %v to %v", before, g.box.Y)
+	if g.box.Bounds().Y != before {
+		t.Fatalf("the page went from %v to %v", before, g.box.Bounds().Y)
 	}
 	if got := g.field.st.Buffer.Line(g.field.st.CursorPos().Line); !strings.Contains(got, "Berlin") {
 		t.Fatalf("the caret is in %q", got)

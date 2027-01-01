@@ -14,7 +14,7 @@ import (
 
 func TestKeptFilesSetting(t *testing.T) {
 	for _, phone := range []bool{false, true} {
-		name, w, h := "desktop", 1000, 1500
+		name, w, h := "desktop", float32(1000), float32(1500)
 		if phone {
 			name, w, h = "phone", 390, 1700
 		}
@@ -22,13 +22,14 @@ func TestKeptFilesSetting(t *testing.T) {
 			host := newFakeHost()
 			host.desktop, host.keptFiles = !phone, 1_300_000_000
 			host.prefs.Files.KeepGB = prefs.DefaultKeepGB
-			host.viewport = kit.ViewportProfile{WindowW: float32(w), WindowH: float32(h), UsableW: float32(w), UsableH: float32(h), SinglePane: phone, PhoneLayout: phone}
+			host.viewport = kit.ViewportProfile{WindowW: w, WindowH: h, UsableW: w, UsableH: h, SinglePane: phone, PhoneLayout: phone}
 			s := New(host)
 			s.OpenInWindow()
 			s.Navigate(CategoryIndex("general"))
 			s.Nav.ShowCategories = false
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				s.RenderInWindow(c, kit.Colors(c.Theme().Dark))
+			tt := ui.NewTesterWith(func() {
+				c := ui.Current()
+				s.RenderInWindow(kit.Colors(c.Theme().Dark))
 			}, w, h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tt.Frame()
 			tx := locales.In("en")

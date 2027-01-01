@@ -408,7 +408,7 @@ func TestFeedbackPastedImageAndErrorText(t *testing.T) {
 	}
 	ctl.Feedback.ErrKind = "send_failed"
 	ctl.Feedback.ErrDetail = "HTTP 502"
-	if got := ctl.feedbackErrorText(ctl.host.Messages(nil)); !strings.Contains(got, "HTTP 502") {
+	if got := ctl.feedbackErrorText(ctl.host.Tx()); !strings.Contains(got, "HTTP 502") {
 		t.Fatalf("unexpected error text: %q", got)
 	}
 }
@@ -512,7 +512,7 @@ func TestPrereleaseBuildOnStableChannelOffersBetaSwitch(t *testing.T) {
 	}
 
 	ctl.Updater.Phase = UpdatePhaseUpToDate
-	tx := fh.Messages(nil)
+	tx := fh.Tx()
 	if got := ctl.UpdateStatusDetail(tx); got != tx.UpdatesStatusUpToDateStable() {
 		t.Fatalf("status detail = %q, want the stable-channel explanation", got)
 	}
@@ -600,12 +600,12 @@ func TestUpdaterBackgroundCheckAndChannelReset(t *testing.T) {
 	fh.uiFont = "Hiragino Sans GB"
 	fh.monoFont = "Menlo, monospace"
 	var gotFont, gotCodeFont string
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		opts := ctl.updaterMarkdownOptions(c, kit.Colors(false))
+	tt := ui.NewTesterWith(func() {
+		opts := ctl.updaterMarkdownOptions(kit.Colors(false))
 		gotFont = opts.Theme.Font
 		gotCodeFont = opts.Theme.CodeFont
 	}, 300, 200, ui.TesterOptions{})
-	tt.Frame()
+	t.Cleanup(tt.Close)
 	if gotFont != "Hiragino Sans GB" || gotCodeFont != "Menlo, monospace" {
 		t.Fatalf("unexpected updater markdown fonts: font=%q code=%q", gotFont, gotCodeFont)
 	}

@@ -256,8 +256,8 @@ func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
 		a.Host.QueueToastSpec(ui.Toast{
 			ID:      settleFamilyUndoToastID,
 			Type:    "success",
-			Title:   a.Host.Msg().AgentSettledFamilyToast(rows),
-			Action:  a.Host.Msg().AgentUndoAction(),
+			Title:   a.Host.Tx().AgentSettledFamilyToast(rows),
+			Action:  a.Host.Tx().AgentUndoAction(),
 			Timeout: 6 * time.Second,
 			OnAction: func() {
 				if undone {
@@ -329,8 +329,8 @@ func (a *Controller) AgentBatchSettleSessions(sessionIDs []string) {
 	a.Host.QueueToastSpec(ui.Toast{
 		ID:      settleFamilyUndoToastID,
 		Type:    "success",
-		Title:   a.Host.Msg().AgentSettledFamilyToast(rows),
-		Action:  a.Host.Msg().AgentUndoAction(),
+		Title:   a.Host.Tx().AgentSettledFamilyToast(rows),
+		Action:  a.Host.Tx().AgentUndoAction(),
 		Timeout: 6 * time.Second,
 		OnAction: func() {
 			if undone {

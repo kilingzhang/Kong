@@ -1,508 +1,475 @@
 package remotedesktop
 
 import (
+	"cmp"
+	"time"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/client/gateway"
+	"kong/internal/remoteview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
-	"runtime"
-	"time"
 )
 
-func (r *Controller) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
-	st := r.remoteDesktopState()
-	controlling := st.leaseID != "" && st.target.Kind == "display"
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-clip-sheet", Open: &st.menusA.clipMenuOpen, Title: tx.RemoteDesktopClipboard(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
-		renderContent := func() {
-			ui.Text(c, tx.RemoteDesktopClipboard()).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
+func (r *Controller) renderDesktopClipboardPopover(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, anchor ui.Element) {
+	r.rdBarMenu(ch, anchor, rdBarMenu{key: "rd-clip-sheet", title: tx.RemoteDesktopClipboard(), open: &st.menusA.clipMenuOpen, width: 240, pad: 10, gap: 8}, func(bool) {
+		rdSmallHeading(ch, tx.RemoteDesktopClipboard())
+		rdSwitch{
+			key: "rd-clip-auto-toggle", label: tx.RemoteDesktopClipboardAutoSync(), tall: true,
+			on:     func() bool { return !st.cursorClip.clipboardSyncDisabled },
+			toggle: func() { st.cursorClip.clipboardSyncDisabled = !st.cursorClip.clipboardSyncDisabled },
+		}.render(ch)
+		rdLine(ch)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			rdMenuBtn("rd-clip-send", ch, tx.RemoteDesktopSyncClipboard(), func() bool { return st.leaseID == "" || st.target.Kind != "display" }, func() {
+				st.menusA.clipMenuOpen = false
+				r.remoteDesktopSyncClipboardToHost()
+			})
+			rdMenuBtn("rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), func() bool { return !st.hasActiveStreamOrApple() }, func() {
+				st.menusA.clipMenuOpen = false
+				r.remoteDesktopPullClipboardFromHost()
+			})
+		})
+	})
+}
 
-			// Auto-sync clipboard toggle row.
-			autoOn := !st.cursorClip.clipboardSyncDisabled
-			syncRow := ui.ButtonBase(c.Key("rd-clip-auto-toggle")).FillWidth().Height(32).Padding(0, 8).Radius(8).
-				AlignItems(ui.Center).Label(tx.RemoteDesktopClipboardAutoSync()).AccessSelected(autoOn)
-			if syncRow.Hovered() {
-				syncRow.Background(ch.pillHover)
+// rdBarMenu is a menu of the bar, which a phone shows as a sheet.
+type rdBarMenu struct {
+	key             string
+	title           string
+	open            *bool
+	width, pad, gap float32
+	// scrolls is set for one that may be taller than the window, or than
+	// tallest where that is given.
+	scrolls bool
+	tallest float32
+}
+
+func (r *Controller) rdBarMenu(ch rdChromePalette, anchor ui.Element, o rdBarMenu, content func(sheet bool)) {
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: o.key, Open: live.Field(func() *bool { return o.open }), Title: o.title, SheetBg: ch.popBg, BorderCol: ch.popBorder, Place: rdUnderBar,
+	}, func(panel ui.Element, sheet bool) {
+		body := func(box ui.Element, pad s.Attr) {
+			box.Style(s.Width(s.Fill), s.Gap(o.gap), s.NoShrink(true), pad).Children(func() { content(sheet) })
+		}
+		if !sheet {
+			panel.Style(rdMenuPanel(ch, o.width))
+			if o.tallest > 0 {
+				panel.Style(s.MaxHeight(o.tallest))
 			}
-			syncRow.Children(func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteDesktopClipboardAutoSync()).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-					trackCol := ch.pillBg
-					knobAlign := ui.Start
-					if autoOn {
-						trackCol = ch.emerald
-						knobAlign = ui.End
-					}
-					ui.Row(c).Size(30, 17).Padding(2).Radius(8.5).Background(trackCol).AlignItems(ui.Center).Justify(knobAlign).Shrink(0).Children(func() {
-						ui.Box(c).Size(13, 13).Radius(6.5).Background(ui.Hex("#FFFFFF"))
-					})
-				})
-			})
-			syncRow.OnClick(func() {
-				st.cursorClip.clipboardSyncDisabled = !st.cursorClip.clipboardSyncDisabled
-				r.host.InvalidateAllWindows()
-			})
-
-			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
-
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				r.rdPopActionBtn(c, "rd-clip-send", ch, tx.RemoteDesktopSyncClipboard(), !controlling, func() {
-					st.menusA.clipMenuOpen = false
-					r.remoteDesktopSyncClipboardToHost()
-				})
-				r.rdPopActionBtn(c, "rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), !st.hasActiveStreamOrApple(), func() {
-					st.menusA.clipMenuOpen = false
-					r.remoteDesktopPullClipboardFromHost()
-				})
+		}
+		switch {
+		case !o.scrolls && sheet:
+			body(ui.Column(), s.Padding(2, 0, 8, 0))
+		case !o.scrolls:
+			panel.Children(func() { body(ui.Column(), s.Padding(o.pad)) })
+		case sheet:
+			ui.ScrollView().Key(o.key+"-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() { body(ui.Column(), s.Padding(2, 0, 8, 0)) })
+		default:
+			panel.Children(func() {
+				ui.ScrollView().Key(o.key+"-scroll").Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0)).Children(func() { body(ui.Column(), s.Padding(o.pad)) })
 			})
 		}
-		if sheet {
-			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(8).Children(renderContent)
-			return
-		}
-		panel.Margin(6, 0, 0, 0).Width(240).Padding(10).Gap(8).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
 	})
 }
 
-func (r *Controller) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalette, label string, disabled bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Grow(1).Height(28).Padding(0, 8).Radius(7).Center().
-		Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(label).Disabled(disabled)
-	fg := ch.fgPrimary
-	if disabled {
-		fg = ch.fgFaint
-	} else if btn.Hovered() {
-		btn.Background(ch.pillHover)
-	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
-	})
-	btn.OnClick(onClick)
+// rdNotice is what stands in place of a picture that does not come.
+type rdNotice struct {
+	title, detail func() string
+	retry, close  func()
 }
 
-func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := r.remoteDesktopState()
-	switch st.phase {
-	case remoteDesktopConnecting:
-		r.renderRDConnectingStage(c, p, ch, tx, closePanel)
-	case remoteDesktopUnsupported:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopUnsupported(), "", nil, closePanel)
-	case remoteDesktopNeedsEncryption:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopNeedsEncryptionTitle(), tx.RemoteDesktopNeedsEncryptionDetail(), nil, closePanel)
-	case remoteDesktopPermissionNeeded:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopPermissionDetail(), r.remoteDesktopRetryConnect, closePanel)
-	case remoteDesktopNeedsRestart:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopNeedsRestart(), r.remoteDesktopRetryConnect, closePanel)
-	case remoteDesktopRemoteDisabled:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), r.remoteDesktopRetryConnect, closePanel)
-	case remoteDesktopNotYours:
-		r.renderRDNoticeStage(c, ch, tx, tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label)), tx.RemoteDesktopNotYoursDetail(), r.remoteDesktopRetryConnect, closePanel)
-	case remoteDesktopAppleShareAuth:
-		r.renderRDAppleShareAuthStage(c, p, ch, tx, closePanel)
-	case remoteDesktopError:
-		errMsg := r.remoteDesktopDetailText(tx)
-		if errMsg == "" {
-			errMsg = st.errText
+// renderDesktopMainStage shows the computer's picture, or the card that says
+// why there is none.
+func (r *Controller) renderDesktopMainStage(p kit.Palette, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, phone bool, closePanel func()) {
+	live.From(func() remoteDesktopPhase {
+		switch st.phase {
+		case remoteDesktopReady, remoteDesktopStreaming:
+			return remoteDesktopIdle // the picture either way
 		}
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), errMsg, r.remoteDesktopRetryConnect, closePanel)
-	default:
-		r.renderRDVideoCanvas(c, p, ch, tx, false)
-	}
+		return st.phase
+	}, func(phase remoteDesktopPhase) {
+		notice := func(title, detail string, retry func()) {
+			r.renderRDNoticeStage(ch, tx, st, rdNotice{title: live.Just(title), detail: live.Just(detail), retry: retry, close: closePanel})
+		}
+		switch phase {
+		case remoteDesktopConnecting:
+			r.renderRDConnectingStage(ch, tx, st, closePanel)
+		case remoteDesktopUnsupported:
+			notice(tx.RemoteDesktopUnsupported(), "", nil)
+		case remoteDesktopNeedsEncryption:
+			notice(tx.RemoteDesktopNeedsEncryptionTitle(), tx.RemoteDesktopNeedsEncryptionDetail(), nil)
+		case remoteDesktopPermissionNeeded:
+			notice(tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopPermissionDetail(), r.remoteDesktopRetryConnect)
+		case remoteDesktopNeedsRestart:
+			notice(tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopNeedsRestart(), r.remoteDesktopRetryConnect)
+		case remoteDesktopRemoteDisabled:
+			notice(tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), r.remoteDesktopRetryConnect)
+		case remoteDesktopNotYours:
+			r.renderRDNoticeStage(ch, tx, st, rdNotice{
+				title: func() string {
+					return tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label))
+				},
+				detail: live.Just(tx.RemoteDesktopNotYoursDetail()), retry: r.remoteDesktopRetryConnect, close: closePanel,
+			})
+		case remoteDesktopAppleShareAuth:
+			r.renderRDAppleShareAuthStage(p, ch, tx, st, closePanel)
+		case remoteDesktopError:
+			r.renderRDNoticeStage(ch, tx, st, rdNotice{
+				title:  live.Just(tx.RemoteDesktopTitle()),
+				detail: func() string { return kit.FirstNonEmptyString(st.detailText(tx), st.errText) },
+				retry:  r.remoteDesktopRetryConnect, close: closePanel,
+			})
+		default:
+			r.renderRDVideoCanvas(ch, tx, st, phone)
+		}
+	})
 }
 
 // rdCardStage centers a card on the remote stage. The card never outgrows its
 // space: in a narrow panel or a short window it narrows and scrolls.
-func rdCardStage(c *ui.Context, ch rdChromePalette, key string, maxW float32, build func(card ui.Element)) {
-	ui.Column(c.Key(key)).Grow(1).FillWidth().MinHeight(0).Padding(16).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		build(ui.Scroll(c.Key(key+"-card")).FillWidth().MaxWidth(maxW).Shrink(1).MinHeight(0).
-			Radius(16).Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)))
+func rdCardStage(ch rdChromePalette, key string, maxW float32, look s.Attr, content func()) {
+	ui.Column().Key(key).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Padding(16), rdCenter()).Children(func() {
+		ui.ScrollView().Key(key+"-card").Style(s.Width(s.Fill), s.MaxWidth(maxW), s.Shrink(1), s.MinHeight(0), s.Radius(16), s.Background(ch.popBg),
+			s.BorderWidth(1), s.BorderColor(ch.popBorder), s.Shadow(s.BoxShadow{Y: 20, Blur: 48, Color: s.RGBA(0, 0, 0, 0.45)}), look).Children(content)
 	})
 }
 
-func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := r.remoteDesktopState()
-	stageMsg := tx.RemoteDesktopStageConnecting()
-	retry := false
-	if st.client != nil {
-		stageMsg = tx.RemoteDesktopStageStarting()
-	} else if conn, ok := r.host.HostConnSnapshot(st.recordID); ok {
-		if away := hostAwayText(tx, conn); away != "" {
-			stageMsg, retry = away, conn.Wake == gateway.WakeFailed
+func (r *Controller) renderRDConnectingStage(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, closePanel func()) {
+	// It says what it waits for, and offers to wake a computer that did not
+	// wake by itself.
+	state := func() (msg string, retry bool) {
+		if st.client != nil {
+			return tx.RemoteDesktopStageStarting(), false
 		}
-	}
-	rdCardStage(c, ch, "rd-connecting-stage", 360, func(card ui.Element) {
-		card.Padding(24).Gap(14).AlignItems(ui.Center).Children(func() {
-			darkP := kit.Colors(true)
-			kit.RenderPixelOrbitSpinner(c, 26, true, darkP, r.host.MotionDisabled(c))
-			ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				title := st.label
-				if title == "" {
-					title = tx.RemoteDesktopTitle()
-				}
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
-				ui.Text(c, stageMsg).FontSize(kit.FontBody).TextColor(ch.fgMuted).TextAlign(ui.Center)
-			})
-			ui.Row(c).Gap(8).Children(func() {
-				ui.ButtonBase(c.Key("rd-connecting-cancel")).Height(32).Padding(0, 16).Radius(8).Center().
-					Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.ServerCancel()).
-					OnClick(closePanel).Children(func() {
-					ui.Text(c, tx.ServerCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-				})
-				if retry {
-					ui.ButtonBase(c.Key("rd-connecting-wake")).Height(32).Padding(0, 16).Radius(8).Center().
-						Background(ch.accent).Label(tx.RemoteDesktopRetry()).
-						OnClick(r.remoteDesktopRetryConnect).Children(func() {
-						ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-					})
-				}
-			})
-		})
-	})
-}
-
-func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, title, detail string, retry, closePanel func()) {
-	rdCardStage(c, ch, "remote-desktop-notice", 420, func(card ui.Element) {
-		card.Padding(22, 24).Gap(12).AlignItems(ui.Start).Selectable().Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary)
-			})
-			if detail != "" {
-				ui.Text(c, detail).FontSize(kit.FontBody).LineHeight(1.5).TextColor(ch.fgMuted)
+		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok {
+			if away := hostAwayText(tx, conn); away != "" {
+				return away, conn.Wake == gateway.WakeFailed
 			}
-			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
-				r.renderRDNoticeModeSwitchButton(c, ch, tx, r.remoteDesktopState())
-				if closePanel != nil {
-					btn := ui.ButtonBase(c.Key("rd-notice-close")).Height(32).Padding(0, 14).Radius(8).Center().
-						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
-					btn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopClose()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-					})
-					btn.OnClick(closePanel)
-				}
-				if retry != nil {
-					btn := ui.ButtonBase(c.Key("remote-desktop-retry")).Height(32).Padding(0, 16).Radius(8).Center().
-						Background(ch.accent).Label(tx.RemoteDesktopRetry())
-					btn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-					})
-					btn.OnClick(retry)
-				}
+		}
+		return tx.RemoteDesktopStageConnecting(), false
+	}
+	msg, retry := live.Two(state)
+	rdCardStage(ch, "rd-connecting-stage", 360, s.Of(s.Padding(24), s.Gap(14), s.Align(s.Center)), func() {
+		kit.RenderPixelOrbitSpinner(26, true, kit.Colors(true), kit.MotionContextDisabled())
+		ui.Column().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Text(live.Of(func() string { return kit.FirstNonEmptyString(st.label, tx.RemoteDesktopTitle()) })).Style(rdWords(kit.FontHeading, kit.WeightStrong, ch.fgPrimary))
+			ui.Text(msg).Style(s.FontSize(kit.FontBody), s.TextColor(ch.fgMuted), s.TextAlign(s.Center))
+		})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			rdStageBtn("rd-connecting-cancel", ch, tx.ServerCancel(), 16, false, closePanel)
+			live.Show(retry, func() {
+				rdStageBtn("rd-connecting-wake", ch, tx.RemoteDesktopRetry(), 16, true, r.remoteDesktopRetryConnect)
 			})
 		})
 	})
 }
 
-func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, bounds ui.Rect) {
-	look, looking := r.lookLayout(st, bounds.W, bounds.H)
+func (r *Controller) renderRDNoticeStage(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, o rdNotice) {
+	detail := live.Of(o.detail)
+	rdCardStage(ch, "remote-desktop-notice", 420, s.Of(s.Padding(22, 24), s.Gap(12), s.Align(s.Start)), func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			kit.WSRemoteDesktopIcon.StandardView(ch.accent).Style(s.NoShrink(true))
+			ui.Text(live.Of(o.title)).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(ch.fgPrimary)).Selectable()
+		})
+		live.Show(func() bool { return detail() != "" }, func() {
+			ui.Text(detail).Style(s.FontSize(kit.FontBody), s.LineHeight(1.5), s.TextColor(ch.fgMuted)).Selectable()
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
+			r.renderRDNoticeModeSwitchButton(ch, tx, st)
+			if o.close != nil {
+				rdStageBtn("rd-notice-close", ch, tx.RemoteDesktopClose(), 14, false, o.close)
+			}
+			if o.retry != nil {
+				rdStageBtn("remote-desktop-retry", ch, tx.RemoteDesktopRetry(), 16, true, o.retry)
+			}
+		})
+	})
+}
+
+// rdPicture is what shows the computer: the system's own view, or a bitmap that
+// Kong draws, on an upright phone twice.
+type rdPicture struct {
+	surface remoteview.Surface
+	bitmap  *ui.Bitmap
+	native  bool // the pictures are of the system's decoder, also where Kong draws them
+	twice   bool
+}
+
+func (st *remoteDesktopState) picture(twice bool) rdPicture {
+	native := st.usesNativeVideoSurface()
 	switch {
-	case st.surface != nil && st.usesNativeVideoSurface():
-		// Embed the native open-screen-sharing RemoteSurface directly so AppKit
-		// (macOS) and UIKit (iOS) receive raw pointer, scroll, magnify, touch,
-		// pointer-lock, and hardware keyboard events natively, while MyGo
-		// overlays rendered below sit in Covers above it.
-		ui.NativeView(c, st.surface).Fill()
-		if st.hasActiveStreamOrApple() && !st.decoder.hasDecodedFrame && !st.switching {
-			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
-				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
-				})
-			})
-		}
-	case st.surface == nil && (st.svc != nil || st.decoder.videoBitmap != nil) && st.usesNativeVideoSurface():
-		if st.decoder.videoBitmap != nil && looking {
-			r.renderLook(c, st, look, st.decoder.videoBitmap)
-		} else if st.decoder.videoBitmap != nil {
-			img := ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
-			if zoom := max(1.0, st.zoom); zoom > 1.001 && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
-				txPan := float32(st.softKB.panX * float64(st.viewportHUD.lastCanvasW))
-				tyPan := float32(st.softKB.panY * float64(st.viewportHUD.lastCanvasH))
-				img.TransformOrigin(0.5, 0.5).Scale(float32(zoom), float32(zoom)).Translate(txPan, tyPan)
-			}
-		}
-		if st.hasActiveStreamOrApple() && !st.decoder.hasDecodedFrame && !st.switching {
-			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
-				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
-				})
-			})
-		}
-	case st.decoder.jpeg != nil && looking:
-		r.renderLook(c, st, look, st.decoder.jpeg)
-	case st.decoder.jpeg != nil:
-		ui.Image(c, st.decoder.jpeg).Fill().Fit(ui.Contain)
-	default:
-		ui.Box(c).Fill().Center().Children(func() {
-			if st.phase == remoteDesktopReady && !st.busy && st.targetValid() {
-				btn := ui.ButtonBase(c.Key("remote-desktop-resume")).Height(38).Padding(0, 18).Radius(19).Center().
-					Background(ch.accent).Label(tx.RemoteDesktopRetry())
-				btn.Children(func() {
-					ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-				})
-				btn.OnClick(func() { r.startRemoteDesktopTarget(st.target, false) })
-				return
-			}
-			ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-				ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
-			})
-		})
+	case native && st.surface != nil:
+		return rdPicture{surface: st.surface, native: true}
+	case native && (st.svc != nil || st.decoder.videoBitmap != nil):
+		return rdPicture{bitmap: st.decoder.videoBitmap, native: true, twice: twice}
 	}
-
-	// Dimmed transition overlay while switching display or quality
-	// so the previous frame stays subtly visible instead of flashing black.
-	if st.switching {
-		ui.Box(c.Key("rd-switching-overlay")).Absolute().Fill().
-			Background(ui.RGBA(0, 0, 0, 0.55)).Center().Children(func() {
-			ui.Row(c).Padding(10, 16).Gap(10).Radius(14).AlignItems(ui.Center).
-				Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.pillBorder).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 16, true, kit.Colors(true), r.host.MotionDisabled(c))
-				ui.Text(c, tx.RemoteDesktopSwitching()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-			})
-		})
-	} else if st.residency.reconnecting {
-		r.renderRDReconnectingPill(c, ch, tx, st)
-	}
+	return rdPicture{bitmap: st.decoder.jpeg, twice: twice}
 }
 
-func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePalette, st *remoteDesktopState, bounds ui.Rect) {
-	// High-contrast virtual cursor reticle fallback ONLY for JPEG/headless
-	// mode. Native video renders a crisp macOS vector cursor at 120Hz via
-	// CursorOverlayLayer + PointerLoupeView directly in CoreAnimation.
-	if st.surface == nil && st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" {
-		fw, fh := st.decoder.frameW, st.decoder.frameH
-		if fw <= 0 || fh <= 0 {
-			fw, fh = 1920, 1080
-		}
-		vp := rdViewportTransform{view: bounds, frameW: fw, frameH: fh, zoom: max(1, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY}
-		if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, vp); ok {
-			// Subtle tap ripple ring on click (200ms, zero idle timers).
-			if !st.leaseInput.lastClickAt.IsZero() {
-				age := time.Since(st.leaseInput.lastClickAt)
-				if age < 200*time.Millisecond && !r.host.MotionDisabled(c) {
-					tFrac := float32(age.Seconds() / 0.2)
-					ringR := 10 + tFrac*14
-					ui.Box(c.Key("rd-cursor-ripple")).Absolute().IgnoreInput(true).
-						Left(cx-ringR).Top(cy-ringR).Size(ringR*2, ringR*2).Radius(ringR).
-						Border(1.5, ch.accent.Alpha(1-tFrac))
-					c.AnimationFrame()
-				}
-			}
-			// Crisp obsidian-center + white-ring pointer indicator.
-			ui.Box(c.Key("rd-virtual-cursor")).Absolute().IgnoreInput(true).
-				Left(cx-7).Top(cy-7).Size(14, 14).Radius(7).
-				Background(ui.RGBA(17, 19, 27, 0.85)).Border(2, ui.Hex("#FFFFFF")).
-				Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.7)).Center().Children(func() {
-				kit.RenderStatusDot(c, 4, ch.accent)
-			})
-		}
+// lastPicture is the picture for the small card, which shows the last one there
+// was, of whatever kind, rather than none.
+func (st *remoteDesktopState) lastPicture() rdPicture {
+	if st.surface != nil && st.usesNativeVideoSurface() {
+		return rdPicture{surface: st.surface, native: true}
 	}
-
-	// Tactile long-press circular progress ring (fallback for JPEG/headless
-	// mode; native iOS video renders PressIndicatorView directly in UIKit).
-	if st.surface == nil && st.leaseInput.pressActive && st.leaseInput.pressTouch && !st.leaseInput.pressDragged && !st.leaseInput.trackpadDrag && !st.leaseInput.pressAt.IsZero() {
-		elapsed := time.Since(st.leaseInput.pressAt)
-		const holdDelay = 150 * time.Millisecond
-		if elapsed >= holdDelay {
-			prog := float32((elapsed - holdDelay).Seconds() / (remoteDesktopLongPress - holdDelay).Seconds())
-			if prog > 1 {
-				prog = 1
-			}
-			ix, iy := st.leaseInput.pressX, st.leaseInput.pressY
-			if st.cursorClip.trackpadMode {
-				fw, fh := st.decoder.frameW, st.decoder.frameH
-				if fw <= 0 || fh <= 0 {
-					fw, fh = 1920, 1080
-				}
-				vp := rdViewportTransform{view: bounds, frameW: fw, frameH: fh, zoom: max(1, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY}
-				if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, vp); ok {
-					ix, iy = cx, cy
-				}
-			}
-			outerR := float32(22)
-			innerD := 10 + prog*(outerR*2-10)
-			ringAlpha := float32(0.35) + prog*0.65
-			fillAlpha := float32(0.06) + prog*0.22
-			ui.Box(c.Key("rd-press-indicator")).Absolute().IgnoreInput(true).
-				Left(ix-outerR).Top(iy-outerR).Size(outerR*2, outerR*2).Radius(outerR).
-				Background(ui.RGBA(0, 0, 0, 0.28)).Border(2.5, ui.RGBA(255, 255, 255, ringAlpha)).
-				Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.45)).Center().Children(func() {
-				ui.Box(c).Size(innerD, innerD).Radius(innerD / 2).Background(ui.RGBA(255, 255, 255, fillAlpha))
-			})
-			if prog < 1 && !r.host.MotionDisabled(c) {
-				c.AnimationFrame()
-			}
-		} else if !r.host.MotionDisabled(c) {
-			c.After(holdDelay - elapsed)
-		}
-	}
+	return rdPicture{bitmap: cmp.Or(st.decoder.videoBitmap, st.decoder.jpeg, st.appShot.appShotBmp)}
 }
 
-func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor, dropOver bool) {
-	if st.cursorClip.dropHover || dropOver {
-		r.renderDropHint(c, ch, tx, st)
-	}
-
-	// Toggleable monospace Performance / Debug HUD (Compact 8-line or Expanded diagnostics).
-	if st.unlockUI.showDebugHUD && st.phase == remoteDesktopStreaming {
-		if st.viewportHUD.hudMode == rdHUDModeCompact {
-			r.renderRDCompactHUD(c, ch, tx, showVirtualCursor)
-		} else {
-			r.renderRDDebugHUD(c, ch, tx, showVirtualCursor)
+func (r *Controller) renderRDPicture(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, view func() ui.Rect) {
+	look := func() (rdLookLayout, bool) { at := view(); return r.lookLayout(st, at.W, at.H) }
+	live.From(func() rdPicture { _, twice := look(); return st.picture(twice) }, func(pic rdPicture) {
+		switch {
+		case pic.surface != nil:
+			// The system's view takes the pointer, the keys and the fingers by
+			// itself; what is drawn after it lies over it.
+			ui.NativeView(pic.surface).Style(rdFill())
+		case pic.bitmap != nil && pic.twice:
+			r.renderLook(st, func() rdLookLayout { lay, _ := look(); return lay }, pic.bitmap)
+		case pic.bitmap != nil:
+			ui.Image(pic.bitmap).Fit(ui.Contain).Style(rdFill(),
+				s.Scale(live.Of(func() float32 { return float32(max(1, st.zoom)) })),
+				s.X(live.Of(func() float32 { return float32(st.softKB.panX) * view().W })), s.Y(live.Of(func() float32 { return float32(st.softKB.panY) * view().H })))
+		case !pic.native:
+			ui.Box().Style(rdFill(), rdCenter()).Children(func() {
+				live.Show(func() bool { return st.phase == remoteDesktopReady && !st.busy && st.targetValid() }, func() {
+					ui.ButtonBase().Key("remote-desktop-resume").Label(tx.RemoteDesktopRetry()).Style(s.Height(38), s.Padding(0, 18), s.Radius(19), rdCenter(), s.Background(ch.accent),
+						rdInk(kit.FontBody, kit.WeightStrong, rdWhite)).
+						OnClick(func() { r.startRemoteDesktopTarget(st.target, false) }).Children(func() { rdLabel(tx.RemoteDesktopRetry()) })
+				}, func() { rdStarting(ch, tx) })
+			})
 		}
-	}
+		if pic.native {
+			live.Show(func() bool { return st.hasActiveStreamOrApple() && !st.decoder.hasDecodedFrame && !st.switching }, func() {
+				ui.Box().Key("rd-awaiting-frame-overlay").IgnoreInput(true).Style(rdCover(), rdCenter()).Children(func() { rdStarting(ch, tx) })
+			})
+		}
+	})
 
-	// Pointer Lock 3-second floating release hint (open-screen-sharing style).
-	if st.viewportHUD.pointerLocked && time.Now().Before(st.viewportHUD.pointerLockHintUntil) {
-		ui.Row(c.Key("rd-pointer-lock-hint")).Absolute().IgnoreInput(true).Top(14).Left(16).Right(16).Justify(ui.Center).Children(func() {
-			ui.Box(c).Padding(7, 14).Radius(16).
-				Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
-				Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-				hint := kit.PlatformCmdKeyText(tx.RemoteDesktopPointerLockHint(), tx.RemoteDesktopPointerLockHintCtrlAlt())
-				if r.remoteDesktopHostPlatform(st) == "windows" {
-					hint = tx.RemoteDesktopPointerLockHintCtrlAlt()
-				}
-				ui.Text(c, hint).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
+	// While another screen or quality comes, the last picture stays in view
+	// under a shade instead of flashing black.
+	live.Show(func() bool { return st.switching }, func() {
+		ui.Box().Key("rd-switching-overlay").Style(rdCover(), rdCenter(), s.Background(s.RGBA(0, 0, 0, 0.55))).Children(func() {
+			ui.Row().Style(s.Padding(10, 16), s.Gap(10), s.Radius(14), s.Align(s.Center), s.Background(s.RGBA(17, 19, 27, 0.88)), rdRim(ch.pillBorder)).Children(func() {
+				kit.RenderPixelOrbitSpinner(16, true, kit.Colors(true), kit.MotionContextDisabled())
+				ui.Text(tx.RemoteDesktopSwitching()).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgPrimary))
 			})
 		})
-	}
-
-	if !showVirtualCursor {
-		r.renderRDHUDToast(c, ch, st)
-	}
-
-	// Subtle dismissible transient status banner (e.g. window read-only, accessibility needed, or lease conflict).
-	if st.detail != "" {
-		bannerMaxW := float32(520)
-		if vw, _ := r.host.ViewportSize(c); vw > 60 {
-			bannerMaxW = min(bannerMaxW, vw-28)
-		}
-		ui.Row(c.Key("rd-detail-banner")).Absolute().Bottom(r.noticeFloor(st)).Left(14).MaxWidth(bannerMaxW).
-			Padding(8, 10, 8, 12).Gap(8).Radius(10).AlignItems(ui.Center).
-			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
-			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, r.remoteDesktopDetailText(tx)).Shrink(1).MinWidth(0).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).MaxLines(3)
-			dis := ui.ButtonBase(c.Key("rd-detail-dismiss")).Size(20, 20).Radius(10).Center().Shrink(0).
-				Label(tx.RemoteDesktopClose())
-			if dis.Hovered() {
-				dis.Background(ch.pillHover)
-			}
-			dis.Children(func() { kit.CloseIcon.StandardView(c, ch.fgMuted) })
-			dis.OnClick(func() {
-				st.detail = ""
-				r.host.InvalidateAllWindows()
-			})
-		})
-	}
+	}, func() { r.renderRDReconnectingPill(ch, tx, st) })
 }
 
-func (r *Controller) renderRDHUDToast(c *ui.Context, ch rdChromePalette, st *remoteDesktopState) {
-	if st == nil || st.appShot.appShotCropping || st.softKB.toastText == "" || !time.Now().Before(st.softKB.toastUntil) {
+// renderRDTouchMarks shows, over a picture that Kong draws, where a finger that
+// works as a trackpad has the pointer, and how long a finger has rested. The
+// system's own views draw both themselves.
+func renderRDTouchMarks(ch rdChromePalette, st *remoteDesktopState, view func() ui.Rect) {
+	still := kit.MotionContextDisabled()
+	pointer := func() (x, y float32, ok bool) {
+		vp := st.transform(view())
+		if vp.frameW <= 0 || vp.frameH <= 0 {
+			vp.frameW, vp.frameH = 1920, 1080
+		}
+		return remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, vp)
+	}
+	px, py, seen := live.Three(func() (float32, float32, bool) {
+		x, y, ok := pointer()
+		return x, y, ok && st.surface == nil && st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display"
+	})
+	live.Show(seen, func() {
+		ripple := ui.NewAnimated(1, ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.Linear})
+		ui.Watch(live.Of(func() time.Time { return st.leaseInput.lastClickAt }), func(now, was time.Time) {
+			if !still && !was.Equal(now) {
+				ripple.Jump(0)
+				ripple.Set(1)
+			}
+		})
+		ui.Show(func() bool { return ripple.Get() < 1 }, func() {
+			ui.Box().Key("rd-cursor-ripple").IgnoreInput(true).Style(s.Position(s.Absolute), s.BorderWidth(1.5), s.Dynamic(func() s.Attr {
+				f := ripple.Get()
+				ring := 10 + f*14
+				return s.Of(s.Left(px()-ring), s.Top(py()-ring), rdSize(ring*2, ring*2), s.Radius(ring), s.BorderColor(ch.accent.Alpha(1-f)))
+			}))
+		})
+		ui.Box().Key("rd-virtual-cursor").IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(func() float32 { return px() - 7 }), s.Top(func() float32 { return py() - 7 }),
+			rdSize(14, 14), s.Radius(7), rdCenter(), s.Background(s.RGBA(17, 19, 27, 0.85)), s.BorderWidth(2), s.BorderColor(rdWhite),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Color: s.RGBA(0, 0, 0, 0.7)})).Children(func() { kit.RenderStatusDot(4, ch.accent) })
+	})
+
+	if still {
 		return
 	}
-	botOffset := r.noticeFloor(st) + 4
-	if !r.host.IsDesktopPlatform() && st.appShot.appShotBmp != nil {
-		botOffset += 68 // clear of the screenshot's own picture
-	}
-	ui.Row(c.Key("rd-hud-toast-row")).Absolute().IgnoreInput(true).Bottom(botOffset).Left(16).Right(16).Justify(ui.Center).Children(func() {
-		ui.Box(c).Padding(7, 14).Radius(16).
-			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
-			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, st.softKB.toastText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).TextAlign(ui.Center)
+	const holdDelay = 150 * time.Millisecond
+	rest := ui.NewAnimated(0, ui.Animation{Delay: holdDelay, Duration: remoteDesktopLongPress - holdDelay, Ease: ui.Linear})
+	ui.Watch(live.Of(func() bool {
+		in := &st.leaseInput
+		return st.surface == nil && in.pressActive && in.pressTouch && !in.pressDragged && !in.trackpadDrag
+	}), func(rests, _ bool) {
+		rest.Jump(0)
+		if rests {
+			rest.Set(1)
+		}
+	})
+	ui.Show(func() bool { return rest.Get() > 0 }, func() {
+		const outer = float32(22)
+		x, y := live.Two(func() (float32, float32) {
+			if st.cursorClip.trackpadMode {
+				if x, y, ok := pointer(); ok {
+					return x, y
+				}
+			}
+			return st.leaseInput.pressX, st.leaseInput.pressY
+		})
+		ui.Box().Key("rd-press-indicator").IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(func() float32 { return x() - outer }), s.Top(func() float32 { return y() - outer }),
+			rdSize(outer*2, outer*2), s.Radius(outer), rdCenter(), s.Background(s.RGBA(0, 0, 0, 0.28)), s.BorderWidth(2.5),
+			s.BorderColor(func() s.Color { return s.RGBA(255, 255, 255, .35+rest.Get()*.65) }), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.45)})).Children(func() {
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				d := 10 + rest.Get()*(outer*2-10)
+				return s.Of(rdSize(d, d), s.Radius(d/2), s.Background(s.RGBA(255, 255, 255, .06+rest.Get()*.22)))
+			}))
 		})
 	})
 }
 
-func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
-	st := r.remoteDesktopState()
-	r.syncRemoteDesktopNativeInteraction()
-	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
-	surface := ui.Box(c.Key("remote-desktop-surface")).
-		Bind(&st.cursorClip.canvasHandle).
-		Grow(1).FillWidth().MinHeight(120).
-		Background(ui.Hex("#000000")).Clip()
-	if st.surface == nil && controlling && st.cursorClip.localIME {
-		surface.HandleTextInput(r.ensureRemoteDesktopIMEClient(st))
-	} else {
-		surface.HandleTextInput(nil)
-	}
-	surface.Cursor(remoteDesktopUICursor(st.cursorClip.cursorShape)).
-		Focusable().Label(tx.RemoteDesktopSurfaceLabel())
-	if st.cursorClip.canvasPendingFocus && st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen {
-		st.cursorClip.canvasPendingFocus = false
-		st.cursorClip.canvasHandle.Focus(c)
-		if st.svc != nil && st.usesNativeVideoSurface() {
-			_ = st.svc.Focus()
+// renderRDNotes shows what is said over the picture.
+func (r *Controller) renderRDNotes(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, phone bool, dropOver func() bool) {
+	live.Show(func() bool { return st.cursorClip.dropHover || dropOver() }, func() { r.renderDropHint(ch, tx, st) })
+
+	live.From(func() string {
+		if !st.unlockUI.showDebugHUD || st.phase != remoteDesktopStreaming {
+			return ""
 		}
-	}
-	surface.HandleInput(func(ev ui.InputEvent) bool {
-		nativeSurface := st.svc != nil && st.surface != nil && st.usesNativeVideoSurface() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
-		if ev.Kind == ui.InputPointerDown {
-			if st.appLib.miniMonitor.active && st.leaseID == "" && ev.Button == 0 && ev.Clicks >= 2 {
-				r.exitRDMiniMonitor(st)
-				return true
-			}
-			if r.isEmbeddedRemoteDesktop() {
-				r.focusEmbeddedRemoteDesktop()
-			}
-			if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
-				st.closeMenus()
-				r.host.InvalidateAllWindows()
-			}
-			if !st.softKB.keyboardOpen {
-				st.cursorClip.canvasHandle.Focus(c)
-			}
-			if nativeSurface {
-				return false
-			}
-			// Automatically re-acquire control when clicking the display after an
-			// idle lease timeout, unless the user explicitly chose View-Only or Mini Monitor.
-			if st.leaseID == "" && !st.decoder.userViewOnly && !st.appLib.miniMonitor.active && st.target.Kind == "display" &&
-				st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.busy && st.sessionID != "" {
-				r.remoteDesktopAcquireControl()
-			}
+		return kit.FirstNonEmptyString(st.viewportHUD.hudMode, rdHUDModeExpanded)
+	}, func(mode string) {
+		switch mode {
+		case "":
+		case rdHUDModeCompact:
+			r.renderRDCompactHUD(ch, tx, st, phone)
+		default:
+			r.renderRDDebugHUD(ch, tx, st, phone)
 		}
-		if nativeSurface {
-			return false
-		}
-		ev, view, taken := r.lookInput(st, ev, st.cursorClip.canvasHandle.Bounds(c))
-		if taken || r.remoteDesktopHandleTouchInput(ev, view) {
-			return true
-		}
-		return r.remoteDesktopInput(ev, view)
 	})
-	surface.Children(func() {
-		bounds := st.cursorClip.canvasHandle.Bounds(c)
-		if bounds.W > 0 && bounds.H > 0 {
-			st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = bounds.W, bounds.H
+
+	// How to let go of the mouse, for a moment after the computer took it.
+	live.Sync(func() {
+		if left := time.Until(st.viewportHUD.pointerLockHintUntil); left > 0 {
+			live.Again(left)
 		}
-		dropOver := false
-		if st.surface == nil && controlling {
-			if files := surface.DroppedFiles(); len(files) > 0 {
-				r.sendFiles(files, nil)
+	})
+	live.Show(func() bool {
+		return st.viewportHUD.pointerLocked && time.Now().Before(st.viewportHUD.pointerLockHintUntil)
+	}, func() {
+		ui.Row().Key("rd-pointer-lock-hint").IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(14), s.Left(16), s.Right(16), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Padding(7, 14), rdNote(ch, 16)).Children(func() {
+				ui.Text(live.Of(func() string {
+					if r.remoteDesktopHostPlatform(st) == "windows" {
+						return tx.RemoteDesktopPointerLockHintCtrlAlt()
+					}
+					return kit.PlatformCmdKeyText(tx.RemoteDesktopPointerLockHint(), tx.RemoteDesktopPointerLockHintCtrlAlt())
+				})).Style(rdWords(kit.FontLabel, kit.WeightMedium, ch.fgPrimary))
+			})
+		})
+	})
+
+	if !phone {
+		r.renderRDHUDToast(ch, st)
+	}
+
+	// What stands in the way of control, until the user puts it away.
+	live.Show(func() bool { return st.detail != "" }, func() {
+		c := ui.Current()
+		ui.Row().Key("rd-detail-banner").Style(s.Position(s.Absolute), s.Bottom(live.Of(func() float32 { return r.noticeFloor(st) })), s.Left(14),
+			s.MaxWidth(func() float32 { return max(32, min(520, c.Size().Get().Width-28)) }), s.Padding(8, 10, 8, 12), s.Gap(8), s.Align(s.Center), rdNote(ch, 10)).Children(func() {
+			ui.Text(live.Of(func() string { return st.detailText(tx) })).Style(s.Shrink(1), s.MinWidth(0), s.FontSize(kit.FontLabel), s.TextColor(ch.fgPrimary), s.MaxLines(3))
+			ui.ButtonBase().Key("rd-detail-dismiss").Label(tx.RemoteDesktopClose()).Style(rdSize(20, 20), s.Radius(10), rdCenter(), s.NoShrink(true), kit.Hovered(s.Background(ch.pillHover))).
+				OnClick(func() { st.detail = "" }).Children(func() { kit.CloseIcon.StandardView(ch.fgMuted) })
+		})
+	})
+}
+
+func (r *Controller) renderRDHUDToast(ch rdChromePalette, st *remoteDesktopState) {
+	kb := &st.softKB
+	live.Sync(func() {
+		if left := time.Until(kb.toastUntil); kb.toastText != "" && left > 0 && left < rdToastNoEnd/2 {
+			live.Again(left)
+		}
+	})
+	live.Show(func() bool {
+		return !st.appShot.appShotCropping && kb.toastText != "" && time.Now().Before(kb.toastUntil)
+	}, func() {
+		ui.Row().Key("rd-hud-toast-row").IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(16), s.Right(16), s.Justify(s.Center), s.Bottom(live.Of(func() float32 {
+			up := r.noticeFloor(st) + 4
+			if !r.host.IsDesktopPlatform() && st.appShot.appShotBmp != nil {
+				up += 68 // clear of the screenshot's own picture
 			}
-			dropOpts := transfer.DropOptions{
-				Formats:    []transfer.Format{transfer.URIList, transfer.FileList},
-				Operations: transfer.Copy,
+			return up
+		}))).Children(func() {
+			ui.Box().Style(s.Padding(7, 14), rdNote(ch, 16)).Children(func() {
+				ui.Text(live.Of(func() string { return kb.toastText })).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(ch.fgPrimary), s.TextAlign(s.Center))
+			})
+		})
+	})
+}
+
+// renderRDVideoCanvas shows the computer and takes what the user does on it.
+// phone is set for the phone's own screen, which says some things itself.
+func (r *Controller) renderRDVideoCanvas(ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, phone bool) {
+	live.Sync(r.syncRemoteDesktopNativeInteraction)
+	controls := func() bool {
+		return !st.nativeHands() && st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
+	}
+	live.From(controls, func(controls bool) {
+		// A press gives it the focus itself (pressRDCanvas): while the phone's
+		// keyboard is up, the focus is the keyboard's.
+		canvas := ui.Box().Key("remote-desktop-surface").Label(tx.RemoteDesktopSurfaceLabel()).Focusable().KeepFocus().FocusRing(false)
+		canvas.Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(120), s.Background(s.Hex("#000000")), s.Overflow(s.Clip),
+			s.Cursor(live.Of(func() s.CursorShape { return remoteDesktopUICursor(st.cursorClip.cursorShape) })))
+		view := func() ui.Rect { at := canvas.Size().Get(); return ui.Rect{W: at.Width, H: at.Height} }
+		ui.Watch(view, func(at, _ ui.Rect) {
+			if at.W > 0 && at.H > 0 {
+				st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = at.W, at.H
+				live.Changed()
 			}
-			if drop, ok := ui.DropData(surface, dropOpts); ok {
+		})
+		live.Sync(func() { r.syncLook(st, st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH) })
+		live.Sync(func() {
+			if st.cursorClip.canvasPendingFocus && st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen {
+				st.cursorClip.canvasPendingFocus = false
+				canvas.Focus()
+				if st.svc != nil && st.usesNativeVideoSurface() {
+					_ = st.svc.Focus()
+				}
+			}
+		})
+		r.takeRDHands(st, canvas)
+		dropOver := ui.NewSignal(false)
+		if controls {
+			typing := &rdTyping{r: r, canvas: canvas}
+			if r.host.IsDesktopPlatform() {
+				canvas.TextClient(typing)
+			}
+			// While an input method of this device composes, the keys are its own.
+			// So are the shortcuts of its window.
+			c := ui.Current()
+			canvas.OnKey(func(ev ui.KeyEvent) bool {
+				return typing.composing == "" && !c.ShortcutTakes(ev.Mods, ev.Key) && r.remoteDesktopKey(ev, true)
+			}).
+				OnKeyUp(func(ev ui.KeyEvent) bool { return typing.composing == "" && r.remoteDesktopKey(ev, false) })
+			canvas.OnFileDrop(func(paths []string) { r.sendFiles(paths, nil) }).OnFileDragOver(func(over bool) { dropOver.Set(over) })
+			canvas.OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.URIList, transfer.FileList}, Operations: transfer.Copy}, func(drop transfer.Drop) {
 				if paths := remoteDesktopTransferPaths(drop.Data); len(paths) > 0 {
 					r.sendFiles(paths, nil)
 				}
+			}).OnDataDragOver(func(_ transfer.Offer, over bool) { dropOver.Set(over) })
+		}
+		canvas.Children(func() {
+			r.renderRDPicture(ch, tx, st, view)
+			if phone {
+				renderRDTouchMarks(ch, st, view)
 			}
-			_, dataOver := ui.DataDragOver(surface, dropOpts)
-			dropOver = surface.FileDragOver() || dataOver
-		}
-		r.syncLook(st, bounds.W, bounds.H)
-		r.renderRDVideoCanvasContent(c, ch, tx, st, bounds)
-		if showVirtualCursor {
-			r.renderRDVirtualCursorAndHold(c, ch, st, bounds)
-		}
-
-		r.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor, dropOver)
+			r.renderRDNotes(ch, tx, st, phone, dropOver.Get)
+		})
 	})
 }

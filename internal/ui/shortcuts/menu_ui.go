@@ -6,90 +6,80 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 // ClosePaneMenuItemID names File > Close Pane, which binds client.close without closing the main window while panes remain.
 const ClosePaneMenuItemID = "close-pane"
 
-// Register binds either active shortcut recording capture or compiled window shortcuts onto c.
-func (s *Controller) Register(c *ui.Context) {
-	if s.Recording != "" {
-		sp := &s.host.Prefs().Shortcuts
-		for name, key := range shortcutKeys {
-			for bits := 0; bits < 16; bits++ {
-				name, key, bits := name, key, bits
-				var mods ui.Modifiers
-				if bits&1 != 0 {
-					mods |= ui.Ctrl
+// Register has the window run the actions of the shortcuts, but for while one is
+// being recorded, whose keys go to its recorder (record).
+func (s *Controller) Register() {
+	c := ui.Current()
+	live.Show(func() bool { return s.Recording == "" }, func() {
+		live.Part(func() []any { _, round := s.Bindings(); return []any{round} }, func() {
+			bindings, _ := s.Bindings()
+			for _, b := range bindings {
+				listen := func() { ui.Shortcut(b.mods, b.key, func() { s.press(c, b.id) }) }
+				switch b.id {
+				case "client.tasks.copy_name", "client.tasks.delete":
+					// Without a task at hand these keys keep what they do elsewhere.
+					live.Show(s.host.TaskAtHand, listen)
+				default:
+					listen()
 				}
-				if bits&2 != 0 {
-					mods |= ui.Alt
-				}
-				if bits&4 != 0 {
-					mods |= ui.Super
-				}
-				if bits&8 != 0 {
-					mods |= ui.Shift
-				}
-				m := mods
-				s.recorder.OnShortcut(c, m, key, func() {
-					if s.Recording == "" {
-						return
-					}
-					if key == ui.KeyEscape && m == 0 {
-						s.SetRecording("")
-						return
-					}
-					parts := []string{}
-					if m&ui.Cmd != 0 {
-						parts = append(parts, "cmd")
-					}
-					if ui.Cmd != ui.Ctrl && m&ui.Ctrl != 0 {
-						parts = append(parts, "ctrl")
-					}
-					if m&ui.Alt != 0 {
-						parts = append(parts, "alt")
-					}
-					if ui.Cmd != ui.Super && m&ui.Super != 0 {
-						parts = append(parts, "cmd")
-					}
-					if m&ui.Shift != 0 {
-						parts = append(parts, "shift")
-					}
-					parts = append(parts, name)
-					recID := s.Recording
-					combo := strings.Join(parts, "+")
-					s.SetRecording("")
-					sp.Set(recID, combo)
-					s.host.PreferencesChanged()
-					s.SyncMenu()
-				})
 			}
+		})
+	})
+}
+
+// recordable are the names of the keys a shortcut can have.
+var recordable = func() map[ui.Key]string {
+	names := make(map[ui.Key]string, len(shortcutKeys))
+	for name, key := range shortcutKeys {
+		names[key] = name
+	}
+	return names
+}()
+
+// record takes the key pressed as the shortcut being recorded. Escape leaves it
+// as it was.
+func (s *Controller) record(k ui.KeyEvent) bool {
+	name, ok := recordable[k.Key]
+	if !ok || s.Recording == "" {
+		return false
+	}
+	if k.Key == ui.KeyEscape && k.Mods == 0 {
+		s.SetRecording("")
+		return true
+	}
+	var parts []string
+	for _, m := range []struct {
+		mod  ui.Modifiers
+		name string
+	}{{ui.Cmd, "cmd"}, {ui.Ctrl, "ctrl"}, {ui.Alt, "alt"}, {ui.Super, "cmd"}, {ui.Shift, "shift"}} {
+		if k.Mods&m.mod != 0 && !slices.Contains(parts, m.name) && !(m.mod == ui.Ctrl && ui.Cmd == ui.Ctrl) {
+			parts = append(parts, m.name)
 		}
-		return
 	}
-	s.EnsureCompiled()
-	cc := s.CacheForContext(c.Services())
-	for _, entry := range cc.entries {
-		if entry.when == nil || entry.when() && !c.FocusTakesText() {
-			c.OnWindowShortcut(entry.mods, entry.key, entry.fn)
-		}
-	}
-	if cc.extraFn != nil {
-		c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, cc.extraFn)
-	}
+	id := s.Recording
+	s.SetRecording("")
+	s.host.Prefs().Shortcuts.Set(id, strings.Join(append(parts, name), "+"))
+	s.host.PreferencesChanged()
+	s.SyncMenu()
+	return true
 }
 
 // ConfigurationMenu renders the shortcuts settings action menu button.
-func (s *Controller) ConfigurationMenu(c *ui.Context) {
-	_, p, _ := s.host.ApplyTheme(c)
-	tx := locales.In(s.host.EffectiveLocale(c))
-	sp := &s.host.Prefs().Shortcuts
-	btn := kit.SettingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), kit.SettingsIcon).
+func (s *Controller) ConfigurationMenu() {
+	_, p, _ := s.host.WindowTheme()
+	tx := locales.In(s.host.EffectiveLocale())
+	btn := kit.SettingsIconButton("shortcuts-configuration", p, tx.ShortcutsConfigButton(), kit.SettingsIcon).
 		Tooltip(tx.ShortcutsConfigButton())
 	resetIc := kit.AgentResetIcon
 	items := []MenuActionItem{
@@ -99,148 +89,164 @@ func (s *Controller) ConfigurationMenu(c *ui.Context) {
 			Destructive: true,
 			Run: func() {
 				s.SetRecording("")
+				sp := &s.host.Prefs().Shortcuts
 				if len(sp.Recorded) == 0 {
 					s.host.ActionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
 					return
 				}
-				sp.Recorded = map[string]string{}
-				sp.Order = nil
+				sp.Recorded, sp.Order = map[string]string{}, nil
 				s.host.PreferencesChanged()
 				s.SyncMenu()
 			},
 		},
 	}
-	s.host.BindConfigurationMenuButton(c, p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
+	s.host.BindConfigurationMenuButton(p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
+}
+
+// group is a category of the list with its actions.
+type group struct {
+	category string
+	actions  []Action
+}
+
+// groups are the actions found, by category.
+func (s *Controller) groups() (out []group) {
+	for _, a := range SortedIn(s.host.Prefs().Shortcuts, s.Query, s.host.EffectiveLocale()) {
+		if !Supported(a.ID) {
+			continue
+		}
+		if len(out) == 0 || out[len(out)-1].category != a.Category {
+			out = append(out, group{category: a.Category})
+		}
+		g := &out[len(out)-1]
+		g.actions = append(g.actions, a)
+	}
+	return out
 }
 
 // RenderSettings renders the searchable shortcuts settings list and recorder rows.
-func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	t := c.Theme()
-	_, _, _, searchBg, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	locale := s.host.EffectiveLocale(c)
-	tx := locales.In(locale)
-	sp := s.host.Prefs().Shortcuts
-	ui.Column(c.Key("shortcut-settings")).Gap(0).Children(func() {
-		ui.Row(c).FillWidth().Height(32).Radius(8).Padding(0, 10).Gap(7).AlignItems(ui.Center).
-			Background(searchBg).Border(1, t.Text.Alpha(.11)).Children(func() {
-			kit.SearchIcon.StandardView(c, p.Muted)
-			ui.TextInput(c.Key("shortcut-filter"), &s.Query).Label(tx.ShortcutsFilterLabel()).
-				Placeholder(tx.ShortcutsFilterPlaceholder()).FontSize(kit.FontBody).Grow(1).MinWidth(0).
-				Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).OnChange(s.CancelRecording)
-			if s.Query != "" {
-				clr := ui.ButtonBase(c.Key("shortcut-filter-clear")).Size(18, 18).Radius(9).Center().Label(tx.SettingsClearSearch())
-				if clr.Hovered() {
-					clr.Background(t.Text.Alpha(.10))
-				}
-				clr.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-				clr.OnClick(func() {
+func (s *Controller) RenderSettings(p kit.Palette, card style.Color) {
+	_, _, _, searchBg, _, trackColor, _, _ := kit.SettingsSurfacesFor(kit.Theme())
+	tx := locales.In(s.host.EffectiveLocale())
+	ui.Column().Key("shortcut-settings").Style(style.Gap(0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Radius(8), style.Padding(0, 10), style.Gap(7), style.Align(style.Center),
+			style.Background(searchBg), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.11))).Children(func() {
+			kit.SearchIcon.StandardView(p.Muted)
+			ui.TextInput(live.Field(func() *string { return &s.Query })).
+				Placeholder(tx.ShortcutsFilterPlaceholder()).
+				OnChange(s.CancelRecording).Key("shortcut-filter").Label(tx.ShortcutsFilterLabel()).
+				Style(style.FontSize(kit.FontBody), style.Grow(1), style.MinWidth(0), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.Padding(0))
+			live.Show(func() bool { return s.Query != "" }, func() {
+				clr := ui.ButtonBase().Key("shortcut-filter-clear").Label(tx.SettingsClearSearch()).OnClick(func() {
 					s.Query = ""
 					s.CancelRecording()
 				})
-			}
+				clr.Style(style.Width(18), style.Height(18), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(p.Text.Alpha(.10))))
+				clr.Children(func() { kit.CloseIcon.StandardView(p.Muted) })
+			})
 		})
 		intro := tx.ShortcutsIntro()
 		if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
 			intro = tx.ShortcutsIntroCtrl()
 		}
-		kit.SettingsFootnote(c, p, intro)
-		actions := SortedIn(sp, s.Query, locale)
-		actions = slices.DeleteFunc(actions, func(action Action) bool {
-			return !Supported(action.ID)
-		})
-		if len(actions) == 0 {
-			kit.SettingsCardGap(c)
-			kit.SettingsCard(c, card, func() {
-				ui.Row(c).Padding(24, 0).Center().Children(func() {
-					ui.Text(c, tx.ShortcutsNoMatches()).FontSize(kit.FontBody).TextColor(p.Muted)
+		kit.SettingsFootnote(p, intro)
+		groups := live.Of(s.groups)
+		live.Show(func() bool { return len(groups()) == 0 }, func() {
+			kit.SettingsCardGap()
+			kit.SettingsCard(card, func() {
+				ui.Row().Style(style.Padding(24, 0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text(tx.ShortcutsNoMatches()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Muted))
 				})
 			})
-		}
-		for start := 0; start < len(actions); {
-			end := start + 1
-			for end < len(actions) && actions[end].Category == actions[start].Category {
-				end++
-			}
-			rows := actions[start:end]
-			ui.Column(c.Key("group-" + rows[0].ID)).Gap(0).Children(func() {
-				kit.SettingsHeading(c, p, CategoryTitle(tx, rows[0].Category))
-				kit.SettingsCard(c, card, func() {
-					for i, action := range rows {
+		})
+		ui.For(groups, func(g group) string { return g.category }, func(g group) {
+			ui.Column().Style(style.Gap(0)).Children(func() {
+				kit.SettingsHeading(p, CategoryTitle(tx, g.category))
+				kit.SettingsCard(card, func() {
+					for i, action := range g.actions {
 						if i > 0 {
-							kit.SettingsRule(c, p)
+							kit.SettingsRule(p)
 						}
-						s.shortcutRow(c, p, trackColor, action)
+						s.shortcutRow(p, trackColor, action)
 					}
 				})
 			})
-			start = end
-		}
-		kit.SettingsFootnote(c, p, tx.ShortcutsFooterNote())
+		})
+		kit.SettingsFootnote(p, tx.ShortcutsFooterNote())
 	})
 }
 
-func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Color, action Action) {
-	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	locale := s.host.EffectiveLocale(c)
-	tx := locales.In(locale)
-	actionTitle := ActionTitle(locale, action)
-	sp := &s.host.Prefs().Shortcuts
-	services := c.Services()
-	key := Key(*sp, action.ID)
-	ui.Column(c.Key(action.ID)).Children(func() {
-		ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, actionTitle).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(0)
-			if s.Recording == action.ID {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Button(c.Key("capture-"+action.ID), tx.ShortcutsTypeShortcut()).Bind(&s.recorder).OnUnmount(func() {
-						if s.Recording == action.ID {
-							s.CancelRecording()
-							services.Invalidate()
-						}
-					}).AutoFocus().Label(tx.ShortcutsRecordKeysLabel()).FontSize(kit.FontLabel).MinWidth(132).Height(26).Radius(7).Padding(0, 10).
-						Background(p.Accent.Alpha(.14)).TextColor(p.Accent).Border(1, p.Accent)
-					ui.Button(c.Key("cancel-"+action.ID), "↶").Label(tx.ShortcutsCancelRecording()).
-						FontSize(kit.FontBody).Padding(0).Size(26, 26).Radius(7).
-						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
-						OnClick(func() { s.SetRecording("") })
-					ui.Button(c.Key("remove-"+action.ID), "×").Label(tx.ShortcutsRemoveLabel(actionTitle)).
-						FontSize(kit.FontBody).Padding(0).Size(26, 26).Radius(7).
-						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
-						Disabled(key == "").OnClick(func() {
-						actID := action.ID
-						s.SetRecording("")
-						sp.Set(actID, "")
-						s.host.PreferencesChanged()
-						s.SyncMenu()
-					})
-				})
-			} else {
-				text := Display(key)
-				label := tx.ShortcutsChangeLabel(actionTitle)
-				btnBg := trackColor
-				btnBorder := t.Text.Alpha(.14)
-				btnFg := p.Text
-				if text == "" {
-					text = tx.ShortcutsRecordButton()
-					label = tx.ShortcutsRecordLabel(actionTitle)
-					btnBg = kit.SettingsButtonFill(t, segmentColor, false, false)
-					btnBorder = t.Text.Alpha(.12)
-					btnFg = p.Muted
+func (s *Controller) shortcutRow(p kit.Palette, trackColor style.Color, action Action) {
+	locale := s.host.EffectiveLocale()
+	tx, title := locales.In(locale), ActionTitle(locale, action)
+	type state struct {
+		recording     bool
+		key, conflict string
+	}
+	live.From(func() state {
+		sp := s.host.Prefs().Shortcuts
+		now := state{recording: s.Recording == action.ID, key: Key(sp, action.ID)}
+		if winner := Winner(sp, now.key); now.key != "" && winner != action.ID {
+			now.conflict = winner
+			if wa, ok := ActionByID(winner); ok {
+				now.conflict = ActionTitle(locale, wa)
+			}
+		}
+		return now
+	}, func(now state) {
+		ui.Column().Children(func() {
+			ui.Row().Style(style.MinHeight(kit.Metrics(false).SettingsRowHeight), style.Padding(6, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(title).Style(style.FontSize(kit.FontBody), style.TextColor(p.Text), style.Grow(1), style.MinWidth(0))
+				if now.recording {
+					s.recorder(p, tx, trackColor, action.ID, title, now.key)
+				} else {
+					s.recordButton(p, tx, trackColor, action.ID, title, Display(now.key))
 				}
-				ui.Button(c.Key("record-"+action.ID), text).Label(label).
-					FontSize(kit.FontLabel).MinWidth(118).Height(26).Radius(7).Padding(0, 10).
-					Background(btnBg).TextColor(btnFg).Border(1, btnBorder).
-					OnClick(func() { s.SetRecording(action.ID) })
+			})
+			if now.conflict != "" {
+				ui.Text(tx.ShortcutsConflict(now.conflict)).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Warning), style.Padding(0, 0, 8, 0))
 			}
 		})
-		if winnerID := Winner(*sp, key); key != "" && winnerID != action.ID {
-			winnerTitle := winnerID
-			if wa, ok := ActionByID(winnerID); ok {
-				winnerTitle = ActionTitle(locale, wa)
-			}
-			ui.Text(c, tx.ShortcutsConflict(winnerTitle)).FontSize(kit.FontLabel).TextColor(p.Warning).Padding(0, 0, 8, 0)
+	})
+}
+
+// recordButton shows the keys an action has, and starts recording others.
+func (s *Controller) recordButton(p kit.Palette, tx locales.Messages, trackColor style.Color, id, title, keys string) {
+	text, label := keys, tx.ShortcutsChangeLabel(title)
+	if keys == "" {
+		text, label = tx.ShortcutsRecordButton(), tx.ShortcutsRecordLabel(title)
+	}
+	b := ui.Button(text).Label(label).OnClick(func() { s.SetRecording(id) })
+	b.Style(style.FontSize(kit.FontLabel), style.MinWidth(118), style.Height(26), style.Radius(7), style.Padding(0, 10), style.BorderWidth(1))
+	if keys == "" {
+		b.Style(style.TextColor(p.Muted), style.BorderColor(p.Text.Alpha(.12)))
+		kit.SettingsControlFill(b)
+	} else {
+		b.Style(style.TextColor(p.Text), style.BorderColor(p.Text.Alpha(.14)), style.Background(trackColor))
+	}
+}
+
+// recorder waits for the keys action id is to have.
+func (s *Controller) recorder(p kit.Palette, tx locales.Messages, trackColor style.Color, id, title, key string) {
+	ui.OnCleanup(func() {
+		if s.Recording == id {
+			s.CancelRecording()
 		}
+	})
+	ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Button(tx.ShortcutsTypeShortcut()).AutoFocus().OnKey(s.record).Label(tx.ShortcutsRecordKeysLabel()).
+			Style(style.FontSize(kit.FontLabel), style.MinWidth(132), style.Height(26), style.Radius(7), style.Padding(0, 10), style.Background(p.Accent.Alpha(.14)), style.TextColor(p.Accent), style.BorderWidth(1), style.BorderColor(p.Accent))
+		small := func(sign, label string, run func()) ui.Element {
+			return ui.Button(sign).Label(label).OnClick(run).
+				Style(style.FontSize(kit.FontBody), style.Padding(0), style.Width(26), style.Height(26), style.Radius(7), style.Background(trackColor), style.TextColor(p.Text), style.BorderWidth(1), style.BorderColor(p.Text.Alpha(.12)))
+		}
+		small("↶", tx.ShortcutsCancelRecording(), func() { s.SetRecording("") })
+		small("×", tx.ShortcutsRemoveLabel(title), func() {
+			s.SetRecording("")
+			s.host.Prefs().Shortcuts.Set(id, "")
+			s.host.PreferencesChanged()
+			s.SyncMenu()
+		}).Disabled(key == "")
 	})
 }
 
@@ -249,7 +255,7 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 func (s *Controller) SettingsMenuItem() *mygo.MenuItem {
 	item := &mygo.MenuItem{
 		ID:          "settings",
-		Label:       s.host.Messages().SettingsEllipsis(),
+		Label:       s.host.Tx().SettingsEllipsis(),
 		Accelerator: s.SettingsMenuAccelerator(),
 		Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { s.host.OpenSettings() },
 	}

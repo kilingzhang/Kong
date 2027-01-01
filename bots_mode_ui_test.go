@@ -27,7 +27,7 @@ func TestBotModeWithAgent(t *testing.T) {
 				return view, nil
 			})
 			openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()[:1]...)
-			tx := s.a.msg()
+			tx := s.a.tx()
 			e, _ := s.a.bots().Primary()
 			s.a.botsUI().OpenAgent(e)
 			s.frames(8)

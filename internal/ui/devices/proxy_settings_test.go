@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -40,13 +41,14 @@ func TestDeviceProxySettingsCardModesAndManualSave(t *testing.T) {
 	// The proxy lives under Devices › Network.
 	host.subpage = networkPage
 	ctrl := New(host)
-	tx := host.Msg()
+	tx := host.Tx()
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		ui.Scroll(c.Key("dev-proxy-test-scroll")).Fill().Children(func() {
-			ctrl.RenderDevicesSettings(c, p, card)
+		ui.ScrollView().Key("dev-proxy-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ctrl.showSettings(p, card)
 		})
 	}, 720, 1600)
 	tt.Frame()
@@ -61,13 +63,13 @@ func TestDeviceProxySettingsCardModesAndManualSave(t *testing.T) {
 	if !ok {
 		t.Fatalf("proxy mode select not found: %v", tt.Texts())
 	}
-	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	snapshotDeviceProxyCard(t, tt, "dropdown-open")
-	optOff, ok := tt.AccessByRole(ui.RoleOption, tx.ProxyModeOff())
+	optOff, ok := tt.AccessByRole(ui.RoleListItem, tx.ProxyModeOff())
 	if !ok {
 		t.Fatalf("proxy off option not found")
 	}
-	tt.ClickAt(optOff.Bounds.X+optOff.Bounds.W/2, optOff.Bounds.Y+optOff.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: optOff.Bounds.X + optOff.Bounds.W/2, Y: optOff.Bounds.Y + optOff.Bounds.H/2})
 	if len(host.savedProxies) != 1 || host.savedProxies[0].Mode != kongproto.ProxyModeOff {
 		t.Fatalf("expected off mode saved, got %+v", host.savedProxies)
 	}

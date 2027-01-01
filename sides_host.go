@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/internal/ui/workspace"
@@ -17,8 +16,8 @@ func (h *workspaceHost) SetSideColumnHidden(hidden bool) {
 	h.a.persistDevicePreferences()
 }
 
-func (h *workspaceHost) RenderSideUtilities(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	h.a.sidebarUI().RenderUtilities(c, t, p)
+func (h *workspaceHost) RenderSideUtilities(p kit.Palette) {
+	h.a.sidebarUI().RenderUtilities(p)
 }
 
 // showSide turns the app to a side, the sessions for "". A narrow window keeps
@@ -50,7 +49,7 @@ func (a *app) showSide(side string) {
 		if a.issuesUI().Shown() != "" {
 			ws.EnterPhoneThreadView()
 		} else if ws.PhoneShell.Tab, ws.PhoneShell.WorkflowsPage = kit.PhoneTabTasks, false; !ws.NavA.PhoneOnSessionList {
-			ws.ReturnToPhoneSessionList(nil)
+			ws.ReturnToPhoneSessionList()
 		}
 	case kit.WindowKindSchedules:
 		ws.NavA.CompactSidebarOpen = false
@@ -67,7 +66,7 @@ func (a *app) showSide(side string) {
 		if a.workflowsUI().Opened() {
 			ws.EnterPhoneThreadView()
 		} else if ws.PhoneShell.Tab, ws.PhoneShell.WorkflowsPage = kit.PhoneTabTasks, true; !ws.NavA.PhoneOnSessionList {
-			ws.ReturnToPhoneSessionList(nil)
+			ws.ReturnToPhoneSessionList()
 		}
 	default:
 		wl.ShowSessions()
@@ -79,9 +78,9 @@ func (a *app) showSide(side string) {
 
 func (h *chatHost) ShowSchedulesPage() { h.a.showSide(kit.WindowKindSchedules) }
 
-func (h *workspaceHost) RenderSchedulesPane(c *ui.Context, p kit.Palette, a workspace.SchedulesPaneArgs) {
-	h.a.settingsCtrl().RenderScheduledTasksPage(c, p, settingsui.ScheduledTasksPageArgs{
-		HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Tail: a.Tail, Drag: h.a.wsCtrl().IsDesktopPlatform(), W: a.Width,
+func (h *workspaceHost) RenderSchedulesPane(a workspace.PageArgs) {
+	h.a.settingsCtrl().RenderScheduledTasksPage(a.Palette, settingsui.ScheduledTasksPageArgs{
+		HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Tail: a.Tail, Drag: h.a.wsCtrl().IsDesktopPlatform(), W: a.W,
 	})
 }
 

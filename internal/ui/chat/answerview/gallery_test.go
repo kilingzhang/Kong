@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/genui/answerui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -101,22 +103,16 @@ const [price, setPrice] = useState(2)
 <Text variant="caption">Prices from [the bakery](https://example.com). Run <Code>make cookies</Code> to start.</Text>
 `
 
-type galleryHost struct{ t *ui.Theme }
+type galleryHost struct{}
 
-func (galleryHost) Invalidate()                                  {}
-func (galleryHost) HapticSelection(*ui.Context)                  {}
-func (galleryHost) HapticSuccess(*ui.Context)                    {}
-func (galleryHost) ControlSize(_ *ui.Context, b float32) float32 { return b }
-func (galleryHost) GlideAnim() ui.Animation                      { return ui.Animation{} }
-func (galleryHost) MotionDisabled(*ui.Context) bool              { return true }
-func (galleryHost) FollowUp(string)                              {}
-func (h galleryHost) CardHeader(c *ui.Context, key, title, subtitle string, onFullscreen func()) {
-	p := kit.Colors(c.Theme().Dark)
-	tones := kit.AgentChatTones(1, c.Theme(), p)
-	ui.Column(c.Key(key)).FillWidth().Padding(7, 14).Gap(1).Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text)
+func (galleryHost) Invalidate()     {}
+func (galleryHost) FollowUp(string) {}
+func (galleryHost) CardHeader(key, title, subtitle string, onFullscreen func()) {
+	p := kit.Colors(kit.IsDark())
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(7, 14), s.Gap(1)).Children(func() {
+		ui.Text(title).Style(s.FontSize(13), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
 		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(11.5).TextColor(tones.Secondary)
+			ui.Text(subtitle).Style(s.FontSize(11.5), s.TextColor(kit.AgentChatTones(1, kit.Theme(), p).Secondary))
 		}
 	})
 }
@@ -128,42 +124,51 @@ func (nopHost) Schedule(int, time.Duration, bool) {}
 func (nopHost) Cancel(int)                        {}
 func (nopHost) Log(string, string)                {}
 
+// galleryView is how the tests draw a block, set at fontSize.
+func galleryView(st *State, sess *answerui.Session, fontSize float32) View {
+	th, p := appTheme()
+	return View{
+		Host: galleryHost{}, State: st, T: th, P: p, Tones: kit.AgentChatTones(1, th, p), Tx: locales.In("en"),
+		MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(th)}, Surface: p.Pane, Scale: fontSize / 14, KeyPfx: "g",
+		Dispatch: func(id int, arg any) { sess.Dispatch(id, arg) },
+	}
+}
+
+func nodesOf(sess *answerui.Session) func() []answerui.Node {
+	return func() []answerui.Node {
+		if r := sess.Snapshot().Render; r != nil {
+			return r.Nodes
+		}
+		return nil
+	}
+}
+
+// galleryWindow is a window of view as the app shows it, at rest.
+func galleryWindow(t *testing.T, view func(), w, h float32, dark bool) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTesterWith(func() {
+		kit.InLook(func() { kit.SetMotionContext(kit.MotionOff) }, func() {
+			th, p := appTheme()
+			ui.Themed(th).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Pane)).Children(view)
+		})
+	}, w, h, ui.TesterOptions{Dark: dark})
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	return tt
+}
+
 func galleryTester(t *testing.T, sess *answerui.Session, width int, dark bool, fontSize float32) *ui.Tester {
 	t.Helper()
-	state := &State{}
-	view := func(c *ui.Context) {
-		// The app's theme takes Kong's palette, as main.go sets it.
-		th := *c.Theme()
-		p := kit.Colors(th.Dark)
-		th.Accent, th.AccentHover, th.AccentPressed, th.AccentText, th.Focus = p.Accent, p.Accent, p.Accent, p.AccentOnSolid, p.Accent
-		th.Text, th.Surface, th.Background = p.Text, p.Pane, p.Canvas
-		c.SetTheme(&th)
-		tones := kit.AgentChatTones(1, &th, p)
-		snap := sess.Snapshot()
-		ui.Column(c.Key("page")).Fill().Background(p.Pane).Padding(16).Children(func() {
-			col := ui.Column(c.Key("answer")).FillWidth().MinWidth(0).Gap(14)
-			w := col.Bounds().W
-			if w <= 1 {
-				w = float32(width) - 32
-			}
-			col.Children(func() {
-				if snap.Render == nil {
-					return
-				}
-				Draw(c, View{
-					Host: galleryHost{t: &th}, State: state, T: &th, P: p, Tones: tones, Tx: locales.In("en"),
-					MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(&th)}, Width: w,
-					Surface: p.Pane, Scale: fontSize / 14, KeyPfx: "g",
-					Dispatch: func(id int, arg any) { sess.Dispatch(id, arg) },
-				}, snap.Render.Nodes)
+	st := &State{}
+	return galleryWindow(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(14)).Children(func() {
+				v := galleryView(st, sess, fontSize)
+				v.Width = live.Just(float32(width) - 32)
+				Draw(v, nodesOf(sess))
 			})
 		})
-	}
-	tt := ui.NewTesterWith(view, width, 4200, ui.TesterOptions{Dark: dark})
-	for i := 0; i < 4; i++ {
-		tt.Frame()
-	}
-	return tt
+	}, float32(width), 4200, dark)
 }
 
 // Two answers of a chat each start with a chart, and a chat can be on the
@@ -176,25 +181,17 @@ func TestChartsAtTheSamePlaceOfTwoAnswers(t *testing.T) {
 	if snap.Err != nil || snap.Render == nil {
 		t.Fatalf("the chart did not render: %+v", snap)
 	}
-	states := []*State{{}, {}}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		th := c.Theme()
-		p := kit.Colors(th.Dark)
-		ui.Row(c).Fill().Children(func() {
-			for i, width := range []float32{600, 300} {
-				ui.Column(c.Key(fmt.Sprintf("answer-%d", i))).Width(width).Children(func() {
-					Draw(c, View{
-						Host: galleryHost{t: th}, State: states[i], T: th, P: p, Tones: kit.AgentChatTones(1, th, p), Tx: locales.In("en"),
-						MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(th)}, Width: width,
-						Surface: p.Pane, Scale: 1, KeyPfx: "g", Dispatch: func(int, any) {},
-					}, snap.Render.Nodes)
+	galleryWindow(t, func() {
+		ui.Row().Style(s.Align(s.Start)).Children(func() {
+			for _, width := range []float32{600, 300} {
+				ui.Column().Style(s.Width(width)).Children(func() {
+					v := galleryView(&State{}, sess, 14)
+					v.Width = live.Just(width)
+					Draw(v, nodesOf(sess))
 				})
 			}
 		})
-	}, 900, 400, ui.TesterOptions{})
-	for range 3 {
-		tt.Frame()
-	}
+	}, 900, 400, false).Frame()
 }
 
 func TestGalleryDrawsEveryComponent(t *testing.T) {

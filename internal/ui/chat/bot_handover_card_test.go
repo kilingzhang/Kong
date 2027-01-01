@@ -47,7 +47,7 @@ type askHarness struct {
 	items  []*AgentRenderItem
 }
 
-func newAskHarness(t *testing.T, w, h int) *askHarness {
+func newAskHarness(t *testing.T, w, h float32) *askHarness {
 	s := &browserServer{}
 	s.list = agentproto.BotListResult{Bots: []agentproto.BotView{{Bot: agentproto.Bot{ID: "b1", Name: "Assistant", Primary: true, ChatSessionID: "chat-b1"}}}}
 	host := &appCardHost{botChatHost: &botChatHost{fakeChatHost: newFakeChatHost(), bots: agentchat.NewBotsController(s)}}
@@ -55,7 +55,10 @@ func newAskHarness(t *testing.T, w, h int) *askHarness {
 	ctrl.Host = host
 	a := &askHarness{server: s, host: host, ctrl: ctrl}
 	sv := &SessionView{}
-	a.Tester = ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, locales.In(os.Getenv("KONG_TEST_LANG")), sv, a.items) }, w, h)
+	a.Tester = ui.NewTester(func() {
+		drawBotRows(ctrl, locales.In(os.Getenv("KONG_TEST_LANG")), sv, func() []*AgentRenderItem { return a.items })
+	}, w, h)
+	t.Cleanup(a.Close)
 	return a
 }
 
@@ -66,6 +69,7 @@ func (a *askHarness) show(details ...agentproto.BotEventDetail) {
 		events = append(events, botAppEvent("t1", "e"+string(rune('0'+i)), agentproto.BotEventHandover, d))
 	}
 	a.items = projectBotTurns(events, "")
+	tells()
 	a.frames()
 }
 

@@ -16,7 +16,7 @@ import (
 func botPictures(s *botsScene) []ui.AccessInfo {
 	var out []ui.AccessInfo
 	for _, info := range s.tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == s.a.msg().BotsProfileOpen("Assistant") && info.Bounds.W == 36 && info.Bounds.H == 36 {
+		if info.Role == ui.RoleButton && info.Name == s.a.tx().BotsProfileOpen("Assistant") && info.Bounds.W > 35.9 && info.Bounds.H > 35.9 && info.Bounds.H < 36.1 {
 			out = append(out, info)
 		}
 	}
@@ -56,9 +56,9 @@ func TestBotChatShowsWhoSpeaks(t *testing.T) {
 				t.Error("the user's picture does not show")
 			}
 			pic := botPictures(s)[0].Bounds
-			s.tt.ClickAt(pic.X+pic.W/2, pic.Y+pic.H/2)
+			s.tt.ClickAt(ui.Point{X: pic.X + pic.W/2, Y: pic.Y + pic.H/2})
 			s.frames(3)
-			if _, open := s.tt.AccessByRole(ui.RoleButton, s.a.msg().BotsProfileClose()); !open {
+			if _, open := s.tt.AccessByRole(ui.RoleButton, s.a.tx().BotsProfileClose()); !open {
 				t.Error("the Bot's picture does not open its profile")
 			}
 		})
@@ -92,14 +92,14 @@ func TestBotChatKeepsWhatTheBotMadeOnItsSide(t *testing.T) {
 			}})
 			s.shot(t, "16-made-"+name)
 			said, ok := s.tt.Find("Here it is, at dusk.")
-			made, shown := s.tt.Find(s.a.msg().AgentStepImageGenDone())
+			made, shown := s.tt.Find(s.a.tx().AgentStepImageGenDone())
 			if !ok || !shown || made.X > said.X || made.X < said.X-20 { // a bubble insets its text
 				t.Errorf("the picture starts at %v (shown=%v), what the Bot says at %v", made.X, shown, said.X)
 			}
 			if got := len(botPictures(s)); got != 1 {
 				t.Errorf("the Bot made a picture and spoke in one go, and has %d pictures", got)
 			}
-			for _, agent := range []string{s.a.msg().ComposerEngineCodex(), s.a.msg().ComposerEnginePi()} {
+			for _, agent := range []string{s.a.tx().ComposerEngineCodex(), s.a.tx().ComposerEnginePi()} {
 				if s.tt.HasText(agent) {
 					t.Errorf("the chat mentions %s: %v", agent, s.tt.Texts())
 				}

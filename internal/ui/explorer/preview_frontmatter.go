@@ -5,11 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
-
-	"kong/locales"
-
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // markdownFrontMatter is the YAML header of a Markdown file, as agent
@@ -318,71 +315,4 @@ func (fp *filePreviewPane) markdownPreviewText() string {
 		return fp.frontMatter.Body
 	}
 	return fp.textContent
-}
-
-// renderMarkdownFrontMatterCard draws a skill or page header above the
-// Markdown body: its name, description, usage hint and short settings.
-func (ex *Controller) renderMarkdownFrontMatterCard(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
-	badge := tx.FilePreviewFrontMatterLabel()
-	if fm.IsSkill {
-		badge = tx.FilePreviewSkillLabel()
-	}
-	card := ui.Column(c.Key("fp-fm-card-"+blockID)).FillWidth().Padding(16).Gap(12).Radius(12).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border)
-	card.Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(38, 38).Radius(10).Center().Shrink(0).
-				Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).
-				Children(func() {
-					kit.SkillIcon.StandardView(c, p.AccentOnContainer)
-				})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, fm.Title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).
-						Border(0.5, p.Accent.Alpha(0.22)).Children(func() {
-						ui.Text(c, badge).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
-					})
-					if fm.Name != "" && !strings.EqualFold(fm.Name, fm.Title) {
-						ui.Text(c, fm.Name).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
-							TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
-					}
-				})
-			})
-		})
-
-		if fm.Description != "" {
-			ui.Text(c, fm.Description).FontSize(kit.FontBody).LineHeight(1.55).TextColor(p.Text)
-		}
-
-		if fm.WhenToUse != "" {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
-				ui.Box(c).Width(2.5).Shrink(0).Radius(1.5).Background(p.Accent.Alpha(0.55))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, tx.FilePreviewSkillWhenToUse()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
-						TextColor(p.Muted).SingleLine()
-					ui.Text(c, fm.WhenToUse).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(p.Muted)
-				})
-			})
-		}
-
-		chips := fm.chips(tx)
-		if len(chips) > 0 {
-			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-				for _, chip := range chips {
-					ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
-						Background(p.SurfaceRaised).Border(0.5, p.Border).Children(func() {
-						if chip.Key != "" {
-							ui.Text(c, chip.Key).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
-						}
-						ui.Text(c, chip.Value).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
-							FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine().Ellipsis("…")
-					})
-				}
-			})
-		}
-		if fm.IsSkill {
-			ex.renderSkillResources(c, p, tx, blockID, fp, fm)
-		}
-	})
 }

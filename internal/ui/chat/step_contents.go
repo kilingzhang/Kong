@@ -6,8 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
@@ -143,7 +141,7 @@ func (a *Controller) withWholeStep(sessionID string, step *AgentRenderItem, use 
 	if waits := sv.wholeStepWaits[key]; len(waits) > 0 && !step.DetailMeta.DetailLoading {
 		delete(sv.wholeStepWaits, key)
 		ownerSID, _ := kit.SplitServerEntityID(sessionID)
-		a.Host.QueueToast("info", a.Host.Msg().RemoteHostNotConnected(a.gwMgr.ServerLabel(ownerSID)), "")
+		a.Host.QueueToast("info", a.Host.Tx().RemoteHostNotConnected(a.gwMgr.ServerLabel(ownerSID)), "")
 	}
 }
 
@@ -171,20 +169,7 @@ func (a *Controller) wholeStepArrived(sv *SessionView, sessionID string, step *A
 	}
 }
 
-// loadAheadOnScreen marks the row of steps that load ahead once it is on
-// screen.
-func loadAheadOnScreen(row ui.Element, pv *PaneView, steps ...*AgentRenderItem) {
-	if pv == nil || !slices.ContainsFunc(steps, loadsAhead) {
-		return
-	}
-	row.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		view := pv.MdLayout.ChatViewportBounds
-		if view.H > 0 && r.Y+r.H >= view.Y && r.Y <= view.Y+view.H {
-			pv.ScrollAnchor.closedSteps = append(pv.ScrollAnchor.closedSteps, steps...)
-		}
-	})
-}
-
+// loadsAhead says that a step arrived closed and is still to be asked for.
 func loadsAhead(step *AgentRenderItem) bool {
 	if step == nil || step.ID == "" {
 		return false
@@ -193,12 +178,11 @@ func loadsAhead(step *AgentRenderItem) bool {
 	return meta.DetailTruncated && !meta.DetailLoading && !meta.DetailError && !meta.AskedAhead
 }
 
-// loadStepsOnScreen loads the closed steps a frame showed, one reply at a time.
-func (a *Controller) loadStepsOnScreen(sessionID string, sv *SessionView, pv *PaneView) {
-	steps := pv.ScrollAnchor.closedSteps
-	pv.ScrollAnchor.closedSteps = nil
+// loadStepsOnScreen loads the closed ones of steps, which are on the screen, one
+// reply at a time.
+func (a *Controller) loadStepsOnScreen(sessionID string, sv *SessionView, steps []*AgentRenderItem) {
 	if sv.OlderPull.ActiveItemPulls > 0 {
-		return // the frame after it shows them again
+		return // they are still on the screen after it
 	}
 	turnID := ""
 	var ids []string

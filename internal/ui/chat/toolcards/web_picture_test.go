@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -126,31 +127,20 @@ func TestOnlyHTTPSPicturesLoad(t *testing.T) {
 	}
 }
 
-// mediaRowHost is a host with a tool's result of media in it.
-type mediaRowHost struct{ imageCacheTestHost }
-
-func (*mediaRowHost) FilesServerID(string) string        { return "device" }
-func (*mediaRowHost) FileServerID(string, string) string { return "device" }
-func (*mediaRowHost) MediaDisplayName(_ locales.Messages, m agentproto.MediaInput) string {
-	return m.Name
-}
-
 // The tile of a video at a web address has nothing to show of it, so the
 // video must not be downloaded for one.
 func TestToolResultLoadsWebPicturesButNotVideos(t *testing.T) {
 	ctrl, web := webPictureController(t, 40, 20)
-	ctrl.host = &mediaRowHost{}
-	tt := ui.NewTester(func(c *ui.Context) {
+	ctrl.host = &cardHost{}
+	tt := ui.NewTester(func() {
 		p := kit.Colors(false)
-		ctrl.renderMcpMediaRow(c, mcpMediaRowOpts{
-			p: p, tones: kit.AgentChatTones(0, c.Theme(), p), tx: locales.In("en"),
-			blockID: "blk", projectRoot: "/project", itemKey: "item",
-			mediaItems: []agentproto.MediaInput{
+		ctrl.RenderToolCard(CardArgs{P: p, Tones: kit.AgentChatTones(0, kit.Theme(), p), Tx: locales.In("en"), BlockID: "pane", ProjectRoot: "/project",
+			Session: newCardSession(), Item: live.Just(Item{ID: "item", Kind: "mcp_tool", Media: []agentproto.MediaInput{
 				{Kind: agentproto.MediaKindImage, URL: "https://pictures.test/shoes.png", Name: "Shoes"},
 				{Kind: "video", URL: "https://pictures.test/clip.mp4", Name: "Clip"},
-			},
-		})
+			}})})
 	}, 400, 200)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if len(web.asked) != 1 || web.asked[0] != "https://pictures.test/shoes.png" {
 		t.Fatalf("asked for %v", web.asked)

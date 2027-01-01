@@ -1,22 +1,21 @@
 package sidebar
 
 import (
-	"image/png"
 	"iter"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -71,7 +70,6 @@ type testHost struct {
 	serverLabels      map[string]string
 	executedShortcuts []string
 	shortcutDisplays  map[string]string
-	motion            int
 	material          int
 	localeTag         string
 	quickResponds     []QuickRespondRequest
@@ -107,24 +105,17 @@ type testHost struct {
 	onRespondPending        func(QuickRespondRequest)
 }
 
-func (h *testHost) Tx(*ui.Context) locales.Messages {
+func (h *testHost) Tx() locales.Messages {
 	if h.localeTag != "" {
 		return locales.In(h.localeTag)
 	}
 	return locales.In("zh-Hans")
 }
-func (h *testHost) IsDesktopPlatform() bool                           { return true }
-func (h *testHost) UseTouchUI(*ui.Context) bool                       { return false }
-func (h *testHost) UsesPhoneSessionRoot() bool                        { return false }
-func (h *testHost) PhoneWorkspace() bool                              { return false }
-func (h *testHost) CreationModeEnabled() bool                         { return false }
-func (h *testHost) TouchControlSize(_ *ui.Context, d float32) float32 { return d }
-func (h *testHost) TouchHapticSelection(*ui.Context)                  {}
-func (h *testHost) Material() int                                     { return h.material }
-func (h *testHost) Motion() int                                       { return h.motion }
-func (h *testHost) EffectiveSidebarWidth(winW float32) float32 {
-	return min(winW, kit.Metrics(false).SidebarWidth)
-}
+func (h *testHost) IsDesktopPlatform() bool    { return true }
+func (h *testHost) UsesPhoneSessionRoot() bool { return false }
+func (h *testHost) PhoneWorkspace() bool       { return false }
+func (h *testHost) CreationModeEnabled() bool  { return false }
+func (h *testHost) Material() int              { return h.material }
 func (h *testHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(h.material, t, p)
 }
@@ -234,7 +225,7 @@ func (h *testHost) SingleMachineFilterID() string                               
 func (h *testHost) CachedGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
 func (h *testHost) ActiveGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
 func (h *testHost) GitBranchCacheRev() uint64                                   { return 0 }
-func (h *testHost) SyncPending(*ui.Context, string) bool                        { return false }
+func (h *testHost) SyncPending(string) bool                                     { return false }
 func (h *testHost) EngineDisplayLabel(_ locales.Messages, e string) string {
 	if e == "" {
 		return "Codex"
@@ -400,17 +391,18 @@ func (h *testHost) UsageOpen() bool { return false }
 func (h *testHost) ConnectionsMonitorIndicator() ConnectionsIndicator {
 	return ConnectionsIndicator{}
 }
-func (h *testHost) RenderDevicesStatusPopover(*ui.Context, kit.Palette, ui.Element, *bool)          {}
-func (h *testHost) FeedbackState() (bool, bool)                                                     { return false, false }
-func (h *testHost) DrainCreationMain()                                                              {}
-func (h *testHost) RenderSidebarUpdateButton(*ui.Context, *ui.Theme, kit.Palette, locales.Messages) {}
-func (h *testHost) AttachAdaptiveContextMenu(*ui.Context, kit.Palette, ui.Element, string, string, []kit.ActionSheetItem) {
-}
-func (h *testHost) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+func (h *testHost) RenderDevicesStatusPopover(kit.Palette, ui.Element, *ui.Signal[bool]) {}
+func (h *testHost) FeedbackState() (bool, bool)                                          { return false, false }
+func (h *testHost) RenderSidebarUpdateButton(kit.Palette)                                {}
+func (h *testHost) AttachAdaptiveContextMenuLazy(_ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	if h.menuBuilders == nil {
 		h.menuBuilders = make(map[string]func() []kit.ActionSheetItem)
 	}
-	h.menuBuilders[key] = build
+	c := ui.Current()
+	h.menuBuilders[key] = func() (items []kit.ActionSheetItem) {
+		c.Do(func() { items = build() })
+		return items
+	}
 }
 func (h *testHost) SetSessionUnread(sessionID string, unread bool) {
 	h.unreadCalls = append(h.unreadCalls, struct {
@@ -454,7 +446,7 @@ func (h *testHost) SessionPreviewInfo(sessionID string) SessionPreview {
 	return SessionPreview{}
 }
 
-func (h *testHost) RenderSessionPreviewMarkdown(c *ui.Context, _ *ui.Theme, _ agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
+func (h *testHost) RenderSessionPreviewMarkdown(_ agentproto.Session, src string, maxLines int, textColor s.Color) ui.Element {
 	const fontSize, lineHeight = 11.5, 1.42
 	opts := &markdown.Options{Theme: &markdown.Theme{FontSize: fontSize, LineHeight: lineHeight, Text: textColor, Strong: textColor}}
 	opts.Theme.BlockSpacing = 0.01
@@ -463,11 +455,11 @@ func (h *testHost) RenderSessionPreviewMarkdown(c *ui.Context, _ *ui.Theme, _ ag
 		opts.Theme.Headings[i].Size = 1
 	}
 	opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-	return workbench.RenderMarkdown(c, src, opts, true).
-		FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * fontSize * (lineHeight + 0.01)).Clip()
+	return workbench.ShowMarkdown(live.Just(src), opts).
+		Style(s.Width(s.Fill), s.MinWidth(0), s.MaxHeight(float32(maxLines)*fontSize*(lineHeight+0.01)), s.Overflow(s.Clip))
 }
 
-func (h *testHost) RenderSessionTitleMarkdown(c *ui.Context, opts SessionTitleMarkdownOpts) ui.Element {
+func (h *testHost) RenderSessionTitleMarkdown(opts SessionTitleMarkdownOpts) ui.Element {
 	src := opts.Source
 	fontSize := opts.FontSize
 	fontWeight := opts.FontWeight
@@ -484,18 +476,18 @@ func (h *testHost) RenderSessionTitleMarkdown(c *ui.Context, opts SessionTitleMa
 	}
 	const lineHeight = 1.25
 	mdOpts := &markdown.Options{Theme: &markdown.Theme{
-		FontSize: fontSize, LineHeight: lineHeight, Text: textColor, Strong: textColor, StrongWeight: fontWeight,
+		FontSize: fontSize, LineHeight: lineHeight, Text: textColor, Strong: textColor, StrongWeight: s.Weight(fontWeight),
 	}}
 	mdOpts.Theme.BlockSpacing = 0.01
 	mdOpts.Theme.ItemSpacing = 0.01
 	mdOpts.Theme.Headings[0].Size = 1
-	mdOpts.Theme.Headings[0].Weight = fontWeight
+	mdOpts.Theme.Headings[0].Weight = s.Weight(fontWeight)
 	mdOpts.Theme.Headings[0].Color = textColor
 	mdOpts.Theme.Headings[0].Top = 0.01
 	mdOpts.Theme.Headings[0].Bottom = 0.01
 	mdOpts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
-	el := workbench.RenderMarkdown(c, "# "+src, mdOpts, true).
-		FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * fontSize * lineHeight).Clip()
+	el := workbench.ShowMarkdown(live.Just("# "+src), mdOpts).
+		Style(s.Width(s.Fill), s.MinWidth(0), s.MaxHeight(float32(maxLines)*fontSize*lineHeight), s.Overflow(s.Clip))
 	if maxLines == 1 {
 		el = el.IgnoreInput(true)
 	}
@@ -566,23 +558,6 @@ func (h *testHost) RemoveProjectApprovalRule(projectID, ruleID string) {
 }
 func (h *testHost) Viewport() kit.ViewportProfile {
 	return kit.ViewportProfile{WindowW: 1120, WindowH: 820, UsableW: 1120, UsableH: 820}
-}
-func (h *testHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	winW, winH := c.Size()
-	backdrop.Padding(20, 16, 16, 16).AlignItems(ui.Center).Justify(ui.Center)
-	targetW := min(maxDesktopW, max(float32(280), winW-32))
-	availH := max(float32(240), winH-36)
-	panel.Width(targetW).MaxHeight(availH)
-	return false, max(float32(160), availH-136)
-}
-func (h *testHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	if opts.DesktopRadius > 0 {
-		panel.Radius(opts.DesktopRadius)
-	}
-	panel.Border(1, opts.BorderColor).Padding(opts.TopPad, opts.HorizPad, opts.BottomPad, opts.HorizPad)
-}
-func (h *testHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ kit.AdaptiveSheetGestureOpts) bool {
-	return false
 }
 func (h *testHost) Bots() *agentchat.BotsController { return h.bots }
 func (h *testHost) OpenBotIntro()                   { h.botCalls = append(h.botCalls, "intro") }
@@ -657,18 +632,12 @@ func TestSidebarResidentRemoteDesktopStrip(t *testing.T) {
 	host := &testHost{}
 	ctrl := New(host, &SearchState{}, &ShelfState{}, &PaletteState{}, new(string))
 
-	render := func(c *ui.Context) {
-		dark := false
-		tTheme := &ui.Theme{Dark: dark}
-		p := kit.Colors(dark)
-		tx := locales.In("zh-Hans")
-		ui.Column(c).Fill().Padding(12).Background(p.Canvas).Children(func() {
-			ui.Spacer(c)
-			ctrl.renderSidebarRemoteDesktopStrip(c, tTheme, p, tx)
+	tt := window(inWindow(func(p kit.Palette) {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Canvas)).Children(func() {
+			ui.Spacer()
+			ctrl.pen(p).screens()
 		})
-	}
-
-	tt := ui.NewTester(render, 240, 220)
+	}), 240, 220)
 	tt.Frame()
 	if tt.HasText("远程操控") {
 		t.Fatalf("expected no resident strip when 0 sessions, got texts=%v", tt.Texts())
@@ -684,13 +653,7 @@ func TestSidebarResidentRemoteDesktopStrip(t *testing.T) {
 			t.Fatalf("sidebar strip missing %q; texts=%v", want, tt.Texts())
 		}
 	}
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		if f, err := os.Create(filepath.Join(dir, "sidebar-resident-rd-strip.png")); err == nil {
-			_ = png.Encode(f, tt.Image())
-			_ = f.Close()
-		}
-	}
+	saveSidebarSnapshot(t, "sidebar-resident-rd-strip.png", tt)
 
 	_ = tt.Click("Mac Studio M4")
 	if len(host.focused) != 1 || host.focused[0] != "mac-studio" {
@@ -699,8 +662,8 @@ func TestSidebarResidentRemoteDesktopStrip(t *testing.T) {
 	tt.Frame()
 	btn, ok := tt.AccessByRole(ui.RoleButton, "断开连接")
 	if ok {
-		tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
+		tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 		if len(host.disced) != 1 {
 			t.Fatalf("expected disconnect click to invoke host, got %v", host.disced)
 		}
@@ -815,7 +778,6 @@ func TestSettledShelfRendersSessionsWithoutFolders(t *testing.T) {
 	proj := agentproto.Project{ID: "proj-1", Name: "P1", RootPath: "/tmp/p1"}
 	host := &testHost{
 		projects: []agentproto.Project{proj},
-		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "settled-parent", ProjectID: proj.ID, Title: "已完结父会话", Status: "idle", SettledAt: &settledAt, CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 50000},
 			{ID: "settled-child", ProjectID: proj.ID, Title: "已完结子会话", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "settled-parent"}, CreatedAt: baseMs - 40000, UpdatedAt: baseMs - 30000},
@@ -834,22 +796,9 @@ func TestSettledShelfRendersSessionsWithoutFolders(t *testing.T) {
 		}
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 600)
+	tt := window(listed(ctrl), 288, 600)
 	tt.Frame()
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		if f, err := os.Create(filepath.Join(dir, "sidebar-settled-flat.png")); err == nil {
-			_ = png.Encode(f, tt.Image())
-			_ = f.Close()
-		}
-	}
+	saveSidebarSnapshot(t, "sidebar-settled-flat.png", tt)
 	for _, want := range []string{"已完结父会话", "已完结子会话"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected settled row %q to render, texts=%v", want, tt.Texts())
@@ -867,7 +816,6 @@ func TestSidebarFamilyFolderRenderInteractionAndSnapshots(t *testing.T) {
 	host := &testHost{
 		projects: []agentproto.Project{proj},
 		pending:  map[string]int{"wt3": 1},
-		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "parent-mob", ProjectID: proj.ID, Title: "移动端功能设计与优化", Branch: "main", Status: "idle", CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 10000},
 			{ID: "wt1", ProjectID: proj.ID, Title: "Mobile WT1: 3-Tab Home Dock", Branch: "feat/wt1", Status: "running", TurnStartedAt: &baseMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-mob"}, CreatedAt: baseMs - 28000, UpdatedAt: baseMs},
@@ -884,18 +832,7 @@ func TestSidebarFamilyFolderRenderInteractionAndSnapshots(t *testing.T) {
 	shelves := ShelfState{WorkingExpanded: true}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 
-	dark := false
-	width := float32(288)
-	render := func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: dark}
-		p := kit.Colors(dark)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}
-
-	tt := ui.NewTester(render, int(width), 680)
+	tt := window(listed(ctrl), 288, 680)
 	tt.Frame()
 
 	for _, want := range []string{"4 个子会话", "1 待确认", "2 运行中", "1 个子会话", "Mobile WT1: 3-Tab Home Dock"} {
@@ -907,16 +844,7 @@ func TestSidebarFamilyFolderRenderInteractionAndSnapshots(t *testing.T) {
 		t.Fatalf("expected collapsed historical fork child hidden by default; got texts=%v", tt.Texts())
 	}
 
-	saveShot := func(name string) {
-		if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-			_ = os.MkdirAll(dir, 0o755)
-			if f, err := os.Create(filepath.Join(dir, name)); err == nil {
-				_ = png.Encode(f, tt.Image())
-				_ = f.Close()
-			}
-		}
-	}
-	saveShot("sidebar-family-light-288.png")
+	saveSidebarSnapshot(t, "sidebar-family-light-288.png", tt)
 
 	// Toggle historical fork folder open by clicking its bar.
 	_ = tt.Click("1 个子会话")
@@ -952,24 +880,18 @@ func TestSidebarFamilyFolderRenderInteractionAndSnapshots(t *testing.T) {
 	}
 
 	// Also render dark mode & 230pt narrow width snapshots when requested.
-	dark = true
+	tt.SetDark(true)
 	tt.Frame()
-	saveShot("sidebar-family-dark-288.png")
+	saveSidebarSnapshot(t, "sidebar-family-dark-288.png", tt)
 
-	dark = false
-	ttNarrow := ui.NewTester(render, 230, 680)
+	ttNarrow := window(listed(ctrl), 230, 680)
 	ttNarrow.Frame()
 	for _, want := range []string{"1 个子会话", "4", "1 待确认", "2 运行中"} {
 		if !ttNarrow.HasText(want) {
 			t.Fatalf("expected narrow 230pt sidebar to render %q cleanly, got %v", want, ttNarrow.Texts())
 		}
 	}
-	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-		if f, err := os.Create(filepath.Join(dir, "sidebar-family-light-230.png")); err == nil {
-			_ = png.Encode(f, ttNarrow.Image())
-			_ = f.Close()
-		}
-	}
+	saveSidebarSnapshot(t, "sidebar-family-light-230.png", ttNarrow)
 }
 
 func TestSidebarRecentsChildClickAnchorsFamilyAndPhoneRunningFilter(t *testing.T) {
@@ -978,7 +900,6 @@ func TestSidebarRecentsChildClickAnchorsFamilyAndPhoneRunningFilter(t *testing.T
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}
 	host := &testHost{
 		projects: []agentproto.Project{proj},
-		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "fam-a", ProjectID: proj.ID, Title: "Parent A", Status: "idle", CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 50000},
 			{ID: "fam-a-ch", ProjectID: proj.ID, Title: "Unread Child", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "fam-a"}, CreatedAt: baseMs - 45000, UpdatedAt: baseMs - 40000},
@@ -993,14 +914,7 @@ func TestSidebarRecentsChildClickAnchorsFamilyAndPhoneRunningFilter(t *testing.T
 		}
 	}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 600)
+	tt := window(listed(ctrl), 288, 600)
 	tt.Frame()
 
 	if err := tt.Click("1 个子会话"); err != nil {
@@ -1032,7 +946,6 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	projRemote := agentproto.Project{ID: "@host:game/proj-remote", Name: "07", RootPath: "/srv/07"}
 	host := &testHost{
 		projects: []agentproto.Project{projLocal, projRemote},
-		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "pin-1", ProjectID: projLocal.ID, Title: "置顶任务", Branch: "main", Status: "idle", PinnedAt: &pinnedAt, PinOrderKey: "a", CreatedAt: baseMs - 1000, UpdatedAt: baseMs - 1000},
 			{ID: "root-a", ProjectID: projLocal.ID, Title: "主会话", Branch: "main", Status: "idle", CreatedAt: baseMs - 50000, UpdatedAt: baseMs - 5000},
@@ -1048,27 +961,8 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	host.shelvesRef = &shelves
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
 
-	dark := false
-	render := func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: dark}
-		p := kit.Colors(dark)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}
-	tt := ui.NewTester(render, 288, 760)
+	tt := window(listed(ctrl), 288, 760)
 	tt.Frame()
-
-	saveShot := func(name string) {
-		if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
-			_ = os.MkdirAll(dir, 0o755)
-			if f, err := os.Create(filepath.Join(dir, name)); err == nil {
-				_ = png.Encode(f, tt.Image())
-				_ = f.Close()
-			}
-		}
-	}
 
 	requireBtn := func(name string) ui.Rect {
 		t.Helper()
@@ -1089,9 +983,9 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	dragMoveTo := func(from, to ui.Rect) (float32, float32) {
 		fx, fy := from.X+from.W/2, from.Y+from.H/2
 		tx, ty := to.X+to.W/2, to.Y+to.H/2
-		tt.Press(fx, fy)
-		tt.Move(fx+8, fy+2)
-		tt.Move(tx, ty)
+		tt.Press(ui.Point{X: fx, Y: fy}, 0)
+		tt.MoveTo(ui.Point{X: fx + 8, Y: fy + 2})
+		tt.MoveTo(ui.Point{X: tx, Y: ty})
 		return tx, ty
 	}
 
@@ -1100,8 +994,8 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	if !tt.HasText("移入子会话") {
 		t.Fatalf("expected standalone hover badge 移入子会话, got texts=%v", tt.Texts())
 	}
-	saveShot("sidebar-drag-over-standalone-light.png")
-	tt.Release(tx, ty)
+	saveSidebarSnapshot(t, "sidebar-drag-over-standalone-light.png", tt)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if host.groups["stand-1"] != "stand-2" || !shelves.FamilyExpanded["stand-2"] {
 		t.Fatalf("expected stand-1 grouped under stand-2 and auto-expanded, groups=%+v", host.groups)
@@ -1112,7 +1006,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	if !tt.HasText("松开移出子会话") {
 		t.Fatalf("expected listWrap hover to highlight detach pill, texts=%v", tt.Texts())
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if _, exists := host.groups["stand-1"]; exists {
 		t.Fatalf("expected stand-1 detached cleanly, groups=%+v", host.groups)
@@ -1123,12 +1017,13 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	if !tt.HasText("松开移入") {
 		t.Fatalf("expected folder card hover label 松开移入, texts=%v", tt.Texts())
 	}
-	saveShot("sidebar-drag-over-folder-light.png")
-	dark = true
+	saveSidebarSnapshot(t, "sidebar-drag-over-folder-light.png", tt)
+	tt.SetDark(true)
 	tt.Frame()
-	saveShot("sidebar-drag-over-folder-dark.png")
-	dark = false
-	tt.Release(tx, ty)
+	saveSidebarSnapshot(t, "sidebar-drag-over-folder-dark.png", tt)
+	tt.SetDark(false)
+	tt.Frame()
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if host.groups["stand-1"] != "root-a" || !tt.HasText("2 个子会话") {
 		t.Fatalf("expected stand-1 added to root-a (2 children), groups=%+v texts=%v", host.groups, tt.Texts())
@@ -1136,7 +1031,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 
 	// 4. Cross-host drag: remote @host:game/sess-remote into local root-a.
 	tx, ty = dragMoveTo(requireBtn("远程游戏会话"), requireBtn("主会话"))
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if host.groups["sess-remote"] != "root-a" || !tt.HasText("3 个子会话") {
 		t.Fatalf("expected remote session grouped under root-a, groups=%+v texts=%v", host.groups, tt.Texts())
@@ -1144,7 +1039,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 
 	// 5. Same-folder drag is a quiet no-op (must NOT fall through to listWrap detach).
 	tx, ty = dragMoveTo(requireBtn("独立任务一"), requireBtn("主会话"))
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if host.groups["stand-1"] != "root-a" {
 		t.Fatalf("same-folder drag unexpectedly changed group: %+v", host.groups)
@@ -1153,9 +1048,9 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	// 6. Reparent child from root-a into collapsed root-b via 450ms spring-loaded expand + drop.
 	fx, fy := requireBtn("独立任务一").X+requireBtn("独立任务一").W/2, requireBtn("独立任务一").Y+requireBtn("独立任务一").H/2
 	bRect := requireBtn("目标文件夹")
-	tt.Press(fx, fy)
-	tt.Move(fx+8, fy+2)
-	tt.Move(bRect.X+bRect.W/2, bRect.Y+bRect.H/2)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx + 8, Y: fy + 2})
+	tt.MoveTo(ui.Point{X: bRect.X + bRect.W/2, Y: bRect.Y + bRect.H/2})
 	tt.Advance(250 * time.Millisecond)
 	if shelves.FamilyExpanded["root-b"] {
 		t.Fatal("folder should not spring-expand before 450ms")
@@ -1164,7 +1059,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	if !shelves.FamilyExpanded["root-b"] || !tt.HasText("已有子项") {
 		t.Fatalf("expected collapsed folder root-b to spring-expand after 450ms; texts=%v", tt.Texts())
 	}
-	tt.Release(bRect.X+bRect.W/2, bRect.Y+bRect.H/2)
+	tt.Release(ui.Point{X: bRect.X + bRect.W/2, Y: bRect.Y + bRect.H/2})
 	tt.Frame()
 	if host.groups["stand-1"] != "root-b" {
 		t.Fatalf("expected stand-1 reparented to root-b, groups=%+v", host.groups)
@@ -1173,15 +1068,15 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	// 7. Drag grouped child onto floating bottom detach drop zone (and capture snapshot).
 	fx = requireBtn("独立任务一").X + requireBtn("独立任务一").W/2
 	fy = requireBtn("独立任务一").Y + requireBtn("独立任务一").H/2
-	tt.Press(fx, fy)
-	tt.Move(fx+8, fy+2)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx + 8, Y: fy + 2})
 	pill := requireTextBox("拖到此处移出子会话")
-	tt.Move(pill.X+pill.W/2, pill.Y+pill.H/2)
+	tt.MoveTo(ui.Point{X: pill.X + pill.W/2, Y: pill.Y + pill.H/2})
 	if !tt.HasText("松开移出子会话") {
 		t.Fatalf("expected floating detach pill to switch to 松开移出子会话, texts=%v", tt.Texts())
 	}
-	saveShot("sidebar-drag-detach-pill-light.png")
-	tt.Release(pill.X+pill.W/2, pill.Y+pill.H/2)
+	saveSidebarSnapshot(t, "sidebar-drag-detach-pill-light.png", tt)
+	tt.Release(ui.Point{X: pill.X + pill.W/2, Y: pill.Y + pill.H/2})
 	tt.Frame()
 	if _, exists := host.groups["stand-1"]; exists {
 		t.Fatalf("expected drop on floating detach pill to clear stand-1 override, groups=%+v", host.groups)
@@ -1190,11 +1085,11 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	// 8. Detach auto-lineage child -> stores "-" without mutating Lineage; re-drag back -> deletes override.
 	fx = requireBtn("自动子会话").X + requireBtn("自动子会话").W/2
 	fy = requireBtn("自动子会话").Y + requireBtn("自动子会话").H/2
-	tt.Press(fx, fy)
-	tt.Move(fx+8, fy+2)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx + 8, Y: fy + 2})
 	pill = requireTextBox("拖到此处移出子会话")
-	tt.Move(pill.X+pill.W/2, pill.Y+pill.H/2)
-	tt.Release(pill.X+pill.W/2, pill.Y+pill.H/2)
+	tt.MoveTo(ui.Point{X: pill.X + pill.W/2, Y: pill.Y + pill.H/2})
+	tt.Release(ui.Point{X: pill.X + pill.W/2, Y: pill.Y + pill.H/2})
 	tt.Frame()
 	if host.groups["auto-child"] != kongproto.SidebarSessionGroupDetached {
 		t.Fatalf("expected detached auto-lineage child to persist '-', got %+v", host.groups)
@@ -1204,7 +1099,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 		t.Fatalf("detaching mutated underlying SessionLineage: %+v", autoSess.Lineage)
 	}
 	tx, ty = dragMoveTo(requireBtn("自动子会话"), requireBtn("主会话"))
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if _, exists := host.groups["auto-child"]; exists {
 		t.Fatalf("re-dragging auto-child onto original auto-parent should delete override, got %+v", host.groups)
@@ -1212,7 +1107,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 
 	// 9. Pinned session dragged into unpinned folder unpins automatically so it stays inside the folder.
 	tx, ty = dragMoveTo(requireBtn("置顶任务"), requireBtn("主会话"))
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	if host.groups["pin-1"] != "root-a" || !slices.Contains(host.unpinnedIDs, "pin-1") {
 		t.Fatalf("expected pinned session unpinned and grouped under root-a, groups=%+v unpinned=%v", host.groups, host.unpinnedIDs)
@@ -1275,14 +1170,7 @@ func TestSidebarFamilyMenuMarkAllRead(t *testing.T) {
 		FamilyExpanded:  map[string]bool{"p-read": true, "p-run": true},
 	}, &PaletteState{}, new(string))
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 760)
+	tt := window(listed(ctrl), 288, 760)
 	tt.Frame()
 
 	tx := locales.In("zh-Hans")
@@ -1335,12 +1223,12 @@ func TestSidebarFamilyMenuMarkAllRead(t *testing.T) {
 	}
 }
 
-func (h *testHost) PulseApprovals(*ui.Context) []string                      { return h.cards }
-func (h *testHost) RenderPulseApprovals(*ui.Context, *ui.Theme, kit.Palette) {}
-func (h *testHost) PulseScreens() int                                        { return 0 }
-func (h *testHost) RenderPulseScreens(*ui.Context, *ui.Theme, kit.Palette)   {}
-func (h *testHost) PulseBots() (int, int)                                    { return 0, 0 }
-func (h *testHost) RenderPulseBots(*ui.Context, kit.Palette)                 {}
-func (h *testHost) PaletteTasks(string, int) []PaletteTask                   { return h.tasks }
-func (h *testHost) TasksRev() uint64                                         { return 0 }
-func (h *testHost) OpenTask(id string)                                       { h.openedTask = id }
+func (h *testHost) PulseApprovals() []string               { return h.cards }
+func (h *testHost) RenderPulseApprovals(kit.Palette)       {}
+func (h *testHost) PulseScreens() int                      { return 0 }
+func (h *testHost) RenderPulseScreens(kit.Palette)         {}
+func (h *testHost) PulseBots() (int, int)                  { return 0, 0 }
+func (h *testHost) RenderPulseBots(kit.Palette)            {}
+func (h *testHost) PaletteTasks(string, int) []PaletteTask { return h.tasks }
+func (h *testHost) TasksRev() uint64                       { return 0 }
+func (h *testHost) OpenTask(id string)                     { h.openedTask = id }

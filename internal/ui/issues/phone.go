@@ -4,9 +4,11 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The phone has the list as a tab of its home, a card each task, and a task as
@@ -17,14 +19,10 @@ type PhoneArgs struct {
 	Args
 	// Left and Right are the room beside the cards, and Bottom what the dock
 	// covers.
-	Left, Right, Bottom float32
+	Left, Right, Bottom func() float32
 	Scroll              *ui.ScrollState
 	// Refresh hangs the pull that refreshes on the list.
 	Refresh func(scroll ui.Element)
-	// Desktop says that the narrow window of a computer shows it.
-	Desktop bool
-	// Back is the colour under the tab.
-	Back ui.Color
 }
 
 const (
@@ -38,52 +36,63 @@ const (
 // RenderPhoneTab draws the Tasks tab: the tabs between the open and the closed
 // ones, and the tasks in their groups. The dock's search finds a task by its
 // words, and its filters are in the top bar (PhoneFilter).
-func (ctl *Controller) RenderPhoneTab(c *ui.Context, a PhoneArgs) {
-	st := &ctl.list
-	ctl.showTab(tab(st.pager.Turn(int(st.tab), a.Scroll)))
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	scroll := ui.Scroll(c.Key("tasks-scroll")).Absolute().Fill().TrackScroll(a.Scroll).ScrollbarAxes(false, true).Label(d.tx.IssuesTitle())
+func (ctl *Controller) RenderPhoneTab(a PhoneArgs) {
+	d, st := ctl.pen(a.Args), &ctl.list
+	at := live.Via(func() int { return int(st.tab) }, func(i int) { ctl.showTab(tab(i)) })
+	shows := live.Memo(func() []shown {
+		return []shown{ctl.shown(d.tx, tabOpen, ""), ctl.shown(d.tx, tabAll, ""), ctl.shown(d.tx, tabClosed, "")}
+	})
+	live.Sync(func() {
+		st.ids = nil
+		for _, g := range shows()[st.tab].groups {
+			for _, t := range g.tasks {
+				st.ids = append(st.ids, t.ID)
+			}
+		}
+	})
+	scroll := ui.ScrollView()
+	scroll.Style(s.Position(s.Absolute), wide, s.Height(s.Fill)).TrackScroll(a.Scroll).ScrollbarAxes(false, true).Label(d.tx.IssuesTitle())
 	if a.Refresh != nil {
 		a.Refresh(scroll)
 	}
-	viewH := kit.ScrollViewH(c, scroll)
+	viewH := func() float32 { return scroll.Size().Get().Height }
 	scroll.Children(func() {
-		ui.Column(c.Key("tasks-content")).FillWidth().MinWidth(0).MinHeight(viewH).Padding(kit.PhonePageTabsY, 0, a.Bottom, 0).Gap(kit.PhonePageGap).Children(func() {
+		ui.Column().Style(wide, s.MinWidth(0), s.MinHeight(viewH), s.PaddingTop(kit.PhonePageTabsY), s.PaddingBottom(a.Bottom), s.Gap(kit.PhonePageGap)).Children(func() {
 			var words []kit.PhonePageTab
 			for _, one := range d.tabWords() {
 				words = append(words, kit.PhonePageTab{Label: one.label, Count: one.count})
 			}
-			st.pager.Tabs(c, kit.PhonePageTabs{
-				Key: "tabs", Theme: d.th, Pal: d.p, Page: int(st.tab), Tabs: words, Scroll: a.Scroll, Left: a.Left, Right: a.Right,
-				Desktop: a.Desktop, Glass: ctl.host.Material() == 0, Still: d.still,
-				ToTop: func() { a.Scroll.ScrollTo(0, 0, kit.ScrollGlideAnim(ctl.host.Motion())) },
+			st.pager.Tabs(kit.PhonePageTabs{
+				Key: "tabs", Pal: d.p, Page: at, Tabs: words, Scroll: a.Scroll, Left: a.Left, Right: a.Right,
 			})
-			st.pager.Pages(c, kit.PhonePages{
-				Page: int(st.tab), Count: len(words), Scroll: a.Scroll, MinH: viewH - kit.PhonePagesY - a.Bottom, Still: d.still,
-			}, func(i int, page ui.Element, at *ui.ScrollState) {
-				page.Padding(0, a.Right, 0, a.Left)
-				s := ctl.shown(d.tx, tab(i), "")
-				switch {
-				case d.nothingYet():
-					d.empty(c)
-				case len(s.groups) == 0:
-					d.nothingHere(c, "", false)
-				default:
-					d.phoneList(c, at, tab(i), s, viewH)
-				}
+			st.pager.Pages(kit.PhonePages{
+				Page: at, Count: len(words), Scroll: a.Scroll, MinH: func() float32 { return viewH() - kit.PhonePagesY - a.Bottom() },
+			}, func(i int, page ui.Element) {
+				page.Style(s.PaddingLeft(a.Left), s.PaddingRight(a.Right))
+				type fill struct{ some, none bool }
+				live.From(func() fill { return fill{!d.nothingYet(), len(shows()[i].groups) == 0} }, func(has fill) {
+					switch {
+					case !has.some:
+						d.empty()
+					case has.none:
+						d.nothing(func() string { return d.noneWord(tab(i)) })
+					default:
+						d.phoneList(tab(i), a.Scroll, viewH, func() []*group { return shows()[i].groups })
+					}
+				})
 			})
 		})
 	})
-	d.undoNotice(c, a.Bottom-12)
+	d.undoNotice(func() float32 { return a.Bottom() - 12 })
 }
 
 // PhoneFilter is the button in the top bar of the Tasks tab with the filters.
-func (ctl *Controller) PhoneFilter(c *ui.Context, a Args) kit.PhoneTopBarUtilityItem {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
+func (ctl *Controller) PhoneFilter(a Args) kit.PhoneTopBarUtilityItem {
+	d := ctl.pen(a)
 	return kit.PhoneTopBarUtilityItem{
-		Key: "tasks-filter", Label: d.tx.IssuesFilter(), Icon: kit.AgentListFilterIcon, Active: len(ctl.prefs().Filters) > 0,
+		Key: "tasks-filter", Label: d.tx.IssuesFilter, Icon: kit.AgentListFilterIcon, Active: live.Of(func() bool { return len(ctl.prefs().Filters) > 0 }),
 		OnClick: func() { ctl.openMenu(menuPhoneFilter) },
-		Attach:  func(btn ui.Element) { d.phoneFilters(c, btn) },
+		Attach:  d.phoneFilters,
 	}
 }
 
@@ -93,249 +102,246 @@ func (ctl *Controller) NewTask() { ctl.newTask(agentproto.IssueOpen{}) }
 // phoneCard gives something on the page the look of the phone's cards.
 func (d *pen) phoneCard(el ui.Element, radius float32) ui.Element {
 	bg, border := kit.PhoneCardSurface(d.th.Dark, d.p)
-	el.Radius(radius).Background(bg).Border(.5, border)
+	el.Style(s.Radius(radius), s.Background(bg), s.BorderWidth(.5), s.BorderColor(border))
 	kit.ApplyPhoneCardElevation(el, d.th.Dark)
 	return el
 }
 
-// phoneList draws the groups. Only the cards in and around the view are built.
-func (d *pen) phoneList(c *ui.Context, scroll *ui.ScrollState, at tab, s shown, viewH float32) {
-	ctl, st := d.ctl, &d.ctl.list
-	var lines []listLine
-	if at == st.tab {
-		st.ids = st.ids[:0]
-	}
-	for _, g := range s.groups {
-		if g.id != groupByNothing {
-			lines = append(lines, listLine{g: g})
+// phoneList draws the groups of a tab. A card is made once the list was scrolled
+// near it; until then there is room for it.
+func (d *pen) phoneList(at tab, scroll *ui.ScrollState, viewH func() float32, groups func() []*group) {
+	st := &d.ctl.list
+	all, near := live.Memo(func() []listLine { return lines(groups(), nil) }), &st.near[at]
+	ui.Watch(func() int { return int((scroll.Y() + 2*viewH()) / (phoneBandH + phoneGap)) }, func(n, _ int) {
+		if st.tab == at && n > near.Peek() {
+			near.Set(n)
 		}
-		for _, t := range g.tasks {
-			if at == st.tab {
-				st.ids = append(st.ids, t.ID)
-			}
-			lines = append(lines, listLine{g: g, t: t})
-		}
-		if g.more > 0 {
-			lines = append(lines, listLine{g: g, more: true})
-		}
-	}
-	kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
-		CacheKey: "phone-tasks-" + itoa(int64(at)), Total: len(lines), ChunkSize: 8,
-		Scroll: scroll, ListY: kit.PhonePagesY, ViewH: viewH, Gap: phoneGap, FillWidth: true,
-		EstRowH: func(i int) float32 {
-			if lines[i].t == nil {
-				return phoneBandH
-			}
-			return phoneCardH
-		},
-		RenderRow: func(i int) {
-			switch l := lines[i]; {
-			case l.t != nil:
-				d.phoneTask(c, l.t)
-			case l.more:
-				b := ui.ButtonBase(c.Key(l.key())).FillWidth().Height(38).Center().Shrink(0).Label(d.tx.IssuesShowMore(min(closedStep, l.g.more)))
-				b.Children(func() {
-					d.line(c, d.tx.IssuesShowMore(min(closedStep, l.g.more)), kit.FontBody, kit.WeightMedium, d.tones.Secondary)
-				}).OnClick(func() { ctl.showMore(l.g) })
+	})
+	made := func() int { return min(len(all()), max(24, near.Get())) }
+	ui.Column().Style(wide, s.Gap(phoneGap)).Children(func() {
+		live.Each(func() []listLine { return all()[:made()] }, func(l listLine) string { return l.key }, func(_ string, now func() listLine) {
+			switch l := live.Read(now); {
+			case l.task != "":
+				d.phoneTask(l.task)
+			case l.more > 0:
+				word := d.tx.IssuesShowMore(min(closedStep, l.more))
+				ui.ButtonBase().Style(wide, s.Height(38), centre, stays).Label(word).Children(func() {
+					d.line(word, kit.FontBody, kit.WeightMedium, d.tones.Secondary)
+				}).OnClick(func() {
+					if i := slices.IndexFunc(groups(), func(g *group) bool { return g.id == l.band.id }); i >= 0 {
+						d.ctl.showMore(groups()[i])
+					}
+				})
 			default:
-				ui.Row(c.Key(l.key())).FillWidth().MinHeight(phoneBandH).Padding(0, 2).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
-					d.groupMark(c, l.g)
-					d.line(c, l.g.label, kit.FontBody, kit.WeightMedium, d.tones.Secondary)
-					d.line(c, itoa(int64(l.g.count())), kit.FontBody, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum")
+				ui.Row().Style(wide, s.MinHeight(phoneBandH), s.Padding(0, 2), s.Gap(7), middle, stays).Children(func() {
+					d.groupMark(l.band)
+					d.line(l.band.label, kit.FontBody, kit.WeightMedium, d.tones.Secondary)
+					d.line(itoa(int64(l.band.count)), kit.FontBody, kit.WeightRegular, d.tones.Tertiary).Style(digits)
 				})
 			}
-		},
+		})
+		rest := func() int { return len(all()) - made() }
+		ui.Show(func() bool { return rest() > 0 }, func() {
+			ui.Box().Style(wide, stays, s.Height(func() float32 { return float32(rest())*(phoneCardH+phoneGap) - phoneGap }))
+		})
 	})
 }
 
 // phoneTask is a task as a card of two lines: its mark, its title, and the
 // time; then its name, where it stands, and its agents.
-func (d *pen) phoneTask(c *ui.Context, t *task) {
-	p, ctl := d.p, d.ctl
-	name := ctl.name(t.IssueEntry)
-	card := ui.ButtonBase(c.Key("task:"+t.ID)).Column().FillWidth().MinHeight(phoneCardH).Padding(8, 12).Gap(4).Justify(ui.Center).AlignItems(ui.Stretch).Shrink(0).
-		FocusRing(false).Label(name + " " + t.Title)
-	d.phoneCard(card, kit.PhoneCardRadius)
-	if card.Pressed() || d.rowMenuOpen(t.ID) {
-		card.Background(p.Pressed)
-	}
-	kit.ApplyTouchPressScale(c, card, .985, d.still)
-	card.Children(func() {
-		ui.Row(c.Key("top")).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-			d.ring(c, "ring", t, 16)
-			tone := p.Text
-			if t.over() {
-				tone = d.tones.Secondary
-			}
-			d.line(c, t.Title, kit.FontHeading, kit.WeightMedium, tone).Grow(1).MinWidth(0)
-			if t.act == actGone {
-				d.line(c, d.tx.IssuesDaysLeft(daysLeft(t, d.now)), kit.FontBody, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
-				d.small(c, "restore", d.tx.IssuesRestore(), true).OnClick(func() { ctl.restore(d.tx, []string{t.ID}) })
-				return
-			}
-			text, col, weight := kit.FormatRelativeAge(d.tx, d.now, t.movedMs), d.side.Meta, kit.WeightRegular
-			switch {
-			case t.over():
-				text = kit.ChatListTime(d.tx, endedMs(t), d.now)
-			case t.act == agentproto.IssueWorking:
-				col, weight = d.st.Running, kit.WeightMedium
-			}
-			d.line(c, text, kit.FontBody, weight, col).FontFeatures("tnum").Shrink(0)
-			forwardIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Bold, true).Shrink(0)
+func (d *pen) phoneTask(id string) {
+	ctl := d.ctl
+	live.From(func() rowLook {
+		t := ctl.known(d.tx, id)
+		r := d.rowLook(t, nil)
+		if r.agents = nil; t != nil && !r.over {
+			r.agents = t.agents
+		}
+		return r
+	}, func(t rowLook) {
+		card := ui.ButtonBase().Key("task").Style(column, wide, s.MinHeight(phoneCardH), s.Padding(8, 12), s.Gap(4), s.Justify(s.Center), s.Align(s.Stretch), stays).
+			FocusRing(false).Label(t.name + " " + t.title)
+		d.phoneCard(card, kit.PhoneCardRadius).Style(s.Pressed(s.Background(d.p.Pressed)), s.When(live.Of(func() bool { return d.rowMenuOpen(id) }), s.Background(d.p.Pressed)))
+		kit.ApplyTouchPressScale(card, .985, d.still)
+		card.Children(func() {
+			ui.Row().Style(wide, s.Gap(9), middle).Children(func() {
+				d.ring(t.ring, 16)
+				tone := d.p.Text
+				if t.over {
+					tone = d.tones.Secondary
+				}
+				d.line(t.title, kit.FontHeading, kit.WeightMedium, tone).Style(s.Grow(1), gives)
+				if t.gone {
+					d.daysLeft(id, kit.FontBody)
+					d.restore(id)
+					return
+				}
+				d.when(t, kit.FontBody).Style(stays)
+				forwardIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Bold, true).Style(stays)
+			})
+			ui.Row().Style(wide, s.PaddingLeft(25), s.Gap(6), middle).Children(func() {
+				d.line(t.name, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(digits, gives)
+				if t.quiet != "" {
+					d.line("·", kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(stays)
+					d.line(t.quiet, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.Grow(1), s.Shrink(100), s.MinWidth(0))
+				} else {
+					ui.Spacer()
+				}
+				if !t.over {
+					d.agents(t.agents)
+				}
+			})
 		})
-		ui.Row(c.Key("sub")).FillWidth().Padding(0, 0, 0, 25).Gap(6).AlignItems(ui.Center).Children(func() {
-			d.line(c, name, kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").MinWidth(0)
-			if line := d.quietLine(t, nil); line != "" {
-				d.line(c, "·", kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
-				d.line(c, line, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Shrink(100).MinWidth(0)
-			} else {
-				ui.Spacer(c)
-			}
-			if !t.over() {
-				d.agents(c, "agents", t.agents, 0)
-			}
-		})
+		card.OnClick(func() { ctl.openTask(id) })
+		d.rowMenus(card, id)
 	})
-	card.OnClick(func() { ctl.openTask(t.ID) })
-	d.rowMenus(c, card, t)
 }
 
-// phoneFilters is the sheet with the filters: a line each property with what is
-// set, and its values once it is pressed.
-func (d *pen) phoneFilters(c *ui.Context, anchor ui.Element) {
+// phoneFilters hangs the sheet with the filters on their button: a line each
+// property with what is set, and its values once it is pressed.
+func (d *pen) phoneFilters(anchor ui.Element) {
 	p, ctl := d.p, d.ctl
-	st := ctl.menu(menuPhoneFilter)
-	if !st.open && !kit.PhoneSheetShown(c, menuPhoneFilter) {
-		return
-	}
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key: menuPhoneFilter, Open: &st.open, Title: d.tx.IssuesFilter(), SheetBg: d.surf.PopoverBg, BorderCol: d.surf.PopoverBorder,
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{
+		Key: menuPhoneFilter, Open: ctl.opens(menuPhoneFilter), Title: d.tx.IssuesFilter(), SheetBg: d.surf.PopoverBg, BorderCol: d.surf.PopoverBorder,
 	}, func(ui.Element, bool) {
-		filters := ctl.prefs().Filters
-		prop := ""
-		if st.sub >= 0 && st.sub < len(filterProps) {
-			prop = filterProps[st.sub]
-		}
-		word := func(key, label string, on bool, fn func()) {
-			tone := p.Accent
-			if !on {
-				tone = d.tones.Tertiary
-			}
-			ui.ButtonBase(c.Key(key)).Height(34).Padding(0, 4).Center().Shrink(0).KeepFocus().Label(label).Disabled(!on).
-				Children(func() { d.line(c, label, kit.FontHeading, kit.WeightMedium, tone) }).OnClick(fn)
-		}
+		st := ctl.menu(menuPhoneFilter)
 		back := func() { st.sub = -1 }
-		part := func(prop string) func() {
-			return func() {
-				ui.Row(c.Key("head")).FillWidth().MinHeight(34).Padding(0, 0, 0, 4).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+		kit.SwipeLevels[string]{
+			At: func() string {
+				if st.sub >= 0 && st.sub < len(filterProps) {
+					return filterProps[st.sub]
+				}
+				return ""
+			},
+			From: func(prop string) (string, bool) { return "", prop != "" },
+			Back: back, Inset: kit.PhoneSheetPadX, Gap: 8, Foot: live.Just(float32(0)),
+			Draw: func(prop string) {
+				ui.Row().Style(wide, s.MinHeight(34), s.PaddingLeft(4), s.Gap(4), middle, stays).Children(func() {
 					if prop == "" {
-						d.line(c, d.tx.IssuesFilter(), kit.FontTitle, kit.WeightStrong, p.Text).Grow(1)
-						word("clear", d.tx.IssuesClear(), len(filters) > 0, ctl.clearFilters)
+						d.line(d.tx.IssuesFilter(), kit.FontTitle, kit.WeightStrong, p.Text).Style(s.Grow(1))
+						d.clearWord(func() bool { return len(ctl.prefs().Filters) > 0 }, ctl.clearFilters)
 						return
 					}
-					ui.ButtonBase(c.Key("back")).Grow(1).MinWidth(0).Height(34).Gap(8).Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(d.tx.NavBack()).
-						Children(func() {
-							backIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Bold, true).Shrink(0)
-							d.line(c, propLabelText(d.tx, prop), kit.FontTitle, kit.WeightStrong, p.Text).MinWidth(0)
-						}).OnClick(back)
-					word("clear", d.tx.IssuesClear(), len(filters[prop]) > 0, func() { ctl.dropFilter(prop) })
+					ui.ButtonBase().Key("back").Style(s.Grow(1), s.MinWidth(0), s.Height(34), s.Gap(8), s.Justify(s.Start), middle).KeepFocus().Label(d.tx.NavBack()).Children(func() {
+						backIcon.DrawView(13, d.tones.Secondary, sfsymbols.Bold, true).Style(stays)
+						d.line(propLabelText(d.tx, prop), kit.FontTitle, kit.WeightStrong, p.Text).Style(s.MinWidth(0))
+					}).OnClick(back)
+					d.clearWord(func() bool { return len(ctl.prefs().Filters[prop]) > 0 }, func() { ctl.dropFilter(prop) })
 				})
-				ui.Scroll(c.Key("rows")).FillWidth().Shrink(1).MinHeight(0).Radius(14).Background(p.Text.Alpha(.04)).Children(func() {
-					ui.Column(c.Key("col")).FillWidth().Children(func() {
-						if prop == "" {
-							d.phoneProps(c, st)
-						} else {
-							d.phoneValues(c, prop)
-						}
-					})
+				ui.ScrollView().Style(wide, s.Shrink(1), s.MinHeight(0), s.Radius(14), s.Background(p.Text.Alpha(.04))).Children(func() {
+					if prop == "" {
+						d.phoneProps(st)
+					} else {
+						d.phoneValues(prop)
+					}
 				})
-			}
-		}
-		level := kit.SwipeLevel{Key: "part", Name: prop, Inset: kit.PhoneSheetPadX, Gap: 8}
-		if prop != "" {
-			level.Back, level.Under = back, part("")
-		}
-		kit.BackSwipe{Offset: &st.swipe}.Level(c, level, part(prop))
-		n := ctl.shown(d.tx, ctl.list.tab, "").count()
-		show := ui.ButtonBase(c.Key("show")).FillWidth().Height(46).Margin(4, 0, 0, 0).Radius(14).Center().Shrink(0).Background(p.Accent).Label(d.tx.IssuesShowTasks(n))
-		if show.Pressed() {
-			show.Opacity(.85)
-		}
-		show.Children(func() {
-			d.line(c, d.tx.IssuesShowTasks(n), kit.FontHeading, kit.WeightStrong, p.AccentOnSolid).FontFeatures("tnum")
+			},
+		}.Show()
+		words := live.Of(func() string { return d.tx.IssuesShowTasks(ctl.shown(d.tx, ctl.list.tab, "").count()) })
+		ui.ButtonBase().Key("show").Style(wide, s.Height(46), s.MarginTop(4), s.Radius(14), centre, stays, s.Background(p.Accent), s.Pressed(s.Opacity(.85))).Label(words).Children(func() {
+			d.line(words, kit.FontHeading, kit.WeightStrong, p.AccentOnSolid).Style(digits)
 		}).OnClick(func() { st.open = false })
 	})
 }
 
+// clearWord is the word that takes filters off, while there are some.
+func (d *pen) clearWord(some func() bool, clear func()) {
+	none, label := live.Of(func() bool { return !some() }), d.tx.IssuesClear()
+	ui.ButtonBase().Key("clear").Style(s.Height(34), s.Padding(0, 4), centre, stays, s.TextColor(d.p.Accent), s.Disabled(s.TextColor(d.tones.Tertiary))).KeepFocus().Label(label).Disabled(none).
+		Children(func() { d.line(label, kit.FontHeading, kit.WeightMedium, s.Color{}) }).OnClick(clear)
+}
+
 // phoneRow is a line of the filter sheet, set off from the one above it.
-func (d *pen) phoneRow(c *ui.Context, key any, i int, label string, mark func()) ui.Element {
-	if i > 0 {
-		ui.Box(c.Key("line-"+itoa(int64(i)))).FillWidth().Height(.5).Margin(0, 0, 0, 44).Background(d.p.Text.Alpha(.08)).Shrink(0)
+func (d *pen) phoneRow(key any, first bool, label string, mark, rest func()) ui.Element {
+	if !first {
+		ui.Box().Style(s.AlignSelf(s.Stretch), s.Height(.5), s.MarginLeft(44), s.Background(d.p.Text.Alpha(.08)), stays)
 	}
-	row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(46).Padding(0, 12, 0, 14).Gap(12).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
+	row := ui.ButtonBase().Key(key).Style(wide, s.MinHeight(46), s.Padding(0, 12, 0, 14), s.Gap(12), s.Justify(s.Start), middle, stays, lit(s.Background(d.p.Text.Alpha(.05)))).
 		KeepFocus().FocusRing(false).Label(label)
-	if row.Pressed() || kit.TouchHover(c, row) {
-		row.Background(d.p.Text.Alpha(.05))
-	}
 	return row.Children(func() {
-		ui.Box(c.Key("mark")).Size(18, 18).Center().Shrink(0).Children(func() {
+		ui.Box().Style(square(18)).Children(func() {
 			if mark != nil {
 				mark()
 			}
 		})
+		rest()
 	})
 }
 
-func (d *pen) phoneProps(c *ui.Context, st *menuState) {
-	filters := d.ctl.prefs().Filters
+func (d *pen) phoneProps(st *menuState) {
+	type said struct {
+		words string
+		set   bool
+	}
 	for i, prop := range filterProps {
-		row := d.phoneRow(c, prop, i, propLabelText(d.tx, prop), func() { d.propMark(c, prop) })
-		row.Children(func() {
-			d.line(c, propLabelText(d.tx, prop), kit.FontHeading, kit.WeightRegular, d.p.Text).Grow(1).Shrink(0)
-			said, tone, weight := d.tx.IssuesAll(), d.tones.Tertiary, kit.WeightRegular
-			if len(filters[prop]) > 0 {
-				said, tone, weight = d.filterWords(d.pickedValues(c, prop)), d.p.Accent, kit.WeightMedium
-			}
-			d.line(c, said, kit.FontHeading, weight, tone).MinWidth(0)
-			forwardIcon.DrawView(c, 10, d.tones.Tertiary, sfsymbols.Bold, true).Shrink(0)
+		label := propLabelText(d.tx, prop)
+		d.phoneRow(prop, i == 0, label, func() { d.propMark(prop) }, func() {
+			d.line(label, kit.FontHeading, kit.WeightRegular, d.p.Text).Style(s.Grow(1), stays)
+			live.From(func() said {
+				if len(d.ctl.prefs().Filters[prop]) == 0 {
+					return said{d.tx.IssuesAll(), false}
+				}
+				return said{d.filterWords(d.pickedValues(prop)), true}
+			}, func(now said) {
+				tone, weight := d.tones.Tertiary, s.Weight(kit.WeightRegular)
+				if now.set {
+					tone, weight = d.p.Accent, kit.WeightMedium
+				}
+				d.line(now.words, kit.FontHeading, weight, tone).Style(s.MinWidth(0))
+			})
+			forwardIcon.DrawView(10, d.tones.Tertiary, sfsymbols.Bold, true).Style(stays)
 		}).OnClick(func() { st.sub = i })
 	}
 }
 
-func (d *pen) phoneValues(c *ui.Context, prop string) {
-	vals := d.filterValues(c, prop)
-	if len(vals) == 0 {
-		ui.Box(c.Key("none")).FillWidth().Height(46).Padding(0, 14).AlignItems(ui.Center).Children(func() {
-			d.line(c, d.tx.IssuesNothingFound(), kit.FontHeading, kit.WeightRegular, d.tones.Tertiary)
+func (d *pen) phoneValues(prop string) {
+	type line struct {
+		filterValue
+		first bool
+	}
+	all := live.Memo(func() []line {
+		var out []line
+		for i, v := range d.filterValues(prop) {
+			out = append(out, line{v, i == 0})
+		}
+		return out
+	})
+	ui.Show(func() bool { return len(all()) == 0 }, func() {
+		ui.Row().Style(wide, s.Height(46), s.Padding(0, 14), middle).Children(func() {
+			d.line(d.tx.IssuesNothingFound(), kit.FontHeading, kit.WeightRegular, d.tones.Tertiary)
 		})
-	}
-	for i, v := range vals {
-		on := slices.Contains(d.ctl.prefs().Filters[prop], v.value)
-		d.phoneRow(c, "value:"+v.value, i, v.label, v.mark).AccessSelected(on).Children(func() {
-			d.line(c, v.label, kit.FontHeading, kit.WeightRegular, d.p.Text).Grow(1).MinWidth(0)
-			d.line(c, itoa(int64(v.count)), kit.FontHeading, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
-			d.checkbox(c, "box", on)
-		}).OnClick(func() { d.ctl.setFilter(prop, v.value, !on) })
-	}
+	})
+	live.Each(all, func(v line) string { return v.value }, func(value string, now func() line) {
+		on := live.Of(func() bool { return slices.Contains(d.ctl.prefs().Filters[prop], value) })
+		v := live.Read(now)
+		d.phoneRow("value", v.first, v.label, v.mark, func() {
+			d.line(v.label, kit.FontHeading, kit.WeightRegular, d.p.Text).Style(s.Grow(1), s.MinWidth(0))
+			d.line(itoa(int64(v.count)), kit.FontHeading, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
+			ui.DynamicOn(on, d.checkbox)
+		}).AccessSelected(on).OnClick(func() { d.ctl.setFilter(prop, value, !on()) })
+	})
 }
 
 // RenderPhoneBar draws the name of the task that is open, and what can be done
 // with it, in the bar of its screen.
-func (ctl *Controller) RenderPhoneBar(c *ui.Context, a Args) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	e, ok := ctl.issues().Get(ctl.phoneTaskID())
-	if !ok {
-		return
-	}
-	t, name := ctl.task(e), ctl.name(e)
-	d.line(c, name, kit.FontTitle, kit.WeightStrong, d.p.Text).FontFeatures("tnum").Grow(1).MinWidth(0).Padding(0, 6)
-	more := ui.ButtonBase(c.Key("task-more")).Size(kit.MinTouchTarget, kit.MinTouchTarget).Radius(kit.MinTouchTarget / 2).Center().Shrink(0).
-		Label(d.tx.IssuesMore())
-	if more.Pressed() || kit.TouchHover(c, more) {
-		more.Background(d.p.Hover)
-	}
-	more.Children(func() { moreIcon.StandardView(c, d.p.Text.Alpha(.9)) }).OnClick(func() { ctl.openMenu("page:more") })
-	d.picker(c, more, picker{key: "page:more", title: name, width: 224, end: true, items: func(string) []item { return d.pageMenu(t) }})
+func (ctl *Controller) RenderPhoneBar(a Args) {
+	d := ctl.pen(a)
+	live.From(func() string {
+		if e, ok := ctl.issues().Get(ctl.phoneTaskID()); ok {
+			return ctl.name(e)
+		}
+		return ""
+	}, func(name string) {
+		if name == "" {
+			return
+		}
+		d.line(name, kit.FontTitle, kit.WeightStrong, d.p.Text).Style(digits, s.Grow(1), s.MinWidth(0), s.Padding(0, 6))
+		more := ui.ButtonBase().Key("task-more").Style(square(kit.MinTouchTarget), s.Radius(kit.MinTouchTarget/2), lit(s.Background(d.p.Hover))).Label(d.tx.IssuesMore())
+		more.Children(func() { moreIcon.StandardView(d.p.Text.Alpha(.9)) })
+		d.opener(more, picker{key: "page:more", title: name, width: 224, end: true, items: func(string) []item {
+			return d.pageMenu(ctl.find(d.tx, ctl.phoneTaskID()))
+		}})
+	})
 }
 
 // phoneTaskID is the task on the phone's screen. One that was just closed there
@@ -349,14 +355,13 @@ func (ctl *Controller) phoneTaskID() string {
 
 // phonePage is a task as a screen: one column, with the comment box at the
 // bottom.
-func (d *pen) phonePage(c *ui.Context, a PageArgs) {
-	v, ok := d.view(TaskArgs{Args: a.Args, IssueID: d.ctl.phoneTaskID(), Place: "page", Back: a.Back})
-	if !ok {
-		return
-	}
-	v.narrow, v.compact = true, true
-	const side = float32(10)
-	w := min(pageNarrowCol, a.W-2*side)
-	v.body(c, (a.W-w)/2, w, 8)
-	d.undoNotice(c, v.dockHeight())
+func (d *pen) phonePage(a PageArgs) {
+	ui.DynamicOn(live.Of(d.ctl.phoneTaskID), func(id string) {
+		v := d.view(TaskArgs{Args: a.Args, IssueID: id, Place: "page", Back: a.Back})
+		v.narrow, v.compact = true, true
+		ui.Show(v.there, func() {
+			v.body(inMiddle(a.W, 10), 8)
+			d.undoNotice(v.dockHeight)
+		})
+	})
 }

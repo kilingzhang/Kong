@@ -28,9 +28,6 @@ func (*historyTestHost) ResetTDTransientState(string)                           
 func (*historyTestHost) Voice() *voice.Controller                                                   { return nil }
 func (*historyTestHost) ToolCards() *toolcards.Controller                                           { return nil }
 func (*historyTestHost) InvalidateArchiveCache()                                                    {}
-func (*historyTestHost) IsAgentAutoTitleEnabled() bool                                              { return false }
-func (*historyTestHost) IsSessionVisibleInWorkspace(string) bool                                    { return true }
-func (*historyTestHost) ClearAgentSessionRead(string)                                               {}
 func (*historyTestHost) ClaudeStatusForServer(string) (agentproto.ClaudeStatus, bool) {
 	return agentproto.ClaudeStatus{Probed: true, Models: []agentproto.ModelOption{{ID: "m"}}}, true
 }

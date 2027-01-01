@@ -82,7 +82,7 @@ func (a *app) phoneAlertsRefused() bool {
 func (a *app) openPhoneAlertSettings() {
 	go func() {
 		if err := permissionflow.OpenSettings(permissionflow.Notifications); err != nil {
-			mygo.RunOnMain(func() { a.shell().QueueToast("error", a.msg().BotsNotificationsOff(), err.Error()) })
+			mygo.RunOnMain(func() { a.shell().QueueToast("error", a.tx().BotsNotificationsOff(), err.Error()) })
 		}
 	}()
 }

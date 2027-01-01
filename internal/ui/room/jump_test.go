@@ -8,10 +8,10 @@ import (
 )
 
 func TestRevealGoesToTheRowThatShowsARecord(t *testing.T) {
-	rows := []feedRow{{seq: 1}, {seq: 4}, {seq: 8}}
+	lines := linesOf([]feedRow{{seq: 1}, {seq: 4}, {seq: 8}})
 	// A record with no row of its own is shown by the row before it.
 	for seq, want := range map[int64]int64{0: 0, 1: 1, 3: 1, 4: 4, 7: 4, 9: 8} {
-		if got := revealRow(rows, seq); got != want {
+		if got := revealRow(lines, seq); got != want {
 			t.Errorf("record %d: row %d, want row %d", seq, got, want)
 		}
 	}

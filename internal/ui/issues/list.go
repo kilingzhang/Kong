@@ -5,11 +5,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+
+	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // listState is where the user is on the Tasks page.
@@ -26,10 +29,16 @@ type listState struct {
 	picked map[string]bool
 	// limit is how many tasks a closed group shows, once the user asked for more.
 	limit map[string]int
-	rows  ui.ListState
-	// pager turns the tabs of the phone.
+	// scroll is where the list of the tab is, and reveal brings one of its lines
+	// into view.
+	scroll *ui.ScrollState
+	reveal func(line int)
+	// pager turns the tabs of the phone, and near is how many lines of each the
+	// user came close to.
 	pager kit.PhonePager
-	// ids are the tasks as they show, for the keys to move through.
+	near  [3]ui.Signal[int]
+	// ids are the tasks as they show, for the keys to move through, and line has
+	// the line of each in the list.
 	ids  []string
 	line map[string]int
 	cols ui.ScrollState
@@ -42,39 +51,41 @@ type PageArgs struct {
 	// take Left and Right of it. Lead draws the button that opens the sidebar,
 	// and Tail the one that brings back what the user opened beside the page,
 	// where there is one.
-	HeaderH, Left, Right float32
+	HeaderH, Left, Right func() float32
 	Lead, Tail           func()
 	// Drag lets the strip move the window.
 	Drag bool
 	// Back is the colour under the page.
-	Back ui.Color
+	Back func() s.Color
 }
 
 // RenderPage draws the Tasks page: the list or the board, or the task that is
 // open in its place. A phone has the list in its home instead (RenderPhoneTab).
-func (ctl *Controller) RenderPage(c *ui.Context, a PageArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	if _, ok := ctl.issues().Get(ctl.open); !ok && !ctl.issues().Loading() {
-		ctl.open = ""
+func (ctl *Controller) RenderPage(a PageArgs) {
+	d := ctl.pen(a.Args)
+	for _, size := range []*func() float32{&a.HeaderH, &a.Left, &a.Right} {
+		live.Else(size, 0)
 	}
-	page := ui.Column(c.Key("issues-page")).Fill().MinWidth(0).MinHeight(0).Label(a.Tx.IssuesTitle())
-	page.Children(func() {
+	live.Sync(ctl.settle)
+	ui.Column().Key("issues-page").Style(wide, s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Label(a.Tx.IssuesTitle()).Children(func() {
 		if d.phone {
-			d.phonePage(c, a)
+			d.phonePage(a)
 			return
 		}
-		if ctl.open != "" {
-			d.taskPage(c, a)
-		} else {
-			d.listPage(c, a)
-		}
-		d.undoNotice(c, 0)
+		ui.DynamicOn(live.Of(func() string { return ctl.open }), func(id string) {
+			if id != "" {
+				d.taskPage(a, id)
+			} else {
+				d.listPage(a)
+			}
+		})
+		d.undoNotice(live.Just(float32(0)))
 	})
 }
 
 // header is the strip at the top of the page.
-func (d *pen) header(c *ui.Context, a PageArgs, start, end func()) {
-	row := ui.Row(c.Key("issues-header")).FillWidth().Height(a.HeaderH).Padding(0, a.Right+10, 0, a.Left+14).Gap(7).AlignItems(ui.Center).Shrink(0)
+func (d *pen) header(a PageArgs, start, end func()) {
+	row := ui.Row().Key("issues-header").Style(wide, s.Height(a.HeaderH), live.Style(func() s.Attr { return s.Padding(0, a.Right()+10, 0, a.Left()+14) }), s.Gap(7), middle, stays)
 	if a.Drag {
 		row.DragWindow()
 	}
@@ -83,7 +94,7 @@ func (d *pen) header(c *ui.Context, a PageArgs, start, end func()) {
 			a.Lead()
 		}
 		start()
-		ui.Spacer(c)
+		ui.Spacer()
 		if end != nil {
 			end()
 		}
@@ -91,42 +102,58 @@ func (d *pen) header(c *ui.Context, a PageArgs, start, end func()) {
 			a.Tail()
 		}
 	})
-	d.rule(c, "issues-header-line")
+	d.rule()
 }
 
-func (d *pen) listPage(c *ui.Context, a PageArgs) {
+// listing is the page while it shows the list or the board.
+type listing struct {
+	*pen
+	a PageArgs
+	// shows is what the tab, the filters and the search leave.
+	shows func() shown
+}
+
+func (d *pen) listPage(a PageArgs) {
 	ctl, st := d.ctl, &d.ctl.list
-	find := ""
-	if st.searching {
-		find = st.find
-	}
-	d.header(c, a, func() {
-		kit.TaskIcon.StandardView(c, d.tones.Secondary).Shrink(0)
-		d.line(c, d.tx.IssuesTitle(), kit.FontReading, kit.WeightMedium, d.p.Text).Shrink(0)
-		d.tabs(c)
+	d.header(a, func() {
+		kit.TaskIcon.StandardView(d.tones.Secondary).Style(stays)
+		d.line(d.tx.IssuesTitle(), kit.FontReading, kit.WeightMedium, d.p.Text).Style(stays)
+		d.tabs()
 	}, nil)
-	if d.nothingYet() {
-		d.toolbar(c, a, shown{})
-		d.empty(c)
-		d.listKeys(c, nil)
-		return
-	}
-	s := ctl.shown(d.tx, st.tab, find)
-	d.toolbar(c, a, s)
-	d.filterChips(c, s)
-	body := ui.Column(c.Key("issues-body")).FillWidth().Grow(1).MinHeight(0)
-	body.Children(func() {
-		switch {
-		case ctl.prefs().Board:
-			d.board(c, a, s)
-		case s.count() == 0 && len(s.groups) == 0:
-			d.nothingHere(c, find, s.asking)
-		default:
-			d.list(c, a, s)
+	l := &listing{pen: d, a: a, shows: live.Memo(func() shown {
+		find := ""
+		if st.searching {
+			find = st.find
 		}
-		d.selectionBar(c)
+		return ctl.shown(d.tx, st.tab, find)
+	})}
+	some := live.Of(func() bool { return !d.nothingYet() })
+	l.toolbar()
+	ui.Show(some, d.filterChips)
+	ui.Column().Key("issues-body").Style(wide, s.Grow(1), s.MinHeight(0)).Children(func() {
+		type body struct {
+			some, board, none bool
+			tab               tab
+		}
+		ui.DynamicOn(live.Of(func() body {
+			b := body{some: some(), board: ctl.prefs().Board, tab: st.tab}
+			b.none = !b.board && len(l.shows().groups) == 0
+			return b
+		}), func(b body) {
+			switch {
+			case !b.some:
+				d.empty()
+			case b.board:
+				l.board()
+			case b.none:
+				l.nothingHere()
+			default:
+				l.list()
+			}
+		})
+		d.selectionBar()
 	})
-	d.listKeys(c, &s)
+	d.listKeys(some)
 }
 
 // nothingYet reports whether there is no task at all. While computers still
@@ -136,42 +163,43 @@ func (d *pen) nothingYet() bool { return len(d.ctl.tasks(d.tx)) == 0 }
 // tabWord is one of the tabs, with how many tasks it has.
 type tabWord struct {
 	label string
-	count int
+	count func() int
 }
 
 func (d *pen) tabWords() []tabWord {
-	open, over := 0, 0
-	for _, t := range d.ctl.tasks(d.tx) {
-		switch {
-		case !t.over():
-			open++
-		case t.act != actGone:
-			over++
-		}
+	count := func(is func(*task) bool) func() int {
+		return live.Of(func() int {
+			n := 0
+			for _, t := range d.ctl.tasks(d.tx) {
+				if is(t) {
+					n++
+				}
+			}
+			return n
+		})
 	}
-	return []tabWord{{d.tx.IssuesOpen(), open}, {d.tx.IssuesAll(), 0}, {d.tx.IssuesClosed(), over}}
+	return []tabWord{
+		{d.tx.IssuesOpen(), count(func(t *task) bool { return !t.over() })},
+		{d.tx.IssuesAll(), nil},
+		{d.tx.IssuesClosed(), count(func(t *task) bool { return t.over() && t.act != actGone })},
+	}
 }
 
 // tabs switches between the open tasks, all of them, and those that are over.
-func (d *pen) tabs(c *ui.Context) {
+func (d *pen) tabs() {
 	st := &d.ctl.list
-	ui.Row(c.Key("issues-tabs")).Margin(0, 0, 0, 10).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Key("issues-tabs").Style(s.Margin(0, 0, 0, 10), s.Gap(3), middle, stays).Children(func() {
 		for i, one := range d.tabWords() {
-			on := st.tab == tab(i)
-			b := ui.ButtonBase(c.Key(i)).Height(d.reach(22)).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).Shrink(0).
+			on := live.Of(func() bool { return st.tab == tab(i) })
+			b := ui.ButtonBase().Key(i).Style(s.Height(kit.TouchReach(22)), s.Padding(0, 8), s.Radius(6), s.Gap(4), middle, stays, s.TextColor(d.tones.Secondary),
+				kit.Hovered(s.Background(d.p.Hover)), kit.Holds(on, s.Background(d.p.Text.Alpha(.065)), s.TextColor(d.p.Text))).
 				KeepFocus().FocusRing(false).Label(one.label).AccessSelected(on)
-			col := d.tones.Secondary
-			switch {
-			case on:
-				b.Background(d.p.Text.Alpha(.065))
-				col = d.p.Text
-			case kit.TouchHover(c, b):
-				b.Background(d.p.Hover)
-			}
 			b.Children(func() {
-				d.line(c, one.label, kit.FontLabel, kit.WeightMedium, col)
-				if one.count > 0 {
-					d.line(c, itoa(int64(one.count)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum")
+				d.line(one.label, kit.FontLabel, kit.WeightMedium, s.Color{})
+				if one.count != nil {
+					ui.Show(func() bool { return one.count() > 0 }, func() {
+						d.line(func() string { return itoa(int64(one.count())) }, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits)
+					})
 				}
 			})
 			b.OnClick(func() { d.ctl.showTab(tab(i)) })
@@ -183,69 +211,56 @@ func (ctl *Controller) showTab(at tab) {
 	st := &ctl.list
 	if st.tab != at {
 		st.tab, st.at, st.picked = at, "", nil
-		st.rows = ui.ListState{}
+		st.scroll = ui.NewScrollState()
 	}
 }
 
 // ghost is a quiet button with an icon and a word; narrow drops the word.
-func (d *pen) ghost(c *ui.Context, key string, ic kit.IconRef, label string, narrow bool) ui.Element {
-	return kit.PageGhostButton(c, key, d.p, label, func() {
-		ic.StandardView(c, d.tones.Secondary).Shrink(0)
-		if !narrow {
-			d.line(c, label, kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
-		}
+func (d *pen) ghost(key string, ic kit.IconRef, label string, narrow func() bool) ui.Element {
+	return kit.PageGhostButton(key, d.p, label, func() {
+		ic.StandardView(d.tones.Secondary).Style(stays)
+		ui.Show(func() bool { return !narrow() }, func() { d.line(label, kit.FontLabel, kit.WeightMedium, d.tones.Secondary) })
 	})
 }
 
 // solid is the button of the main action of a place.
-func (d *pen) solid(c *ui.Context, key any, label string, h, font float32, plus bool) ui.Element {
-	return kit.PageSolidButton(c, key, d.p, label, h, font, plus)
+func (d *pen) solid(key any, label string, h, font float32, plus bool) ui.Element {
+	return kit.PageSolidButton(key, d.p, label, h, font, plus)
 }
 
 // toolbar is the row under the header: what shows on the left, how it shows on
 // the right.
-func (d *pen) toolbar(c *ui.Context, a PageArgs, s shown) {
-	p, ctl, st := d.p, d.ctl, &d.ctl.list
-	narrow := a.W < 620
-	ui.Row(c.Key("issues-toolbar")).FillWidth().Height(max(42, d.reach(26)+12)).Padding(0, 20, 0, 16).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		filter := d.ghost(c, "filter", kit.AgentListFilterIcon, d.tx.IssuesFilter(), narrow)
-		filter.OnClick(func() { ctl.openMenu("filter") })
-		d.filterMenu(c, filter, "filter")
-		if st.searching {
-			d.searchField(c, s, narrow)
-		} else {
-			d.ghost(c, "search", kit.AgentSearchIcon, d.tx.IssuesSearch(), narrow).OnClick(func() { ctl.StartSearch() })
-		}
-		ui.Spacer(c)
-		ui.Row(c.Key("layout")).Height(d.reach(26)).Padding(2).Radius(8).Gap(2).AlignItems(ui.Center).Shrink(0).Background(p.Text.Alpha(.055)).Children(func() {
-			for i, one := range []struct {
-				icon  kit.IconRef
-				label string
-			}{{listIcon, d.tx.IssuesAsList()}, {boardIcon, d.tx.IssuesAsBoard()}} {
-				on := (i == 1) == ctl.prefs().Board
-				b := ui.ButtonBase(c.Key(i)).Size(d.reach(28), d.reach(26)-4).Radius(6).Center().KeepFocus().FocusRing(false).
-					Label(one.label).Tooltip(one.label).AccessSelected(on)
-				tone := d.tones.Tertiary
-				switch {
-				case on && d.th.Dark:
-					b.Background(p.Text.Alpha(.14))
-					tone = p.Text
-				case on:
-					b.Background(p.SurfaceRaised).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, .10))
-					tone = p.Text
-				case kit.TouchHover(c, b):
-					tone = p.Text
-				}
-				b.Children(func() { one.icon.StandardView(c, tone) })
-				b.OnClick(func() { ctl.choose(func(pr *prefs.TaskPreferences) { pr.Board = i == 1 }) })
-			}
+func (l *listing) toolbar() {
+	d, ctl, st := l.pen, l.ctl, &l.ctl.list
+	narrow := live.Of(func() bool { return l.a.W() < 620 })
+	ui.Row().Key("issues-toolbar").Style(wide, s.Height(max(42, kit.TouchReach(26)+12)), s.Padding(0, 20, 0, 16), s.Gap(6), middle, stays).Children(func() {
+		d.filterMenu(d.ghost("filter", kit.AgentListFilterIcon, d.tx.IssuesFilter(), narrow), "filter")
+		live.Show(func() bool { return st.searching }, func() { l.searchField(narrow) }, func() {
+			d.ghost("search", kit.AgentSearchIcon, d.tx.IssuesSearch(), narrow).OnClick(ctl.StartSearch)
 		})
-		display := d.ghost(c, "display", displayIcon, d.tx.IssuesDisplay(), narrow)
-		display.OnClick(func() { ctl.openMenu("display") })
-		d.displayPanel(c, display)
-		d.solid(c, "new", d.tx.IssuesNew(), 26, kit.FontLabel, true).Margin(0, 0, 0, 4).OnClick(func() { ctl.newTask(agentproto.IssueOpen{}) })
+		ui.Spacer()
+		ui.Row().Key("layout").Style(s.Height(kit.TouchReach(26)), s.Padding(2), s.Radius(8), s.Gap(2), middle, stays, s.Background(d.p.Text.Alpha(.055))).Children(func() {
+			d.layout(listIcon, d.tx.IssuesAsList(), false)
+			d.layout(boardIcon, d.tx.IssuesAsBoard(), true)
+		})
+		d.displayMenu(d.ghost("display", displayIcon, d.tx.IssuesDisplay(), narrow))
+		d.solid("new", d.tx.IssuesNew(), 26, kit.FontLabel, true).Style(s.Margin(0, 0, 0, 4)).OnClick(func() { ctl.newTask(agentproto.IssueOpen{}) })
 	})
-	d.rule(c, "issues-toolbar-line")
+	d.rule()
+}
+
+// layout is the button that shows the tasks as a list, or as a board.
+func (d *pen) layout(ic kit.IconRef, label string, board bool) {
+	p, ctl := d.p, d.ctl
+	on := live.Of(func() bool { return ctl.prefs().Board == board })
+	raised := s.Of(s.Background(p.SurfaceRaised), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, .10)}))
+	if d.th.Dark {
+		raised = s.Background(p.Text.Alpha(.14))
+	}
+	ui.ButtonBase().Key(label).Style(s.Width(kit.TouchReach(28)), s.Height(kit.TouchReach(26)-4), s.Radius(6), centre, s.TextColor(d.tones.Tertiary),
+		kit.Hovered(s.TextColor(p.Text)), s.When(on, raised, s.TextColor(p.Text))).KeepFocus().FocusRing(false).Label(label).Tooltip(label).AccessSelected(on).
+		Children(func() { ic.StandardView(s.Color{}) }).
+		OnClick(func() { ctl.choose(func(pr *prefs.TaskPreferences) { pr.Board = board }) })
 }
 
 // StartSearch turns Search into a field.
@@ -261,174 +276,236 @@ func (ctl *Controller) endSearch() {
 	ctl.issues().Search("")
 }
 
-func (d *pen) searchField(c *ui.Context, s shown, narrow bool) {
-	p, st := d.p, &d.ctl.list
-	w := float32(252)
-	if narrow {
-		w = 180
-	}
-	field := ui.Row(c.Key("searching")).Width(w).Height(d.reach(26)).Padding(0, 4, 0, 8).Radius(7).Gap(6).AlignItems(ui.Center).Shrink(1).
-		Background(p.Text.Alpha(.04)).Border(1, p.Accent.Alpha(.6))
-	field.Children(func() {
-		kit.AgentSearchIcon.DrawView(c, 12, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		ui.TextInputBase(c.Key("find"), &st.find).Grow(1).MinWidth(0).FontSize(kit.FontLabel).TextColor(p.Text).
-			Placeholder(d.tx.IssuesSearchHint()).PlaceholderColor(d.tones.Tertiary).Label(d.tx.IssuesSearch()).AutoFocus()
-		if s.found != nil {
-			d.line(c, d.tx.IssuesFound(s.count()), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Shrink(0)
+func (l *listing) searchField(narrow func() bool) {
+	d, p, st := l.pen, l.p, &l.ctl.list
+	ui.Row().Key("searching").Style(s.Width(func() float32 {
+		if narrow() {
+			return 180
 		}
-		d.iconButton(c, "end", crossIcon, 18, 8, d.tx.IssuesEndSearch(), d.tones.Tertiary).OnClick(d.ctl.endSearch)
+		return 252
+	}), s.Height(kit.TouchReach(26)), s.Padding(0, 4, 0, 8), s.Radius(7), s.Gap(6), middle, s.Shrink(1), s.Background(p.Text.Alpha(.04)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(.6))).Children(func() {
+		kit.AgentSearchIcon.DrawView(12, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+		ui.TextInputBase(live.Field(func() *string { return &st.find })).Placeholder(d.tx.IssuesSearchHint()).OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyEscape:
+				d.ctl.endSearch()
+			case ui.KeyDown: // goes on from the field into what it found
+				d.moveTo(1)
+			case ui.KeyUp:
+				d.moveTo(-1)
+			case ui.KeyEnter:
+				if st.at == "" {
+					d.moveTo(1)
+				}
+				d.ctl.openTask(st.at)
+			default:
+				return false
+			}
+			return true
+		}).Key("find").Label(d.tx.IssuesSearch()).AutoFocus().
+			Style(s.Grow(1), s.MinWidth(0), s.FontSize(kit.FontLabel), s.TextColor(p.Text), s.PlaceholderColor(d.tones.Tertiary))
+		live.Show(func() bool { return l.shows().found != nil }, func() {
+			d.line(live.Of(func() string { return d.tx.IssuesFound(l.shows().count()) }), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits, stays)
+		})
+		d.iconButton("end", crossIcon, 18, 8, d.tx.IssuesEndSearch(), d.tones.Tertiary).OnClick(d.ctl.endSearch)
 	})
-	field.OnShortcut(0, ui.KeyEscape, d.ctl.endSearch)
-	// Down goes on from the field into what it found.
-	field.OnShortcut(0, ui.KeyDown, func() { d.moveTo(c, 1) })
-	field.OnShortcut(0, ui.KeyUp, func() { d.moveTo(c, -1) })
-	field.OnShortcut(0, ui.KeyEnter, func() {
-		if st.at == "" {
-			d.moveTo(c, 1)
-		}
-		d.ctl.openTask(st.at)
-	})
+}
+
+// band heads a group in the list.
+type band struct {
+	id, act, stage, label string
+	count                 int
+	// folded says that the tasks of the group do not show, and adds that a new
+	// one can be made in it.
+	folded, adds bool
 }
 
 // listLine is one line of the list: a band, a task, or what shows more.
 type listLine struct {
-	g    *group
-	t    *task
-	more bool
+	key  string
+	band band
+	// task is the ID of a task, and more how many tasks a group has left.
+	task string
+	more int
 	// pad is the room below the last line, which the bar at the bottom covers.
 	pad bool
 }
 
-func (l listLine) key() string {
-	switch {
-	case l.pad:
-		return "pad"
-	case l.t != nil:
-		return l.t.ID
-	case l.more:
-		return "more:" + l.g.id
-	}
-	return "band:" + l.g.id
-}
-
-// list draws one line a task, in groups.
-func (d *pen) list(c *ui.Context, a PageArgs, s shown) {
-	ctl, st := d.ctl, &d.ctl.list
-	folded := ctl.prefs().Folded
-	var lines []listLine
-	st.ids, st.line = st.ids[:0], map[string]int{}
-	nameW := 0
-	for _, g := range s.groups {
+// lines puts groups into lines. Those in folded show their band alone.
+func lines(groups []*group, folded []string) []listLine {
+	var out []listLine
+	for _, g := range groups {
 		if g.id != groupByNothing {
-			lines = append(lines, listLine{g: g})
-			// A search shows what it found, folded or not.
-			if s.found == nil && slices.Contains(folded, g.id) {
+			shut := slices.Contains(folded, g.id)
+			out = append(out, listLine{key: "band:" + g.id, band: band{g.id, g.act, g.stage, g.label, g.count(), shut, g.add != nil}})
+			if shut {
 				continue
 			}
 		}
 		for _, t := range g.tasks {
-			nameW = max(nameW, utf8.RuneCountInString(ctl.name(t.IssueEntry)))
-			st.line[t.ID] = len(lines)
-			st.ids = append(st.ids, t.ID)
-			lines = append(lines, listLine{g: g, t: t})
+			out = append(out, listLine{key: t.ID, task: t.ID})
 		}
 		if g.more > 0 {
-			lines = append(lines, listLine{g: g, more: true})
+			out = append(out, listLine{key: "more:" + g.id, band: band{id: g.id}, more: g.more})
 		}
 	}
-	lines = append(lines, listLine{pad: true})
-	r := rowSpec{w: a.W, nameW: min(190, max(96, float32(nameW)*6.4+8)), found: s.found, find: strings.TrimSpace(st.find)}
-	st.rows.Key = func(i int) any { return lines[i].key() }
-	st.rows.Header = func(i int) bool { return lines[i].g != nil && lines[i].t == nil && !lines[i].more }
-	st.rows.MoveAnimation = nil
-	if !d.still {
-		glide := ui.Smooth
-		st.rows.MoveAnimation = &glide
-	}
-	list := ui.List(c.Key("issues-list"), &st.rows, len(lines), func(i int) {
-		switch l := lines[i]; {
-		case l.pad:
-			ui.Box(c.Key("pad")).Height(84)
-		case l.t != nil:
-			d.row(c, l.t, r)
-		case l.more:
-			d.moreRow(c, l.g)
+	return out
+}
+
+// list draws one line a task, in groups.
+func (l *listing) list() {
+	d, ctl, st := l.pen, l.ctl, &l.ctl.list
+	all := live.Memo(func() []listLine {
+		folded := ctl.prefs().Folded
+		if l.shows().found != nil {
+			folded = nil // A search shows what it found, folded or not.
+		}
+		return append(lines(l.shows().groups, folded), listLine{key: "pad", pad: true})
+	})
+	live.Sync(func() {
+		st.ids, st.line = nil, map[string]int{}
+		for i, one := range all() {
+			if one.task != "" {
+				st.line[one.task] = i
+				st.ids = append(st.ids, one.task)
+			}
+		}
+	})
+	nameW := live.Of(func() float32 {
+		n := 0
+		for _, one := range all() {
+			if t := ctl.known(d.tx, one.task); t != nil {
+				n = max(n, utf8.RuneCountInString(ctl.name(t.IssueEntry)))
+			}
+		}
+		return min(190, max(96, float32(n)*6.4+8))
+	})
+	list := live.List(all, func(one listLine) string { return one.key }, func(one listLine, _ ui.ListRow) {
+		switch {
+		case one.pad:
+			ui.Box().Style(s.Height(84))
+		case one.task != "":
+			live.From(l.looks(one.task), func(t rowLook) { d.row(t, nameW) })
+		case one.more > 0:
+			l.moreRow(one)
 		default:
-			d.band(c, l.g, a.Back, slices.Contains(folded, l.g.id) && s.found == nil)
+			l.band(one.band)
 		}
-	}).FillWidth().Grow(1).MinHeight(0).FocusRing(false).Label(d.tx.IssuesTitle())
-	if !list.Hovered() && st.hover != "" {
-		st.hover = ""
+	}).EstimatedRowHeight(rowH()).Header(func(key string) bool { return strings.HasPrefix(key, "band:") }).
+		Style(wide, s.Grow(1), s.MinHeight(0)).Label(d.tx.IssuesTitle())
+	if !d.still {
+		list.MoveAnimation(ui.Smooth)
+	}
+	st.reveal = func(line int) { list.Reveal(line, 0, rowH()) }
+	list.TrackScroll(st.scroll).Key("issues-list").FocusRing(false).OnHover(func(in bool) {
+		if !in {
+			st.hover = ""
+		}
+	})
+}
+
+// rowH is how high the row of a task is.
+func rowH() float32 {
+	if kit.UsesTouchControls() {
+		return 46
+	}
+	return 40
+}
+
+// looks tells how a task shows, with what the search found in it.
+func (l *listing) looks(id string) func() rowLook {
+	return func() rowLook {
+		r := l.rowLook(l.ctl.known(l.tx, id), l.shows().found)
+		r.tight = l.a.W() < 760
+		return r
 	}
 }
 
-// band heads a group. Pressing it folds the group.
-func (d *pen) band(c *ui.Context, g *group, back ui.Color, folded bool) {
-	p := d.p
-	bg := back.Mix(p.Text, .035)
-	b := ui.ButtonBase(c.Key("band")).FillWidth().Height(32).Padding(0, 20, 0, 12).Gap(10).Justify(ui.Start).AlignItems(ui.Center).
-		KeepFocus().TabStop(false).FocusRing(false).Label(g.label).Expanded(!folded)
-	if kit.TouchHover(c, b) {
-		bg = back.Mix(p.Text, .055)
+// group finds a group of the page by its ID.
+func (l *listing) group(id string) *group {
+	for _, g := range l.shows().groups {
+		if g.id == id {
+			return g
+		}
 	}
-	b.Background(bg).Children(func() {
-		ui.Box(c.Key("fold")).Size(16, 16).Center().Shrink(0).Children(func() {
+	return &group{}
+}
+
+// band heads a group. Pressing it folds the group.
+func (l *listing) band(g band) {
+	d, p := l.pen, l.p
+	row := ui.ButtonBase().Key("band")
+	over := kit.Over(row)
+	row.Style(wide, s.Height(32), s.Padding(0, 20, 0, 12), s.Gap(10), s.Justify(s.Start), middle,
+		s.Background(func() s.Color {
+			if over() {
+				return l.a.Back().Mix(p.Text, .055)
+			}
+			return l.a.Back().Mix(p.Text, .035)
+		})).
+		KeepFocus().TabStop(false).FocusRing(false).Label(g.label).Expanded(!g.folded).Children(func() {
+		ui.Box().Style(square(16)).Children(func() {
 			ic := downIcon
-			if folded {
+			if g.folded {
 				ic = forwardIcon
 			}
-			ic.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Bold, true)
+			ic.DrawView(9, d.tones.Tertiary, sfsymbols.Bold, true)
 		})
-		d.groupMark(c, g)
-		d.line(c, g.label, kit.FontLabel, kit.WeightStrong, p.Text)
-		d.line(c, itoa(int64(g.count())), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum").Grow(1)
-		if g.add != nil {
-			d.iconButton(c, "add", kit.NewTabIcon, 24, 0, d.tx.IssuesNewIn(g.label), d.tones.Tertiary).OnClick(func() { d.ctl.newTask(*g.add) })
+		d.groupMark(g)
+		d.line(g.label, kit.FontLabel, kit.WeightStrong, p.Text)
+		d.line(itoa(int64(g.count)), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(digits, s.Grow(1))
+		if g.adds {
+			d.iconButton("add", kit.NewTabIcon, 24, 0, d.tx.IssuesNewIn(g.label), d.tones.Tertiary).OnClick(func() {
+				if add := l.group(g.id).add; add != nil {
+					d.ctl.newTask(*add)
+				}
+			})
 		}
-	})
-	b.OnClick(func() {
-		d.ctl.choose(func(pr *prefs.TaskPreferences) {
-			if i := slices.Index(pr.Folded, g.id); i >= 0 {
-				pr.Folded = slices.Delete(slices.Clone(pr.Folded), i, i+1)
-			} else {
-				pr.Folded = append(slices.Clone(pr.Folded), g.id)
-			}
-		})
+	}).OnClick(func() { d.ctl.fold(g.id) })
+}
+
+// fold shows the band of a group alone, or its tasks again.
+func (ctl *Controller) fold(id string) {
+	ctl.choose(func(pr *prefs.TaskPreferences) {
+		if i := slices.Index(pr.Folded, id); i >= 0 {
+			pr.Folded = slices.Delete(slices.Clone(pr.Folded), i, i+1)
+		} else {
+			pr.Folded = append(slices.Clone(pr.Folded), id)
+		}
 	})
 }
 
 // groupMark is the mark of a band: the activity, the stage, the project, or the
 // device its tasks share.
-func (d *pen) groupMark(c *ui.Context, g *group) {
+func (d *pen) groupMark(g band) {
 	kind, _, _ := strings.Cut(g.id, ":")
 	switch kind {
 	case groupByStage:
-		d.stageMark(c, g.stage, agentproto.DefaultIssueStages, d.p.Text.Alpha(.5))
+		d.stageMark(g.stage, agentproto.DefaultIssueStages, d.p.Text.Alpha(.5))
 	case groupByProject:
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
+		ui.Box().Style(square(16)).Children(func() {
 			if g.id == "project:" {
-				kit.AgentFolderIcon.StandardView(c, d.tones.Tertiary)
+				kit.AgentFolderIcon.StandardView(d.tones.Tertiary)
 				return
 			}
-			d.monogram(c, g.label, 14)
+			d.monogram(g.label, 14)
 		})
 	case groupByDevice:
-		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { computerIcon.StandardView(c, d.tones.Secondary) })
+		ui.Box().Style(square(16)).Children(func() { computerIcon.StandardView(d.tones.Secondary) })
 	default:
-		d.actMark(c, "mark", g.act)
+		d.actMark(g.act)
 	}
 }
 
-func (d *pen) moreRow(c *ui.Context, g *group) {
-	b := ui.ButtonBase(c.Key("more")).FillWidth().Height(34).Padding(0, 24, 0, 74).Justify(ui.Start).AlignItems(ui.Center).
-		KeepFocus().FocusRing(false).Label(d.tx.IssuesShowMore(g.more))
-	if kit.TouchHover(c, b) {
-		b.Background(d.p.Text.Alpha(.03))
-	}
-	b.Children(func() {
-		d.line(c, d.tx.IssuesShowMore(min(closedStep, g.more)), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
-	})
-	b.OnClick(func() { d.ctl.showMore(g) })
+func (l *listing) moreRow(one listLine) {
+	d := l.pen
+	ui.ButtonBase().Key("more").Style(wide, s.Height(34), s.Padding(0, 24, 0, 74), s.Justify(s.Start), middle, kit.Hovered(s.Background(d.p.Text.Alpha(.03)))).
+		KeepFocus().FocusRing(false).Label(d.tx.IssuesShowMore(one.more)).Children(func() {
+		d.line(d.tx.IssuesShowMore(min(closedStep, one.more)), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+	}).OnClick(func() { d.ctl.showMore(l.group(one.band.id)) })
 }
 
 // showMore has a closed group show more of its tasks.
@@ -440,85 +517,150 @@ func (ctl *Controller) showMore(g *group) {
 	st.limit[g.id] = len(g.tasks) + closedStep
 }
 
-// rowSpec is what the rows of a list share.
-type rowSpec struct {
-	w, nameW float32
-	found    map[string]string
-	find     string
+// rowLook is how a task shows where there are many.
+type rowLook struct {
+	id, name, title string
+	ring            ring
+	// over is one that has ended, gone one that was deleted, and working one an
+	// agent is at.
+	over, gone, working bool
+	// quiet is the line after the title, and find what is searched for.
+	quiet, find string
+	agents      []string
+	rowShows
+	// The tags at its end, each empty for none.
+	priority string
+	labels   []string
+	run      runLook
+	request  requestLook
+	stage    string
+	project  string
+}
+
+// rowShows says which parts of a row the user has on. tight leaves out words
+// where there is little room.
+type rowShows struct{ hasName, hasAgents, hasTime, tight bool }
+
+// rowLook works out how a task shows. found is what a search found, by task.
+func (d *pen) rowLook(t *task, found map[string]string) rowLook {
+	if t == nil {
+		return rowLook{}
+	}
+	ctl := d.ctl
+	r := rowLook{
+		id: t.ID, name: ctl.name(t.IssueEntry), title: t.Title, ring: ctl.ringOf(t),
+		over: t.over(), gone: t.act == actGone, working: t.act == agentproto.IssueWorking, quiet: d.quietLine(t, found),
+		rowShows: rowShows{hasName: ctl.shows(partNumber), hasAgents: ctl.shows(partAgent) && !t.over(), hasTime: ctl.shows(partTime)},
+	}
+	if ctl.list.searching {
+		r.find = strings.TrimSpace(ctl.list.find)
+	}
+	if r.hasAgents {
+		r.agents = t.agents
+	}
+	if ctl.shows(partPriority) {
+		r.priority = t.Priority
+	}
+	if ctl.shows(partLabels) {
+		r.labels = t.Labels[:min(3, len(t.Labels))]
+	}
+	if ctl.shows(partStanding) {
+		r.run = d.runLook(t.run)
+	}
+	if l := t.request; l != nil && ctl.shows(partRequest) {
+		r.request = requestLook{requestNumber(*l), l.Title, l.State == agentproto.SeenMerged, l.Checks}
+	}
+	if ctl.shows(partStage) && !r.over && t.Stage != "" {
+		r.stage = stageLabel(d.tx, t.Stage)
+	}
+	if ctl.shows(partProject) && t.Project != nil {
+		r.project = t.Project.Name
+	}
+	return r
+}
+
+// follow has the keys act on the task whose row the pointer comes to. picked
+// says whether the user picked that task, and held whether its row shows that
+// something acts on it.
+func (d *pen) follow(row ui.Element, id string) (picked, held func() bool) {
+	st := &d.ctl.list
+	if !kit.HasTouchPointer() {
+		row.OnPointerMove(func(_, _ float32) {
+			if st.hover == id {
+				live.Quiet()
+				return
+			}
+			st.hover, st.at, st.byKeys = id, id, false
+		})
+	}
+	return live.Of(func() bool { return st.picked[id] }), live.Of(func() bool { return st.byKeys && st.at == id || d.rowMenuOpen(id) })
 }
 
 // row draws a task as one line.
-func (d *pen) row(c *ui.Context, t *task, r rowSpec) {
+func (d *pen) row(t rowLook, nameW func() float32) {
 	p, ctl, st := d.p, d.ctl, &d.ctl.list
-	name := ctl.name(t.IssueEntry)
-	picked := st.picked[t.ID]
-	h := float32(40)
-	if d.touch {
-		h = 46
-	}
-	row := ui.ButtonBase(c.Key("row")).FillWidth().Height(h).Padding(0, 24, 0, 12).Gap(10).Justify(ui.Start).AlignItems(ui.Center).
-		KeepFocus().TabStop(false).FocusRing(false).Label(name + " " + t.Title).AccessSelected(picked)
-	over := kit.TouchHover(c, row)
-	if over && st.hover != t.ID {
-		st.hover, st.at, st.byKeys = t.ID, t.ID, false
-	}
-	hot := over || st.byKeys && st.at == t.ID || d.rowMenuOpen(t.ID)
-	switch {
-	case picked:
-		row.Background(p.Accent.Alpha(.09))
-	case hot || row.Pressed():
-		row.Background(p.Text.Alpha(.045))
-	}
+	row := ui.ButtonBase().Key("row").Style(wide, s.Height(rowH()), s.Padding(0, 24, 0, 12), s.Gap(10), s.Justify(s.Start), middle).
+		KeepFocus().TabStop(false).FocusRing(false).Label(t.name + " " + t.title)
+	picked, held := d.follow(row, t.id)
+	row.AccessSelected(picked).Style(lit(s.Background(p.Text.Alpha(.045))), kit.Holds(held, s.Background(p.Text.Alpha(.045))), kit.Holds(picked, s.Background(p.Accent.Alpha(.09))))
+	over := kit.Over(row)
 	row.Children(func() {
-		d.pickBox(c, t, picked, hot || len(st.picked) > 0)
-		d.ring(c, "ring", t, 16)
-		if ctl.shows(partNumber) {
-			ui.Box(c.Key("name")).Width(r.nameW).Shrink(0).Children(func() {
-				d.line(c, name, kit.FontLabel, kit.WeightRegular, d.side.Meta).FontFeatures("tnum")
+		d.pickBox(t.id, picked, live.Of(func() bool { return over() || held() || len(st.picked) > 0 }))
+		d.ring(t.ring, 16)
+		if t.hasName {
+			ui.Box().Style(s.Width(nameW), stays).Children(func() {
+				d.line(t.name, kit.FontLabel, kit.WeightRegular, d.side.Meta).Style(digits)
 			})
 		}
 		tone := p.Text
-		if t.over() {
+		if t.over {
 			tone = d.tones.Secondary
 		}
-		d.marked(c, "title", t.Title, r.find, kit.FontBody, kit.WeightMedium, tone).Shrink(1).MinWidth(48)
-		ui.Box(c.Key("standing")).Grow(1).Shrink(1000).MinWidth(0).Children(func() {
-			if line := d.quietLine(t, r.found); line != "" {
-				d.marked(c, "line", line, r.find, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
+		d.marked(t.title, t.find, kit.FontBody, kit.WeightMedium, tone).Style(s.Shrink(1), s.MinWidth(48))
+		ui.Box().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0)).Children(func() {
+			if t.quiet != "" {
+				d.marked(t.quiet, t.find, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary)
 			}
 		})
-		d.rowTags(c, t, r.w < 760, true)
-		if t.act == actGone {
-			d.line(c, d.tx.IssuesDaysLeft(daysLeft(t, d.now)), kit.FontCaption, kit.WeightRegular, d.side.Meta).FontFeatures("tnum").Shrink(0)
-			d.small(c, "restore", d.tx.IssuesRestore(), true).OnClick(func() { ctl.restore(d.tx, []string{t.ID}) })
+		d.rowTags(t)
+		if t.gone {
+			d.daysLeft(t.id, kit.FontCaption)
+			d.restore(t.id)
 			return
 		}
-		if ctl.shows(partAgent) && !t.over() {
-			d.agents(c, "agents", t.agents, 47)
+		if t.hasAgents {
+			d.agents(t.agents).Style(s.Width(47))
 		}
-		if ctl.shows(partTime) {
-			d.timeCell(c, t)
+		if t.hasTime {
+			d.timeCell(t)
 		}
 	})
-	row.OnClick(func() { ctl.openTask(t.ID) })
-	d.rowMenus(c, row, t)
+	row.OnClick(func() { ctl.openTask(t.id) })
+	d.rowMenus(row, t.id)
+}
+
+// daysLeft says how long a deleted task can still be restored.
+func (d *pen) daysLeft(id string, size float32) {
+	d.line(live.Of(func() string {
+		if t := d.ctl.known(d.tx, id); t != nil {
+			return d.tx.IssuesDaysLeft(daysLeft(t, d.ctl.now()))
+		}
+		return ""
+	}), size, kit.WeightRegular, d.side.Meta).Style(digits, stays)
+}
+
+func (d *pen) restore(id string) {
+	d.small("restore", d.tx.IssuesRestore()).OnClick(func() { d.ctl.restore(d.tx, []string{id}) })
 }
 
 // pickBox is the box that picks a task. It shows under the pointer, and on all
 // tasks once one is picked.
-func (d *pen) pickBox(c *ui.Context, t *task, picked, show bool) {
+func (d *pen) pickBox(id string, picked, shows func() bool) {
 	st := &d.ctl.list
-	b := ui.ButtonBase(c.Key("pick")).Size(24, 28).Margin(0, -4).Center().Shrink(0).KeepFocus().TabStop(false).FocusRing(false).
-		Label(d.tx.IssuesPick()).AccessSelected(picked)
-	if d.touch && len(st.picked) == 0 {
-		return
-	}
-	b.Children(func() {
-		if show {
-			d.checkbox(c, "box", picked)
-		}
-	})
-	b.OnClick(func() { d.ctl.pick(t.ID, !picked) })
+	ui.ButtonBase().Key("pick").Style(s.Width(24), s.Height(28), s.Margin(0, -4), centre, stays).KeepFocus().TabStop(false).FocusRing(false).
+		Label(d.tx.IssuesPick()).AccessSelected(picked).IgnoreInput(live.Of(func() bool { return d.touch && len(st.picked) == 0 })).Children(func() {
+		ui.Show(shows, func() { ui.DynamicOn(picked, d.checkbox) })
+	}).OnClick(func() { d.ctl.pick(id, !picked()) })
 }
 
 func (ctl *Controller) pick(id string, on bool) {
@@ -548,85 +690,88 @@ func (d *pen) quietLine(t *task, found map[string]string) string {
 	return d.ctl.standing(d.tx, t)
 }
 
-// marked is a line of text with the words searched for marked in it.
-func (d *pen) marked(c *ui.Context, key any, s, find string, size float32, weight int, col ui.Color) ui.Element {
-	word := ""
-	at := -1
-	if d.ctl.list.searching {
-		low := strings.ToLower(s)
-		for _, w := range strings.Fields(strings.ToLower(find)) {
-			// A letter can change its length with its case; those are left unmarked.
-			if i := strings.Index(low, w); i >= 0 && len(low) == len(s) && (at < 0 || i < at) {
-				at, word = i, w
-			}
+// marked is a line of text with the first of the words searched for marked.
+func (d *pen) marked(text, find string, size float32, weight s.Weight, col s.Color) ui.Element {
+	word, at := "", -1
+	low := strings.ToLower(text)
+	for _, w := range strings.Fields(strings.ToLower(find)) {
+		// A letter can change its length with its case; those are left unmarked.
+		if i := strings.Index(low, w); i >= 0 && len(low) == len(text) && (at < 0 || i < at) {
+			at, word = i, w
 		}
 	}
 	if at < 0 {
-		return d.line(c, s, size, weight, col)
+		return d.line(text, size, weight, col)
 	}
-	return ui.Row(c.Key(key)).AlignItems(ui.Center).MinWidth(0).Children(func() {
+	return ui.Row().Style(middle, s.MinWidth(0)).Children(func() {
 		if at > 0 {
-			d.line(c, s[:at], size, weight, col).Shrink(0)
+			d.line(text[:at], size, weight, col).Style(stays)
 		}
-		ui.Box(c.Key("hit")).Radius(3).Background(d.p.Accent.Alpha(.24)).Shrink(0).Children(func() {
-			d.line(c, s[at:at+len(word)], size, weight, d.p.Text)
+		ui.Box().Style(s.Radius(3), s.Background(d.p.Accent.Alpha(.24)), stays).Children(func() {
+			d.line(text[at:at+len(word)], size, weight, d.p.Text)
 		})
-		if rest := s[at+len(word):]; rest != "" {
-			d.line(c, rest, size, weight, col).MinWidth(0)
+		if rest := text[at+len(word):]; rest != "" {
+			d.line(rest, size, weight, col).Style(s.MinWidth(0))
 		}
 	})
 }
 
 // rowTags are the small tags at the end of a task: its request, stage, and
 // project, and what the user turned on besides.
-func (d *pen) rowTags(c *ui.Context, t *task, tight, stage bool) {
-	ctl := d.ctl
-	word := func(s string) { d.line(c, s, kit.FontCaption, kit.WeightMedium, d.tones.Secondary).MaxWidth(120) }
-	if ctl.shows(partPriority) && t.Priority != "" {
-		d.bars(c, "priority", t.Priority)
+func (d *pen) rowTags(t rowLook) {
+	word := func(text string) {
+		d.line(text, kit.FontCaption, kit.WeightMedium, d.tones.Secondary).Style(s.MaxWidth(120))
 	}
-	if ctl.shows(partLabels) && !tight {
-		for i, l := range t.Labels[:min(3, len(t.Labels))] {
-			d.pill(c, "label"+itoa(int64(i)), func() { word(l) })
+	if t.priority != "" {
+		d.bars(t.priority)
+	}
+	if !t.tight {
+		for _, l := range t.labels {
+			d.pill(func() { word(l) })
 		}
 	}
-	if ctl.shows(partStanding) {
-		d.runPill(c, t)
+	d.runPill(t.run)
+	d.requestPill(t.request)
+	if t.stage != "" {
+		d.pill(func() { word(t.stage) })
 	}
-	if ctl.shows(partRequest) && t.request != nil {
-		d.requestPill(c, t)
-	}
-	if stage && ctl.shows(partStage) && t.Stage != "" && !t.over() {
-		d.pill(c, "stage", func() { word(stageLabel(d.tx, t.Stage)) })
-	}
-	if ctl.shows(partProject) && t.Project != nil {
-		d.pill(c, "project", func() {
-			d.monogram(c, t.Project.Name, 13)
-			if !tight {
-				word(t.Project.Name)
+	if t.project != "" {
+		d.pill(func() {
+			d.monogram(t.project, 13)
+			if !t.tight {
+				word(t.project)
 			}
-		}).Tooltip(t.Project.Name)
+		}).Tooltip(t.project)
 	}
 }
 
-// requestPill is the pull or merge request of a task with the state of its
-// checks, or that it was merged.
-func (d *pen) requestPill(c *ui.Context, t *task) {
-	l := *t.request
-	d.pill(c, "request", func() {
-		kit.WSPullRequestIcon.DrawView(c, 11, d.tones.Secondary, 0, true).Shrink(0)
-		d.line(c, requestNumber(l), kit.FontCaption, kit.WeightMedium, d.tones.Secondary).FontFeatures("tnum")
-		if l.State == agentproto.SeenMerged {
-			d.line(c, d.tx.IssueRequestMerged(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
+// requestLook is how the pull or merge request of a task shows.
+type requestLook struct {
+	number, title string
+	merged        bool
+	checks        string
+}
+
+// requestPill is the request of a task with the state of its checks, or that it
+// was merged.
+func (d *pen) requestPill(r requestLook) {
+	if r.number == "" {
+		return
+	}
+	d.pill(func() {
+		kit.WSPullRequestIcon.DrawView(11, d.tones.Secondary, 0, true).Style(stays)
+		d.line(r.number, kit.FontCaption, kit.WeightMedium, d.tones.Secondary).Style(digits)
+		if r.merged {
+			d.line(d.tx.IssueRequestMerged(), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary)
 			return
 		}
-		if col, ok := d.checksTone(l.Checks); ok {
-			kit.RenderStatusDot(c.Key("checks"), 6, col)
+		if col, ok := d.checksTone(r.checks); ok {
+			kit.RenderStatusDot(6, col)
 		}
-	}).Tooltip(l.Title)
+	}).Tooltip(r.title)
 }
 
-func (d *pen) checksTone(checks string) (ui.Color, bool) {
+func (d *pen) checksTone(checks string) (s.Color, bool) {
 	switch checks {
 	case agentproto.SeenPassed:
 		return d.p.Success, true
@@ -635,76 +780,93 @@ func (d *pen) checksTone(checks string) (ui.Color, bool) {
 	case agentproto.SeenPending:
 		return d.st.Pending, true
 	}
-	return ui.Color{}, false
+	return s.Color{}, false
 }
 
-// timeCell is the time since something last happened, or the day a task ended.
-func (d *pen) timeCell(c *ui.Context, t *task) {
+// timeCell has the time of a task at the end of its row.
+func (d *pen) timeCell(t rowLook) {
 	w := float32(34)
-	text, tone, weight := kit.FormatRelativeAge(d.tx, d.now, t.movedMs), d.side.Meta, kit.WeightRegular
-	switch {
-	case t.over():
-		w, text = 64, kit.ChatListTime(d.tx, endedMs(t), d.now)
-	case t.act == agentproto.IssueWorking:
+	if t.over {
+		w = 64
+	}
+	ui.Row().Style(s.Width(w), stays, s.Justify(s.End)).Children(func() { d.when(t, kit.FontCaption) })
+}
+
+// when is the time since something last happened to a task, or the day it ended.
+func (d *pen) when(t rowLook, size float32) ui.Element {
+	tone, weight := d.side.Meta, s.Weight(kit.WeightRegular)
+	if t.working {
 		tone, weight = d.st.Running, kit.WeightMedium
 	}
-	ui.Row(c.Key("time")).Width(w).Shrink(0).Justify(ui.End).Children(func() {
-		d.line(c, text, kit.FontCaption, weight, tone).FontFeatures("tnum")
-	})
+	return d.line(live.Of(func() string {
+		now := d.ctl.now()
+		switch t := d.ctl.known(d.tx, t.id); {
+		case t == nil:
+			return ""
+		case t.over():
+			return kit.ChatListTime(d.tx, endedMs(t), now)
+		default:
+			return kit.FormatRelativeAge(d.tx, now, t.movedMs)
+		}
+	}), size, weight, tone).Style(digits)
 }
 
 // small is a small button with a word in it.
-func (d *pen) small(c *ui.Context, key any, label string, filled bool) ui.Element {
+func (d *pen) small(key any, label string) ui.Element {
 	p := d.p
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(24)).Padding(0, 9).Radius(7).Center().Shrink(0).KeepFocus().Label(label)
-	switch {
-	case b.Pressed():
-		b.Background(p.Pressed)
-	case kit.TouchHover(c, b):
-		b.Background(p.Text.Alpha(.10))
-	case filled:
-		b.Background(p.Text.Alpha(.065))
-	}
-	return b.Children(func() { d.line(c, label, kit.FontCaption, kit.WeightMedium, p.Text) })
+	return ui.ButtonBase().Key(key).Style(s.Height(kit.TouchReach(24)), s.Padding(0, 9), s.Radius(7), centre, stays,
+		s.Background(p.Text.Alpha(.065)), kit.Hovered(s.Background(p.Text.Alpha(.10))), s.Pressed(s.Background(p.Pressed))).KeepFocus().Label(label).
+		Children(func() { d.line(label, kit.FontCaption, kit.WeightMedium, p.Text) })
 }
 
 // nothingHere stands in place of a list without tasks. While a search is still
 // asking, nobody knows.
-func (d *pen) nothingHere(c *ui.Context, find string, asking bool) {
-	ctl, st := d.ctl, &d.ctl.list
-	ui.Column(c.Key("issues-none")).FillWidth().Grow(1).Padding(0, 24, 80, 24).Center().Gap(10).Children(func() {
-		text := d.tx.IssuesNoneOpen()
+func (l *listing) nothingHere() {
+	st := &l.ctl.list
+	l.nothing(func() string {
 		switch {
-		case asking:
-			text = d.tx.IssuesSearching()
-		case find != "":
-			text = d.tx.IssuesNothingFound()
-		case len(ctl.prefs().Filters) > 0:
-			text = d.tx.IssuesNoneFit()
-		case st.tab == tabClosed:
-			text = d.tx.IssuesNoneClosed()
+		case l.shows().asking:
+			return l.tx.IssuesSearching()
+		case st.searching && st.find != "":
+			return l.tx.IssuesNothingFound()
 		}
-		d.line(c, text, kit.FontBody, kit.WeightRegular, d.tones.Secondary)
-		if len(ctl.prefs().Filters) > 0 {
-			d.small(c, "clear", d.tx.IssuesClearFilters(), true).OnClick(ctl.clearFilters)
-		}
+		return l.noneWord(st.tab)
+	})
+}
+
+// noneWord says that a tab has no tasks.
+func (d *pen) noneWord(at tab) string {
+	switch {
+	case len(d.ctl.prefs().Filters) > 0:
+		return d.tx.IssuesNoneFit()
+	case at == tabClosed:
+		return d.tx.IssuesNoneClosed()
+	}
+	return d.tx.IssuesNoneOpen()
+}
+
+func (d *pen) nothing(word func() string) {
+	ctl := d.ctl
+	ui.Column().Key("issues-none").Style(wide, s.Grow(1), s.Padding(0, 24, 80, 24), centre, s.Gap(10)).Children(func() {
+		d.line(live.Of(word), kit.FontBody, kit.WeightRegular, d.tones.Secondary)
+		live.Show(func() bool { return len(ctl.prefs().Filters) > 0 }, func() {
+			d.small("clear", d.tx.IssuesClearFilters()).OnClick(ctl.clearFilters)
+		})
 	})
 }
 
 // empty is the page before the first task.
-func (d *pen) empty(c *ui.Context) {
+func (d *pen) empty() {
 	p := d.p
-	ui.Column(c.Key("issues-empty")).FillWidth().Grow(1).Padding(0, 24, 80, 24).Center().Gap(12).Children(func() {
-		if d.ctl.issues().Loading() {
-			kit.RenderPixelOrbitSpinner(c, 20, d.th.Dark, p, d.still)
-			return
-		}
-		kit.RenderEmptyMark(c, p)
-		d.line(c, d.tx.IssuesEmptyTitle(), kit.FontTitle, kit.WeightStrong, p.Text).Margin(2, 0, 0, 0)
-		ui.Box(c.Key("text")).MaxWidth(380).Children(func() {
-			d.text(c, d.tx.IssuesEmptyText(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).LineHeight(1.6).TextAlign(ui.Center)
+	ui.Column().Key("issues-empty").Style(wide, s.Grow(1), s.Padding(0, 24, 80, 24), centre, s.Gap(12)).Children(func() {
+		live.Show(d.ctl.issues().Loading, func() { kit.RenderPixelOrbitSpinner(20, d.th.Dark, p, d.still) }, func() {
+			kit.RenderEmptyMark(p)
+			d.line(d.tx.IssuesEmptyTitle(), kit.FontTitle, kit.WeightStrong, p.Text).Style(s.Margin(2, 0, 0, 0))
+			ui.Box().Style(s.MaxWidth(380)).Children(func() {
+				d.text(d.tx.IssuesEmptyText(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).Style(s.LineHeight(1.6), s.TextAlign(s.Center))
+			})
+			d.solid("new", d.tx.IssuesNew(), 30, kit.FontBody, true).Style(s.Margin(4, 0, 0, 0)).OnClick(func() { d.ctl.newTask(agentproto.IssueOpen{}) })
+			d.text(d.tx.IssuesEmptyHint(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(s.TextAlign(s.Center))
 		})
-		d.solid(c, "new", d.tx.IssuesNew(), 30, kit.FontBody, true).Margin(4, 0, 0, 0).OnClick(func() { d.ctl.newTask(agentproto.IssueOpen{}) })
-		d.text(c, d.tx.IssuesEmptyHint(), kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).TextAlign(ui.Center)
 	})
 }

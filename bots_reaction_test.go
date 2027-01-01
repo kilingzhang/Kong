@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/egoist/mygo/ui"
 	"slices"
 	"testing"
 
@@ -120,11 +121,11 @@ func TestBotChatTakesReactions(t *testing.T) {
 					if !ok {
 						t.Fatalf("%q does not show", message)
 					}
-					s.tt.Move(at.X+at.W/2, at.Y+at.H/2)
+					s.tt.MoveTo(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 					s.tt.Frame()
 					var button *struct{ x, y, off float32 }
 					for _, info := range s.tt.AccessAll() {
-						if b := info.Bounds; info.Name == s.a.msg().BotsReact() {
+						if b := info.Bounds; info.Name == s.a.tx().BotsReact() {
 							off := max(b.Y+b.H/2-at.Y-at.H/2, at.Y+at.H/2-b.Y-b.H/2)
 							if button == nil || off < button.off {
 								button = &struct{ x, y, off float32 }{b.X + b.W/2, b.Y + b.H/2, off}
@@ -134,13 +135,13 @@ func TestBotChatTakesReactions(t *testing.T) {
 					if button == nil {
 						t.Fatal("no button for emoji next to the message")
 					}
-					s.tt.ClickAt(button.x, button.y)
+					s.tt.ClickAt(ui.Point{X: button.x, Y: button.y})
 				}
 				for range 30 {
 					s.tt.Frame()
 				}
 				s.shot(t, "26-pick-"+name)
-				if err := s.tt.Click(s.a.msg().BotsReactionAdd(emoji)); err != nil {
+				if err := s.tt.Click(s.a.tx().BotsReactionAdd(emoji)); err != nil {
 					t.Fatalf("%v: %q", err, s.tt.Texts())
 				}
 				for range 30 {
@@ -154,7 +155,7 @@ func TestBotChatTakesReactions(t *testing.T) {
 			if count("🎉") != 1 || count("👍") != 1 {
 				t.Fatalf("the emoji do not show: %q", s.tt.Texts())
 			}
-			if err := s.tt.Click(s.a.msg().BotsReactionRemove("🎉")); err != nil {
+			if err := s.tt.Click(s.a.tx().BotsReactionRemove("🎉")); err != nil {
 				t.Fatal(err)
 			}
 			s.tt.Frame()

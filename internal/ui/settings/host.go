@@ -2,9 +2,9 @@ package settings
 
 import (
 	"context"
-	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -15,55 +15,12 @@ import (
 	"kong/locales"
 )
 
-// ContextActionItem describes a lazy context menu or action sheet item
-// triggered from a settings row (such as Archive thread actions).
-type ContextActionItem struct {
-	Label       string
-	Icon        *kit.IconRef
-	Destructive bool
-	Separator   bool
-	Checked     bool
-	Disabled    bool
-	Run         func()
-}
-
-// AdaptiveDialogPanelOpts configures adaptive confirmation dialogs and sheets.
-type AdaptiveDialogPanelOpts struct {
-	Sheet         bool
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-}
-
-// AdaptiveSheetGestureOpts binds swipe-to-dismiss gestures on adaptive sheets.
-type AdaptiveSheetGestureOpts struct {
-	Key              string
-	Sheet            bool
-	Open             *bool
-	OnDismiss        func()
-	BaseAlpha        float32
-	BorderColor      ui.Color
-	DragHeaderHeight float32
-	TrackUnderlay    bool
-}
-
-// ProjectMonogramOpts renders a project avatar monogram badge.
-type ProjectMonogramOpts struct {
-	Dark    bool
-	Palette kit.Palette
-	Name    string
-	Size    float32
-	Radius  float32
-}
-
 // ScheduleIssueField is the task of a schedule being edited. ProjectID is the
 // one the app uses.
 type ScheduleIssueField struct {
-	Issue     *agentproto.ScheduledIssue
+	Issue     func() *agentproto.ScheduledIssue
 	ProjectID string
-	Disabled  bool
+	Disabled  func() bool
 	Set       func(*agentproto.ScheduledIssue)
 }
 
@@ -71,27 +28,28 @@ type ScheduleIssueField struct {
 // computer that keeps the schedule, and ProjectID its project as the app names
 // it, whose computer keeps the runs.
 type ScheduleFlowField struct {
-	Flow              *agentproto.ScheduledFlow
-	KeptOn, ProjectID string
-	Disabled          bool
-	Set               func(*agentproto.ScheduledFlow)
+	Flow      func() *agentproto.ScheduledFlow
+	ProjectID string
+	KeptOn    func() string
+	Disabled  func() bool
+	Set       func(*agentproto.ScheduledFlow)
 }
 
 // ScheduleFlowRun is where a run of a Workflow that a schedule started stands:
 // how it goes, and the node it is at or the end it came to.
 type ScheduleFlowRun struct {
 	State, At string
-	Tone      ui.Color
+	Tone      s.Color
 	Mark      func()
 }
 
 // TerminalPreviewTheme carries resolved terminal colors and font metrics
 // needed by the terminal settings live preview card.
 type TerminalPreviewTheme struct {
-	Background  ui.Color
-	Foreground  ui.Color
-	Cursor      ui.Color
-	Palette     [16]ui.Color
+	Background  s.Color
+	Foreground  s.Color
+	Cursor      s.Color
+	Palette     [16]s.Color
 	Transparent bool
 	ShellDark   bool
 	FontFamily  string
@@ -99,57 +57,31 @@ type TerminalPreviewTheme struct {
 	LineHeight  float32
 }
 
-// ModelEffortPickerState points to caller-owned popover state shared with
-// the host's Model·Effort·Agent popover renderer.
-type ModelEffortPickerState struct {
-	Open           *bool
-	ListOpen       *bool
-	Query          *string
-	Scope          *string
-	FavOnly        *bool
-	Expanded       *bool
-	OpenedAt       *time.Time
-	StageChangedAt *time.Time
+// ModelChoice is a model with how it runs. Own tells that the user chose more
+// than the model itself.
+type ModelChoice struct {
+	Engine, Model, Effort string
+	Fast, Own             bool
 }
 
-// ModelEffortPopoverOpts configures a shared Model·Effort popover hosted by the app.
+// ModelEffortPopoverOpts is the popover for a model and its effort, which the
+// app shows below a button while Picker is open.
 type ModelEffortPopoverOpts struct {
-	KeyID                    string
-	AttachFrom               ui.Anchor
-	AttachTo                 ui.Anchor
-	ServerID                 string
-	Engine                   string
-	CanSwitchEngine          bool
-	Model                    string
-	ShownEffort              string
-	FastMode                 bool
-	ContextWindow            string
-	AlwaysThinking           *bool
-	Ultracode                bool
-	ProviderInstanceID       string
-	HasOverride              bool
-	State                    ModelEffortPickerState
-	EffortOptionsFn          func(engine, model string) []kit.SelectOption
-	RecEffortFn              func(engine, model string) string
-	SupportsFastFn           func(engine, model string) bool
-	ModelDisplayFn           func(engine, model string) string
-	OnSelectModel            func(engine, model string, closePopover bool)
-	OnSelectEffort           func(effort string)
-	OnToggleFast             func(nextFast bool)
-	OnToggleContextWindow    func(next string)
-	OnToggleAlwaysThinking   func(next *bool)
-	OnToggleUltracode        func(next bool)
-	OnSelectProviderInstance func(instID string)
-	OnReset                  func()
+	KeyID, ServerID string
+	Picker          *kit.ModelPickerUI
+	Now             func() ModelChoice
+
+	OnSelectModel  func(engine, model string, closePopover bool)
+	OnSelectEffort func(effort string)
+	OnToggleFast   func(fast bool)
+	OnReset        func()
 }
 
-// SandboxSelectOpts configures an inline runtime-mode selector.
+// SandboxSelectOpts is a button that chooses what an agent may do.
 type SandboxSelectOpts struct {
-	ServerID  string
-	Engine    string
-	Cwd       string
-	Selected  *string
-	Effective string
+	ServerID, Cwd string
+	Engine        func() string
+	Selected      *string
 }
 
 // ScheduledTasksServerSnapshot is the client-side snapshot of scheduled tasks for one server.
@@ -212,36 +144,21 @@ type Host interface {
 	FollowUpBehavior() string
 	AppVersion() string
 	PlatformDesktop() bool
-	UsesTouchUI(c *ui.Context) bool
 	Viewport() kit.ViewportProfile
-	EnsureViewport(c *ui.Context) kit.ViewportProfile
-	TouchControlSize(c *ui.Context, base float32) float32
-	MotionDisabled(c *ui.Context) bool
-	PillMotionDisabled(c *ui.Context) bool
-	GestureNavAnim(c *ui.Context) ui.Animation
-	ScrollGlideAnim() ui.Animation
-	TouchHapticSelection(c *ui.Context)
-	TouchHapticLight(c *ui.Context)
-	EffectiveLocale(c *ui.Context) string
-	Msg() locales.Messages
-	Tx(c *ui.Context) locales.Messages
+	EffectiveLocale() string
+	Tx() locales.Messages
 	PaletteFor(dark bool) kit.Palette
-	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
+	WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics)
 
-	RegisterShortcuts(c *ui.Context)
+	RegisterShortcuts()
 	ShortcutSettingsDidNavigate()
 	CancelShortcutRecording()
 	SyncShortcutsMenu()
-	ShortcutConfigurationMenu(c *ui.Context)
-
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, pad float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
+	ShortcutConfigurationMenu()
 
 	InvalidateAllWindows()
 	InvalidateSettingsWindow()
 	PostHubUIUpdate(fn func())
-	RefreshMain()
 	MarkVisibleActiveSessionRead()
 	OpenSettings()
 	CloseSettingsWindow()
@@ -261,12 +178,11 @@ type Host interface {
 	// SetBotAlertsOff stops or resumes the alerts of every bot on this phone.
 	SetBotAlertsOff(off bool)
 	BindActivePaneToSession(sessionID string)
-	BackOffset() *ui.Point
 	QueueToast(kind, title, body string)
 	OpenInternalBrowserURL(serverID, rawURL string)
 
-	RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool)
-	RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette)
+	RenderSettingsOverlaysExtra(p kit.Palette, inWindow bool)
+	RenderStandaloneChromeOverlays(t *ui.Theme, p kit.Palette)
 	SettingsErrorText(tx locales.Messages) string
 	ClearSettingsError()
 
@@ -279,38 +195,38 @@ type Host interface {
 	TargetSupportsCreationMode(serverID string) bool
 
 	// Remaining external domain section & integration hooks
-	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
+	RenderDevicesCategory(p kit.Palette, card s.Color, subpage string)
 	// DevicesPageTitle names a device's page or one of its pages.
 	DevicesPageTitle(tx locales.Messages, subpage string) string
 	// ReachableDevices lists the devices whose settings can be opened, this
 	// device first.
-	ReachableDevices(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary
+	ReachableDevices(tx locales.Messages, p kit.Palette) []kit.DeviceSummary
 	DiscoverRemoteHostsAsync()
 	EnsureRemoteHostStatus(force bool)
 	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())
 	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
 	ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings)
 
-	RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderPendingCrashBanner(c *ui.Context, p kit.Palette)
-	RenderLogsSummaryRows(c *ui.Context, p kit.Palette)
-	RenderUpdatesSubpage(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Color, first bool)
+	RenderCreationSettings(p kit.Palette, card s.Color)
+	RenderCreationWorkshopSubpage(p kit.Palette, card s.Color)
+	RenderSystemDebugAdvancedSection(p kit.Palette, card s.Color)
+	RenderPendingCrashBanner(p kit.Palette)
+	RenderLogsSummaryRows(p kit.Palette)
+	RenderUpdatesSubpage(p kit.Palette, card s.Color)
+	RenderUpdatesSettingsCard(p kit.Palette, card s.Color, first bool)
 	UpdateStatusDetail(tx locales.Messages) string
 	UpdatePhase() (isActive, isChecking bool)
 	CheckForUpdatesInteractive()
 	UpdateAutomationOptions(tx locales.Messages) []kit.SelectOption
-	RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color)
+	RenderShortcutSettings(p kit.Palette, card s.Color)
+	RenderTranslationSettingsMainCard(p kit.Palette, card s.Color)
+	RenderTranslationSettingsAdvancedCard(p kit.Palette, card s.Color)
 	EnsureTranslationSettingsDrafts(target string)
 	TranslationPluginEnabled(serverID string) bool
-	RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
-	RenderMobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
-	RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette)
-	RenderTranslationSummaryRow(c *ui.Context, p kit.Palette)
+	RenderMobileDevicesMainSection(p kit.Palette, card s.Color, first bool)
+	RenderMobileDeviceSourcesSection(p kit.Palette, card s.Color, first bool)
+	RenderMobileDevicesSummaryRow(p kit.Palette)
+	RenderTranslationSummaryRow(p kit.Palette)
 
 	// Typography, language, sync & reset
 	SetLanguage(lang string)
@@ -327,7 +243,6 @@ type Host interface {
 	RefreshAgentArchivePolicyAsync()
 	RefreshAgentExperimentalStatusAsync()
 	EnsureNodeConfigLoadedAsync(serverID string, force bool)
-	PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig)
 	MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig))
 	MutateNodeConfigWithCallback(serverID string, mutate func(*kongproto.NodeConfig), onDone func(kongproto.NodeConfig, error))
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
@@ -347,7 +262,7 @@ type Host interface {
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
 	SaveTerminalNodeShell(serverID, shellMode, customShell string)
 	TargetNodeOS(serverID string) string
-	TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme
+	TerminalPreviewTheme(tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme
 
 	// Themes
 	SortedThemesForAppearance(dark bool) []prefs.AppTheme
@@ -355,12 +270,12 @@ type Host interface {
 	SelectTheme(t prefs.AppTheme)
 	DeleteTheme(id string)
 	ImportThemeFile() (prefs.AppTheme, bool)
-	OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window
+	OpenThemeEditorWindow(view func(), onClosed func(w *mygo.Window)) *mygo.Window
 
 	// Shared Model·Effort popover
-	AgentChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary ui.Color)
-	RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts ModelEffortPopoverOpts)
-	RenderSandboxSelect(c *ui.Context, key string, opts SandboxSelectOpts) ui.Element
+	AgentChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary s.Color)
+	RenderModelEffortPopover(anchor ui.Element, opts ModelEffortPopoverOpts)
+	RenderSandboxSelect(key string, opts SandboxSelectOpts) ui.Element
 	EnsureScheduledTaskModelCatalogsAsync(serverID string)
 	// LeaveSettings puts Settings away for what a link shows in the main window.
 	LeaveSettings()
@@ -390,13 +305,13 @@ type Host interface {
 	DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error))
 
 	// The task that the runs of a schedule work on (docs/specs/tasks.md 8).
-	RenderScheduleIssueField(c *ui.Context, t *ui.Theme, p kit.Palette, f ScheduleIssueField)
-	RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.Palette, ref agentproto.IssueRef)
-	RenderScheduleFlowField(c *ui.Context, t *ui.Theme, p kit.Palette, f ScheduleFlowField)
+	RenderScheduleIssueField(t *ui.Theme, p kit.Palette, f ScheduleIssueField)
+	RenderScheduleIssueTag(t *ui.Theme, p kit.Palette, ref agentproto.IssueRef)
+	RenderScheduleFlowField(t *ui.Theme, p kit.Palette, f ScheduleFlowField)
 	// RenderScheduleFlowTag draws the Workflow of a schedule of projectID.
-	RenderScheduleFlowTag(c *ui.Context, t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow)
+	RenderScheduleFlowTag(t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow)
 	// ScheduleFlowRun tells where a run stands, if the app knows it.
-	ScheduleFlowRun(c *ui.Context, t *ui.Theme, p kit.Palette, id string) (ScheduleFlowRun, bool)
+	ScheduleFlowRun(t *ui.Theme, p kit.Palette, id string) (ScheduleFlowRun, bool)
 	OpenFlowRun(id string)
 
 	// CLI Runtimes & Kong CLI
@@ -406,11 +321,11 @@ type Host interface {
 
 	// Notifications
 	NotificationPermission() (state, problem string, err error)
-	RunNotificationPermissionAction(c *ui.Context)
+	RunNotificationPermissionAction()
 	NotificationPreferencesChanged()
-	PreviewNotificationSound(c *ui.Context, n *prefs.NotificationPreferences, name string)
+	PreviewNotificationSound(n *prefs.NotificationPreferences, name string)
 	SetNotificationPositionPreview(pos int, previewTitle, label string)
-	RenderNotificationStatusGlyph(c *ui.Context, p kit.Palette, statusName string)
+	RenderNotificationStatusGlyph(p kit.Palette, statusName string)
 
 	// System Permissions
 	SystemPermissionsForTarget(targetServerID string) SystemPermissionsSnapshot
@@ -426,13 +341,11 @@ type Host interface {
 	ArchivedSessionsIndex() (rev uint64, archived []agentproto.Session, projCount int)
 	FindProject(projectID string) (agentproto.Project, bool)
 	FindSessionAny(sessionID string) (agentproto.Session, bool)
-	ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string
 	ServerLabel(serverID string) string
 	SessionCopyID(sess agentproto.Session) string
-	AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []ContextActionItem)
-	// AttachMenuButtonLazy has a button open such a menu.
-	AttachMenuButtonLazy(c *ui.Context, p kit.Palette, button ui.Element, key, title string, build func() []ContextActionItem)
-	RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts)
+	AttachAdaptiveContextMenuLazy(p kit.Palette, target ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	// AttachAdaptiveMenuButtonLazy has a button open such a menu.
+	AttachAdaptiveMenuButtonLazy(p kit.Palette, button ui.Element, key, title string, build func() []kit.ActionSheetItem)
 	ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string)
 	UnarchiveSessions(ids []string)
 	OpenArchivedSession(sessionID string, afterDone func())

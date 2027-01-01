@@ -34,12 +34,12 @@ type shortcutsHost struct {
 	a *app
 }
 
-func (h *shortcutsHost) Prefs() *prefs.Preferences            { return &h.a.prefs }
-func (h *shortcutsHost) Messages() locales.Messages           { return h.a.msg() }
-func (h *shortcutsHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *shortcutsHost) PreferencesChanged()                  { h.a.preferencesChanged() }
-func (h *shortcutsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
-	return h.a.applyTheme(c)
+func (h *shortcutsHost) Prefs() *prefs.Preferences { return &h.a.prefs }
+func (h *shortcutsHost) Tx() locales.Messages      { return h.a.tx() }
+func (h *shortcutsHost) EffectiveLocale() string   { return h.a.currentLocale() }
+func (h *shortcutsHost) PreferencesChanged()       { h.a.preferencesChanged() }
+func (h *shortcutsHost) WindowTheme() (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	return h.a.currentTheme()
 }
 func (h *shortcutsHost) MainWindow() *mygo.Window { return h.a.win }
 func (h *shortcutsHost) IsAuxiliaryWindow(target *mygo.Window) bool {
@@ -104,8 +104,8 @@ func (h *shortcutsHost) ShowTasks()             { h.a.showTasks("") }
 func (h *shortcutsHost) TaskAtHand() bool {
 	return h.a.wsCtrl().EnsureLayout().InTasks() && h.a.issuesUI().AtHand()
 }
-func (h *shortcutsHost) CopyTaskName() bool          { return h.a.issuesUI().CopyName(h.a.msg()) }
-func (h *shortcutsHost) DeleteTask() bool            { return h.a.issuesUI().Delete(h.a.msg()) }
+func (h *shortcutsHost) CopyTaskName() bool          { return h.a.issuesUI().CopyName(h.a.tx()) }
+func (h *shortcutsHost) DeleteTask() bool            { return h.a.issuesUI().Delete(h.a.tx()) }
 func (h *shortcutsHost) ToggleQuickPalette(cmd bool) { h.a.sidebarUI().ToggleQuickPalette(cmd) }
 func (h *shortcutsHost) ToggleScreensaver()          { h.a.shell().ToggleScreensaver() }
 func (h *shortcutsHost) ToggleLayoutGuides()         { h.a.shell().ToggleLayoutGuides() }
@@ -156,18 +156,19 @@ func (h *shortcutsHost) FocusedBlockID() string {
 	}
 	return ""
 }
-func (h *shortcutsHost) BindConfigurationMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []shortcutsui.MenuActionItem) {
-	sheetItems := make([]kit.ActionSheetItem, len(items))
-	for i, it := range items {
-		sheetItems[i] = kit.ActionSheetItem{
-			Label: it.Label, Icon: it.Icon, Destructive: it.Destructive, Run: it.Run,
+func (h *shortcutsHost) BindConfigurationMenuButton(p kit.Palette, btn ui.Element, key, title string, items []shortcutsui.MenuActionItem) {
+	list := func() []kit.ActionSheetItem {
+		var out []kit.ActionSheetItem
+		for _, it := range items {
+			out = append(out, kit.ActionSheetItem{Label: it.Label, Icon: it.Icon, Destructive: it.Destructive, Run: it.Run})
 		}
+		return out
 	}
-	if kit.IsPhoneWorkspace(c) && h.a.wsCtrl().UseTouchUI(c) {
-		h.a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, key, title, sheetItems)
+	if kit.IsPhoneWorkspace() && kit.UsesTouchControls() {
+		h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, key, title, list)
 		return
 	}
-	btn.PopoverMenuButton(func(m *ui.Menu) { workspace.PopulateUIMenuFromActions(m, sheetItems) })
+	btn.PopoverMenuButton(func(m *ui.Menu) { workspace.PopulateUIMenuFromActions(m, list()) }, kit.MenuLook())
 }
 
 func (h *shortcutsHost) TabNew() bool {

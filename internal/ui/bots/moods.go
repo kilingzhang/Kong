@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,6 +19,7 @@ const (
 	endedFor     = 2400 * time.Millisecond // how its turn ended
 	pattedFor    = 2200 * time.Millisecond
 	saidLookGap  = time.Second // between two looks at a growing answer
+	typingGap    = time.Second // between two times that typing keeps it moving
 	settlesAfter = 75 * time.Second
 	// movesFor is how long a figure at rest moves after something happened.
 	// Then it draws nothing until the next time.
@@ -162,10 +164,11 @@ func (st *moodState) acts(e agentchat.BotEntry, n kit.BotNow, now time.Time) (pi
 	return pixelart.BotRelaxed, 0
 }
 
-// Face is a bot's character as every part of the app shows it. What goes on
-// comes first, then how tired it is, then its mood.
-func (ctl *Controller) Face(c *ui.Context, e agentchat.BotEntry) kit.BotFace {
-	f := kit.BotFace{BotAvatar: e.Avatar, Picture: ctl.host.Bots().Picture(e), ID: e.ID, Still: kit.MotionDisabled(ctl.host.Motion(), c)}
+// watch takes in what goes on with a bot, for Face to tell, as state changes
+// and once what its face shows has had its time. It runs in a live.Sync of
+// whatever shows that face.
+func (ctl *Controller) watch(e agentchat.BotEntry) {
+	c := ui.Current()
 	now, n, st := c.Now(), ctl.host.BotNow(e.ChatSessionID), ctl.moodOf(e)
 	if st.changedAt.IsZero() {
 		st.changedAt = now
@@ -173,15 +176,29 @@ func (ctl *Controller) Face(c *ui.Context, e agentchat.BotEntry) kit.BotFace {
 	st.follow(e, n, now)
 	mood, holds := st.acts(e, n, now)
 	if holds > 0 {
-		c.After(holds)
+		live.Again(holds)
 	}
 	settled := st.face == pixelart.BotAtRest && mood == pixelart.BotRelaxed
-	if active := c.WindowActive(); mood != st.face && !settled || active && !st.active || n.Typing || st.movedAt.IsZero() {
+	active := c.WindowActive().Get()
+	listens := n.Typing && now.Sub(st.movedAt) >= typingGap
+	if mood != st.face && !settled || active && !st.active || listens || st.movedAt.IsZero() {
 		st.movedAt = now
 	}
-	st.face, st.active = mood, c.WindowActive()
-	f.Mood, f.Since = mood, st.doneAt
-	switch mood {
+	st.face, st.active = mood, active
+}
+
+// Face is a bot's character as every part of the app shows it, as far as watch
+// has taken things in. What goes on comes first, then how tired it is, then its
+// mood.
+func (ctl *Controller) Face(e agentchat.BotEntry) kit.BotFace {
+	f := kit.BotFace{BotAvatar: e.Avatar, Picture: ctl.host.Bots().Picture(e), ID: e.ID}
+	st := ctl.moods[pageKey(e)]
+	if st == nil {
+		f.Mood = kit.BotMoodOf(e.BotView, e.Offline)
+		return f
+	}
+	f.Mood, f.Since = st.face, st.doneAt
+	switch f.Mood {
 	case pixelart.BotThinking, pixelart.BotWorking, pixelart.BotSpeaking, pixelart.BotNeedsYou, pixelart.BotDone, pixelart.BotAsleep:
 	default:
 		f.RestAt = st.movedAt.Add(movesFor)
@@ -189,12 +206,20 @@ func (ctl *Controller) Face(c *ui.Context, e agentchat.BotEntry) kit.BotFace {
 	return f
 }
 
+// ShowFace has show make the character of the bot that now tells, and make it
+// anew once it acts out something else.
+func (ctl *Controller) ShowFace(now func() agentchat.BotEntry, show func(kit.BotFace)) {
+	live.Sync(func() { ctl.watch(now()) })
+	live.From(func() kit.BotFace { return ctl.Face(now()) }, show)
+}
+
 // Pat is a double tap on a bot's face: a line in the chat, a shy moment, and
 // it looks after the user.
-func (ctl *Controller) Pat(c *ui.Context, e agentchat.BotEntry) {
+func (ctl *Controller) Pat(e agentchat.BotEntry) {
+	now := ui.Current().Now()
 	ctl.moodOf(e).linger = pixelart.BotAtRest
-	ctl.moodOf(e).show(pixelart.BotShy, c.Now(), pattedFor)
-	ctl.host.Bots().PatAsync(e.ServerID, e.ID, c.Now(), func(err error) { ctl.toastError(e.Name, err) })
+	ctl.moodOf(e).show(pixelart.BotShy, now, pattedFor)
+	ctl.host.Bots().PatAsync(e.ServerID, e.ID, now, func(err error) { ctl.toastError(e.Name, err) })
 }
 
 // statusLine is the line under a Bot's name in the list: what it does, or the

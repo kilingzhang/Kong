@@ -5,10 +5,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
+
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -95,7 +97,6 @@ func (s *Controller) saveSystemOneConfig(target string, enabledOverride *bool, t
 		parsed, err := strconv.Atoi(rawTimeout)
 		if err != nil {
 			st.ErrText = err.Error()
-			s.host.InvalidateAllWindows()
 			return
 		}
 		timeoutMs = parsed
@@ -159,8 +160,6 @@ func (s *Controller) testSystemOneAsync(target string, tx locales.Messages) {
 		Token:     strings.TrimSpace(st.Token),
 		TimeoutMs: timeoutMs,
 	}
-	s.host.InvalidateAllWindows()
-
 	go func() {
 		ctx := context.Background()
 		var out kongrpc.SystemOneTestOutput
@@ -184,103 +183,50 @@ func (s *Controller) testSystemOneAsync(target string, tx locales.Messages) {
 	}()
 }
 
-func (s *Controller) systemOneSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	target := s.EffectiveSettingsTarget()
-	nc, _ := s.host.NodeConfigFor(target)
-	online := s.host.HasControlBackendFor(target)
-	s.syncSystemOneDraft(target, nc)
-
+func (s *page) systemOneSubpage(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
 	st := &s.AIProviders.SystemOne
-	sys := nc.AI.SystemOne
+	live.Sync(func() { s.syncSystemOneDraft(s.target, s.nodeConfig()) })
+	off := live.Of(func() bool { return !s.host.HasControlBackendFor(s.target) })
+	field := func(key, label, hint string, width float32, value *string) {
+		kit.SettingsRule(p)
+		kit.SettingsRow(p, label, "", func() {
+			kit.SettingsTextField(key, live.Field(func() *string { return value }), label, hint, width).OnChange(func() { st.ErrText = "" }).Disabled(off)
+		})
+	}
 
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.SystemOneEnabledLabel(), tx.SystemOneEnabledDesc(), func() {
-			enabledVal := sys.Enabled
-			kit.SettingsSwitchKeyed(c.Key("systemone-enabled-sw"), &enabledVal).
-				Label(tx.SystemOneEnabledLabel()).
-				Disabled(!online).
-				OnChange(func() {
-					v := enabledVal
-					s.saveSystemOneConfig(target, &v, nil, false)
-				})
+	kit.SettingsCard(card, func() {
+		kit.SettingsRow(p, tx.SystemOneEnabledLabel(), tx.SystemOneEnabledDesc(), func() {
+			toggle("systemone-enabled-sw", tx.SystemOneEnabledLabel(), func() bool { return s.nodeConfig().AI.SystemOne.Enabled }, func(on bool) {
+				s.saveSystemOneConfig(s.target, &on, nil, false)
+			}).Disabled(off)
 		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.SystemOneEndpointLabel(), "", func() {
-			kit.SettingsTextField(c, "systemone-endpoint-in", &st.Endpoint, tx.SystemOneEndpointLabel(), kongproto.DefaultSystemOneURL, 260).
-				Disabled(!online).
-				OnChange(func() { st.ErrText = "" })
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.SystemOneModelLabel(), "", func() {
-			kit.SettingsTextField(c, "systemone-model-in", &st.Model, tx.SystemOneModelLabel(), kongproto.DefaultSystemOneModel, 220).
-				Disabled(!online).
-				OnChange(func() { st.ErrText = "" })
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.SystemOneTimeoutLabel(), "", func() {
-			kit.SettingsTextField(c, "systemone-timeout-in", &st.Timeout, tx.SystemOneTimeoutLabel(), "1800", 120).
-				Disabled(!online).
-				OnChange(func() { st.ErrText = "" })
-		})
-		kit.SettingsRule(c, p)
-		s.renderSystemOneTokenRow(c, p, tx, target, sys.HasToken, online)
-		kit.SettingsRule(c, p)
-		ui.Column(c.Key("systemone-actions")).FillWidth().Padding(9, 0, 7, 0).Gap(6).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				kit.SettingsPrimaryButton(c, "systemone-save-btn", p, tx.AiProvidersSaveAction()).
-					Disabled(!online).
-					OnClick(func() { s.saveSystemOneConfig(target, nil, nil, false) })
-				testLabel := tx.AiProvidersTestAction()
-				if st.TestBusy {
-					testLabel = tx.AiProvidersTestingAction()
+		field("systemone-endpoint-in", tx.SystemOneEndpointLabel(), kongproto.DefaultSystemOneURL, 260, &st.Endpoint)
+		field("systemone-model-in", tx.SystemOneModelLabel(), kongproto.DefaultSystemOneModel, 220, &st.Model)
+		field("systemone-timeout-in", tx.SystemOneTimeoutLabel(), "1800", 120, &st.Timeout)
+		kit.SettingsRule(p)
+		secretRow{
+			key: "systemone-token", label: tx.SystemOneTokenLabel(), hint: "magpie", width: 180, value: &st.Token, off: off,
+			kept: func() bool { return s.nodeConfig().AI.SystemOne.HasToken },
+			clear: func() {
+				none := ""
+				s.saveSystemOneConfig(s.target, nil, &none, true)
+			},
+		}.show(p, tx)
+		kit.SettingsRule(p)
+		serviceActions{
+			key: "systemone", off: off, noTest: off,
+			testing: func() bool { return st.TestBusy },
+			said: func() (string, bool) {
+				if !st.TestHasRun {
+					return "", false
 				}
-				kit.SettingsButton(c, "systemone-test-btn", p, testLabel).
-					Disabled(st.TestBusy || !online).
-					OnClick(func() { s.testSystemOneAsync(target, tx) })
-				if st.TestHasRun && st.TestMsg != "" && !st.TestBusy {
-					col := p.Danger
-					if st.TestOK {
-						col = p.Accent
-					}
-					ui.Text(c, st.TestMsg).FontSize(kit.FontLabel).TextColor(col).Selectable()
-				}
-			})
-			if st.ErrText != "" {
-				ui.Text(c, st.ErrText).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-			}
-		})
+				return st.TestMsg, st.TestOK
+			},
+			problem: func() string { return st.ErrText },
+			save:    func() { s.saveSystemOneConfig(s.target, nil, nil, false) },
+			test:    func() { s.testSystemOneAsync(s.target, tx) },
+		}.show(p, tx)
 	})
-	kit.SettingsFootnote(c, p, tx.SystemOneFootnote())
-}
-
-func (s *Controller) renderSystemOneTokenRow(c *ui.Context, p kit.Palette, tx locales.Messages, target string, hasToken, online bool) {
-	st := &s.AIProviders.SystemOne
-	ui.Row(c.Key("systemone-token-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Row(c).Grow(1).MinWidth(140).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.SystemOneTokenLabel()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
-			if hasToken {
-				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
-				})
-			}
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			placeholder := "magpie"
-			if hasToken {
-				placeholder = "••••••••"
-			}
-			kit.SettingsTextField(c, "systemone-token-in", &st.Token, tx.SystemOneTokenLabel(), placeholder, 180).
-				Disabled(!online).
-				Password()
-			if hasToken {
-				kit.SettingsButton(c, "systemone-token-clear", p, tx.AiProvidersAPIKeyClear()).
-					Disabled(!online).
-					OnClick(func() {
-						empty := ""
-						s.saveSystemOneConfig(target, nil, &empty, true)
-					})
-			}
-		})
-	})
+	kit.SettingsFootnote(p, tx.SystemOneFootnote())
 }

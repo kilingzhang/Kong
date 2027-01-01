@@ -3,15 +3,16 @@ package toolcards
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // ReadLine is one parsed source line from a file-read command output.
@@ -77,17 +78,13 @@ func ParseReadLines(rawLines []string) ([]ReadLine, bool) {
 }
 
 // ReadActionMeta extracts the path, display relative path, and detected language for a read step.
-func ReadActionMeta(projectRoot string, item *Item, act *agentproto.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
+func ReadActionMeta(projectRoot string, item Item, act *agentproto.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
 	fallbackName := ""
 	if act != nil {
 		rawPath = strings.TrimSpace(act.Path)
 		fallbackName = strings.TrimSpace(act.Name)
 	}
-	cmd := ""
-	if item != nil {
-		cmd = strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	}
-	rel = kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), fallbackName, firstSingleLine(cmd))
+	rel = kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), fallbackName, firstSingleLine(agentproto.UnwrapShellCommand(item.Command)))
 	lang = editor.LanguageFor(kit.RemotePathBase(kit.FirstNonEmptyString(rawPath, rel)))
 	if lang != nil {
 		langName = lang.Name
@@ -95,288 +92,119 @@ func ReadActionMeta(projectRoot string, item *Item, act *agentproto.CommandActio
 	return rawPath, rel, langName, lang
 }
 
-func (ctrl *Controller) prepareReadCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	t, p, tones, tx, blockID, sv, projectRoot, item, act :=
-		args.t, args.p, args.tones, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct
-	itemKey := cardItemKey(item)
-	rawPath, rel, _, lang := ctrl.ReadActionMetaMemo(projectRoot, item, act)
+// read is the card of a file that was read.
+func (c card) read(item Item, act *agentproto.CommandActionMeta) CardPrep {
+	path, rel, _, lang := ReadActionMeta(c.ProjectRoot, item, act)
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	edTheme := kit.AppEditorTheme(t, p)
-	model := ctrl.prepareReadModelMemo(itemKey, item, cmd, lang, edTheme, p.Text)
-	parsed, useGutter, copyPayload := model.parsed, model.useGutter, model.copyPayload
-
-	win := ComputeLineWindow(len(parsed), 7, 0, 1)
-	hasMore := win.HiddenCount > 0 || (len(parsed) == 0 && CommandClamped(cmd))
-
-	tgt, canOpen := ctrl.resolveClickableFile(blockID, projectRoot, rawPath, 0)
-	if canOpen && useGutter && len(parsed) > 0 && parsed[0].HasNum {
-		tgt.Line = parsed[0].LineNum
+	shown, numbered := ParseReadLines(kit.SplitLines(item.Output))
+	file := c.file(path, 0)
+	there := live.Read(file.there)
+	if there && numbered && shown[0].HasNum {
+		file.target.Line = shown[0].LineNum
 	}
-
-	var actions []CardAction
-	if canOpen {
-		actions = append(actions, CardAction{
-			Kind:    "open",
-			Key:     "read-" + item.ID,
-			Label:   rel,
-			Tooltip: tx.FilePreviewOpenSplit(),
-			OnOpen: func() {
-				ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
-				c.Services().Invalidate()
-			},
-		})
+	code := make([]string, len(shown))
+	for i, line := range shown {
+		code[i] = line.Code
 	}
-	if copyAct, ok := ToolCopyAction("read-"+item.ID, tx.AgentCopyOutput(), copyPayload); ok {
-		actions = append(actions, copyAct)
+	win := ComputeLineWindow(len(shown), 7, 0, 1)
+	prep := CardPrep{HasMore: win.HiddenCount > 0 || len(shown) == 0 && CommandClamped(cmd), HiddenLines: win.HiddenCount}
+	if there {
+		prep.Actions = append(prep.Actions, c.opens(rel, file.target))
 	}
-
-	if len(parsed) == 0 && cmd == "" && !canOpen {
-		return CardPrep{Actions: actions}
-	}
-
-	renderBody := func(fullView bool) {
-		monoFont := ctrl.host.MonoFontFamily()
-		codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-		numFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		if len(parsed) == 0 {
-			if cmd != "" {
-				ui.Box(c).Padding(7, rPad, 7, 9).FillWidth().MinWidth(0).Children(func() {
-					rt := ui.RichText(c,
-						ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: kit.WeightStrong},
-						ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
-					).Font(monoFont).FontSize(codeFont).MinWidth(0)
-					if !fullView && CommandClamped(cmd) {
-						rt.MaxLines(2).Ellipsis("…")
+	prep.Actions = copies(prep.Actions, c.Tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(code, "\n"), cmd))
+	switch {
+	case len(shown) > 0:
+		prep.RenderBody = func(full bool) {
+			rows := window(win, len(shown), full).rows(len(shown))
+			spans := c.colored(lang, rows, func(i int) string { return code[i] }, c.P.Text)
+			lines(5, 5, func() {
+				drawRows(rows, c.high, 0, func(i int) {
+					if i == cut {
+						c.moreRow()
+						return
 					}
-				})
-				return
-			}
-			ui.Box(c).Padding(6, rPad, 6, 8).FillWidth().MinWidth(0).Children(func() {
-				fBtn := ui.ButtonBase(c.Key("read-open-fallback-"+item.ID)).Height(22).Padding(0, 6).Radius(5).
-					Gap(5).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
-					Label(rel).Tooltip(tx.FilePreviewOpenSplit())
-				if fBtn.Pressed() {
-					fBtn.Background(p.Pressed)
-				} else if fBtn.Hovered() {
-					fBtn.Background(p.Hover)
-				}
-				fBtn.Children(func() {
-					kit.ToolFileIcon(kit.FirstNonEmptyString(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
-						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-				})
-				fBtn.OnClick(func() {
-					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
-					c.Services().Invalidate()
-				})
-			})
-			return
-		}
-
-		w := win
-		if fullView {
-			w = ComputeLineWindow(len(parsed), FullMaxHeadLines, FullMaxTailLines, 0)
-		}
-
-		renderReadRow := func(i int, spans []ui.Span) {
-			row := parsed[i]
-			ui.Row(c).Padding(1, rPad, 1, 8).Gap(8).AlignItems(ui.Start).FillWidth().MinWidth(0).Children(func() {
-				if useGutter {
-					numStr := ""
-					if row.HasNum {
-						numStr = strconv.Itoa(row.LineNum)
-					}
-					ui.Box(c).Width(32).Shrink(0).Children(func() {
-						ui.Text(c, numStr).Font(monoFont).FontSize(numFont).TextColor(tones.Tertiary).
-							FontFeatures("tnum").TextAlign(ui.End).SingleLine().Unselectable()
-					})
-				}
-				if lang == nil {
-					txt := ui.Text(c, row.Code).Font(monoFont).FontSize(codeFont).TextColor(p.Text).MinWidth(0).Grow(1)
-					if !fullView {
-						txt.SingleLine().Ellipsis("…")
-					}
-					return
-				}
-				rt := ui.RichText(c, spans...).Font(monoFont).FontSize(codeFont).MinWidth(0).Grow(1)
-				if !fullView {
-					rt.SingleLine().Ellipsis("…")
-				}
-			})
-		}
-		estRowH := func(i int) float32 {
-			return max(float32(16), codeFont*1.45+2) * float32(1+len(parsed[i].Code)/52)
-		}
-		ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-			if fullView && w.HeadEnd > toolVirtualMinRowCount && sv != nil {
-				renderVirtualToolRows(c, toolChunkOpts{
-					sv: sv, scroll: itemKey, chunk: "rd-h-" + itemKey, viewH: ScrollMaxHeight, gap: 0, total: w.HeadEnd,
-					estRowH: estRowH,
-					render: func(i int) {
-						var sp []ui.Span
-						if i < len(model.headSpans) {
-							sp = model.headSpans[i]
+					ui.Row().Style(s.Padding(1, inset(full), 1, 8), s.Gap(8), s.Align(s.Start), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+						if numbered {
+							c.number(32, shown[i].LineNum)
 						}
-						renderReadRow(i, sp)
-					},
+						ui.Spans(spans[i]).Style(c.code, s.MinWidth(0), s.Grow(1), s.SingleLine(!full))
+					})
 				})
-			} else {
-				for i := 0; i < w.HeadEnd; i++ {
-					var sp []ui.Span
-					if i < len(model.headSpans) {
-						sp = model.headSpans[i]
-					}
-					renderReadRow(i, sp)
-				}
-			}
-			if w.TailStart > w.HeadEnd {
-				ctrl.renderToolCardEllipsisRow(c, tones)
-				for i := w.TailStart; i < len(parsed); i++ {
-					var sp []ui.Span
-					if idx := i - model.tailStart; idx >= 0 && idx < len(model.tailSpans) {
-						sp = model.tailSpans[idx]
-					}
-					renderReadRow(i, sp)
-				}
-			} else if w.HiddenCount > 0 {
-				ctrl.renderToolCardEllipsisRow(c, tones)
-			}
-		})
+			})
+		}
+	case cmd != "":
+		prep.RenderBody = func(full bool) { c.promptBody(cmd, full) }
+	case there:
+		prep.RenderBody = func(full bool) {
+			ui.Box().Style(s.Padding(6, inset(full), 6, 8), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+				c.chip(chip{fileRef: file, name: rel, icon: kit.ToolFileIcon(kit.FirstNonEmptyString(path, rel)), high: 22, side: 6, gap: 5, arrow: true})
+			})
+		}
 	}
-
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: win.HiddenCount,
-		Actions:     actions,
-		RenderBody:  renderBody,
-	}
+	return prep
 }
 
-func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	p, tones, tx, blockID, sv, projectRoot, item, act :=
-		args.p, args.tones, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct
-	itemKey := cardItemKey(item)
-	baseRaw := ""
+// CollectListEntries trims non-empty lines from list_files command output.
+func CollectListEntries(output string) []string {
+	var entries []string
+	for _, line := range kit.SplitLines(output) {
+		if line = strings.TrimSpace(line); line != "" {
+			entries = append(entries, line)
+		}
+	}
+	return entries
+}
+
+// listing is the card of the files in a folder.
+func (c card) listing(item Item, act *agentproto.CommandActionMeta) CardPrep {
+	folder := ""
 	if act != nil {
-		baseRaw = strings.TrimSpace(act.Path)
+		folder = strings.TrimSpace(act.Path)
 	}
-	relDir := kit.FirstNonEmptyString(kit.RelPath(projectRoot, baseRaw), ".")
-	entries := ctrl.collectListEntriesMemo(itemKey, item.Output)
-
-	win := ComputeLineWindow(len(entries), 8, 0, 1)
+	within := kit.FirstNonEmptyString(kit.RelPath(c.ProjectRoot, folder), ".") + "/"
+	entries := CollectListEntries(item.Output)
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	hasMore := win.HiddenCount > 0 || (len(entries) == 0 && CommandClamped(cmd))
-
-	var actions []CardAction
-	if copyAct, ok := ToolCopyAction("ls-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(entries, "\n"), cmd)); ok {
-		actions = append(actions, copyAct)
+	win := ComputeLineWindow(len(entries), 8, 0, 1)
+	prep := CardPrep{
+		HasMore: win.HiddenCount > 0 || len(entries) == 0 && CommandClamped(cmd), HiddenLines: win.HiddenCount,
+		Actions: copies(nil, c.Tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(entries, "\n"), cmd)),
 	}
-
-	if len(entries) == 0 && cmd == "" {
-		return CardPrep{Actions: actions}
-	}
-
-	renderBody := func(fullView bool) {
-		monoFont := ctrl.host.MonoFontFamily()
-		codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		if len(entries) == 0 {
-			ui.Box(c).Padding(7, rPad, 7, 9).FillWidth().MinWidth(0).Children(func() {
-				rt := ui.RichText(c,
-					ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: kit.WeightStrong},
-					ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
-				).Font(monoFont).FontSize(codeFont).MinWidth(0)
-				if !fullView && CommandClamped(cmd) {
-					rt.MaxLines(2).Ellipsis("…")
-				}
-			})
-			return
-		}
-		w := win
-		if fullView {
-			w = ComputeLineWindow(len(entries), FullMaxHeadLines, FullMaxTailLines, 0)
-		}
-		renderEntry := func(idx int, entry string) {
-			isDir := strings.HasSuffix(entry, "/")
-			candPath := entry
-			if baseRaw != "" && !kit.IsAnyOSAbsPath(entry) && !strings.HasPrefix(entry, relDir+"/") {
-				candPath = kit.JoinRemoteOrLocalPath(baseRaw, strings.TrimSuffix(entry, "/"))
-			}
-			tgt, canOpen := ctrl.resolveClickableFile(blockID, projectRoot, strings.TrimSuffix(candPath, "/"), 0)
-			if isDir {
-				canOpen = false
-			}
-			ic := kit.ToolFileIcon(entry)
-			if isDir {
-				ic = kit.AgentFolderIcon
-			}
-			draw := func() {
-				ic.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, entry).Font(monoFont).FontSize(codeFont).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			}
-			if canOpen {
-				btn := ui.ButtonBase(c.Key("ls-item-"+item.ID+"-"+strconv.Itoa(idx))).Height(22).Padding(0, rPad, 0, 8).FillWidth().
-					Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(entry).Tooltip(tx.FilePreviewOpenSplit())
-				if btn.Pressed() {
-					btn.Background(p.Pressed)
-				} else if btn.Hovered() {
-					btn.Background(p.Hover)
-				}
-				btn.Children(draw)
-				btn.OnClick(func() {
-					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
-					c.Services().Invalidate()
+	switch {
+	case len(entries) > 0:
+		prep.RenderBody = func(full bool) {
+			lines(5, 5, func() {
+				drawRows(window(win, len(entries), full).rows(len(entries)), 22, 0, func(i int) {
+					if i == cut {
+						c.moreRow()
+						return
+					}
+					c.entry(entries[i], folder, within, full)
 				})
-			} else {
-				ui.Row(c).Height(22).Padding(0, rPad, 0, 8).Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(draw)
-			}
+			})
 		}
-
-		ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-			first, last := 0, w.HeadEnd
-			var topH, botH float32
-			if fullView && w.HeadEnd > toolVirtualMinRowCount && sv != nil {
-				scrollY := float32(0)
-				if st := sv.PeekToolScrollState(itemKey); st != nil {
-					scrollY = st.Y
-				}
-				var active bool
-				first, last, topH, botH, active = kit.VirtualRowRange(scrollY, ScrollMaxHeight, 5, 22, 0, w.HeadEnd, 240)
-				if active && topH > 0 {
-					ui.Box(c.Key("ls-top-" + itemKey)).FillWidth().Height(topH).Shrink(0)
-				}
-			}
-			for i := first; i < last; i++ {
-				renderEntry(i, entries[i])
-			}
-			if botH > 0 {
-				ui.Box(c.Key("ls-bot-" + itemKey)).FillWidth().Height(botH).Shrink(0)
-			}
-			if w.TailStart > w.HeadEnd {
-				ctrl.renderToolCardEllipsisRow(c, tones)
-				for i := w.TailStart; i < len(entries); i++ {
-					renderEntry(i, entries[i])
-				}
-			} else if w.HiddenCount > 0 {
-				ctrl.renderToolCardEllipsisRow(c, tones)
-			}
-		})
+	case cmd != "":
+		prep.RenderBody = func(full bool) { c.promptBody(cmd, full) }
 	}
+	return prep
+}
 
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: win.HiddenCount,
-		Actions:     actions,
-		RenderBody:  renderBody,
+// entry is a file or folder that was listed in folder. Its name may already begin
+// with within, the way there.
+func (c card) entry(entry, folder, within string, full bool) {
+	file, icon := fileRef{there: live.Just(false)}, kit.AgentFolderIcon
+	if !strings.HasSuffix(entry, "/") {
+		path := entry
+		if folder != "" && !kit.IsAnyOSAbsPath(entry) && !strings.HasPrefix(entry, within) {
+			path = kit.JoinRemoteOrLocalPath(folder, entry)
+		}
+		file, icon = c.file(path, 0), kit.ToolFileIcon(entry)
 	}
+	c.link(link{fileRef: file, label: entry,
+		look: s.Of(s.Height(22), s.Padding(0, inset(full), 0, 8), s.Width(s.Fill), s.Gap(6), s.MinWidth(0)),
+		draw: func(func() bool) {
+			icon.StandardView(c.Tones.Secondary)
+			ui.Text(entry).Style(c.code, s.TextColor(c.P.Text), s.SingleLine(true), s.MinWidth(0))
+		}})
 }
 
 func isShellErrorLine(line string) bool {
@@ -426,110 +254,85 @@ func FormatShellPromptDir(projectRoot, itemCwd string) string {
 	return dir
 }
 
-func (ctrl *Controller) prepareShellCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	p, tones, tx, sv, projectRoot, item, failed, cardHovered :=
-		args.p, args.tones, args.tx, args.sv, args.projectRoot, args.item, args.failed, args.cardHovered
-	itemKey := cardItemKey(item)
+// command is the card of a command: how it was typed, and below what it prints,
+// which goes on while it runs.
+func (c card) command(item Item) CardPrep {
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	lines := ctrl.splitLinesMemo("sh", itemKey, item.Output)
-	promptDir := FormatShellPromptDir(projectRoot, item.Cwd)
-
-	copyKey := "sh-" + item.ID
-	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), cmd)
-	copyTip := tx.AgentCopyOutput()
+	printed := item.Output != "" && len(kit.SplitLines(item.Output)) > 0
+	text := func() string { return kit.FirstNonEmptyString(strings.TrimRight(c.Item().Output, "\r\n"), cmd) }
+	tip := c.Tx.AgentCopyOutput()
 	if strings.TrimSpace(item.Output) == "" {
-		copyTip = tx.AgentCopyCommand()
+		tip = c.Tx.AgentCopyCommand()
 	}
-
-	var fallbackActions []CardAction
-	if cmd == "" {
-		if copyAct, ok := ToolCopyAction(copyKey, copyTip, copyPayload); ok {
-			fallbackActions = append(fallbackActions, copyAct)
-		}
-	}
-
-	if len(lines) == 0 && cmd == "" {
-		return CardPrep{Actions: fallbackActions}
-	}
-
-	monoFont := ctrl.host.MonoFontFamily()
-	codeFont := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
-	shellSep := p.Text.Alpha(0.085)
-
-	var renderHeader func()
+	var prep CardPrep
 	if cmd != "" {
-		renderHeader = func() {
-			prefix := "$ "
-			if promptDir != "" {
-				prefix = promptDir + " $ "
-			}
-			hdr := ui.Row(c.Key("sh-cmd-"+item.ID)).Padding(8, 10, 8, 14).FillWidth().
-				MinWidth(0).Gap(8).AlignItems(ui.Center)
-			hdr.Children(func() {
-				ui.RichText(c,
-					ui.Span{Text: prefix, Color: p.Text.Alpha(0.46)},
-					ui.Span{Text: cmd, Color: p.Text.Alpha(0.86)},
-				).Font(monoFont).FontSize(codeFont).Grow(1).Shrink(1).MinWidth(0)
-
-				if strings.TrimSpace(copyPayload) != "" {
-					copied := toolCopyActive(c, sv, copyKey)
-					copyWrap := ui.Box(c.Key("sh-copy-wrap-" + item.ID)).Shrink(0)
-					if kit.UsesTouchControls(c) || cardHovered || hdr.Hovered() || copyWrap.Hovered() || copied {
-						copyWrap.Opacity(1)
-					} else {
-						copyWrap.Opacity(0)
-					}
-					copyWrap.Children(func() {
-						renderToolCardCopyButton(c, p, tones, sv, copyKey, copyTip, copyPayload)
-					})
-				}
-			})
-			if len(lines) > 0 {
-				ui.Box(c).Height(0.75).FillWidth().Background(shellSep)
+		prep.RenderHeader = func() {
+			c.typed(cmd, FormatShellPromptDir(c.ProjectRoot, item.Cwd), func() { c.copyButton(tip, text) })
+			if printed {
+				ui.Box().Style(s.Height(.75), s.Width(s.Fill), s.NoShrink(true), s.Background(c.P.Text.Alpha(.085)))
 			}
 		}
+	} else if printed {
+		prep.Actions = []CardAction{{Tooltip: tip, Copy: text}}
 	}
+	if printed {
+		prep.ScrollAlways = true
+		prep.RenderBody = func(bool) { c.printed(item.failed()) }
+	}
+	return prep
+}
 
-	var renderBody func(bool)
-	if len(lines) > 0 {
-		renderBody = func(_ bool) {
-			w := ComputeLineWindow(len(lines), FullMaxHeadLines, FullMaxTailLines, 0)
-			renderShellLine := func(i int) {
-				line := lines[i]
-				col := p.Text.Alpha(0.84)
-				if failed && isShellErrorLine(line) {
-					col = p.Danger
-				}
-				ui.Text(c, line).Font(monoFont).FontSize(codeFont).TextColor(col).FillWidth().MinWidth(0)
+// typed is a command at the prompt of its folder, with a button that shows while
+// the pointer is on the card.
+func (c card) typed(cmd, folder string, button func()) {
+	if folder != "" {
+		folder += " "
+	}
+	touch := kit.UsesTouchControls()
+	ui.Row().Style(s.Padding(8, 10, 8, 14), s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+		ui.Spans([]ui.Span{
+			{Text: folder + "$ ", Style: s.TextColor(c.P.Text.Alpha(.46))},
+			{Text: cmd, Style: s.TextColor(c.P.Text.Alpha(.86))},
+		}).Style(c.ctrl.mono(kit.FontLabel), s.Grow(1), s.MinWidth(0))
+		ui.Box().Style(s.NoShrink(true), s.Opacity(func() float32 {
+			return kit.BoolToFloat(touch || c.over() || c.st.copied.Get())
+		})).Children(button)
+	})
+}
+
+// printedLine is a line of output, or the cut between the first and last ones.
+type printedLine struct {
+	at   int
+	text string
+}
+
+func (c card) printed(failed bool) {
+	output := ui.NewMemo(live.Of(func() string { return c.Item().Output }))
+	shown := func() []printedLine {
+		all := kit.SplitLines(output.Get())
+		rows := opened(len(all)).rows(len(all))
+		out := make([]printedLine, len(rows))
+		for i, at := range rows {
+			out[i] = printedLine{at: at, text: "…"}
+			if at != cut {
+				out[i].text = all[at]
 			}
-			estShellRowH := func(i int) float32 {
-				return max(float32(15), codeFont*1.4) * float32(1+len(lines[i])/52)
-			}
-			ui.Column(c).Padding(10, 14, 10, 14).Gap(2.5).FillWidth().MinWidth(0).Children(func() {
-				if w.HeadEnd > toolVirtualMinRowCount && sv != nil {
-					renderVirtualToolRows(c, toolChunkOpts{
-						sv: sv, scroll: itemKey, chunk: "sh-h-" + itemKey, viewH: 208, gap: 2.5, total: w.HeadEnd,
-						estRowH: estShellRowH, render: renderShellLine,
-					})
-				} else {
-					for i := 0; i < w.HeadEnd; i++ {
-						renderShellLine(i)
-					}
-				}
-				if w.TailStart > w.HeadEnd {
-					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
-					for i := w.TailStart; i < len(lines); i++ {
-						renderShellLine(i)
-					}
-				}
-			})
 		}
+		return out
 	}
-
-	return CardPrep{
-		ScrollAlways: len(lines) > 0,
-		Actions:      fallbackActions,
-		RenderHeader: renderHeader,
-		RenderBody:   renderBody,
-	}
+	look, size := c.ctrl.mono(kit.FontLabel), c.ctrl.host.ScaledCardMonoFont(kit.FontLabel)
+	ui.Column().Style(s.Padding(10, 14), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		kit.NearRows(shown, func(line printedLine) int { return line.at }, max(15, size*1.4), 2.5, func(at int, line func() printedLine) {
+			ui.Text(func() string { return line().text }).Style(look, s.Width(s.Fill), s.MinWidth(0), s.TextColor(func() s.Color {
+				switch {
+				case at == cut:
+					return c.Tones.Tertiary
+				case failed && isShellErrorLine(line().text):
+					return c.P.Danger
+				default:
+					return c.P.Text.Alpha(.84)
+				}
+			}))
+		})
+	})
 }

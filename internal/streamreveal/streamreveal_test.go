@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/live"
 )
 
 func TestTrackerGroupingLatinAndCJK(t *testing.T) {
@@ -143,21 +145,20 @@ func TestRenderAllEffectsAndReduceMotion(t *testing.T) {
 	for _, eff := range effects {
 		t.Run(eff, func(t *testing.T) {
 			streaming := true
-			revealed := false
 			src := sample
 			cfg := Config{
 				Effect:          eff,
 				Unit:            UnitAuto,
 				MotionScale:     1.0,
-				AccentPrimary:   ui.RGB(48, 108, 224),
-				AccentSecondary: ui.RGB(142, 74, 212),
-				AccentTertiary:  ui.RGB(235, 104, 75),
+				AccentPrimary:   s.RGB(48, 108, 224),
+				AccentSecondary: s.RGB(142, 74, 212),
+				AccentTertiary:  s.RGB(235, 104, 75),
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
-				SetContext(c, cfg)
-				ui.Column(c).Fill().Background(ui.RGB(252, 252, 253)).Padding(16).Children(func() {
-					root := RenderMarkdown(c, src, &markdown.Options{}, streaming)
-					revealed = Revealed(root)
+			var reply Reply
+			Use(func() Config { return cfg })
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(252, 252, 253)), s.Padding(16)).Children(func() {
+					reply = RenderMarkdown(live.Just(src), nil, live.Of(func() bool { return streaming }))
 				})
 			}, 440, 120)
 
@@ -187,21 +188,21 @@ func TestRenderAllEffectsAndReduceMotion(t *testing.T) {
 			}
 
 			if eff == EffectOff {
-				if !revealed {
+				if !reply.Revealed() {
 					t.Fatal("expected EffectOff to reveal immediately")
 				}
 				return
 			}
-			if revealed {
+			if reply.Revealed() {
 				t.Fatalf("effect %s revealed prematurely during active streaming", eff)
 			}
 
 			streaming = false
 			tt.Frame()
-			for i := 0; i < 120 && !revealed; i++ {
+			for i := 0; i < 120 && !reply.Revealed(); i++ {
 				tt.Advance(16 * time.Millisecond)
 			}
-			if !revealed {
+			if !reply.Revealed() {
 				t.Fatalf("effect %s did not settle after completion frames", eff)
 			}
 			settledImg := tt.Image()
@@ -225,32 +226,31 @@ func TestRenderAllEffectsAndReduceMotion(t *testing.T) {
 func TestMultiBlockHeadingsQuotesListsAndDarkPalette(t *testing.T) {
 	src := "# Streaming Heading\n\nFirst settled paragraph with enough words to finish before the trailing blocks begin arriving.\n\n> Quoted insight during live output.\n\n- Bullet item one with **strong** emphasis and `code`\n- Bullet item two still revealing smoothly"
 	streaming := true
-	revealed := false
 	cfg := Config{
 		Effect:          EffectSoftEdge,
 		Unit:            UnitWord,
 		MotionScale:     1.0,
 		Dark:            true,
-		AccentPrimary:   ui.RGB(94, 156, 255),
-		AccentSecondary: ui.RGB(184, 128, 255),
-		AccentTertiary:  ui.RGB(255, 132, 92),
+		AccentPrimary:   s.RGB(94, 156, 255),
+		AccentSecondary: s.RGB(184, 128, 255),
+		AccentTertiary:  s.RGB(255, 132, 92),
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		SetContext(c, cfg)
-		ui.Column(c).Fill().Background(ui.RGB(24, 25, 29)).Padding(16).Children(func() {
-			root := RenderMarkdown(c, src, &markdown.Options{
+	var reply Reply
+	Use(func() Config { return cfg })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(24, 25, 29)), s.Padding(16)).Children(func() {
+			reply = RenderMarkdown(live.Just(src), &markdown.Options{
 				Theme: &markdown.Theme{
 					FontSize:       14,
 					LineHeight:     1.5,
-					Text:           ui.RGB(235, 237, 242),
-					Strong:         ui.RGB(250, 251, 255),
-					QuoteText:      ui.RGB(170, 176, 190),
-					Code:           ui.RGB(235, 237, 242),
-					CodeBackground: ui.RGBA(255, 255, 255, 22),
-					Link:           ui.RGB(94, 156, 255),
+					Text:           s.RGB(235, 237, 242),
+					Strong:         s.RGB(250, 251, 255),
+					QuoteText:      s.RGB(170, 176, 190),
+					Code:           s.RGB(235, 237, 242),
+					CodeBackground: s.RGBA(255, 255, 255, 22),
+					Link:           s.RGB(94, 156, 255),
 				},
-			}, streaming)
-			revealed = Revealed(root)
+			}, live.Of(func() bool { return streaming }))
 		})
 	}, 480, 260)
 
@@ -270,10 +270,10 @@ func TestMultiBlockHeadingsQuotesListsAndDarkPalette(t *testing.T) {
 
 	streaming = false
 	tt.Frame()
-	for i := 0; i < 120 && !revealed; i++ {
+	for i := 0; i < 120 && !reply.Revealed(); i++ {
 		tt.Advance(16 * time.Millisecond)
 	}
-	if !revealed {
+	if !reply.Revealed() {
 		t.Fatal("expected multi-block dark markdown stream to settle cleanly")
 	}
 }

@@ -123,7 +123,7 @@ func TestEveryToneShowsInEveryComponent(t *testing.T) {
 		draw := func(tone string) *image.RGBA {
 			return blockTester(t, strings.ReplaceAll(block, "TONE", tone)).Image()
 		}
-		// The colors of toneColor in the light theme.
+		// The colors of View.tone in the light theme.
 		for tone, col := range map[string]color.RGBA{
 			"positive": {0, 152, 60, 255}, "negative": {216, 44, 40, 255}, "warning": {184, 120, 0, 255},
 		} {

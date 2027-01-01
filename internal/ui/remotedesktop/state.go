@@ -17,7 +17,6 @@ type rdConnTargetState struct {
 	pickerForPanel      bool
 	embeddedRPBlockID   string
 	embeddedSurfaceID   string
-	barScroll           ui.ScrollState
 }
 
 type rdDecoderSurfaceState struct {
@@ -41,10 +40,37 @@ type rdDecoderSurfaceState struct {
 	irohPathKind      string
 }
 
+// showPixels puts img into bmp, which repaints by itself wherever it shows.
+func showPixels(bmp **ui.Bitmap, img *image.RGBA) {
+	if *bmp == nil {
+		*bmp = ui.NewBitmap(img)
+		return
+	}
+	(*bmp).Update(img)
+}
+
+// rdPictureLook is what a screen shows of a stream beside the picture's own
+// pixels.
+type rdPictureLook struct {
+	video, jpeg                  *ui.Bitmap
+	surface, decoded, configured bool
+	w, h                         int
+	phase                        remoteDesktopPhase
+	detail, transport            string
+	lost, preferJPEG             bool
+}
+
+func (st *remoteDesktopState) pictureLook() rdPictureLook {
+	d := &st.decoder
+	return rdPictureLook{
+		video: d.videoBitmap, jpeg: d.jpeg, surface: st.surface != nil, decoded: d.hasDecodedFrame, configured: d.decoderConfigured,
+		w: d.frameW, h: d.frameH, phase: st.phase, detail: st.detail, transport: d.transportName, lost: st.stream == nil, preferJPEG: d.preferJPEG,
+	}
+}
+
 type rdLeaseInputState struct {
 	acquiringLease       bool
 	lastAutoAcquireAt    time.Time
-	lastAutoRecoverAt    time.Time
 	autoRecoverAttempts  int
 	lastSessionID        string
 	pendingInputs        [][]kongproto.RemoteHostInputEvent
@@ -68,20 +94,19 @@ type rdLeaseInputState struct {
 }
 
 type rdCursorClipboardState struct {
-	trackpadMode          bool
-	cursorNX              float64
-	cursorNY              float64
-	cursorShape           string
-	cursorScale           float64
-	lastHoverAt           time.Time
-	lastClipboard         string
-	readClipboard         func() string
-	writeClipboard        func(string)
-	readClipboardImage    func() []byte
-	writeClipboardImage   func([]byte)
-	imeClient             ui.TextInputClient
-	pointerLock           rdWinPointerLock
-	canvasHandle          ui.Handle
+	trackpadMode        bool
+	cursorNX            float64
+	cursorNY            float64
+	cursorShape         string
+	cursorScale         float64
+	lastHoverAt         time.Time
+	lastClipboard       string
+	readClipboard       func() string
+	writeClipboard      func(string)
+	readClipboardImage  func() []byte
+	writeClipboardImage func([]byte)
+	pointerLock         rdWinPointerLock
+	// canvas is where the picture shows, in the window's points.
 	canvasPendingFocus    bool
 	clipboardSyncDisabled bool
 	localIME              bool
@@ -311,10 +336,24 @@ type rdAppStageState struct {
 	appAllAZMode         bool // toggles A-Z Pinyin grouped list vs SpringBoard grid in All Apps
 	appDefaultZoom       int  // Snug ZoomBook default auto-zoom steps (0..+4, default +2)
 	appDefaultZoomSet    bool
-	appRunningScroll     ui.ScrollState
-	appAllScroll         ui.ScrollState
+	appRunningScroll     *ui.ScrollState
+	appAllScroll         *ui.ScrollState
 	pressAppScroll       bool            // true when non-native fallback touch in App Mode is scrolling
 	desktopBroughtWinIDs map[uint32]bool // Snug Desk.brought: windows centered onto current display in Desktop Mode
+}
+
+// scrolls returns where the list of open apps and that of all apps stand.
+func (a *rdAppStageState) scrolls() (running, all *ui.ScrollState) {
+	if a.appRunningScroll == nil {
+		a.appRunningScroll, a.appAllScroll = ui.NewScrollState(), ui.NewScrollState()
+	}
+	return a.appRunningScroll, a.appAllScroll
+}
+
+func (a *rdAppStageState) toTop() {
+	running, all := a.scrolls()
+	running.ScrollTo(0, 0)
+	all.ScrollTo(0, 0)
 }
 
 type rdAppScreenshotState struct {
@@ -329,11 +368,6 @@ type rdAppScreenshotState struct {
 	appShotNoticeIsErr bool
 	appShotGen         uint64
 	appShotCropRect    rdCropRect
-	appShotDragHandle  rdCropHandle
-	appShotDragStart   rdCropRect
-	appShotDragOriginX float32
-	appShotDragOriginY float32
-	appShotShownRect   rdCropRect
 	pipActive          bool
 	occluded           bool
 	occlusionGen       uint64
@@ -351,11 +385,6 @@ type rdSoftKeyboardState struct {
 	toastUntil time.Time
 	// Mobile soft keyboard bridge.
 	keyboardOpen        bool
-	kbInput             string
-	kbHandle            ui.Handle
-	kbFocusBind         bool
-	kbPendingFocus      bool
-	kbFocusedAt         time.Time
 	panX                float64
 	panY                float64
 	modifiers           map[string]bool

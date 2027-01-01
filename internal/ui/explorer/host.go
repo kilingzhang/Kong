@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -34,7 +35,6 @@ type BlockRef struct {
 	ExplorerSelectedPath string
 	ExplorerExpanded     map[string]bool
 	ExplorerShowHidden   bool
-	LastBoundsH          float32
 }
 
 func (b BlockRef) DefaultServerID() string {
@@ -110,20 +110,13 @@ type PictureView struct {
 	ServerID, Path string
 }
 
-type RenderExplorerOpts struct {
-	Theme       *ui.Theme
-	Palette     kit.Palette
-	BlockID     string
-	FadeContent bool
-	PaneW       float32
-}
-
-type RenderPreviewOpts struct {
-	Theme       *ui.Theme
-	Palette     kit.Palette
-	BlockID     string
-	FadeContent bool
-	PaneW       float32
+// PaneOpts is where a file browser or a preview shows.
+type PaneOpts struct {
+	Theme   *ui.Theme
+	Palette kit.Palette
+	BlockID string
+	// PaneW is how wide the pane is.
+	PaneW func() float32
 }
 
 type FilesystemPort interface {
@@ -170,9 +163,8 @@ type WorkspacePort interface {
 	// ShowOpenFileTab switches blockID's panel to the tab already showing target.
 	ShowOpenFileTab(blockID, projectRoot string, target kit.FilePreviewTarget) bool
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
-	// HeldKeys are the modifier keys held, and WebLinkWorksOutside reports
-	// whether an address named on serverID opens in this computer's browser.
-	HeldKeys() ui.Modifiers
+	// WebLinkWorksOutside reports whether an address named on serverID opens in
+	// this computer's browser.
 	WebLinkWorksOutside(serverID, rawURL string) bool
 	// OpenWebRoute leases the route web views of serverID's content load
 	// through; false when they load from this computer.
@@ -213,35 +205,28 @@ type MediaAndMarkdownPort interface {
 	ToggleAudioPlayback(source string)
 	SeekAudioPlayback(frac float64)
 	StopAudioPlayback()
-	ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool)
-	NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
-	ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette)
+	NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(context.Context, string) (ui.ImageSource, error)
+	ConfigureMarkdownRichTokens(opts *markdown.Options)
 	ConfigureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string)
 	ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool, whole func() string)
 	FilePreviewMarkdownMaxWidth(paneW float32) float32
 	AgentChatColumnMaxWidth(canvasW float32) float32
-	EstimatedCanvasWidth(c *ui.Context) float32
 }
 
 type ShellChromePort interface {
 	IsDesktopPlatform() bool
-	IsCompactViewport() bool
-	IsPhoneWorkspace() bool
-	UseTouchUI(c *ui.Context) bool
-	TouchControlSize(c *ui.Context, standard float32) float32
-	TouchHapticSelection(c *ui.Context)
+	// ShowsOnePage reports whether the main window has room for one page at a
+	// time, as on a phone.
+	ShowsOnePage() bool
 	// AttachContextMenu opens items on a right click or a long press of el.
-	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
-	MotionDisabled(c *ui.Context) bool
-	PillMotionDisabled(c *ui.Context) bool
+	AttachContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
 	Language() string
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	Tx() locales.Messages
 	ThemePalette(dark bool, p kit.Palette) kit.Palette
 	ChatTones(t *ui.Theme, p kit.Palette) kit.PreviewTones
 	CardColors(t *ui.Theme, p kit.Palette, tones kit.PreviewTones) kit.PreviewCardColors
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
-	InactivePaneSurface(t *ui.Theme, p kit.Palette) ui.Color
+	InactivePaneSurface(t *ui.Theme, p kit.Palette) s.Color
 	UIFontFamily() string
 	MonoFontFamily() string
 	MonoFontFamilyPref() string
@@ -250,11 +235,11 @@ type ShellChromePort interface {
 	ScaledCardMonoFont(base float32) float32
 	ProseLineHeight() float32
 	QueueToast(kind, title, body string)
-	AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element)
-	SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element)
+	AttachPanelSelectable(blockID string, source kit.TextSelectionSource, el ui.Element)
+	SyncPanelEditorSelection(blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element)
 	CanAddToChat(blockID string) bool
 	PanelSelection(blockID string) (source kit.TextSelectionSource, text string, ok bool)
-	AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string)
+	AddToChat(blockID string, source kit.TextSelectionSource, text string)
 }
 
 // DocumentTranslation is consecutive pieces of a Markdown file to translate.

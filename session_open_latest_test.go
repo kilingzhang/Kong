@@ -44,11 +44,11 @@ func newOpenLatestRig(t *testing.T, phone bool) *openLatestRig {
 	seedLongScrollSession(t, a, two.ID, r.dir, 8)
 	r.tt = newTester(t, a)
 	if phone {
-		r.tt.SetSize(390, 844)
+		r.tt.Resize(390, 844)
 		r.tt.SetInsets(47, 0, 34, 0)
 		r.tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true, TextScale: 1})
 	} else {
-		r.tt.SetSize(1280, 800)
+		r.tt.Resize(1280, 800)
 		r.tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	}
 	r.settle()
@@ -88,26 +88,26 @@ func (r *openLatestRig) atLatest(sessionID, lastWords string) {
 	r.t.Helper()
 	pv := r.pane(sessionID)
 	savePhoneSnapshotPNG(r.t, os.Getenv("KONG_RENDER_DIR"), "open-latest-"+strings.ReplaceAll(r.t.Name(), "/", "-"), r.tt.Tester)
-	vp := pv.MdLayout.ChatViewportBounds
+	vp := messagesAt(pv)
 	at, ok := r.tt.Find(lastWords)
 	if !ok || at.Y < vp.Y || at.Y+at.H > vp.Y+vp.H {
 		r.t.Fatalf("the session opened at %.0f of %.0f, its newest words are at %+v (drawn=%v) in %+v",
-			pv.Scroll.Y, pv.Scroll.MaxY, at, ok, vp)
+			pv.Scroll.Y(), pv.Scroll.MaxY(), at, ok, vp)
 	}
-	if !pv.Creating.PinnedBottom {
-		r.t.Fatalf("the session does not follow its newest turn (at %.0f of %.0f)", pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() {
+		r.t.Fatalf("the session does not follow its newest turn (at %.0f of %.0f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }
 
 func (r *openLatestRig) scrollUp(sessionID string) {
 	r.t.Helper()
 	pv := r.pane(sessionID)
-	vp := pv.MdLayout.ChatViewportBounds
-	r.tt.Move(vp.X+vp.W/2, vp.Y+vp.H/2)
-	r.tt.Wheel(vp.X+vp.W/2, vp.Y+vp.H/2, 0, -900)
+	vp := messagesAt(pv)
+	r.tt.MoveTo(ui.Point{X: vp.X + vp.W/2, Y: vp.Y + vp.H/2})
+	r.tt.Wheel(ui.Point{X: vp.X + vp.W/2, Y: vp.Y + vp.H/2}, 0, -900, false, 0)
 	r.settle()
-	if pv.Creating.PinnedBottom || pv.Scroll.MaxY-pv.Scroll.Y < 400 {
-		r.t.Fatalf("did not scroll up: at %.0f of %.0f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Follows() || pv.Scroll.MaxY()-pv.Scroll.Y() < 400 {
+		r.t.Fatalf("did not scroll up: at %.0f of %.0f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }
 

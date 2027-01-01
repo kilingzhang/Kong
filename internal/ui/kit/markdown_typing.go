@@ -5,21 +5,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-)
 
-// MarkdownTyping helps with lists and quotes in a text box: a marker typed at the
-// start of a line takes the space Markdown wants, and a new line goes on with the
-// list it is in. The zero value is ready.
-type MarkdownTyping struct {
-	// What the box held as it was built last, and where its caret was.
-	text  string
-	caret int
-	seen  bool
-	// after is where the caret goes once the box holds fixed.
-	fixed string
-	after int
-	fix   bool
-}
+	"kong/internal/ui/live"
+)
 
 // listLine is the Markdown list, task, quotation or plain line the
 // caret ends, split into the parts a continuation keeps.
@@ -208,26 +196,42 @@ func isMarkerLine(line string) bool {
 	return rest[j] == '.' || rest[j] == ')'
 }
 
-// Space adds the space as the box is built, over value: the typed text lands there
-// and the box takes it as part of the same undo step, then puts the caret after it
-// on the next build, as the space is not in the box yet.
-func (m *MarkdownTyping) Space(box ui.Element, value *string) {
-	anchor, caret := box.TextAnchorCaret()
-	if m.fix {
-		if *value == m.fixed {
-			box.SetTextSelection(m.after, m.after)
-		}
-		m.fix = false
-		anchor, caret = box.TextAnchorCaret()
-	}
-	if m.seen && anchor == caret && *value != m.text && box.Focused() && !box.Composing() {
-		if next, after, ok := spaceMarker(m.text, m.caret, *value, caret); ok {
-			*value = next
-			*m = MarkdownTyping{text: next, caret: after, seen: true, fixed: next, after: after, fix: true}
+// typed is what a text box holds and where its caret is. plain says that it is
+// typed in, by keys alone.
+type typed struct {
+	text  string
+	caret int
+	plain bool
+}
+
+// SpaceMarkers gives the marker of a list or a quotation the space Markdown
+// wants as it is typed at the start of a line of box, whose text is value. Undo
+// takes both back at once.
+func SpaceMarkers(box *ui.TextAreaElement, value *ui.Signal[string]) {
+	focused := false
+	box.OnFocus(func(on bool) { focused = on })
+	// The caret goes after the space once the box holds it.
+	var spaced typed
+	ui.Watch(live.Of(func() typed {
+		start, end := box.TextSelection()
+		return typed{value.Get(), end, start == end && focused && !box.Composing()}
+	}), func(now, was typed) {
+		if spaced.plain {
+			if now.text == spaced.text {
+				box.SetTextSelection(spaced.caret, spaced.caret)
+				live.Changed()
+			}
+			spaced = typed{}
 			return
 		}
-	}
-	m.text, m.caret, m.seen = *value, caret, true
+		if was.text == now.text || !now.plain {
+			return
+		}
+		if next, after, ok := spaceMarker(was.text, was.caret, now.text, now.caret); ok {
+			spaced = typed{next, after, true}
+			value.Set(next)
+		}
+	})
 }
 
 // ContinueList turns a Return that breaks the line into the next item of the list

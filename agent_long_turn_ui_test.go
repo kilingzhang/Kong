@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/ui"
 	"math"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func newLongChats(t *testing.T) *longChats {
 	c.short = open("Short", run("s", 3, always))
 	c.woken = open("Woken", run("w", 400, func(i int) bool { return i == 0 }))
 	c.many = open("Many", run("m", 200, always))
-	c.frameTape = newFrameTape(t, a.view, 1180, 780)
+	c.frameTape = newFrameTape(t, a.inWindow(), 1180, 780)
 	return c
 }
 
@@ -131,7 +132,7 @@ func TestSwitchingToALongChatShowsItAtOnce(t *testing.T) {
 		c.show(c.short)
 		c.settle()
 		frames := c.record(func() { c.show(id) })
-		vp := c.pane().MdLayout.ChatViewportBounds
+		vp := messagesAt(c.pane())
 		scale := float32(c.tt.Image().Rect.Dx()) / 1180
 		area := frames[0].Rect
 		area.Min.X, area.Max.X = int((vp.X+60)*scale), int((vp.X+vp.W-60)*scale)
@@ -154,7 +155,7 @@ func TestScrollingUpALongChatDoesNotJump(t *testing.T) {
 		c.settle()
 		c.show(tc.id)
 		c.settle()
-		vp := c.pane().MdLayout.ChatViewportBounds
+		vp := messagesAt(c.pane())
 		x, y := vp.X+vp.W/2, vp.Y+vp.H/2
 		places := func() map[string]float32 {
 			out := map[string]float32{}
@@ -169,7 +170,7 @@ func TestScrollingUpALongChatDoesNotJump(t *testing.T) {
 		const step = 90
 		before := places()
 		for i := range 80 {
-			c.tt.Scroll(x, y, 0, -step)
+			c.tt.Scroll(ui.Point{X: x, Y: y}, 0, -step)
 			c.tt.Frame()
 			now, shared := places(), 0
 			for text, was := range before {

@@ -15,6 +15,7 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by account, by asking a nearby device and confirming one number, or by a link; the Devices, device, and Network pages, and how chats show their device
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
+- [interface-engine.md](interface-engine.md): how state reaches the screen on MyGo 1.0, and the rules every view follows
 - [answer-ui.md](answer-ui.md): native interfaces an agent writes inside its answer as `kong-ui` blocks, streamed and drawn by Kong on every device; replaced `render_ui`
 - [generative-ui.md](generative-ui.md): HTML cards an agent writes, shown inline in a sandboxed page
 

@@ -54,11 +54,11 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
 
-	tt.ClickAt(leftPane.X+30, leftPane.Y+120)
+	tt.ClickAt(ui.Point{X: leftPane.X + 30, Y: leftPane.Y + 120})
 	tt.Frame()
 	click(t, tt, "Session A")
 
-	tt.ClickAt(rightPane.X+30, rightPane.Y+120)
+	tt.ClickAt(ui.Point{X: rightPane.X + 30, Y: rightPane.Y + 120})
 	tt.Frame()
 	click(t, tt, "Session B")
 
@@ -135,11 +135,11 @@ func TestAgentComposerShiftEnterSendAndConfirmedStop(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	rIn, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	rIn, ok := tt.Find(a.tx().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatal("missing composer input")
 	}
-	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
+	tt.ClickAt(ui.Point{X: rIn.X + 20, Y: rIn.Y + rIn.H/2})
 	tt.Type("line1")
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("line2")
@@ -170,8 +170,8 @@ func TestAgentComposerShiftEnterSendAndConfirmedStop(t *testing.T) {
 		t.Fatal("expected Stop button while turn is running")
 	}
 
-	rIn, _ = tt.Find(a.msg().AgentComposerPlaceholder())
-	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
+	rIn, _ = tt.Find(a.tx().AgentComposerPlaceholder())
+	tt.ClickAt(ui.Point{X: rIn.X + 20, Y: rIn.Y + rIn.H/2})
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	mu.Lock()
@@ -187,7 +187,7 @@ func TestAgentComposerShiftEnterSendAndConfirmedStop(t *testing.T) {
 		t.Fatalf("expected Stop button to remain after Escape, texts=%v", tt.Texts())
 	}
 
-	tx := a.msg()
+	tx := a.tx()
 	click(t, tt, tx.AgentStop())
 	tt.Frame()
 	if !tt.HasText(tx.AgentStopConfirmTitle()) {
@@ -208,8 +208,8 @@ func TestAgentComposerShiftEnterSendAndConfirmedStop(t *testing.T) {
 	if !tt.HasText("Continue") || hasSendBtn {
 		t.Fatalf("expected Continue button (not Send) on empty composer after interrupt, texts=%v", tt.Texts())
 	}
-	rIn, _ = tt.Find(a.msg().AgentComposerPlaceholder())
-	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
+	rIn, _ = tt.Find(a.tx().AgentComposerPlaceholder())
+	tt.ClickAt(ui.Point{X: rIn.X + 20, Y: rIn.Y + rIn.H/2})
 	tt.Type("follow up")
 	tt.Frame()
 	_, hasSendBtn = tt.AccessByRole(ui.RoleButton, "Send")
@@ -263,7 +263,7 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 		t.Fatal("clicking Thought toggle did not expand thought rail")
 	}
 
-	if _, hasCopy := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyMessage()); !tt.HasText("Implemented cleanly.") || !hasCopy {
+	if _, hasCopy := tt.AccessByRole(ui.RoleButton, a.tx().AgentCopyMessage()); !tt.HasText("Implemented cleanly.") || !hasCopy {
 		t.Fatal("expected revealed assistant message and Copy action")
 	}
 	click(t, tt, "Copy")
@@ -275,8 +275,12 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 
-	if !tt.HasText("已思考 2s") || !tt.HasText("已复制") || !tt.HasText("发送") {
-		t.Fatal("live switch to zh-Hans did not localize thought header, Copied, or Send")
+	if !tt.HasText("已思考 2s") || !tt.HasText("发送") {
+		t.Fatal("live switch to zh-Hans did not localize thought header or Send")
+	}
+	click(t, tt, "复制")
+	if !tt.HasText("已复制") {
+		t.Fatal("expected the localized Copied badge")
 	}
 
 	tt.Advance(1600 * time.Millisecond)
@@ -339,26 +343,26 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unified model·effort trigger to display 'GPT-6.1-Sol · Low'")
 	}
-	sandTrigger, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
+	sandTrigger, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.tx().AgentSandboxFullAccess())
 	if !hasSand || math.Abs(float64(meTrigger.Bounds.Y-sandTrigger.Bounds.Y)) > 0.5 || meTrigger.Bounds.X >= sandTrigger.Bounds.X {
 		t.Fatalf("expected Model · Effort left of Sandbox on bottom strip: me=%+v sand=%+v", meTrigger.Bounds, sandTrigger.Bounds)
 	}
-	tt.ClickAt(meTrigger.Bounds.X+meTrigger.Bounds.W/2, meTrigger.Bounds.Y+meTrigger.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: meTrigger.Bounds.X + meTrigger.Bounds.W/2, Y: meTrigger.Bounds.Y + meTrigger.Bounds.H/2})
 	tt.Frame()
 
 	seenEffortLabels := map[string]int{}
-	effortOpts := a.settingsCtrl().EffortSelectOptionsForEngine(a.msg(), localServerID, agentproto.EngineFake, "")
+	effortOpts := a.settingsCtrl().EffortSelectOptionsForEngine(a.tx(), localServerID, agentproto.EngineFake, "")
 	for _, opt := range effortOpts {
 		seenEffortLabels[opt.Label]++
 		if seenEffortLabels[opt.Label] > 1 {
 			t.Fatalf("duplicate effort option label %q in codexEffortSelectOptions", opt.Label)
 		}
 	}
-	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.tx().AgentEffortGroupLabel())
 	if !ok {
 		t.Fatal("expected RoleSlider inside Effort popover")
 	}
-	for _, want := range []string{a.msg().AgentEffortFaster(), a.msg().AgentEffortSmarter(), a.msg().AgentEffortRecommended()} {
+	for _, want := range []string{a.tx().AgentEffortFaster(), a.tx().AgentEffortSmarter(), a.tx().AgentEffortRecommended()} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing effort slider label %q in popover, texts=%v", want, tt.Texts())
 		}
@@ -366,7 +370,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 
 	highFrac := float32(2) / float32(len(effortOpts)-1)
 	highX := sliderInfo.Bounds.X + chat.EffortStopInset + (sliderInfo.Bounds.W-2*chat.EffortStopInset)*highFrac
-	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: highX, Y: sliderInfo.Bounds.Y + sliderInfo.Bounds.H/2})
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("High") {
@@ -377,22 +381,22 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	if !ok {
 		t.Fatal("missing model drill-down button inside Effort popover")
 	}
-	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: drillBtn.Bounds.X + drillBtn.Bounds.W/2, Y: drillBtn.Bounds.Y + drillBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("GPT-6.1-Sol") || !tt.HasText("GPT-5.4") {
 		t.Fatal("expected discovered models inside Model list drill-down")
 	}
-	solOpt, ok := tt.AccessByRole(ui.RoleOption, "GPT-6.1-Sol")
+	solOpt, ok := tt.AccessByRole(ui.RoleListItem, "GPT-6.1-Sol")
 	if !ok {
 		t.Fatal("missing RoleOption GPT-6.1-Sol inside Model list drill-down")
 	}
-	tt.ClickAt(solOpt.Bounds.X+solOpt.Bounds.W/2, solOpt.Bounds.Y+solOpt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: solOpt.Bounds.X + solOpt.Bounds.W/2, Y: solOpt.Bounds.Y + solOpt.Bounds.H/2})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	click(t, tt, a.msg().AgentComposerPlaceholder())
+	click(t, tt, a.tx().AgentComposerPlaceholder())
 	tt.Type("Generate a long checklist")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -407,25 +411,25 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	if pv.Scroll.MaxY <= 40 {
-		t.Fatalf("expected timeline overflow MaxY > 40, got %.1f", pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() <= 40 {
+		t.Fatalf("expected timeline overflow MaxY > 40, got %.1f", pv.Scroll.MaxY())
 	}
-	tt.Scroll(560, 260, 0, -200)
+	tt.Scroll(ui.Point{X: 560, Y: 260}, 0, -200)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if pv.Creating.PinnedBottom {
-		t.Fatal("expected upward scroll to disengage pinnedBottom")
+	if pv.Follows() && pv.Reading.Held == "" {
+		t.Fatal("expected the view to stand by the question, not at the answer's end")
 	}
 	if !hasJumpLatest(tt, a) {
 		t.Fatal("expected floating '↓ Jump to latest' pill after scrolling up")
 	}
-	click(t, tt, a.msg().AgentJumpToLatest())
+	click(t, tt, a.tx().AgentJumpToLatest())
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
+	if !pv.Follows() {
 		t.Fatal("clicking '↓ Jump to latest' did not re-pin bottom")
 	}
 }
@@ -487,8 +491,8 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 		t.Fatal("timed out waiting for first Retry turn")
 	}
 	h.waitForEvent(t, a, tt, "turn_started")
-	if p1 != a.msg().AgentContinuePrompt() {
-		t.Fatalf("expected Retry on failed turn to send %q, got %q", a.msg().AgentContinuePrompt(), p1)
+	if p1 != a.tx().AgentContinuePrompt() {
+		t.Fatalf("expected Retry on failed turn to send %q, got %q", a.tx().AgentContinuePrompt(), p1)
 	}
 
 	sv.Status = "running"
@@ -586,8 +590,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 100 || pv.Scroll.Y != pv.Scroll.MaxY {
-		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.Follows() || pv.Scroll.MaxY() <= 100 || pv.Scroll.Y() != pv.Scroll.MaxY() {
+		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.Follows(), pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
 	traceBtn, ok := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
@@ -595,8 +599,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatal("missing Edited 1 file · 3 steps button")
 	}
 	hdrBefore := traceBtn.Bounds.Y
-	scrollBefore := pv.Scroll.Y
-	maxYBefore := pv.Scroll.MaxY
+	scrollBefore := pv.Scroll.Y()
+	maxYBefore := pv.Scroll.MaxY()
 
 	assertHeaderLockedFrames := func(label string, btnName string, origY float32, origScroll float32, frames int) {
 		t.Helper()
@@ -608,10 +612,10 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 				t.Fatalf("%s frame %d: missing button %q", label, i, btnName)
 			}
 			if math.Abs(float64(nowBtn.Bounds.Y-origY)) > 0.5 {
-				t.Fatalf("%s frame %d: header shifted vertically from %.1f to %.1f (scrollY=%.1f want %.1f)", label, i, origY, nowBtn.Bounds.Y, pv.Scroll.Y, origScroll)
+				t.Fatalf("%s frame %d: header shifted vertically from %.1f to %.1f (scrollY=%.1f want %.1f)", label, i, origY, nowBtn.Bounds.Y, pv.Scroll.Y(), origScroll)
 			}
-			if origScroll >= 0 && math.Abs(float64(pv.Scroll.Y-origScroll)) > 0.5 {
-				t.Fatalf("%s frame %d: scroll.Y moved from %.1f to %.1f", label, i, origScroll, pv.Scroll.Y)
+			if origScroll >= 0 && math.Abs(float64(pv.Scroll.Y()-origScroll)) > 0.5 {
+				t.Fatalf("%s frame %d: scroll.Y moved from %.1f to %.1f", label, i, origScroll, pv.Scroll.Y())
 			}
 		}
 	}
@@ -627,14 +631,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.Creating.PinnedBottom || pv.Scroll.MaxY <= maxYBefore+60 || !hasJumpLatest(tt, a) {
-		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
+	if pv.Follows() || pv.Scroll.MaxY() <= maxYBefore+60 || !hasJumpLatest(tt, a) {
+		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.Follows(), maxYBefore, pv.Scroll.MaxY())
 	}
 
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("snappy-trace-collapse", "Worked for 3s · Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
-	if !pv.Creating.PinnedBottom {
-		t.Fatalf("expected collapse back to original scroll position to re-engage pinnedBottom: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
+	if !pv.Follows() {
+		t.Fatalf("expected collapse back to original scroll position to re-engage pinnedBottom: dist=%.1f", pv.Scroll.MaxY()-pv.Scroll.Y())
 	}
 
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
@@ -646,10 +650,10 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	click(t, tt, a.msg().AgentJumpToLatest())
+	click(t, tt, a.tx().AgentJumpToLatest())
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
+	if !pv.Follows() {
 		t.Fatal("expected Jump to latest to re-pin bottom with expanded trace")
 	}
 	editBtn, ok := tt.AccessByRole(ui.RoleButton, "Edited main.go")
@@ -662,7 +666,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	}
 	stepBeforeY := editBtn.Bounds.Y
 	belowInitY := cmdBelowBtn.Bounds.Y
-	stepScrollBefore := pv.Scroll.Y
+	stepScrollBefore := pv.Scroll.Y()
 
 	click(t, tt, "Edited main.go")
 	prevBelowY := belowInitY
@@ -676,8 +680,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		if math.Abs(float64(editNow.Bounds.Y-stepBeforeY)) > 0.5 {
 			t.Fatalf("step frame %d: Edited main.go header shifted from %.1f to %.1f", i, stepBeforeY, editNow.Bounds.Y)
 		}
-		if math.Abs(float64(pv.Scroll.Y-stepScrollBefore)) > 0.5 {
-			t.Fatalf("step frame %d: scroll.Y shifted from %.1f to %.1f", i, stepScrollBefore, pv.Scroll.Y)
+		if math.Abs(float64(pv.Scroll.Y()-stepScrollBefore)) > 0.5 {
+			t.Fatalf("step frame %d: scroll.Y shifted from %.1f to %.1f", i, stepScrollBefore, pv.Scroll.Y())
 		}
 		belowNow, ok := tt.AccessByRole(ui.RoleButton, "Ran git status --short")
 		if ok {
@@ -698,14 +702,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	if hasJumpLatest(tt, a) {
-		click(t, tt, a.msg().AgentJumpToLatest())
+		click(t, tt, a.tx().AgentJumpToLatest())
 		tt.Advance(400 * time.Millisecond)
 		tt.Frame()
 	}
 
 	traceBtn, _ = tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
 	hdrBefore = traceBtn.Bounds.Y
-	scrollBefore = pv.Scroll.Y
+	scrollBefore = pv.Scroll.Y()
 
 	a.motion = int(kit.MotionNatural)
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
@@ -718,8 +722,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	hdrImmediate, _ := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
-	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.Scroll.MaxY <= maxYBefore+60 || pv.Creating.PinnedBottom {
-		t.Fatalf("MotionOff immediate expand failed: hdrY=%.1f want %.1f pinned=%v maxY=%.1f->%.1f", hdrImmediate.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
+	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.Scroll.MaxY() <= maxYBefore+60 || pv.Follows() {
+		t.Fatalf("MotionOff immediate expand failed: hdrY=%.1f want %.1f pinned=%v maxY=%.1f->%.1f", hdrImmediate.Bounds.Y, hdrBefore, pv.Follows(), maxYBefore, pv.Scroll.MaxY())
 	}
 	tt.Advance(2 * time.Millisecond)
 	tt.Frame()
@@ -729,16 +733,16 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	tt.Advance(4 * time.Millisecond)
 	tt.Frame()
-	if hasJumpLatest(tt, a) || !pv.Creating.PinnedBottom {
-		t.Fatalf("expected MotionOff collapse back to hide Jump pill and restore pinnedBottom (pinned=%v)", pv.Creating.PinnedBottom)
+	if hasJumpLatest(tt, a) || !pv.Follows() {
+		t.Fatalf("expected MotionOff collapse back to hide Jump pill and restore pinnedBottom (pinned=%v)", pv.Follows())
 	}
 
 	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	hdrReduce, _ := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
-	if math.Abs(float64(hdrReduce.Bounds.Y-hdrBefore)) > 0.5 || pv.Creating.PinnedBottom {
-		t.Fatalf("ReduceMotion expand failed: hdrY=%.1f want %.1f pinned=%v", hdrReduce.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom)
+	if math.Abs(float64(hdrReduce.Bounds.Y-hdrBefore)) > 0.5 || pv.Follows() {
+		t.Fatalf("ReduceMotion expand failed: hdrY=%.1f want %.1f pinned=%v", hdrReduce.Bounds.Y, hdrBefore, pv.Follows())
 	}
 	tt.Advance(2 * time.Millisecond)
 	tt.Frame()
@@ -793,7 +797,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	workingY := func() float32 {
 		t.Helper()
-		hdr, ok := tt.AccessByRole(ui.RoleButton, a.msg().SidebarWorkingShelf())
+		hdr, ok := tt.AccessByRole(ui.RoleButton, a.tx().SidebarWorkingShelf())
 		if !ok {
 			t.Fatal("missing Working drawer button")
 		}
@@ -801,7 +805,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	}
 	recentsY := func() float32 {
 		t.Helper()
-		hdr, ok := tt.Find(a.msg().SidebarRecentsShelf())
+		hdr, ok := tt.Find(a.tx().SidebarRecentsShelf())
 		if !ok {
 			t.Fatal("missing Recents shelf header")
 		}
@@ -814,7 +818,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	for _, opening := range []bool{true, false} {
 		lastY := workingY()
-		click(t, tt, a.msg().SidebarWorkingShelf())
+		click(t, tt, a.tx().SidebarWorkingShelf())
 		for i := range 20 {
 			tt.Advance(16 * time.Millisecond)
 			tt.Frame()
@@ -852,7 +856,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 
@@ -913,8 +917,8 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	if !tt.HasText("Thought for 4s") {
 		t.Fatalf("expected trace duration fallback to show 'Thought for 4s', texts=%v", tt.Texts())
 	}
-	if !tt.HasText(a.msg().AgentTurnInterrupted()) {
-		t.Fatalf("expected hydrated interrupted turn badge %q, texts=%v", a.msg().AgentTurnInterrupted(), tt.Texts())
+	if !tt.HasText(a.tx().AgentTurnInterrupted()) {
+		t.Fatalf("expected hydrated interrupted turn badge %q, texts=%v", a.tx().AgentTurnInterrupted(), tt.Texts())
 	}
 
 	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
@@ -941,12 +945,12 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	tt.Frame()
 	var intBadges int
 	for _, info := range tt.AccessAll() {
-		if info.Name == a.msg().AgentTurnInterrupted() {
+		if info.Name == a.tx().AgentTurnInterrupted() {
 			intBadges++
 		}
 	}
 	if intBadges != 1 {
-		t.Fatalf("expected exactly 1 inline %q badge on interrupted stream reply, got %d", a.msg().AgentTurnInterrupted(), intBadges)
+		t.Fatalf("expected exactly 1 inline %q badge on interrupted stream reply, got %d", a.tx().AgentTurnInterrupted(), intBadges)
 	}
 }
 
@@ -979,7 +983,7 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	tt.Frame()
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
@@ -1008,13 +1012,13 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing running trace header button, texts=%v", tt.Texts())
 	}
-	tt.Move(traceBtn.Bounds.X+14, traceBtn.Bounds.Y+traceBtn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: traceBtn.Bounds.X + 14, Y: traceBtn.Bounds.Y + traceBtn.Bounds.H/2})
 	tt.Frame()
 	traceBtn, ok = findButtonContaining("meta-row-probe")
 	if !ok {
 		t.Fatal("running trace header disappeared while hovered")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyUserMessage()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCopyUserMessage()); !ok {
 		t.Fatalf("missing user meta copy button above the trace row, texts=%v", tt.Texts())
 	}
 	timeLabel := sentAt.Format("15:04")
@@ -1075,7 +1079,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
-	tt.SetSize(1100, 760)
+	tt.Resize(1100, 760)
 	tt.SetDark(false)
 	tt.Frame()
 
@@ -1094,9 +1098,9 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	tt.Scroll(560, 260, 0, -240)
+	tt.Scroll(ui.Point{X: 560, Y: 260}, 0, -240)
 	tt.Frame()
-	jp, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentJumpToLatest())
+	jp, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentJumpToLatest())
 	if !ok {
 		t.Fatalf("missing ↓ Jump to latest pill after scrolling up, texts=%v", tt.Texts())
 	}
@@ -1116,9 +1120,9 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 		return best
 	}
 	rest := minLuminance(tt.Image(), jp.Bounds)
-	tt.Move(jp.Bounds.X+jp.Bounds.W/2, jp.Bounds.Y+jp.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: jp.Bounds.X + jp.Bounds.W/2, Y: jp.Bounds.Y + jp.Bounds.H/2})
 	tt.Frame()
-	jp, ok = tt.AccessByRole(ui.RoleButton, a.msg().AgentJumpToLatest())
+	jp, ok = tt.AccessByRole(ui.RoleButton, a.tx().AgentJumpToLatest())
 	if !ok {
 		t.Fatal("↓ Jump to latest pill disappeared while hovered")
 	}

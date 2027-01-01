@@ -38,13 +38,12 @@ import (
 	workflowsui "kong/internal/ui/workflows"
 	"kong/internal/windowchrome"
 	"sync"
-	"time"
+	"sync/atomic"
 )
 
 type appWindowLifecycleState struct {
-	gestureX        float32
-	gestureTime     time.Time
-	gestureIgnored  bool
+	// announcing says that the windows are about to follow the state.
+	announcing      atomic.Bool
 	runtimeReady    bool
 	appliedVibrancy mygo.Vibrancy
 	settingsWin     *mygo.Window
@@ -57,10 +56,7 @@ type appWindowLifecycleState struct {
 }
 
 type appAuxScrollState struct {
-	usageRefresh       ui.RefreshState
-	usageDismissOffset ui.Point
-	settingsBackOffset ui.Point
-	serverScroll       ui.ScrollState
+	serverScroll ui.ScrollState
 }
 
 type paneTDState struct {
@@ -174,47 +170,13 @@ func (a *app) agentChatTones(t *ui.Theme, p kit.Palette) agentTones {
 	return kit.AgentChatTones(a.material, t, p)
 }
 
-func (a *app) agentMotionDisabled(c *ui.Context) bool {
-	return kit.MotionDisabled(a.motion, c)
-}
-
-func (a *app) agentDisclosureAnim() ui.Animation {
-	return kit.DisclosureAnim(a.motion)
-}
-
-func (a *app) agentScrollGlideAnim() ui.Animation {
-	return kit.ScrollGlideAnim(a.motion)
-}
-
-func (a *app) agentProgress(el ui.Element, key string, open bool, c *ui.Context) float32 {
-	return kit.Progress(el, key, open, a.motion, c)
+func (a *app) agentMotionDisabled() bool {
+	return kit.MotionDisabled(a.motion)
 }
 
 var (
-	agentChevronRight    = kit.AgentChevronRight
-	agentFolderIcon      = kit.AgentFolderIcon
-	agentSendIcon        = kit.AgentSendIcon
-	agentQueueIcon       = kit.AgentQueueIcon
-	agentSteerIcon       = kit.AgentSteerIcon
-	agentStopIcon        = kit.AgentStopIcon
-	agentShieldWriteIcon = kit.AgentShieldWriteIcon
-	agentShieldReadIcon  = kit.AgentShieldReadIcon
-	agentShieldFullIcon  = kit.AgentShieldFullIcon
-	agentSearchIcon      = kit.AgentSearchIcon
-	agentFolderPlusIcon  = kit.AgentFolderPlusIcon
-	agentSquarePenIcon   = kit.AgentSquarePenIcon
-	agentPinIcon         = kit.AgentPinIcon
-	agentPinSlashIcon    = kit.AgentPinSlashIcon
-	agentCheckIcon       = kit.AgentCheckIcon
-	navForwardIcon       = kit.NavForwardIcon
-	agentSparkIcon       = kit.AgentSparkIcon
-	agentPaperclipIcon   = kit.AgentPaperclipIcon
-	agentBoltOutlineIcon = kit.AgentBoltOutlineIcon
-	agentStarOutlineIcon = kit.AgentStarOutlineIcon
-	agentStarFilledIcon  = kit.AgentStarFilledIcon
-	agentPromptTraceIcon = kit.AgentPromptTraceIcon
-	agentMicIcon         = kit.MicIcon
-	agentPlayIcon        = kit.PlayIcon
-	agentPauseIcon       = kit.PauseIcon
-	agentVisionIcon      = kit.AgentVisionIcon
+	agentFolderIcon    = kit.AgentFolderIcon
+	navForwardIcon     = kit.NavForwardIcon
+	agentSparkIcon     = kit.AgentSparkIcon
+	agentPaperclipIcon = kit.AgentPaperclipIcon
 )

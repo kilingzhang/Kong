@@ -83,7 +83,7 @@ func TestMessageFileCardOpensRightPanelTab(t *testing.T) {
 	}
 
 	// Following a link inside the preview renames the tab it happened in.
-	click(t, tt, "Read the guide")
+	pressLink(t, tt, "Read the guide")
 	tt.Frame()
 	if got := titles(); got != "*guide.md" {
 		t.Fatalf("after following the link, tabs = %q", got)
@@ -105,7 +105,7 @@ func TestMessageFileCardOpensRightPanelTab(t *testing.T) {
 	// A link to a file open elsewhere switches tabs instead of duplicating it.
 	click(t, tt, "@README.md")
 	tt.Frame()
-	click(t, tt, "Read the guide")
+	pressLink(t, tt, "Read the guide")
 	tt.Frame()
 	if got := titles(); got != "*guide.md README.md" {
 		t.Fatalf("link to an already open file, tabs = %q", got)
@@ -175,12 +175,12 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 		t.Fatalf("reopening Files should keep the tab and its expanded folders, got %+v", again)
 	}
 
-	click(t, tt, a.msg().ExplorerShowHidden())
+	click(t, tt, a.tx().ExplorerShowHidden())
 	tt.Frame()
 	if !tt.HasText(".hidden.md") {
 		t.Fatalf("hidden file not shown: %v", tt.Texts())
 	}
-	click(t, tt, a.msg().ExplorerHideHidden())
+	click(t, tt, a.tx().ExplorerHideHidden())
 	tt.Frame()
 	if tt.HasText(".hidden.md") {
 		t.Fatal("hidden file still shown")
@@ -220,9 +220,9 @@ func TestExplorerTabCarriesItsActions(t *testing.T) {
 	tt.Frame()
 
 	for _, action := range []string{
-		a.msg().ExplorerShowHidden(),
-		a.msg().ExplorerRefresh(),
-		a.msg().ExplorerRevealRoot(),
+		a.tx().ExplorerShowHidden(),
+		a.tx().ExplorerRefresh(),
+		a.tx().ExplorerRevealRoot(),
 	} {
 		if _, ok := tt.Find(action); !ok {
 			t.Fatalf("Files tab missing %q: %v", action, tt.Texts())
@@ -250,7 +250,7 @@ func TestExplorerPreviewGalleryAndSnapshots(t *testing.T) {
 		t.Skip("preview demos not present")
 	}
 	_, a, _, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
-	tt := testpreview.NewTester(t, a.view, 1280, 820)
+	tt := testpreview.NewTester(t, a.inWindow(), 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()

@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/remoteview"
 	"kong/internal/transport/appleshare"
@@ -45,17 +44,15 @@ func (r *Controller) runAppleShareFramePump(
 				useBitmapFallback = true
 			}
 		}
-		var fallbackBmp *ui.Bitmap
+		var pixels *image.RGBA
 		if useBitmapFallback {
-			cp := make([]byte, w*h*4)
-			copy(cp, rgbaBuf[:w*h*4])
-			fallbackBmp = ui.NewBitmap(&image.RGBA{Pix: cp, Stride: w * 4, Rect: image.Rect(0, 0, w, h)})
+			pixels = image.NewRGBA(image.Rect(0, 0, w, h))
+			copy(pixels.Pix, rgbaBuf)
 		}
 		dimChanged := !hasFrame || w != lastW || h != lastH
 		lastW, lastH, hasFrame = w, h, true
-		if dimChanged || fallbackBmp != nil {
-			bmp := fallbackBmp
-			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		if dimChanged || pixels != nil {
+			r.remoteDesktopApplyPicture(gen, func(cur *remoteDesktopState) {
 				if cur.apple == nil || cur.apple.session != sess {
 					return
 				}
@@ -66,8 +63,8 @@ func (r *Controller) runAppleShareFramePump(
 					cur.decoder.svcVisible = true
 					_ = cur.svc.SetVisible(true)
 				}
-				if bmp != nil {
-					cur.decoder.videoBitmap = bmp
+				if pixels != nil {
+					showPixels(&cur.decoder.videoBitmap, pixels)
 				}
 			})
 		}
@@ -237,6 +234,6 @@ func (r *Controller) applyAppleShareClipboardFromHost(gen uint64, text string) {
 		if cur.cursorClip.writeClipboard != nil {
 			cur.cursorClip.writeClipboard(text)
 		}
-		r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastClipboardPulled())
+		r.remoteDesktopShowToastSession(cur, r.host.Tx().RemoteDesktopToastClipboardPulled())
 	})
 }

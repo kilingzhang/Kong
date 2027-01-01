@@ -1,5 +1,7 @@
 package kit
 
+import "github.com/egoist/mygo/ui"
+
 // Kong's text comes in these sizes and weights only. A view picks the name that
 // says what the text is, never a number: a loose number is how one screen ended
 // up with 12, 12.5 and 13 side by side. script/archlint holds views to it.
@@ -40,3 +42,6 @@ func Smaller(size float32) float32 { return max(FontMicro, size-1) }
 
 // Larger is the size one step over a size.
 func Larger(size float32) float32 { return size + 1 }
+
+// Size is how wide and high a text laid out is (ui.ShapeText).
+func Size(l *ui.TextLayout) (w, h float32) { return l.Width, l.Height }

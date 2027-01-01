@@ -234,7 +234,7 @@ func (a *Controller) composerSelectionOn(serverID string, sel prefs.ComposerProj
 		}
 	}
 	if sel.Effort != "" && (hasModel || sel.Model == "") {
-		for _, opt := range a.Host.EffortSelectOptionsForEngine(a.Host.Msg(), serverID, engine, out.Model) {
+		for _, opt := range a.Host.EffortSelectOptionsForEngine(a.Host.Tx(), serverID, engine, out.Model) {
 			if opt.Value == sel.Effort {
 				out.Effort = sel.Effort
 				break

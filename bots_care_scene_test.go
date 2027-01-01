@@ -21,7 +21,7 @@ func TestBotCareScenes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t)
-			tx := s.a.msg()
+			tx := s.a.tx()
 			s.gw.Handle("agent.bots.interests.list", func(context.Context, string, json.RawMessage) (any, error) {
 				ago := func(days int64) int64 { return s.at(10, 0) - days*86_400_000 }
 				return agentproto.BotInterestsView{Reader: "b1", ReadMs: s.at(4, 6), Interests: []agentproto.Interest{

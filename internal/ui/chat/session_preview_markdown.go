@@ -1,13 +1,13 @@
 package chat
 
 import (
-	"strings"
+	s "github.com/egoist/mygo/style"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // AgentPreviewMarkdown renders the Markdown source of a session's latest reply
@@ -17,67 +17,57 @@ import (
 // The source is cut from a longer reply, so it is shown as Stream shows a
 // reply being written: its end reads as the syntax it most likely becomes,
 // not as a stray "**" or "`" where the cut landed.
-func (a *Controller) AgentPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
-	if strings.TrimSpace(src) == "" || maxLines <= 0 {
-		return ui.Element{}
+func (a *Controller) AgentPreviewMarkdown(sess agentproto.Session, src string, maxLines int, textColor s.Color) {
+	if maxLines <= 0 {
+		return
 	}
-	var blockID string
-	if blk := a.findChatBlockForSession(sess.ID); blk != nil {
-		blockID = blk.ID
-	}
-	opts := a.AgentMarkdownOptions(c, t, nil, blockID, a.agentBlockProjectRoot(blockID, sess.ID), a.Host.Tx(c), agentMarkdownExcerptStyle)
-	opts = toolcards.CloneMarkdownOptions(opts)
-	if opts == nil || opts.Theme == nil {
-		return ui.Element{}
-	}
-	theme := *opts.Theme
-	theme.FontSize = a.Host.ScaledDocFont(kit.FontLabel)
-	theme.Text = textColor
-	theme.Strong = textColor
+	l, blockID := a.lookHere(), a.chatBlockOf(sess.ID)
+	opts := l.excerptMarkdown(textPlace{Block: blockID, Root: a.agentBlockProjectRoot(blockID, sess.ID)})
+	th := opts.Theme
+	th.FontSize, th.Text, th.Strong = l.Host.ScaledDocFont(kit.FontLabel), textColor, textColor
 	// Blocks read as continuous lines, as the plain snippet did, so the line
 	// clamp in the shared renderer cuts between lines rather than through one.
 	// The theme takes zero as unset, so the gaps are made negligible rather
 	// than zero, and a heading keeps its weight at the size of the text around
 	// it.
-	theme.BlockSpacing = previewBlockGapEm
-	theme.ItemSpacing = previewBlockGapEm
-	for i := range theme.Headings {
-		h := &theme.Headings[i]
-		h.Size, h.Top, h.Bottom = 1, previewBlockGapEm, previewBlockGapEm
+	th.BlockSpacing, th.ItemSpacing = previewBlockGapEm, previewBlockGapEm
+	for i := range th.Headings {
+		h := &th.Headings[i]
+		h.Size, h.Top, h.Bottom, h.LineHeight = 1, previewBlockGapEm, previewBlockGapEm, th.LineHeight
 	}
-	opts.Theme = &theme
-	return toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
-		Source:    src,
-		Opts:      opts,
-		MaxLines:  maxLines,
-		Streaming: true,
+	toolcards.RenderAgentMarkdownElement(toolcards.AgentMarkdownElementOpts{
+		Source: live.Just(src), Opts: opts, MaxLines: maxLines, Streaming: live.Just(true),
 	})
+}
+
+// chatBlockOf is the block that shows a chat, if any.
+func (a *Controller) chatBlockOf(sessionID string) string {
+	if blk := a.findChatBlockForSession(sessionID); blk != nil {
+		return blk.ID
+	}
+	return ""
 }
 
 // AgentSessionTitleMarkdownOpts describes one agent-authored session title.
 type AgentSessionTitleMarkdownOpts struct {
-	Theme      *ui.Theme
 	Session    agentproto.Session
-	Source     string
+	Source     func() string
 	FontSize   float32
-	FontWeight int
+	FontWeight s.Weight
 	MaxLines   int
-	TextColor  ui.Color
+	TextColor  s.Color
+	Look       s.Attr
 }
 
 // AgentSessionTitleMarkdown renders an agent-authored session title through
 // the transcript Markdown pipeline while preserving the title's type scale.
-func (a *Controller) AgentSessionTitleMarkdown(c *ui.Context, opts AgentSessionTitleMarkdownOpts) ui.Element {
-	blockID := ""
-	if blk := a.findChatBlockForSession(opts.Session.ID); blk != nil {
-		blockID = blk.ID
-	}
-	// A stored title can predate prompt-reference cleanup. A title is display
-	// text, so the Markdown pipeline never receives the wire payload.
-	return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-		T: opts.Theme, BlockID: blockID, Tx: a.Host.Tx(c),
-		Source: citation.PromptDisplayText(opts.Source), Title: true, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
-		Tone: opts.TextColor, MaxLines: opts.MaxLines,
+func (a *Controller) AgentSessionTitleMarkdown(o AgentSessionTitleMarkdownOpts) {
+	a.RenderAgentMarkdown(AgentMarkdownRenderOpts{
+		BlockID: a.chatBlockOf(o.Session.ID),
+		// A stored title can predate prompt-reference cleanup. A title is display
+		// text, so the Markdown pipeline never receives the wire payload.
+		Source: func() string { return citation.PromptDisplayText(o.Source()) },
+		Title:  true, FontSize: o.FontSize, FontWeight: o.FontWeight, Tone: o.TextColor, MaxLines: o.MaxLines, Look: o.Look,
 	})
 }
 

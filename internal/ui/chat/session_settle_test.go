@@ -147,15 +147,16 @@ func newTestSettleHarness(t *testing.T, callFn func(ctx context.Context, nodeID,
 	p := prefs.Default()
 	rt := gateway.NewRuntime()
 	rt.Client = &settleStubGatewayClient{callFn: callFn}
-	gwHost := &settleGatewayHost{}
+	gwHost, extB := &settleGatewayHost{}, gateway.NewExtCLIBinState()
 	mgr := gateway.NewManager(gateway.ManagerConfig{
 		RT:    &rt,
 		Prefs: &p,
 		Host:  gwHost,
+		ExtB:  &extB,
 	})
 	host := newSettleChatHost()
 	ctrl := New(host, mgr, &rt, &p)
-	ctrl.State.StateDir = t.TempDir()
+	ctrl.State.StateDir, ctrl.State.BinExtB = t.TempDir(), extB
 	gwHost.ctrl = ctrl
 	return ctrl, host, &p
 }

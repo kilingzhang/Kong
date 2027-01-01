@@ -12,7 +12,7 @@ func TestGoalCompletionFooterRendersSummaryMarkdown(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tt.SetSize(1280, 900)
+	tt.Resize(1280, 900)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
@@ -55,7 +55,7 @@ func TestGoalObjectiveRendersMarkdown(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tt.SetSize(1280, 900)
+	tt.Resize(1280, 900)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
@@ -78,7 +78,7 @@ func TestGoalCompletedSchedulerCardRendersSummaryMarkdown(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	tt.SetSize(1280, 900)
+	tt.Resize(1280, 900)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true

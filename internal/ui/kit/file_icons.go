@@ -3,6 +3,7 @@ package kit
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -38,16 +39,16 @@ var (
 type fileBadgeSpec struct {
 	svg   *ui.SVG
 	tag   string
-	color ui.Color
+	color style.Color
 }
 
 func fileLinkBadgeSpec(path string, dark bool, p Palette) fileBadgeSpec {
 	ext := strings.ToLower(RemotePathExt(path))
-	pick := func(lightHex, darkHex string) ui.Color {
+	pick := func(lightHex, darkHex string) style.Color {
 		if dark {
-			return ui.Hex(darkHex)
+			return style.Hex(darkHex)
 		}
-		return ui.Hex(lightHex)
+		return style.Hex(lightHex)
 	}
 	switch ext {
 	case ".go":
@@ -82,12 +83,12 @@ func fileLinkBadgeSpec(path string, dark bool, p Palette) fileBadgeSpec {
 }
 
 // MarkdownFileLinkColor returns the calm ink link color when dest resolves to a local file preview.
-func MarkdownFileLinkColor(dest, projectRoot string, dark bool, p Palette) (ui.Color, bool) {
+func MarkdownFileLinkColor(dest, projectRoot string, dark bool, p Palette) (style.Color, bool) {
 	if strings.TrimSpace(dest) == "" {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	if _, ok := ParseFilePreviewTarget(dest, projectRoot); !ok {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	if dark {
 		return p.Text.Alpha(0.92), true
@@ -129,22 +130,19 @@ func MarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool, p P
 			if len(spec.tag) == 1 {
 				fontSz = max(float32(9.0), size*0.68)
 			}
-			sp := ui.Span{Text: spec.tag, Size: fontSz, Weight: WeightStrong, Color: spec.color}
-			tw, th := pt.MeasureText(0, sp)
-			tx := r.X + max(float32(0), (iconW-tw)*0.5)
-			ty := r.Y + (r.H-th)*0.5 + 1.8
-			pt.RichText(tx, ty, 0, sp)
+			tag := pt.ShapeText(spec.tag, style.Of(style.FontSize(fontSz), style.FontWeight(style.Weight(WeightStrong))), 0)
+			pt.Text(tag, r.X+max(float32(0), (iconW-tag.Width)*0.5), r.Y+(r.H-tag.Height)*0.5+1.8, spec.color)
 		},
 	}, true
 }
 
 // FileTreeIconSpec returns the icon and semantic tint for an Explorer row or file header.
-func FileTreeIconSpec(path string, isDir, isOpen, dark bool, p Palette) (IconRef, ui.Color) {
-	pick := func(lightHex, darkHex string) ui.Color {
+func FileTreeIconSpec(path string, isDir, isOpen, dark bool, p Palette) (IconRef, style.Color) {
+	pick := func(lightHex, darkHex string) style.Color {
 		if dark {
-			return ui.Hex(darkHex)
+			return style.Hex(darkHex)
 		}
-		return ui.Hex(lightHex)
+		return style.Hex(lightHex)
 	}
 	if isDir {
 		ic := FolderIcon

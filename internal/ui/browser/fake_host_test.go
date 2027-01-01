@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -58,9 +57,8 @@ func (f *fakeHost) InvalidateAllWindows()               {}
 func (f *fakeHost) RuntimeReady() bool                  { return false }
 func (f *fakeHost) IsDarkTheme() bool                   { return false }
 func (f *fakeHost) IsDesktopPlatform() bool             { return f.desktop }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool         { return !f.desktop }
 func (f *fakeHost) WindowMinimizedOrBackgrounded() bool { return f.minimized }
-func (f *fakeHost) MessagesForContext(*ui.Context) locales.Messages {
+func (f *fakeHost) MessagesForContext() locales.Messages {
 	return locales.In("en")
 }
 func (f *fakeHost) BlockInfo(blockID string) (bool, string, string) {

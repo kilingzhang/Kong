@@ -77,7 +77,7 @@ func (r *Controller) openScreenApp(rec kongproto.HostRecord) bool {
 	started := &rdScreenApp{rec: rec}
 	app, err := r.host.StartScreenApp(rec, func() { r.forgetScreenApp(key, started) })
 	if err != nil {
-		tx := r.host.Msg()
+		tx := r.host.Tx()
 		r.host.QueueToast("error", tx.RemoteDesktopScreenAppFailed(), err.Error())
 		return false
 	}

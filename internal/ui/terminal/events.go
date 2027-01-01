@@ -9,6 +9,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func (c *Controller) bindConn(blockID string, gen uint64, conn *kongrpc.StreamConn, info kongproto.SessionInfo, remote bool) {
@@ -97,6 +98,7 @@ func (c *Controller) bindConn(blockID string, gen uint64, conn *kongrpc.StreamCo
 	v.Term = term
 	c.startPlatform(blockID, term)
 	v.Conn = conn
+	c.tellInView(v)
 	v.TerminalID = info.ID
 	v.Info = info
 	v.HasInfo = true
@@ -431,7 +433,7 @@ func (c *Controller) HandleEvent(ev kongproto.Event) {
 		}
 	}
 
-	tx := c.host.Msg()
+	tx := c.host.Tx()
 	sessTitle := strings.TrimSpace(info.Title)
 	if sessTitle == "" {
 		sessTitle = tx.TerminalPaneTitle()
@@ -452,7 +454,7 @@ func (c *Controller) HandleEvent(ev kongproto.Event) {
 				tid := ev.TerminalID
 				c.host.HandleActivity(ActivityEvent{
 					ID:          "term-bell-" + tid,
-					Title:       sessTitle,
+					Title:       live.Of(func() string { return sessTitle }),
 					Body:        tx.TerminalBellNotice(),
 					Status:      "done",
 					ActionLabel: tx.TerminalOpenAction(),
@@ -469,7 +471,7 @@ func (c *Controller) HandleEvent(ev kongproto.Event) {
 			}
 			c.host.HandleActivity(ActivityEvent{
 				ID:          "term-notify-" + tid,
-				Title:       title,
+				Title:       live.Of(func() string { return title }),
 				Body:        strings.TrimSpace(ev.Body),
 				Status:      "done",
 				ActionLabel: tx.TerminalOpenAction(),

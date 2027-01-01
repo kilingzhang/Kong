@@ -4,9 +4,12 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
@@ -15,7 +18,6 @@ type fakeHost struct {
 	unreadBots        int
 	prefs             prefs.Preferences
 	desktop           bool
-	touchUI           bool
 	backgrounded      bool
 	surfaceHidden     bool
 	fullScreen        bool
@@ -28,7 +30,6 @@ type fakeHost struct {
 	updateStops       []bool
 	material          int
 	motion            int
-	motionSeg         int
 	language          string
 	dismissed         bool
 	hasStore          bool
@@ -58,6 +59,8 @@ type fakeHost struct {
 	deckOpened    int
 	onRefresh     func()
 	onPrefs       func()
+	// did names what was asked of the app that this host only notes down.
+	did []string
 }
 
 func newFakeHost() *fakeHost {
@@ -71,34 +74,24 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) Prefs() *prefs.Preferences                         { return &f.prefs }
-func (f *fakeHost) Messages(*ui.Context) locales.Messages             { return locales.In(f.language) }
-func (f *fakeHost) EffectiveLocale(*ui.Context) string                { return f.language }
-func (f *fakeHost) IsDesktopPlatform() bool                           { return f.desktop }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool                       { return f.touchUI }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, b float32) float32 { return b }
-func (f *fakeHost) TouchHapticLight(*ui.Context)                      {}
-func (f *fakeHost) TouchHapticMedium(*ui.Context)                     {}
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                  {}
-func (f *fakeHost) GestureNavAnim(*ui.Context) ui.Animation           { return ui.Animation{} }
-func (f *fakeHost) GestureSheetAnim(*ui.Context) ui.Animation         { return ui.Animation{} }
+func (f *fakeHost) Prefs() *prefs.Preferences { return &f.prefs }
+func (f *fakeHost) Tx() locales.Messages      { return locales.In(f.language) }
+func (f *fakeHost) EffectiveLocale() string   { return f.language }
+func (f *fakeHost) IsDesktopPlatform() bool   { return f.desktop }
 func (f *fakeHost) Viewport() kit.ViewportProfile {
 	return kit.ViewportProfile{WindowW: 1200, WindowH: 800, UsableW: 1200, UsableH: 800}
 }
-func (f *fakeHost) UpdateViewportProfile(*ui.Context) kit.ViewportProfile { return f.Viewport() }
-func (f *fakeHost) EffectiveSidebarWidth(float32) float32                 { return 240 }
-func (f *fakeHost) MaterialPtr() *int                                     { return &f.material }
-func (f *fakeHost) MotionPtr() *int                                       { return &f.motion }
-func (f *fakeHost) MotionSegPtr() *int                                    { return &f.motionSeg }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                       { return kit.MotionMode(f.motion) == kit.MotionOff }
-func (f *fakeHost) IsMainSurfaceHidden(*ui.Context) bool                  { return f.surfaceHidden }
-func (f *fakeHost) IsBackgrounded() bool                                  { return f.backgrounded }
-func (f *fakeHost) MainWindowFullScreen() bool                            { return f.fullScreen }
-func (f *fakeHost) ToggleMainWindowFullScreen()                           { f.fullScreen = !f.fullScreen }
-func (f *fakeHost) IsCanary() bool                                        { return f.canary }
-func (f *fakeHost) RuntimeReady() bool                                    { return f.runtimeReady }
-func (f *fakeHost) PersistSettings() bool                                 { return f.persist }
-func (f *fakeHost) DefaultTitleBarHeight() float32                        { return 38 }
+func (f *fakeHost) EffectiveSidebarWidth(float32) float32 { return 240 }
+func (f *fakeHost) MaterialPtr() *int                     { return &f.material }
+func (f *fakeHost) MotionPtr() *int                       { return &f.motion }
+func (f *fakeHost) IsMainSurfaceHidden() bool             { return f.surfaceHidden }
+func (f *fakeHost) IsBackgrounded() bool                  { return f.backgrounded }
+func (f *fakeHost) MainWindowFullScreen() bool            { return f.fullScreen }
+func (f *fakeHost) ToggleMainWindowFullScreen()           { f.fullScreen = !f.fullScreen }
+func (f *fakeHost) IsCanary() bool                        { return f.canary }
+func (f *fakeHost) RuntimeReady() bool                    { return f.runtimeReady }
+func (f *fakeHost) PersistSettings() bool                 { return f.persist }
+func (f *fakeHost) DefaultTitleBarHeight() float32        { return 38 }
 func (f *fakeHost) PreferencesChanged() {
 	if f.onPrefs != nil {
 		f.onPrefs()
@@ -110,16 +103,18 @@ func (f *fakeHost) RefreshMain() {
 		f.onRefresh()
 	}
 }
-func (f *fakeHost) OpenMainWindow()                                            {}
-func (f *fakeHost) InvalidateSettingsWindow()                                  {}
-func (f *fakeHost) CloseQuickPalette()                                         {}
-func (f *fakeHost) MarkVisibleActiveSessionRead()                              {}
-func (f *fakeHost) SyncScreensaverMenus(bool)                                  {}
-func (f *fakeHost) BindActivePaneToSession(string)                             {}
+func (f *fakeHost) OpenMainWindow()               { f.did = append(f.did, "OpenMainWindow") }
+func (f *fakeHost) InvalidateSettingsWindow()     {}
+func (f *fakeHost) CloseQuickPalette()            {}
+func (f *fakeHost) MarkVisibleActiveSessionRead() {}
+func (f *fakeHost) SyncScreensaverMenus(bool)     {}
+func (f *fakeHost) BindActivePaneToSession(id string) {
+	f.did = append(f.did, "BindActivePaneToSession "+id)
+}
 func (f *fakeHost) LanguageSelectOptions(locales.Messages) []kit.SelectOption  { return nil }
-func (f *fakeHost) RenderAppearanceChoice(*ui.Context, AppearanceChoiceSpec)   {}
+func (f *fakeHost) RenderAppearanceChoice(AppearanceChoiceSpec)                {}
 func (f *fakeHost) ThemePaletteNoPreview(_ bool, base kit.Palette) kit.Palette { return base }
-func (f *fakeHost) ReinstallApplicationMenu()                                  {}
+func (f *fakeHost) ReinstallApplicationMenu()                                  { f.did = append(f.did, "ReinstallApplicationMenu") }
 func (f *fakeHost) ClearAppIconErrors()                                        {}
 func (f *fakeHost) SetAppIconError(string, error)                              {}
 func (f *fakeHost) SparkIcon() kit.IconRef                                     { return kit.IconRef{} }
@@ -132,9 +127,7 @@ func (f *fakeHost) PushLocalOnboardingCompletedAsync()                         {
 func (f *fakeHost) ReadyEnvStatus() ReadyEnvSnapshot                           { return f.envStatus }
 func (f *fakeHost) ReadyProject(locales.Messages) ReadyProjectSnapshot         { return f.proj }
 func (f *fakeHost) MobileReadyStatus() MobileReadySnapshot                     { return f.mobileReady }
-func (f *fakeHost) OpenMobileQRScanner()                                       {}
-func (f *fakeHost) JoinWithLink(string)                                        {}
-func (f *fakeHost) RenderDevicesConnect(*ui.Context, kit.Palette)              {}
+func (f *fakeHost) RenderDevicesConnect(kit.Palette)                           {}
 func (f *fakeHost) OpenProjectPicker(string)                                   {}
 func (f *fakeHost) AddProjectFromDir(string)                                   {}
 func (f *fakeHost) OpenProjectPickerWithDone(func())                           {}
@@ -183,23 +176,16 @@ func (f *fakeHost) ActiveProjectRedactions() []ProjectRedaction { return f.proje
 func (f *fakeHost) ExportMobileCapture(context.Context, string) (string, error) {
 	return "", nil
 }
-func (f *fakeHost) OpenFeedbackImagePreview(FeedbackPreviewRequest) {}
-func (f *fakeHost) OpenFeedbackEditor(string)                       {}
-func (f *fakeHost) HasOpenMediaModal() bool                         { return false }
-func (f *fakeHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, float32) (bool, float32) {
-	return false, 400
-}
-func (f *fakeHost) StyleAdaptiveDialogPanel(*ui.Context, ui.Element, AdaptiveDialogPanelOpts) {}
-func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, AdaptiveSheetGestureOpts) bool {
-	return false
-}
-func (f *fakeHost) BindFeedbackAttachmentPicker(*ui.Context, kit.Palette, ui.Element) {}
-func (f *fakeHost) OnPowerResumeCLICheck()                                            {}
-func (f *fakeHost) IsGeneralUpdateSettingsVisible() bool                              { return false }
-func (f *fakeHost) NavigateToUpdateSettings()                                         {}
-func (f *fakeHost) HasActiveLocalAgentTurn() bool                                     { return f.activeTurn }
-func (f *fakeHost) FlushComposerDraftsNow()                                           {}
-func (f *fakeHost) ConfigureMarkdownRichTokens(MarkdownRichTokensRequest)             {}
+func (f *fakeHost) OpenFeedbackImagePreview(FeedbackPreviewRequest)      {}
+func (f *fakeHost) OpenFeedbackEditor(string)                            {}
+func (f *fakeHost) HasOpenMediaModal() bool                              { return false }
+func (f *fakeHost) BindFeedbackAttachmentPicker(kit.Palette, ui.Element) {}
+func (f *fakeHost) OnPowerResumeCLICheck()                               {}
+func (f *fakeHost) IsGeneralUpdateSettingsVisible() bool                 { return false }
+func (f *fakeHost) NavigateToUpdateSettings()                            { f.did = append(f.did, "NavigateToUpdateSettings") }
+func (f *fakeHost) HasActiveLocalAgentTurn() bool                        { return f.activeTurn }
+func (f *fakeHost) FlushComposerDraftsNow()                              {}
+func (f *fakeHost) ConfigureMarkdownRichTokens(*markdown.Options)        {}
 func (f *fakeHost) UpdaterMarkdownTones(_ *ui.Theme, p kit.Palette) MarkdownToneColors {
 	return MarkdownToneColors{Secondary: p.Muted, CardBg: p.Hover, CardBorder: p.Border}
 }
@@ -208,19 +194,19 @@ func (f *fakeHost) LaunchEnv() LaunchEnvSnapshot                    { return f.l
 func (f *fakeHost) RenderEnv() RenderEnvSnapshot                    { return f.renderEnv }
 func (f *fakeHost) ServerStateDir() string                          { return f.stateDir }
 func (f *fakeHost) RecoverAfterUIUpdateDrop(uint64)                 {}
-func (f *fakeHost) ShowDevicesSettings()                            {}
-func (f *fakeHost) OpenAddDevice()                                  {}
-func (f *fakeHost) ConnectServerAsync()                             {}
-func (f *fakeHost) ConfirmStopServer()                              {}
-func (f *fakeHost) ConfirmRestartServer()                           {}
+func (f *fakeHost) ShowDevicesSettings()                            { f.did = append(f.did, "ShowDevicesSettings") }
+func (f *fakeHost) OpenAddDevice()                                  { f.did = append(f.did, "OpenAddDevice") }
+func (f *fakeHost) ConnectServerAsync()                             { f.did = append(f.did, "ConnectServerAsync") }
+func (f *fakeHost) ConfirmStopServer()                              { f.did = append(f.did, "ConfirmStopServer") }
+func (f *fakeHost) ConfirmRestartServer()                           { f.did = append(f.did, "ConfirmRestartServer") }
 func (f *fakeHost) ServerUpdateSnapshot() ServerUpdateSnapshot      { return f.updateSnap }
 func (f *fakeHost) LocalServerActiveTurns() int                     { return 0 }
 func (f *fakeHost) MarkServerUpdateFailed()                         {}
 func (f *fakeHost) StopServerForUpdate(force bool)                  { f.updateStops = append(f.updateStops, force) }
-func (f *fakeHost) RefreshServerStatus()                            {}
-func (f *fakeHost) OpenUsageFromTray()                              {}
-func (f *fakeHost) OpenSettingsFromTray()                           {}
-func (f *fakeHost) QuitFromTray()                                   {}
+func (f *fakeHost) RefreshServerStatus()                            { f.did = append(f.did, "RefreshServerStatus") }
+func (f *fakeHost) OpenUsageFromTray()                              { f.did = append(f.did, "OpenUsageFromTray") }
+func (f *fakeHost) OpenSettingsFromTray()                           { f.did = append(f.did, "OpenSettingsFromTray") }
+func (f *fakeHost) QuitFromTray()                                   { f.did = append(f.did, "QuitFromTray") }
 func (f *fakeHost) ResidentRemoteDesktops() []TrayRemoteDesktopItem { return f.residentRD }
 func (f *fakeHost) FocusRemoteDesktopSession(string)                {}
 func (f *fakeHost) ToggleRemoteDesktopPiP(string)                   {}
@@ -242,17 +228,19 @@ func (f *fakeHost) OpenDecisionDeckFromTray() {
 	f.deckOpened++
 }
 func (f *fakeHost) ClientDataDirFallback() string { return "" }
-func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
-	dark := c.Theme().Dark
-	if f.prefs.Interface.Scheme == 1 {
-		dark = false
-	} else if f.prefs.Interface.Scheme == 2 {
-		dark = true
+func (f *fakeHost) InWindowLook(view func(p kit.Palette)) {
+	kit.InLook(func() { kit.SetMotionContext(kit.MotionMode(f.motion)) }, func() {
+		live.From(func() string { return f.language }, func(string) {
+			live.View(func() { view(kit.Colors(kit.IsDark())) })
+		})
+	})
+}
+func (f *fakeHost) RenderAgentMarkdown(opts AgentMarkdownOpts) {
+	look := s.Of(s.FontSize(opts.FontSize), s.TextColor(opts.Tone), s.MaxLines(opts.MaxLines))
+	if opts.FontWeight != 0 {
+		look = s.Of(look, s.FontWeight(opts.FontWeight))
 	}
-	t := *c.Theme()
-	t.Dark = dark
-	c.SetTheme(&t)
-	return &t, kit.Colors(dark), kit.Metrics(false)
+	ui.Text(opts.Source).Style(look)
 }
 func (f *fakeHost) EffectiveSettingsTargetIsLocal() bool { return f.localTarget }
 func (f *fakeHost) FakeAgentSessionIDs() []string        { return nil }

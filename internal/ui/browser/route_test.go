@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"kong/internal/ui/live"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -184,9 +185,10 @@ func TestPagesOfThisComputerNeedNoRoute(t *testing.T) {
 }
 
 func renderRoutePanel(c *Controller, page *PageSurface, dark bool) *ui.Tester {
-	return ui.NewTesterWith(func(uc *ui.Context) {
+	return ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		c.RenderPanel(uc, page, PanelOpts{
+		c.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
 			Tx: locales.In("en"), SurfaceID: "rp-route", ServerID: "host:mac", AnchorBlockID: "blk-1",
@@ -331,19 +333,20 @@ func TestRemoteTabNamesItsComputerBeforeItNavigates(t *testing.T) {
 	if tester.HasText(tx.RpBrowserEmptyTitle()) {
 		t.Fatalf("a remote tab still shows the local empty state; texts=%v", tester.Texts())
 	}
-	if _, ok := tester.Access(tx.RpBrowserRouteTooltip("Studio")); !ok {
+	if _, ok := tester.AccessNamed(tx.RpBrowserRouteTooltip("Studio")); !ok {
 		t.Fatalf("the address bar does not name the computer; texts=%v", tester.Texts())
 	}
 	dark := renderRoutePanel(c, page, true)
 	dark.Frame()
 	saveRender(t, dark, "remote-empty-dark.png")
-	pills := ui.NewTesterWith(func(uc *ui.Context) {
+	pills := ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		c.RenderPanel(uc, page, PanelOpts{
+		c.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
-			Tx: tx, SurfaceID: "rp-remote-touch", ServerID: "host:mac", PaneWidth: 402,
-			HostLabel: "Studio", DevServerPorts: []int{3000},
+			Tx: tx, SurfaceID: "rp-remote-touch", ServerID: "host:mac", PaneWidth: live.Just[float32](402),
+			HostLabel: live.Just("Studio"), DevServerPorts: live.Just([]int{3000}),
 		})
 	}, 402, 874, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: false})
 	pills.Frame()
@@ -354,17 +357,18 @@ func TestNarrowRemoteBarKeepsTheComputerChip(t *testing.T) {
 	c := New(newFakeHost())
 	page := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true}}
 	tx := locales.In("en")
-	tester := ui.NewTesterWith(func(uc *ui.Context) {
+	tester := ui.NewTesterWith(func() {
+		uc := ui.Current()
 		p := kit.Colors(uc.Theme().Dark)
-		c.RenderPanel(uc, page, PanelOpts{
+		c.RenderPanel(page, PanelOpts{
 			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
 			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
-			Tx: tx, SurfaceID: "rp-remote-narrow", ServerID: "host:mac", PaneWidth: 300,
+			Tx: tx, SurfaceID: "rp-remote-narrow", ServerID: "host:mac", PaneWidth: live.Just[float32](300),
 		})
 	}, 300, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tester.Frame()
 	saveRender(t, tester, "remote-empty-narrow.png")
-	if _, ok := tester.Access(tx.RpBrowserRouteTooltip("Studio")); !ok {
+	if _, ok := tester.AccessNamed(tx.RpBrowserRouteTooltip("Studio")); !ok {
 		t.Fatalf("the narrow bar lost the computer; texts=%v", tester.Texts())
 	}
 }

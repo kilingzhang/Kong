@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -12,12 +13,6 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
-)
-
-const (
-	CompactDrawerDragIdle uint8 = iota
-	CompactDrawerDragOpen
-	CompactDrawerDragClose
 )
 
 const (
@@ -40,25 +35,21 @@ const (
 	RPKindTask      = "task"
 	RPKindLinkTasks = "link-tasks"
 
-	MainWindowMinWidth        = 360
-	MainWindowAutoResizeFloor = 900
-	SidebarWidthRatioMax      = 0.30
-	SidebarWidthFloor         = 200
-	DefaultTitleBarHeight     = 36
-	MainTrafficLightX         = 12
-	MainTrafficLightY         = 14
+	MainWindowMinWidth    = 360
+	SidebarWidthRatioMax  = 0.30
+	SidebarWidthFloor     = 200
+	DefaultTitleBarHeight = 36
+	MainTrafficLightX     = 12
+	MainTrafficLightY     = 14
 )
 
-// CompactPhoneState holds compact/mobile shell navigation visibility and edge-drag flags.
+// CompactPhoneState is which parts of the window show where it is narrow, or a
+// phone's.
 type CompactPhoneState struct {
-	PhoneWorkspace            bool
-	PhoneOnSessionList        bool
-	PhoneRootSkipAnim         bool
-	CompactWorkspace          bool
-	CompactSidebarOpen        bool
-	CompactTogglePane         string
-	CompactDrawerDragMode     uint8
-	CompactDrawerDragProgress float32
+	PhoneWorkspace     bool
+	PhoneOnSessionList bool
+	CompactWorkspace   bool
+	CompactSidebarOpen bool
 }
 
 // NewMobileTaskDraft holds transient form inputs for the phone New Cross-Device Task sheet.
@@ -70,37 +61,26 @@ type NewMobileTaskDraft struct {
 
 // NewMobileTaskBranchState holds transient branch metadata and picker state for the New Cross-Device Task sheet.
 type NewMobileTaskBranchState struct {
-	ProjectID       string
-	Branches        []kongrpc.FSGitBranchItem
-	Current         string
-	IsRepo          bool
-	Loading         bool
-	Err             string
-	Loaded          bool
-	Expanded        bool
-	FilterActive    bool
-	LastPicked      string
-	InputWasFocused bool
-	ReqGen          uint64
+	ProjectID    string
+	Branches     []kongrpc.FSGitBranchItem
+	Current      string
+	IsRepo       bool
+	Loading      bool
+	Err          string
+	Loaded       bool
+	Expanded     bool
+	FilterActive bool
+	LastPicked   string
+	ReqGen       uint64
 }
 
 // ResetForProject clears cached branch list and picker state when switching target projects.
-func (s *NewMobileTaskBranchState) ResetForProject(projectID string) {
-	s.ReqGen++
-	s.ProjectID = projectID
-	s.Branches = nil
-	s.Current = ""
-	s.IsRepo = false
-	s.Loading = false
-	s.Err = ""
-	s.Loaded = false
-	s.Expanded = false
-	s.FilterActive = false
-	s.LastPicked = ""
-	s.InputWasFocused = false
+func (b *NewMobileTaskBranchState) ResetForProject(projectID string) {
+	*b = NewMobileTaskBranchState{ProjectID: projectID, ReqGen: b.ReqGen + 1}
 }
 
-// PhoneShellState holds the phone root tab, modal sheet, and scroll states.
+// PhoneShellState is where the phone's shell stands: the tab of its home, the
+// screens over it, and the sheet that is open.
 type PhoneShellState struct {
 	Tab                    kit.PhoneRootTab
 	ActiveModal            kit.PhoneModalKind
@@ -109,59 +89,36 @@ type PhoneShellState struct {
 	FlowsScroll            ui.ScrollState
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
-	NavAnimating           bool
-	leftPanel              string // the workspace the user went back from, by its block
 	NewTaskProjectExpanded bool
 	// WorkflowsPage has the Tasks tab show its second page: the runs and the
 	// Workflows.
 	WorkflowsPage bool
 	// Way are the screens that led to the one in front, which going back
-	// leads to, and slide the change from one to another while it moves.
-	// Leading is set while one leads to the next.
+	// leads to. Leading is set while one leads to the next, and slide is the
+	// screen the last change came from, until it is drawn.
 	Way     []PhoneStep
 	Leading bool
-	slide   phoneSlide
-	onward  phoneOnward
-	after   afterSheet
+	slide   PhoneScreen
+	// leftPanel is the workspace the user went back from, by its block.
+	leftPanel string
+	after     afterSheet
+	rename    phoneRename
 }
 
-// CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
+// CompactOffsetsState is what the narrow window's panes follow: the fingers on
+// them, and which panes over others the user has put away.
 type CompactOffsetsState struct {
-	CompactSwipePopping       bool
-	CompactDrawerOpenOffset   ui.Point
-	CompactDrawerCloseOffset  ui.Point
-	PhoneRootPopOffset        ui.Point
-	CompactPanePopOffset      ui.Point
-	PanePop                   PanePopDrag
-	CompactSlideOverOffset    ui.Point
-	CompactHeaderSwipeOffset  ui.Point
 	TouchInputActive          bool
 	PlatformDesktopOverride   *bool
 	HwSafeBottom              float32
 	CompactInspectorDismissed map[string]bool
 	CompactInspectorLastFocus map[string]string
 	CompactInspectorLastCount map[string]int
-}
-
-// SidebarDragState tracks interactive desktop sidebar resize drag.
-type SidebarDragState struct {
-	SidebarHandle    ui.Handle
-	SidebarDragBase  float32
-	SidebarStartX    float32
-	SidebarLastPtrX  float32
-	SidebarDragging  bool
-	SidebarTouchDrag bool
-}
-
-// WorkspaceResizeState tracks the active desktop split or sidebar drag-resize session.
-type WorkspaceResizeState struct {
-	Active     bool
-	Moving     bool
-	NodeID     string
-	Axis       kit.WorkspaceResizeAxis
-	GrabOffset float32
-	LastPtrPos float32
-	LastMoveAt time.Time
+	// paneAside is how much of a pane over another shows, while a finger moves
+	// it, and paneSwept that the finger has taken it all the way.
+	paneAside ui.Signal[float32]
+	paneSwept bool
+	swipe     trackpadSwipe
 }
 
 // RightPanelSurface represents one tab inside a RightPanelPane.
@@ -183,13 +140,6 @@ type RightPanelSurface struct {
 	DevMenus any
 }
 
-// PanePopDrag is the swipe back from a pane opened over another on the phone,
-// as it is in this frame: how far it has gone, and whether the pane has left.
-type PanePopDrag struct {
-	X    float32
-	Left bool
-}
-
 // RightPanelPane owns tabs, launcher highlight state, and cached Git PR state for a right panel block.
 type RightPanelPane struct {
 	Surfaces            []*RightPanelSurface
@@ -197,7 +147,6 @@ type RightPanelPane struct {
 	RevealSurfaceID     string
 	AddMenuOpen         bool
 	AddMenuHighlightIdx int
-	BrowserMenuOpen     bool
 	HighlightIdx        int
 	NextSurfSeq         int
 	TabScroll           ui.ScrollState
@@ -249,72 +198,6 @@ type ClosedRightPanelTab struct {
 	DraftSide  *ClosedSideChatDraftSnapshot
 }
 
-type rightPanelTabDrag struct {
-	rpID   string
-	surfID string
-}
-
-// FloatingLayerRenderArgs configures rendering a floating window layer.
-type FloatingLayerRenderArgs struct {
-	Theme  *ui.Theme
-	Pal    kit.Palette
-	Met    kit.UIMetrics
-	Layout *kit.WorkspaceLayout
-	Win    *kit.WorkspaceWindow
-	Layer  *kit.WindowLayer
-	Z      int
-}
-
-// PhoneRootNavArgs configures rendering the phone root Session List <-> Thread stack.
-type PhoneRootNavArgs struct {
-	Theme   *ui.Theme
-	Pal     kit.Palette
-	Met     kit.UIMetrics
-	VP      kit.ViewportProfile
-	WindowW float32
-	H       float32
-}
-
-// RightPanelBlockOpts configures rendering a right-panel block container.
-type RightPanelBlockOpts struct {
-	Theme               *ui.Theme
-	Pal                 kit.Palette
-	Met                 kit.UIMetrics
-	FadeContent         bool
-	ContentPaneW        float32
-	HeaderHeight        float32
-	ReserveTitleBarLft  bool
-	ReserveTitleBarRgt  bool
-	ShowSidebarToggle   bool
-	TitleRoom           float32
-	TopSafeInset        float32
-	SafeLeft            float32
-	SafeRight           float32
-	BottomPad           float32
-	FullScreenPhonePage bool
-}
-
-// DesktopWorkspaceArgs configures rendering the desktop sidebar + workspace split shell.
-type DesktopWorkspaceArgs struct {
-	Theme   *ui.Theme
-	Pal     kit.Palette
-	Met     kit.UIMetrics
-	WindowW float32
-	H       float32
-}
-
-// AgentHeaderContextMenuArgs configures the leaf header context/action menu on a chat block.
-type AgentHeaderContextMenuArgs struct {
-	Pal             kit.Palette
-	Tx              locales.Messages
-	Layout          *kit.WorkspaceLayout
-	Win             *kit.WorkspaceWindow
-	Layer           *kit.WindowLayer
-	Blk             *kit.UIBlock
-	IsTiled         bool
-	IsSingleInLayer bool
-}
-
 // Host supplies application services, persistence, and sibling UI renderers to Controller.
 type Host interface {
 	SidesHost
@@ -327,27 +210,22 @@ type Host interface {
 	Viewport() kit.ViewportProfile
 	SetViewport(vp kit.ViewportProfile)
 	InterfacePrefs() prefs.InterfacePreferences
-	ShortcutsPrefs() prefs.ShortcutPreferences
 	Material() int
 	Density() int
-	Motion() int
 	Collapsed() bool
 	SetCollapsed(collapsed bool)
 	SidebarWidth() float32
 	SetSidebarWidth(width float32)
 	PreferencesChanged()
-	ResolvedUIZoom() float32
 	MonoFontFamily() string
-	MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color)
+	MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected s.Color)
 	AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
-	SidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32)
-	SplitDividerColor(dark bool, p kit.Palette) ui.Color
+	SidebarEdgeColor(dark bool, p kit.Palette) (s.Color, float32)
+	SplitDividerColor(dark bool, p kit.Palette) s.Color
 
 	Window() *mygo.Window
 	SetWindow(w *mygo.Window)
-	RuntimeReady() bool
-	FullScreen() bool
 	SetFullScreen(fs bool)
 	SetWindowMinimized(min bool)
 	SetWindowUnfocused(unfocused bool)
@@ -355,10 +233,8 @@ type Host interface {
 	AppliedVibrancy() mygo.Vibrancy
 	SetAppliedVibrancy(v mygo.Vibrancy)
 	ConfigureWindowChrome(w *mygo.Window, onExitFullScreen func()) error
-	MainView(c *ui.Context)
-	CurrentLocale() string
-	Tx(c *ui.Context) locales.Messages
-	Msg() locales.Messages
+	MainView()
+	Tx() locales.Messages
 	InvalidateAllWindows()
 	RefreshMain()
 	UpdateDockVisibility()
@@ -369,30 +245,27 @@ type Host interface {
 	OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool)
 	OverlaysBlockingNavigation() bool
 	SidebarToggleShortcut() (mods ui.Modifiers, key ui.Key, valid bool)
-	GestureTrackpadState() (x float32, t time.Time, ignored bool)
-	SetGestureTrackpadState(x float32, t time.Time, ignored bool)
 	SidebarListScrollY() float32
-	ScrollSidebarListToTop(disableMotion bool)
+	ScrollSidebarListToTop()
 
 	RecordWorkspaceNav()
 	CanNavigateHistory(dir int) bool
-	HandleContentHistoryGesture(c *ui.Context, ev ui.InputEvent) bool
-	HistorySwipeOverlay(c *ui.Context, p kit.Palette)
-	TrackLayoutGuide(label string, handle *ui.Handle)
-	SidebarGuideHandle() *ui.Handle
+	// HandleContentHistoryGesture takes a swipe of two fingers over the content,
+	// which goes back or forward.
+	HandleContentHistoryGesture(ev ui.ScrollEvent) bool
+	HistorySwipeOverlay(p kit.Palette)
+	// TrackLayoutGuide has the layout guides show the edges of el under a name,
+	// for as long as el shows.
+	TrackLayoutGuide(label func() string, el ui.Element)
 	SelectedProjectID() string
-	SetProjectFilterOpen(open bool)
 	AnySessionRunning() bool
-	RenderSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPad float32)
+	RenderSidebarBody(p kit.Palette, top func() float32)
 	OpenQuickPalette(preferCommands bool)
-	ProjectPickerVal(blockID string) (val string, clearVal func())
-	RenderProjectPickerPopover(c *ui.Context, anchor ui.Element, opts ProjectPickerPopoverOpts)
+	RenderProjectPickerPopover(anchor ui.Element, opts ProjectPickerPopoverOpts)
 	OpenSettings()
-	OpenSettingsCategory(cat string)
 	ShortcutDisplayFor(id string) string
 	TriggerShortcutNewSession()
 	ShowActionBlockedToast(title, reason string)
-	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 
@@ -418,11 +291,11 @@ type Host interface {
 	ChatPaneUIState(blockID string) (composerFocused, wsPopoverOpen, tdBlocking, rpOverlayBlocking bool, creationPopoverOpen *bool)
 	SessionTurnDiffNonEmpty(sessionID string) bool
 	FocusChatComposer(blockID string)
-	BlurChatInputs(c *ui.Context) bool
+	BlurChatInputs() bool
 	ParkAndSavePaneDraft(blk *kit.UIBlock)
 	SwitchBlockSession(blk *kit.UIBlock, sessionID string)
 	BindWorkspaceSession(sessionID, preferredBlockID string)
-	RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Element, opts WorkbenchSessionSwitcherOpts)
+	RenderWorkbenchSessionSwitcher(anchor ui.Element, opts WorkbenchSessionSwitcherOpts)
 	ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock
 	PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock
 	MarkVisibleActiveSessionRead()
@@ -434,7 +307,7 @@ type Host interface {
 	SelectProjectForPane(blockID, projectID string)
 	ForceRefreshSession(sessionID string)
 	OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages)
-	RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
+	RenderAgentChatBlock(t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, paneW func() float32)
 
 	RootCompanionParentID(sessionID string) string
 	PruneSideChatTabs(blockID string) bool
@@ -442,28 +315,25 @@ type Host interface {
 	SideChatAttentionKind(sessionID string) string
 	StartSideChat(chatBlockID, arg string)
 	DraftSideChatPreviewSession(blockID string) (agentproto.Session, bool)
-	RenderSideChatHeader(c *ui.Context, opts SideChatHeaderOpts)
+	RenderSideChatHeader(opts SideChatHeaderOpts)
 	FormatSubagentSessionTitle(sess agentproto.Session) string
 	SubagentProviderIcon(sess agentproto.Session) kit.IconRef
 
 	CreationModeEnabled() bool
 	CreationVirtualProjectID() string
-	CreationHeaderState(creationW float32, showActions, isSingleInLayer bool) (layout any, showStatusPill bool)
-	RenderCreationHeaderStatusPill(c *ui.Context, opts CreationHeaderStatusPillOpts)
-	RenderCreationHeaderActions(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, blockID string, layout any)
+	CreationHeaderState(width float32, showActions, alone bool) kit.CreationHeader
+	RenderCreationHeaderStatusPill(opts CreationHeaderStatusPillOpts)
+	RenderCreationHeaderActions(t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, blockID string, layout kit.CreationHeader)
 	OpenCreationSession()
 	OpenCreationWorkshop()
 
-	RenderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
-	RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
-	ExplorerRoot(blockID string) string
-	ExplorerServerID(blockID string) string
-	RefreshExplorerPane(blockID string)
+	RenderFilePreviewBlock(t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, paneW func() float32)
+	RenderExplorerBlock(t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, paneW func() float32)
 	OpenExplorerInWorkspace(blockID, rootPath string)
 	OpenPreviewTarget(blockID string, target kit.FilePreviewTarget, projectRoot string)
 	DetachPreviewMedia(blockID string)
 
-	GitPanelRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
+	GitPanelRenderBlock(t *ui.Theme, p kit.Palette, blockID string, paneW func() float32)
 	GitPanelRefreshPane(blockID string, force bool)
 	GitPanelInitDiff(blockID, sid, root, base string)
 	GitPanelToggleSoftWrap(blockID string)
@@ -472,16 +342,16 @@ type Host interface {
 	LastGitSummary(sid, root, baseRef string) kongrpc.FSGitSummaryOutput
 
 	DestroyPanelSelection(blockID string)
-	AttachPanelSelectable(c *ui.Context, rpID string, source kit.TextSelectionSource, col ui.Element)
-	RenderPanelSelectionOverlay(c *ui.Context, host ui.Element, opts PanelSelectionOverlayOpts)
+	AttachPanelSelectable(rpID string, source kit.TextSelectionSource, col ui.Element)
+	RenderPanelSelectionOverlay(host ui.Element, opts PanelSelectionOverlayOpts)
 
 	WireSupportsEngine(engine string) bool
 	WireFetchTrace(sessionID string, force bool)
-	WireRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
+	WireRenderBlock(t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, paneW func() float32)
 
 	CloseWireInspectorBlock(blk *kit.UIBlock)
 
-	TerminalRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool)
+	TerminalRenderBlock(p kit.Palette, blk *kit.UIBlock)
 	TerminalBlockTitle(tx locales.Messages, blk *kit.UIBlock) string
 	TerminalLiveCwd(blk *kit.UIBlock) string
 	TerminalHasUnreadBell(blockID string) bool
@@ -495,13 +365,13 @@ type Host interface {
 	TerminalClearBlock(blockID, termID string)
 	TerminalDetachView(blockID string)
 	TerminalUpdateAgentSession(blockID, termID, sessionID string)
-	TerminalBlurAllViews(c *ui.Context) bool
+	TerminalBlurAllViews() bool
 	TerminalBlockCwd(blk *kit.UIBlock) string
 	TerminalStageInput(blockID, cmd string, autoRun, focus bool)
 
-	ThreadDetailsRenderHeaderActions(c *ui.Context, opts TDHeaderActionsOpts)
-	ThreadDetailsRenderPopoverSheet(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, anchor ui.Element)
-	ThreadDetailsOpenWorkspacePopover(c *ui.Context, blockID, tab string)
+	ThreadDetailsRenderHeaderActions(opts TDHeaderActionsOpts)
+	ThreadDetailsRenderPopoverSheet(t *ui.Theme, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, anchor ui.Element)
+	ThreadDetailsOpenWorkspacePopover(blockID, tab string)
 	CachedLocalDevServerPorts(chatBlockID string) []int
 
 	BrowserNewPage(title, url, nodeID string) any
@@ -512,7 +382,8 @@ type Host interface {
 	// BrowserPageStreams reports whether page is a picture from another
 	// computer, which takes the finger's drags.
 	BrowserPageStreams(page any) bool
-	BrowserRenderPanel(c *ui.Context, page any, opts BrowserRenderOpts) any
+	// BrowserRenderPanel draws a page, which it makes when there is none.
+	BrowserRenderPanel(page *any, opts BrowserRenderOpts)
 	BrowserFocusAddress(page any)
 	BrowserReloadPage(page any)
 	BrowserHandleFindShortcut(page any, op string) bool
@@ -523,14 +394,13 @@ type Host interface {
 	SimDevEnsureLoaded(sid string)
 	SimDevPauseOtherViews(surfs []*RightPanelSurface, activeID string)
 	SimDevPauseView(devView any)
-	SimDevRenderPanelSurface(c *ui.Context, opts SimDevPanelSurfaceOpts)
+	SimDevRenderPanelSurface(opts SimDevPanelSurfaceOpts)
 	SimDevTargetKey(devView any) (key string, has bool)
 	SimDevCloneTarget(devView any) any
 	SimDevInitUnassignedView(devView *any, presentation string)
 	SimDevTargetKeyFromRef(target any) string
 	SimDevTargetName(target any) string
 	SimDevRefreshDetailAsync(target any, force bool)
-	SimDevRefreshDetailFromView(devView any, force bool)
 	SimDevNewTargetView(target any, presentation string) any
 	SimDevSetTarget(devView *any, target any, presentation string)
 
@@ -540,7 +410,7 @@ type Host interface {
 	RDTooltipForBlock(tx locales.Messages, chatBlockID string) string
 	RDIsActiveForBlock(chatBlockID string) bool
 	RDOpenForBlock(chatBlockID string)
-	RDRenderEmbeddedSurface(c *ui.Context, opts RDEmbeddedSurfaceOpts) bool
+	RDRenderEmbeddedSurface(opts RDEmbeddedSurfaceOpts) bool
 	RDEmbeddedTitle(rpID, surfID string) (string, bool)
 	RDIsEmbeddedAt(rpID, surfID string) bool
 	RDPopOutToWindow()
@@ -552,19 +422,20 @@ type Host interface {
 
 	MobilePendingApprovalItems(tx locales.Messages) []kit.MobileApprovalCardItem
 	// MobileWaitingCount is how much waits for the user.
-	MobileWaitingCount(c *ui.Context) int
+	MobileWaitingCount() int
 	// MobileSessionsFilter and MobileTasksFilter are the filter buttons of their
 	// tabs. MobileRenderSessionsScope names what the first one leaves.
-	MobileSessionsFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
-	MobileRenderSessionsScope(c *ui.Context, t *ui.Theme, p kit.Palette)
-	MobileTasksFilter(c *ui.Context, t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
+	MobileSessionsFilter(t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
+	MobileRenderSessionsScope(t *ui.Theme, p kit.Palette)
+	MobileTasksFilter(t *ui.Theme, p kit.Palette) kit.PhoneTopBarUtilityItem
 	MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision)
 	MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo
 	MobileOpenRemoteDesktopHost(hostID string)
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
 	MobileUserProjects() []agentproto.Project
-	MobileRefreshControl() *ui.RefreshState
+	// MobileRefreshing is set while the list of chats is fetched anew.
+	MobileRefreshing() *bool
 	MobileTriggerRefresh()
 	MobileServerLabel(serverID string) string
 	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
@@ -575,11 +446,11 @@ type Host interface {
 	MobileOpenSessionInThread(sessionID string)
 	MobileCreateCrossDeviceSession(projectID, branch string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session
-	MobileToggleAppearance(c *ui.Context)
-	MobileRenderUsageTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32)
+	MobileToggleAppearance()
+	MobileRenderUsageTab(t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32)
 	MobileActivateUsageTab()
 	MobileDeactivateUsageTab()
-	MobileScrollUsageTabToTop(disableMotion bool)
+	MobileScrollUsageTabToTop()
 	SessionPinned(sessionID string) bool
 	ToggleSessionPin(sessionID string)
 	SessionCopyID(sessionID string) string
@@ -594,15 +465,9 @@ type Host interface {
 type Controller struct {
 	host Host
 
-	NavA        CompactPhoneState
-	NavB        CompactOffsetsState
-	PhoneShell  PhoneShellState
-	SidebarDrag SidebarDragState
-	SplitResize WorkspaceResizeState
-	// sidePeek is whether the folded column shows for a moment, peekDone that a
-	// side was picked in it, and peekSide the side it opened on.
-	sidePeek, peekDone   bool
-	peekSide             string
+	NavA                 CompactPhoneState
+	NavB                 CompactOffsetsState
+	PhoneShell           PhoneShellState
 	RightPanels          map[string]*RightPanelPane
 	HiddenRightPanels    map[string]*HiddenRightPanel
 	ClosedRightPanelTabs map[string][]ClosedRightPanelTab
@@ -615,26 +480,32 @@ type Controller struct {
 }
 
 type ProjectPickerPopoverOpts struct {
-	Theme         *ui.Theme
 	Pal           kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
 	BlockID       string
-	CurrentProjID string
-	Open          *bool
+	Open          *ui.Signal[bool]
+	CurrentProjID func() string
+	// Pick is told what the user picked: a project's id, or one of the lines
+	// that add one.
+	Pick func(value string)
 }
 
-type WorkbenchSessionSwitcherOpts struct {
-	Theme    *ui.Theme
-	Pal      kit.Palette
-	Tones    kit.AgentTones
-	Tx       locales.Messages
-	BlockID  string
+// WorkbenchChats says which folder's chats the switcher lists, and the one that
+// shows.
+type WorkbenchChats struct {
 	ServerID string
 	RootPath string
 	ProjID   string
 	SessID   string
-	Open     *bool
+}
+
+type WorkbenchSessionSwitcherOpts struct {
+	Theme   *ui.Theme
+	Pal     kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	BlockID string
+	Open    *ui.Signal[bool]
+	Now     func() WorkbenchChats
 }
 
 type SideChatHeaderOpts struct {
@@ -643,9 +514,9 @@ type SideChatHeaderOpts struct {
 	Tx         locales.Messages
 	Blk        *kit.UIBlock
 	Sess       agentproto.Session
-	LeafW      float32
-	ActionTone ui.Color
-	ShowUnzoom bool
+	LeafW      func() float32
+	ActionTone s.Color
+	ShowUnzoom func() bool
 	ShowClose  bool
 }
 
@@ -655,7 +526,7 @@ type CreationHeaderStatusPillOpts struct {
 	Tx          locales.Messages
 	BlockID     string
 	PopoverOpen *bool
-	Layout      any
+	Layout      func() kit.CreationHeader
 }
 
 type PanelSelectionOverlayOpts struct {
@@ -675,10 +546,10 @@ type TDHeaderActionsOpts struct {
 	Layout       *kit.WorkspaceLayout
 	Win          *kit.WorkspaceWindow
 	Blk          *kit.UIBlock
-	ActionTone   ui.Color
-	ActionGap    float32
-	CanClosePane bool
-	LeafW        float32
+	ActionTone   s.Color
+	ActionGap    func() float32
+	CanClosePane func() bool
+	LeafW        func() float32
 }
 
 type BrowserRenderOpts struct {
@@ -690,10 +561,10 @@ type BrowserRenderOpts struct {
 	SurfID        string
 	ServerID      string
 	AnchorBlockID string
-	HostLabel     string
-	DevPorts      []int
-	MonoFont      string
-	PaneWidth     float32
+	HostLabel     func() string
+	DevPorts      func() []int
+	MonoFont      func() string
+	PaneWidth     func() float32
 	OnSync        func()
 }
 
@@ -718,7 +589,7 @@ type RDEmbeddedSurfaceOpts struct {
 	Tx           locales.Messages
 	RPID         string
 	SurfID       string
-	ContentPaneW float32
+	ContentPaneW func() float32
 	SetTitle     func(string)
 	OnClose      func()
 }

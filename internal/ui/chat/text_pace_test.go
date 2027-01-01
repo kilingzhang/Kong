@@ -10,6 +10,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/streamreveal"
+	"kong/internal/ui/live"
 )
 
 // The text of a reply being written builds the window five times a second at
@@ -27,9 +28,14 @@ func TestTextOfAReplyWaitsForItsTurn(t *testing.T) {
 		t.Error("text waits though nothing paints any")
 	}
 	// A reply being written is on screen, and was built just now.
-	ui.NewTester(func(c *ui.Context) {
-		streamreveal.RenderMarkdownWithConfig(c, "The profile shows that the sidebar measures each row twice, once for its height.", nil, true, streamreveal.Config{Effect: streamreveal.EffectSoftEdge})
+	tt := ui.NewTester(func() {
+		streamreveal.RenderWith(live.Just("The profile shows that the sidebar measures each row twice, once for its height."), live.Just(true),
+			streamreveal.Options{Config: func() streamreveal.Config { return streamreveal.Config{Effect: streamreveal.EffectSoftEdge} }})
 	}, 400, 200)
+	t.Cleanup(tt.Close)
+	for range 20 {
+		tt.Frame()
+	}
 	if time.Since(streamreveal.LastBuilt()) > textBuildEvery {
 		t.Fatal("the reply does not paint its letters")
 	}

@@ -3,11 +3,6 @@ package toolcards
 import (
 	"strings"
 	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 const webSearchPreviewMaxUnits = 160
@@ -475,86 +470,4 @@ func LooksLikeMarkdown(raw string) bool {
 		}
 	}
 	return false
-}
-
-func (ctrl *Controller) prepareWebSearchCard(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, ct kit.CardPalette, tx locales.Messages,
-	cardMdOpts *markdown.Options, item *Item,
-) CardPrep {
-	query := kit.FirstNonEmptyString(item.Query, tx.AgentToolWebSearchDefault())
-	outLines := kit.SplitLines(item.Output)
-	win := ComputeLineWindow(len(outLines), 5, 0, 1)
-	queryClamped := CommandClamped(query)
-
-	previewClamped := false
-	for i := 0; i < win.HeadEnd; i++ {
-		if _, clamped := clampWebSearchPreviewLine(outLines[i], webSearchPreviewMaxUnits); clamped {
-			previewClamped = true
-			break
-		}
-	}
-	hasMore := win.HiddenCount > 0 || queryClamped || previewClamped
-
-	var actions []CardAction
-	if copyAct, ok := ToolCopyAction("ws-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), query)); ok {
-		actions = append(actions, copyAct)
-	}
-
-	if len(outLines) == 0 && !queryClamped {
-		return CardPrep{Actions: actions}
-	}
-
-	renderBody := func(fullView bool) {
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
-			if queryClamped && (fullView || len(outLines) == 0) {
-				qBox := ui.Box(c.Key("ws-query-"+item.ID)).Padding(7, rPad, 7, 9).FillWidth().MinWidth(0)
-				if len(outLines) > 0 {
-					qBox.Background(ct.SubHeaderBg)
-				}
-				qBox.Children(func() {
-					ui.Text(c, query).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).FillWidth().MinWidth(0)
-				})
-				if len(outLines) > 0 {
-					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-				}
-			}
-			if len(outLines) == 0 {
-				return
-			}
-			w := win
-			if fullView {
-				w = ComputeLineWindow(len(outLines), FullMaxHeadLines, FullMaxTailLines, 0)
-			}
-			shown := make([]string, w.HeadEnd)
-			for i := 0; i < w.HeadEnd; i++ {
-				line := outLines[i]
-				if !fullView {
-					line, _ = clampWebSearchPreviewLine(line, webSearchPreviewMaxUnits)
-				}
-				shown[i] = line
-			}
-			mdSrc := FormatWebSearchMarkdown(shown)
-			ui.Column(c.Key("ws-md-"+item.ID)).Padding(7, rPad, 7, 9).Gap(2.5).FillWidth().MinWidth(0).Children(func() {
-				if mdSrc != "" {
-					RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-						Source: mdSrc,
-						Opts:   cardMdOpts,
-					})
-				}
-				if w.HiddenCount > 0 {
-					ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
-				}
-			})
-		})
-	}
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: win.HiddenCount,
-		Actions:     actions,
-		RenderBody:  renderBody,
-	}
 }

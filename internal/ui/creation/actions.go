@@ -15,7 +15,7 @@ import (
 
 func (u *Controller) adaptMigration(featureID string, autoSend bool) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -68,7 +68,7 @@ func (u *Controller) defaultVersionName() (string, bool) {
 			return title, true
 		}
 	}
-	return u.host.Msg().CreationDefaultVersionName(time.Now().Format("01-02 15:04")), true
+	return u.host.Tx().CreationDefaultVersionName(time.Now().Format("01-02 15:04")), true
 }
 
 func (u *Controller) runPromoteAndSwitch(meta BundleMeta, stateDir, fixedVersionID, saveName string, nameIsDefault, autoSave bool) {
@@ -139,7 +139,7 @@ func (u *Controller) applyPendingBuild() {
 	stateDir := u.host.StateDir()
 	meta := u.CurrentBundleMeta()
 	if meta.HostBinary == "" {
-		u.ApplyErr = u.host.Msg().CreationErrorNoBundleHost()
+		u.ApplyErr = u.host.Tx().CreationErrorNoBundleHost()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -152,14 +152,14 @@ func (u *Controller) applyPendingBuild() {
 
 func (u *Controller) saveVersion(sourceSlot, name string, forceNew bool) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
 	cleanName := strings.TrimSpace(name)
 	nameIsDefault := false
 	if cleanName == "" {
-		cleanName = u.host.Msg().CreationDefaultVersionName(time.Now().Format("01-02 15:04"))
+		cleanName = u.host.Tx().CreationDefaultVersionName(time.Now().Format("01-02 15:04"))
 		nameIsDefault = true
 	}
 	gen := u.host.ServerGen()
@@ -199,7 +199,7 @@ func (u *Controller) saveVersion(sourceSlot, name string, forceNew bool) {
 
 func (u *Controller) renameVersion(versionID, newName string) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -238,7 +238,7 @@ func (u *Controller) renameVersion(versionID, newName string) {
 
 func (u *Controller) deleteVersion(versionID string) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -274,7 +274,7 @@ func (u *Controller) deleteVersion(versionID string) {
 
 func (u *Controller) developFromVersion(versionID string) {
 	if !u.host.GatewayAvailable() {
-		u.LastErr = u.host.Msg().SidebarNotConnected()
+		u.LastErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -326,14 +326,14 @@ func (u *Controller) switchToSavedVersion(v kongproto.SavedVersion) {
 		return
 	}
 	if !u.host.GatewayAvailable() {
-		u.ApplyErr = u.host.Msg().SidebarNotConnected()
+		u.ApplyErr = u.host.Tx().SidebarNotConnected()
 		u.host.InvalidateAllWindows()
 		return
 	}
 	stateDir := u.host.StateDir()
 	meta := u.CurrentBundleMeta()
 	if meta.HostBinary == "" && !v.NeedsRebuild {
-		u.ApplyErr = u.host.Msg().CreationErrorNoBundleHost()
+		u.ApplyErr = u.host.Tx().CreationErrorNoBundleHost()
 		u.host.InvalidateAllWindows()
 		return
 	}
@@ -378,7 +378,7 @@ func (u *Controller) switchToSavedVersion(v kongproto.SavedVersion) {
 			}
 			if meta.HostBinary == "" {
 				u.Applying = false
-				u.ApplyErr = u.host.Msg().CreationErrorNoBundleHost()
+				u.ApplyErr = u.host.Tx().CreationErrorNoBundleHost()
 				u.host.OpenCreationPopoverOnFocusedPane()
 				u.host.InvalidateAllWindows()
 				return
@@ -451,7 +451,7 @@ func (u *Controller) switchSlotWithVersion(targetSlot, buildID, versionID, reaso
 		return u.SlotSwitchHook(plan)
 	}
 	if meta.HostBinary == "" {
-		return fmt.Errorf("%s", u.host.Msg().CreationErrorNoBundleHost())
+		return fmt.Errorf("%s", u.host.Tx().CreationErrorNoBundleHost())
 	}
 	if err := hostsys.SpawnCreationRespawn(os.Getpid(), meta.HostBinary, args, env); err != nil {
 		return err

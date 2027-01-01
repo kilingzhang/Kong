@@ -1,22 +1,14 @@
 package explorer
 
 import (
-	"bytes"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/client/filestore"
 	"kong/internal/kongproto"
-	"kong/internal/testpreview"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -55,9 +47,8 @@ func TestWhichVersionOfAVideoPlays(t *testing.T) {
 
 // videoStage is a file view with a video of another computer that never sends
 // anything.
-func videoStage(t *testing.T) (*fakeHost, *filePreviewPane, *testpreview.Tester, locales.Messages) {
+func videoStage(t *testing.T) (*fakeHost, *filePreviewPane, *window, locales.Messages) {
 	t.Helper()
-	t.Setenv("CI", "true")
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
@@ -78,15 +69,11 @@ func videoStage(t *testing.T) (*fakeHost, *filePreviewPane, *testpreview.Tester,
 	fp.mediaView.stream.look = testLook
 	t.Cleanup(func() { fp.closeVideoPlayer(ex) })
 	tx := locales.In("en")
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
-			ex.renderFilePreviewVideoView(c, filePreviewViewArgs{t: c.Theme(), p: p, tx: tx, blockID: "fp-1", fp: fp})
-			ex.renderFilePreviewVideoFooter(c, p, tx, "fp-1", fp)
-		})
-	}, 720, 520)
-	tt.Frame()
-	if fp.mediaView.videoPlayer == nil {
+	tt := h.part(t, fp, 720, 520, func(d *preview) {
+		d.video()
+		d.footer()
+	})
+	if fp.mediaView.movie == nil {
 		t.Skipf("no system video player here: %s", fp.mediaView.videoErr)
 	}
 	return h, fp, tt, tx
@@ -97,26 +84,25 @@ func TestASlowLineBringsTheLighterVersion(t *testing.T) {
 	if fp.mediaView.videoPath != h.videoURL {
 		t.Fatalf("starts with %q", fp.mediaView.videoPath)
 	}
-	first := fp.mediaView.videoPlayer
+	first := fp.mediaView.movie
 	first.Play()
 	h.videoLine = VideoProgress{Bps: 1_600_000, Here: []filestore.Part{{To: 6_740_000}, {From: 60_000_000, To: 66_740_000}}}
 	tt.Advance(time.Second)
-	tt.Frame()
+	tt.again()
 	s := &fp.mediaView.stream
-	if fp.mediaView.videoPath != h.lightURL || !s.light || fp.mediaView.videoPlayer == first {
+	if fp.mediaView.videoPath != h.lightURL || !s.light || fp.mediaView.movie == first {
 		t.Fatalf("a slow line still plays %q", fp.mediaView.videoPath)
 	}
 	if !s.resumePlays {
 		t.Fatal("the video that played will not go on")
 	}
 	tt.Advance(time.Second)
-	tt.Frame()
+	tt.again()
 	if want := tx.FilePreviewVideoLoading() + " 195.3 KB/s"; !tt.HasText(want) {
 		t.Errorf("no %q in %v", want, tt.Texts())
 	}
-	savePicture(t, tt, "light")
 
-	testClick(t, tt, tx.FilePreviewVideoQuality()+": "+tx.FilePreviewVideoLight())
+	tt.click(tx.FilePreviewVideoQuality() + ": " + tx.FilePreviewVideoLight())
 	want := []string{tx.FilePreviewVideoAuto(), tx.FilePreviewVideoLight(), tx.FilePreviewVideoOriginal()}
 	if got := tt.Menu(); len(got) != 3 || !strings.Contains(got[0], want[0]) || !strings.Contains(got[1], want[1]) || !strings.Contains(got[2], want[2]) {
 		t.Fatalf("the menu offers %q", got)
@@ -125,14 +111,13 @@ func TestASlowLineBringsTheLighterVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	tt.Frame()
+	tt.again()
 	if fp.mediaView.videoPath != h.videoURL || s.light {
 		t.Fatalf("the original was chosen and %q plays", fp.mediaView.videoPath)
 	}
 	if want := tx.FilePreviewVideoLoading() + " " + tx.FilePreviewVideoSpeedLoaded("195.3 KB/s", 10); !tt.HasText(want) {
 		t.Errorf("no %q in %v", want, tt.Texts())
 	}
-	savePicture(t, tt, "original")
 }
 
 func TestAVideoWithoutALighterVersionOffersNoChoice(t *testing.T) {
@@ -140,27 +125,11 @@ func TestAVideoWithoutALighterVersionOffersNoChoice(t *testing.T) {
 	fp.mediaView.stream.look = kongproto.VideoLook{}
 	h.videoLine = VideoProgress{Bps: 1_600_000}
 	tt.Advance(time.Second)
-	tt.Frame()
+	tt.again()
 	if fp.mediaView.videoPath != h.videoURL {
 		t.Fatalf("%q plays", fp.mediaView.videoPath)
 	}
 	if tt.HasText(tx.FilePreviewVideoOriginal()) {
 		t.Error("offers a choice of one")
-	}
-}
-
-// savePicture keeps what shows, in the folder KONG_RENDER_DIR names.
-func savePicture(t *testing.T, tt *testpreview.Tester, name string) {
-	t.Helper()
-	dir := os.Getenv("KONG_RENDER_DIR")
-	if dir == "" {
-		return
-	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, tt.Image()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "video-"+name+".png"), b.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }

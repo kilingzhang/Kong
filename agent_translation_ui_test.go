@@ -81,7 +81,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	tx := a.msg()
+	tx := a.tx()
 
 	setTestTranslationEnabled(a, false)
 	tt.Frame()
@@ -121,7 +121,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected switch with label %q in side orb popover", lbl)
 		}
-		tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 		tt.Frame()
 	}
 	agentLabel := translationui.EngineDisplayLabel(agentproto.EngineCodex)
@@ -220,7 +220,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 	setTestTranslationLearning(a, true)
 	setTestTranslationLearningExpanded(a, false)
-	tx := a.msg()
+	tx := a.tx()
 
 	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Status = "idle"
@@ -335,7 +335,7 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	setTestTranslationEnabled(a, true)
 	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
-	tx := a.msg()
+	tx := a.tx()
 	a.translation().DispatchMain = func(fn func()) { fn() }
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
@@ -436,8 +436,8 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	sv.Items = items
 	sv.ContentSeq++
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	pv.Creating.PinnedBottom = true
-	pv.Scroll.Y = 1e9
+	pv.OpenAtNewest()
+	pv.Scroll.ScrollTo(0, 1e9)
 	tt.Frame()
 	tt.Frame()
 
@@ -456,17 +456,16 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	})
 	tt.Frame()
 	tt.Frame()
-	if pv.Scroll.MaxY > 0 && pv.Scroll.MaxY-pv.Scroll.Y > 4 {
-		t.Fatalf("expected TrackScroll to stay pinned at bottom after overlay arrival: Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() > 0 && pv.Scroll.MaxY()-pv.Scroll.Y() > 4 {
+		t.Fatalf("expected TrackScroll to stay pinned at bottom after overlay arrival: Y=%.1f MaxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 
-	if pv.Scroll.MaxY < 100 {
-		t.Fatalf("expected scrollable timeline (MaxY >= 100), got MaxY=%.1f", pv.Scroll.MaxY)
+	if pv.Scroll.MaxY() < 100 {
+		t.Fatalf("expected scrollable timeline (MaxY >= 100), got MaxY=%.1f", pv.Scroll.MaxY())
 	}
-	pv.Scroll.Y = 20
-	pv.Creating.PinnedBottom = false
+	pv.Scroll.ScrollTo(0, 20)
 	tt.Frame()
-	savedY := pv.Scroll.Y
+	savedY := pv.Scroll.Y()
 
 	prev := items[len(items)-3]
 	a.translation().ApplyExtensionOverlayEvent(chat.NewSessionOverlayTarget(sv, sessID), agentproto.SessionEvent{
@@ -483,11 +482,11 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	})
 	tt.Frame()
 	tt.Frame()
-	if pv.Creating.PinnedBottom {
+	if pv.Follows() {
 		t.Fatal("expected scroll to remain unpinned when user scrolled up")
 	}
-	if pv.Scroll.Y > savedY+50 {
-		t.Fatalf("expected TrackScroll not to yank user back to bottom: before=%.1f after=%.1f maxY=%.1f", savedY, pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Scroll.Y() > savedY+50 {
+		t.Fatalf("expected TrackScroll not to yank user back to bottom: before=%.1f after=%.1f maxY=%.1f", savedY, pv.Scroll.Y(), pv.Scroll.MaxY())
 	}
 }
 
@@ -547,28 +546,18 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 
 	setTestTranslationEnabled(a, false)
 	tt.Frame()
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, "I understand. You want the team feel") {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("assistant text not found in access tree")
-	}
+	bounds := wordsAt(t, tt, "I understand. You want the team feel")
 	selectRange := func() {
-		tt.Press(bounds.X+12, bounds.Y+bounds.H/2)
-		tt.Move(bounds.X+bounds.W*0.62, bounds.Y+bounds.H/2)
-		tt.Release(bounds.X+bounds.W*0.62, bounds.Y+bounds.H/2)
+		tt.Press(ui.Point{X: bounds.X + 12, Y: bounds.Y + bounds.H/2}, 0)
+		tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.62, Y: bounds.Y + bounds.H/2})
+		tt.Release(ui.Point{X: bounds.X + bounds.W*0.62, Y: bounds.Y + bounds.H/2})
 		tt.Frame()
 	}
 	selectRange()
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCiteSelection()); !ok {
 		t.Fatal("expected Cite action in selection toolbar")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatTransActionTranslate()); ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.tx().ChatTransActionTranslate()); ok {
 		t.Fatal("expected Translate action hidden when translation plugin is disabled")
 	}
 
@@ -579,21 +568,21 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 			return nil
 		}
 		return &chat.ChatSelectionAction{
-			ID:       "custom-explain",
-			PluginID: "demo-plugin",
-			Label:    "Explain",
-			Order:    30,
-			OnInvoke: func(_ *ui.Context, _ *UIBlock, _ *chat.PaneView, sel chat.ChatSelectionContext) {
+			ID:    "custom-explain",
+			Label: "Explain",
+			Order: 30,
+			OnInvoke: func(_ *UIBlock, _ *chat.PaneView, sel chat.ChatSelectionContext) {
 				customInvoked = sel.Text
 			},
 		}
 	})
 	tt.Frame()
-	citeBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection())
+	selectRange()
+	citeBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().AgentCiteSelection())
 	if !ok {
 		t.Fatal("expected Cite button when plugin enabled")
 	}
-	trBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatTransActionTranslate())
+	trBtn, ok := tt.AccessByRole(ui.RoleButton, a.tx().ChatTransActionTranslate())
 	if !ok {
 		t.Fatalf("expected Translate action registered into selection toolbar, texts=%v", tt.Texts())
 	}
@@ -613,7 +602,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	}
 
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	click(t, tt, a.msg().ChatTransActionTranslate())
+	click(t, tt, a.tx().ChatTransActionTranslate())
 	tt.Frame()
 	waitDone := func(label string) {
 		deadline := time.After(3 * time.Second)
@@ -631,7 +620,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	if pv.TransUI.SelectionPopup == nil || pv.TransUI.SelectionPopup.Loading {
 		t.Fatalf("expected completed selection translation popup, got %+v", pv.TransUI.SelectionPopup)
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().ExtTransName()); !ok {
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.tx().ExtTransName()); !ok {
 		t.Fatalf("expected selection translation popup role, texts=%v", tt.Texts())
 	}
 	allPopupText := strings.Join(tt.Texts(), "\n")
@@ -643,7 +632,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	}
 	saveTranslationPreviewPNG(t, tt, "06-selection-translate-popover")
 
-	click(t, tt, a.msg().ServerCopy())
+	click(t, tt, a.tx().ServerCopy())
 	tt.Frame()
 	if got := tt.Clipboard(); !strings.Contains(got, "一个人也能有团队协作的感觉") {
 		t.Fatalf("expected Copy button to copy translation to clipboard, got %q", got)
@@ -729,7 +718,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 		t.Fatalf("expected popup loading while server RPC is in flight, got %+v", pv.TransUI.SelectionPopup)
 	}
 	joinedMid := strings.Join(tt.Texts(), "\n")
-	if !strings.Contains(joinedMid, a.msg().ChatTransTranslating()) || !strings.Contains(joinedMid, "EN → 中文") {
+	if !strings.Contains(joinedMid, a.tx().ChatTransTranslating()) || !strings.Contains(joinedMid, "EN → 中文") {
 		t.Fatalf("expected translating indicator and EN → 中文 badge, texts=%v", tt.Texts())
 	}
 
@@ -791,10 +780,10 @@ func TestTranslationUserInputBilingualAndFailClosedRollback(t *testing.T) {
 	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 
 	var (
-		mu             sync.Mutex
-		respondCalls   int
-		failFirst      = true
-		gotDecisions   []agentproto.RequestDecision
+		mu           sync.Mutex
+		respondCalls int
+		failFirst    = true
+		gotDecisions []agentproto.RequestDecision
 	)
 	gw.Handle("agent.request.respond", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in struct {
@@ -862,7 +851,7 @@ func TestTranslationUserInputBilingualAndFailClosedRollback(t *testing.T) {
 	}
 
 	// Simulate answering with custom Chinese text where respond fails with ErrCodeTranslationFailed.
-	tx := a.msg()
+	tx := a.tx()
 	dec := agentproto.RequestDecision{
 		Action:             "accept",
 		Answers:            map[string][]string{"q1": {"仅夜间执行"}},
@@ -914,4 +903,3 @@ func TestTranslationUserInputBilingualAndFailClosedRollback(t *testing.T) {
 		t.Fatal("expected answered input recorded after Send Original succeeded")
 	}
 }
-

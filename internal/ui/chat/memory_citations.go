@@ -2,38 +2,24 @@ package chat
 
 import (
 	"context"
-	"kong/internal/agentproto"
-	"kong/internal/citation"
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
+	"kong/internal/citation"
+	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
+	"kong/internal/streamreveal"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/internal/workbench"
-	"kong/locales"
 )
-
-type AgentMemoryCitationCard struct {
-	Open     bool
-	OpenedAt time.Time
-	read     *agentMemorySourceRead
-}
-
-type agentMemoryMarkdownAnchor struct {
-	slug    string
-	version uint64
-}
-
-type agentMemorySourceRead struct {
-	done    bool
-	sources []agentproto.MemoryCitationSource
-}
 
 func agentMemoryCitationCount(cit *agentproto.MemoryCitationMeta) int {
 	if cit == nil {
@@ -45,9 +31,9 @@ func agentMemoryCitationCount(cit *agentproto.MemoryCitationMeta) int {
 	return len(cit.ThreadIDs)
 }
 
-func (a *Controller) readAgentMemorySources(card *AgentMemoryCitationCard, serverID string, entries []agentproto.MemoryCitationEntryMeta) {
-	read := &agentMemorySourceRead{}
-	card.read = read
+// readAgentMemorySources reads the lines that entries name on their computer,
+// and hands them to then, none when that failed.
+func (a *Controller) readAgentMemorySources(serverID string, entries []agentproto.MemoryCitationEntryMeta, then func([]agentproto.MemoryCitationSource)) {
 	entries = slices.Clone(entries)
 	hasBackend := a.gwMgr.HasControlBackendFor(serverID)
 	go func() {
@@ -62,336 +48,318 @@ func (a *Controller) readAgentMemorySources(card *AgentMemoryCitationCard, serve
 			sources = pathfmt.ReadMemoryCitationSources(ctx, entries)
 		}
 		a.Host.PostHubUIUpdate(func() {
-			if card.Open && card.read == read {
-				read.sources = sources
-				read.done = true
-				a.Host.InvalidateAllWindows()
-			}
+			then(sources)
+			a.Host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs) {
-	t, p, tones, tx, blockID, projectRoot, itemKey, count, cit :=
-		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.ProjectRoot, args.itemKey, args.count, args.cit
-	touch := kit.UsesTouchControls(c)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	citH := float32(20)
-	citPadX := float32(8)
-	citFont := kit.FontCaption
-	if touch {
-		citH = 26
-		citPadX = 10
-		citFont = kit.FontLabel
-	}
-	btn := ui.ButtonBase(c.Key("msg-cit-"+itemKey)).Height(citH).Padding(0, citPadX).Radius(citH / 2).
-		Gap(4).Center().Shrink(0).Label(tx.AgentCitationsCount(count))
-	card := ui.Local(btn, "memory-citations", func() AgentMemoryCitationCard { return AgentMemoryCitationCard{} })
-	fg := tones.Secondary
-	switch {
-	case card.Open:
-		btn.Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.30))
-		fg = p.Accent
-	case btn.Pressed():
-		btn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-		fg = p.Text
-	case kit.TouchHover(c, btn) || btn.FocusVisible():
-		btn.Background(p.Hover).Border(0.5, tones.CardBorder)
-		fg = p.Text
-	default:
-		btn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
-	btn.Children(func() {
-		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-		kit.RenderDisclosureChevron(c, 10, 0.68, 90, fg)
-	})
-	serverID := a.Host.BlockWorkspaceServerIDByID(blockID)
-	now := c.Now()
-	btn.OnClick(func() {
-		card.Open = !card.Open
-		if card.Open {
-			card.OpenedAt = now
-			if len(cit.Entries) > 0 {
-				a.readAgentMemorySources(card, serverID, cit.Entries)
-			}
+// memoryCitations is a button under an answer that lists the notes and chats
+// the agent remembered for it.
+func (cp chatPane) memoryCitations(item *AgentRenderItem) {
+	live.From(func() agentproto.MemoryCitationMeta {
+		if item.Citations == nil {
+			return agentproto.MemoryCitationMeta{}
 		}
-	})
-	if !card.Open && !kit.IsPhoneWorkspace(c) {
-		return
-	}
-
-	surf := a.Host.AgentSurfaces(t, p)
-	title := tx.AgentMemoryCitationsTitle()
-	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "memory-citations-sheet-" + blockID + "-" + itemKey, Open: &card.Open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
-		if !sheet {
-			renderSessionActionPopoverFrame(c, t, surf, panel, 344, title, btn)
-			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
-			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Padding(1, 4)
-		} else {
-			ui.Row(c).FillWidth().Padding(2, 4, 6, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			})
+		return *item.Citations
+	}, func(cit agentproto.MemoryCitationMeta) {
+		if agentMemoryCitationCount(&cit) == 0 {
+			return
 		}
-		_, windowHeight := c.Size()
-		sc := ui.Scroll(c.Key("memory-citation-list")).Column().FillWidth().MinWidth(0).
-			KeepScrollbars(true).Padding(0, 5, 0, 0).Gap(2)
-		if sheet {
-			sc.Padding(0, 0, 8, 0).Gap(8).Grow(1).MinHeight(0)
-		} else {
-			sc.MaxHeight(min(272, windowHeight*0.45))
-		}
-		sc.Children(func() {
-			divider := func() {
-				if sheet {
-					return
-				}
-				ui.Box(c).FillWidth().Shrink(0).Height(0.5).Margin(0, 4).Background(surf.PopoverBorder)
-			}
-			for i, entry := range cit.Entries {
-				if i > 0 {
-					divider()
-				}
-				var source agentproto.MemoryCitationSource
-				if card.read != nil && i < len(card.read.sources) {
-					source = card.read.sources[i]
-				}
-				reading := card.read != nil && !card.read.done
-				a.RenderAgentMemoryFile(c.Key("memory-file-"+strconv.Itoa(i)), AgentMemoryFileArgs{
-					T: t, P: p, Surf: surf, Tones: tones, Tx: tx,
-					BlockID: blockID, ProjectRoot: projectRoot, ServerID: serverID,
-					Card: card, Entry: entry, Source: source, reading: reading, sheet: sheet,
+		open := kit.SheetOpen("memory-citations-" + cp.Blk.ID + "-" + item.ID)
+		btn := cp.memoryButton(agentMemoryCitationCount(&cit), open)
+		btn.OnClick(func() { open.Set(!open.Peek()) })
+		surf, title := cp.surf(), cp.Tx.AgentMemoryCitationsTitle()
+		kit.PhonePopoverOrSheet(btn, kit.PhonePopoverSheetOpts{
+			Key: "memory-citations", Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, Place: sessionPopoverPlace,
+		}, func(panel ui.Element, sheet bool) {
+			m := memoryList{chatPane: cp, Shut: func() { open.Set(false) }, sheet: sheet, server: cp.Host.BlockWorkspaceServerIDByID(cp.Blk.ID)}
+			if sheet {
+				ui.Row().Style(s.Padding(2, 4, 6, 4), s.NoShrink(true)).Children(func() {
+					ui.Text(title).Style(s.FontSize(kit.FontHeading), s.FontWeight(kit.WeightStrong), s.TextColor(cp.P.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				})
+			} else {
+				cp.sessionPopover(panel, 344)
+				panel.Style(s.Padding(8), s.Gap(4), s.Radius(10), s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Spread: -2, Color: s.RGBA(0, 0, 0, 0.20)}))
+				ui.Text(title).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(cp.P.Text), s.Padding(1, 4))
 			}
-			if len(cit.ThreadIDs) > 0 {
-				if len(cit.Entries) > 0 {
-					divider()
-				}
-				hdrFont := kit.FontMicro
-				hdrPad := float32(3)
-				hdrColor := tones.Secondary
-				if sheet {
-					hdrFont = kit.FontLabel
-					hdrPad = 6
-					hdrColor = tones.Tertiary
-				}
-				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(hdrFont).FontWeight(kit.WeightStrong).TextColor(hdrColor).Margin(hdrPad, 4, 0, 4)
-				for i, threadID := range cit.ThreadIDs {
-					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), agentMemoryCiteArgs{
-						P: p, Surf: surf, Tones: tones, Tx: tx,
-						BlockID: blockID, ServerID: serverID, Card: card, threadID: threadID, sheet: sheet,
-					})
-				}
-			}
+			m.render(cit)
 		})
 	})
 }
 
-type AgentMemoryFileArgs struct {
-	T           *ui.Theme
-	P           kit.Palette
-	Surf        kit.AgentSurfaceSpec
-	Tones       kit.AgentTones
-	Tx          locales.Messages
-	BlockID     string
-	ProjectRoot string
-	ServerID    string
-	Card        *AgentMemoryCitationCard
-	Entry       agentproto.MemoryCitationEntryMeta
-	Source      agentproto.MemoryCitationSource
-	reading     bool
-	sheet       bool
+func (l look) memoryButton(count int, open *ui.Signal[bool]) ui.Element {
+	p, tones := l.P, l.Tones
+	high, padX, size := float32(20), float32(8), kit.FontCaption
+	if kit.UsesTouchControls() {
+		high, padX, size = 26, 10, kit.FontLabel
+	}
+	label := l.Tx.AgentCitationsCount(count)
+	over := s.Of(s.Background(p.Hover), s.TextColor(p.Text))
+	chosen := s.Of(s.Background(p.Accent.Alpha(0.11)), s.BorderColor(p.Accent.Alpha(0.30)), s.TextColor(p.Accent))
+	btn := ui.ButtonBase().Label(label).Style(
+		s.Height(high), s.PaddingX(padX), s.Radius(high/2), s.Gap(4), s.NoShrink(true), s.Background(tones.CardBg), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder),
+		s.TextColor(tones.Secondary), kit.Hovered(over), s.FocusVisible(over), s.Pressed(s.Background(p.Pressed), s.TextColor(p.Text)),
+		kit.Holds(open.Get, chosen), s.When(open, s.FocusVisible(chosen)),
+	)
+	kit.ApplyTouchPressScale(btn, 0.95, kit.MotionContextDisabled())
+	return btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.SingleLine(true))
+		kit.RenderDisclosureChevron(10, 0.68, 90, s.Color{})
+	})
 }
 
-func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileArgs) {
-	t, p, surf, tones, tx := args.T, args.P, args.Surf, args.Tones, args.Tx
-	blockID, projectRoot, serverID := args.BlockID, args.ProjectRoot, args.ServerID
-	card, entry, source, reading, sheet := args.Card, args.Entry, args.Source, args.reading, args.sheet
-	excerptSize := a.Host.ScaledDocFont(kit.FontCaption)
-	nameSize := kit.FontLabel
-	metaSize := kit.FontMicro
-	if sheet {
-		excerptSize = a.Host.ScaledDocFont(kit.FontBody)
-		nameSize = kit.FontReading
-		metaSize = kit.FontLabel
+// memoryList is what the agent remembered, in a popover or a sheet.
+type memoryList struct {
+	chatPane
+	Shut   func()
+	sheet  bool
+	server string
+}
+
+// memorySources is what was read of the notes.
+type memorySources struct {
+	done bool
+	all  []agentproto.MemoryCitationSource
+}
+
+func (m memoryList) render(cit agentproto.MemoryCitationMeta) {
+	read := memorySources{done: len(cit.Entries) == 0}
+	if !read.done {
+		m.readAgentMemorySources(m.server, cit.Entries, func(all []agentproto.MemoryCitationSource) { read = memorySources{true, all} })
 	}
-	col := ui.Column(c).FillWidth().MinWidth(0)
-	if sheet {
-		col.Padding(10, 12).Gap(5).Radius(12).Background(p.SurfaceSubtle).Border(0.5, p.Border)
+	list := ui.ScrollView().KeepScrollbars(true).Style(s.MinWidth(0))
+	if m.sheet {
+		list.Style(s.PaddingBottom(8), s.Gap(8), s.Grow(1), s.MinHeight(0))
 	} else {
-		col.Gap(1).Padding(2, 4, 5, 4)
+		c := ui.Current()
+		list.Style(s.PaddingRight(5), s.Gap(2), s.MaxHeight(func() float32 { return min(272, c.Size().Get().Height*0.45) }))
+	}
+	list.Children(func() {
+		divider := func() {
+			if !m.sheet {
+				ui.Box().Style(s.NoShrink(true), s.Height(0.5), s.MarginX(4), s.Background(m.surf().PopoverBorder))
+			}
+		}
+		for i, entry := range cit.Entries {
+			if i > 0 {
+				divider()
+			}
+			m.file(entry, func() (source agentproto.MemoryCitationSource, reading bool) {
+				if i < len(read.all) {
+					source = read.all[i]
+				}
+				return source, !read.done
+			})
+		}
+		if len(cit.ThreadIDs) == 0 {
+			return
+		}
+		if len(cit.Entries) > 0 {
+			divider()
+		}
+		size, pad, tone := kit.FontMicro, float32(3), m.Tones.Secondary
+		if m.sheet {
+			size, pad, tone = kit.FontLabel, 6, m.Tones.Tertiary
+		}
+		ui.Text(m.Tx.AgentMemoryCitationSessions()).Style(s.FontSize(size), s.FontWeight(kit.WeightStrong), s.TextColor(tone), s.MarginTop(pad), s.MarginX(4))
+		for _, threadID := range cit.ThreadIDs {
+			m.session(threadID)
+		}
+	})
+}
+
+// rowLook is that of what can be pressed in the list.
+func (m memoryList) rowLook() s.Attr {
+	over := s.Background(m.surf().RowHover)
+	return s.Of(s.Hover(over), s.FocusVisible(over), s.Pressed(s.Background(m.P.Pressed)))
+}
+
+// card is the look of an entry in a sheet.
+func (m memoryList) card() s.Attr {
+	return s.Of(s.Radius(12), s.Background(m.P.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(m.P.Border))
+}
+
+// file is a note the agent used, with the lines it is about.
+func (m memoryList) file(entry agentproto.MemoryCitationEntryMeta, now func() (source agentproto.MemoryCitationSource, reading bool)) {
+	col := ui.Column().Style(s.MinWidth(0))
+	size := kit.FontMicro
+	if m.sheet {
+		size = kit.FontLabel
+		col.Style(s.Padding(10, 12), s.Gap(5), m.card())
+	} else {
+		col.Style(s.Gap(1), s.Padding(2, 4, 5, 4))
+	}
+	type state struct {
+		source  agentproto.MemoryCitationSource
+		reading bool
+	}
+	quiet := func(text string) {
+		ui.Text(text).Style(s.FontSize(size), s.TextColor(m.Tones.Secondary))
 	}
 	col.Children(func() {
-		name := tx.AgentMemoryCitationMissingPath()
-		if entry.Path != "" {
-			name = path.Base(entry.Path)
-		}
-		content := func() {
-			kit.FileDocIcon.StandardView(c, tones.Secondary)
-			ui.Text(c, name).FontSize(nameSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
-			if entry.LineStart > 0 {
-				lines := strconv.Itoa(entry.LineStart)
-				if entry.LineEnd > entry.LineStart {
-					lines += "–" + strconv.Itoa(entry.LineEnd)
-				}
-				ui.Text(c, lines).FontSize(metaSize).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+		live.From(func() state {
+			source, reading := now()
+			return state{source, reading}
+		}, func(now state) {
+			m.fileName(entry, now.source.Path)
+			if entry.Note != "" {
+				ui.Text(entry.Note).Style(s.FontSize(size), s.TextColor(m.Tones.Secondary), s.MaxLines(3))
 			}
-		}
-		if source.Path != "" {
-			rowH := kit.WorkspaceControlSize(c, 24)
-			if sheet {
-				rowH = 34
+			switch {
+			case now.source.Excerpt != "":
+				m.excerpt(now.source, kit.IsMarkdownFileExt(entry.Path))
+			case now.reading:
+				quiet(m.Tx.FilePreviewLoading())
+			case now.source.Path == "":
+				quiet(m.Tx.AgentMemoryCitationUnavailable())
+			case entry.LineStart > 0:
+				quiet(m.Tx.AgentMemoryCitationRangeUnavailable())
 			}
-			row := ui.ButtonBase(c.Key("memory-open-source")).FillWidth().MinWidth(0).
-				MinHeight(rowH).Padding(0, 4).Radius(7).Gap(6).AlignItems(ui.Center).
-				Label(tx.AgentMemoryCitationOpenFile(name)).Tooltip(entry.Path)
-			styleAgentMemoryRow(row, p, surf)
-			kit.ApplyTouchPressScale(c, row, 0.98, a.Host.AgentMotionDisabled(c))
-			row.Children(func() {
-				content()
-				kit.RenderDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
-			})
-			row.OnClick(func() {
-				card.Open = false
-				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, kit.FilePreviewTarget{
-					ServerID: serverID, Path: source.Path, Line: entry.LineStart, EndLine: entry.LineEnd, PreferSource: true,
-				})
-			})
-		} else {
-			rowMinH := float32(24)
-			if sheet {
-				rowMinH = 26
-			}
-			ui.Row(c).MinHeight(rowMinH).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Tooltip(entry.Path).Children(content)
-		}
-		if entry.Note != "" {
-			ui.Text(c, entry.Note).FontSize(metaSize).TextColor(tones.Secondary).MaxLines(3)
-		}
-		switch {
-		case source.Excerpt != "" && kit.IsMarkdownFileExt(entry.Path):
-			excerpt := ui.Column(c.Key("memory-excerpt-markdown")).FillWidth().MinWidth(0).Gap(1).Padding(2, 0, 0, 0)
-			anchor := ui.Local(excerpt, "markdown-anchor", func() agentMemoryMarkdownAnchor { return agentMemoryMarkdownAnchor{} })
-			services := c.Services()
-			excerpt.Children(func() {
-				opts := a.AgentMarkdownOptions(c, t, nil, blockID, kit.RemotePathDir(source.Path), tx, agentMarkdownExcerptStyle)
-				opts.Anchor, opts.AnchorVersion = anchor.slug, anchor.version
-				open := opts.OnLink
-				opts.OnLink = func(dest string) {
-					if strings.HasPrefix(dest, "#") {
-						anchor.slug = dest
-						anchor.version++
-						services.Invalidate()
-						return
-					}
-					card.Open = false
-					open(dest)
-				}
-				workbench.RenderMarkdown(c, citation.ReadableLinks(source.Excerpt), opts, false).FillWidth().MinWidth(0)
-				if source.Truncated {
-					ui.Text(c, "…").FontSize(excerptSize).TextColor(tones.Secondary)
-				}
-			})
-		case source.Excerpt != "":
-			excerpt := source.Excerpt
-			if source.Truncated {
-				excerpt += "\n…"
-			}
-			ui.Text(c, excerpt).FillWidth().MinWidth(0).MaxLines(6).Selectable().FontSize(excerptSize).
-				TextColor(p.Text).Padding(2, 0, 0, 0)
-		case reading:
-			ui.Text(c, tx.FilePreviewLoading()).FontSize(metaSize).TextColor(tones.Secondary)
-		case source.Path == "":
-			ui.Text(c, tx.AgentMemoryCitationUnavailable()).FontSize(metaSize).TextColor(tones.Secondary)
-		case entry.LineStart > 0:
-			ui.Text(c, tx.AgentMemoryCitationRangeUnavailable()).FontSize(metaSize).TextColor(tones.Secondary)
-		}
+		})
 	})
 }
 
-func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) {
-	p, surf, tones, tx, blockID, serverID, card, threadID, sheet :=
-		args.P, args.Surf, args.Tones, args.Tx, args.BlockID, args.ServerID, args.Card, args.threadID, args.sheet
-	sessTitleSize := kit.FontCaption
-	sessSubSize := kit.FontMicro
-	if sheet {
-		sessTitleSize = kit.FontBody
-		sessSubSize = kit.FontLabel
+// fileName names a note, and opens it once it is known where it is.
+func (m memoryList) fileName(entry agentproto.MemoryCitationEntryMeta, at string) {
+	p, tones := m.P, m.Tones
+	nameSize, lineSize, high := kit.FontLabel, kit.FontMicro, kit.WorkspaceControlSize(24)
+	if m.sheet {
+		nameSize, lineSize, high = kit.FontReading, kit.FontLabel, 34
 	}
-	for _, session := range a.State.Index.Sessions {
-		sid, _ := kit.SplitServerEntityID(session.ID)
-		if sid != serverID || session.ActiveNativeThreadID() != threadID {
-			continue
-		}
-		title := citation.PromptDisplayText(session.Title)
-		if title == "" {
-			title = threadID
-		}
-		label := cleanAgentLabel(title)
-		row := ui.ButtonBase(c).FillWidth().MinWidth(0).
-			Label(label).Tooltip(label)
-		if sheet {
-			row.MinHeight(44).Padding(8, 12).Radius(12).Gap(8).AlignItems(ui.Center).
-				Background(p.SurfaceSubtle).Border(0.5, p.Border)
-		} else {
-			row.MinHeight(kit.WorkspaceControlSize(c, 24)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center)
-		}
-		styleAgentMemoryRow(row, p, surf)
-		kit.ApplyTouchPressScale(c, row, 0.98, a.Host.AgentMotionDisabled(c))
-		row.Children(func() {
-			if strings.TrimSpace(session.Title) == "" {
-				ui.Text(c, title).FontSize(sessTitleSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
-			} else {
-				a.AgentSessionTitleMarkdown(c, AgentSessionTitleMarkdownOpts{
-					Session: session, Source: title,
-					FontSize: sessTitleSize, FontWeight: kit.WeightMedium, MaxLines: 1, TextColor: p.Text,
-				}).
-					Grow(1).Shrink(1).MinWidth(0)
+	name := m.Tx.AgentMemoryCitationMissingPath()
+	if entry.Path != "" {
+		name = path.Base(entry.Path)
+	}
+	content := func() {
+		kit.FileDocIcon.StandardView(tones.Secondary)
+		ui.Text(name).Style(s.FontSize(nameSize), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+		if entry.LineStart > 0 {
+			lines := strconv.Itoa(entry.LineStart)
+			if entry.LineEnd > entry.LineStart {
+				lines += "–" + strconv.Itoa(entry.LineEnd)
 			}
-			kit.RenderDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
-		})
-		row.OnClick(func() {
-			card.Open = false
-			a.BindWorkspaceSession(session.ID, blockID)
-		})
+			ui.Text(lines).Style(s.FontSize(lineSize), s.TextColor(tones.Secondary), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		}
+	}
+	if at == "" {
+		ui.Row().Tooltip(entry.Path).Style(s.MinHeight(kit.MapBoolFloat(m.sheet, 26, 24)), s.MinWidth(0), s.Gap(6)).Children(content)
 		return
 	}
-	services := c.Services()
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center)
-	if sheet {
-		row.Padding(10, 12).Gap(8).Radius(12).Background(p.SurfaceSubtle).Border(0.5, p.Border)
-	} else {
-		row.Padding(0, 4).Gap(5)
-	}
+	row := ui.ButtonBase().Label(m.Tx.AgentMemoryCitationOpenFile(name)).Tooltip(entry.Path).Style(
+		s.MinWidth(0), s.MinHeight(high), s.PaddingX(4), s.Radius(7), s.Gap(6), s.Justify(s.Start), m.rowLook())
+	kit.ApplyTouchPressScale(row, 0.98, kit.MotionContextDisabled())
 	row.Children(func() {
-		ui.Column(c).MinWidth(0).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, threadID).FontSize(sessTitleSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(threadID)
-			ui.Text(c, tx.AgentMemoryCitationSessionUnavailable()).FontSize(sessSubSize).TextColor(tones.Secondary).MaxLines(2)
-		})
-		copySize := float32(24)
-		copyR := float32(5)
-		if sheet {
-			copySize = 34
-			copyR = 9
-		}
-		copyBtn := ui.ButtonBase(c.Key("memory-copy-thread-id")).Size(copySize, copySize).
-			Center().Radius(copyR).Shrink(0).Label(tx.AgentCopySessionID()).Tooltip(tx.AgentCopySessionID())
-		if sheet {
-			copyBtn.Background(p.Text.Alpha(0.06)).Border(0.5, tones.CardBorder)
-		}
-		styleAgentMemoryRow(copyBtn, p, surf)
-		kit.ApplyTouchPressScale(c, copyBtn, 0.92, a.Host.AgentMotionDisabled(c))
-		copyBtn.Children(func() { kit.CopyIcon.StandardView(c, tones.Secondary) })
-		copyBtn.OnClick(func() {
-			a.Host.TouchHapticSuccess(c)
-			services.WriteClipboard(threadID)
+		content()
+		kit.RenderDisclosureChevron(12, 0.75, 0, tones.Secondary)
+	}).OnClick(func() {
+		m.Shut()
+		m.Host.OpenFilePreviewFromBlock(m.Blk.ID, m.Root, kit.FilePreviewTarget{
+			ServerID: m.server, Path: at, Line: entry.LineStart, EndLine: entry.LineEnd, PreferSource: true,
 		})
 	})
 }
 
-func styleAgentMemoryRow(row ui.Element, p kit.Palette, surf kit.AgentSurfaceSpec) {
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if row.Hovered() || row.FocusVisible() {
-		row.Background(surf.RowHover)
+func (m memoryList) excerpt(source agentproto.MemoryCitationSource, asMarkdown bool) {
+	size := m.Host.ScaledDocFont(kit.FontCaption)
+	if m.sheet {
+		size = m.Host.ScaledDocFont(kit.FontBody)
 	}
+	if !asMarkdown {
+		text := source.Excerpt
+		if source.Truncated {
+			text += "\n…"
+		}
+		ui.Text(text).Selectable().Style(s.MinWidth(0), s.MaxLines(6), s.FontSize(size), s.TextColor(m.P.Text), s.PaddingTop(2))
+		return
+	}
+	ui.Column().Style(s.MinWidth(0), s.Gap(1), s.PaddingTop(2)).Children(func() {
+		opts := m.excerptMarkdown(textPlace{Block: m.Blk.ID, Root: kit.RemotePathDir(source.Path)})
+		var note streamreveal.Reply
+		open := opts.OnLink
+		opts.OnLink = func(dest string) bool {
+			if strings.HasPrefix(dest, "#") {
+				note.ScrollToAnchor(dest)
+				return true
+			}
+			m.Shut()
+			return open(dest)
+		}
+		note = workbench.RenderMarkdown(live.Just(citation.ReadableLinks(source.Excerpt)), opts, live.Just(false))
+		if source.Truncated {
+			ui.Text("…").Style(s.FontSize(size), s.TextColor(m.Tones.Secondary))
+		}
+	})
+}
+
+// session is a chat the agent remembered, by the ID its engine knows it by.
+func (m memoryList) session(threadID string) {
+	known := func() agentproto.Session {
+		for _, session := range m.State.Index.Sessions {
+			if sid, _ := kit.SplitServerEntityID(session.ID); sid == m.server && session.ActiveNativeThreadID() == threadID {
+				return agentproto.Session{ID: session.ID, Title: session.Title}
+			}
+		}
+		return agentproto.Session{}
+	}
+	live.From(known, func(session agentproto.Session) {
+		if session.ID == "" {
+			m.unknownSession(threadID)
+			return
+		}
+		title := citation.PromptDisplayText(session.Title)
+		label := cleanAgentLabel(kit.FirstNonEmptyString(title, threadID))
+		size := kit.FontCaption
+		row := ui.ButtonBase().Label(label).Tooltip(label).Style(s.MinWidth(0), s.Justify(s.Start))
+		if m.sheet {
+			size = kit.FontBody
+			row.Style(s.MinHeight(44), s.Padding(8, 12), s.Gap(8), m.card())
+		} else {
+			row.Style(s.MinHeight(kit.WorkspaceControlSize(24)), s.PaddingX(4), s.Radius(5), s.Gap(5))
+		}
+		row.Style(m.rowLook())
+		kit.ApplyTouchPressScale(row, 0.98, kit.MotionContextDisabled())
+		row.Children(func() {
+			fills := s.Of(s.Grow(1), s.MinWidth(0))
+			if title == "" {
+				ui.Text(threadID).Style(s.FontSize(size), s.FontWeight(kit.WeightMedium), s.TextColor(m.P.Text), s.SingleLine(true), fills)
+			} else {
+				m.AgentSessionTitleMarkdown(AgentSessionTitleMarkdownOpts{
+					Session: session, Source: live.Just(title), FontSize: size, FontWeight: kit.WeightMedium, MaxLines: 1, TextColor: m.P.Text, Look: fills,
+				})
+			}
+			kit.RenderDisclosureChevron(12, 0.75, 0, m.Tones.Secondary)
+		}).OnClick(func() {
+			m.Shut()
+			m.BindWorkspaceSession(session.ID, m.Blk.ID)
+		})
+	})
+}
+
+// unknownSession is a chat that Kong does not have, whose ID can be copied.
+func (m memoryList) unknownSession(threadID string) {
+	titleSize, size, side, radius := kit.FontCaption, kit.FontMicro, float32(24), float32(5)
+	row := ui.Row().Style(s.MinWidth(0))
+	if m.sheet {
+		titleSize, size, side, radius = kit.FontBody, kit.FontLabel, 34, 9
+		row.Style(s.Padding(10, 12), s.Gap(8), m.card())
+	} else {
+		row.Style(s.PaddingX(4), s.Gap(5))
+	}
+	row.Children(func() {
+		ui.Column().Style(s.MinWidth(0), s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Text(threadID).Tooltip(threadID).Style(s.FontSize(titleSize), s.FontWeight(kit.WeightMedium), s.TextColor(m.P.Text), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(m.Tx.AgentMemoryCitationSessionUnavailable()).Style(s.FontSize(size), s.TextColor(m.Tones.Secondary), s.MaxLines(2))
+		})
+		label := m.Tx.AgentCopySessionID()
+		btn := ui.ButtonBase().Label(label).Tooltip(label).Style(s.Width(side), s.Height(side), s.Radius(radius), s.NoShrink(true), m.rowLook())
+		if m.sheet {
+			btn.Style(s.Background(m.P.Text.Alpha(0.06)), s.BorderWidth(0.5), s.BorderColor(m.Tones.CardBorder))
+		}
+		kit.ApplyTouchPressScale(btn, 0.92, kit.MotionContextDisabled())
+		btn.Children(func() { kit.CopyIcon.StandardView(m.Tones.Secondary) }).OnClick(func() {
+			kit.PlayTouchHapticSuccess()
+			ui.Current().WriteClipboard(threadID)
+		})
+	})
 }

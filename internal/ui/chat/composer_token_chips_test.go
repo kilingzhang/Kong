@@ -34,7 +34,7 @@ func TestAgentComposerCommandToken(t *testing.T) {
 }
 
 func TestAgentComposerTokenChipSelection(t *testing.T) {
-	chip := agentComposerTokenChip{Start: 2, End: 8}
+	chip := composerChip{Start: 2, End: 8}
 	for _, tc := range []struct {
 		anchor     int
 		caret      int
@@ -116,7 +116,7 @@ func TestAgentComposerTokenChipRangesWithMentions(t *testing.T) {
 		Name: "docs/specs/remote-attached-workspaces.md",
 		Path: specPath,
 	}}
-	args := agentComposerTokenChipArgs{
+	args := composerChipsIn{
 		Blk:     blk,
 		Pv:      pv,
 		Proj:    agentproto.Project{ID: "proj-1", RootPath: root},
@@ -124,7 +124,7 @@ func TestAgentComposerTokenChipRangesWithMentions(t *testing.T) {
 	}
 
 	draft := "/goal 彻底实现 @docs/specs/remote-attached-workspaces.md "
-	chips := ctrl.agentComposerTokenChipRanges(draft, args)
+	chips := ctrl.tokenChips(draft, args)
 	if len(chips) != 2 {
 		t.Fatalf("expected 2 chips (/goal + @mention), got %+v", chips)
 	}
@@ -138,7 +138,7 @@ func TestAgentComposerTokenChipRangesWithMentions(t *testing.T) {
 	// While the @ completion popup is open on the trailing mention, leave it editable.
 	trailing := "/goal @docs/specs/remote-attached-workspaces.md"
 	args.Trig = AgentComposerTrigger{Kind: "@", Start: 6, End: len([]rune(trailing))}
-	chips = ctrl.agentComposerTokenChipRanges(trailing, args)
+	chips = ctrl.tokenChips(trailing, args)
 	if len(chips) != 1 || chips[0].Kind != composerChipCommand {
 		t.Fatalf("expected active trailing @mention to stay editable, got %+v", chips)
 	}

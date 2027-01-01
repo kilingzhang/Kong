@@ -18,7 +18,6 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
 )
 
 func testSyntheticAppIconPNG() []byte {
@@ -41,14 +40,14 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			{ID: 10, PID: 101, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true},
 		}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			r.remoteDesktopWindowView(c)
+		tt := ui.NewTester(func() {
+			r.WindowView()
 		}, 1200, 760)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop || r.remoteDesktopIsAppMode(st) {
 			t.Fatalf("PC viewMode = %q isApp=%v, want desktop-only", st.appLib.viewMode, r.remoteDesktopIsAppMode(st))
 		}
-		if tt.HasText(h.Msg().RemoteDesktopViewModeApp()) {
+		if tt.HasText(h.Tx().RemoteDesktopViewModeApp()) {
 			t.Fatalf("PC toolbar must NOT show Apps mode switcher; texts=%v", tt.Texts())
 		}
 
@@ -58,7 +57,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			t.Fatalf("PC must stay in desktop mode even after SetViewMode(app); mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
 		}
 
-		tt.SetSize(520, 620)
+		tt.Resize(520, 620)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop {
 			t.Fatalf("narrow PC resize changed viewMode to %q, want %q", st.appLib.viewMode, rdViewModeDesktop)
@@ -84,9 +83,9 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: false, IconPNG: iconPNG},
 		}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		tt := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 1024, 768)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop {
@@ -100,7 +99,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		if st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome {
 			t.Fatalf("expected manual switch to App mode with home visible, got mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
 		}
-		if !tt.HasText("Safari") || !tt.HasText(h.Msg().RemoteDesktopAppOnScreenTag()) || !tt.HasText(h.Msg().RemoteDesktopAppPutBack()) {
+		if !tt.HasText("Safari") || !tt.HasText(h.Tx().RemoteDesktopAppOnScreenTag()) || !tt.HasText(h.Tx().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected 2-column detail card with On Screen + PlacedControls; texts=%v", tt.Texts())
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-ipad-snug-library")
@@ -132,10 +131,9 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			{Name: "System Settings", BundleID: "com.apple.systempreferences", Running: false, IconPNG: iconPNG},
 		}
 
-		darkMode := true
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(darkMode))
+		tt := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 390, 844)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome || st.cursorClip.trackpadMode {
@@ -147,20 +145,20 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		if st.appLib.appModeHome || st.appLib.activeAppWindow == nil || st.appLib.activeAppWindow.ID != 11 {
 			t.Fatalf("clicking window should place Safari and hide App Library; home=%v active=%+v", st.appLib.appModeHome, st.appLib.activeAppWindow)
 		}
-		if tt.HasText(h.Msg().RemoteDesktopRightClick()) {
+		if tt.HasText(h.Tx().RemoteDesktopRightClick()) {
 			t.Fatalf("Snug App Mode must hide desktop floating thumb capsule; texts=%v", tt.Texts())
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-homebar")
 
-		tt.Click(h.Msg().RemoteDesktopAppTabAll())
+		tt.Click(h.Tx().RemoteDesktopAppTabAll())
 		tt.Frame()
 		if !st.appLib.appModeHome {
 			t.Fatalf("the bar's All apps should open the App Library")
 		}
-		if !tt.HasText(h.Msg().RemoteDesktopAppSectionCurrent()) || !tt.HasText(h.Msg().RemoteDesktopAppSectionOther()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppSectionCurrent()) || !tt.HasText(h.Tx().RemoteDesktopAppSectionOther()) {
 			t.Fatalf("expected Current App and Other Apps sections; texts=%v", tt.Texts())
 		}
-		if !tt.HasText(h.Msg().RemoteDesktopAppOnScreenTag()) || !tt.HasText(h.Msg().RemoteDesktopAppPutBack()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppOnScreenTag()) || !tt.HasText(h.Tx().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected On Screen badge and Put Back control; texts=%v", tt.Texts())
 		}
 		if len(st.appLib.appIconCache) == 0 {
@@ -168,20 +166,20 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-running")
 
-		darkMode = false
+		tt.SetDark(false)
 		tt.Frame()
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-running-light")
-		darkMode = true
+		tt.SetDark(true)
 		tt.Frame()
 
-		tt.Click(h.Msg().RemoteDesktopAppQuit())
+		tt.Click(h.Tx().RemoteDesktopAppQuit())
 		tt.Frame()
-		if !tt.HasText(h.Msg().RemoteDesktopAppConfirmQuitTitle()) || !tt.HasText(h.Msg().RemoteDesktopAppConfirmCancel()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppConfirmQuitTitle()) || !tt.HasText(h.Tx().RemoteDesktopAppConfirmCancel()) {
 			t.Fatalf("expected 2-tap inline Quit confirmation; texts=%v", tt.Texts())
 		}
-		tt.Click(h.Msg().RemoteDesktopAppConfirmCancel())
+		tt.Click(h.Tx().RemoteDesktopAppConfirmCancel())
 		tt.Frame()
-		if tt.HasText(h.Msg().RemoteDesktopAppConfirmQuitTitle()) {
+		if tt.HasText(h.Tx().RemoteDesktopAppConfirmQuitTitle()) {
 			t.Fatalf("Cancel should dismiss Quit confirmation")
 		}
 
@@ -200,7 +198,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		st.appLib.appSearch = ""
 		tt.Frame()
 
-		if err := tt.Click(h.Msg().RemoteDesktopAppTabAll()); err != nil {
+		if err := tt.Click(h.Tx().RemoteDesktopAppTabAll()); err != nil {
 			t.Fatalf("click All Apps tab: %v", err)
 		}
 		tt.Frame()
@@ -209,7 +207,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-allapps")
 
-		tt.Click(h.Msg().RemoteDesktopPhoneComputer())
+		tt.Click(h.Tx().RemoteDesktopPhoneComputer())
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome {
 			t.Fatalf("expected manual switch to Desktop mode, got mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
@@ -359,25 +357,25 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appStage.appQuittingPIDs = map[int]time.Time{11: time.Now().Add(-10 * time.Second)}
 		st.appStage.appClosingWinIDs = map[uint32]time.Time{102: time.Now()}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		tt := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 390, 844)
 		tt.Frame()
 
-		if !tt.HasText(h.Msg().RemoteDesktopAppMinimizedTag()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppMinimizedTag()) {
 			t.Fatalf("expected Minimized tag for minimized window; texts=%v", tt.Texts())
 		}
-		if !tt.HasText(h.Msg().RemoteDesktopAppQuitting()) || !tt.HasText(h.Msg().RemoteDesktopAppForceQuit()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppQuitting()) || !tt.HasText(h.Tx().RemoteDesktopAppForceQuit()) {
 			t.Fatalf("expected Quitting and Force Quit controls after 8s; texts=%v", tt.Texts())
 		}
-		if !tt.HasText(h.Msg().RemoteDesktopAppClosing()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppClosing()) {
 			t.Fatalf("expected Closing indicator on closing window; texts=%v", tt.Texts())
 		}
 
 		st.appStage.appBusyLabel = "Xcode"
 		tt.Frame()
-		if !tt.HasText("Xcode") || !tt.HasText(h.Msg().RemoteDesktopAppOpening()) {
+		if !tt.HasText("Xcode") || !tt.HasText(h.Tx().RemoteDesktopAppOpening()) {
 			t.Fatalf("expected Busy overlay while opening Xcode; texts=%v", tt.Texts())
 		}
 		st.appStage.appBusyLabel = ""
@@ -385,7 +383,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.appTab = "all"
 		st.appLib.appSearch = "note"
 		tt.Frame()
-		if !tt.HasText(h.Msg().RemoteDesktopAppSectionApps()) || !tt.HasText(h.Msg().RemoteDesktopAppSectionWindows()) || !tt.HasText("Release Notes") {
+		if !tt.HasText(h.Tx().RemoteDesktopAppSectionApps()) || !tt.HasText(h.Tx().RemoteDesktopAppSectionWindows()) || !tt.HasText("Release Notes") {
 			t.Fatalf("expected dual Apps + Windows search results for 'note'; texts=%v", tt.Texts())
 		}
 	})
@@ -432,12 +430,12 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 
 		st.appLib.activeAppWindow = &safari
 		st.appStage.activeAppZoomable = false
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		tt := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 390, 844)
 		tt.Frame()
-		if !tt.HasText(h.Msg().RemoteDesktopAppPutBack()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected Put Back for placed Safari; texts=%v", tt.Texts())
 		}
 		if tt.HasText("A+") || tt.HasText("A−") {
@@ -452,16 +450,16 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			t.Fatalf("expected A-, Text +2, A+ for placed Terminal; texts=%v", tt.Texts())
 		}
 
-		remoteDesktopSetAppNotice(st, "quit_stalled", "Safari hasn't quit yet", h.Msg().RemoteDesktopAppNoticeQuitStalledDetail(), 21, "Safari")
+		remoteDesktopSetAppNotice(st, "quit_stalled", "Safari hasn't quit yet", h.Tx().RemoteDesktopAppNoticeQuitStalledDetail(), 21, "Safari")
 		tt.Frame()
-		if !tt.HasText("Safari hasn't quit yet") || !tt.HasText(h.Msg().RemoteDesktopAppLater()) || !tt.HasText(h.Msg().RemoteDesktopAppForceQuit()) {
+		if !tt.HasText("Safari hasn't quit yet") || !tt.HasText(h.Tx().RemoteDesktopAppLater()) || !tt.HasText(h.Tx().RemoteDesktopAppForceQuit()) {
 			t.Fatalf("expected quit_stalled NoticeBanner with Later + Force Quit; texts=%v", tt.Texts())
 		}
 		remoteDesktopClearAppNotice(st)
 
-		remoteDesktopSetAppBusy(st, "Terminal", "zsh", h.Msg().RemoteDesktopAppAdjustingScreen(), "com.apple.terminal")
+		remoteDesktopSetAppBusy(st, "Terminal", "zsh", h.Tx().RemoteDesktopAppAdjustingScreen(), "com.apple.terminal")
 		tt.Frame()
-		if !tt.HasText("Terminal") || !tt.HasText("zsh") || !tt.HasText(h.Msg().RemoteDesktopAppAdjustingScreen()) {
+		if !tt.HasText("Terminal") || !tt.HasText("zsh") || !tt.HasText(h.Tx().RemoteDesktopAppAdjustingScreen()) {
 			t.Fatalf("expected BusyView with app name, window subtitle, and Adjusting screen status; texts=%v", tt.Texts())
 		}
 		remoteDesktopClearAppBusy(st)
@@ -610,45 +608,46 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appShot.appShotW, st.appShot.appShotH = 120, 180
 		st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		tt := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 390, 844)
 		tt.Frame()
-		if !tt.HasText(h.Msg().RemoteDesktopAppSnapshotTapToCrop()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppSnapshotTapToCrop()) {
 			t.Fatalf("expected floating screenshot thumbnail ('Tap to crop'); texts=%v", tt.Texts())
 		}
-		tt.Click(h.Msg().RemoteDesktopAppSnapshotTapToCrop())
+		tt.Click(h.Tx().RemoteDesktopAppSnapshotTapToCrop())
 		tt.Frame()
-		if !st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropDone()) {
+		if !st.appShot.appShotCropping || !tt.HasText(h.Tx().RemoteDesktopAppSnapshotCropDone()) {
 			t.Fatalf("expected full-screen CropView on thumbnail tap; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
 		// Drag the bottom-right corner to shrink the selection. The picture's
 		// space begins under the strip beside the camera.
-		shown := st.appShot.appShotShownRect
+		shown := st.shotPlace(ui.Size{Width: 390, Height: 844 - rdPhoneStripH})
 		cornerX, cornerY := float32(shown.X+shown.W)-1, rdPhoneStripH+float32(shown.Y+shown.H)-1
-		tt.FingerDown(cornerX, cornerY)
-		tt.FingerMove(cornerX-100, cornerY-140)
-		tt.FingerUp(cornerX-100, cornerY-140)
+		tt.FingerDown(ui.Point{X: cornerX, Y: cornerY})
+		tt.FingerMove(ui.Point{X: cornerX - 100, Y: cornerY - 140})
+		tt.FingerUp(ui.Point{X: cornerX - 100, Y: cornerY - 140})
 		tt.Frame()
 		if st.appShot.appShotCropRect.W >= 0.85 || st.appShot.appShotCropRect.H >= 0.85 {
 			t.Fatalf("expected corner handle drag to shrink crop rect below 0.85x0.85, got %+v", st.appShot.appShotCropRect)
 		}
-		tt.Click(h.Msg().RemoteDesktopAppSnapshotCropDone())
+		tt.Click(h.Tx().RemoteDesktopAppSnapshotCropDone())
 		tt.Frame()
-		if st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropped()) {
+		if st.appShot.appShotCropping || !tt.HasText(h.Tx().RemoteDesktopAppSnapshotCropped()) {
 			t.Fatalf("expected CropView Done to show Selection copied pill; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
 
-		st.appStage.appRunningScroll.Y = 240
+		running, _ := st.appStage.scrolls()
+		running.ScrollTo(0, 240)
 		remoteDesktopSetAppNotice(st, "zoom_left_behind", "VS Code window closed", "Reset with ⌘-", 0, "VS Code")
-		if st.appStage.appRunningScroll.Y != 0 {
-			t.Fatalf("expected NoticeBanner to auto-scroll appRunningScroll.Y to 0, got %v", st.appStage.appRunningScroll.Y)
+		if running.Y() != 0 {
+			t.Fatalf("expected NoticeBanner to auto-scroll appRunningScroll.Y to 0, got %v", running.Y())
 		}
 
 		st.menusA.mobileSheetOpen = true
 		tt.Frame()
-		if !tt.HasText(h.Msg().RemoteDesktopAppDefaultTextSize()) {
+		if !tt.HasText(h.Tx().RemoteDesktopAppDefaultTextSize()) {
 			t.Fatalf("expected Default App Text Size control in Mobile Control Sheet; texts=%v", tt.Texts())
 		}
 		st.menusA.mobileSheetOpen = false
@@ -656,7 +655,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.appModeHome = true
 		st.appLib.appTab = "all"
 		st.appLib.appSelectedKey = ""
-		tt.SetSize(1024, 768)
+		tt.Resize(1024, 768)
 		tt.Frame()
 		tt.Click("VS Code")
 		tt.Frame()
@@ -700,18 +699,18 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", X: 1600, Y: 120, Width: 1000, Height: 700, IsOnScreen: true},
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopWindowView(c)
+		tt := ui.NewTester(func() {
+			h.follow()
+			r.WindowView()
 		}, 1200, 760)
 		tt.Frame()
-		if !tt.HasText("Studio Display") || !tt.HasText(h.Msg().RemoteDesktopWindowBring()) {
+		if !tt.HasText("Studio Display") || !tt.HasText(h.Tx().RemoteDesktopWindowBring()) {
 			t.Fatalf("expected WindowSpot ('Studio Display') and Bring button in Desktop menu; texts=%v", tt.Texts())
 		}
-		tt.Click(h.Msg().RemoteDesktopWindowBring())
+		tt.Click(h.Tx().RemoteDesktopWindowBring())
 		st.menusA.targetMenuOpen = true
 		tt.Frame()
-		if !st.appStage.desktopBroughtWinIDs[701] || !tt.HasText(h.Msg().RemoteDesktopAppPutBack()) {
+		if !st.appStage.desktopBroughtWinIDs[701] || !tt.HasText(h.Tx().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected Put Back button after bringing window 701; brought=%v texts=%v", st.appStage.desktopBroughtWinIDs, tt.Texts())
 		}
 
@@ -721,12 +720,12 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.menusA.targetMenuOpen = false
 		win := kongproto.RemoteHostWindow{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 900, Height: 600, IsOnScreen: true}
 		st.appLib.activeAppWindow = &win
-		ttMob := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		ttMob := ui.NewTester(func() {
+			h.follow()
+			overlay(r)
 		}, 390, 844)
 		ttMob.Frame()
-		ttMob.Click(h.Msg().RemoteDesktopAppTabAll())
+		ttMob.Click(h.Tx().RemoteDesktopAppTabAll())
 		ttMob.Frame()
 		if !st.appLib.appModeHome {
 			t.Fatalf("expected the bar's All apps to open the App Library")
@@ -855,16 +854,16 @@ func TestRemoteDesktopModeSwitching(t *testing.T) {
 		st.phase = remoteDesktopStreaming
 		st.appLib.appModeHome = false
 		st.appLib.activeAppWindow = &win
-		ttHome := ui.NewTester(func(c *ui.Context) {
-			ah.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
+		ttHome := ui.NewTester(func() {
+			ah.follow()
+			r.eachScreen(func(st *remoteDesktopState) bool { return st.open }, r.remoteDesktopDialog)
 		}, 390, 844)
 		ttHome.Frame()
-		all, ok := ttHome.Access(ah.Msg().RemoteDesktopAppTabAll())
+		all, ok := ttHome.AccessNamed(ah.Tx().RemoteDesktopAppTabAll())
 		if !ok {
 			t.Fatalf("no All apps on the bar; texts=%v", ttHome.Texts())
 		}
-		ttHome.Press(all.Bounds.X+all.Bounds.W/2, all.Bounds.Y+all.Bounds.H/2)
+		ttHome.Press(ui.Point{X: all.Bounds.X + all.Bounds.W/2, Y: all.Bounds.Y + all.Bounds.H/2}, 0)
 		ttHome.CancelPress()
 		ttHome.Frame()
 		if st.appLib.appModeHome {

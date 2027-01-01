@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
 	shortcutsui "kong/internal/ui/shortcuts"
+	"kong/internal/ui/workspace"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 )
@@ -126,10 +128,10 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	a := newApp()
 	a.setTestGateway(gw)
 	a.persistSettings = true
-	view := func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		a.shortcuts().Register(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { a.shortcuts().RenderSettings(c, p, p.Pane) })
+	view := func() {
+		_, p, _ := a.currentTheme()
+		a.shortcuts().Register()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { a.shortcuts().RenderSettings(p, p.Pane) })
 	}
 	tt := testpreview.NewTester(t, view, 900, 580)
 	if err := tt.Click("Filter Shortcuts"); err != nil {
@@ -222,17 +224,15 @@ func TestShortcutConfigurationMenu(t *testing.T) {
 	a := newApp()
 	a.persistSettings = true
 	a.prefs.Shortcuts.Set("client.settings", "cmd+k")
-	tt := testpreview.NewTester(t, func(c *ui.Context) { a.shortcuts().ConfigurationMenu(c) }, 500, 300)
+	tt := testpreview.NewTester(t, func() { a.shortcuts().ConfigurationMenu() }, 500, 300)
 	if err := tt.Click("Configuration"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem("Copy Recorded Shortcuts as Lua"); err == nil {
+	if tt.HasText("Copy Recorded Shortcuts as Lua") {
 		t.Fatal("removed Lua export item should not appear in shortcut configuration menu")
 	}
-	if err := tt.ChooseMenuItem("Reset Recorded Shortcuts"); err != nil {
-		t.Fatal(err)
-	}
+	click(t, tt, "Reset Recorded Shortcuts")
 	tt.Frame()
 	if len(a.prefs.Shortcuts.Recorded) != 0 || shortcutsui.Key(a.prefs.Shortcuts, "client.settings") != "cmd+," {
 		t.Fatal("reset did not restore defaults")
@@ -307,16 +307,17 @@ func TestShortcutNativeMenuAllowsRecorderAndOverrides(t *testing.T) {
 func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 	a := newApp()
 	a.shortcuts().Query = "New Window"
-	view := func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		a.shortcuts().Register(c)
-		ui.Column(c).Fill().Children(func() { a.shortcuts().RenderSettings(c, p, p.Pane) })
+	view := func() {
+		_, p, _ := a.currentTheme()
+		a.shortcuts().Register()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.shortcuts().RenderSettings(p, p.Pane) })
 	}
 	tt := testpreview.NewTester(t, view, 900, 580)
 	if _, ok := tt.Find("Change the shortcut for New Window"); ok {
 		t.Fatal("removed New Window placeholder should be hidden from Shortcuts UI")
 	}
-	if tt.HasText("New Window") {
+	// The search field shows the words looked for.
+	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "New Window"); n != 1 {
 		t.Fatalf("removed New Window should not appear in Shortcuts UI, texts=%v", tt.Texts())
 	}
 	if _, ok := shortcutsui.ActionByID("client.window.new"); ok || shortcutsui.Supported("client.window.new") {
@@ -407,14 +408,13 @@ func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 }
 
 type shortcutTestWindow struct {
-	destroyed                                  bool
-	closeCount, fullScreenCount, invalidations int
+	destroyed                   bool
+	closeCount, fullScreenCount int
 }
 
 func (w *shortcutTestWindow) IsDestroyed() bool { return w.destroyed }
 func (w *shortcutTestWindow) Close()            { w.closeCount++ }
 func (w *shortcutTestWindow) ToggleFullScreen() { w.fullScreenCount++ }
-func (w *shortcutTestWindow) Invalidate()       { w.invalidations++ }
 func TestShortcutWindowActionsAffectOnlyTargetWindow(t *testing.T) {
 	mainWindow, settingsWindow := &shortcutTestWindow{}, &shortcutTestWindow{}
 	if !shortcutsui.PerformWindowAction("client.close", settingsWindow) || settingsWindow.closeCount != 1 || mainWindow.closeCount != 0 {
@@ -423,8 +423,8 @@ func TestShortcutWindowActionsAffectOnlyTargetWindow(t *testing.T) {
 	if !shortcutsui.PerformWindowAction("client.window.close", settingsWindow) || settingsWindow.closeCount != 2 {
 		t.Fatal("Close Window ignored its focused target")
 	}
-	if !shortcutsui.PerformWindowAction("client.window.fullscreen.toggle", settingsWindow) || settingsWindow.fullScreenCount != 1 || settingsWindow.invalidations != 1 || mainWindow.fullScreenCount != 0 {
-		t.Fatal("fullscreen did not redraw the target window")
+	if !shortcutsui.PerformWindowAction("client.window.fullscreen.toggle", settingsWindow) || settingsWindow.fullScreenCount != 1 || mainWindow.fullScreenCount != 0 {
+		t.Fatal("fullscreen took another window")
 	}
 	if shortcutsui.PerformWindowAction("client.close", nil) {
 		t.Fatal("window action used an implicit main-window fallback")
@@ -527,7 +527,7 @@ func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
 	chatID := win.FocusedBlockID
 	chatBlk := wl.Blocks[chatID]
 
-	browserID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindBrowser, "")
+	browserID := a.wsCtrl().OpenRightPanelSurface(chatID, workspace.RPKindBrowser, "")
 	filesID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindFiles, "")
 	deviceID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindDevice, "")
 
@@ -606,7 +606,7 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 
 	// 1. Sole draft chat + Right Panel (Browser, Files): focusing the draft chat and pressing ⌘W
 	//    closes Right Panel tabs instead of deleting the draft chat and leaving an orphaned Right Panel.
-	a.wsCtrl().OpenRightPanelSurface(chatID, rpKindBrowser, "")
+	a.wsCtrl().OpenRightPanelSurface(chatID, workspace.RPKindBrowser, "")
 	a.wsCtrl().OpenRightPanelSurface(chatID, rpKindFiles, "")
 	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
@@ -634,7 +634,7 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	})
 	a.chatCtrl().BindActivePaneToSession("sess-1")
 	chatBlk = a.chatCtrl().PrimaryChatBlockInWindow(win)
-	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:8080")
+	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, workspace.RPKindBrowser, "http://localhost:8080")
 	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel open for live session")

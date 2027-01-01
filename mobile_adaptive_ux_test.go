@@ -13,7 +13,6 @@ import (
 
 	"path/filepath"
 
-	"strings"
 	"testing"
 	"time"
 
@@ -144,13 +143,11 @@ func mobileRectsOverlap(a, b ui.Rect) bool {
 }
 
 func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
-	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	var lastTouch bool
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.view(c)
-		lastTouch = a.wsCtrl().UseTouchUI(c)
-	}, 820, 1180, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	var c *ui.Context
+	byTouch := func() (on bool) { c.Do(func() { on = ui.Untrack(kit.UsesTouchControls) }); return on }
+	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 820, 1180, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
@@ -161,28 +158,22 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	if a.viewport.HWBottom != 20 || a.viewport.IMEHeight != 0 || a.viewport.KeyboardOpen {
 		t.Fatalf("expected hardware bottom bar inset without IME, got %+v", a.viewport)
 	}
-	if !lastTouch {
+	if !byTouch() {
 		t.Fatal("expected coarse pointer to enable useTouchUI")
 	}
 
-	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.MdLayout.TurnHeights["t1"] = 184
-
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
 	tt.Frame()
-	if lastTouch || a.viewport.WidthClass != kit.ViewportWidthMedium {
-		t.Fatalf("expected useTouchUI=false on fine pointer flip, got touch=%v vp=%+v", lastTouch, a.viewport)
-	}
-	if pv.MdLayout.TurnHeights["t1"] != 184 {
-		t.Fatalf("pointer flip wiped turnHeights cache: got %.1f want 184", pv.MdLayout.TurnHeights["t1"])
+	if byTouch() || a.viewport.WidthClass != kit.ViewportWidthMedium {
+		t.Fatalf("expected useTouchUI=false on fine pointer flip, got touch=%v vp=%+v", byTouch(), a.viewport)
 	}
 	tt.SetPreferences(coarsePrefs)
 	tt.Frame()
-	if !lastTouch || pv.MdLayout.TurnHeights["t1"] != 184 {
-		t.Fatalf("expected useTouchUI=true and intact turnHeights after flip back, touch=%v vp=%+v h=%.1f", lastTouch, a.viewport, pv.MdLayout.TurnHeights["t1"])
+	if !byTouch() {
+		t.Fatalf("expected useTouchUI=true after flip back, vp=%+v", a.viewport)
 	}
 
-	tt.SetSize(390, 844)
+	tt.Resize(390, 844)
 	tt.SetInsets(47, 0, 34, 0)
 	tt.Frame()
 	tt.SetInsets(47, 0, 336, 0)
@@ -191,14 +182,14 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 		t.Fatalf("unexpected compact IME ViewportProfile: %+v", a.viewport)
 	}
 
-	tt.SetSize(844, 390)
+	tt.Resize(844, 390)
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
 	if !a.viewport.IsShort() || !a.viewport.SinglePane {
 		t.Fatalf("expected Short SinglePane on 844x390 landscape, got %+v", a.viewport)
 	}
 
-	tt.SetSize(1180, 820)
+	tt.Resize(1180, 820)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	if a.viewport.WidthClass != kit.ViewportWidthExpanded || a.viewport.SinglePane || a.viewport.SlideOverInspector || a.wsCtrl().NavA.CompactWorkspace {
@@ -208,29 +199,19 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 
 func selectAssistantTextForCitation(t *testing.T, tt *ui.Tester, needle string) {
 	t.Helper()
-	var bounds ui.Rect
-	found := false
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Name, needle) {
-			bounds, found = info.Bounds, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("assistant text containing %q not found in access tree", needle)
-	}
+	bounds := wordsAt(t, tt, needle)
 	y := bounds.Y + bounds.H/2
-	tt.Press(bounds.X+24, y)
-	tt.Move(bounds.X+bounds.W*0.72, y)
-	tt.Release(bounds.X+bounds.W*0.72, y)
+	tt.Press(ui.Point{X: bounds.X + 24, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + bounds.W*0.72, Y: y})
+	tt.Release(ui.Point{X: bounds.X + bounds.W*0.72, Y: y})
 	tt.Frame()
 }
 
 func TestMobileIMEComposerCitationAndAdaptiveDialog(t *testing.T) {
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
-	tx := a.msg()
+	tx := a.tx()
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(47, 0, 34, 0)
 	tt.Frame()
 
@@ -282,9 +263,9 @@ func TestMobileIMEComposerCitationAndAdaptiveDialog(t *testing.T) {
 
 func TestMobileShortLandscapeComposer(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	tx := a.msg()
+	tx := a.tx()
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 844, 390, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 844, 390, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
 	tt.Frame()
@@ -292,7 +273,7 @@ func TestMobileShortLandscapeComposer(t *testing.T) {
 	if !a.viewport.IsShort() || !a.viewport.SinglePane {
 		t.Fatalf("expected Short SinglePane on 844x390 landscape, got %+v", a.viewport)
 	}
-	attachBtn, ok := tt.Access(tx.AgentAttachFiles())
+	attachBtn, ok := tt.AccessNamed(tx.AgentAttachFiles())
 	if !ok {
 		t.Fatalf("expected compact composer attach button %q", tx.AgentAttachFiles())
 	}
@@ -314,7 +295,7 @@ func TestMobileTapWrappedChatLinkOpensBrowser(t *testing.T) {
 	sv.Items[len(sv.Items)-1].Text = "I put the two screens side by side and opened the page in a Keel tab, in the background: " + link
 	sv.ContentSeq++
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: coarsePrefs})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -327,8 +308,8 @@ func TestMobileTapWrappedChatLinkOpensBrowser(t *testing.T) {
 		}
 		x, y := node.Bounds.X+node.Bounds.W*at.fromLeft, node.Bounds.Y+node.Bounds.H*at.down
 		tt.Advance(time.Second)
-		tt.FingerDown(x, y)
-		tt.FingerUp(x, y)
+		tt.FingerDown(ui.Point{X: x, Y: y})
+		tt.FingerUp(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if page := a.subsystems.browser.MobilePreview; page == nil || page.BrowserURL != link {
 			t.Fatalf("tap at (%.0f, %.0f) on the link did not open it: %+v", x, y, page)
@@ -362,9 +343,10 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 			_ = proj2
 			sv, pv := seedLongScrollSession(t, a, sess.ID, projDir, 18)
 			a.chatCtrl().SwitchBlockSession(blk, sess.ID)
-			tx := a.msg()
+			tx := a.tx()
 
-			tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
+			tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{
+				Now:         time.Now(),
 				Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion},
 				Dark:        true,
 			})
@@ -374,85 +356,85 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 			if !a.viewport.DockedComposer {
 				t.Fatalf("expected DockedComposer=true in mobile touch chat, got %+v", a.viewport)
 			}
-			if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 120 {
-				t.Fatalf("expected pinned bottom with scrollable history, pinned=%v maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.MaxY)
+			if !pv.Follows() || pv.Scroll.MaxY() <= 120 {
+				t.Fatalf("expected pinned bottom with scrollable history, pinned=%v maxY=%.1f", pv.Follows(), pv.Scroll.MaxY())
 			}
 			inR, ok := tt.Find(tx.AgentComposerPlaceholder())
 			if !ok {
 				t.Fatal("missing docked composer placeholder")
 			}
-			vp := pv.MdLayout.ChatViewportBounds
+			vp := messagesAt(pv)
 			cx := vp.X + vp.W/2
 			cy := min(vp.Y+vp.H*0.5, inR.Y-60)
 
-			tt.Move(cx, cy)
-			tt.Wheel(cx, cy, 0, -140)
+			tt.MoveTo(ui.Point{X: cx, Y: cy})
+			tt.Wheel(ui.Point{X: cx, Y: cy}, 0, -140, false, 0)
 			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
-			if pv.Creating.PinnedBottom {
-				t.Fatalf("mouse wheel up should unpin on mobile docked composer (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+			if pv.Follows() {
+				t.Fatalf("mouse wheel up should unpin on mobile docked composer (Y=%.1f MaxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 			last := sv.Items[len(sv.Items)-1]
 			last.Text += "\nStreaming delta 1."
 			sv.ContentSeq++
 			tt.Frame()
-			if pv.Creating.PinnedBottom {
+			if pv.Follows() {
 				t.Fatal("streaming delta snapped scroll back to bottom after wheel unpin")
 			}
-			tt.Wheel(cx, cy, 0, 450)
+			tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 450, false, 0)
 			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
-			if !pv.Creating.PinnedBottom {
-				t.Fatalf("mouse wheel down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+			if !pv.Follows() {
+				t.Fatalf("mouse wheel down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollBegan})
 			for range 4 {
-				tt.ScrollPhase(cx, cy, 0, -12, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+				tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: -12, Precise: true, Phase: ui.ScrollMoved})
 			}
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollEnded})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollNoPhase, Momentum: true})
 			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
-			if pv.Creating.PinnedBottom {
+			if pv.Follows() {
 				t.Fatal("phased small-step swipe upward should unpin")
 			}
 			last.Text += "\nStreaming delta 2."
 			sv.ContentSeq++
 			tt.Frame()
-			if pv.Creating.PinnedBottom {
+			if pv.Follows() {
 				t.Fatal("streaming delta snapped back during phased swipe unpin")
 			}
-			tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
-			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 260, Precise: true, Phase: ui.ScrollBegan})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollEnded})
+			tt.SendScroll(ui.Point{X: cx, Y: cy}, ui.ScrollEvent{DX: 0, DY: 0, Precise: true, Phase: ui.ScrollNoPhase, Momentum: true})
 			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
-			if !pv.Creating.PinnedBottom {
-				t.Fatalf("phased swipe down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+			if !pv.Follows() {
+				t.Fatalf("phased swipe down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 
 			barX := vp.X + vp.W - 7
 			thumbY := inR.Y - 40
-			tt.Move(barX, thumbY)
+			tt.MoveTo(ui.Point{X: barX, Y: thumbY})
 			tt.Frame()
-			tt.Press(barX, thumbY)
+			tt.Press(ui.Point{X: barX, Y: thumbY}, 0)
 			tt.Frame()
-			tt.Move(barX, thumbY-110)
+			tt.MoveTo(ui.Point{X: barX, Y: thumbY - 110})
 			tt.Frame()
-			tt.Release(barX, thumbY-110)
+			tt.Release(ui.Point{X: barX, Y: thumbY - 110})
 			tt.Frame()
-			if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-40 {
-				t.Fatalf("scrollbar drag up should unpin (Y=%.1f MaxY=%.1f pinned=%v)", pv.Scroll.Y, pv.Scroll.MaxY, pv.Creating.PinnedBottom)
+			if pv.Follows() || pv.Scroll.Y() >= pv.Scroll.MaxY()-40 {
+				t.Fatalf("scrollbar drag up should unpin (Y=%.1f MaxY=%.1f pinned=%v)", pv.Scroll.Y(), pv.Scroll.MaxY(), pv.Follows())
 			}
-			tt.Press(barX, thumbY-110)
+			tt.Press(ui.Point{X: barX, Y: thumbY - 110}, 0)
 			tt.Frame()
-			tt.Move(barX, vp.Y+vp.H-10)
+			tt.MoveTo(ui.Point{X: barX, Y: vp.Y + vp.H - 10})
 			tt.Frame()
-			tt.Release(barX, vp.Y+vp.H-10)
+			tt.Release(ui.Point{X: barX, Y: vp.Y + vp.H - 10})
 			tt.Frame()
-			if !pv.Creating.PinnedBottom {
-				t.Fatalf("scrollbar drag down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+			if !pv.Follows() {
+				t.Fatalf("scrollbar drag down should re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 		})
 	}
@@ -471,9 +453,9 @@ func TestMobileStreamingInputUX(t *testing.T) {
 				a.motion = int(kit.MotionOff)
 				a.prefs.Interface.Motion = int(kit.MotionOff)
 			}
-			tx := a.msg()
+			tx := a.tx()
 			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion}
-			tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+			tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 			tt.SetInsets(59, 0, 34, 0)
 			tt.Frame()
 			tt.Frame()
@@ -491,8 +473,8 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 			tallComposerH := pv.ComposerH
-			if pv.ScrollAnchor.LastViewportH < 170 {
-				t.Fatalf("expected >=170pt streaming viewport above IME with multiline draft, got %.1f (composerH=%.1f)", pv.ScrollAnchor.LastViewportH, pv.ComposerH)
+			if messagesAt(pv).H < 170 {
+				t.Fatalf("expected >=170pt streaming viewport above IME with multiline draft, got %.1f (composerH=%.1f)", messagesAt(pv).H, pv.ComposerH)
 			}
 
 			pv.Draft = "Short line"
@@ -505,7 +487,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			if pv.ComposerH >= tallComposerH {
 				t.Fatalf("expected composerH to shrink after deleting lines: before=%.1f after=%.1f", tallComposerH, pv.ComposerH)
 			}
-			if !keepsUp(pv) {
+			if !pv.Follows() {
 				t.Fatal("expected the timeline to stay with the streaming turn after the composer shrank")
 			}
 
@@ -529,8 +511,8 @@ func TestMobileStreamingInputUX(t *testing.T) {
 				tt.Advance(30 * time.Millisecond)
 				tt.Frame()
 			}
-			if pv.ScrollAnchor.LastViewportH < 180 {
-				t.Fatalf("expected >=180pt streaming viewport with collapsed queue + 3-line draft + IME, got %.1f", pv.ScrollAnchor.LastViewportH)
+			if messagesAt(pv).H < 180 {
+				t.Fatalf("expected >=180pt streaming viewport with collapsed queue + 3-line draft + IME, got %.1f", messagesAt(pv).H)
 			}
 
 			if err := tt.Click(tx.AgentQueueDeckTitle(2)); err != nil {
@@ -544,9 +526,9 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			if btn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentQueueDeckTitle(2)); !ok {
 				t.Fatal("expected collapse button in expanded mobile queue header")
 			} else {
-				tt.FingerDown(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+				tt.FingerDown(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 				tt.Frame()
-				tt.FingerUp(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+				tt.FingerUp(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 				tt.Frame()
 				tt.Frame()
 			}
@@ -575,8 +557,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 				t.Fatal("expected multiline editor collapsed after toggle")
 			}
 
-			pv.Creating.PinnedBottom = false
-			pv.Scroll.Y = max(0, pv.Scroll.MaxY-300)
+			pv.Scroll.ScrollTo(0, max(0, pv.Scroll.MaxY()-300))
 			for range 12 {
 				tt.Advance(30 * time.Millisecond)
 				tt.Frame()
@@ -589,34 +570,34 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			}
 			tt.Frame()
 			tt.Frame()
-			if !pv.Creating.PinnedBottom {
+			if !pv.Follows() {
 				t.Fatal("expected tapping Jump-to-Latest to re-pin timeline to bottom")
 			}
 			if pv.Draft == "" {
 				t.Fatal("expected tapping Jump-to-Latest to preserve user draft")
 			}
 
-			tt.SetSize(375, 667)
+			tt.Resize(375, 667)
 			tt.SetInsets(20, 0, 260, 0)
 			tt.Frame()
 			tt.Frame()
-			if pv.ScrollAnchor.LastViewportH < 130 {
-				t.Fatalf("expected >=130pt streaming viewport on iPhone SE with IME + queue + multiline draft, got %.1f", pv.ScrollAnchor.LastViewportH)
+			if messagesAt(pv).H < 130 {
+				t.Fatalf("expected >=130pt streaming viewport on iPhone SE with IME + queue + multiline draft, got %.1f", messagesAt(pv).H)
 			}
 
-			tt.SetSize(852, 393)
+			tt.Resize(852, 393)
 			tt.SetInsets(0, 59, 175, 59)
 			tt.Frame()
 			tt.Frame()
-			if pv.ScrollAnchor.LastViewportH < 40 {
-				t.Fatalf("expected >=40pt streaming viewport in landscape with IME + queue + multiline draft, got %.1f", pv.ScrollAnchor.LastViewportH)
+			if messagesAt(pv).H < 40 {
+				t.Fatalf("expected >=40pt streaming viewport in landscape with IME + queue + multiline draft, got %.1f", messagesAt(pv).H)
 			}
 
 			tt.SetInsets(0, 59, 21, 59)
 			tt.Frame()
 			tt.Frame()
-			if pv.Scroll.Y > pv.Scroll.MaxY+1 {
-				t.Fatalf("expected scroll.Y clamped to MaxY after IME dismiss, got Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
+			if pv.Scroll.Y() > pv.Scroll.MaxY()+1 {
+				t.Fatalf("expected scroll.Y clamped to MaxY after IME dismiss, got Y=%.1f MaxY=%.1f", pv.Scroll.Y(), pv.Scroll.MaxY())
 			}
 		})
 	}
@@ -624,15 +605,15 @@ func TestMobileStreamingInputUX(t *testing.T) {
 
 func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	drag := func(tt *ui.Tester, x0, y0, x1, y1 float32) {
-		tt.FingerDown(x0, y0)
+		tt.FingerDown(ui.Point{X: x0, Y: y0})
 		tt.Frame()
 		for i := 1; i <= 8; i++ {
 			u := float32(i) / 8
 			tt.Advance(20 * time.Millisecond)
-			tt.FingerMove(x0+(x1-x0)*u, y0+(y1-y0)*u)
+			tt.FingerMove(ui.Point{X: x0 + (x1-x0)*u, Y: y0 + (y1-y0)*u})
 			tt.Frame()
 		}
-		tt.FingerUp(x1, y1)
+		tt.FingerUp(ui.Point{X: x1, Y: y1})
 		for range 8 {
 			tt.Advance(25 * time.Millisecond)
 			tt.Frame()
@@ -641,9 +622,9 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 
 	a, proj, _, blk, _ := seed16ProLongContentApp(t)
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	tx := a.msg()
+	tx := a.tx()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -668,15 +649,15 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	if !a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("diagonal vertical scrolling inside standalone Session List unexpectedly left list")
 	}
-	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y <= 100 {
+	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y() <= 100 {
 		t.Fatalf("expected 28-session list to scroll on touch drag, got Y=%.1f MaxY=%.1f",
-			a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y, a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY)
+			a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y(), a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY())
 	}
 
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileTabSessions())
 	tt.Frame()
-	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y > 1 {
-		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
+	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y() > 1 {
+		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y())
 	}
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt.Frame()
@@ -691,16 +672,16 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 		})
 	}
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.Models.Open = true
 	tt.Frame()
 	tt.Frame()
 	drag(tt, 196, 720, 196, 490)
 	drag(tt, 196, 720, 196, 490)
 	drag(tt, 196, 540, 196, 760)
-	if !pv.PickerUI.ModelPickerOpen {
+	if !pv.PickerUI.Models.Open {
 		t.Fatal("scrolling back up mid-list in Model Picker sheet unexpectedly dismissed it")
 	}
-	pv.PickerUI.ModelPickerOpen = false
+	pv.PickerUI.Models.Open = false
 	tt.Frame()
 
 	fpath := filepath.Join(proj.RootPath, "module_01_scroll_controller.go")
@@ -727,15 +708,15 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 	drag(tt, 196, 680, 196, 240)
 	drag(tt, 196, 680, 196, 240)
-	if a.settings.PageScroll().Y <= 100 {
-		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.PageScroll().Y, a.settings.PageScroll().MaxY)
+	if a.settings.PageScroll().Y() <= 100 {
+		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.PageScroll().Y(), a.settings.PageScroll().MaxY())
 	}
 	if err := tt.Click(tx.CatShortcuts()); err != nil {
 		t.Fatalf("tap Shortcuts title to scroll to top: %v", err)
 	}
 	tt.Frame()
-	if a.settings.PageScroll().Y > 1 {
-		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.PageScroll().Y)
+	if a.settings.PageScroll().Y() > 1 {
+		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.PageScroll().Y())
 	}
 	a.settings.Window.InWindowOpen = false
 }

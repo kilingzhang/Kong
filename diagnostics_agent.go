@@ -73,10 +73,10 @@ func (a *app) captureDiagWindowsSummary() ([]shellui.DiagnosticWindowSummary, ma
 					Height:         blk.LastBounds.H,
 				}
 				if pv := a.chatCtrl().State.Panes[blk.ID]; pv != nil {
-					ps.ScrollY = pv.Scroll.Y
-					ps.ScrollMaxY = pv.Scroll.MaxY
+					ps.ScrollY = pv.Scroll.Y()
+					ps.ScrollMaxY = pv.Scroll.MaxY()
 					ps.Scrolling = pv.Scroll.Scrolling()
-					ps.PinnedBottom = pv.Creating.PinnedBottom
+					ps.PinnedBottom = pv.Follows()
 					if blk.SessionID != "" {
 						paneBySession[blk.SessionID] = pv
 					}

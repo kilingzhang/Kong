@@ -16,10 +16,10 @@ func TestPhoneTopBarsFitAtEveryScale(t *testing.T) {
 		a, gw, tt, _ := newMobileHomeTestApp(t)
 		seedPhoneBots(a, gw)
 		a.prefs.Interface.Language = lang
-		tx := a.msg()
+		tx := a.tx()
 		tt.SetInsets(20, 0, 0, 0)
-		for _, w := range []int{375, 402} {
-			tt.SetSize(w, 667)
+		for _, w := range []float32{375, 402} {
+			tt.Resize(w, 667)
 			for _, scale := range []float64{100, 110, 125, 150} {
 				a.prefs.Interface.UIScale = scale
 				for _, tab := range tabs {
@@ -27,7 +27,7 @@ func TestPhoneTopBarsFitAtEveryScale(t *testing.T) {
 					for range 4 {
 						tt.Frame()
 					}
-					at := fmt.Sprintf("%s, %d wide at %.0f%%, tab %d", lang, w, scale, tab)
+					at := fmt.Sprintf("%s, %.0f wide at %.0f%%, tab %d", lang, w, scale, tab)
 					settings, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings())
 					if !ok {
 						t.Fatalf("%s: no Settings", at)
@@ -55,11 +55,11 @@ func TestPhoneDockFitsAfterTheWindowChanged(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
 	seedPhoneBots(a, gw)
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	tt.SetSize(430, 932)
+	tt.Resize(430, 932)
 	for range 4 {
 		tt.Frame()
 	}
-	tt.SetSize(375, 667)
+	tt.Resize(375, 667)
 	tt.Frame()
 	usage, ok := tt.AccessByRole(ui.RoleTab, tx.MobileTabUsage())
 	search, found := tt.AccessByRole(ui.RoleButton, tx.PaletteTitle())

@@ -4,13 +4,13 @@ import (
 	"context"
 	"io"
 	chat "kong/internal/ui/chat"
-	"os"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/style"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	companionui "kong/internal/ui/chat/companion"
@@ -19,8 +19,12 @@ import (
 	toolcards "kong/internal/ui/chat/toolcards"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 func (a *app) threadDetails() *threaddetails.Controller {
@@ -34,34 +38,7 @@ func tdBlockRef(blk *UIBlock) threaddetails.BlockRef {
 	if blk == nil {
 		return threaddetails.BlockRef{}
 	}
-	return threaddetails.BlockRef{
-		ID:         blk.ID,
-		ProjectID:  blk.ProjectID,
-		SessionID:  blk.SessionID,
-		LastBounds: blk.LastBounds,
-	}
-}
-
-func (a *app) fillTDHeaderActionsArgs(
-	wl *workspaceLayout, win *WorkspaceWindow, blk *UIBlock, args threaddetails.HeaderActionsArgs,
-) threaddetails.HeaderActionsArgs {
-	args.Block = tdBlockRef(blk)
-	args.TermOpen = a.wsCtrl().FindOwnedTerminalBlock(win, blk) != nil
-	args.RightPanelOpen = a.wsCtrl().FindOwnedRightPanelBlock(win, blk) != nil && (win == nil || win.ZoomedBlockID != blk.ID)
-	args.HiddenRightPanelTabs = a.wsCtrl().HiddenRightPanelTabCount(win, blk)
-	args.ShowUnzoom = win != nil && blk != nil && win.ZoomedBlockID == blk.ID
-	if args.ShowUnzoom && wl != nil && blk != nil {
-		args.OnToggleZoom = func() {
-			wl.ToggleZoom(blk.ID)
-			a.invalidateAllWindows()
-		}
-	}
-	args.OnClosePane = func() {
-		wl.CloseBlock(blk.ID)
-		a.chatCtrl().SyncAgentAttachments()
-		a.chatCtrl().RecordWorkspaceNav()
-	}
-	return args
+	return threaddetails.BlockRef{ID: blk.ID, ProjectID: blk.ProjectID, SessionID: blk.SessionID}
 }
 
 type threadDetailsHost struct{ a *app }
@@ -140,15 +117,11 @@ func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 	_, _, proj, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return !(hasProj && proj.IsCreation())
 }
-func (h *threadDetailsHost) RenderAgentMarkdown(c *ui.Context, opts threaddetails.AgentMarkdownOpts) ui.Element {
-	style := chat.AgentMarkdownChatStyle
-	if opts.Preview {
-		style = chat.AgentMarkdownPreviewStyle
-	}
-	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+func (h *threadDetailsHost) RenderAgentMarkdown(opts threaddetails.AgentMarkdownOpts) ui.Element {
+	return h.a.agentMarkdownBox(chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: live.Just(opts.Source), Style: agentMarkdownStyle(opts.Preview),
 		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
-		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+		Title: opts.Title, FontSize: opts.FontSize, FontWeight: style.Weight(opts.FontWeight),
 	})
 }
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
@@ -158,8 +131,8 @@ func (h *threadDetailsHost) ServerLabel(sid string) string       { return h.a.gw
 func (h *threadDetailsHost) LocalServerID() string               { return localServerID }
 func (h *threadDetailsHost) NormalizeServerID(sid string) string { return normalizeServerID(sid) }
 func (h *threadDetailsHost) LocalDeviceLabel() string {
-	if hostName, err := os.Hostname(); err == nil && h.a.prefs.Interface.Language != "zh-Hans" {
-		if label := kit.FirstDisplayHostLabel(strings.TrimSuffix(strings.TrimSpace(hostName), ".local")); label != "" {
+	if h.a.prefs.Interface.Language != "zh-Hans" {
+		if label := kit.FirstDisplayHostLabel(gateway.HostName()); label != "" {
 			return label
 		}
 	}
@@ -198,17 +171,10 @@ func (h *threadDetailsHost) SetPreferredProjectScriptID(pid, scID string) {
 func (h *threadDetailsHost) IsCompactOrPhoneWorkspace() bool {
 	return h.a.wsCtrl().NavA.CompactWorkspace || h.a.wsCtrl().NavA.PhoneWorkspace
 }
-func (h *threadDetailsHost) IsDesktopPlatform() bool       { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *threadDetailsHost) UseTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *threadDetailsHost) TouchControlSize(c *ui.Context, b float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, b)
-}
-func (h *threadDetailsHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *threadDetailsHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *threadDetailsHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
-func (h *threadDetailsHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
-func (h *threadDetailsHost) EstimatedCanvasWidth(c *ui.Context) float32 {
-	return h.a.wsCtrl().EstimatedCanvasWidth(c)
+func (h *threadDetailsHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *threadDetailsHost) MonoFontFamily() string  { return h.a.monoFontFamily() }
+func (h *threadDetailsHost) EstimatedCanvasWidth() float32 {
+	return h.a.wsCtrl().EstimatedCanvasWidth()
 }
 func (h *threadDetailsHost) ViewportKeyboardState() (bool, float32, float32, float32) {
 	return h.a.viewport.KeyboardOpen, h.a.viewport.UsableH, h.a.viewport.IMEHeight, h.a.viewport.SafeBottom
@@ -219,13 +185,11 @@ func (h *threadDetailsHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentS
 func (h *threadDetailsHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return h.a.agentChatTones(t, p)
 }
-func (h *threadDetailsHost) SparkIcon() kit.IconRef     { return agentSparkIcon }
-func (h *threadDetailsHost) FolderIcon() kit.IconRef    { return agentFolderIcon }
-func (h *threadDetailsHost) CollabIcon() kit.IconRef    { return kit.AgentCollabIcon }
-func (h *threadDetailsHost) Messages() locales.Messages { return h.a.msg() }
-func (h *threadDetailsHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
-func (h *threadDetailsHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn) }
-func (h *threadDetailsHost) HasGateway() bool           { return h.a.gateway() != nil }
+func (h *threadDetailsHost) SparkIcon() kit.IconRef    { return agentSparkIcon }
+func (h *threadDetailsHost) Tx() locales.Messages      { return h.a.tx() }
+func (h *threadDetailsHost) InvalidateAllWindows()     { h.a.invalidateAllWindows() }
+func (h *threadDetailsHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
+func (h *threadDetailsHost) HasGateway() bool          { return h.a.gateway() != nil }
 func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid, root, sessionID string) ([]threaddetails.LocalDevServerEntry, error) {
 	var out kongrpc.WorkspacePortsListOutput
 	if err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root, SessionID: rawSessionServiceEntityID(sessionID)}, &out); err != nil {
@@ -309,9 +273,6 @@ func (h *threadDetailsHost) ToggleRightPanel(blockID string) {
 func (h *threadDetailsHost) OpenRightPanelSurface(blockID, kind, target string) {
 	h.a.wsCtrl().OpenRightPanelSurface(blockID, kind, target)
 }
-func (h *threadDetailsHost) SwitchBlockSession(blockID, sessionID string) {
-	h.a.chatCtrl().BindWorkspaceSession(sessionID, blockID)
-}
 func (h *threadDetailsHost) OpenOwnedChat(sess agentproto.Session, blockID string) {
 	h.a.chatCtrl().AgentOpenOwned(sess, blockID)
 }
@@ -336,7 +297,7 @@ func (h *threadDetailsHost) QueueToast(kind, title, detail string) {
 func (h *threadDetailsHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
 func (h *threadDetailsHost) ClearComposerOverlaysOnPopoverOpen(blockID string) {
 	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
-		pv.PickerUI.ModelPickerOpen = false
+		pv.PickerUI.Models.Open = false
 		pv.ReqDeck.ReviewPopoverOpen = false
 		pv.ReqDeck.ContextPopoverOpen = false
 		pv.ReqDeck.CreationPopoverOpen = false
@@ -392,8 +353,8 @@ func (h *threadDetailsHost) SubagentStatusLabel(tx locales.Messages, status stri
 func (h *threadDetailsHost) IsWorkflowSession(sub agentproto.Session) bool {
 	return companionui.IsWorkflowSession(sub)
 }
-func (h *threadDetailsHost) RenderWorkflowLineageRow(c *ui.Context, args threaddetails.WorkflowLineageRowArgs) {
-	h.a.companion().RenderTDWorkflowLineageRow(c, companionui.WorkflowLineageRowArgs{
+func (h *threadDetailsHost) RenderWorkflowLineageRow(args threaddetails.WorkflowLineageRowArgs) {
+	h.a.companion().RenderTDWorkflowLineageRow(companionui.WorkflowLineageRowArgs{
 		Palette: args.Palette,
 		Tones:   args.Tones,
 		Surface: args.Surface,
@@ -402,39 +363,29 @@ func (h *threadDetailsHost) RenderWorkflowLineageRow(c *ui.Context, args threadd
 		Session: args.Session,
 	})
 }
-func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(c *ui.Context, args threaddetails.WorktreeRepoSwitcherArgs) {
-	var picker *worktreeui.PickerState
-	if pv := h.a.chatCtrl().State.Panes[args.BlockID]; pv != nil {
-		picker = &pv.WtPicker
-	}
-	h.a.worktreeUI().RenderRepoSwitcher(c, worktreeui.PopoverCtrlArgs{
-		Palette: args.Palette, Tones: args.Tones, Surface: args.Surface, Tx: args.Tx,
-		BlockID: args.BlockID, Picker: picker, RepoPaths: args.RepoPaths,
+func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(args threaddetails.WorktreeRepoSwitcherArgs) {
+	live.View(func() {
+		picker := live.Which(func() *worktreeui.PickerState {
+			if pv := h.a.chatCtrl().State.Panes[args.BlockID]; pv != nil {
+				return &pv.WtPicker
+			}
+			return nil
+		})
+		h.a.worktreeUI().RenderRepoSwitcher(worktreeui.PopoverCtrlArgs{
+			Palette: args.Palette, Tones: args.Tones, Surface: args.Surface, Tx: args.Tx,
+			BlockID: args.BlockID, Picker: picker, RepoPaths: args.RepoPaths,
+		})
 	})
 }
-func (h *threadDetailsHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []threaddetails.MenuActionItem) {
-	mapped := make([]kit.ActionSheetItem, len(items))
-	for i, it := range items {
-		mapped[i] = kit.ActionSheetItem{
-			Label: it.Label, Icon: it.Icon, Disabled: it.Disabled, Checked: it.Checked, Separator: it.Separator, Run: it.Run,
+func (h *threadDetailsHost) AttachAdaptiveContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []threaddetails.MenuActionItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, func() []kit.ActionSheetItem {
+		var out []kit.ActionSheetItem
+		for _, it := range items() {
+			out = append(out, kit.ActionSheetItem{
+				Label: it.Label, Icon: it.Icon, Disabled: it.Disabled, Checked: it.Checked, Separator: it.Separator, Run: it.Run,
+			})
 		}
-	}
-	h.a.wsCtrl().AttachAdaptiveContextMenu(c, p, el, key, title, mapped)
-}
-func (h *threadDetailsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
-}
-func (h *threadDetailsHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts threaddetails.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-		Sheet: opts.Sheet, BorderColor: opts.BorderColor, DesktopRadius: opts.DesktopRadius,
-		TopPad: opts.TopPad, HorizPad: opts.HorizPad, BottomPad: opts.BottomPad,
-	})
-}
-func (h *threadDetailsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args threaddetails.AdaptiveSheetGestureArgs) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key: args.Key, Sheet: args.Sheet, Open: args.Open, OnDismiss: args.OnDismiss,
-		BaseAlpha: args.BaseAlpha, BorderColor: args.BorderColor,
-		DragHeaderHeight: args.DragHeaderHeight, TrackUnderlay: args.TrackUnderlay,
+		return out
 	})
 }
 
@@ -493,62 +444,16 @@ func (h *toolCardsHost) CachedFileExistsForServer(serverID, path string) (bool, 
 }
 func (h *toolCardsHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
 func (h *toolCardsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
-func (h *toolCardsHost) CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette {
-	return h.a.agentCardColors(t, p, tones)
+func (h *toolCardsHost) CardColors(p kit.Palette, tones kit.AgentTones) kit.CardPalette {
+	return h.a.agentCardColors(kit.Theme(), p, tones)
 }
 func (h *toolCardsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
 func (h *toolCardsHost) ScaledCardMonoFont(base float32) float32 { return h.a.scaledCardMonoFont(base) }
-func (h *toolCardsHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
-func (h *toolCardsHost) ScrollGlideAnim() ui.Animation           { return h.a.agentScrollGlideAnim() }
-func (h *toolCardsHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
-	return h.a.agentProgress(el, key, active, c)
+func (h *toolCardsHost) CardMarkdownOptions(args toolcards.MarkdownOptsArgs) *markdown.Options {
+	return h.a.chatCtrl().CardMarkdownOptions(args)
 }
-func (h *toolCardsHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *toolCardsHost) TrackDisclosureAnchor(blockID, anchorKey string, el ui.Element) {
-	chat.TrackAgentDisclosureAnchor(h.a.chatCtrl().State.Panes[blockID], anchorKey, el)
-}
-func (h *toolCardsHost) ArmDisclosureAnchor(blockID, anchorKey string, el ui.Element, disableMotion bool) {
-	chat.ArmAgentDisclosureAnchor(h.a.chatCtrl().State.Panes[blockID], anchorKey, el, disableMotion)
-}
-func (h *toolCardsHost) SetDisclosureAnimating(blockID string) {
-	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
-		pv.ScrollAnchor.DisclosureAnimating = true
-	}
-}
-func (h *toolCardsHost) HoldScrollFrames(blockID string, frames int) {
-	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil && pv.ScrollAnchor.HoldScrollFrames < frames {
-		pv.ScrollAnchor.HoldScrollFrames = frames
-	}
-}
-func (h *toolCardsHost) CardMarkdownOptions(c *ui.Context, args toolcards.MarkdownOptsArgs) *markdown.Options {
-	return h.a.chatCtrl().AgentCardMarkdownOptions(c, chat.AgentMarkdownOptsArgs{
-		T: args.T, P: args.P, Tones: args.Tones, Ct: args.CardPalette,
-		Pv: h.a.chatCtrl().State.Panes[args.BlockID], BlockID: args.BlockID,
-		ProjectRoot: args.ProjectRoot, Tx: args.Tx,
-	})
-}
-func (h *toolCardsHost) PrepareTraceStepCard(c *ui.Context, args toolcards.TraceStepCardArgs) (toolcards.CardPrep, bool) {
-	var rawItem *chat.AgentRenderItem
-	if args.Item != nil {
-		if sessID := h.BlockSessionID(args.BlockID); sessID != "" {
-			if sv := h.a.chatCtrl().State.Sessions[sessID]; sv != nil {
-				rawItem = sv.LookupRenderItem(args.Item.TurnID, args.Item.ID)
-			}
-		}
-		if rawItem == nil {
-			rawItem = &chat.AgentRenderItem{
-				UIKey: args.Item.ItemKey, ID: args.Item.ID, TurnID: args.Item.TurnID,
-				Kind: args.Item.Kind, Source: args.Item.Source, Text: args.Item.Text,
-				Output: args.Item.Output, Query: args.Item.Query, Status: args.Item.Status,
-				Media: args.Item.Media, ApprovalOutcome: args.Item.ApprovalOutcome,
-			}
-		}
-	}
-	rc := chat.AgentTraceCardRenderCtx{
-		Palette: args.Palette, Tones: args.Tones, CardPalette: args.CardPalette,
-		Tx: args.Tx, CardMdOpts: args.CardMdOpts,
-	}
-	return h.a.chatCtrl().PrepareAgentTraceStepCard(c, rc, args.BlockID, args.ProjectRoot, rawItem)
+func (h *toolCardsHost) PrepareTraceStepCard(args toolcards.TraceStepCardArgs) (toolcards.CardPrep, bool) {
+	return h.a.chatCtrl().PrepareAgentTraceStepCard(args)
 }
 func (h *toolCardsHost) ResolveMediaCandidates(raw, baseDir string, remote bool, extOK func(string) bool) []string {
 	return markdownui.ResolveMediaCandidates(raw, baseDir, remote, extOK)
@@ -579,10 +484,24 @@ func (h *toolCardsHost) MediaDisplayName(tx locales.Messages, m agentproto.Media
 func (h *toolCardsHost) ActionBlockedToast(title, detail string) {
 	h.a.shell().ActionBlockedToast(title, detail)
 }
-func (h *toolCardsHost) ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool) {
-	return chat.ParseGoalCompletedDetail(raw)
-}
 
 func (h *threadDetailsHost) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
 	return h.a.chatCtrl().SessionDevices(tx, sess)
 }
+
+// agentMarkdownBox is what an agent wrote, as an element of its own that takes
+// the width it is given.
+func (a *app) agentMarkdownBox(opts chat.AgentMarkdownRenderOpts) ui.Element {
+	return ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+		a.chatCtrl().RenderAgentMarkdown(opts)
+	})
+}
+
+func agentMarkdownStyle(preview bool) chat.AgentMarkdownStyle {
+	if preview {
+		return chat.AgentMarkdownPreviewStyle
+	}
+	return chat.AgentMarkdownChatStyle
+}
+
+func (h *toolCardsHost) HoldCard(blockID string) { h.a.chatCtrl().HoldCard(blockID) }

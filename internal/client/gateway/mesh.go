@@ -4,7 +4,6 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
-	"os"
 	"runtime"
 	"slices"
 	"sort"
@@ -411,12 +410,8 @@ func (g *Manager) LocalDeviceName() string {
 			return pref
 		}
 	}
-	if hn, err := os.Hostname(); err == nil {
-		hn = strings.TrimSuffix(strings.TrimSpace(hn), ".local")
-		hn = pathfmt.DisplayHostLabel(hn)
-		if hn != "" && !IsGenericClientLabel(hn) {
-			return hn
-		}
+	if hn := pathfmt.DisplayHostLabel(HostName()); hn != "" && !IsGenericClientLabel(hn) {
+		return hn
 	}
 	if runtime.GOOS == "darwin" {
 		return "Mac"
@@ -446,9 +441,7 @@ func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
 		if !desktop {
 			return ""
 		}
-		hostname, _ := os.Hostname()
-		label := strings.TrimSuffix(strings.TrimSpace(hostname), ".local")
-		label = pathfmt.DisplayHostLabel(label)
+		label := pathfmt.DisplayHostLabel(HostName())
 		if kongproto.IsGenericDeviceName(label) {
 			return ""
 		}

@@ -4,9 +4,11 @@
 package room
 
 import (
+	"maps"
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -30,14 +32,14 @@ type Host interface {
 	// SetUpFileAccess asks serverID to let Kong open another computer's
 	// files there; done gets why nothing happened, or "".
 	SetUpFileAccess(tx locales.Messages, serverID string, done func(problem string))
-	RenderMarkdown(c *ui.Context, opts MarkdownOpts) ui.Element
+	RenderMarkdown(opts MarkdownOpts) ui.Element
 	// AttachSelection gives the text the person selects in el, a selectable
 	// container in the pane args describe, the app's bar of what to do with
 	// it. RenderSelectionBar draws that bar over pane; quote, when there is a
 	// message box, takes the selected text as a quote into it. Selecting
 	// reports whether any text is selected in a block.
-	AttachSelection(c *ui.Context, args Args, el ui.Element)
-	RenderSelectionBar(c *ui.Context, args Args, pane ui.Element, quote func(text string))
+	AttachSelection(args Args, el ui.Element)
+	RenderSelectionBar(args Args, pane ui.Element, quote func(text string))
 	Selecting(blockID string) bool
 	// OpenSession shows a member's session in the active pane.
 	OpenSession(sessionID string)
@@ -63,17 +65,13 @@ type Host interface {
 	DarkPalette() kit.Palette
 	Motion() int
 	Material() int
-	TouchControlSize(c *ui.Context, desktop float32) float32
-	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
-	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 	// AttachMenu gives btn a popup menu on desktop and an action sheet on the phone.
-	AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	AttachMenu(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)
 	// AttachContextMenu gives el a menu on a right click or a long press.
-	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	AttachContextMenu(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
 	// LoadAgents gets the agents and models serverID has, for RenderAgentFields.
 	LoadAgents(serverID string)
-	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
+	RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts)
 	// DefaultEngine is the engine a new session on serverID starts with.
 	DefaultEngine(serverID string) string
 	// Installed reports whether serverID has engine; known is false until
@@ -86,12 +84,12 @@ type Host interface {
 	HasModel(serverID, engine, model string) (has, known bool)
 	// RenderGoal draws the goal of the chat the room lives in, when the pane
 	// is that chat's and it has one.
-	RenderGoal(c *ui.Context, blockID, sessionID string)
+	RenderGoal(blockID, sessionID string)
 	// RunGoalCommand runs text on that chat when it is a /goal command, and
 	// reports whether it was.
 	RunGoalCommand(blockID, sessionID, text string) bool
 	// RenderChatTasks draws which of the person's tasks that chat works on.
-	RenderChatTasks(c *ui.Context, args Args, sessionID string, width float32)
+	RenderChatTasks(args Args, sessionID string, width float32)
 }
 
 // Computer is a computer a member could run on.
@@ -109,20 +107,21 @@ type Computer struct {
 // MarkdownOpts selects how a message's Markdown is drawn.
 type MarkdownOpts struct {
 	BlockID  string
-	Source   string
-	Tone     ui.Color
+	Source   func() string
+	Tone     style.Color
 	FontSize float32
 	MaxLines int
 }
 
-// Args describe one room pane.
+// Args describe one room pane, which is made anew when they change.
 type Args struct {
 	Theme   *ui.Theme
 	Palette kit.Palette
 	Tx      locales.Messages
 	BlockID string
 	RoomKey string
-	PaneW   float32
+	// PaneW is the width of the pane.
+	PaneW func() float32
 	// Phone is a full-width phone page: the details open over the room.
 	Phone bool
 	// Back, when set, returns the pane to the chat it showed before: a
@@ -170,7 +169,7 @@ func (ctrl *Controller) AskEnd(roomKey string) {
 
 // New returns a room Controller backed by host.
 func New(host Host) *Controller {
-	return &Controller{host: host, panes: map[string]*paneState{}, now: time.Now}
+	return &Controller{host: host, panes: map[string]*paneState{}, wakeOpen: map[string]bool{}, now: time.Now}
 }
 
 // paneState is what one room pane keeps between frames.
@@ -178,10 +177,14 @@ type paneState struct {
 	feed     feedState
 	composer composerState
 	shown    shownState
+	// shows counts the panes that show it, two while one takes over from
+	// another.
+	shows int
+	// e is the room as it is, or as it was last once it is gone.
+	e *agentchat.RoomEntry
 	// detailsScroll is the place in the details, which a member's work goes
-	// back to, and swipe how far a finger has taken the page on the phone.
+	// back to.
 	detailsScroll ui.ScrollState
-	swipe         ui.Point
 	// bring are the people about to join, nil when nobody is.
 	bring *starter
 	// bringConflict says why the last merge into the base branch did not go in.
@@ -208,55 +211,63 @@ type paneState struct {
 type removing struct {
 	open            bool
 	member, problem string
+	// asked is what was asked last, which a dialog that goes away goes on to show.
+	asked confirmSpec
 }
 
 // feedState is the conversation: where it is scrolled, whether it follows
-// its end, and its rows as of the store's rev, in tx's words.
+// its end, and what is in it.
 type feedState struct {
-	// list is the person's place in the conversation. It draws the messages in
-	// view alone, and stays at the end while it shows the end; scroll is its
-	// offset, and glide how it moves to what comes in.
-	list   ui.ListState
+	// list draws the messages in view alone, and stays at the end while it shows
+	// the end; scroll is its offset, which outlives it.
+	list   *ui.ListElement[int64, int64]
 	scroll ui.ScrollState
-	glide  ui.Animation
-	rows   []feedRow
-	rev    uint64
-	tx     locales.Messages
+	// rows are the room's rows, and lines those of the list with what stands
+	// around them, as of what from says. more names the rows whose speaker
+	// has a bubble right under them too.
+	rows  []feedRow
+	lines []line
+	more  map[int64]bool
+	from  feedFrom
 	// expanded marks the long messages the person opened.
 	expanded map[int64]bool
 	// lastSeq is the last record the pane showed, 0 until it showed any.
-	// Those after freshSeq came at freshAt, and appear softly.
+	// Those after freshSeq came at freshAt, and appear softly, once: came marks
+	// the lines that did.
 	lastSeq  int64
 	freshSeq int64
 	freshAt  time.Time
+	came     map[int64]bool
 	// landedAt is when the pane showed a hive that started here: what is in
 	// it comes up line by line under the message box on its way down.
 	landedAt time.Time
 	// seen is the last record that came while the person was at the end.
-	seen int64
-	// back is how many glides toward the end may still follow the one that
-	// lands at backAt.
-	back   int
-	backAt time.Time
+	seen ui.Signal[int64]
 	// reveal is the row the person was taken to, since revealAt.
 	reveal   int64
 	revealAt time.Time
 }
 
-// composerState is the person's message being written. sendNow sends it:
-// Enter in the composer asked for it.
+// feedFrom is what the rows of a conversation were made from: the state of the
+// rooms, the language, and whether the hive grew out of a chat.
+type feedFrom struct {
+	rev      uint64
+	tx       locales.Messages
+	fromChat bool
+}
+
+// composerState is the person's message being written.
 type composerState struct {
 	draft   string
 	sending bool
-	sendNow bool
 	// sent is what the person said last, until the conversation has it, and
 	// landed its record then.
 	sent   *sentWords
 	landed int64
-	// input is the text area. edit is a change to the message from elsewhere
-	// in the room, made on the next frame with the caret after it. focus puts
-	// the caret in the text area on the next frame.
-	input ui.Handle
+	// box is the text area. edit is a change to the message from elsewhere in the
+	// room, made once the box shows, with the caret after it. focus puts the caret
+	// in the box then.
+	box   *ui.TextAreaElement
 	edit  *textEdit
 	focus bool
 	// card says the @ card is open for word, the @ word at the caret, and pick
@@ -267,10 +278,8 @@ type composerState struct {
 	pick  int
 	seen  string
 	caret int
-	// ink shows the message formatted as it is typed, and typing helps with its
-	// lists.
-	ink    kit.MarkdownInk
-	typing kit.MarkdownTyping
+	// ink shows the message formatted as it is typed.
+	ink kit.MarkdownInk
 }
 
 // textEdit puts text in place of the runes of the message in from..to.
@@ -298,8 +307,8 @@ func (ctrl *Controller) pane(blockID, roomKey string) *paneState {
 	if st == nil {
 		if len(ctrl.panes) > 32 {
 			// Panes come and go with the layout: keep the state of the ones
-			// that may still show, not of every room ever opened.
-			clear(ctrl.panes)
+			// that show, not of every room ever opened.
+			maps.DeleteFunc(ctrl.panes, func(_ string, st *paneState) bool { return st.shows == 0 })
 		}
 		st = &paneState{feed: feedState{expanded: map[int64]bool{}}, busy: map[string]bool{}}
 		ctrl.panes[key] = st

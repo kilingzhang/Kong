@@ -3,8 +3,8 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"fmt"
+	chat "kong/internal/ui/chat"
 	"math"
 	"path/filepath"
 	"strings"
@@ -58,7 +58,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	a.chatCtrl().State.MediaModals.StreamHaptics.TestHook = func() { ticks++ }
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: uiPrefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	if ticks != 0 {
@@ -148,23 +148,22 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
+	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: uiPrefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
 
 	// Scroll up into historical turn 4 so the disclosure button is visible.
-	pv.Creating.PinnedBottom = false
-	pv.Scroll.Y = pv.Scroll.MaxY * 0.42
+	pv.Scroll.ScrollTo(0, pv.Scroll.MaxY()*0.42)
 	tt.Frame()
 	tt.Frame()
 
 	// Locate the Thought disclosure button in turn 4.
-	thoughtLabel := a.msg().AgentThoughtFor(chat.FormatAgentWorkDuration(4000))
+	thoughtLabel := a.tx().AgentThoughtFor(chat.FormatAgentWorkDuration(4000))
 	btnBefore, ok := tt.AccessByRole(ui.RoleButton, thoughtLabel)
 	if !ok {
 		// Fall back to searching any worked-for disclosure button.
-		workedLabel := a.msg().AgentWorkedFor(chat.FormatAgentWorkDuration(4000))
+		workedLabel := a.tx().AgentWorkedFor(chat.FormatAgentWorkDuration(4000))
 		btnBefore, ok = tt.AccessByRole(ui.RoleButton, workedLabel)
 		if !ok {
 			t.Fatalf("expected historical disclosure button (%q or %q) in viewport", thoughtLabel, workedLabel)
@@ -174,7 +173,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	yBefore := btnBefore.Bounds.Y
 
 	// Click to expand and verify the clicked header stays anchored within 2pt.
-	tt.ClickAt(btnBefore.Bounds.X+16, btnBefore.Bounds.Y+btnBefore.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btnBefore.Bounds.X + 16, Y: btnBefore.Bounds.Y + btnBefore.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 
@@ -187,7 +186,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	}
 
 	// Click again to collapse and verify the header stays anchored within 2pt.
-	tt.ClickAt(btnAfterExpand.Bounds.X+16, btnAfterExpand.Bounds.Y+btnAfterExpand.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: btnAfterExpand.Bounds.X + 16, Y: btnAfterExpand.Bounds.Y + btnAfterExpand.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 

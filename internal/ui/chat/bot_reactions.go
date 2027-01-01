@@ -3,10 +3,13 @@ package chat
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // The emoji the user puts on messages: next to a bubble a pointer over it finds
@@ -16,16 +19,15 @@ const reactionPickerSide = float32(32)
 
 // botReactions are the emoji on a message, and what putting one there needs.
 type botReactions struct {
-	a   *Controller
-	rc  *chatPaneRenderCtx
+	look
 	bot agentchat.BotEntry
 	key string // "" for a message that takes none yet
 	on  []string
 }
 
-func (a *Controller) reactionsOn(rc *chatPaneRenderCtx, it *AgentRenderItem, mine bool) botReactions {
-	r := botReactions{a: a, rc: rc}
-	e, ok := a.Host.Bots().FindByChat(rc.Sess.ID)
+func (cp chatPane) reactionsOn(it *AgentRenderItem, mine bool) botReactions {
+	r := botReactions{look: cp.look}
+	e, ok := cp.Host.Bots().FindByChat(cp.sid())
 	if !ok || it.TurnID == "" || !it.Completed && !mine || strings.TrimSpace(it.Text) == "" {
 		return r
 	}
@@ -35,14 +37,14 @@ func (a *Controller) reactionsOn(rc *chatPaneRenderCtx, it *AgentRenderItem, min
 }
 
 func (r botReactions) toggle(emoji string, on bool) {
-	r.a.Host.Bots().ReactAsync(r.bot.ServerID, agentproto.BotReactInput{ID: r.bot.ID, Message: r.key, Emoji: emoji, Remove: on}, func(error) {})
+	r.Host.Bots().ReactAsync(r.bot.ServerID, agentproto.BotReactInput{ID: r.bot.ID, Message: r.key, Emoji: emoji, Remove: on}, func(error) {})
 }
 
 func (r botReactions) label(emoji string, on bool) string {
 	if on {
-		return r.rc.Tx.BotsReactionRemove(emoji)
+		return r.Tx.BotsReactionRemove(emoji)
 	}
-	return r.rc.Tx.BotsReactionAdd(emoji)
+	return r.Tx.BotsReactionAdd(emoji)
 }
 
 // shown are the emoji on the bubble. theirs is the one the bot put there.
@@ -50,7 +52,7 @@ func (r botReactions) shown(theirs string, right bool) kit.Reactions {
 	return kit.Reactions{
 		Theirs: theirs, Mine: r.on, Right: right,
 		Remove:      func(e string) { r.toggle(e, true) },
-		RemoveLabel: r.rc.Tx.BotsReactionRemove,
+		RemoveLabel: r.Tx.BotsReactionRemove,
 	}
 }
 
@@ -61,28 +63,30 @@ func (r botReactions) picker(side float32, picked func()) kit.ReactionPicker {
 	}
 }
 
-// button opens the picker. The row it is in stays in view as long as that is
-// open.
-func (r botReactions) button(c *ui.Context, key string) {
-	open := reactionPickerOpen(c, key)
-	w, h := TurnFooterActionSize(c)
-	label := r.rc.Tx.BotsReact()
-	b := ui.ButtonBase(c.Key("bubble-react-"+key)).Size(w, h).Radius(min(w, h) / 2).Center().Label(label).Tooltip(label)
-	StyleTurnGhostAction(c, b, r.rc.P, false, r.a.Host.AgentMotionDisabled(c))
-	tone := r.rc.Tones.Secondary
-	if kit.TouchHover(c, b) || b.Pressed() || *open {
-		tone = r.rc.P.Text
-	}
-	b.Children(func() { kit.ReactIcon.StandardView(c, tone) })
-	b.OnClick(func() { *open = !*open })
+// reactButton opens the picker, as long as which the row it is in stays in view.
+func (m botMessage) reactButton(open *ui.Signal[bool]) {
+	btn := m.asideButton(m.Tx.BotsReact(), open.Get, kit.ReactIcon)
+	btn.OnClick(func() { open.Set(!open.Peek()) })
 	width := reactionPickerSide*float32(len(agentproto.QuickReactions)) + 32
-	kit.AnchoredPopover(c, "bubble-react-pick-"+key, b, open, width, r.a.Host.AgentSurfaces(c.Theme(), r.rc.P), func() {
-		r.picker(reactionPickerSide, func() { *open = false }).Render(c, r.rc.P, r.a.Host.AgentMotionDisabled(c))
+	kit.AnchoredPopover("bubble-react-pick-"+agentchat.ItemKey(m.Item), btn, open, width, m.surf(), func() {
+		live.From(m.reactions, func(r botReactions) {
+			r.picker(reactionPickerSide, func() { open.Set(false) }).Render(m.P, false)
+		})
 	})
 }
 
-type reactionPickerKey struct{ message string }
-
-func reactionPickerOpen(c *ui.Context, key string) *bool {
-	return ui.Local(c.Root(), reactionPickerKey{key}, func() bool { return false })
+// asideButton is a button next to a bubble, which is lit while on holds.
+func (m botMessage) asideButton(label string, on func() bool, icon kit.IconRef) ui.Element {
+	w, h := kit.TurnActionSize()
+	btn := ui.ButtonBase().Style(s.Width(w), s.Height(h), s.Radius(min(w, h)/2)).Label(label).Tooltip(label)
+	kit.StyleTurnAction(btn, m.P, nil)
+	over, down := kit.Over(btn), kit.Down(btn)
+	return btn.Children(func() {
+		icon.StandardView(live.Of(func() s.Color {
+			if over() || down() || on() {
+				return m.P.Text
+			}
+			return m.Tones.Secondary
+		}))
+	})
 }

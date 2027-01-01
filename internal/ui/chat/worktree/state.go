@@ -98,10 +98,10 @@ type ControlsArgs struct {
 	SessionID      string
 	Picker         *PickerState
 	Project        agentproto.Project
-	CurrentBranch  string
-	MetaCtrlH      float32
-	AvailableWidth float32
-	CompactDocked  bool
+	CurrentBranch  func() string
+	MetaCtrlH      func() float32
+	AvailableWidth func() float32
+	CompactDocked  func() bool
 	SideChatRow    bool
 	IconOnlyBranch bool
 }
@@ -115,8 +115,8 @@ type PopoverCtrlArgs struct {
 	BlockID        string
 	Picker         *PickerState
 	Project        agentproto.Project
-	IsGitContainer bool
-	MetaCtrlH      float32
+	IsGitContainer func() bool
+	MetaCtrlH      func() float32
 	RepoPaths      []string
 }
 
@@ -128,9 +128,9 @@ type SetupCardArgs struct {
 	Surface kit.AgentSurfaceSpec
 	Tx      locales.Messages
 	BlockID string
-	Picker  *PickerState
-	Session agentproto.Session
-	Snap    *agentproto.WorktreeSetupSnapshot
+	Picker  func() *PickerState
+	Session func() agentproto.Session
+	Snap    func() *agentproto.WorktreeSetupSnapshot
 }
 
 // UseProject drops the choices made for another project: its branches and

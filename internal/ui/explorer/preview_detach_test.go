@@ -7,11 +7,9 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"kong/internal/agentproto"
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -54,8 +52,7 @@ func TestHTMLPreviewKeepsRenderedModeWhenTheSameFileChanges(t *testing.T) {
 }
 
 func TestHTMLPreviewRecreatesADetachedDocumentView(t *testing.T) {
-	t.Setenv("CI", "true")
-	ex, h := newPreviewRuntimeHost(true)
+	_, h := newPreviewRuntimeHost(true)
 	fp := newFilePreviewPane()
 	fp.kind = fileKindHTML
 	fp.path = "/tmp/detached.html"
@@ -64,10 +61,7 @@ func TestHTMLPreviewRecreatesADetachedDocumentView(t *testing.T) {
 	fp.textContent = "<h1>detached</h1>"
 	fp.edState.Buffer = editor.NewBuffer(fp.textContent)
 
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.renderFilePreviewDocView(c, c.Theme(), kit.Colors(c.Theme().Dark), locales.In("en"), "fp-1", fp)
-	}, 800, 600)
-	tt.Frame()
+	tt := h.part(t, fp, 800, 600, (*preview).page)
 
 	if h.mainWindowCalls == 0 {
 		t.Fatal("rendering did not try to recreate the HTML web view")
@@ -78,8 +72,7 @@ func TestHTMLPreviewRecreatesADetachedDocumentView(t *testing.T) {
 }
 
 func TestHTMLPreviewFallsBackToSourceWithoutARuntime(t *testing.T) {
-	t.Setenv("CI", "true")
-	ex, _ := newPreviewRuntimeHost(false)
+	_, h := newPreviewRuntimeHost(false)
 	fp := newFilePreviewPane()
 	fp.kind = fileKindHTML
 	fp.path = "/tmp/headless.html"
@@ -88,29 +81,20 @@ func TestHTMLPreviewFallsBackToSourceWithoutARuntime(t *testing.T) {
 	fp.textContent = "<h1>headless</h1>"
 	fp.edState.Buffer = editor.NewBuffer(fp.textContent)
 
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.renderFilePreviewDocView(c, c.Theme(), kit.Colors(c.Theme().Dark), locales.In("en"), "fp-1", fp)
-	}, 800, 600)
-	tt.Frame()
+	tt := h.part(t, fp, 800, 600, (*preview).page)
 
-	if !tt.HasText("Code editor") {
-		t.Fatalf("headless HTML source fallback missing: %v", tt.Texts())
-	}
+	tt.wants("Code editor")
 }
 
 func TestPDFPreviewRecreatesADetachedDocumentView(t *testing.T) {
-	t.Setenv("CI", "true")
-	ex, h := newPreviewRuntimeHost(true)
+	_, h := newPreviewRuntimeHost(true)
 	fp := newFilePreviewPane()
 	fp.kind = fileKindPDF
 	fp.path = "/tmp/detached.pdf"
 	fp.fileSize = 1024
 
 	tx := locales.In("en")
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ex.renderFilePreviewDocView(c, c.Theme(), kit.Colors(c.Theme().Dark), tx, "fp-1", fp)
-	}, 800, 600)
-	tt.Frame()
+	tt := h.part(t, fp, 800, 600, (*preview).page)
 
 	if h.mainWindowCalls == 0 {
 		t.Fatal("rendering did not try to recreate the PDF web view")
@@ -121,8 +105,7 @@ func TestPDFPreviewRecreatesADetachedDocumentView(t *testing.T) {
 }
 
 func TestVideoPreviewRecreatesADetachedPlayer(t *testing.T) {
-	t.Setenv("CI", "true")
-	ex, _ := newPreviewRuntimeHost(true)
+	ex, h := newPreviewRuntimeHost(true)
 	fp := newFilePreviewPane()
 	fp.kind = fileKindVideo
 	fp.path = filepath.Join(t.TempDir(), "clip.mp4")
@@ -131,14 +114,8 @@ func TestVideoPreviewRecreatesADetachedPlayer(t *testing.T) {
 	}
 	fp.fileSize = 11
 
-	tx := locales.In("en")
-	testpreview.NewTester(t, func(c *ui.Context) {
-		ex.renderFilePreviewVideoView(c, filePreviewViewArgs{
-			t: c.Theme(), p: kit.Colors(c.Theme().Dark), tx: tx, blockID: "fp-1", fp: fp,
-		})
-	}, 800, 600).Frame()
-
-	if fp.mediaView.videoPlayer == nil && fp.mediaView.videoErr == "" {
+	h.part(t, fp, 800, 600, (*preview).video)
+	if fp.mediaView.movie == nil && fp.mediaView.videoErr == "" {
 		t.Fatal("rendering did not try to recreate the detached video player")
 	}
 	fp.closeVideoPlayer(ex)

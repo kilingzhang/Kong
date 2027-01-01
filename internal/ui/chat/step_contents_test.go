@@ -62,12 +62,6 @@ func stepReplies(asked *[][]string, oneAtATime bool, tooLarge ...string) func(st
 	}
 }
 
-func paneShowing(steps []*AgentRenderItem) *PaneView {
-	pv := &PaneView{}
-	pv.ScrollAnchor.closedSteps = steps
-	return pv
-}
-
 func outputs(sv *SessionView) (loaded []string) {
 	for _, it := range sv.Items {
 		if it.Output == "output of "+it.ID && !it.DetailMeta.DetailTruncated && !it.DetailMeta.DetailLoading {
@@ -81,8 +75,8 @@ func TestStepsOnScreenLoadTogether(t *testing.T) {
 	a, host, backend, sv := closedSteps(t, "a", "b", "c", "d")
 	var asked [][]string
 	backend.call = stepReplies(&asked, false, "c")
-	pv := paneShowing(sv.Items[:3])
-	a.loadStepsOnScreen("s", sv, pv)
+	shown := sv.Items[:3]
+	a.loadStepsOnScreen("s", sv, shown)
 	awaitHistoryUIUpdate(t, host.historyTestHost)
 	if got := outputs(sv); !slices.Equal(got, []string{"a", "b"}) || len(asked) != 1 {
 		t.Fatalf("loaded %v with %v, want a and b with one request", got, asked)
@@ -91,8 +85,7 @@ func TestStepsOnScreenLoadTogether(t *testing.T) {
 	if !c.DetailMeta.DetailTruncated || c.DetailMeta.DetailError || loadsAhead(c) {
 		t.Fatalf("the step left out is %+v, want closed and waiting for someone to open it", c.DetailMeta)
 	}
-	pv.ScrollAnchor.closedSteps = sv.Items[:3]
-	a.loadStepsOnScreen("s", sv, pv)
+	a.loadStepsOnScreen("s", sv, shown)
 	if len(asked) != 1 {
 		t.Fatalf("it asked again: %v", asked)
 	}
@@ -107,7 +100,7 @@ func TestStepsLoadOneAtATimeFromAnOlderServer(t *testing.T) {
 	a, host, backend, sv := closedSteps(t, "a", "b")
 	var asked [][]string
 	backend.call = stepReplies(&asked, true)
-	a.loadStepsOnScreen("s", sv, paneShowing(sv.Items))
+	a.loadStepsOnScreen("s", sv, sv.Items)
 	awaitHistoryUIUpdate(t, host.historyTestHost)
 	if got := outputs(sv); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("loaded %v from a server that gives one step", got)
@@ -125,7 +118,7 @@ func TestWholeStepReachesWhoWaitsForIt(t *testing.T) {
 	a, host, backend, sv := closedSteps(t, "a", "b")
 	var asked [][]string
 	backend.call = stepReplies(&asked, false, "b")
-	a.loadStepsOnScreen("s", sv, paneShowing(sv.Items))
+	a.loadStepsOnScreen("s", sv, sv.Items)
 	var got []string
 	for _, id := range []string{"a", "b"} {
 		a.withWholeStep("s", sv.LookupRenderItem("t", id), func(step *AgentRenderItem) { got = append(got, step.Output) })
@@ -144,7 +137,7 @@ func TestWholeStepReachesWhoWaitsForIt(t *testing.T) {
 func TestAFailedStepSaysSoOnlyToWhoAsked(t *testing.T) {
 	a, host, backend, sv := closedSteps(t, "a", "b")
 	backend.call = func(string, any, any) error { return errors.New("the road is down") }
-	a.loadStepsOnScreen("s", sv, paneShowing(sv.Items))
+	a.loadStepsOnScreen("s", sv, sv.Items)
 	awaitHistoryUIUpdate(t, host.historyTestHost)
 	b := sv.LookupRenderItem("t", "b")
 	if len(host.toasts) != 0 || b.DetailMeta.DetailError || b.DetailMeta.DetailLoading {

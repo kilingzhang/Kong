@@ -79,15 +79,16 @@ func TestInvalidPreferencesAreReportedWithoutOverwriting(t *testing.T) {
 func TestInterfaceChoicesHaveVisibleEffects(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	dark := false
-	tt := testpreview.NewTester(t, func(c *ui.Context) { a.view(c); dark = c.Theme().Dark }, 1100, 760)
+	var c *ui.Context
+	dark := func() (on bool) { c.Do(func() { on = ui.Untrack(c.Theme).Dark }); return on }
+	tt := testpreview.NewTester(t, func() { c = ui.Current(); a.view() }, 1100, 760)
 	tt.Frame()
 	if searchIn, ok := tt.Find("Search Sessions"); !ok || searchIn.X >= 400 {
 		t.Fatalf("left sidebar Search input not placed at left: ok=%v bounds=%+v", ok, searchIn)
 	}
 	a.prefs.Interface.Scheme = 2
 	tt.Frame()
-	if !dark {
+	if !dark() {
 		t.Fatal("dark appearance not applied")
 	}
 	a.prefs.Interface.Scheme = 1
@@ -494,7 +495,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	// 2. Custom Claude favorite is NOT prematurely hidden on remote server while Probed==false.
 	//    Calling favoriteComposerModelRows also triggers the first (failing) cli.runtime.list probe.
 	a.settingsCtrl().ApplyClaudeStatus(remoteNodeID, agentproto.ClaudeStatus{Installed: true, Probed: false})
-	favs := a.chatCtrl().FavoriteComposerModelRows(a.msg(), remoteNodeID, true, agentproto.EngineCodex)
+	favs := a.chatCtrl().FavoriteComposerModelRows(a.tx(), remoteNodeID, true, agentproto.EngineCodex)
 	foundCustomClaude := false
 	for _, r := range favs {
 		if r.Engine == agentproto.EngineClaude && r.Value == "codemaker/deepseek-flash[1m]" {

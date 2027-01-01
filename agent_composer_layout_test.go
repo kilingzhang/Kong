@@ -53,9 +53,9 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
-	tx := a.msg()
+	tx := a.tx()
 	controls := []struct {
-		role ui.Role
+		role ui.AccessRole
 		name string
 	}{
 		{ui.RoleButton, project}, // an existing chat's chip shows its device, it picks nothing
@@ -78,7 +78,7 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		width int
+		width float32
 		split bool
 	}{
 		{name: "wide", width: 1432},
@@ -89,7 +89,7 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 			if tc.split {
 				splitPane(t, 34)
 			}
-			tt.SetSize(tc.width, 760)
+			tt.Resize(tc.width, 760)
 			tt.Frame()
 			saveSnapshot(t, tt, "composer-footer-"+tc.name)
 			pane := blk.LastBounds
@@ -125,7 +125,7 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 				prev = b
 			}
 			if tc.split {
-				tt.ClickAt(prev.X+prev.W/2, prev.Y+prev.H/2)
+				tt.ClickAt(ui.Point{X: prev.X + prev.W/2, Y: prev.Y + prev.H/2})
 				pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 				if !pv.ReqDeck.ContextPopoverOpen {
 					t.Fatal("context usage button did not open the popover in the split pane")
@@ -136,7 +136,7 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 	}
 	t.Run("overflow", func(t *testing.T) {
 		splitPane(t, 22)
-		tt.SetSize(1360, 760)
+		tt.Resize(1360, 760)
 		tt.Frame()
 		pane := blk.LastBounds
 		if pane.W > 260 {
@@ -156,20 +156,18 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 			t.Fatal("expected the last control to start beyond the scroll viewport")
 		}
 		x, y := pane.X+pane.W/2, modelBtn.Bounds.Y+modelBtn.Bounds.H/2
-		tt.Scroll(x, y, 600, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, 600, 0)
 		b, visible := usageVisible()
 		if !visible {
 			t.Fatalf("horizontal scrolling did not reveal context usage: %+v in pane %+v", b, pane)
 		}
 		saveSnapshot(t, tt, "composer-footer-overflow-end")
-		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		if !a.chatCtrl().State.EnsurePaneView(blk.ID).ReqDeck.ContextPopoverOpen {
 			t.Fatal("context usage was visible but could not be opened after scrolling")
 		}
 		tt.Key(0, ui.KeyEscape)
-		tt.HoldModifiers(ui.Shift)
-		tt.Wheel(x, y, 0, -600)
-		tt.HoldModifiers(0)
+		tt.Wheel(ui.Point{X: x, Y: y}, 0, -600, false, ui.Shift)
 		tt.Advance(500 * time.Millisecond)
 		startBtn, ok := tt.AccessByRole(modelControl.role, modelControl.name)
 		if !ok || startBtn.Bounds != modelBtn.Bounds {

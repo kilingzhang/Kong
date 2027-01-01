@@ -18,7 +18,7 @@ func (s *screen) flip(name string) {
 	s.t.Helper()
 	for _, n := range s.AccessAll() {
 		if n.Name == name && n.Role == ui.RoleSwitch && n.Bounds.W > 0 {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			s.settle()
 			return
 		}
@@ -31,14 +31,14 @@ func (s *screen) pressLast(name string) {
 	s.t.Helper()
 	var at *ui.AccessInfo
 	for _, n := range s.AccessAll() {
-		if n.Name == name && n.Role == ui.RoleButton && !n.Disabled && n.Bounds.W > 0 {
+		if n.Name == name && isButton(n) && !n.Disabled && n.Bounds.W > 0 {
 			at = &n
 		}
 	}
 	if at == nil {
 		s.t.Fatalf("nothing to press named %q, texts=%q", name, s.Texts())
 	}
-	s.ClickAt(at.Bounds.X+at.Bounds.W/2, at.Bounds.Y+at.Bounds.H/2)
+	s.ClickAt(ui.Point{X: at.Bounds.X + at.Bounds.W/2, Y: at.Bounds.Y + at.Bounds.H/2})
 	s.settle()
 }
 
@@ -338,7 +338,7 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 		t.Fatalf("writing alone was sent: %v", calls)
 	}
 	r := s.canvas()
-	s.ClickAt(r.X+r.W-30, r.Y+r.H-30)
+	s.ClickAt(ui.Point{X: r.X + r.W - 30, Y: r.Y + r.H - 30})
 	s.settle()
 	if got := s.kept(); got != changedMeta || own()[0].Name != "Ship it" || own()[0].About != "From the plan to the merge." || own()[0].Version != 3 {
 		t.Fatalf("the name was kept as %q: %q, %q, version %d", got, own()[0].Name, own()[0].About, own()[0].Version)
@@ -351,7 +351,7 @@ func TestAWorkflowIsNamedCopiedAndTakenAway(t *testing.T) {
 	if calls := a.takeCalls(); len(calls) != 0 || own()[0].Name != "Ship it" {
 		t.Fatalf("an empty name was taken: %v", calls)
 	}
-	s.ClickAt(r.X+r.W-30, r.Y+r.H-30)
+	s.ClickAt(ui.Point{X: r.X + r.W - 30, Y: r.Y + r.H - 30})
 	s.settle()
 	if got := s.field(tx.FlowNameField()); got != "Ship it" {
 		t.Errorf("the field shows %q after an empty name", got)

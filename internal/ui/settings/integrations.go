@@ -3,224 +3,205 @@ package settings
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	previewSID := s.SettingsPreviewServerID()
-	if !s.host.PlatformDesktop() && previewSID == kit.LocalServerID && !s.host.HasControlBackendFor(kit.LocalServerID) {
-		kit.SettingsCard(c, card, func() {
-			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(kit.FontBody).TextColor(p.Muted)
-				kit.SettingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
-					OnClick(func() {
-						s.Navigate(CategoryIndex("devices"))
-						s.host.InvalidateAllWindows()
-					})
+// loadIntegrations has a remote device tell about its agents and tools.
+func (s *page) loadIntegrations() {
+	live.Ask(func() string {
+		if s.target == kit.LocalServerID || !s.host.HasControlBackendFor(s.target) {
+			return ""
+		}
+		return s.target
+	}, func(sid string) { s.RefreshRemoteDeviceIntegrationsAsync(sid, false) })
+}
+
+// nodeConfig is what the page's device keeps in its own settings.
+func (s *page) nodeConfig() kongproto.NodeConfig {
+	nc, _ := s.host.NodeConfigFor(s.target)
+	return nc
+}
+
+func (s *page) agentsSettings(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	live.Show(func() bool {
+		return !s.host.PlatformDesktop() && s.target == kit.LocalServerID && !s.host.HasControlBackendFor(kit.LocalServerID)
+	}, func() {
+		kit.SettingsCard(card, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(16, 4), style.Gap(10), style.Align(style.Start)).Children(func() {
+				ui.Text(tx.SettingsTargetNoRemoteConnected()).Style(style.FontSize(kit.FontBody), style.TextColor(p.Muted))
+				kit.SettingsPrimaryButton("agents-goto-devices", p, tx.CatDevices()).OnClick(func() { s.Navigate(CategoryIndex("devices")) })
 			})
 		})
-		return
-	}
-	if previewSID != kit.LocalServerID {
-		s.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
-	}
-	switch s.Nav.Subpage {
-	case "agent_codex":
-		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
-		s.codexAccountSettingsSection(c, p, card)
-		s.codexHooksSettingsSection(c, p, card)
-		s.codexAccountAdvancedSection(c, p, card)
-		return
-	case "agent_claude":
-		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
-		s.claudeAccountMainSection(c, p, card)
-		s.claudeAccountAdvancedSection(c, p, card)
-		return
-	case "agent_antigravity":
-		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
-		s.antigravityAccountSettingsSection(c, p, card)
-		s.antigravityAccountAdvancedSection(c, p, card)
-		return
-	case "agent_pi":
-		s.ensurePiProviderStatusFor(s.SettingsPreviewServerID())
-		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EnginePi)
-		s.piAccountSettingsSection(c, p, card)
-		return
-	case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
-		s.cliRuntimeSingleSubpage(c, p, card, strings.TrimPrefix(s.Nav.Subpage, agentPagePrefix))
-		return
-	case "agent_ai_providers":
-		s.aiProvidersSubpage(c, p, card)
-		return
-	case "agent_systemone":
-		s.systemOneSubpage(c, p, card)
-		return
-	}
-
-	s.agentsSection(c, p, card)
-
-	nc, _ := s.host.NodeConfigFor(previewSID)
-	kit.SettingsHeading(c, p, tx.AgentsModelServicesHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "agents-open-ai-providers", p, tx.AiProvidersTitle(), tx.AiProvidersDesc(), aiProvidersSummaryText(tx, nc), func() {
-			s.NavigateSubpage("agent_ai_providers")
-		})
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "agents-open-systemone", p, tx.SystemOneTitle(), tx.SystemOneDesc(), systemOneSummaryText(tx, nc), func() {
-			s.NavigateSubpage("agent_systemone")
-		})
+	}, func() {
+		s.loadIntegrations()
+		switch s.at.subpage {
+		case "agent_codex":
+			s.cliRuntimeCard(p, card, agentproto.EngineCodex)
+			s.codexAccountSettingsSection(p, card)
+			s.codexHooksSettingsSection(p, card)
+			s.codexAccountAdvancedSection(p, card)
+		case "agent_claude":
+			s.cliRuntimeCard(p, card, agentproto.EngineClaude)
+			s.claudeAccountMainSection(p, card)
+			s.claudeAccountAdvancedSection(p, card)
+		case "agent_antigravity":
+			s.cliRuntimeCard(p, card, agentproto.EngineAntigravity)
+			s.antigravityAccountSettingsSection(p, card)
+			s.antigravityAccountAdvancedSection(p, card)
+		case "agent_pi":
+			live.Sync(func() { s.ensurePiProviderStatusFor(s.target) })
+			s.cliRuntimeCard(p, card, agentproto.EnginePi)
+			s.piAccountSettingsSection(p, card)
+		case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
+			s.cliRuntimeCard(p, card, strings.TrimPrefix(s.at.subpage, agentPagePrefix))
+		case "agent_ai_providers":
+			s.aiProvidersSubpage(p, card)
+		case "agent_systemone":
+			s.systemOneSubpage(p, card)
+		default:
+			s.agentsSection(p, card)
+			kit.SettingsHeading(p, tx.AgentsModelServicesHeading())
+			kit.SettingsCard(card, func() {
+				kit.SettingsDrillRow("agents-open-ai-providers", p, tx.AiProvidersTitle(), tx.AiProvidersDesc(),
+					func() string { return aiProvidersSummaryText(tx, s.nodeConfig()) }, func() { s.NavigateSubpage("agent_ai_providers") })
+				kit.SettingsRule(p)
+				kit.SettingsDrillRow("agents-open-systemone", p, tx.SystemOneTitle(), tx.SystemOneDesc(),
+					func() string { return systemOneSummaryText(tx, s.nodeConfig()) }, func() { s.NavigateSubpage("agent_systemone") })
+			})
+		}
 	})
 }
 
-func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	switch s.Nav.Subpage {
+func (s *page) sessionsSettings(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	switch s.at.subpage {
 	case "archive":
-		s.archiveSettingsSubpage(c, p, card)
+		s.archiveSettingsSubpage(p, card)
 		return
 	case "import_history":
-		s.historyImportSection(c, p, card, true)
+		s.historyImportSection(p, card)
 		return
 	case "worktrees":
-		s.worktreesAdvancedSection(c, p, card)
+		s.worktreesAdvancedSection(p, card)
 		return
 	case "sessions_advanced":
-		s.sessionsBehaviorAdvancedSection(c, p, card, true)
+		s.sessionsBehaviorAdvancedSection(p, card)
 		return
 	}
-	s.followUpBehaviorCard(c, p, card)
+	protects := func() bool { return s.host.TargetSupportsResourceProtection(s.target) }
+	live.Show(func() bool { return s.at.subpage == ResourceProtectionPage && protects() }, func() {
+		s.resourceProtectionSettings(p, card)
+	}, func() {
+		s.followUpBehaviorCard(p, card)
 
-	archivedCount := len(s.archiveSettingsSessions())
-	kit.SettingsHeading(c, p, tx.CatArchive())
-	kit.SettingsCard(c, card, func() {
-		s.archiveAutoSettledRow(c, p, tx)
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "sessions-open-archive", p, tx.SessionsArchiveManageTitle(), "", tx.SessionsArchiveCountFmt(archivedCount), func() {
-			s.NavigateSubpage("archive")
+		kit.SettingsHeading(p, tx.CatArchive())
+		kit.SettingsCard(card, func() {
+			s.archiveAutoSettledRow(p, tx)
+			kit.SettingsRule(p)
+			kit.SettingsDrillRow("sessions-open-archive", p, tx.SessionsArchiveManageTitle(), "",
+				func() string { return tx.SessionsArchiveCountFmt(len(s.archive(s.target).all)) }, func() { s.NavigateSubpage("archive") })
+			kit.SettingsRule(p)
+			kit.SettingsDrillRow("sessions-open-import", p, tx.HistoryImportHeading(), tx.SessionsImportHistoryDesc(), "", func() { s.NavigateSubpage("import_history") })
 		})
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "sessions-open-import", p, tx.HistoryImportHeading(), tx.SessionsImportHistoryDesc(), "", func() {
-			s.NavigateSubpage("import_history")
-		})
-	})
 
-	kit.SettingsHeading(c, p, tx.SessionsWorkspaceAdvancedHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "sessions-open-worktrees", p, tx.CatWorktrees(), "", "", func() {
-			s.NavigateSubpage("worktrees")
-		})
-		if s.host.TargetSupportsResourceProtection(s.EffectiveSettingsTarget()) {
-			kit.SettingsRule(c, p)
-			kit.SettingsDrillRow(c, "resource-protection-settings", p, tx.ResourceProtectionSettingsTitle(), "", "", func() {
-				s.NavigateSubpage(ResourceProtectionPage)
+		kit.SettingsHeading(p, tx.SessionsWorkspaceAdvancedHeading())
+		kit.SettingsCard(card, func() {
+			kit.SettingsDrillRow("sessions-open-worktrees", p, tx.CatWorktrees(), "", "", func() { s.NavigateSubpage("worktrees") })
+			live.Show(protects, func() {
+				kit.SettingsRule(p)
+				kit.SettingsDrillRow("resource-protection-settings", p, tx.ResourceProtectionSettingsTitle(), "", "", func() { s.NavigateSubpage(ResourceProtectionPage) })
 			})
-		}
-		kit.SettingsRule(c, p)
-		kit.SettingsDrillRow(c, "sessions-open-advanced", p, tx.SessionsBehaviorAdvancedHeading(), tx.SessionsBehaviorHint(), "", func() {
-			s.NavigateSubpage("sessions_advanced")
+			kit.SettingsRule(p)
+			kit.SettingsDrillRow("sessions-open-advanced", p, tx.SessionsBehaviorAdvancedHeading(), tx.SessionsBehaviorHint(), "", func() { s.NavigateSubpage("sessions_advanced") })
 		})
 	})
 }
 
-func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	target := s.EffectiveSettingsTarget()
-	previewSID := s.SettingsPreviewServerID()
-	hasRemoteOrDesktop := s.host.PlatformDesktop() || previewSID != kit.LocalServerID || s.host.HasControlBackendFor(kit.LocalServerID)
+func (s *page) toolsSettings(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	// A phone that is connected to no computer has no command line and no
+	// simulators.
+	hasComputer := live.Of(func() bool {
+		return s.host.PlatformDesktop() || s.target != kit.LocalServerID || s.host.HasControlBackendFor(kit.LocalServerID)
+	})
+	s.loadIntegrations()
+	live.Sync(func() { s.host.EnsureTranslationSettingsDrafts(s.target) })
 
-	if previewSID != kit.LocalServerID {
-		s.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
-	}
-	s.host.EnsureTranslationSettingsDrafts(target)
-
-	switch s.Nav.Subpage {
+	switch s.at.subpage {
 	case "translation":
-		kit.SettingsCard(c, card, func() {
-			s.host.RenderTranslationSettingsMainCard(c, p, card)
+		kit.SettingsCard(card, func() { s.host.RenderTranslationSettingsMainCard(p, card) })
+		live.Show(func() bool { return s.host.TranslationPluginEnabled(s.target) }, func() {
+			kit.SettingsHeading(p, tx.SettingsAdvancedOptions())
+			kit.SettingsCard(card, func() { s.host.RenderTranslationSettingsAdvancedCard(p, card) })
 		})
-		if s.host.TranslationPluginEnabled(target) {
-			kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
-			kit.SettingsCard(c, card, func() {
-				s.host.RenderTranslationSettingsAdvancedCard(c, p, card)
-			})
-		}
 		return
-	case "mobile_devices":
-		if hasRemoteOrDesktop {
-			s.host.RenderMobileDevicesMainSection(c, p, card, true)
-			s.host.RenderMobileDeviceSourcesSection(c, p, card, false)
-			return
-		}
 	case "terminal":
-		s.terminalMainSection(c, p, card, true)
-		s.terminalAdvancedSection(c, p, card, false)
+		s.terminalMainSection(p, card)
+		s.terminalAdvancedSection(p, card)
 		return
 	}
+	live.Show(func() bool { return s.at.subpage == "mobile_devices" && hasComputer() }, func() {
+		s.host.RenderMobileDevicesMainSection(p, card, true)
+		s.host.RenderMobileDeviceSourcesSection(p, card, false)
+	}, func() {
+		kit.SettingsHeading(p, tx.ToolsFeaturesHeading(), true)
+		kit.SettingsCard(card, func() {
+			s.host.RenderTranslationSummaryRow(p)
+			live.Show(hasComputer, func() {
+				kit.SettingsRule(p)
+				s.host.RenderMobileDevicesSummaryRow(p)
+			})
+		})
 
-	kit.SettingsHeading(c, p, tx.ToolsFeaturesHeading(), true)
-	kit.SettingsCard(c, card, func() {
-		s.host.RenderTranslationSummaryRow(c, p)
-		if hasRemoteOrDesktop {
-			kit.SettingsRule(c, p)
-			s.host.RenderMobileDevicesSummaryRow(c, p)
-		}
-	})
-
-	kit.SettingsHeading(c, p, tx.ToolsCLITerminalHeading())
-	kit.SettingsCard(c, card, func() {
-		if hasRemoteOrDesktop {
-			if s.kongCLISettingsRow(c, p) {
-				kit.SettingsRule(c, p)
-			}
-		}
-		kit.SettingsDrillRow(c, "tools-open-terminal", p, tx.CatTerminal(), "", s.terminalSummaryText(tx), func() {
-			s.NavigateSubpage("terminal")
+		kit.SettingsHeading(p, tx.ToolsCLITerminalHeading())
+		kit.SettingsCard(card, func() {
+			shows := s.kongCLIShows()
+			live.Show(func() bool { return hasComputer() && shows() }, func() {
+				s.kongCLISettingsRow(p)
+				kit.SettingsRule(p)
+			})
+			kit.SettingsDrillRow("tools-open-terminal", p, tx.CatTerminal(), "", func() string { return s.terminalSummaryText(tx) }, func() { s.NavigateSubpage("terminal") })
 		})
 	})
 }
 
-func (s *Controller) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
-	tx := s.host.Tx(c)
-	target := s.EffectiveSettingsTarget()
-	prefDoc := s.host.Prefs()
-	f := &prefDoc.Interface
-	onChange := s.host.PreferencesChanged
-	first := false
-	if len(firstArg) > 0 {
-		first = firstArg[0]
-	}
-	kit.SettingsHeading(c, p, tx.SessionsBehaviorAdvancedHeading(), first)
-	kit.SettingsCard(c, card, func() {
-		s.SwitchSetting(c, p, "integrations-auto-continue-restarted-sessions",
-			tx.InterfaceAutoContinueRestartedSessions(), tx.InterfaceAutoContinueRestartedSessionsDesc(),
-			&f.AutoContinueRestartedSessions)
-		kit.SettingsRule(c, p)
-		s.SwitchSetting(c, p, "integrations-hide-model-service-tier-warnings",
-			tx.InterfaceHideModelServiceTierWarnings(), tx.InterfaceHideModelServiceTierWarningsDesc(),
-			&f.HideModelServiceTierWarnings)
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
-			kit.SettingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &prefDoc.Developer.PromptSuggestions).
+func (s *page) sessionsBehaviorAdvancedSection(p kit.Palette, card style.Color) {
+	tx := s.host.Tx()
+	prefs := s.host.Prefs()
+	kit.SettingsHeading(p, tx.SessionsBehaviorAdvancedHeading(), true)
+	kit.SettingsCard(card, func() {
+		s.SwitchSetting(p, "integrations-auto-continue-restarted-sessions",
+			tx.InterfaceAutoContinueRestartedSessions(), tx.InterfaceAutoContinueRestartedSessionsDesc(), &prefs.Interface.AutoContinueRestartedSessions)
+		kit.SettingsRule(p)
+		s.SwitchSetting(p, "integrations-hide-model-service-tier-warnings",
+			tx.InterfaceHideModelServiceTierWarnings(), tx.InterfaceHideModelServiceTierWarningsDesc(), &prefs.Interface.HideModelServiceTierWarnings)
+		kit.SettingsRule(p)
+		kit.SettingsRow(p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
+			kit.SettingsSwitch(live.Field(func() *bool { return &prefs.Developer.PromptSuggestions })).Key("labs-prompt-suggestions").
 				Label(tx.ExperimentalPromptSuggestionsTitle()).
 				OnChange(func() {
-					onChange()
+					s.host.PreferencesChanged()
 					s.host.SyncAgentExperimentalSettings()
 				})
 		})
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ExperimentalExpandDetailedStepsTitle(), tx.ExperimentalExpandDetailedStepsDesc(), func() {
-			kit.SettingsSwitchKeyed(c.Key("labs-expand-detailed-steps"), &prefDoc.Developer.ExpandDetailedSteps).
-				Label(tx.ExperimentalExpandDetailedStepsTitle()).
-				OnChange(onChange)
-		})
+		kit.SettingsRule(p)
+		s.SwitchSetting(p, "labs-expand-detailed-steps",
+			tx.ExperimentalExpandDetailedStepsTitle(), tx.ExperimentalExpandDetailedStepsDesc(), &prefs.Developer.ExpandDetailedSteps)
 	})
-	codexSt := s.codexBinaryStateForTarget(target)
-	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
-		if sv := agentproto.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
-			kit.SettingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
+	kit.SettingsFootnote(p, func() string {
+		st := s.codexBinaryStateForTarget(s.target)
+		if !st.Installed || strings.TrimSpace(st.InstalledVersion) == "" {
+			return ""
 		}
-	}
+		if v := agentproto.ParseCodexServerVersion("", st.InstalledVersion); !v.Known || v.AtLeast(0, 165, 0) {
+			return ""
+		}
+		return tx.ExperimentalPromptSuggestionsUnsupportedFmt(st.InstalledVersion)
+	})
 }

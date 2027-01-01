@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/workspace"
 	"math"
 	"path/filepath"
 	"testing"
@@ -128,9 +129,9 @@ func TestSplitDividerDragChangesPercent(t *testing.T) {
 	}
 	divX := rLeft.X + rLeft.W
 	divY := rLeft.Y + rLeft.H/2
-	tt.Press(divX, divY)
-	tt.Move(divX+80, divY)
-	tt.Release(divX+80, divY)
+	tt.Press(ui.Point{X: divX, Y: divY}, 0)
+	tt.MoveTo(ui.Point{X: divX + 80, Y: divY})
+	tt.Release(ui.Point{X: divX + 80, Y: divY})
 
 	if root.Percent <= 50 {
 		t.Fatalf("expected split percent > 50 after dragging divider right, got %v", root.Percent)
@@ -218,7 +219,7 @@ func TestSplitPaneFocusAndInactiveDistinction(t *testing.T) {
 			}
 
 			// Click inside the left pane body to focus it; surface colors must swap roles.
-			tt.ClickAt(leftPane.X+20, leftPane.Y+260)
+			tt.ClickAt(ui.Point{X: leftPane.X + 20, Y: leftPane.Y + 260})
 			panesSettle(tt)
 			if win.FocusedBlockID != leftID {
 				t.Fatalf("clicking left pane did not switch focus to %q, got %q", leftID, win.FocusedBlockID)
@@ -240,11 +241,11 @@ func TestSplitPaneHeaderActionsVisibleOnlyWhenActiveOrHovered(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
 	a.executeShortcut("pane.split.right")
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
-	menuLabel := a.msg().WorkspaceMenuTooltip()
+	menuLabel := a.tx().WorkspaceMenuTooltip()
 
 	// Only the active right pane shows Workspace & Git menu; inactive unhovered left pane does not.
 	rSplit, ok := tt.Find(menuLabel)
@@ -256,7 +257,7 @@ func TestSplitPaneHeaderActionsVisibleOnlyWhenActiveOrHovered(t *testing.T) {
 	}
 
 	// Hover over the inactive left pane: its header toolbar must appear.
-	tt.Move(leftPane.X+20, leftPane.Y+260)
+	tt.MoveTo(ui.Point{X: leftPane.X + 20, Y: leftPane.Y + 260})
 	tt.Frame()
 	rLeftSplit, ok := tt.Find(menuLabel)
 	if !ok || rLeftSplit.X >= rightPane.X {
@@ -264,8 +265,8 @@ func TestSplitPaneHeaderActionsVisibleOnlyWhenActiveOrHovered(t *testing.T) {
 	}
 
 	// Move pointer away and click left pane to activate it: left stays visible, right hides.
-	tt.ClickAt(leftPane.X+20, leftPane.Y+260)
-	tt.Move(10, 10)
+	tt.ClickAt(ui.Point{X: leftPane.X + 20, Y: leftPane.Y + 260})
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 	rActiveLeft, ok := tt.Find(menuLabel)
 	if !ok || rActiveLeft.X >= rightPane.X {
@@ -352,7 +353,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
-	tt.SetSize(1100, 780)
+	tt.Resize(1100, 780)
 	tt.Frame()
 
 	assertRectInside := func(label string, inner, outer ui.Rect) {
@@ -382,7 +383,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
 		blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
 	}
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 
 	fl := win.Layers[1]
@@ -392,7 +393,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 		t.Fatalf("expected 2 split leaves in floating layer, got %v", floatIDs)
 	}
 
-	m := a.msg()
+	m := a.tx()
 	// Verify both right (floatIDs[1]) and left (floatIDs[0]) focused split floating leaves stay within bounds.
 	for _, focusID := range []string{floatIDs[1], floatIDs[0]} {
 		win.FocusedBlockID = focusID
@@ -463,7 +464,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if zoomBtn.Name == "" {
 		t.Fatal("expected Zoom button inside split floating layer")
 	}
-	tt.ClickAt(zoomBtn.Bounds.X+zoomBtn.Bounds.W/2, zoomBtn.Bounds.Y+zoomBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: zoomBtn.Bounds.X + zoomBtn.Bounds.W/2, Y: zoomBtn.Bounds.Y + zoomBtn.Bounds.H/2})
 	tt.Frame()
 	if win.ZoomedBlockID != floatIDs[1] {
 		t.Fatalf("expected ZoomedBlockID=%q in floating layer, got %q", floatIDs[1], win.ZoomedBlockID)
@@ -484,7 +485,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 		a.layout.Blocks[floatIDs[0]].LastBounds.W == a.layout.Blocks[floatIDs[1]].LastBounds.W {
 		t.Fatal("did not expect zoomed leaf to share exact unzoomed bounds with sibling")
 	}
-	tt.ClickAt(restoreBtn.Bounds.X+restoreBtn.Bounds.W/2, restoreBtn.Bounds.Y+restoreBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: restoreBtn.Bounds.X + restoreBtn.Bounds.W/2, Y: restoreBtn.Bounds.Y + restoreBtn.Bounds.H/2})
 	tt.Frame()
 	if win.ZoomedBlockID != "" {
 		t.Fatalf("expected Restore to clear ZoomedBlockID, got %q", win.ZoomedBlockID)
@@ -507,7 +508,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 			leafClose = b
 		}
 	}
-	tt.ClickAt(leafClose.Bounds.X+leafClose.Bounds.W/2, leafClose.Bounds.Y+leafClose.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: leafClose.Bounds.X + leafClose.Bounds.W/2, Y: leafClose.Bounds.Y + leafClose.Bounds.H/2})
 	tt.Frame()
 
 	floatIDs = nil
@@ -540,7 +541,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 			floatClose = b
 		}
 	}
-	tt.ClickAt(floatClose.Bounds.X+floatClose.Bounds.W/2, floatClose.Bounds.Y+floatClose.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: floatClose.Bounds.X + floatClose.Bounds.W/2, Y: floatClose.Bounds.Y + floatClose.Bounds.H/2})
 	tt.Frame()
 
 	if len(win.Layers) != 1 {
@@ -564,7 +565,7 @@ func TestRightPanelBrowserTabReopensItsPage(t *testing.T) {
 		t.Fatal("expected right panel to open")
 	}
 	rp := a.wsCtrl().RightPanels[rpBlk.ID]
-	if rp == nil || len(rp.Surfaces) != 1 || rp.Surfaces[0].Kind != rpKindBrowser || rp.Surfaces[0].Title != "example.com" {
+	if rp == nil || len(rp.Surfaces) != 1 || rp.Surfaces[0].Kind != workspace.RPKindBrowser || rp.Surfaces[0].Title != "example.com" {
 		t.Fatalf("expected one browser tab titled after its host, got %+v", rp)
 	}
 

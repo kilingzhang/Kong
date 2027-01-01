@@ -12,6 +12,7 @@ import (
 
 	pele "github.com/Broderick-Westrope/pele-go"
 	_ "github.com/Broderick-Westrope/pele-go/all"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,20 +26,20 @@ const (
 
 type mermaidThemeKey struct {
 	dark          bool
-	bg            ui.Color
-	fg            ui.Color
-	muted         ui.Color
-	line          ui.Color
-	surface       ui.Color
-	surfaceAlt    ui.Color
-	border        ui.Color
-	accent        ui.Color
-	danger        ui.Color
-	info          ui.Color
-	success       ui.Color
-	warning       ui.Color
-	pixelSec      ui.Color
-	pixelTertiary ui.Color
+	bg            style.Color
+	fg            style.Color
+	muted         style.Color
+	line          style.Color
+	surface       style.Color
+	surfaceAlt    style.Color
+	border        style.Color
+	accent        style.Color
+	danger        style.Color
+	info          style.Color
+	success       style.Color
+	warning       style.Color
+	pixelSec      style.Color
+	pixelTertiary style.Color
 	uiFont        string
 	monoFont      string
 }
@@ -88,56 +89,58 @@ type mermaidContextMeasurer struct {
 	monoFont string
 }
 
-func (m *mermaidContextMeasurer) Width(text string, size float64, style pele.Style) float64 {
+func (m *mermaidContextMeasurer) Width(text string, size float64, as pele.Style) float64 {
 	if text == "" {
 		return 0
 	}
 	if m == nil || m.measure == nil {
-		return pele.DefaultMeasurer().Width(text, size, style)
+		return pele.DefaultMeasurer().Width(text, size, as)
 	}
 	eff := size
-	if style&(pele.Sub|pele.Sup) != 0 {
+	if as&(pele.Sub|pele.Sup) != 0 {
 		eff = size / 1.2
 	}
 	font := m.uiFont
-	if style&pele.Mono != 0 {
+	if as&pele.Mono != 0 {
 		font = m.monoFont
 	}
 	weight := 400
-	if style&pele.Bold != 0 {
+	if as&pele.Bold != 0 {
 		weight = 600
 	}
-	italic := style&pele.Italic != 0
+	italic := as&pele.Italic != 0
 	m.mu.Lock()
 	w := m.measure(ui.Span{
-		Text:   text,
-		Font:   font,
-		Size:   float32(eff),
-		Weight: weight,
-		Italic: italic,
+		Text: text,
+		Style: style.Of(
+			style.Font(font),
+			style.FontSize(float32(eff)),
+			style.FontWeight(style.Weight(weight)),
+			style.Italic(italic),
+		),
 	})
 	m.mu.Unlock()
 	if w <= 0 {
-		return pele.DefaultMeasurer().Width(text, size, style)
+		return pele.DefaultMeasurer().Width(text, size, as)
 	}
 	return float64(w)
 }
 
 // MermaidPalette carries the resolved UI palette colors needed for Mermaid theming.
 type MermaidPalette struct {
-	Canvas         ui.Color
-	SurfaceSubtle  ui.Color
-	SurfaceRaised  ui.Color
-	Text           ui.Color
-	Muted          ui.Color
-	BorderStrong   ui.Color
-	Accent         ui.Color
-	Danger         ui.Color
-	Info           ui.Color
-	Success        ui.Color
-	Warning        ui.Color
-	PixelSecondary ui.Color
-	PixelTertiary  ui.Color
+	Canvas         style.Color
+	SurfaceSubtle  style.Color
+	SurfaceRaised  style.Color
+	Text           style.Color
+	Muted          style.Color
+	BorderStrong   style.Color
+	Accent         style.Color
+	Danger         style.Color
+	Info           style.Color
+	Success        style.Color
+	Warning        style.Color
+	PixelSecondary style.Color
+	PixelTertiary  style.Color
 }
 
 type MermaidThemeKey = mermaidThemeKey
@@ -151,7 +154,7 @@ type MermaidRendered struct {
 	ErrMsg      string
 }
 
-func MermaidDiagramBg(dark bool, p MermaidPalette) ui.Color {
+func MermaidDiagramBg(dark bool, p MermaidPalette) style.Color {
 	if dark {
 		return mermaidMixColor(p.Canvas, p.SurfaceSubtle, 0.45)
 	}
@@ -160,7 +163,7 @@ func MermaidDiagramBg(dark bool, p MermaidPalette) ui.Color {
 
 func MermaidThemeFor(dark bool, p MermaidPalette, uiFont, monoFont string) MermaidThemeKey {
 	bg := MermaidDiagramBg(dark, p)
-	var line, surface, surfaceAlt, border ui.Color
+	var line, surface, surfaceAlt, border style.Color
 	if dark {
 		line = mermaidMixColor(p.Muted, p.Text, 0.22)
 		surface = p.SurfaceRaised
@@ -193,8 +196,8 @@ func MermaidThemeFor(dark bool, p MermaidPalette, uiFont, monoFont string) Merma
 	}
 }
 
-func RenderMermaidSVG(c *ui.Context, code string, theme MermaidThemeKey) *MermaidRendered {
-	return renderMermaidSVGWithTheme(c, code, theme)
+func RenderMermaidSVG(code string, theme MermaidThemeKey) *MermaidRendered {
+	return renderMermaidSVGWithTheme(code, theme)
 }
 
 func MermaidDiagramTypeLabel(t pele.DiagramType) string { return mermaidDiagramTypeLabel(t) }
@@ -233,17 +236,17 @@ func (k mermaidThemeKey) PeleVars() map[string]string {
 	}
 }
 
-func renderMermaidSVGWithTheme(c *ui.Context, code string, theme mermaidThemeKey) *MermaidRendered {
+func renderMermaidSVGWithTheme(code string, theme mermaidThemeKey) *MermaidRendered {
 	key := mermaidCacheKey{code: code, theme: theme}
 	if cached, ok := globalMermaidCache.get(key); ok {
 		return cached
 	}
-	res := buildMermaidSVG(c, code, theme)
+	res := buildMermaidSVG(code, theme)
 	globalMermaidCache.put(key, res)
 	return res
 }
 
-func buildMermaidSVG(c *ui.Context, code string, theme mermaidThemeKey) *MermaidRendered {
+func buildMermaidSVG(code string, theme mermaidThemeKey) *MermaidRendered {
 	trimmed := strings.TrimSpace(code)
 	if trimmed == "" || len(code) > mermaidMaxSourceBytes {
 		return &MermaidRendered{ErrMsg: "empty or oversized diagram"}
@@ -251,18 +254,12 @@ func buildMermaidSVG(c *ui.Context, code string, theme mermaidThemeKey) *Mermaid
 	ctx, cancel := context.WithTimeout(context.Background(), mermaidRenderTimeout)
 	defer cancel()
 
-	var measurer pele.TextMeasurer
-	if c != nil {
-		measurer = &mermaidContextMeasurer{
-			measure: func(span ui.Span) float32 {
-				w, _ := c.MeasureText(0, span)
-				return w
-			},
-			uiFont:   theme.uiFont,
-			monoFont: theme.monoFont,
-		}
-	} else {
-		measurer = pele.DefaultMeasurer()
+	measurer := &mermaidContextMeasurer{
+		measure: func(span ui.Span) float32 {
+			return ui.ShapeRichText([]ui.Span{span}, span.Style, 0).Width
+		},
+		uiFont:   theme.uiFont,
+		monoFont: theme.monoFont,
 	}
 
 	opts := pele.Options{
@@ -513,12 +510,12 @@ func parseMermaidHex(s string) ([3]uint8, bool) {
 	return [3]uint8{uint8(v >> 16), uint8(v >> 8), uint8(v)}, true
 }
 
-func mermaidColorHex(c ui.Color) string {
+func mermaidColorHex(c style.Color) string {
 	s := c.SRGB()
 	return fmt.Sprintf("#%02x%02x%02x", s.R, s.G, s.B)
 }
 
-func mermaidMixColor(a, b ui.Color, t float64) ui.Color {
+func mermaidMixColor(a, b style.Color, t float64) style.Color {
 	sa, sb := a.SRGB(), b.SRGB()
 	mix := func(x, y uint8) uint8 {
 		v := math.Round(float64(x)*(1-t) + float64(y)*t)
@@ -530,7 +527,7 @@ func mermaidMixColor(a, b ui.Color, t float64) ui.Color {
 		}
 		return uint8(v)
 	}
-	return ui.RGB(mix(sa.R, sb.R), mix(sa.G, sb.G), mix(sa.B, sb.B))
+	return style.RGB(mix(sa.R, sb.R), mix(sa.G, sb.G), mix(sa.B, sb.B))
 }
 
 func resolveMermaidVars(svg string, theme map[string]string, post ...func(string) string) (string, error) {

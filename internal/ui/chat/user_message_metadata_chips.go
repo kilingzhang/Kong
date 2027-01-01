@@ -1,90 +1,67 @@
 package chat
 
 import (
-	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 )
 
-// renderUnmatchedUserMessageChips keeps the mentions and skills a user picked
-// visible when their message text no longer carries the inline token, as with
-// messages restored from metadata alone (mobile, remote or older records).
-func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessageBodyRenderCtx) {
-	item, tones, p, location, itemKey := mc.Item, mc.Tones, mc.P, mc.location, mc.itemKey
-	if item == nil {
-		return
+// unmatched keeps the mentions and skills a user picked visible when their
+// message text no longer carries the inline token, as with messages restored
+// from metadata alone (mobile, remote or older records).
+func (m userMessage) unmatched(said userSaid) {
+	type named struct {
+		label string
+		open  func()
+		skill bool
 	}
-	mentions := agentUnmatchedUserMentions(item.Text, location.ProjectRoot, item.Mentions)
-	skills := a.agentUnmatchedUserSkills(mc)
-	if len(mentions) == 0 && len(skills) == 0 {
-		return
-	}
-	ui.Row(c.Key("user-metadata-chips-" + itemKey)).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-		for idx, m := range mentions {
-			m := m
-			label := agentMentionChipLabel(m, location.ProjectRoot)
-			if label == "@" {
-				continue
-			}
-			btn := ui.ButtonBase(c.Key("user-mention-chip-"+itemKey+"-"+strconv.Itoa(idx))).
-				Height(22).MaxWidthPercent(100).MinWidth(0).Padding(0, 7).Radius(6).Gap(4).
-				AlignItems(ui.Center).Background(tones.CardBg).Border(0.5, tones.CardBorder).Label(label)
-			if btn.Pressed() {
-				btn.Background(p.Pressed)
-			} else if btn.Hovered() {
-				btn.Background(p.Hover)
-			}
-			btn.Tooltip(label)
-			btn.OnClick(func() {
-				raw := strings.TrimSpace(m.Path)
-				if raw == "" {
-					raw = strings.TrimSpace(m.Name)
-				}
-				if raw == "" || strings.Contains(raw, "://") {
-					return
-				}
-				tgt, ok := kit.ParseFilePreviewTarget(raw, location.ProjectRoot)
-				if !ok {
-					return
-				}
-				a.Host.TouchHapticSelection(c)
-				a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, tgt)
-				c.Services().Invalidate()
-			})
-			btn.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tones.Secondary).
-					MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
-			})
+	var names []named
+	for _, one := range said.Mentions {
+		label := agentMentionChipLabel(one, m.At.ProjectRoot)
+		if label == "@" {
+			continue
 		}
-		for idx, sk := range skills {
-			sk := sk
-			label := agentSkillChipLabel(sk.Name)
-			path := strings.TrimSpace(sk.Path)
-			if label == "$" || path == "" {
-				continue
+		names = append(names, named{label: label, open: func() {
+			raw := kit.FirstNonEmptyString(strings.TrimSpace(one.Path), strings.TrimSpace(one.Name))
+			if raw == "" || strings.Contains(raw, "://") {
+				return
 			}
-			btn := ui.ButtonBase(c.Key("user-skill-chip-"+itemKey+"-"+strconv.Itoa(idx))).
-				Height(22).MaxWidthPercent(100).MinWidth(0).Padding(0, 7).Radius(6).Gap(4).
-				AlignItems(ui.Center).Background(p.Accent.Alpha(0.08)).Border(0.5, p.Accent.Alpha(0.22)).Label(label)
-			if btn.Pressed() {
-				btn.Background(p.Accent.Alpha(0.18))
-			} else if btn.Hovered() {
-				btn.Background(p.Accent.Alpha(0.14))
+			if target, ok := kit.ParseFilePreviewTarget(raw, m.At.ProjectRoot); ok {
+				kit.PlayTouchHapticSelection()
+				m.Host.OpenFilePreviewFromBlock(m.At.BlockID, m.At.ProjectRoot, target)
 			}
-			btn.Tooltip(label)
-			btn.OnClick(func() {
-				blk, proj, _, _ := a.agentUserBlockContext(location.BlockID, mc.pv)
-				a.Host.TouchHapticSelection(c)
-				agentOpenSkillPreview(a, blk, proj, path)
-				c.Services().Invalidate()
-			})
-			btn.Children(func() {
-				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).
-					MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
+		}})
+	}
+	for _, one := range said.Skills {
+		label, path := agentSkillChipLabel(one.Name), strings.TrimSpace(one.Path)
+		if label == "$" || path == "" {
+			continue
+		}
+		names = append(names, named{label: label, skill: true, open: func() {
+			blk, proj, _, _ := m.agentUserBlockContext(m.At.BlockID, m.Pv)
+			kit.PlayTouchHapticSelection()
+			m.openSkillFile(blk, proj, path)
+		}})
+	}
+	if len(names) == 0 {
+		return
+	}
+	p, tones := m.P, m.Tones
+	ui.Row().Style(s.Wrap(true), s.Gap(5)).Children(func() {
+		for _, one := range names {
+			rest, edge, over, down, tone, weight := tones.CardBg, tones.CardBorder, p.Hover, p.Pressed, tones.Secondary, s.Weight(kit.WeightRegular)
+			if one.skill {
+				rest, edge, over, down, tone, weight = p.Accent.Alpha(0.08), p.Accent.Alpha(0.22), p.Accent.Alpha(0.14), p.Accent.Alpha(0.18), p.Accent, kit.WeightMedium
+			}
+			ui.ButtonBase().Style(
+				s.Height(22), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Padding(0, 7), s.Radius(6), s.Background(rest), s.BorderWidth(0.5), s.BorderColor(edge),
+				s.Hover(s.Background(over)), s.Pressed(s.Background(down)),
+			).Label(one.label).Tooltip(one.label).OnClick(one.open).Children(func() {
+				ui.Text(one.label).Style(s.FontSize(kit.FontCaption), s.FontWeight(weight), s.TextColor(tone), s.MaxWidth(170), s.MinWidth(0), s.SingleLine(true))
 			})
 		}
 	})
@@ -145,15 +122,14 @@ func agentUnmatchedUserMentions(text, projectRoot string, mentions []agentproto.
 // agentUnmatchedUserSkills reports skills that no $token in text stands for.
 // Like mentions, a message whose text already carries inline skill tokens
 // keeps only those, so stale extras in the metadata do not add chips above it.
-func (a *Controller) agentUnmatchedUserSkills(mc userMessageBodyRenderCtx) []agentproto.SkillInput {
-	item := mc.Item
+func (a *Controller) agentUnmatchedUserSkills(blockID string, pv *PaneView, item *AgentRenderItem) []agentproto.SkillInput {
 	if item == nil || len(item.Skills) == 0 || !strings.ContainsRune(item.Text, '$') {
 		return nil
 	}
-	blk, proj, hasProj, engine := a.agentUserBlockContext(mc.location.BlockID, mc.pv)
+	blk, proj, hasProj, engine := a.agentUserBlockContext(blockID, pv)
 	var catalog []agentproto.SkillMeta
 	if hasProj && strings.TrimSpace(proj.ID) != "" {
-		catalog = a.paneSkills(blk, mc.pv, proj.ID, engine)
+		catalog = a.paneSkills(blk, pv, proj.ID, engine)
 	}
 	catalog = agentMergeSkillCatalogWithInputs(catalog, item.Skills)
 	tokens := agentchat.ScanSkillTokens(item.Text, catalog)

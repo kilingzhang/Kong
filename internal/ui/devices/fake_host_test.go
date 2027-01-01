@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"kong/internal/applecloud"
 	"kong/internal/client/gateway"
@@ -16,6 +16,7 @@ import (
 	"kong/internal/mobilekeepalive"
 	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -108,7 +109,7 @@ func newFakeHost() *fakeHost {
 func (f *fakeHost) Prefs() *prefs.Preferences { return f.prefs }
 func (f *fakeHost) PreferencesChanged()       { f.preferencesSaved++ }
 func (f *fakeHost) IsDesktopPlatform() bool   { return f.desktop }
-func (f *fakeHost) EffectiveLocale(*ui.Context) string {
+func (f *fakeHost) EffectiveLocale() string {
 	if f.prefs != nil && f.prefs.Interface.Language != "" {
 		return f.prefs.Interface.Language
 	}
@@ -118,35 +119,21 @@ func (f *fakeHost) EffectiveLocale(*ui.Context) string {
 	return "en"
 }
 func (f *fakeHost) Msg() locales.Messages {
-	return locales.In(f.EffectiveLocale(nil))
+	return locales.In(f.EffectiveLocale())
 }
-func (f *fakeHost) Tx(c *ui.Context) locales.Messages {
-	return locales.In(f.EffectiveLocale(c))
+func (f *fakeHost) Tx() locales.Messages {
+	return locales.In(f.EffectiveLocale())
 }
-func (f *fakeHost) MotionMode() kit.MotionMode                           { return f.motion }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                      { return f.motion == kit.MotionOff }
-func (f *fakeHost) DisclosureAnim(*ui.Context) ui.Animation              { return ui.Animation{} }
-func (f *fakeHost) MonoFontFamily() string                               { return "" }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 { return base }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                     {}
-func (f *fakeHost) ConfigureAdaptiveDialog(_ *ui.Context, _ ui.Element, panel ui.Element, maxW float32) (bool, float32) {
-	panel.Width(maxW)
-	return false, maxW
-}
-func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	panel.Radius(opts.DesktopRadius).Padding(opts.TopPad, opts.HorizPad, opts.BottomPad, opts.HorizPad)
-}
-func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
-	return false
-}
+func (f *fakeHost) MotionMode() kit.MotionMode          { return f.motion }
+func (f *fakeHost) MonoFontFamily() string              { return "" }
 func (f *fakeHost) InvalidateAllWindows()               { f.invalidateCount++ }
 func (f *fakeHost) RunHubUIUpdate(fn func())            { fn() }
 func (f *fakeHost) RunServerMain(fn func())             { fn() }
 func (f *fakeHost) RuntimeReady() bool                  { return false }
 func (f *fakeHost) FormatAppError(err error) string     { return err.Error() }
-func (f *fakeHost) QueueErrorToast(err error)           { f.lastErrToast = err }
 func (f *fakeHost) QueueToast(_, title, _ string)       { f.toasts = append(f.toasts, title) }
 func (f *fakeHost) ServerClient(string) *kongrpc.Client { return f.client }
+func (f *fakeHost) QueueErrorToast(err error)           { f.lastErrToast = err }
 func (f *fakeHost) ActionBlockedToast(t, b string)      { f.lastToastTitle, f.lastToastBody = t, b }
 func (f *fakeHost) NotifyDevicesQuestion(id, title, body string) {
 	f.notices = append(f.notices, "question:"+title+"|"+body)
@@ -195,7 +182,6 @@ func (f *fakeHost) SetLocalServerDraft(next kongproto.ServerSettings, _ bool) {
 func (f *fakeHost) UpdateLocalServerDraft(fn func(*kongproto.ServerSettings)) {
 	fn(&f.localSnap.Draft)
 }
-func (f *fakeHost) MarkLocalServerSettingsDirty()  {}
 func (f *fakeHost) ClearLocalServerSettingsQueue() {}
 func (f *fakeHost) ClearLocalServerErr()           { f.localSnap.LastErr, f.localSnap.LastErrScope = "", "" }
 func (f *fakeHost) SetLocalServerErr(s, m string) {
@@ -216,12 +202,6 @@ func (f *fakeHost) OpenServerUpdatePrompt()                                     
 func (f *fakeHost) RunServerOperation(func(context.Context, *kongrpc.Client) error) {}
 func (f *fakeHost) ActiveKongdClient() *kongrpc.Client                              { return nil }
 func (f *fakeHost) Gateway() gateway.Client                                         { return f.gw }
-func (f *fakeHost) CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error) {
-	if f.callNodeRawFn != nil {
-		return f.callNodeRawFn(ctx, target, method, params)
-	}
-	return nil, nil
-}
 func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	if f.callServerNodeFn != nil {
 		return f.callServerNodeFn(ctx, serverID, method, params, out)
@@ -272,7 +252,6 @@ func (f *fakeHost) RemoteConnSnapshot(serverID string) (RemoteConnInfo, bool) {
 	c, ok := f.remoteConns[serverID]
 	return c, ok
 }
-func (f *fakeHost) ClearRemoteNodeErr(string)                      {}
 func (f *fakeHost) RemoteHostStore() RemoteHostStore               { return f.hostStore }
 func (f *fakeHost) BootstrapStore() *gateway.BootstrapGatewayStore { return f.bootstrapStore }
 func (f *fakeHost) MeshProfileLoaded() bool                        { return f.meshProfileLoaded }
@@ -280,21 +259,19 @@ func (f *fakeHost) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	f.remoteHosts = slices.Clone(out.Hosts)
 }
 func (f *fakeHost) SyncRemoteHostsFromLocalServer()                     {}
-func (f *fakeHost) RetryRemoteHostAsync(string)                         {}
 func (f *fakeHost) CanWake(id string) bool                              { return f.wakeable[id] }
 func (f *fakeHost) WakeDevice(id string)                                { f.woken = append(f.woken, id) }
 func (f *fakeHost) WakeState(string) gateway.WakeState                  { return f.wakeState }
+func (f *fakeHost) RetryRemoteHostAsync(string)                         {}
 func (f *fakeHost) RemoveRemoteHostAsync(kongproto.HostRecord)          {}
 func (f *fakeHost) ToggleRemoteHostDisabled(kongproto.HostRecord, bool) {}
 func (f *fakeHost) PingRemoteHost(string)                               {}
-func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error))      {}
 func (f *fakeHost) StartMobileIngress(bool)                             { f.mobileRetryCount++ }
 func (f *fakeHost) AppleCloudStatusSnapshot() AppleCloudSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cloudSnap
 }
-func (f *fakeHost) CloudRegistrySnapshot() []CloudRegistryHost { return nil }
 func (f *fakeHost) CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -336,9 +313,9 @@ func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 func (f *fakeHost) OpenIngressRemoteDesktop() {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, localServerID)
 }
-func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
-func (f *fakeHost) NewChatOnDevice(string)                                                          {}
-func (f *fakeHost) OpenDeviceFiles(string)                                                          {}
+func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(kit.Palette, style.Color, string) {}
+func (f *fakeHost) NewChatOnDevice(string)                                                {}
+func (f *fakeHost) OpenDeviceFiles(string)                                                {}
 func (f *fakeHost) DeviceChats(serverID string, limit int) ([]DeviceChat, int) {
 	all := f.chats[serverID]
 	if len(all) > limit {
@@ -392,4 +369,9 @@ func (f *fakeHost) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 		return kongrpc.MeshLinkStats{}, false
 	}
 	return *f.ingressLinkStats, true
+}
+
+// showSettings draws the page of Settings the host has open.
+func (d *Controller) showSettings(p kit.Palette, card style.Color) {
+	live.From(d.host.SettingsSubpage, func(page string) { d.RenderDevicesSettings(p, card, page) })
 }

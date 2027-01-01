@@ -6,452 +6,427 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
-// DrawSparkBurst paints the HD2D approval confirmation shockwave across the composer group.
-func (ctrl *Controller) DrawSparkBurst(
-	c *ui.Context, t *ui.Theme, p kit.Palette, blockID string, group ui.Element, disableMotion bool,
-) {
-	if ctrl == nil || ctrl.host == nil {
+// waveLasts is how long the wave of an approval goes on.
+const waveLasts = 320 * time.Millisecond
+
+// DrawSparkBurst has the wave of an approval run over group, the message box of
+// blockID with what stands with it.
+func (ctrl *Controller) DrawSparkBurst(p kit.Palette, blockID string, group ui.Element) {
+	st := ctrl.host.DeckState(blockID)
+	st.group = group
+	if kit.MotionContextDisabled() {
 		return
 	}
-	st := ctrl.host.DeckState(blockID, false)
-	if st == nil {
-		return
-	}
-	burstAt := st.getBurstAt()
-	if burstAt.IsZero() {
-		return
-	}
-	if disableMotion {
-		st.setBurstAt(time.Time{})
-		return
-	}
-	raw := c.Now().Sub(burstAt).Seconds() / 0.32
-	if raw < 0 || raw >= 1 {
-		st.setBurstAt(time.Time{})
-		return
-	}
-	primary, _, tertiary := kit.PixelAccents(t.Dark, p)
-	overdrive := ctrl.host.OverdriveMotion(c)
-	if overdrive {
-		if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), burstAt, 1.55, disableMotion); active {
-			group.Translate(dx, dy)
+	mode := kit.MotionContextMode()
+	overdrive, scale := mode == kit.MotionOverdrive, max(0.9, kit.HD2DEnergyScale(mode, false)*0.88)
+	raw := ui.NewAnimated(1, ui.Animation{Duration: waveLasts, Ease: func(t float32) float32 { return t }})
+	ui.Watch(live.Of(func() time.Time { return st.wave.began }), func(began, _ time.Time) {
+		if !began.IsZero() {
+			raw.Jump(0)
+			raw.Set(1)
 		}
+	})
+	ui.Watch(raw.Get, func(_, _ float32) { group.Repaint() })
+	if overdrive {
+		shake := func() (x, y float32) {
+			x, y, _ = kit.HD2DMicroShakeOffset(time.Unix(0, int64(raw.Get()*float32(waveLasts))), time.Unix(0, 0), 1.55, raw.Get() >= 1)
+			return x, y
+		}
+		group.Style(s.X(func() float32 { x, _ := shake(); return x }), s.Y(func() float32 { _, y := shake(); return y }))
 	}
-	dxFromRight := st.burstDXFromRight
-	dyFromBottom := st.burstDYFromBottom
-	scale := max(float32(0.9), ctrl.host.HD2DEnergyScale(c)*0.88)
-	c.AnimationFrame()
+	dark := kit.IsDark()
+	primary, _, tertiary := kit.PixelAccents(dark, p)
+	strength := kit.MapBoolFloat(dark, 0.55, 0.42)
+	if overdrive {
+		strength = kit.MapBoolFloat(dark, 0.85, 0.65)
+	}
 	group.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if raw < 0.75 {
-			beamProg := float32(raw / 0.75)
-			sx := r.X + beamProg*r.W
-			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.55, 0.42)
-			if overdrive {
-				sweepAlpha = float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.85, 0.65)
-			}
-			kit.DrawHD2DGlow(pt, sx, r.Y+2, 20, tertiary.Mix(primary, 0.30), sweepAlpha*0.50)
-			barStart := max(r.X, sx-12)
-			barEnd := min(r.X+r.W, sx+12)
-			if barEnd > barStart {
-				pt.Fill(ui.Rect{X: barStart, Y: r.Y + 1, W: barEnd - barStart, H: 1.5},
-					tertiary.Mix(ui.Hex("#ffffff"), 0.45).Alpha(sweepAlpha), 0)
+		gone := ui.Untrack(raw.Get)
+		if gone >= 1 {
+			return
+		}
+		if beam := gone / 0.75; beam < 1 {
+			at, alpha := r.X+beam*r.W, float32(math.Sin(float64(beam)*math.Pi))*strength
+			kit.DrawHD2DGlow(pt, at, r.Y+2, 20, tertiary.Mix(primary, 0.30), alpha*0.50)
+			if from, to := max(r.X, at-12), min(r.X+r.W, at+12); to > from {
+				pt.Fill(ui.Rect{X: from, Y: r.Y + 1, W: to - from, H: 1.5}, tertiary.Mix(s.Hex("#ffffff"), 0.45).Alpha(alpha), 0)
 			}
 		}
 		if overdrive {
-			ox := r.X + r.W - dxFromRight
-			oy := r.Y + r.H - dyFromBottom
-			kit.DrawHD2DShockwaveBurst(pt, ox, oy, float32(raw), scale, t.Dark, p)
+			x := st.wave.x
+			if x < 0 {
+				x = r.W - 44
+			}
+			kit.DrawHD2DShockwaveBurst(pt, r.X+x, r.Y+r.H-st.wave.up, gone, scale, dark, p)
 		}
 	})
 }
 
-// RenderPendingRequestDeck renders the interactive approval deck directly above the composer card.
-func (ctrl *Controller) RenderPendingRequestDeck(c *ui.Context, args DeckRenderArgs) {
-	if ctrl == nil || ctrl.host == nil || args.BlockID == "" {
-		return
-	}
-	t, p, tones, tx := args.Theme, args.Palette, args.Tones, args.Tx
-	disableMotion := args.DisableMotion || ctrl.host.MotionDisabled(c) || c.Instant()
-	hasPending := len(args.PendingRequests) > 0
-	userInputDocked := false
-	if hasPending {
-		topReq := ctrl.host.ResolvePendingRequestFallback(args.SessionID, args.PendingRequests[0])
-		if IsDockedInteractiveRequest(topReq) {
-			// User-input and MCP elicitation requests render in their own docked card
-			// above the composer; keep the inner composer deck collapsed without wiping draft answers.
-			userInputDocked = true
-			hasPending = false
-		}
-	}
+// RenderPendingRequestDeck is what an agent asks to be allowed, in the message
+// box. What it asks to know has a card of its own (RenderDockedUserInput).
+func (ctrl *Controller) RenderPendingRequestDeck(args DeckRenderArgs) { ctrl.deck(args, false) }
 
-	if !hasPending {
-		if args.Draft.activeID() != "" && !userInputDocked {
-			args.Draft.Clear()
+// RenderDockedUserInput is a question of an agent, or the form of an app, over
+// the message box, where it stays while the transcript scrolls.
+func (ctrl *Controller) RenderDockedUserInput(args DeckRenderArgs) { ctrl.deck(args, true) }
+
+// deck opens for the first request that waits, if it is one for this place, and
+// closes behind the last one.
+func (ctrl *Controller) deck(args DeckRenderArgs, docked bool) {
+	live.Sync(func() { ctrl.follow(args) })
+	type shown struct {
+		req   agentproto.PendingRequest
+		queue int
+		here  bool
+	}
+	var last shown
+	now := live.Memo(func() shown {
+		req, queue := ctrl.first(args)
+		last.here = queue > 0 && IsDockedInteractiveRequest(req) == docked
+		if last.here {
+			last.req, last.queue = req, queue
 		}
-		st := ctrl.host.DeckState(args.BlockID, true)
-		if st == nil {
-			return
-		}
-		if disableMotion || st.snap.ID == "" {
-			st.approvalAnim.seenClosed = true
-			st.snap = agentproto.PendingRequest{}
-			st.approvalAnim.animatingOut = false
-			st.approvalAnim.openPrimed = false
-			st.approvalAnim.lastH = 0
-			st.clearGroupBounds()
-			st.primaryBtnBounds = ui.Rect{}
-			return
-		}
-		st.approvalAnim.animatingOut = true
-		deck := ui.Column(c.Key("composer-deck-" + args.BlockID)).FillWidth().MinWidth(0).Shrink(0)
-		prog := ctrl.host.Progress(deck, "req-deck-"+args.BlockID, false, c)
+		return last
+	})
+	open := live.Of(func() bool { return now().here })
+	fold := kit.Progress(open)
+	live.Show(func() bool { return open() || fold.Get() > 0.005 }, func() {
+		box := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).IgnoreInput(func() bool { return !open() })
 		var inner ui.Element
-		deck.Children(func() {
-			inner = ui.Column(c.Key("composer-deck-inner-" + args.BlockID)).FillWidth().MinWidth(0).Shrink(0)
-			inner.Children(func() {
-				ctrl.renderPendingRequestCard(c, reqRenderCtx{
-					Theme: t, Palette: p, Tones: tones, Tx: tx,
-					BlockID: args.BlockID, Draft: args.Draft, Deck: st, Req: st.snap,
-					DisableMotion: true,
-				}, st.snapQueueLen, true)
+		box.Children(func() {
+			inner = ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true)).Children(func() {
+				// The words of its translation come later, and do not make the card anew.
+				live.From(func() agentproto.PendingRequest {
+					req := now().req
+					req.ExtensionOverlays = nil
+					return req
+				}, func(req agentproto.PendingRequest) {
+					cd := ctrl.card(args, req)
+					cd.open, cd.queue = open, live.Of(func() int { return now().queue })
+					cd.view = live.Of(func() reqTranslationView { return ctrl.requestTranslation(cd.session(), now().req) })
+					live.Sync(func() {
+						if open() {
+							ctrl.askTranslation(cd.session(), now().req)
+						}
+					})
+					switch {
+					case !docked:
+						cd.request()
+					case req.Kind == agentproto.PendingRequestMcpElicitation:
+						cd.form()
+					default:
+						cd.questions()
+					}
+				})
 			})
 		})
-		targetH := inner.LayoutBounds().H
-		if targetH <= 0 {
-			targetH = st.approvalAnim.lastH
-		}
-		if prog <= 0.005 {
-			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
-			st.approvalAnim.seenClosed = true
-			st.snap = agentproto.PendingRequest{}
-			st.approvalAnim.animatingOut = false
-			st.approvalAnim.openPrimed = false
-			st.approvalAnim.lastH = 0
-			st.clearGroupBounds()
-			st.primaryBtnBounds = ui.Rect{}
-			c.Invalidate()
-			return
-		}
-		deck.ClipY().Height(max(0, prog) * targetH).Opacity(max(0, min(1, prog))).IgnoreInput(true)
-		return
-	}
-
-	topReq := ctrl.host.ResolvePendingRequestFallback(args.SessionID, args.PendingRequests[0])
-	queueLen := len(args.PendingRequests)
-	if args.Draft.activeID() != topReq.ID {
-		args.Draft.resetForRequest(topReq.ID, ctrl.host.RequestInFlight(topReq.ID))
-		seedMcpFormDefaults(topReq, args.Draft)
-	}
-	if topReq.Kind == agentproto.PendingRequestUserInput && len(topReq.Questions) > 0 {
-		args.Draft.clampQuestionIdx(len(topReq.Questions))
-	}
-
-	st := ctrl.host.DeckState(args.BlockID, true)
-	if st == nil {
-		return
-	}
-	st.approvalAnim.animatingOut = false
-	st.snap = agentproto.ClonePendingRequest(topReq)
-	st.snapQueueLen = queueLen
-
-	deck := ui.Column(c.Key("composer-deck-" + args.BlockID)).FillWidth().MinWidth(0).Shrink(0)
-	var prog float32
-	if disableMotion {
-		st.approvalAnim.openPrimed = true
-		prog = deck.Jump("req-deck-"+args.BlockID, 1)
-	} else if st.approvalAnim.seenClosed && !st.approvalAnim.openPrimed {
-		st.approvalAnim.openPrimed = true
-		deck.Jump("req-deck-"+args.BlockID, 0)
-		prog = 0
-		c.Invalidate()
-	} else {
-		st.approvalAnim.openPrimed = true
-		prog = ctrl.host.Progress(deck, "req-deck-"+args.BlockID, true, c)
-	}
-
-	var inner ui.Element
-	deck.Children(func() {
-		inner = ui.Column(c.Key("composer-deck-inner-" + args.BlockID)).FillWidth().MinWidth(0).Shrink(0)
-		inner.Children(func() {
-			ctrl.renderPendingRequestCard(c, reqRenderCtx{
-				Theme: t, Palette: p, Tones: tones, Tx: tx,
-				BlockID: args.BlockID, SessionID: args.SessionID,
-				Draft: args.Draft, Deck: st, Req: topReq,
-				DisableMotion: disableMotion,
-			}, queueLen, false)
-		})
-	})
-
-	if ih := inner.LayoutBounds().H; ih > 0 {
-		st.approvalAnim.lastH = ih
-	}
-	if !disableMotion && prog < 0.999 {
-		targetH := inner.LayoutBounds().H
-		if targetH <= 0 {
-			targetH = st.approvalAnim.lastH
-		}
-		deck.ClipY().Height(max(0, prog) * targetH).Opacity(max(0, min(1, prog)))
-	}
-
-	ctrl.bindPendingRequestShortcuts(c, deck, shortcutBindArgs{
-		BlockID:   args.BlockID,
-		SessionID: args.SessionID,
-		Draft:     args.Draft,
-		Deck:      st,
-		Req:       topReq,
-		Closing:   !hasPending,
+		box.Style(live.Style(func() s.Attr {
+			f := fold.Get()
+			if f >= 0.999 {
+				return s.Of()
+			}
+			return s.Of(s.Overflow(s.ClipY), s.Height(max(0, f)*inner.Size().Get().Height), s.Opacity(max(0, min(1, f))))
+		}))
 	})
 }
 
-type shortcutBindArgs struct {
-	BlockID   string
-	SessionID string
-	Draft     DraftState
-	Deck      *DeckState
-	Req       agentproto.PendingRequest
-	Closing   bool
+// first is the request that has waited longest, and how many wait.
+func (ctrl *Controller) first(args DeckRenderArgs) (agentproto.PendingRequest, int) {
+	reqs := args.PendingRequests()
+	if len(reqs) == 0 {
+		return agentproto.PendingRequest{}, 0
+	}
+	return ctrl.host.ResolvePendingRequestFallback(args.SessionID(), reqs[0]), len(reqs)
 }
 
-func (ctrl *Controller) bindPendingRequestShortcuts(c *ui.Context, el ui.Element, args shortcutBindArgs) {
-	if args.Closing || !ctrl.host.IsBlockFocused(args.BlockID) {
+// follow has what the user filled in begin anew with each request, and go once
+// none waits.
+func (ctrl *Controller) follow(args DeckRenderArgs) {
+	draft := args.Draft()
+	req, queue := ctrl.first(args)
+	if queue == 0 {
+		if draft.activeID() != "" {
+			draft.Clear()
+		}
 		return
 	}
-	submitting := args.Draft.submitting() || ctrl.host.RequestInFlight(args.Req.ID)
-	if submitting {
-		return
+	if draft.activeID() != req.ID {
+		draft.resetForRequest(req.ID, ctrl.host.RequestInFlight(req.ID))
 	}
-	if ctrl.host.HasBlockingPopover(args.BlockID) || ctrl.host.HasComposerDraftOrTrigger(args.BlockID) {
-		return
-	}
-
-	sessionID := kit.FirstNonEmptyString(args.Req.SessionID, args.SessionID)
-	primaryAction := func() {
-		ctrl.performPendingRequestPrimary(c, args.SessionID, args.Draft, args.Deck, args.Req)
-	}
-	declineAction := func() {
-		act := "decline"
-		if args.Req.Kind == agentproto.PendingRequestUserInput || (args.Req.Kind == agentproto.PendingRequestMcpElicitation && len(args.Req.ElicitationFields) > 0) {
-			act = "cancel"
-		}
-		ctrl.host.RespondRequest(sessionID, args.Req.ID, agentproto.RequestDecision{
-			Action:             act,
-			HandlerAttribution: "user",
-		})
-	}
-
-	// Deck-focused Esc declines/cancels without fighting M1 Esc Turn-Stop in composer-in.
-	el.OnShortcut(0, ui.KeyEscape, declineAction)
-
-	// Cmd/Ctrl+Enter confirms the primary action cleanly even while empty composer or custom input has focus.
-	c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, primaryAction)
-
-	if c.FocusTakesText() {
-		return
-	}
-
-	c.OnWindowShortcut(0, ui.KeyEnter, primaryAction)
-	ctrl.bindUserInputOptionShortcuts(c, args.Draft, args.Deck, args.Req)
-}
-
-// renderReturnKeycap marks the button Return presses. With text in the
-// composer, Return sends that text instead, so the mark goes away.
-func (ctrl *Controller) renderReturnKeycap(c *ui.Context, rc reqRenderCtx) {
-	if ctrl.host.HasComposerDraftOrTrigger(rc.BlockID) {
-		return
-	}
-	kit.AgentRenderKeycap(c, c.Theme().Dark, rc.Palette, rc.Tones, "↩", true)
-}
-
-func (ctrl *Controller) performPendingRequestPrimary(c *ui.Context, fallbackSessionID string, draft DraftState, st *DeckState, req agentproto.PendingRequest) {
-	tx := ctrl.host.Messages(c)
-	disableMotion := ctrl.host.MotionDisabled(c) || c.Instant()
-	sessionID := kit.FirstNonEmptyString(req.SessionID, fallbackSessionID)
-	switch req.Kind {
-	case agentproto.PendingRequestCommandExecution:
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			HandlerAttribution: "user",
-		})
-	case agentproto.PendingRequestFileChange:
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			HandlerAttribution: "user",
-		})
-	case agentproto.PendingRequestPermissions:
-		scope := "turn"
-		if draft.scopeSession() {
-			scope = "session"
-		}
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			GrantScope:         scope,
-			HandlerAttribution: "user",
-		})
-	case agentproto.PendingRequestUserInput:
-		st.cancelQuestionAdvance()
-		if len(req.Questions) > 0 {
-			qIdx := max(0, min(draft.questionIdx(), len(req.Questions)-1))
-			q := req.Questions[qIdx]
-			canAnswer := len(draft.answersFor(q.ID)) > 0 ||
-				(draft.otherSelected(q.ID) && strings.TrimSpace(draft.otherText(q.ID)) != "")
-			if !canAnswer {
-				return
-			}
-		}
-		if len(req.Questions) > 1 && draft.questionIdx() < len(req.Questions)-1 {
-			draft.setQuestionIdx(draft.questionIdx() + 1)
-			return
-		}
-		answers := BuildUserInputAnswers(req, draft)
-		ctrl.host.RecordAnsweredUserInput(fallbackSessionID, req, answers, c.Now())
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			Answers:            answers,
-			HandlerAttribution: "user",
-		})
-	case agentproto.PendingRequestMcpElicitation:
-		if len(req.ElicitationFields) > 0 {
-			if !isMcpFormValid(tx, req, draft) {
-				return
-			}
-			st.triggerBurst(c, disableMotion)
-			ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-				Action:             "accept",
-				Answers:            buildMcpFormAnswers(req, draft),
-				HandlerAttribution: "user",
-			})
-			return
-		}
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			HandlerAttribution: "user",
-		})
-	case agentproto.PendingRequestDynamicToolCall:
-		st.triggerBurst(c, disableMotion)
-		ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-			Action:             "accept",
-			Answers:            BuildDynamicToolAnswers(draft),
-			HandlerAttribution: "user",
-		})
+	seedMcpFormDefaults(req, draft)
+	if n := len(req.Questions); n > 0 {
+		draft.clampQuestionIdx(n)
 	}
 }
 
-func (ctrl *Controller) bindUserInputOptionShortcuts(c *ui.Context, draft DraftState, st *DeckState, req agentproto.PendingRequest) {
-	if req.Kind != agentproto.PendingRequestUserInput || len(req.Questions) == 0 {
+// card is one request as its views see it: how the window looks, which stays,
+// and the state of the request, which they ask for.
+type card struct {
+	*Controller
+	p       kit.Palette
+	tones   kit.AgentTones
+	surf    kit.AgentSurfaceSpec
+	tx      locales.Messages
+	dark    bool
+	mono    string
+	blockID string
+	// pane is the session of the pane, for a request that does not name its own.
+	pane  func() string
+	draft func() DraftState
+	st    *DeckState
+	req   agentproto.PendingRequest
+	// open tells that the request still waits, and queue how many do.
+	open  func() bool
+	queue func() int
+	view  func() reqTranslationView
+}
+
+func (ctrl *Controller) card(args DeckRenderArgs, req agentproto.PendingRequest) card {
+	return card{
+		Controller: ctrl,
+		p:          args.Palette, tones: args.Tones, surf: ctrl.host.Surfaces(kit.Theme(), args.Palette), tx: args.Tx,
+		dark: kit.IsDark(), mono: ctrl.host.MonoFontFamily(),
+		blockID: args.BlockID, pane: args.SessionID, draft: args.Draft, st: ctrl.host.DeckState(args.BlockID), req: req,
+		open: live.Just(true), queue: live.Just(1), view: live.Just(reqTranslationView{}),
+	}
+}
+
+func (cd card) session() string { return kit.FirstNonEmptyString(cd.req.SessionID, cd.pane()) }
+
+// busy tells that the request is answered, or that the answer is on its way.
+func (cd card) busy() bool {
+	return !cd.open() || cd.draft().submitting() || cd.host.RequestInFlight(cd.req.ID)
+}
+
+// answer tells the agent what the user decided.
+func (cd card) answer(d agentproto.RequestDecision) {
+	if cd.busy() {
 		return
 	}
-	q := req.Questions[draft.questionIdx()]
-	multi := QuestionMultiSelect(draft, q)
-	motionOff := ctrl.host.MotionDisabled(c)
-	selectOption := func(idx int) {
-		if idx < 0 {
-			return
+	d.HandlerAttribution = "user"
+	cd.host.RespondRequest(cd.session(), cd.req.ID, d)
+}
+
+// allow is answer for a yes, with the wave going out from the button.
+func (cd card) allow(d agentproto.RequestDecision) {
+	if cd.busy() {
+		return
+	}
+	cd.st.startWave()
+	cd.answer(d)
+}
+
+// isPrimary has the wave go out from btn, the button that says yes.
+func (cd card) isPrimary(btn ui.Element) { cd.st.primary = btn }
+
+// keys has the keyboard answer the request: Return says yes and Escape no, with
+// el the card. Text the user writes in the message box takes them back.
+func (cd card) keys(el ui.Element, yes, no func()) {
+	ready := live.Of(func() bool {
+		return cd.host.IsBlockFocused(cd.blockID) && !cd.busy() &&
+			!cd.host.HasBlockingPopover(cd.blockID) && !cd.host.HasComposerDraftOrTrigger(cd.blockID)
+	})
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 || k.Key != ui.KeyEscape || !ready() {
+			return false
 		}
-		if idx < len(q.Options) {
-			label := q.Options[idx].Label
-			if multi {
-				draft.setMultiSelect(q.ID, true)
-				cur := append([]string(nil), draft.answersFor(q.ID)...)
-				if slices.Contains(cur, label) {
-					cur = slices.DeleteFunc(cur, func(v string) bool { return v == label })
-				} else {
-					cur = append(cur, label)
-				}
-				draft.setAnswers(q.ID, cur)
-			} else {
-				draft.setOtherSelected(q.ID, false)
-				draft.setAnswers(q.ID, []string{label})
-				st.scheduleQuestionAdvance(c, draft, req, draft.questionIdx(), motionOff)
-			}
-			st.qFocusReqID = req.ID
-			st.qFocusIdx = idx
-			return
+		no()
+		return true
+	})
+	live.Show(ready, func() {
+		ui.Shortcut(ui.Cmd, ui.KeyEnter, yes)
+		whileNotTyping(ui.KeyEnter, yes)
+		if len(cd.req.Questions) > 0 {
+			cd.questionKeys()
 		}
-		if idx == len(q.Options) && q.AllowsTypedAnswer() {
-			draft.setOtherSelected(q.ID, true)
-			if !multi {
-				draft.setAnswers(q.ID, nil)
-			}
-			st.qFocusReqID = req.ID
-			st.qFocusIdx = idx
-			st.wantFocusOther = true
+	})
+}
+
+// whileNotTyping is ui.Shortcut for a key that a text field has a use for.
+func whileNotTyping(key ui.Key, do func()) {
+	ui.Shortcut(0, key, func() {
+		if !ui.Current().FocusTakesText() {
+			do()
+		}
+	})
+}
+
+// questionKeys has the digits and the arrows pick an answer, and go from one
+// question to another.
+func (cd card) questionKeys() {
+	question := func() (agentproto.PendingQuestion, int) {
+		i := max(0, min(cd.draft().questionIdx(), len(cd.req.Questions)-1))
+		return cd.req.Questions[i], i
+	}
+	pick := func(i int) {
+		q, at := question()
+		if i >= 0 && i < choices(q) {
+			cd.pick(q, at, i, false)
 		}
 	}
+	for i := range 9 {
+		whileNotTyping(ui.Key1+ui.Key(i), func() { pick(i) })
+	}
+	along := func(by int) {
+		q, _ := question()
+		if QuestionMultiSelect(cd.draft(), q) {
+			return
+		}
+		if at := QuestionSelectedIndex(cd.draft(), q); at < 0 {
+			pick(0)
+		} else {
+			pick(at + by)
+		}
+	}
+	whileNotTyping(ui.KeyDown, func() { along(1) })
+	whileNotTyping(ui.KeyUp, func() { along(-1) })
+	if len(cd.req.Questions) > 1 {
+		whileNotTyping(ui.KeyLeft, func() { cd.turnTo(-1) })
+		whileNotTyping(ui.KeyRight, func() { cd.turnTo(1) })
+	}
+}
 
-	totalChoices := len(q.Options)
+// choices is how many answers a question has, with the one the user writes.
+func choices(q agentproto.PendingQuestion) int {
 	if q.AllowsTypedAnswer() {
-		totalChoices++
+		return len(q.Options) + 1
 	}
-	focusOption := func(idx int) {
-		if idx < 0 || idx >= totalChoices {
-			return
+	return len(q.Options)
+}
+
+// turnTo goes by questions on, or back.
+func (cd card) turnTo(by int) {
+	cd.st.keepQuestion()
+	cd.st.turned = by
+	d := cd.draft()
+	d.setQuestionIdx(max(0, min(d.questionIdx()+by, len(cd.req.Questions)-1)))
+}
+
+// pick is answer i of question q, the at-th, chosen or taken back. The answer
+// after the options is what the user writes. more keeps what else is chosen.
+func (cd card) pick(q agentproto.PendingQuestion, at, i int, more bool) {
+	d := cd.draft()
+	cd.st.keepQuestion()
+	multi := QuestionMultiSelect(d, q)
+	if i == len(q.Options) {
+		d.setOtherSelected(q.ID, true)
+		if !multi {
+			d.setAnswers(q.ID, nil)
 		}
-		st.qFocusReqID = req.ID
-		st.qFocusIdx = idx
+		cd.st.other.Focus()
+		return
 	}
-	maxDigits := min(9, totalChoices)
-	for i := 0; i < maxDigits; i++ {
-		idx := i
-		c.OnWindowShortcut(0, ui.Key1+ui.Key(idx), func() {
-			selectOption(idx)
-		})
+	label := q.Options[i].Label
+	had := slices.Contains(d.answersFor(q.ID), label)
+	switch {
+	case multi || more:
+		d.setMultiSelect(q.ID, true)
+		now := slices.Clone(d.answersFor(q.ID))
+		if had {
+			now = slices.DeleteFunc(now, func(v string) bool { return v == label })
+		} else {
+			now = append(now, label)
+		}
+		d.setAnswers(q.ID, now)
+	case had && !d.otherSelected(q.ID) && q.Optional:
+		d.setAnswers(q.ID, nil)
+	default:
+		d.setOtherSelected(q.ID, false)
+		d.setAnswers(q.ID, []string{label})
+		cd.goOn(at)
 	}
-	if totalChoices > 0 {
-		c.OnWindowShortcut(0, ui.KeyDown, func() {
-			if multi {
-				cur := st.qFocusIdx
-				if st.qFocusReqID != req.ID {
-					cur = -1
-				}
-				focusOption(cur + 1)
-				return
-			}
-			cur := QuestionSelectedIndex(draft, q)
-			if cur < 0 {
-				selectOption(0)
-			} else if cur+1 < totalChoices {
-				selectOption(cur + 1)
-			}
-		})
-		c.OnWindowShortcut(0, ui.KeyUp, func() {
-			if multi {
-				cur := st.qFocusIdx
-				if st.qFocusReqID != req.ID || cur <= 0 {
-					cur = 1
-				}
-				focusOption(cur - 1)
-				return
-			}
-			cur := QuestionSelectedIndex(draft, q)
-			if cur <= 0 {
-				selectOption(0)
-			} else {
-				selectOption(cur - 1)
-			}
-		})
+}
+
+// goOn turns to the next question in a moment, long enough to see what was
+// picked for this one, the at-th.
+func (cd card) goOn(at int) {
+	if at >= len(cd.req.Questions)-1 {
+		return
 	}
-	if len(req.Questions) > 1 {
-		c.OnWindowShortcut(0, ui.KeyLeft, func() {
-			st.cancelQuestionAdvance()
-			if draft.questionIdx() > 0 {
-				draft.setQuestionIdx(draft.questionIdx() - 1)
-			}
-		})
-		c.OnWindowShortcut(0, ui.KeyRight, func() {
-			st.cancelQuestionAdvance()
-			if draft.questionIdx() < len(req.Questions)-1 {
-				draft.setQuestionIdx(draft.questionIdx() + 1)
-			}
-		})
+	if kit.MotionContextDisabled() {
+		cd.turnTo(1)
+		return
 	}
+	cd.st.advance = ui.Current().After(200*time.Millisecond, func() {
+		cd.st.advance = nil
+		if d := cd.draft(); cd.open() && d.activeID() == cd.req.ID && d.questionIdx() == at {
+			cd.turnTo(1)
+		}
+	})
+}
+
+// returnKey marks the button Return presses, with the Command key while the
+// cursor is in the message box, where Return alone does nothing. With text in
+// the message box both send that instead, so the mark goes away.
+func (cd card) returnKey() {
+	live.Show(func() bool { return !cd.host.HasComposerDraftOrTrigger(cd.blockID) }, func() {
+		live.Show(func() bool { return cd.host.ComposerFocused(cd.blockID) }, func() {
+			kit.AgentRenderKeycap(cd.dark, cd.p, cd.tones, ui.ShortcutText(ui.Cmd, ui.KeyEnter), true)
+		}, func() {
+			kit.AgentRenderReturnKeycap(cd.dark, cd.p, cd.tones, true)
+		})
+	})
+}
+
+// count tells how many requests wait, once it is more than this one.
+func (cd card) count() {
+	live.From(cd.queue, func(n int) {
+		if n > 1 {
+			kit.AgentReqPillBadge(cd.surf.SegmentTrackBg, cd.tones.CardBorder, cd.tones.Secondary, cd.tx.AgentReqQueueBadge(1, n), true)
+		}
+	})
+}
+
+// helper names the helper a request comes from, and opens it. A stored title
+// can be a placeholder made from a prompt, so it is cleaned up as any other
+// excerpt of one.
+func (cd card) helper() {
+	if !cd.fromHelper() {
+		return
+	}
+	words := subagentAttributionBadge(cd.tx, cd.req.SubagentTitle)
+	look := s.Of(s.NoShrink(true), s.Background(cd.p.Accent.Alpha(0.12)), s.BorderWidth(0.5), s.BorderColor(cd.p.Accent.Alpha(0.28)))
+	if cd.req.SubagentSessionID == "" {
+		cd.badge(words, cd.p.Accent, look)
+		return
+	}
+	ui.ButtonBase().Label(cleanAgentLabel(words)).Tooltip(cd.tx.AgentSubagentOpenHint()).
+		OnClick(func() { cd.host.OpenSubagentPane(cd.req.SubagentSessionID, cd.blockID) }).
+		Style(look, s.Height(20), s.Padding(0, 7), s.Radius(99), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(cd.p.Accent.Alpha(0.20)))).
+		Children(func() { cd.badgeWords(words, cd.p.Accent) })
+}
+
+func (cd card) fromHelper() bool {
+	return cd.req.SubagentSessionID != "" || strings.TrimSpace(cd.req.SubagentTitle) != ""
+}
+
+// badge is a small label with words an agent wrote.
+func (cd card) badge(words string, col s.Color, look s.Attr) {
+	ui.Box().Style(look, s.Padding(2, 7), s.Radius(5)).Children(func() { cd.badgeWords(words, col) })
+}
+
+func (cd card) badgeWords(words string, col s.Color) {
+	if md, ok := cd.renderAgentMarkdown(AgentMarkdownOpts{
+		BlockID: cd.blockID, Source: words, Style: AgentMarkdownPreviewStyle, Tone: col, MaxLines: 1,
+	}); ok {
+		md.Style(s.Shrink(1), s.MinWidth(0))
+		return
+	}
+	ui.Text(cleanAgentLabel(words)).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightMedium), s.TextColor(col), s.SingleLine(true))
+}
+
+// touchSize is size, or what a finger needs.
+func touchSize(size float32) float32 {
+	if kit.UsesTouchControls() {
+		return max(size, kit.MinTouchTarget)
+	}
+	return size
 }

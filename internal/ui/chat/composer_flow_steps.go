@@ -1,90 +1,118 @@
 package chat
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-// renderFlowSteps draws under the message box of a new chat what the message
-// starts: the way through the Workflow, and where Auto picked it which one it
-// is, and why. In a chat that makes a Workflow it draws how to begin one.
-func (a *Controller) renderFlowSteps(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView) {
-	var line func()
-	if at, ok := a.flowPlace(blk, pv); ok && pv.Flow.On {
-		offer, ok := a.Host.FlowStart().FlowOffer(tx, at, pv.Flow.Pick)
+// flowSteps draws under the message box of a new chat what the message starts:
+// the way through the Workflow, and where Auto picked it which one it is, and
+// why. In a chat that makes a Workflow it draws how to begin one.
+func (cp chatPane) flowSteps() {
+	pv := cp.Pv
+	writes := func() bool { return AgentHasSendableComposerContent(pv.Draft, pv) }
+	offer, on := live.Two(func() (agentchat.FlowOffer, bool) {
+		at, ok := cp.flowPlace(cp.Blk, pv)
+		if !ok || !pv.Flow.On {
+			return agentchat.FlowOffer{}, false
+		}
+		return cp.Host.FlowStart().FlowOffer(cp.Tx, at, pv.Flow.Pick)
+	})
+	const (
+		nothing = iota
+		picked
+		steps
+		tries
+	)
+	shown := live.Of(func() int {
 		switch {
-		case !ok:
-		case offer.Auto() && AgentHasSendableComposerContent(pv.Draft, pv):
-			line = func() { a.renderFlowFit(c, p, tx, blk, pv, ui.Center) }
-		case len(offer.Steps) > 0:
-			line = func() {
-				flowLine(c, ui.Center).Padding(2, 14).Children(func() { flowSteps(c, p, offer.Steps) })
+		case pv.Talk.About == agentproto.FlowTalkNew && cp.sid() == "" && !writes():
+			if cp.Host.FlowCanvasBeside(cp.Blk) {
+				return nothing // it says them
 			}
+			return tries
+		case !on():
+			return nothing
+		case offer().Auto() && writes():
+			return picked
+		case len(offer().Steps) > 0:
+			return steps
 		}
-	}
-	if pv.Talk.About == agentproto.FlowTalkNew && blk.SessionID == "" && !AgentHasSendableComposerContent(pv.Draft, pv) {
-		line = a.Host.FlowTries(c, p, blk, pv.Talk)
-	}
-	kit.Reveal(c, "composer-flow-steps-"+blk.ID, a.Host.AgentMotionDisabled(c), line)
-}
-
-// renderFlowFit says which Workflow Auto picked for what stands in the message
-// box, with the reason and the way through it. Another one is a press away.
-func (a *Controller) renderFlowFit(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, at ui.Align) {
-	fit := pv.Flow.fit
-	if !AgentHasSendableComposerContent(pv.Draft, pv) {
-		return
-	}
-	quiet := p.Text.Alpha(.55)
-	line := flowLine(c, at)
-	if at == ui.Center {
-		line.Padding(2, 14)
-	}
-	line.Children(func() {
-		if fit.ID == "" {
-			ui.Text(c.Key("picking"), tx.FlowAutoReading()).FontSize(kit.FontLabel).TextColor(quiet).SingleLine()
-			return
-		}
-		ui.Text(c.Key("name"), fit.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		if fit.Why != "" {
-			ui.Text(c.Key("why"), fit.Why).FontSize(kit.FontLabel).TextColor(quiet).MinWidth(0).MaxLines(2).Margin(0, 6, 0, 0)
-		}
-		flowSteps(c, p, fit.Steps)
-		other := ui.ButtonBase(c.Key("other")).Height(kit.TouchReach(c, 20)).Padding(0, 6).Margin(0, 0, 0, 4).Radius(5).Center().Shrink(0).Label(tx.FlowAutoOther()).KeepFocus()
-		if other.Pressed() || kit.TouchHover(c, other) {
-			other.Background(p.Text.Alpha(.06))
-		}
-		other.Children(func() {
-			ui.Text(c, tx.FlowAutoOther()).FontSize(kit.FontLabel).TextColor(quiet).SingleLine()
-		})
-		kit.BindTouchClick(c, other, func() {
-			if at, ok := a.flowPlace(blk, pv); ok {
-				a.openFlowMenu(c, tx, at, pv, fit.FlowPick)
+		return nothing
+	})
+	kit.Reveal("composer-flow-steps-"+cp.Blk.ID, kit.MotionContextDisabled(), func() bool { return shown() != nothing }, func() {
+		live.From(shown, func(what int) {
+			switch what {
+			case picked:
+				cp.flowFit(s.Center)
+			case steps:
+				flowLine(s.Center).Style(s.Padding(2, 14)).Children(func() { live.From(func() []agentchat.FlowStep { return offer().Steps }, cp.flowWay) })
+			case tries:
+				live.From(func() agentproto.FlowTalk { return pv.Talk }, func(talk agentproto.FlowTalk) { cp.Host.RenderFlowTries(cp.P, cp.Blk, talk) })
 			}
 		})
 	})
 }
 
-func flowLine(c *ui.Context, at ui.Align) ui.Element {
-	return ui.Row(c.Key("flow-line")).FillWidth().Wrap().Gap(7).AlignItems(ui.Center).Justify(at)
+// flowFit says which Workflow Auto picked for what stands in the message box,
+// with the reason and the way through it. Another one is a press away.
+func (cp chatPane) flowFit(at s.Alignment) {
+	p, tx, pv := cp.P, cp.Tx, cp.Pv
+	quiet := p.Text.Alpha(.55)
+	live.Show(func() bool { return AgentHasSendableComposerContent(pv.Draft, pv) }, func() {
+		line := flowLine(at)
+		if at == s.Center {
+			line.Style(s.Padding(2, 14))
+		}
+		line.Children(func() {
+			live.From(func() agentchat.FlowFit { return pv.Flow.fit }, func(fit agentchat.FlowFit) {
+				if fit.ID == "" {
+					ui.Text(tx.FlowAutoReading()).Style(s.FontSize(kit.FontLabel), s.TextColor(quiet), s.SingleLine(true))
+					return
+				}
+				ui.Text(fit.Name).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text), s.SingleLine(true))
+				if fit.Why != "" {
+					ui.Text(fit.Why).Style(s.FontSize(kit.FontLabel), s.TextColor(quiet), s.MinWidth(0), s.MaxLines(2), s.MarginRight(6))
+				}
+				cp.flowWay(fit.Steps)
+				other := ui.ButtonBase().Key("other").Label(tx.FlowAutoOther()).KeepFocus().Style(s.Height(kit.TouchReach(20)), s.PaddingX(6), s.MarginLeft(4), s.Radius(5), s.NoShrink(true),
+					kit.Hovered(s.Background(p.Text.Alpha(.06))), s.Pressed(s.Background(p.Text.Alpha(.06))))
+				other.Children(func() {
+					ui.Text(tx.FlowAutoOther()).Style(s.FontSize(kit.FontLabel), s.TextColor(quiet), s.SingleLine(true))
+				})
+				kit.BindTouchClick(other, func() {
+					if at, ok := cp.flowPlace(cp.Blk, pv); ok {
+						cp.openFlowMenu(tx, at, pv, fit.FlowPick)
+					}
+				})
+			})
+		})
+	})
 }
 
-// flowSteps are the names of steps with a line between them. Those in which the
+func flowLine(at s.Alignment) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(7), s.Justify(at))
+}
+
+// flowWay are the names of steps with a line between them. Those in which the
 // user decides stand out.
-func flowSteps(c *ui.Context, p kit.Palette, steps []agentchat.FlowStep) {
-	for i, s := range steps {
-		ui.Row(c.Key(i)).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
+func (cp chatPane) flowWay(steps []agentchat.FlowStep) {
+	p := cp.P
+	for i, step := range steps {
+		ui.Row().Style(s.Gap(7), s.NoShrink(true)).Children(func() {
 			if i > 0 {
-				ui.Box(c).Size(14, 1).Background(p.Text.Alpha(.18)).Shrink(0)
+				ui.Box().Style(s.Width(14), s.Height(1), s.Background(p.Text.Alpha(.18)), s.NoShrink(true))
 			}
 			tone := p.Text.Alpha(.55)
-			if s.Yours {
+			if step.Yours {
 				tone = p.Accent
 			}
-			ui.Text(c, s.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
+			ui.Text(step.Name).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tone), s.SingleLine(true))
 		})
 	}
 }

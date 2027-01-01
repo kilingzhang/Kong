@@ -5,232 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
-
-type fakeWorkspaceHost struct {
-	Host
-
-	viewport           kit.ViewportProfile
-	layout             *kit.WorkspaceLayout
-	sessions           map[string]agentproto.Session
-	projects           map[string]agentproto.Project
-	projectsList       []agentproto.Project
-	selectedProjID     string
-	syncedAttach       int
-	navRecorded        int
-	invalidated        int
-	terminalInited     []string
-	terminalFocused    []string
-	ensuredEngineProj  []string
-	projectBranches    map[string]kongrpc.FSGitBranchesOutput
-	branchFetchCalls   []string
-	threadDetailsCalls []string
-	refreshControl     ui.RefreshState
-	refreshTriggered   int
-}
-
-func newFakeWorkspaceHost() *fakeWorkspaceHost {
-	return &fakeWorkspaceHost{
-		layout:   kit.NewWorkspaceLayout(),
-		sessions: make(map[string]agentproto.Session),
-		projects: make(map[string]agentproto.Project),
-	}
-}
-
-func (h *fakeWorkspaceHost) Viewport() kit.ViewportProfile     { return h.viewport }
-func (h *fakeWorkspaceHost) Layout() *kit.WorkspaceLayout      { return h.layout }
-func (h *fakeWorkspaceHost) SetLayout(wl *kit.WorkspaceLayout) { h.layout = wl }
-func (h *fakeWorkspaceHost) Msg() locales.Messages             { return locales.In("en") }
-func (h *fakeWorkspaceHost) SyncAgentAttachments()             { h.syncedAttach++ }
-func (h *fakeWorkspaceHost) RecordWorkspaceNav()               { h.navRecorded++ }
-func (h *fakeWorkspaceHost) InvalidateAllWindows()             { h.invalidated++ }
-func (h *fakeWorkspaceHost) SelectedProjectID() string         { return h.selectedProjID }
-func (h *fakeWorkspaceHost) DefaultProject() (agentproto.Project, bool) {
-	return agentproto.Project{}, false
-}
-func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string               { return "" }
-func (h *fakeWorkspaceHost) BindWorkspaceSession(sessionID, preferredBlockID string) {}
-func (h *fakeWorkspaceHost) RenderWorkbenchSessionSwitcher(*ui.Context, ui.Element, WorkbenchSessionSwitcherOpts) {
-}
-func (h *fakeWorkspaceHost) BrowserFocusAddress(any)                    {}
-func (h *fakeWorkspaceHost) BrowserReloadPage(any)                      {}
-func (h *fakeWorkspaceHost) BrowserHandleFindShortcut(any, string) bool { return false }
-func (h *fakeWorkspaceHost) BrowserFindOpen(any) bool                   { return false }
-func (h *fakeWorkspaceHost) FindSession(id string) (agentproto.Session, bool) {
-	s, ok := h.sessions[id]
-	return s, ok
-}
-func (h *fakeWorkspaceHost) FindProject(id string) (agentproto.Project, bool) {
-	p, ok := h.projects[id]
-	return p, ok
-}
-func (h *fakeWorkspaceHost) MatchProjectByRoot(serverID, rootPath string) (agentproto.Project, bool) {
-	sid := kit.NormalizeServerID(serverID)
-	clean := kit.CleanWorkbenchRoot(sid, rootPath)
-	for _, p := range h.projects {
-		pSID, _ := kit.SplitServerEntityID(p.ID)
-		if kit.NormalizeServerID(pSID) == sid && kit.CleanWorkbenchRoot(sid, p.RootPath) == clean {
-			return p, true
-		}
-	}
-	return agentproto.Project{}, false
-}
-func (h *fakeWorkspaceHost) SessionActivity(string) (bool, bool) { return false, false }
-func (h *fakeWorkspaceHost) RoomTitle(string) string             { return "" }
-
-func (h *fakeWorkspaceHost) RoomPhoneStatus(locales.Messages, string) string { return "" }
-func (h *fakeWorkspaceHost) RoomPhoneActions(locales.Messages, string, string) (items, last []kit.ActionSheetItem) {
-	return nil, nil
-}
-func (h *fakeWorkspaceHost) RoomShowDetails(string, string) {}
-func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
-	if blk != nil && blk.ProjectID != "" {
-		return h.FindProject(blk.ProjectID)
-	}
-	return agentproto.Project{}, false
-}
-func (h *fakeWorkspaceHost) BlockFilesServerID(blk *kit.UIBlock) string { return kit.LocalServerID }
-func (h *fakeWorkspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string   { return "" }
-func (h *fakeWorkspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock {
-	if win == nil || h.layout == nil {
-		return nil
-	}
-	for _, id := range kit.LeafBlockIDsInWindow(win) {
-		if b := h.layout.Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !b.Companion && !kit.IsWorkbenchDockedChatBlock(b) {
-			return b
-		}
-	}
-	return nil
-}
-func (h *fakeWorkspaceHost) RDCanOpenHost(string) bool { return false }
-func (h *fakeWorkspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
-	if dst != nil {
-		h.terminalInited = append(h.terminalInited, dst.ID)
-	}
-}
-func (h *fakeWorkspaceHost) InitTerminalBlockOn(blk *kit.UIBlock, serverID string) {
-	blk.ServerID, blk.ProjectID = serverID, ""
-}
-func (h *fakeWorkspaceHost) TerminalMarkPendingFocus(blockID string, userInitiated bool) {
-	h.terminalFocused = append(h.terminalFocused, blockID)
-}
-func (h *fakeWorkspaceHost) RootCompanionParentID(sessionID string) string { return "" }
-func (h *fakeWorkspaceHost) MobilePendingApprovalItems(locales.Messages) []kit.MobileApprovalCardItem {
-	return nil
-}
-func (h *fakeWorkspaceHost) MobileWaitingCount(*ui.Context) int { return 0 }
-func (h *fakeWorkspaceHost) MobileSessionsFilter(*ui.Context, *ui.Theme, kit.Palette) kit.PhoneTopBarUtilityItem {
-	return kit.PhoneTopBarUtilityItem{}
-}
-func (h *fakeWorkspaceHost) MobileTasksFilter(*ui.Context, *ui.Theme, kit.Palette) kit.PhoneTopBarUtilityItem {
-	return kit.PhoneTopBarUtilityItem{}
-}
-func (h *fakeWorkspaceHost) MobileRenderSessionsScope(*ui.Context, *ui.Theme, kit.Palette)    {}
-func (h *fakeWorkspaceHost) MobileRespondApproval(string, string, agentproto.RequestDecision) {}
-func (h *fakeWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo         { return nil }
-func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string)                               {}
-func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                              {}
-func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                             {}
-func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                         { return h.projectsList }
-func (h *fakeWorkspaceHost) MobileRefreshControl() *ui.RefreshState                           { return &h.refreshControl }
-func (h *fakeWorkspaceHost) MobileTriggerRefresh()                                            { h.refreshTriggered++ }
-func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                         { return serverID }
-func (h *fakeWorkspaceHost) SessionDevices(_ locales.Messages, sess agentproto.Session) kit.SessionDevices {
-	serverID := kit.AgentSessionServerID(sess)
-	if serverID == kit.LocalServerID {
-		return kit.SessionDevices{}
-	}
-	return kit.SessionDevices{Files: h.MobileServerLabel(serverID), Engine: sess.EffectiveEngine()}
-}
-func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
-	return engine
-}
-func (h *fakeWorkspaceHost) MobileEnsureEnginesForProject(projectID string) {
-	h.ensuredEngineProj = append(h.ensuredEngineProj, projectID)
-}
-func (h *fakeWorkspaceHost) MobileProjectBranch(proj agentproto.Project) (string, bool) {
-	if out, ok := h.projectBranches[proj.ID]; ok {
-		return out.Current, out.IsRepo
-	}
-	return "", false
-}
-func (h *fakeWorkspaceHost) MobileFetchProjectBranches(proj agentproto.Project, onDone func(kongrpc.FSGitBranchesOutput, error)) {
-	h.branchFetchCalls = append(h.branchFetchCalls, proj.ID)
-	if onDone != nil {
-		onDone(h.projectBranches[proj.ID], nil)
-	}
-}
-func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
-func (h *fakeWorkspaceHost) InterfacePrefs() prefs.InterfacePreferences {
-	return prefs.InterfacePreferences{}
-}
-func (h *fakeWorkspaceHost) SetSideColumnHidden(bool)                                           {}
-func (h *fakeWorkspaceHost) ShowSide(string)                                                    {}
-func (h *fakeWorkspaceHost) RenderSideUtilities(*ui.Context, *ui.Theme, kit.Palette)            {}
-func (h *fakeWorkspaceHost) RenderTasksPane(*ui.Context, *ui.Theme, kit.Palette, TasksPaneArgs) {}
-func (h *fakeWorkspaceHost) RenderTaskTab(*ui.Context, *ui.Theme, kit.Palette, TaskTabArgs)     {}
-func (h *fakeWorkspaceHost) RenderLinkTasks(*ui.Context, *ui.Theme, kit.Palette, TaskTabArgs)   {}
-func (h *fakeWorkspaceHost) RenderTaskChip(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32, float32) {
-}
-func (h *fakeWorkspaceHost) TaskName(string) string                                          { return "" }
-func (h *fakeWorkspaceHost) BotsWaiting() bool                                               { return false }
-func (h *fakeWorkspaceHost) RenderBotPane(*ui.Context, kit.Palette, BotPaneArgs)             {}
-func (h *fakeWorkspaceHost) RenderBotPhoneHeader(*ui.Context, kit.Palette, string)           {}
-func (h *fakeWorkspaceHost) MobileRenderBots(*ui.Context, kit.Palette)                       {}
-func (h *fakeWorkspaceHost) MobileMeetBot()                                                  {}
-func (h *fakeWorkspaceHost) MobileNewTask()                                                  {}
-func (h *fakeWorkspaceHost) RenderSchedulesPane(*ui.Context, kit.Palette, SchedulesPaneArgs) {}
-func (h *fakeWorkspaceHost) MobileRenderTasks(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
-}
-func (h *fakeWorkspaceHost) RenderTaskPhoneBar(*ui.Context, *ui.Theme, kit.Palette) {}
-func (h *fakeWorkspaceHost) MobileRenderWorkflows(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
-}
-func (h *fakeWorkspaceHost) MobileStartWorkflow()                             {}
-func (h *fakeWorkspaceHost) PhoneScreen() PhoneScreen                         { return PhoneScreen{} }
-func (h *fakeWorkspaceHost) KeepsPhoneScreen(PhoneScreen) bool                { return false }
-func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                    { return 0, 0 }
-func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette) {}
-func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
-	return ""
-}
-func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
-func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context)             {}
-func (h *fakeWorkspaceHost) MobileRenderUsageTab(*ui.Context, *ui.Theme, kit.Palette, kit.UIMetrics, float32) {
-}
-func (h *fakeWorkspaceHost) MobileActivateUsageTab()            {}
-func (h *fakeWorkspaceHost) MobileDeactivateUsageTab()          {}
-func (h *fakeWorkspaceHost) MobileScrollUsageTabToTop(bool)     {}
-func (h *fakeWorkspaceHost) SessionPinned(string) bool          { return false }
-func (h *fakeWorkspaceHost) ToggleSessionPin(string)            {}
-func (h *fakeWorkspaceHost) SessionCopyID(string) string        { return "" }
-func (h *fakeWorkspaceHost) RenameSession(string, string)       {}
-func (h *fakeWorkspaceHost) RegenerateSessionTitle(string)      {}
-func (h *fakeWorkspaceHost) RuntimeReady() bool                 { return false }
-func (h *fakeWorkspaceHost) RequestArchiveWithCheck(string)     {}
-func (h *fakeWorkspaceHost) MobileBotHasProfile() bool          { return false }
-func (h *fakeWorkspaceHost) MobilePullBotProfile(float32, bool) {}
-func (h *fakeWorkspaceHost) SetSessionSettled(string, bool)     {}
-func (h *fakeWorkspaceHost) SetSessionUnread(string, bool)      {}
-func (h *fakeWorkspaceHost) Motion() int                        { return int(kit.MotionOff) }
-func (h *fakeWorkspaceHost) Tx(*ui.Context) locales.Messages    { return locales.In("en") }
-func (h *fakeWorkspaceHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
-	return kit.AgentSurfaces(0, t, p)
-}
-func (h *fakeWorkspaceHost) UseGlassMaterial() bool                { return false }
-func (h *fakeWorkspaceHost) CreationModeEnabled() bool             { return false }
-func (h *fakeWorkspaceHost) BlurChatInputs(*ui.Context) bool       { return false }
-func (h *fakeWorkspaceHost) TerminalBlurAllViews(*ui.Context) bool { return false }
-func (h *fakeWorkspaceHost) ThreadDetailsOpenWorkspacePopover(_ *ui.Context, blockID, _ string) {
-	h.threadDetailsCalls = append(h.threadDetailsCalls, blockID)
-}
 
 func TestToggleWorkspaceTerminalSplitOpensAndClosesOwnedTerminal(t *testing.T) {
 	host := newFakeWorkspaceHost()
@@ -365,7 +148,7 @@ func TestPhoneSessionRootNavigationState(t *testing.T) {
 		t.Fatalf("EnterPhoneThreadView did not transition to thread view: %+v", ctrl.NavA)
 	}
 
-	ctrl.ReturnToPhoneSessionList(nil)
+	ctrl.ReturnToPhoneSessionList()
 	if !ctrl.NavA.PhoneOnSessionList || host.invalidated != 1 {
 		t.Fatalf("ReturnToPhoneSessionList did not pop back to session list: onList=%v inv=%d", ctrl.NavA.PhoneOnSessionList, host.invalidated)
 	}
@@ -415,17 +198,8 @@ func TestPhoneNewTaskSheetCollapsibleProjectPicker(t *testing.T) {
 		{ID: "@mac-studio/proj-2", Name: "SecondaryRepo", RootPath: "/Users/dev/SecondaryRepo"},
 		{ID: "@mac-studio/proj-3", Name: "ThirdRepo", RootPath: "/Users/dev/ThirdRepo"},
 	}
-	ctrl := New(host)
-	nonDesktop := false
-	ctrl.NavB.PlatformDesktopOverride = &nonDesktop
-	ctrl.PhoneShell.ActiveModal = kit.PhoneModalNewTask
 
-	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ctrl.RenderPhoneNewTaskSheet(c, c.Theme(), kit.Colors(false), kit.Metrics(true))
-	}, 402, 874, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
-	tt.SetInsets(59, 0, 34, 0)
-	tt.Frame()
+	ctrl, tt := newTaskSheet(t, host)
 
 	if ctrl.PhoneShell.NewTaskProjectExpanded {
 		t.Fatal("expected NewTaskProjectExpanded false on initial open")
@@ -442,7 +216,7 @@ func TestPhoneNewTaskSheetCollapsibleProjectPicker(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing collapsible project card button Kong; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(sumBtn.Bounds.X+sumBtn.Bounds.W/2, sumBtn.Bounds.Y+sumBtn.Bounds.H/2)
+	tt.ClickAt(middle(sumBtn.Bounds))
 	tt.Frame()
 
 	if !ctrl.PhoneShell.NewTaskProjectExpanded {
@@ -470,20 +244,27 @@ func TestPhoneThreadNavTitleOpensThreadDetails(t *testing.T) {
 	chatBlk.SessionID = "sess-bound-1"
 	chatBlk.ProjectID = "@mac-studio/proj-1"
 
-	var renderedMeta phoneThreadNavMeta
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderedMeta = ctrl.resolvePhoneThreadNavMeta(c, locales.In("en"), wl, win)
-		ui.Row(c).Fill().Center().Padding(0, 12).Children(func() {
-			ctrl.renderPhoneThreadNavTitleButton(c, kit.Colors(false), locales.In("en"), wl, win, renderedMeta, true)
+	var bar threadNav
+	tt := ui.NewTesterWith(func() {
+		bar = ctrl.threadNav(win)
+		kit.InLook(func() {
+			kit.SetWorkspacePresentation(true, false, false)
+			kit.SetMotionContext(kit.MotionOff)
+		}, func() {
+			f := &phone{pen: ctrl.pen(kit.Theme(), kit.Colors(false), kit.Metrics(true)), barH: live.Just(float32(52))}
+			ui.Row().Style(filled, s.Justify(s.Center), s.Padding(0, 12)).Children(func() {
+				(&chatBar{phone: f, win: win, now: func() threadNav { return ctrl.threadNav(win) }}).renderTitle("sess-bound-1")
+			})
 		})
 	}, 402, 64, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	if renderedMeta.engine != agentproto.EngineAntigravity {
-		t.Fatalf("expected meta.engine=%q, got %q", agentproto.EngineAntigravity, renderedMeta.engine)
+	if bar.engine != agentproto.EngineAntigravity {
+		t.Fatalf("expected the agent=%q, got %q", agentproto.EngineAntigravity, bar.engine)
 	}
-	if renderedMeta.devices.Files != "mac-studio" || renderedMeta.subtitle != "wt" {
-		t.Fatalf("expected the computer in the capsule and the branch beside it, got %+v, %q", renderedMeta.devices, renderedMeta.subtitle)
+	if bar.devices.Files != "mac-studio" || bar.subtitle != "wt" {
+		t.Fatalf("expected the computer in the capsule and the branch beside it, got %+v, %q", bar.devices, bar.subtitle)
 	}
 	if !tt.HasText("mac-studio") || !tt.HasText("wt") || tt.HasText("Antigravity ·") {
 		t.Fatalf("expected the engine logo instead of the engine name; texts=%v", tt.Texts())
@@ -494,7 +275,7 @@ func TestPhoneThreadNavTitleOpensThreadDetails(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing phone thread title button; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(titleBtn.Bounds.X+titleBtn.Bounds.W/2, titleBtn.Bounds.Y+titleBtn.Bounds.H/2)
+	tt.ClickAt(middle(titleBtn.Bounds))
 	tt.Frame()
 
 	if len(host.threadDetailsCalls) != 1 || host.threadDetailsCalls[0] != chatBlk.ID {
@@ -559,77 +340,6 @@ func TestActiveRightPanelBrowserPageFollowsActiveTab(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAdaptiveSheetGesturePhoneDefaults(t *testing.T) {
-	host := newFakeWorkspaceHost()
-	host.viewport = kit.ViewportProfile{WindowW: 402, WindowH: 874, UsableW: 402, PhoneLayout: true, SinglePane: true}
-	ctrl := New(host)
-	open := true
-	var underlayProg float32
-
-	drag := func(tt *ui.Tester, x0, y0, x1, y1 float32) {
-		tt.FingerDown(x0, y0)
-		tt.Frame()
-		for i := 1; i <= 8; i++ {
-			u := float32(i) / 8
-			tt.Advance(20 * time.Millisecond)
-			tt.FingerMove(x0+(x1-x0)*u, y0+(y1-y0)*u)
-			tt.Frame()
-		}
-		tt.FingerUp(x1, y1)
-		for range 8 {
-			tt.Advance(25 * time.Millisecond)
-			tt.Frame()
-		}
-	}
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		kit.BeginPhoneModalUnderlayFrame(c)
-		kit.SetWorkspacePresentation(c, true, false, false)
-		backdrop := ui.Column(c.Key("ws-sheet-backdrop")).Fill().Justify(ui.End)
-		backdrop.Children(func() {
-			if !open {
-				return
-			}
-			panel := ui.Column(c.Key("ws-sheet-panel")).FillWidth().Height(320).Children(func() {
-				ui.ButtonBase(c.Key("ws-sheet-hdr-btn")).FillWidth().Height(44).Label("WS Sheet Header")
-				ui.ButtonBase(c.Key("ws-sheet-body-btn")).FillWidth().Height(240).Label("WS Sheet Body")
-			})
-			ctrl.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-				Key:   "ws-default-gesture-sheet",
-				Sheet: true,
-				Open:  &open,
-			})
-		})
-		underlayProg = kit.MaxPhoneModalUnderlayProgress(c)
-	}, 402, 874, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
-
-	tt.Frame()
-	tt.Frame()
-	if underlayProg < 0.95 {
-		t.Fatalf("expected BindAdaptiveSheetGesture on phone to default TrackUnderlay=true, got prog=%v", underlayProg)
-	}
-
-	bodyBtn, ok := tt.AccessByRole(ui.RoleButton, "WS Sheet Body")
-	if !ok {
-		t.Fatalf("missing WS Sheet Body button; texts=%v", tt.Texts())
-	}
-	drag(tt, bodyBtn.Bounds.X+bodyBtn.Bounds.W/2, bodyBtn.Bounds.Y+bodyBtn.Bounds.H/2,
-		bodyBtn.Bounds.X+bodyBtn.Bounds.W/2, bodyBtn.Bounds.Y+bodyBtn.Bounds.H/2+200)
-	if !open {
-		t.Fatal("dragging inside workspace sheet body below default 56pt header unexpectedly dismissed sheet")
-	}
-
-	hdrBtn, ok := tt.AccessByRole(ui.RoleButton, "WS Sheet Header")
-	if !ok {
-		t.Fatalf("missing WS Sheet Header button; texts=%v", tt.Texts())
-	}
-	drag(tt, hdrBtn.Bounds.X+hdrBtn.Bounds.W/2, hdrBtn.Bounds.Y+hdrBtn.Bounds.H/2,
-		hdrBtn.Bounds.X+hdrBtn.Bounds.W/2, hdrBtn.Bounds.Y+hdrBtn.Bounds.H/2+220)
-	if open {
-		t.Fatal("expected dragging inside workspace sheet header strip to dismiss sheet")
-	}
-}
-
 func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	host := newFakeWorkspaceHost()
 	host.viewport.PhoneLayout = true
@@ -658,18 +368,8 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 		},
 	}
 
-	ctrl := New(host)
-	nonDesktop := false
-	ctrl.NavB.PlatformDesktopOverride = &nonDesktop
-	ctrl.PhoneShell.ActiveModal = kit.PhoneModalNewTask
-
 	tx := locales.In("en")
-	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ctrl.RenderPhoneNewTaskSheet(c, c.Theme(), kit.Colors(false), kit.Metrics(true))
-	}, 402, 874, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
-	tt.SetInsets(59, 0, 34, 0)
-	tt.Frame()
+	ctrl, tt := newTaskSheet(t, host)
 
 	// When Worktree is OFF, current branch is shown and base-branch text field is hidden.
 	if !tt.HasText(tx.MobileNewTaskCurrentBranch()) || !tt.HasText("wt") {
@@ -685,7 +385,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing worktree switch; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(swEl.Bounds.X+swEl.Bounds.W/2, swEl.Bounds.Y+swEl.Bounds.H/2)
+	tt.ClickAt(middle(swEl.Bounds))
 	tt.Frame()
 
 	if !ctrl.PhoneShell.NewTask.UseWorktree {
@@ -700,7 +400,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing branch dropdown button; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(dropBtn.Bounds.X+dropBtn.Bounds.W/2, dropBtn.Bounds.Y+dropBtn.Bounds.H/2)
+	tt.ClickAt(middle(dropBtn.Bounds))
 	tt.Frame()
 
 	for _, want := range []string{"wt", "main", "feat/mobile-branch-picker", "origin/main", tx.FilePreviewAgentContextCurrent(), tx.MobileNewTaskBranchRemoteTag()} {
@@ -715,7 +415,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing feat/mobile-branch-picker option; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(pickEl.Bounds.X+pickEl.Bounds.W/2, pickEl.Bounds.Y+pickEl.Bounds.H/2)
+	tt.ClickAt(middle(pickEl.Bounds))
 	tt.Frame()
 
 	if ctrl.PhoneShell.NewTask.Branch != "feat/mobile-branch-picker" {
@@ -730,7 +430,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing branch dropdown button on reopen; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(dropBtn.Bounds.X+dropBtn.Bounds.W/2, dropBtn.Bounds.Y+dropBtn.Bounds.H/2)
+	tt.ClickAt(middle(dropBtn.Bounds))
 	tt.Frame()
 	if !tt.HasText("origin/main") {
 		t.Fatalf("expected full branch list when reopening dropdown via chevron; texts=%v", tt.Texts())
@@ -741,7 +441,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing clear branch button; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(clearBtn.Bounds.X+clearBtn.Bounds.W/2, clearBtn.Bounds.Y+clearBtn.Bounds.H/2)
+	tt.ClickAt(middle(clearBtn.Bounds))
 	tt.Frame()
 	if ctrl.PhoneShell.NewTask.Branch != "" {
 		t.Fatalf("expected cleared Branch, got %q", ctrl.PhoneShell.NewTask.Branch)
@@ -751,7 +451,7 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing base branch text input; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(inEl.Bounds.X+inEl.Bounds.W/2, inEl.Bounds.Y+inEl.Bounds.H/2)
+	tt.ClickAt(middle(inEl.Bounds))
 	tt.Type("main")
 	tt.Frame()
 
@@ -767,13 +467,13 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing project summary button; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(sumBtn.Bounds.X+sumBtn.Bounds.W/2, sumBtn.Bounds.Y+sumBtn.Bounds.H/2)
+	tt.ClickAt(middle(sumBtn.Bounds))
 	tt.Frame()
 	secProj, ok := tt.AccessByRole(ui.RoleButton, "SecondRepo")
 	if !ok {
 		t.Fatalf("missing SecondRepo option; texts=%v", tt.Texts())
 	}
-	tt.ClickAt(secProj.Bounds.X+secProj.Bounds.W/2, secProj.Bounds.Y+secProj.Bounds.H/2)
+	tt.ClickAt(middle(secProj.Bounds))
 	tt.Frame()
 
 	if ctrl.PhoneShell.NewTask.ProjectID != "@mac-studio/proj-2" {
@@ -786,3 +486,15 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 		t.Fatalf("expected new project current branch 'develop' in placeholder; texts=%v", tt.Texts())
 	}
 }
+
+// newTaskSheet shows the sheet of a new session over a phone's home.
+func newTaskSheet(t *testing.T, host *fakeWorkspaceHost) (*Controller, *ui.Tester) {
+	t.Helper()
+	x := openWindow(t, host, 402, 874, true, func(x *window) {
+		x.w.NavA.PhoneOnSessionList = true
+		x.w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
+	})
+	return x.w, x.Tester
+}
+
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }

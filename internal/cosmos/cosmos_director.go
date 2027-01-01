@@ -1,6 +1,7 @@
 package cosmos
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"time"
@@ -54,10 +55,19 @@ const (
 
 // stir keeps the sky moving, or wakes it, because the user did something.
 func (st *DirectorState) stir(now time.Time) {
-	st.stirredAt = now
-	if st.resting {
-		st.resting, st.lastTick = false, now
+	if st.wake(now) {
+		st.woken.Update(func(n uint64) uint64 { return n + 1 })
 	}
+}
+
+// wake has the sky go on from where it rests, and reports whether it did rest.
+func (st *DirectorState) wake(now time.Time) bool {
+	st.stirredAt = now
+	if !st.resting {
+		return false
+	}
+	st.resting, st.lastTick = false, now
+	return true
 }
 
 // settle moves the pace by dt seconds towards rest or full speed, and
@@ -369,6 +379,17 @@ type DrawOpts struct {
 	Paused bool
 }
 
+// Show draws the sky behind what el holds, again as the user wakes it and as
+// what opts tells changes.
+func Show(el ui.Element, p Palette, st *DirectorState, opts func() DrawOpts) {
+	el.Draw(func(pt *ui.Painter, box ui.Rect) { Draw(pt, box, p, st, ui.Untrack(opts)) })
+	type now struct {
+		opts  DrawOpts
+		woken uint64
+	}
+	ui.Watch(func() now { return now{opts(), st.woken.Get()} }, func(_, _ now) { el.Repaint() })
+}
+
 // Draw renders the interactive empty-session cosmos scene.
 func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts) {
 	if box.W < 120 || box.H < 120 {
@@ -396,7 +417,7 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 	} else if st.paused {
 		st.paused = false
 		st.lastTick = now
-		st.stir(now)
+		st.wake(now)
 	} else if st.resting {
 		now = st.lastTick
 	} else {
@@ -415,13 +436,13 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 	}
 	if o.Paused || st.resting {
 		// No frames until the window is active again or the user does
-		// something here; both rebuild the pane.
+		// something here (Show).
 	} else if st.hasActiveInteractiveMotion(now) {
 		pt.AnimationFrame()
 	} else if o.Mobile {
-		pt.After(66 * time.Millisecond)
+		pt.RepaintAfter(66 * time.Millisecond)
 	} else {
-		pt.After(33 * time.Millisecond)
+		pt.RepaintAfter(33 * time.Millisecond)
 	}
 	ramp := makeCosmosColorRamp(p)
 
@@ -518,7 +539,7 @@ func drawCosmosHD2DNebulaBloom(pt *ui.Painter, box ui.Rect, p Palette) {
 	}
 	spots := [2]struct {
 		fx, fy, mul float32
-		col         ui.Color
+		col         style.Color
 	}{
 		{goldenInv, goldenFourth, 0.30, tertiary},
 		{goldenMinor, goldenThird, 0.28, secondary},

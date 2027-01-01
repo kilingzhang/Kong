@@ -6,11 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -195,8 +198,6 @@ func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, time
 			}
 		}
 	}
-	s.host.InvalidateAllWindows()
-
 	s.FanOutDeviceMutationTimeout(sids, timeout, func(ctx context.Context, sid string) error {
 		if sid == kit.LocalServerID {
 			s.RunOnCodexBinaryMain(runLocal)
@@ -357,118 +358,108 @@ func (s *Controller) ResetRemoteRuntimePolicies(serverID string) {
 	})
 }
 
-// --- Remote Device View for Devices ---
-
-// RenderRemoteNodeSharedDesktopSubpage renders remote host screen-sharing permissions
-// and unlock controls for a non-ingress peer node.
-func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
-	tx := s.host.Tx(c)
-	rhText := func(key string) string {
-		return locales.Catalog.Format(s.host.EffectiveLocale(c), "remoteHost"+key, nil)
-	}
-
-	st := s.RemoteDeviceSettings(serverID)
-	gw := s.host.GWMgr()
-	var connected bool
-	if gw != nil {
+// RenderRemoteNodeSharedDesktopSubpage shows how another computer shares its
+// screen, and changes what can be changed from here.
+func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(p kit.Palette, card style.Color, serverID string) {
+	tx, locale := s.host.Tx(), s.host.EffectiveLocale()
+	text := func(key string) string { return locales.Catalog.Format(locale, "remoteHost"+key, nil) }
+	device := func() *RemoteDeviceSettingsState { return s.RemoteDeviceSettings(serverID) }
+	shares := live.Memo(func() kongproto.RemoteHostStatus { return device().RemoteHost })
+	connected := live.Of(func() bool {
+		gw := s.host.GWMgr()
+		if gw == nil {
+			return false
+		}
 		conn, _ := gw.RemoteConnSnapshot(serverID)
-		connected = conn.Connected
-	}
-	if connected {
-		s.RefreshRemoteDeviceHostStatusAsync(serverID, false)
-	}
-	disabled := !connected || st.FormState.Busy
-	devLabel := s.SettingsTargetLabel(tx, serverID)
-	// Auto-unlock and the approvals the footnote explains exist on a Mac only.
-	isWindowsHost := strings.EqualFold(strings.TrimSpace(st.RemoteHost.Platform), "windows")
+		return conn.Connected
+	})
+	live.Ask(connected, func(bool) { s.RefreshRemoteDeviceHostStatusAsync(serverID, false) })
+	off := live.Of(func() bool { return !connected() || device().FormState.Busy || device().RemoteHostBusy })
+	// Unlocking by itself and the approvals the footnote explains exist on a Mac only.
+	mac := live.Of(func() bool { return !strings.EqualFold(strings.TrimSpace(device().RemoteHost.Platform), "windows") })
+	onlyThere := live.Of(func() string { return tx.SettingsTargetLocalMacOnly(s.SettingsTargetLabel(tx, serverID)) })
 
-	kit.SettingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
-	kit.SettingsCard(c, card, func() {
-		permRow := func(perm string, state kongproto.RemoteHostPermissionState) {
-			title := rhText("ScreenRecording")
-			if perm == string(kongproto.RemoteHostPermissionAccessibility) {
-				title = rhText("Accessibility")
-			}
-			detail := rhText("NotGranted")
-			switch state {
+	permission := func(title string, state func(kongproto.RemoteHostStatus) kongproto.RemoteHostPermissionState) {
+		at := func() kongproto.RemoteHostPermissionState { return state(shares()) }
+		kit.SettingsRow(p, title, func() string {
+			switch at() {
 			case kongproto.RemoteHostPermissionGranted:
-				detail = rhText("Granted")
+				return text("Granted")
 			case kongproto.RemoteHostPermissionDenied:
-				detail = rhText("Denied")
+				return text("Denied")
 			case kongproto.RemoteHostPermissionUnsupported:
-				detail = rhText("Unsupported")
+				return text("Unsupported")
 			}
-			kit.SettingsRow(c, p, title, detail, func() {
-				if state != kongproto.RemoteHostPermissionGranted {
-					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(kit.FontLabel).TextColor(p.Muted)
-				}
+			return text("NotGranted")
+		}, func() {
+			ui.Show(func() bool { return at() != kongproto.RemoteHostPermissionGranted }, func() {
+				ui.Text(onlyThere).Style(style.FontSize(kit.FontLabel), style.TextColor(p.Muted))
 			})
-		}
-		permRow(string(kongproto.RemoteHostPermissionScreenRecording), st.RemoteHost.ScreenRecording)
-		kit.SettingsRule(c, p)
-		permRow(string(kongproto.RemoteHostPermissionAccessibility), st.RemoteHost.Accessibility)
-		kit.SettingsRule(c, p)
-		shareDetail := rhText("NotSharing")
-		if st.RemoteHost.ActiveSessions > 0 {
-			shareDetail = rhText("Sharing")
-		}
-		kit.SettingsRow(c, p, rhText("Sharing"), shareDetail, func() {
-			kit.SettingsDangerButton(c, "remote-rh-stop-all-"+serverID, p, rhText("StopSharing")).
-				Disabled(disabled || st.RemoteHostBusy || st.RemoteHost.ActiveSessions == 0).
+		})
+	}
+	unlock := func(key, title string, detail func() string, on func(kongproto.RemoteHostStatus) bool, change func(on *bool) kongproto.RemoteHostUnlockConfig) ui.Element {
+		var control ui.Element
+		kit.SettingsRow(p, text(title), detail, func() {
+			control = toggle("remote-rh-"+key+"-"+serverID, text(title), func() bool { return on(device().RemoteHost) }, func(to bool) {
+				s.RemoteServerConfigureUnlock(serverID, change(&to))
+			}).Disabled(off)
+		})
+		return control
+	}
+
+	ui.DynamicOn(live.Of(func() string { return s.SettingsTargetLabel(tx, serverID) }), func(name string) {
+		kit.SettingsHeading(p, tx.SettingsRemoteSharingHeading(name), true)
+	})
+	kit.SettingsCard(card, func() {
+		permission(text("ScreenRecording"), func(st kongproto.RemoteHostStatus) kongproto.RemoteHostPermissionState { return st.ScreenRecording })
+		kit.SettingsRule(p)
+		permission(text("Accessibility"), func(st kongproto.RemoteHostStatus) kongproto.RemoteHostPermissionState { return st.Accessibility })
+		kit.SettingsRule(p)
+		kit.SettingsRow(p, text("Sharing"), func() string {
+			if shares().ActiveSessions > 0 {
+				return text("Sharing")
+			}
+			return text("NotSharing")
+		}, func() {
+			kit.SettingsDangerButton("remote-rh-stop-all-"+serverID, p, text("StopSharing")).
+				Disabled(func() bool { return off() || shares().ActiveSessions == 0 }).
 				OnClick(func() { s.RemoteServerStopAllSharing(serverID) })
 		})
-		kit.SettingsRule(c, p)
-		keepAwake := st.RemoteHost.KeepAwake
-		kit.SettingsRow(c, p, rhText("KeepAwake"), rhText("KeepAwakeDetail"), func() {
-			kit.SettingsSwitchKeyed(c.Key("remote-rh-keep-awake-"+serverID), &keepAwake).
-				Label(rhText("KeepAwake")).
-				Disabled(disabled || st.RemoteHostBusy).
-				OnChange(func() {
-					v := keepAwake
-					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{KeepAwake: &v})
-				})
-		})
-		kit.SettingsRule(c, p)
-		if !isWindowsHost {
-			autoUnlock := st.RemoteHost.AutoUnlockEnabled
-			autoUnlockDetail := rhText("AutoUnlockDetail")
-			if st.RemoteHost.AutoUnlockPasswordSet {
-				if st.RemoteHost.AutoUnlockEnabled {
-					autoUnlockDetail = rhText("AutoUnlockReady")
+		kit.SettingsRule(p)
+		unlock("keep-awake", "KeepAwake", func() string { return text("KeepAwakeDetail") },
+			func(st kongproto.RemoteHostStatus) bool { return st.KeepAwake },
+			func(on *bool) kongproto.RemoteHostUnlockConfig {
+				return kongproto.RemoteHostUnlockConfig{KeepAwake: on}
+			})
+		kit.SettingsRule(p)
+		ui.Show(mac, func() {
+			unlock("auto-unlock", "AutoUnlock", func() string {
+				switch st := shares(); {
+				case !st.AutoUnlockPasswordSet:
+					return onlyThere()
+				case st.AutoUnlockEnabled:
+					return text("AutoUnlockReady")
 				}
-			} else {
-				autoUnlockDetail = tx.SettingsTargetLocalMacOnly(devLabel)
-			}
-			kit.SettingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
-				kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
-					Label(rhText("AutoUnlock")).
-					Disabled(disabled || st.RemoteHostBusy || !st.RemoteHost.AutoUnlockPasswordSet).
-					OnChange(func() {
-						v := autoUnlock
-						s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
-					})
-			})
-			kit.SettingsRule(c, p)
-		}
-		autoLock := st.RemoteHost.AutoLockOnDisconnect
-		kit.SettingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
-			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
-				Label(rhText("AutoLockOnDisconnect")).
-				Disabled(disabled || st.RemoteHostBusy).
-				OnChange(func() {
-					v := autoLock
-					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
-				})
+				return text("AutoUnlockDetail")
+			}, func(st kongproto.RemoteHostStatus) bool { return st.AutoUnlockEnabled },
+				func(on *bool) kongproto.RemoteHostUnlockConfig {
+					return kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: on}
+				}).
+				Disabled(func() bool { return off() || !shares().AutoUnlockPasswordSet })
+			kit.SettingsRule(p)
 		})
-		if st.SrvConn.RemoteHostErr != "" {
-			kit.SettingsRule(c, p)
-			kit.ServerErrorRow(c, "remote-rh-err-"+serverID, p, tx, st.SrvConn.RemoteHostErr, func() {
-				st.SrvConn.RemoteHostErr = ""
-				s.host.InvalidateAllWindows()
+		unlock("auto-lock", "AutoLockOnDisconnect", func() string { return text("AutoLockOnDisconnectDetail") },
+			func(st kongproto.RemoteHostStatus) bool { return st.AutoLockOnDisconnect },
+			func(on *bool) kongproto.RemoteHostUnlockConfig {
+				return kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: on}
 			})
-		}
+		live.From(func() string { return device().SrvConn.RemoteHostErr }, func(problem string) {
+			if problem == "" {
+				return
+			}
+			kit.SettingsRule(p)
+			kit.ServerErrorRow("remote-rh-err-"+serverID, p, tx, problem, func() { device().SrvConn.RemoteHostErr = "" })
+		})
 	})
-	if !isWindowsHost {
-		kit.SettingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
-	}
+	ui.Show(mac, func() { kit.SettingsFootnote(p, tx.SettingsTargetLocalMacOnlyHint()) })
 }

@@ -3,6 +3,7 @@ package translation
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
@@ -25,7 +26,6 @@ func (c *Controller) CommitNodeConfig(target string, mutate func(*kongproto.Node
 		mutate(&nc.Translation)
 	}, nil, false, func(kongproto.NodeConfig, error) {
 		c.host.InvalidateAllWindows()
-		c.host.InvalidateSettingsViews()
 	})
 }
 
@@ -41,7 +41,6 @@ func (c *Controller) CommitPluginConfig(target string, mutate func(*kongproto.No
 		nc.Translation.Plugin.Configured = true
 	}, nil, false, func(kongproto.NodeConfig, error) {
 		c.host.InvalidateAllWindows()
-		c.host.InvalidateSettingsViews()
 	})
 }
 
@@ -65,7 +64,7 @@ func (c *Controller) LoadAPIKeyAsync() {
 			c.APIKeyErr = ""
 		}
 		c.Mu.Unlock()
-		c.host.InvalidateSettingsViews()
+		c.host.InvalidateAllWindows()
 	})
 }
 
@@ -108,7 +107,7 @@ func (c *Controller) SaveAPIKeyAsync(raw string) {
 			c.APIKeyDraft = ""
 		}
 		c.Mu.Unlock()
-		c.host.InvalidateSettingsViews()
+		c.host.InvalidateAllWindows()
 	})
 }
 
@@ -269,7 +268,7 @@ func (c *Controller) RefreshCacheStatsAsync() {
 				}
 			}
 			c.Mu.Unlock()
-			c.host.InvalidateSettingsViews()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
@@ -292,7 +291,6 @@ func (c *Controller) ClearCacheAsync() {
 	st.Clearing = true
 	st.Err = ""
 	c.Mu.Unlock()
-	c.host.InvalidateSettingsViews()
 
 	go func() {
 		ctx := context.Background()
@@ -312,7 +310,7 @@ func (c *Controller) ClearCacheAsync() {
 				}
 			}
 			c.Mu.Unlock()
-			c.host.InvalidateSettingsViews()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
@@ -556,17 +554,9 @@ func (c *Controller) ApplyExtensionOverlayEvent(target SessionOverlayTarget, ev 
 		}
 		if !stale {
 			if strings.EqualFold(strings.TrimSpace(ev.Overlay.Status), "canceled") {
-				if *overlaysPtr != nil {
-					delete(*overlaysPtr, pid)
-					if len(*overlaysPtr) == 0 {
-						*overlaysPtr = nil
-					}
-				}
+				*overlaysPtr = WithOverlay(*overlaysPtr, pid, nil)
 			} else {
-				if *overlaysPtr == nil {
-					*overlaysPtr = make(map[string]*agentproto.TurnItemOverlay, 1)
-				}
-				(*overlaysPtr)[pid] = ev.Overlay.Clone()
+				*overlaysPtr = WithOverlay(*overlaysPtr, pid, ev.Overlay.Clone())
 			}
 			applied = true
 		}
@@ -578,6 +568,24 @@ func (c *Controller) ApplyExtensionOverlayEvent(target SessionOverlayTarget, ev 
 	if c.host != nil {
 		c.host.ScheduleClientCacheSaveSession(ev.SessionID)
 	}
+}
+
+// WithOverlay is overlays with that of plugin pid being ov, or without it for
+// nil. What draws the item compares the maps, so a changed one is a new one.
+func WithOverlay(overlays map[string]*agentproto.TurnItemOverlay, pid string, ov *agentproto.TurnItemOverlay) map[string]*agentproto.TurnItemOverlay {
+	next := maps.Clone(overlays)
+	if ov != nil {
+		if next == nil {
+			next = make(map[string]*agentproto.TurnItemOverlay, 1)
+		}
+		next[pid] = ov
+		return next
+	}
+	delete(next, pid)
+	if len(next) == 0 {
+		return nil
+	}
+	return next
 }
 
 // SelectionDirection chooses "zh_to_en" vs "en_to_zh" based on script density.

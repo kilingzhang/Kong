@@ -23,16 +23,9 @@ func newSidebarRefreshTestApp(t *testing.T) (*app, *ui.Tester) {
 	isDesktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	a.wsCtrl().EnsureLayout()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, pal, _ := a.applyTheme(c)
-		a.wsCtrl().UpdateViewportProfile(c)
-		if a.settings.Window.InWindowOpen {
-			a.renderInWindowSettings(c, pal)
-			return
-		}
-		a.view(c)
-	}, 390, 844, ui.TesterOptions{
+	a.wsCtrl().ReturnToPhoneSessionList()
+	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{
+		Now: time.Now(),
 		Preferences: ui.Preferences{
 			Pointer: ui.PointerCoarse,
 			NoHover: true,
@@ -70,7 +63,9 @@ func settleSidebarRefreshFrame(tt *ui.Tester) {
 func TestSidebarRefreshIndicatorLeavesTopWhenListScrolls(t *testing.T) {
 	a, tt := newSidebarRefreshTestApp(t)
 	seedSidebarRefreshSessions(a)
-	tt.Frame()
+	for range 30 { // the pages of the tab glide to the one with all chats
+		settleSidebarRefreshFrame(tt)
+	}
 
 	row := func() ui.Rect {
 		t.Helper()
@@ -83,12 +78,14 @@ func TestSidebarRefreshIndicatorLeavesTopWhenListScrolls(t *testing.T) {
 	restY := row().Y
 
 	// A completed pull shows the indicator and holds the content 60 DIP down.
-	a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = true
+	tt.FingerDown(ui.Point{X: 200, Y: 500})
+	tt.FingerCancel()
+	a.chatCtrl().State.SidebarShelves.SidebarRefreshing = true
 	for i := 0; i < 30; i++ {
 		settleSidebarRefreshFrame(tt)
 	}
 	heldY := row().Y
-	if !a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing {
+	if !a.chatCtrl().State.SidebarShelves.SidebarRefreshing {
 		t.Fatal("refresh indicator cleared while the list stayed at the top")
 	}
 	if heldY < restY+40 {
@@ -97,21 +94,21 @@ func TestSidebarRefreshIndicatorLeavesTopWhenListScrolls(t *testing.T) {
 
 	// Scrolling the list away from the top must release the pinned indicator;
 	// otherwise it draws over the rows that scroll under it.
-	tt.FingerDown(200, 500)
+	tt.FingerDown(ui.Point{X: 200, Y: 500})
 	tt.Advance(16 * time.Millisecond)
 	for i := 0; i < 10; i++ {
-		tt.FingerMove(200, 490-float32(i)*15)
+		tt.FingerMove(ui.Point{X: 200, Y: 490 - float32(i)*15})
 		settleSidebarRefreshFrame(tt)
 	}
-	tt.FingerUp(200, 350)
+	tt.FingerUp(ui.Point{X: 200, Y: 350})
 	for i := 0; i < 20; i++ {
 		settleSidebarRefreshFrame(tt)
 	}
 
-	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y <= 1 {
-		t.Fatalf("list did not scroll: y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
+	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y() <= 1 {
+		t.Fatalf("list did not scroll: y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y())
 	}
-	if a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing {
+	if a.chatCtrl().State.SidebarShelves.SidebarRefreshing {
 		t.Fatal("refresh indicator stayed pinned after the list scrolled away from the top")
 	}
 	if afterY := row().Y; afterY >= restY {

@@ -4,54 +4,34 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/ui/kit"
 	"time"
 )
 
 type fpMarkdownViewState struct {
-	mdPreviewMode       bool
-	mdOptsLightPlain    *markdown.Options
-	mdOptsDarkPlain     *markdown.Options
-	mdOptsLightKey      filePreviewMDOptsKey
-	mdOptsDarkKey       filePreviewMDOptsKey
-	mdOptsLightPlainKey filePreviewMDOptsKey
-	mdOptsDarkPlainKey  filePreviewMDOptsKey
-	mdOptsServerID      string
-	mdOptsPath          string
-	mdCodeLinkCache     map[string]filePreviewCodeLinkEntry
-	mdCodeLinkRoot      string
-	mdCodeLinkProjRoot  string
-	mdCodeLinkServerID  string
-	mdCodeLinkRemoteFS  bool
-	mdVirtual           mdVirtualDoc
-	mdAnchor            string
-	mdAnchorVer         uint64
-	mdScroll            ui.ScrollState
+	mdPreviewMode bool
+	// doc is the text as the rendered view shows it.
+	doc *markdownDoc
+	// codeLinks are the files that names in code were found to stand for, and
+	// looks counts how often they and the pictures were to be looked for anew.
+	codeLinks map[string]codeLink
+	looks     int
+	mdScroll  *ui.ScrollState
+	// jump is the heading to go to next, by its slug.
+	jump string
 	// writing is the file while it is changed in the rendered view, which
-	// formatted says it can be. carry has that view go on where the other one
-	// was, for some frames.
+	// formatted says it can be. carry is how far down, from 0 to 1, the view
+	// that shows next goes on, and below 0 when it need not.
 	writing   kit.MarkdownField
 	formatted bool
-	carry     fpMarkdownCarry
-}
-
-// fpMarkdownCarry is how far down a document was read, from 0 to 1.
-type fpMarkdownCarry struct {
-	part   float32
-	frames int
+	carry     float32
 }
 
 type fpStructuredViewState struct {
-	// csvData is what the table shows: csvRead, in the order of csvSort.
-	csvData, csvRead      *csvPreviewData
+	csvData               *csvPreviewData
 	csvPreviewMode        bool
-	csvList               ui.ListState
 	csvSort               ui.SortOrder
-	csvSortApplied        ui.SortOrder
-	csvSortAppliedOK      bool
-	csvSelected           int
-	csvSelection          ui.Selection[int]
+	csvScroll             *ui.ScrollState
 	htmlPreviewMode       bool
 	structuredPreviewMode bool
 	jsonlData             *jsonlPreviewData
@@ -80,8 +60,7 @@ type fpStructuredViewState struct {
 }
 
 type fpMediaViewState struct {
-	videoPlayer    *ui.VideoPlayer
-	mobileVideo    mobileVideoPreviewState
+	movie          moviePlayer
 	stream         videoStream
 	localMediaPath string
 	videoPath      string
@@ -96,15 +75,12 @@ type fpMediaViewState struct {
 	// imgSmall says that imgSrc is a smaller version. imgStop ends the request
 	// for the picture itself, and is nil without one. One that failed is made
 	// again once the computer answers.
-	imgSmall        bool
-	imgStop         context.CancelFunc
-	imgFailed       bool
-	imgViewport     ui.Handle
-	imgZoom         float32
-	imgBackdrop     uint8
-	imgScroll       ui.ScrollState
-	entrancePending bool
-	entranceAt      time.Time
+	imgSmall    bool
+	imgStop     context.CancelFunc
+	imgFailed   bool
+	imgZoom     float32
+	imgBackdrop uint8
+	imgScroll   *ui.ScrollState
 }
 
 func (m *fpMediaViewState) showPicture(f *fileCopy) {
@@ -131,10 +107,8 @@ type mdOutlineItem struct {
 }
 
 type fpOutlineState struct {
-	open     bool
-	textHash uint64
-	items    []mdOutlineItem
-	scroll   ui.ScrollState
+	open   bool
+	scroll *ui.ScrollState
 }
 
 // fpSiblingState is the list of the files next to the one on screen.
@@ -146,8 +120,6 @@ type fpSiblingState struct {
 	folder *explorerDirData
 }
 
-type diffGutterLabels struct{ old, new string }
-
 type fpDiffViewState struct {
 	diffRaw         string
 	diffKind        string
@@ -157,15 +129,12 @@ type fpDiffViewState struct {
 	parsedAdditions int
 	parsedDeletions int
 	diffRows        []kit.DiffRow
-	gutter          []diffGutterLabels
 	diffHasHunks    bool
 	diffMaxLine     int
 	diffCopyText    string
 	diffHasPayload  bool
 	diffViewMode    bool
-	diffScroll      ui.ScrollState
-	diffCopiedAt    time.Time
-	diffRowH        float32
+	diffScroll      *ui.ScrollState
 	revision        uint64
 	highlights      diffHighlights
 	patch           *kit.PatchPreviewData // Set when the diff spans several files, shown one file at a time.

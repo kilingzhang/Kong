@@ -3,76 +3,97 @@ package chat
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
-// renderBotOffer shows what the bot proposes: work it can do, a routine it can
-// add, or a change to one it has, with the user's answer once there is one.
-func (a *Controller) renderBotOffer(c *ui.Context, args botTimelineRowArgs) {
-	tx := args.Tx
-	o := *args.Item.SchedulerEvent.Bot.Offer
-	bots := a.Host.Bots()
-	e, ok := bots.FindByChat(args.Session.ID)
-	card := botCard{key: "bot-offer-" + o.ID, title: o.Title, text: o.Detail}
+// offer shows what the bot proposes: work it can do, a routine it can add, or a
+// change to one it has, with the user's answer once there is one.
+func (r botRow) offer() {
+	tx, bots, o := r.Tx, r.Host.Bots(), *r.about().Offer
+	off := func() bool {
+		e, ok := bots.FindByChat(r.sid())
+		return !ok || e.Offline
+	}
 	yes, no, saidYes, saidNo := tx.BotsOfferYes(), tx.BotsOfferNo(), tx.BotsOfferSaidYes(), tx.BotsOfferSaidNo()
 	if o.Kind == agentproto.BotOfferRoutine && o.Routine != nil {
 		yes, no, saidYes, saidNo = tx.BotsOfferAdd(), tx.BotsOfferDismiss(), tx.BotsOfferAdded(), tx.BotsOfferDismissed()
-		_, zone := bots.TimeZone()
-		card.over = tx.BotsOfferRoutine()
-		if was := o.Was; was != nil {
+		if o.Was != nil {
 			yes, saidYes = tx.BotsOfferChange(), tx.BotsOfferChanged()
-			card.over = tx.BotsOfferRoutineChange() + " · " + was.Name
-			if o.Routine.Name != "" {
-				card.over += " → " + o.Routine.Name
-			}
 		}
-		// Yes takes the routine as it is, so everything that starts it and all
-		// it does stand on the card.
-		for _, t := range o.Routine.Triggers {
-			card.over += " · " + kit.BotTriggerWhen(tx, t, zone)
-		}
-		if o.Routine.Flow != nil && o.Routine.Flow.Name != "" {
-			card.over += " · " + o.Routine.Flow.Name
-		}
-		if card.text = o.Routine.Instruction; o.Detail != "" && o.Detail != card.text {
-			card.text = strings.TrimSpace(o.Detail + "\n\n" + card.text)
-		}
-		card.whole = true
 	}
-	answer := func(accept bool) func() {
-		return func() {
-			a.Host.TouchHapticSelection(c)
+	state := live.Of(func() string {
+		e, _ := bots.FindByChat(r.sid())
+		return botOfferState(e, o)
+	})
+	answer := func(key, label string, accept bool) cardButton {
+		return cardButton{"bot-offer-" + key + "-" + o.ID, label, accept, off, func() {
+			e, _ := bots.FindByChat(r.sid())
 			bots.AnswerOfferAsync(e, o.ID, accept, func(err error) {
 				if err != nil {
-					a.Host.QueueToast("error", o.Title, err.Error())
+					r.Host.QueueToast("error", o.Title, err.Error())
 				}
 			})
-		}
+		}}
 	}
-	switch botOfferState(e, o) {
-	case agentproto.BotOfferAccepted:
-		card.ended, card.good = saidYes, true
-	case agentproto.BotOfferDismissed:
-		card.ended = saidNo
-	case agentproto.BotOfferOpen:
-		card.buttons = func() {
-			kit.ChatButton(c, "bot-offer-yes-"+o.ID, yes, true).Disabled(!ok || e.Offline).OnClick(answer(true))
-			kit.ChatButton(c, "bot-offer-no-"+o.ID, no, false).Disabled(!ok || e.Offline).OnClick(answer(false))
-		}
-	}
-	a.renderBotCard(c, args, card)
+	r.botCard(botCard{
+		key: "bot-offer-" + o.ID, fresh: r.fresh(),
+		says: func() botCardSays {
+			now := r.offers(o)
+			switch state() {
+			case agentproto.BotOfferAccepted:
+				now.ended, now.good = saidYes, true
+			case agentproto.BotOfferDismissed:
+				now.ended = saidNo
+			}
+			return now
+		},
+		buttons: func() []cardButton {
+			if state() != agentproto.BotOfferOpen {
+				return nil
+			}
+			return []cardButton{answer("yes", yes, true), answer("no", no, false)}
+		},
+	})
 }
 
-// botCardOutcome is how a card ended, in a few words.
-func (a *Controller) botCardOutcome(args botTimelineRowArgs) (icon kit.IconRef, text string) {
-	tx, rec := args.Tx, args.Item.SchedulerEvent.Bot.Card
+// offers are the words of an offer. Yes takes a routine as it is, so everything
+// that starts it and all it does stand on the card.
+func (r botRow) offers(o agentproto.BotOffer) botCardSays {
+	tx, says := r.Tx, botCardSays{title: o.Title, text: o.Detail}
+	if o.Kind != agentproto.BotOfferRoutine || o.Routine == nil {
+		return says
+	}
+	_, zone := r.Host.Bots().TimeZone()
+	says.over = tx.BotsOfferRoutine()
+	if was := o.Was; was != nil {
+		says.over = tx.BotsOfferRoutineChange() + " · " + was.Name
+		if o.Routine.Name != "" {
+			says.over += " → " + o.Routine.Name
+		}
+	}
+	for _, t := range o.Routine.Triggers {
+		says.over += " · " + kit.BotTriggerWhen(tx, t, zone)
+	}
+	if o.Routine.Flow != nil && o.Routine.Flow.Name != "" {
+		says.over += " · " + o.Routine.Flow.Name
+	}
+	if says.text = o.Routine.Instruction; o.Detail != "" && o.Detail != says.text {
+		says.text = strings.TrimSpace(o.Detail + "\n\n" + says.text)
+	}
+	says.whole = true
+	return says
+}
+
+// outcome is how a card ended, in a few words.
+func (r botRow) outcome() (icon kit.IconRef, text string) {
+	tx, rec := r.Tx, r.Item.SchedulerEvent.Bot.Card
 	computer := ""
 	if rec.Computer != nil {
 		if computer = rec.Computer.Name; rec.Computer.Here {
-			home, _ := kit.SplitServerEntityID(args.Session.ID)
-			computer = a.gwMgr.ServerLabel(home)
+			home, _ := kit.SplitServerEntityID(r.sid())
+			computer = r.gwMgr.ServerLabel(home)
 		}
 	}
 	switch rec.Outcome {
@@ -93,12 +114,12 @@ func (a *Controller) botCardOutcome(args botTimelineRowArgs) (icon kit.IconRef, 
 	return kit.IconRef{}, ""
 }
 
-// botCardAct is the line for an answered card, with what it was about
+// act is the line for an answered card, with what it was about
 // behind a click.
-func botCardAct(args botTimelineRowArgs, icon kit.IconRef, outcome string) *botAct {
-	rec := args.Item.SchedulerEvent.Bot.Card
-	title := kit.FirstNonEmptyString(rec.Title, args.Item.SchedulerEvent.Title)
-	act := &botAct{icon: icon, text: outcome}
+func (r botRow) act(icon kit.IconRef, outcome string) botAct {
+	rec := r.Item.SchedulerEvent.Bot.Card
+	title := kit.FirstNonEmptyString(rec.Title, r.Item.SchedulerEvent.Title)
+	act := botAct{icon: icon, text: outcome}
 	if title != "" {
 		act.text = title + " · " + outcome
 	}

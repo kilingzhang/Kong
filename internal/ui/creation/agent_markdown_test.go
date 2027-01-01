@@ -3,26 +3,28 @@ package creation
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 func TestWorkshopAgentTextUsesSharedMarkdown(t *testing.T) {
 	h := newFakeHost()
 	var calls []AgentMarkdownOpts
-	h.agentMarkdown = func(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+	h.agentMarkdown = func(opts AgentMarkdownOpts) ui.Element {
 		calls = append(calls, opts)
-		el := ui.Text(c, cleanAgentLabel(opts.Source))
+		el := ui.Text(cleanAgentLabel(opts.Source()))
 		if opts.FontSize > 0 {
-			el.FontSize(opts.FontSize)
+			el.Style(s.FontSize(opts.FontSize))
 		}
 		if opts.FontWeight > 0 {
-			el.FontWeight(opts.FontWeight)
+			el.Style(s.FontWeight(s.Weight(opts.FontWeight)))
 		}
 		if opts.MaxLines > 0 {
-			el.MaxLines(opts.MaxLines)
+			el.Style(s.MaxLines(opts.MaxLines))
 		}
 		return el
 	}
@@ -44,15 +46,16 @@ func TestWorkshopAgentTextUsesSharedMarkdown(t *testing.T) {
 	}
 	u.ExpandedCollectionItems["ver-1"] = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := kit.Colors(c.Theme().Dark)
 		vc := creationWorkshopViewCtx{
 			t: c.Theme(), p: p, card: p.SurfaceRaised, tx: locales.In("en"),
-			st: st, now: c.Now(), disableMotion: true,
+			st: live.Just(st), now: c.Now, busy: live.Just(false), activeItemsCount: live.Just(0), disableMotion: true,
 		}
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			u.renderFeaturesSection(c, vc)
-			u.renderCollectionsSection(c, vc)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			u.renderFeaturesSection(vc)
+			u.renderCollectionsSection(vc)
 		})
 	}, 900, 900)
 	tester.Frame()
@@ -70,7 +73,7 @@ func TestWorkshopAgentTextUsesSharedMarkdown(t *testing.T) {
 
 	var featureTitleCall bool
 	for _, call := range calls {
-		if call.Source != featureTitle {
+		if call.Source() != featureTitle {
 			continue
 		}
 		featureTitleCall = true

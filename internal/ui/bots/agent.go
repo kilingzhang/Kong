@@ -3,10 +3,13 @@ package bots
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
+	"kong/locales"
 )
 
 // agentState changes what a Bot runs on and its mode. It sits in the Bot's
@@ -14,12 +17,9 @@ import (
 // once.
 type agentState struct {
 	open bool
-	// shown is what the dialog itself says: Escape and a press beside it take
-	// it away, and closeAgent has a say in that.
-	shown bool
-	busy  bool
-	err   string
-	bot   agentchat.BotEntry
+	busy bool
+	err  string
+	bot  agentchat.BotEntry
 	// The draft, as the fields edit it. An empty one means the default.
 	engine, model, effort, tier string
 	// saved is the agent part of the draft as the Bot has it.
@@ -42,7 +42,7 @@ func (st *agentState) putBack() {
 
 // OpenAgent shows the agent, model, effort and runtime mode of a Bot.
 func (ctl *Controller) OpenAgent(e agentchat.BotEntry) {
-	st := agentState{open: true, shown: true, bot: e, engine: agentproto.EngineForProfile(e.Profile), model: e.Profile.Model, effort: e.Profile.Effort, mode: e.RuntimeMode}
+	st := agentState{open: true, bot: e, engine: agentproto.EngineForProfile(e.Profile), model: e.Profile.Model, effort: e.Profile.Effort, mode: e.RuntimeMode}
 	if strings.EqualFold(e.Profile.ServiceTier, "fast") {
 		st.tier = "fast"
 	}
@@ -117,31 +117,28 @@ func (ctl *Controller) saveAgent() {
 	})
 }
 
-func (ctl *Controller) renderAgent(c *ui.Context, p kit.Palette) {
-	tx := ctl.host.Tx(c)
+func (ctl *Controller) renderAgent(p kit.Palette, tx locales.Messages) {
 	st := &ctl.agent
-	if !st.shown {
-		if ctl.closeAgent(); !st.open {
-			return
-		}
-		st.shown = true
-	}
-	face := ctl.Face(c, st.bot)
-	ctl.dialog(c, dialogSpec{key: "bots-agent", open: &st.shown, width: 380, close: ctl.closeAgent, body: func(float32) {
+	bot := func() agentchat.BotEntry { return st.bot }
+	ctl.dialog(dialogSpec{key: "bots-agent", open: func() *bool { return &st.open }, width: 380, close: ctl.closeAgent, body: func(func() float32) {
+		live.Sync(ctl.saveAgent)
 		// The parts have room of their own at the sides, as in the card of any
 		// agent.
-		ui.Column(c.Key("bots-agent-body")).AlignSelf(ui.Stretch).Margin(-6, -8, -4, -8).Gap(3).Children(func() {
-			kit.RenderWhoHead(c, p, kit.WhoLook{Face: &face}, st.bot.Name, tx.BotsAgentDesc(st.bot.Name))
-			fields := kit.ModelRuntimeFieldsOpts{
-				Key: "bots-agent", ServerID: st.bot.ServerID, Engine: &st.engine, Model: &st.model, Effort: &st.effort, ServiceTier: &st.tier,
-				Picker: &st.picker,
-			}
-			if st.mode != "" {
-				fields.RuntimeMode = &st.mode
-			}
-			ctl.host.RenderAgentFields(c, p, fields)
+		ui.Column().Key("bots-agent-body").Style(s.AlignSelf(s.Stretch), s.Margin(-6, -8, -4, -8), s.Gap(3)).Children(func() {
+			live.From(func() string { return st.bot.Name }, func(name string) {
+				ctl.ShowFace(bot, func(f kit.BotFace) { kit.RenderWhoHead(p, kit.WhoLook{Face: &f}, name, tx.BotsAgentDesc(name)) })
+			})
+			live.From(func() bool { return st.mode != "" }, func(hasMode bool) {
+				fields := kit.ModelRuntimeFieldsOpts{
+					Key: "bots-agent", ServerID: st.bot.ServerID, Engine: &st.engine, Model: &st.model, Effort: &st.effort, ServiceTier: &st.tier,
+					Picker: &st.picker,
+				}
+				if hasMode {
+					fields.RuntimeMode = &st.mode
+				}
+				ctl.host.RenderAgentFields(p, fields)
+			})
 		})
-		dialogError(c, p, "bots-agent-err", st.err)
-		ctl.saveAgent()
+		dialogError(p, "bots-agent-err", func() string { return st.err })
 	}})
 }

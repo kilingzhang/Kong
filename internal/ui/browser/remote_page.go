@@ -161,7 +161,6 @@ type RemotePage struct {
 	cursorShape string
 
 	viewW, viewH float64
-	sizeAt       time.Time
 	sizeTimer    *time.Timer
 	renderedAt   time.Time
 	pauseTimer   *time.Timer

@@ -2,11 +2,15 @@ package workspace
 
 import (
 	"cmp"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"slices"
 	"strconv"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
@@ -18,9 +22,7 @@ func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
 		if r := item.Reactions; r != nil {
 			for _, e := range r.Emoji {
 				on := slices.Contains(r.On, e)
-				if menu.Item(r.Label(e, on)).Checked(on).Chosen() {
-					r.Pick(e, on)
-				}
+				menu.Item(r.Label(e, on)).Checked(on).OnClick(func() { r.Pick(e, on) })
 			}
 			continue
 		}
@@ -31,281 +33,173 @@ func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
 		if item.Checked {
 			mi.Checked(true)
 		}
-		if !item.Disabled && mi.Chosen() && item.Run != nil {
-			item.Run()
+		if !item.Disabled && item.Run != nil {
+			mi.OnClick(item.Run)
 		}
 	}
 }
 
-// attachAdaptiveContextMenuLazy is the zero-overhead variant of
-// attachAdaptiveContextMenu for high-frequency list rows. On desktop it builds
-// items only when the context menu is actually opened; on phone it builds items
-// only while the bottom action sheet is open or animating closed.
-func (w *Controller) AttachAdaptiveContextMenuLazy(
-	c *ui.Context,
-	p kit.Palette,
-	el ui.Element,
-	key, title string,
-	buildItems func() []kit.ActionSheetItem,
-) {
-	if buildItems == nil {
+// AttachAdaptiveContextMenuLazy gives el the menu that build lists as it opens: a
+// native one for a right click, or a sheet at the bottom of a phone, for a long
+// press too.
+func (w *Controller) AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	w.attachContextMenu(p, el, key, live.Just(title), build)
+}
+
+// attachContextMenu is AttachAdaptiveContextMenuLazy for a title that changes.
+func (w *Controller) attachContextMenu(p kit.Palette, el ui.Element, key string, title func() string, build func() []kit.ActionSheetItem) {
+	if !kit.IsPhoneWorkspace() || !kit.UsesTouchControls() {
+		el.ContextMenu(func(menu *ui.Menu) { PopulateUIMenuFromActions(menu, build()) })
 		return
 	}
-	if !kit.IsPhoneWorkspace(c) || !w.UseTouchUI(c) {
-		el.ContextMenu(func(menu *ui.Menu) {
-			items := buildItems()
-			if len(items) == 0 {
-				return
-			}
-			PopulateUIMenuFromActions(menu, items)
+	sheet := actionSheet{w: w, p: p, key: key, title: title, build: build, open: kit.SheetOpen(key)}
+	// The hook runs for a right click anywhere in el, and adds no items, so that no
+	// system menu appears.
+	el.ContextMenu(func(*ui.Menu) { sheet.show() })
+	// A long press makes the element clickable, which takes the press from
+	// DragWindow: a phone-width window with a mouse must still move when its
+	// header's empty space is dragged.
+	if kit.HasTouchPointer() {
+		el.OnLongPress(func() {
+			kit.PlayTouchHapticMedium()
+			sheet.show()
 		})
-		return
 	}
-	open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: key}, func() bool { return false })
-	// A mouse right click (or Control-click) opens the same sheet as a touch
-	// long press. The context-menu hook observes it because MyGo gives the
-	// press to the innermost clickable child, while the hook runs for the
-	// container the click lands in. It adds no native items, so no system
-	// menu appears.
-	el.ContextMenu(func(*ui.Menu) { w.openPhoneActionSheet(c, open) })
-	// LongPressed and RightClicked mark the element clickable, which takes the
-	// press from DragWindow: a phone-width window with a mouse must still move
-	// when its header's empty space is dragged. A mouse right click opens the
-	// sheet through the context-menu hook above, so the long-press path stays
-	// on touch pointers, where a header drag is never a window drag.
-	if kit.HasTouchPointer(c) && (el.LongPressed() || el.RightClicked()) {
-		w.TouchHapticMedium(c)
-		w.openPhoneActionSheet(c, open)
-	}
-	if !*open {
-		if !kit.PhoneSheetShown(c, key) {
-			return
-		}
-	}
-	items := buildItems()
-	if len(items) == 0 {
-		*open = false
-		return
-	}
-	w.RenderPhoneActionSheet(c, p, key, el, open, title, items)
+	sheet.render(el)
 }
 
-// openPhoneActionSheet opens the bottom action sheet for key, closing any
-// revealed swipe actions and keyboard focus first.
-func (w *Controller) openPhoneActionSheet(c *ui.Context, open *bool) {
-	w.BlurFocusedInputs(c)
-	kit.MobileSwipeListStateFor(c).OpenKey = ""
-	*open = true
-	c.Invalidate()
+// AttachAdaptiveMenuButtonLazy has btn open the menu that build lists as it opens:
+// a native one, or a sheet at the bottom of a phone.
+func (w *Controller) AttachAdaptiveMenuButtonLazy(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	w.attachMenuButton(p, btn, key, live.Just(title), build)
 }
 
-// AttachAdaptiveContextMenu opens the same phone sheet for a touch long press
-// and a mouse right click. Larger workspaces keep their native context menu.
-func (w *Controller) AttachAdaptiveContextMenu(
-	c *ui.Context,
-	p kit.Palette,
-	el ui.Element,
-	key, title string,
-	items []kit.ActionSheetItem,
-) {
-	if len(items) == 0 {
+// attachMenuButton is AttachAdaptiveMenuButtonLazy for a title that changes.
+func (w *Controller) attachMenuButton(p kit.Palette, btn ui.Element, key string, title func() string, build func() []kit.ActionSheetItem) {
+	if !kit.IsPhoneWorkspace() {
+		btn.Menu(func(menu *ui.Menu) { PopulateUIMenuFromActions(menu, build()) })
 		return
 	}
-	w.AttachAdaptiveContextMenuLazy(c, p, el, key, title, func() []kit.ActionSheetItem { return items })
-}
-
-// attachAdaptiveMenuButton attaches a native popup menu button on desktop/iPad
-// and unifies phone viewports onto Kong's bottom-anchored action sheet.
-func (w *Controller) AttachAdaptiveMenuButton(
-	c *ui.Context,
-	p kit.Palette,
-	btn ui.Element,
-	key, title string,
-	items []kit.ActionSheetItem,
-) {
-	if len(items) == 0 {
-		return
-	}
-	w.AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, func() []kit.ActionSheetItem { return items })
-}
-
-func (w *Controller) AttachAdaptiveMenuButtonLazy(
-	c *ui.Context,
-	p kit.Palette,
-	btn ui.Element,
-	key, title string,
-	buildItems func() []kit.ActionSheetItem,
-) {
-	if buildItems == nil {
-		return
-	}
-	if !kit.IsPhoneWorkspace(c) {
-		btn.Menu(func(menu *ui.Menu) {
-			items := buildItems()
-			if len(items) == 0 {
-				return
-			}
-			PopulateUIMenuFromActions(menu, items)
-		})
-		return
-	}
-	open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: key}, func() bool { return false })
-	kit.BindTouchClick(c, btn, func() {
-		w.TouchHapticSelection(c)
-		w.BlurFocusedInputs(c)
-		*open = !*open
+	sheet := actionSheet{w: w, p: p, key: key, title: title, build: build, open: kit.SheetOpen(key)}
+	kit.BindTouchClick(btn, func() {
+		kit.PlayTouchHapticSelection()
+		sheet.show()
 	})
-	if !*open && !kit.PhoneSheetShown(c, key) {
-		return
-	}
-	items := buildItems()
-	if len(items) == 0 {
-		*open = false
-		return
-	}
-	w.RenderPhoneActionSheet(c, p, key, btn, open, title, items)
+	sheet.render(btn)
 }
 
-func (w *Controller) RenderPhoneActionSheet(
-	c *ui.Context,
-	p kit.Palette,
-	key string,
-	anchor ui.Element,
-	open *bool,
-	title string,
-	items []kit.ActionSheetItem,
-) {
-	t := c.Theme()
-	surf := w.host.AgentSurfaces(t, p)
-	tones := w.host.AgentChatTones(t, p)
-	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	items, quick := splitQuickActions(items)
+// actionSheet is a menu as a sheet at the bottom of a phone.
+type actionSheet struct {
+	w     *Controller
+	p     kit.Palette
+	key   string
+	title func() string
+	build func() []kit.ActionSheetItem
+	open  *ui.Signal[bool]
+}
 
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(_ ui.Element, _ bool) {
-		if title != "" {
-			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+func (a actionSheet) show() {
+	if len(a.build()) == 0 {
+		return
+	}
+	ui.Current().Blur()
+	kit.MobileSwipeListStateFor().OpenKey = "" // what a swipe has opened
+	a.open.Set(true)
+}
+
+// pick closes the sheet for one of its items.
+func (a actionSheet) pick(item kit.ActionSheetItem) {
+	if item.Destructive {
+		kit.PlayTouchHapticWarning()
+	} else {
+		kit.PlayTouchHapticSelection()
+	}
+	a.open.Set(false)
+}
+
+func (a actionSheet) render(anchor ui.Element) {
+	surf := a.w.host.AgentSurfaces(kit.Theme(), a.p)
+	kit.PhonePopoverOrSheet(anchor, kit.PhonePopoverSheetOpts{Key: a.key, Open: a.open, Title: a.title(), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(ui.Element, bool) {
+		tones := a.w.host.AgentChatTones(kit.Theme(), a.p)
+		items, quick := splitQuickActions(a.build())
+		if title := a.title(); title != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4, 4, 4), s.NoShrink(true)).Children(func() {
+				ui.Text(title).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(tones.Secondary), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
 		}
-		hasAnyIcon := false
-		for _, raw := range items {
-			if !raw.Separator && raw.Icon != nil {
-				hasAnyIcon = true
-				break
-			}
-		}
-		ui.Scroll(c.Key(key+"-scroll")).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(4).Children(func() {
-				for idx, raw := range items {
-					item := raw
-					if item.Separator {
-						ui.Box(c).FillWidth().Height(0.5).Margin(3, 8).Background(p.Border).Shrink(0)
-						continue
-					}
-					if item.Reactions != nil {
+		icons := slices.ContainsFunc(items, func(it kit.ActionSheetItem) bool { return !it.Separator && it.Icon != nil })
+		ui.ScrollView().Key(a.key+"-scroll").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).ScrollbarAxes(false, true).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 8, 0), s.Gap(4)).Children(func() {
+				for i, item := range items {
+					switch {
+					case item.Separator:
+						ui.Box().Style(s.Height(0.5), s.Margin(3, 8), s.Background(a.p.Border), s.NoShrink(true))
+					case item.Reactions != nil:
 						picker := *item.Reactions
 						picker.Side = 48
 						picker.Pick = func(e string, on bool) {
-							w.TouchHapticSelection(c)
-							*open = false
+							a.pick(item)
 							item.Reactions.Pick(e, on)
 						}
-						ui.Box(c.Key(key+"-reactions")).FillWidth().Padding(2, 2, 6, 2).Children(func() { picker.Render(c, p, disableMotion) })
-						continue
-					}
-					rowBg := ui.RGBA(255, 255, 255, 0.56)
-					rowBorder := ui.RGBA(255, 255, 255, 0.72)
-					if t.Dark {
-						rowBg = ui.RGBA(255, 255, 255, 0.075)
-						rowBorder = ui.RGBA(255, 255, 255, 0.12)
-					}
-					if !kit.MobileGlassContextActive(c) {
-						rowBg = p.SurfaceSubtle
-						rowBorder = p.Border
-					}
-					labelCol := p.Text
-					iconBg := p.Text.Alpha(0.06)
-					iconCol := tones.Secondary
-					if item.Destructive {
-						rowBg = p.Danger.Alpha(0.11)
-						rowBorder = p.Danger.Alpha(0.28)
-						labelCol = p.Danger
-						iconBg = p.Danger.Alpha(0.15)
-						iconCol = p.Danger
-					} else if item.Checked {
-						rowBg = surf.RowSelected
-						rowBorder = p.Accent.Alpha(0.32)
-						labelCol = p.Accent
-						iconBg = p.Accent.Alpha(0.14)
-						iconCol = p.Accent
-					}
-
-					row := ui.ButtonBase(c.Key(key + "-item-" + strconv.Itoa(idx))).
-						FillWidth().MinHeight(46).Radius(12).
-						AlignItems(ui.Stretch).Justify(ui.Center).
-						Label(item.Label).AccessSelected(item.Checked).Disabled(item.Disabled)
-					if item.Disabled {
-						row.Opacity(0.45)
-					}
-					row.Children(func() {
-						vis := ui.Row(c).FillWidth().MinHeight(46).Padding(7, 12).Radius(12).Gap(12).
-							AlignItems(ui.Center).Justify(ui.Start).
-							Background(rowBg).Border(0.5, rowBorder)
-						if !item.Disabled && row.Pressed() {
-							vis.Background(p.Pressed)
-						}
-						if !item.Disabled {
-							kit.ApplyTouchPressScaleTarget(c, row, vis, 0.97, disableMotion)
-						}
-						vis.Children(func() {
-							if item.Icon != nil {
-								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-									Background(iconBg).Children(func() {
-									item.Icon.StandardView(c, iconCol)
-								})
-							} else if hasAnyIcon {
-								ui.Box(c).Size(28, 28).Shrink(0)
-							}
-							if item.Subtitle != "" {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-									txt := ui.Text(c, item.Label).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(labelCol).
-										SingleLine().Ellipsis("…")
-									if item.Checked || item.Destructive {
-										txt.FontWeight(kit.WeightStrong)
-									}
-									ui.Text(c, item.Subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).
-										SingleLine().Ellipsis("…")
-								})
-							} else {
-								txt := ui.Text(c, item.Label).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(labelCol).
-									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-								if item.Checked || item.Destructive {
-									txt.FontWeight(kit.WeightStrong)
-								}
-							}
-							if item.Checked {
-								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-							}
-						})
-					})
-					if !item.Disabled {
-						row.OnClick(func() {
-							if item.Destructive {
-								w.TouchHapticWarning(c)
-							} else {
-								w.TouchHapticSelection(c)
-							}
-							*open = false
-							if item.Run != nil {
-								item.Run()
-							}
-						})
+						ui.Box().Key(a.key+"-reactions").Style(s.Width(s.Fill), s.Padding(2, 2, 6, 2)).Children(func() { picker.Render(a.p, kit.MotionContextDisabled()) })
+					default:
+						a.renderItem(i, item, icons, surf, tones)
 					}
 				}
 			})
 		})
-		w.renderQuickActions(c, p, key, open, quick, disableMotion)
+		a.renderQuick(quick)
+	})
+}
+
+func (a actionSheet) renderItem(i int, item kit.ActionSheetItem, icons bool, surf kit.AgentSurfaceSpec, tones kit.AgentTones) {
+	p := a.p
+	ground, edge := s.RGBA(255, 255, 255, 0.56), s.RGBA(255, 255, 255, 0.72)
+	if kit.IsDark() {
+		ground, edge = s.RGBA(255, 255, 255, 0.075), s.RGBA(255, 255, 255, 0.12)
+	}
+	if !kit.MobileGlassContextActive() {
+		ground, edge = p.SurfaceSubtle, p.Border
+	}
+	word, weight, under, icon := p.Text, kit.WeightMedium, p.Text.Alpha(0.06), tones.Secondary
+	switch {
+	case item.Destructive:
+		ground, edge = p.Danger.Alpha(0.11), p.Danger.Alpha(0.28)
+		word, weight, under, icon = p.Danger, kit.WeightStrong, p.Danger.Alpha(0.15), p.Danger
+	case item.Checked:
+		ground, edge = surf.RowSelected, p.Accent.Alpha(0.32)
+		word, weight, under, icon = p.Accent, kit.WeightStrong, p.Accent.Alpha(0.14), p.Accent
+	}
+	row := ui.ButtonBase().Key(a.key+"-item-"+strconv.Itoa(i)).Group().
+		Style(s.Width(s.Fill), s.MinHeight(46), s.Radius(12), s.NoShrink(true), s.Align(s.Stretch), s.Disabled(s.Opacity(0.225))).
+		Label(item.Label).AccessSelected(item.Checked).Disabled(item.Disabled)
+	row.Children(func() {
+		vis := ui.Row().Style(s.Width(s.Fill), s.MinHeight(46), s.Padding(7, 12), s.Radius(12), s.Gap(12), s.Background(ground), s.BorderWidth(0.5), s.BorderColor(edge),
+			s.GroupPressed(s.Background(p.Pressed)))
+		if !item.Disabled {
+			kit.ApplyTouchPressScaleTarget(row, vis, 0.97, kit.MotionContextDisabled())
+		}
+		vis.Children(func() {
+			if item.Icon != nil {
+				ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(under)).Children(func() { item.Icon.StandardView(icon) })
+			} else if icons {
+				ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true))
+			}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(item.Label).Style(s.FontSize(kit.FontHeading), s.FontWeight(weight), s.TextColor(word), s.SingleLine(true))
+				if item.Subtitle != "" {
+					ui.Text(item.Subtitle).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Secondary), s.SingleLine(true))
+				}
+			})
+			if item.Checked {
+				kit.CheckIcon.StandardView(p.Accent).Style(s.NoShrink(true))
+			}
+		})
+	}).OnClick(func() {
+		a.pick(item)
+		if item.Run != nil {
+			item.Run()
+		}
 	})
 }
 
@@ -333,39 +227,32 @@ func splitQuickActions(items []kit.ActionSheetItem) (list, quick []kit.ActionShe
 
 const quickActionH = float32(72)
 
-func (w *Controller) renderQuickActions(c *ui.Context, p kit.Palette, key string, open *bool, quick []kit.ActionSheetItem, still bool) {
+func (a actionSheet) renderQuick(quick []kit.ActionSheetItem) {
 	if len(quick) == 0 {
 		return
 	}
-	ui.Row(c.Key(key+"-quick")).FillWidth().Gap(8).Padding(4, 0, 6, 0).Shrink(0).Children(func() {
+	p := a.p
+	ui.Row().Key(a.key+"-quick").Style(s.Width(s.Fill), s.Gap(8), s.Padding(4, 0, 6, 0), s.NoShrink(true)).Children(func() {
 		for _, item := range quick {
-			btn := ui.ButtonBase(c.Key(key + "-quick-" + strconv.Itoa(item.Quick))).Grow(1).Basis(0).MinWidth(0).Height(quickActionH).Radius(16).
-				AlignItems(ui.Stretch).Label(item.Label).Disabled(item.Disabled)
+			tone, icon := p.Text, p.Text.Alpha(0.82)
+			if item.Destructive {
+				tone, icon = p.Danger, p.Danger
+			}
+			btn := ui.ButtonBase().Key(a.key+"-quick-"+strconv.Itoa(item.Quick)).Group().
+				Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(quickActionH), s.Radius(16), s.Align(s.Stretch)).Label(item.Label).Disabled(item.Disabled)
 			btn.Children(func() {
-				vis := ui.Column(c).Fill().Radius(16).Gap(7).Padding(0, 4).Center().Background(p.SurfaceSubtle).Border(0.5, p.Border)
-				tone, icon := p.Text, p.Text.Alpha(0.82)
-				if item.Destructive {
-					tone, icon = p.Danger, p.Danger
-				}
-				if btn.Pressed() {
-					vis.Background(p.Pressed)
-				}
-				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.95, still)
+				vis := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(16), s.Gap(7), s.Padding(0, 4), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(p.SurfaceSubtle), s.BorderWidth(0.5), s.BorderColor(p.Border), s.GroupPressed(s.Background(p.Pressed)))
+				kit.ApplyTouchPressScaleTarget(btn, vis, 0.95, kit.MotionContextDisabled())
 				vis.Children(func() {
 					if item.Icon != nil {
-						ui.Box(c).Size(24, 24).Center().Children(func() { item.Icon.DrawView(c, 19, icon, 0, true) })
+						ui.Box().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() { item.Icon.DrawView(19, icon, 0, true) })
 					}
-					ui.Text(c, cmp.Or(item.Short, item.Label)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine().Ellipsis("…")
+					ui.Text(cmp.Or(item.Short, item.Label)).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(tone), s.SingleLine(true))
 				})
-			})
-			btn.OnClick(func() {
-				if item.Destructive {
-					w.TouchHapticWarning(c)
-				} else {
-					w.TouchHapticSelection(c)
-				}
-				*open = false
-				w.runAfterSheet(c, item.Run, still)
+			}).OnClick(func() {
+				a.pick(item)
+				a.w.runAfterSheet(item.Run)
 			})
 		}
 	})
@@ -378,39 +265,27 @@ const sheetGoneAfter = 230 * time.Millisecond
 // with its row, and settling a chat takes the row out of the list: done at once
 // it would cut the menu off.
 type afterSheet struct {
-	run func()
-	at  time.Time
+	run  func()
+	stop func()
 }
 
-func (w *Controller) runAfterSheet(c *ui.Context, run func(), still bool) {
+func (w *Controller) runAfterSheet(run func()) {
 	w.finishSheet()
-	if run == nil {
-		return
-	}
-	if still {
+	switch {
+	case run == nil:
+	case kit.MotionContextDisabled():
 		run()
-		return
+	default:
+		w.PhoneShell.after = afterSheet{run: run, stop: ui.Current().After(sheetGoneAfter, w.finishSheet)}
 	}
-	w.PhoneShell.after = afterSheet{run: run, at: c.Now().Add(sheetGoneAfter)}
-	c.Invalidate()
 }
 
 // finishSheet does what still waits for a menu to be gone.
 func (w *Controller) finishSheet() {
-	if run := w.PhoneShell.after.run; run != nil {
-		w.PhoneShell.after = afterSheet{}
-		run()
-	}
-}
-
-// tickAfterSheet runs in every frame of the phone's screens.
-func (w *Controller) tickAfterSheet(c *ui.Context) {
-	if after := w.PhoneShell.after; after.run != nil {
-		if c.Now().Before(after.at) {
-			c.AnimationFrame()
-			return
-		}
-		w.finishSheet()
-		c.Invalidate()
+	after := w.PhoneShell.after
+	w.PhoneShell.after = afterSheet{}
+	if after.run != nil {
+		after.stop()
+		after.run()
 	}
 }

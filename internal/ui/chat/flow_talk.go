@@ -90,7 +90,7 @@ func (a *Controller) WriteTalk(blk *kit.UIBlock, was, words string) {
 	}
 	// Put in as if it were typed, which leaves the caret behind it.
 	pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: words}
-	pv.CompFocus.ComposerHandle.Focus()
+	pv.FocusComposer()
 	a.Host.InvalidateAllWindows()
 }
 

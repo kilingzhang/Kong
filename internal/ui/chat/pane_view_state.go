@@ -2,57 +2,15 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
-	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	approvalsui "kong/internal/ui/chat/approvals"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
-	"kong/locales"
 	"slices"
 	"strings"
 	"time"
 )
-
-type paneScrollAnchorState struct {
-	boxPrefix                string // see PaneView.boxScrollKey
-	LastMaxY                 float32
-	LastViewportH            float32
-	LastSessionID            string
-	LastContentSeq           uint64
-	LastDisclosureSeq        uint64
-	prependAnchor            bool
-	prependAnchorY           float32
-	prependAnchorMaxY        float32
-	atBottomOf               string             // the chat whose turns stand at the bottom of a window they do not fill
-	closedSteps              []*AgentRenderItem // on screen in the frame being drawn, see loadStepsOnScreen
-	HoldScrollFrames         int
-	DisclosureAnimating      bool
-	disclosureAnchorKey      string
-	disclosureAnchorTargetY  float32
-	disclosureAnchorCurrentY float32
-	disclosureAnchorObserved bool
-	disclosureAnchorFrames   int
-	disclosureAnchorMode     uint8
-	LastRenderedScrollY      float32
-	ScrollMoving             bool
-	StreamRevealFrames       uint8
-	carry                    timelineCarry
-	botNewest                string // the newest thing in the chat of a Bot, see carryWhatABotSays
-	PinnedTopSessionID       string
-	PinnedTopStageKey        string
-	PinnedTopFollow          bool
-	PinnedTopJustArmed       bool
-	PinnedTopOutboxSpacerH   float32
-	PinnedTopMsgHandle       ui.Handle
-	// turnsHandle is the column of turns, and afterTurnsH the height of what
-	// stood below it in the last frame, such as a notice of the engine.
-	turnsHandle ui.Handle
-	turnMounts  map[string]*turnMount // waiting for the frame to be laid out
-	afterTurnsH float32
-	view        paneTurnsView
-}
 
 type paneCreatingSessionState struct {
 	CreatingSession     bool
@@ -62,84 +20,82 @@ type paneCreatingSessionState struct {
 	CreatingSandbox     string
 	CreatingOptItem     *AgentRenderItem
 	CreatingSessionView *SessionView
+	Drafted             *SessionView // of a side chat in which nothing was said yet
 	Failure             *SendFailure // why the new chat did not start
-	pendingChipLabel    string
-	pendingChipError    bool
-	streamingActive     bool
-	PinnedBottom        bool
 }
 
 type paneComposerFocusState struct {
-	ComposerHandle     ui.Handle
-	ComposerFocusBind  bool
-	ComposerFocused    bool
-	ComposerExpanded   bool
-	touchFocusTracked  bool
-	touchFocusAnchorY  float32
-	composerPtrOver    bool
-	composerPtrX       float32
-	composerPtrY       float32
-	composerPtrMovedAt time.Time
-	composerPtrSettled bool
-	ultraCacheDraft    string
-	ultraCacheMode     string
+	// ComposerFocused is whether the message box has the focus. Set by FocusComposer,
+	// the box takes it as soon as it is there.
+	ComposerFocused bool
+	// box is the message box while it is on screen.
+	box *ui.TextAreaElement
+	// card is the surface around it.
+	card ui.Element
+	// cards are where the commands, skills, files and tasks in its text stand.
+	cards            func() []ui.Rect
+	ComposerExpanded bool
+	ultraCacheDraft  string
+	ultraCacheMode   string
 }
+
+// FocusComposer gives the message box the focus, once it is on screen.
+func (pv *PaneView) FocusComposer() { pv.CompFocus.ComposerFocused = true }
+
+// composer is the message box, nil while it is not on screen.
+func (pv *PaneView) composer() *ui.TextAreaElement { return pv.CompFocus.box }
+
+// ComposerCards are where the commands, skills, files and tasks named in the
+// message box stand as cards, in the window.
+func (pv *PaneView) ComposerCards() []ui.Rect {
+	if pv.CompFocus.box == nil || pv.CompFocus.cards == nil {
+		return nil
+	}
+	return pv.CompFocus.cards()
+}
+
+// ComposerPlace is where the message box stands in the window, nowhere while it
+// is not on screen.
+func (pv *PaneView) ComposerPlace() ui.Rect {
+	if !pv.CompFocus.card.Valid() {
+		return ui.Rect{}
+	}
+	return pv.CompFocus.card.LayoutBounds()
+}
+
+// ComposerShows reports whether the message box is on screen.
+func (pv *PaneView) ComposerShows() bool { return pv.CompFocus.box != nil }
 
 type PaneModelPickerState struct {
-	ModelPickerOpen           bool
-	ModelPickerOpenedAt       time.Time
-	ModelPickerQuery          string
-	modelPickerFavOnly        bool
-	ModelPickerScope          string
-	modelPickerStageChangedAt time.Time
-	modelPickerExpanded       bool
-	ModelListOpen             bool
-	EngineOverride            string
-	ModelOverride             string
-	EffortOverride            string
-	ServiceTierOverride       string
-	SandboxOverride           string
-	ContextWindowOverride     string
-}
-
-type composerTriggerMemo struct {
-	detectValid    bool
-	detectDraft    string
-	detectSelStart int
-	detectSelEnd   int
-	detectTrig     AgentComposerTrigger
-	popupValid     bool
-	popupKind      string
-	popupQuery     string
-	popupProjID    string
-	popupBlockID   string
-	popupEngine    string
-	popupBotsRev   uint64
-	popupIssuesRev uint64
-	popupModel     string
-	popupEffort    string
-	popupFileSeq   uint64
-	popupSkillsLen int
-	popupItems     []AgentComposerPopupItem
+	// Models is the picker of the model and its effort.
+	Models                kit.ModelPickerUI
+	EngineOverride        string
+	ModelOverride         string
+	EffortOverride        string
+	ServiceTierOverride   string
+	SandboxOverride       string
+	ContextWindowOverride string
 }
 
 type paneTriggerSearchState struct {
-	MicDenied            bool
-	MicDeniedMsg         string
-	ComposerTriggerKind  string // "", "@", "#", "$", "/"
-	composerTriggerStart int
-	composerTriggerEnd   int
-	composerTriggerQuery string
-	composerTriggerIdx   int
-	composerTriggerShown string
-	composerTriggerRows  int // in the popup when nothing was being looked up
-	fileHits             []agentproto.FuzzyFileHit
-	files                paneFileSearch
-	PendingTextReplace   *AgentPendingReplace
-	ComposerSelStart     int
-	ComposerSelEnd       int
-	ComposerSelTracked   bool
-	memo                 composerTriggerMemo
+	MicDenied           bool
+	MicDeniedMsg        string
+	ComposerTriggerKind string // "", "@", "#", "$", "/"
+	// trig is the word the list over the message box is open for, items what it
+	// offers, and at which of them a key takes.
+	trig  AgentComposerTrigger
+	items []AgentComposerPopupItem
+	at    int
+	// rows is how many it offered when nothing was being looked up.
+	rows int
+	// putAway is the word whose list the user closed.
+	putAway            AgentComposerTrigger
+	fileHits           []agentproto.FuzzyFileHit
+	files              paneFileSearch
+	PendingTextReplace *AgentPendingReplace
+	ComposerSelStart   int
+	ComposerSelEnd     int
+	ComposerSelTracked bool
 }
 
 type PaneReqDeckInputState struct {
@@ -184,10 +140,7 @@ func (d *PaneReqDeckInputState) ApprovalDraft() approvalsui.DraftState {
 }
 
 type agentDeckUIState struct {
-	Deck             approvalsui.DeckState
-	LastGroupBounds  ui.Rect
-	dockedCardBounds ui.Rect
-	BurstAt          time.Time
+	Deck approvalsui.DeckState
 }
 
 func GetAgentDeckUIState(a *Controller, blockID string, create bool) *agentDeckUIState {
@@ -210,7 +163,6 @@ func GetAgentDeckUIState(a *Controller, blockID string, create bool) *agentDeckU
 			}
 		}
 		st = &agentDeckUIState{}
-		st.Deck.Init(&st.LastGroupBounds, &st.dockedCardBounds, &st.BurstAt)
 		a.State.approvalDecks[blockID] = st
 	}
 	return st
@@ -347,102 +299,15 @@ func RollbackAnsweredUserInput(sv *SessionView, requestID string) {
 
 type paneWorktreePickerState = worktreeui.PickerState
 
-type chatResizeFreeze struct {
-	frozen        bool
-	frozenColW    float32
-	frozenColMaxW float32
-	frozenPaneW   float32
-	frozenLane    kit.ChatCanvasLane
-}
-
-type paneTurnHeightKey struct {
-	colW       float32
-	fontSize   float32
-	lineHeight float32
-	transSig   uint8
-	touch      bool
-}
-
-type paneMarkdownLayoutCache struct {
-	MdOptsLight           *markdown.Options
-	MdOptsDark            *markdown.Options
-	traceMdOptsLight      *markdown.Options
-	traceMdOptsDark       *markdown.Options
-	cardMdOptsLight       *markdown.Options
-	cardMdOptsDark        *markdown.Options
-	userMdOptsLight       *markdown.Options
-	userMdOptsDark        *markdown.Options
-	mdOptsKeyLight        AgentMdOptsKey
-	mdOptsKeyDark         AgentMdOptsKey
-	traceMdOptsKeyLight   AgentMdOptsKey
-	noteTheme             noteTheme
-	traceMdOptsKeyDark    AgentMdOptsKey
-	cardMdOptsKeyLight    AgentMdOptsKey
-	cardMdOptsKeyDark     AgentMdOptsKey
-	userMdOptsKeyLight    AgentMdOptsKey
-	userMdOptsKeyDark     AgentMdOptsKey
-	mdFrameServices       ui.Services
-	mdFrameTx             locales.Messages
-	userChipMentions      []agentproto.MentionInput
-	userChipSkills        []agentproto.SkillInput
-	userChipCommand       string
-	userChipFullText      string
-	codeLinkCacheRoot     string
-	codeLinkCacheRemoteFS bool
-	CodeLinkCacheServerID string
-	CodeLinkCache         map[string]AgentCodeLinkCacheEntry
-	itemBounds            map[string]ui.Rect
-	ChatViewportBounds    ui.Rect
-	ChatColHandle         ui.Handle
-	ChatColID             uint64
-	HasChatSelection      bool
-	textWasWritten        bool
-	chatSelectionText     string
-	TurnHeights           map[string]float32
-	turnHeightSegCounts   map[string]int
-	turnVirtState         map[string]uint8
-	turnElementKeys       map[uint64]string
-	selectedTurnKeys      map[string]struct{}
-	turnHeightKey         paneTurnHeightKey
-	turnCollapseDefer     uint8
-	seenTurnKeys          map[string]int
-	seenTraceKeys         map[string]int
-	seenAnswered          map[string]bool
-	ResizeFreeze          chatResizeFreeze
-}
-
-// turnHeightsKept bounds the heights a pane remembers of the chats it showed.
-const turnHeightsKept = 8192
-
-// showOtherChat forgets what is on screen. The heights stay: a chat that comes
-// back needs them to draw only what is in view.
-func (m *paneMarkdownLayoutCache) showOtherChat() {
-	if len(m.TurnHeights) > turnHeightsKept {
-		clear(m.TurnHeights)
-		clear(m.turnHeightSegCounts)
-	}
-	clear(m.turnVirtState)
-	clear(m.turnElementKeys)
-	m.turnCollapseDefer = 0
-}
-
 type paneCitationState struct {
-	CitationMessageIDs        map[uint64]string
-	CitationMessageElementIDs map[string][]uint64
-	citationSelection         *agentCitationSelection
-	citationPendingReveal     *citation.Citation
-	citationPendingRevealAlt  *citation.Citation
-	CitationHighlight         citation.Citation
-	CitationHighlightAlt      *citation.Citation
-	citationHighlightUntil    time.Time
-	CitationComment           *agentCitationCommentState
-	citationCommentHandle     ui.Handle
-	ComposerCitationRects     []ui.Rect
-	draftRestoredKey          string
-	LastSyncedDraft           agentchat.DraftSnapshot
-	filesTo                   string // the computer that gets the draft's files, "" without any
-}
-
-type paneComposerChipState struct {
-	Rects []ui.Rect
+	// Selecting says that text of the chat is selected, selectedText is that text,
+	// empty once what is offered for it was put away, and citationSelection the
+	// quote of it, if it can be quoted.
+	Selecting         bool
+	selectedText      string
+	citationSelection *agentCitationSelection
+	CitationComment   *agentCitationCommentState
+	draftRestoredKey  string
+	LastSyncedDraft   agentchat.DraftSnapshot
+	filesTo           string // the computer that gets the draft's files, "" without any
 }

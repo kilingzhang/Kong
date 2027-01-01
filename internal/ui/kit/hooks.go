@@ -6,11 +6,11 @@ import (
 	"kong/locales"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // HookTrustBadgeColors returns localized status label, foreground color, background, and border for a hook trust state.
-func HookTrustBadgeSpec(tx locales.Messages, p Palette, status agentproto.HookTrustStatus) (label string, fg, bg, border ui.Color) {
+func HookTrustBadgeSpec(tx locales.Messages, p Palette, status agentproto.HookTrustStatus) (label string, fg, bg, border style.Color) {
 	switch status {
 	case agentproto.HookTrustTrusted:
 		label = tx.AgentHooksStatusTrusted()

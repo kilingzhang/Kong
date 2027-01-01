@@ -1,9 +1,11 @@
 package devices
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -24,39 +26,37 @@ func (d *Controller) ConfirmServerAction(title, detail, confirm string, action f
 }
 
 // RenderConfirmation renders the destructive action confirmation modal when open.
-func (d *Controller) RenderConfirmation(c *ui.Context, p kit.Palette) {
-	t := c.Theme()
+func (d *Controller) RenderConfirmation(p kit.Palette) {
+	t := kit.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	cm := &d.ConfirmModal
 	cancel := func() { cm.ConfirmOpen = false; cm.ConfirmAction = nil }
-	kit.DialogBase(c.Key("server-confirmation"), &cm.ConfirmOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
-		shadowAlpha := float32(.24)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			shadowAlpha = .52
-			borderAlpha = .16
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 348)
-		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "server-confirmation", Sheet: sheet, Open: &cm.ConfirmOpen, OnDismiss: cancel, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		btnH := d.host.TouchControlSize(c, 30)
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancel)
-			c.OnShortcut(0, ui.KeyEnter, cancel)
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, cm.ConfirmTitle).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, cm.ConfirmDetail).FontSize(kit.FontBody).TextColor(p.Muted)
-			})
-			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				kit.SettingsButton(c, "server-confirm-cancel", p, locales.Catalog.Format(d.host.EffectiveLocale(c), "serverCancel", nil)).
-					Bind(&cm.ConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel).OnShortcut(0, ui.KeyEnter, cancel)
-				kit.SettingsDangerButton(c, "server-confirm-apply", p, cm.ConfirmLabel).
-					Grow(1).MinHeight(btnH).OnClick(func() {
+	scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
+	shadowAlpha := float32(.24)
+	borderAlpha := float32(.12)
+	if t.Dark {
+		shadowAlpha = .52
+		borderAlpha = .16
+	}
+	kit.Dialog(live.Field(func() *bool { return &cm.ConfirmOpen }), kit.DialogOpts{
+		Key:   "server-confirmation",
+		Width: 348, Radius: 10, Top: 18, Side: 18, Bottom: 18, Gap: 16,
+		Ground: popupColor, Edge: s.Palette.Text.Alpha(borderAlpha), Shade: scrimAlpha, Shadow: kit.DialogShadow(shadowAlpha),
+		Shut: cancel,
+	}, func(_ ui.Element, _ kit.DialogRoom) {
+		btnH := kit.WorkspaceControlSize(30)
+		ui.Shortcut(0, ui.KeyEscape, cancel)
+		ui.Shortcut(0, ui.KeyEnter, cancel)
+		ui.Column().Style(s.Gap(6)).Children(func() {
+			ui.Text(live.Of(func() string { return cm.ConfirmTitle })).Style(s.FontSize(kit.FontReading), s.FontWeight(kit.WeightStrong), s.TextColor(p.Text))
+			ui.Text(live.Of(func() string { return cm.ConfirmDetail })).Style(s.FontSize(kit.FontBody), s.TextColor(p.Muted))
+		})
+		ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+			live.View(func() {
+				kit.SettingsButton("server-confirm-cancel", p, live.Read(func() string { return locales.Catalog.Format(d.host.EffectiveLocale(), "serverCancel", nil) })).
+					Ref(&cm.ConfirmCancel).Style(s.Grow(1), s.MinHeight(btnH)).OnClick(cancel).OnShortcut(0, ui.KeyEnter, cancel)
+				kit.SettingsDangerButton("server-confirm-apply", p, live.Read(func() string { return cm.ConfirmLabel })).
+					Style(s.Grow(1), s.MinHeight(btnH)).OnClick(func() {
 					action := cm.ConfirmAction
 					cancel()
 					if action != nil {
@@ -66,4 +66,5 @@ func (d *Controller) RenderConfirmation(c *ui.Context, p kit.Palette) {
 			})
 		})
 	})
+
 }

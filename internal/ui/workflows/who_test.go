@@ -49,7 +49,7 @@ func (s *screen) choice(label string) {
 	s.t.Helper()
 	for _, n := range s.AccessAll() {
 		if n.Role == ui.RoleRadio && n.Name == label && !n.Disabled && n.Bounds.W > 0 {
-			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
 			s.settle()
 			s.shut()
 			return

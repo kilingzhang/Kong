@@ -5,10 +5,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -23,7 +24,6 @@ type memoryState struct {
 	have    string // what the data was loaded for
 	loading bool
 	query   string
-	search  ui.Handle
 }
 
 // memorySearchFrom is from how many memories on they can be searched.
@@ -31,18 +31,18 @@ const memorySearchFrom = 10
 
 // loadMemory keeps the page up to date. A Bot saves what it heard a while after
 // the talk, so an open page looks again each minute.
-func (ctl *Controller) loadMemory(c *ui.Context, e agentchat.BotEntry, st *pageState) {
+func (v *profile) loadMemory() {
+	e, m := v.bot(), &v.st.memory
 	want := time.UnixMilli(e.LatestAtMs).String()
-	if st.sub == subMemory {
-		want += c.Now().Format("15:04")
-		c.After(time.Minute)
+	if v.st.sub == subMemory {
+		want += ui.Current().Now().Format("15:04")
+		live.Again(time.Minute)
 	}
-	m := &st.memory
 	if m.loading || m.have == want || e.Offline {
 		return
 	}
 	m.loading = true
-	ctl.host.Bots().MemoriesAsync(e.ServerID, e.ID, func(d agentproto.BotMemoriesResult, err error) {
+	v.ctl.host.Bots().MemoriesAsync(e.ServerID, e.ID, func(d agentproto.BotMemoriesResult, err error) {
 		m.loading, m.have, m.failed = false, want, err != nil
 		if err == nil {
 			m.data, m.loaded = d, true
@@ -62,76 +62,89 @@ func memoryGist(tx locales.Messages, d agentproto.BotMemoriesResult) string {
 	return tx.BotsMemoryCount(n)
 }
 
-func (ctl *Controller) renderMemoryPage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	ctl.loadMemory(c, e, st)
-	m := &st.memory
-	note := tx.BotsMemoryNote(e.Name)
-	if m.failed {
-		note = tx.BotsMemoryFailed()
-	}
-	pageHead(c, p, "bot-memory-title", tx.BotsMemory(), note)
-	if len(m.data.Memories) >= memorySearchFrom || m.query != "" {
-		ctl.renderPageSearch(c, p, tx, pageSearch{key: "bot-memory-search", label: tx.BotsMemorySearch(), placeholder: tx.BotsMemorySearch(), query: &m.query, field: &m.search})
-	}
+// foundMemories is what the search asks for, all of it without one.
+type foundMemories struct {
+	lasting, passing []agentproto.BotMemory
+	people           []agentproto.BotPerson
+	none             bool // the search finds nothing
+}
+
+func (m *memoryState) found() foundMemories {
 	query := strings.ToLower(strings.TrimSpace(m.query))
 	fits := func(text string) bool { return strings.Contains(strings.ToLower(text), query) }
-	var lasting, passing []agentproto.BotMemory
+	var out foundMemories
 	for _, x := range m.data.Memories {
 		switch {
 		case !fits(x.Content):
 		case x.Temporary:
-			passing = append(passing, x)
+			out.passing = append(out.passing, x)
 		default:
-			lasting = append(lasting, x)
+			out.lasting = append(out.lasting, x)
 		}
 	}
-	shown := 0
-	section := func(key, title string, list []agentproto.BotMemory) {
-		if len(list) == 0 {
-			return
+	for _, x := range m.data.People {
+		if fits(x.Name + " " + strings.Join(x.Facts, " ")) {
+			out.people = append(out.people, x)
 		}
-		shown += len(list)
-		pagePart{key: "bot-memory-" + key, title: title, rows: true}.render(c, p, func() {
-			for _, x := range list {
-				ctl.renderMemory(c, p, tx, e, st, x)
+	}
+	out.none = query != "" && len(out.lasting)+len(out.passing)+len(out.people) == 0
+	return out
+}
+
+func (v *profile) renderMemoryPage() {
+	p, tx, m := v.p, v.tx, &v.st.memory
+	live.Sync(v.loadMemory)
+	live.From(func() string {
+		if m.failed {
+			return tx.BotsMemoryFailed()
+		}
+		return tx.BotsMemoryNote(v.bot().Name)
+	}, func(note string) { pageHead(p, "bot-memory-title", tx.BotsMemory(), note) })
+	live.Show(func() bool { return len(m.data.Memories) >= memorySearchFrom || m.query != "" }, func() {
+		pageSearch{key: "bot-memory-search", label: tx.BotsMemorySearch(), placeholder: tx.BotsMemorySearch(), query: func() *string { return &m.query }}.render(p, tx)
+	})
+	live.From(m.found, func(found foundMemories) {
+		section := func(key, title string, list []agentproto.BotMemory) {
+			if len(list) == 0 {
+				return
 			}
-		})
-	}
-	section("lasting", tx.BotsMemoryAboutYou(), lasting)
-	section("passing", tx.BotsMemoryForNow(), passing)
-	people := slices.DeleteFunc(slices.Clone(m.data.People), func(x agentproto.BotPerson) bool { return !fits(x.Name + " " + strings.Join(x.Facts, " ")) })
-	if len(people) > 0 {
-		shown += len(people)
-		phone := kit.IsPhoneWorkspace(c)
-		pagePart{key: "bot-memory-people", title: tx.BotsMemoryPeople(), rows: true}.render(c, p, func() {
-			for _, x := range people {
-				row := ctl.memoryRow(c, p, "bot-person-"+x.Name, kit.PersonIcon, x.Name, strings.Join(x.Facts, "\n"), "").Disabled(e.Offline)
-				kit.BindTouchClick(c, row, func() {
-					ctl.host.TouchHapticSelection(c)
-					ctl.openBotFile(phone, e, x.File)
-				})
-			}
-		})
-	}
-	if shown == 0 && query != "" {
-		ui.Text(c, tx.BotsMemoryNoMatch()).FontSize(kit.FontBody).TextColor(p.Tertiary).Padding(0, pageInset)
-	}
+			pagePart{key: "bot-memory-" + key, title: title, rows: true}.render(p, func() {
+				for _, x := range list {
+					v.renderMemory(x)
+				}
+			})
+		}
+		section("lasting", tx.BotsMemoryAboutYou(), found.lasting)
+		section("passing", tx.BotsMemoryForNow(), found.passing)
+		if len(found.people) > 0 {
+			pagePart{key: "bot-memory-people", title: tx.BotsMemoryPeople(), rows: true}.render(p, func() {
+				for _, x := range found.people {
+					row := memoryRow(p, "bot-person-"+x.Name, kit.PersonIcon, x.Name, strings.Join(x.Facts, "\n"), nil).Disabled(live.Of(v.away))
+					press(row, func() { v.openFile(x.File) })
+				}
+			})
+		}
+		if found.none {
+			ui.Text(tx.BotsMemoryNoMatch()).Style(s.FontSize(kit.FontBody), s.TextColor(p.Tertiary), s.Padding(0, pageInset))
+		}
+	})
 }
 
 // renderMemory is one memory, whose menu forgets it.
-func (ctl *Controller) renderMemory(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, x agentproto.BotMemory) {
-	when := ""
+func (v *profile) renderMemory(x agentproto.BotMemory) {
+	c, ctl, p, tx, m := ui.Current(), v.ctl, v.p, v.tx, &v.st.memory
+	var when func() string
 	if x.SaidAtMs > 0 {
-		when = kit.ChatListTime(tx, x.SaidAtMs, c.Now())
+		when = live.Of(func() string { return kit.ChatListTime(tx, x.SaidAtMs, c.Now()) })
 	}
 	icon := kit.MessageIcon
 	if x.Temporary {
 		icon = kit.ClockIcon
 	}
-	row := ctl.memoryRow(c, p, "bot-memory-row-"+x.ID, icon, "", x.Content, when).Disabled(e.Offline)
-	ctl.host.AttachAdaptiveMenuButtonLazy(c, p, row, "bot-memory-menu-"+x.ID, tx.BotsMemory(), func() []kit.ActionSheetItem {
+	row := memoryRow(p, "bot-memory-row-"+x.ID, icon, "", x.Content, when).Disabled(live.Of(v.away))
+	ctl.host.AttachAdaptiveMenuButtonLazy(p, row, "bot-memory-menu-"+x.ID, tx.BotsMemory(), func() []kit.ActionSheetItem {
 		return []kit.ActionSheetItem{{Label: tx.BotsMemoryForget(), Destructive: true, Run: func() {
-			m := &st.memory
+			e := v.bot()
 			ctl.host.Bots().ForgetAsync(e.ServerID, e.ID, x.ID, func(err error) {
 				if err != nil {
 					ctl.toastError(e.Name, err)
@@ -143,25 +156,29 @@ func (ctl *Controller) renderMemory(c *ui.Context, p kit.Palette, tx locales.Mes
 	})
 }
 
-func (ctl *Controller) memoryRow(c *ui.Context, p kit.Palette, key string, icon kit.IconRef, title, text, when string) ui.Element {
+// memoryRow is something the Bot keeps: its title if it has one, the text, and
+// when it was, or nil.
+func memoryRow(p kit.Palette, key string, icon kit.IconRef, title, text string, when func() string) ui.Element {
 	label := title
 	if label == "" {
 		label = text
 	}
-	return ctl.quietRow(c, p, key, icon, p.Tertiary, func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+	return quietRow(p, key, icon, p.Tertiary, func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			tone := p.Text
 			if title != "" {
-				lineOf(c, rowLine, func() {
-					ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+				lineOf(rowLine, func() {
+					ui.Text(title).Style(s.FontSize(kit.FontBody), s.FontWeight(kit.WeightMedium), s.TextColor(p.Text), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 				})
 				tone = p.Muted
 			}
 			if text != "" {
-				ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(tone)
+				ui.Text(text).Style(s.FontSize(kit.FontBody), s.LineHeight(1.45), s.TextColor(tone))
 			}
-			if when != "" {
-				lineOf(c, rowNote, func() { ui.Text(c, when).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine() })
+			if when != nil {
+				lineOf(rowNote, func() {
+					ui.Text(when).Style(s.FontSize(kit.FontLabel), s.TextColor(p.Tertiary), s.SingleLine(true))
+				})
 			}
 		})
 	}).Label(label)

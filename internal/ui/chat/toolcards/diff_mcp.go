@@ -4,585 +4,296 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/internal/ui/live"
 )
 
-type fileChangeRenderCtx struct {
-	t           *ui.Theme
-	p           kit.Palette
-	tones       kit.AgentTones
-	ct          kit.CardPalette
-	tx          locales.Messages
-	edTheme     *editor.Theme
-	blockID     string
-	sv          SessionView
-	projectRoot string
-	item        *Item
-	parsed      []parsedFileChange
-	navEntries  []sectionNavEntry
-	joinedDiff  string
-	monoFont    string
-	codeFont    float32
-	smallFont   float32
-	numFont     float32
-}
+// shortDiff is how many lines of a change a card shows before it is opened.
+const shortDiff = 8
 
-type parsedFileChange struct {
-	ch       agentproto.FileChangeMeta
-	rawPath  string
-	rel      string
-	rows     []kit.DiffRow
-	hasHunks bool
-	target   kit.FilePreviewTarget
-	canOpen  bool
+// changedFile is a file that was changed, with the lines that were.
+type changedFile struct {
+	section
+	rows []kit.DiffRow
+	// numbered says that the lines are known by their numbers.
+	numbered bool
 	lang     *editor.Language
 }
 
-func buildFileChangeNav(parsed []parsedFileChange) []sectionNavEntry {
-	navEntries := make([]sectionNavEntry, len(parsed))
-	for idx, fc := range parsed {
-		kindTag := ""
-		if fc.ch.Kind == "add" || fc.ch.Kind == "delete" {
-			kindTag = fc.ch.Kind
-		} else if fc.ch.MovePath != "" {
-			kindTag = "move"
+// changedFiles reads the changes of a step, and tells them as one text.
+func changedFiles(changes []agentproto.FileChangeMeta, projectRoot string) (files []changedFile, diff string) {
+	var parts []string
+	for _, ch := range changes {
+		path := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
+		rows, hunks, adds, dels := kit.ParseFileChangeDiffRows(ch)
+		if ch.Additions == 0 && ch.Deletions == 0 {
+			ch.Additions, ch.Deletions = adds, dels
 		}
-		navEntries[idx] = sectionNavEntry{
-			rel:     fc.rel,
-			rawPath: fc.rawPath,
-			adds:    fc.ch.Additions,
-			dels:    fc.ch.Deletions,
-			kindTag: kindTag,
-			target:  fc.target,
-			canOpen: fc.canOpen,
+		if len(rows) > 0 {
+			raw := make([]string, len(rows))
+			for i, row := range rows {
+				raw[i] = row.Raw
+			}
+			parts = append(parts, strings.Join(raw, "\n"))
+		} else if text := strings.TrimSpace(ch.Diff); text != "" {
+			parts = append(parts, text)
 		}
+		change := ""
+		switch {
+		case ch.Kind == "add" || ch.Kind == "delete":
+			change = ch.Kind
+		case ch.MovePath != "":
+			change = "move"
+		}
+		target, ok := kit.MakeFileChangePreviewTarget(ch, projectRoot)
+		files = append(files, changedFile{
+			section: section{fileRef: fileRef{target, live.Just(ok)}, path: path, rel: kit.FirstNonEmptyString(kit.RelPath(projectRoot, path), path),
+				counts: counts{adds: ch.Additions, dels: ch.Deletions}, change: change},
+			rows: rows, numbered: hunks, lang: editor.LanguageFor(kit.RemotePathBase(path)),
+		})
 	}
-	return navEntries
+	return files, strings.Join(parts, "\n")
 }
 
-func (ctrl *Controller) renderFileChangeHeader(c *ui.Context, rc fileChangeRenderCtx, idx int, fc parsedFileChange) {
-	p, tones, ct, tx := rc.p, rc.tones, rc.ct, rc.tx
-	ui.Row(c.Key("fc-hdr-bar-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(5, 8).Gap(6).AlignItems(ui.Center).
-		Background(ct.HeaderBg).FillWidth().MinWidth(0).Children(func() {
-		if fc.ch.Kind == "add" {
-			kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-		} else if fc.ch.Kind == "delete" {
-			kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-		} else if fc.ch.MovePath != "" {
-			kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-		}
+// changesCard is the lines that were changed in one file or several.
+type changesCard struct {
+	card
+	files []changedFile
+	diff  string
+	theme *editor.Theme
+}
 
-		drawPath := func() {
-			kit.ToolFileIcon(fc.rawPath).StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
-				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			if fc.ch.Additions > 0 {
-				ui.Text(c, "+"+strconv.Itoa(fc.ch.Additions)).Font(rc.monoFont).FontSize(rc.smallFont).
-					TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-			if fc.ch.Deletions > 0 {
-				ui.Text(c, "-"+strconv.Itoa(fc.ch.Deletions)).Font(rc.monoFont).FontSize(rc.smallFont).
-					TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
+func (c card) changes(item Item) CardPrep {
+	d := changesCard{card: c, theme: c.editorTheme()}
+	d.files, d.diff = changedFiles(item.Changes, c.ProjectRoot)
+	total := 0
+	for _, file := range d.files {
+		total += len(file.rows)
+	}
+	prep := CardPrep{HasMore: total > shortDiff+2, Sections: len(d.files) > 1}
+	if prep.HasMore {
+		prep.HiddenLines = total - shortDiff
+	}
+	if len(d.files) == 1 {
+		file := d.files[0]
+		if file.there() {
+			prep.Actions = append(prep.Actions, c.opens(file.rel, file.target))
 		}
-		if fc.canOpen {
-			fcBtn := ui.ButtonBase(c.Key("fc-open-"+strconv.Itoa(idx))).Height(22).Padding(0, 5).Radius(5).
-				Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
-				Label(fc.rel).Tooltip(tx.FilePreviewOpenSplit())
-			if fcBtn.Pressed() {
-				fcBtn.Background(p.Pressed)
-			} else if fcBtn.Hovered() {
-				fcBtn.Background(p.Hover)
-			}
-			fcBtn.Children(func() {
-				drawPath()
-				if fcBtn.Hovered() {
-					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-				}
-			})
-			fcBtn.OnClick(func() {
-				ctrl.host.OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
-				c.Services().Invalidate()
-			})
+		prep.Actions = copies(prep.Actions, c.Tx.AgentCopyDiff(), d.diff)
+		if total == 0 {
+			return CardPrep{Actions: prep.Actions}
+		}
+	}
+	prep.RenderBody = func(full bool) {
+		budget := FullDiffBudget
+		if prep.HasMore && !full {
+			budget = shortDiff
+		}
+		if full && prep.Sections {
+			d.sections(budget)
 		} else {
-			ui.Row(c.Key("fc-" + strconv.Itoa(idx))).Height(22).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(drawPath)
+			d.list(budget, full)
 		}
+	}
+	return prep
+}
 
-		ui.Box(c).Grow(1)
-		if idx == 0 && rc.joinedDiff != "" {
-			renderToolCardCopyButton(c, p, tones, rc.sv, "diff-"+rc.item.ID, tx.AgentCopyDiff(), rc.joinedDiff)
+func (d changesCard) copyDiff() {
+	if d.diff != "" {
+		d.copyButton(d.Tx.AgentCopyDiff(), live.Just(d.diff))
+	}
+}
+
+// list has the files below each other, or the lines alone of a single one.
+func (d changesCard) list(budget int, full bool) {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		for i, file := range d.files {
+			if len(d.files) > 1 {
+				if i > 0 {
+					d.rule()
+				}
+				d.fileHeader(i)
+				if len(file.rows) == 0 {
+					continue
+				}
+				d.rule()
+			}
+			take := min(len(file.rows), budget)
+			budget -= take
+			d.lines(file, take, 4, 4, full)
 		}
 	})
 }
 
-func renderFileChangeDiffRow(c *ui.Context, rc fileChangeRenderCtx, fc parsedFileChange, r kit.DiffRow, fullView bool) {
-	p, tones, ct := rc.p, rc.tones, rc.ct
-	if r.Kind == "hunk" {
-		ui.Row(c).Padding(2.5, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-			ui.Text(c, r.Raw).Font(rc.monoFont).FontSize(rc.smallFont).TextColor(tones.Tertiary).
-				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+func (d changesCard) sections(budget int) {
+	all := make([]section, len(d.files))
+	for i, file := range d.files {
+		all[i] = file.section
+	}
+	under := newSections(d.card, d.key, all, d.copyDiff)
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		for i, file := range d.files {
+			take := min(len(file.rows), budget)
+			budget -= take
+			under.draw(i, func() {
+				if len(file.rows) > 0 {
+					d.lines(file, take, 3, 5, true)
+				}
+			})
+		}
+	})
+}
+
+func (d changesCard) fileHeader(i int) {
+	file := d.files[i]
+	ui.Row().Style(s.Padding(5, 8), s.Gap(6), s.Background(d.ct.HeaderBg), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		d.changeBadge(file.change)
+		d.chip(chip{fileRef: file.fileRef, name: file.rel, icon: kit.ToolFileIcon(file.path), high: 22, side: 5, gap: 6, plain: s.PaddingX(0),
+			marks: func() { d.counts(file.counts, d.code) }})
+		ui.Box().Style(s.Grow(1))
+		if i == 0 {
+			d.copyDiff()
+		}
+	})
+}
+
+// lines has the first take lines of a file.
+func (d changesCard) lines(file changedFile, take int, top, bottom float32, full bool) {
+	rows := LineWindow{HeadEnd: take, TailStart: take}.rows(take)
+	lines(top, bottom, func() {
+		drawRows(rows, d.high, 0, func(i int) { d.line(file, file.rows[i], full) })
+		if take < len(file.rows) {
+			d.moreRow()
+		}
+	})
+}
+
+func (d changesCard) line(file changedFile, row kit.DiffRow, full bool) {
+	if row.Kind == "hunk" {
+		ui.Row().Style(s.Padding(2.5, 8), s.Width(s.Fill), s.Background(d.ct.HunkBg), s.MinWidth(0)).Children(func() {
+			ui.Text(row.Raw).Style(d.code, s.TextColor(d.Tones.Tertiary), s.SingleLine(true), s.MinWidth(0))
 		})
 		return
 	}
-
-	var rowBg, barCol, prefixCol, baseTextCol ui.Color
-	switch r.Kind {
+	var ground, bar, sign s.Color
+	tone := d.Tones.Secondary
+	switch row.Kind {
 	case "add":
-		rowBg, barCol, prefixCol, baseTextCol = ct.AddBg, ct.AddBar, p.Success, p.Text
+		ground, bar, sign, tone = d.ct.AddBg, d.ct.AddBar, d.P.Success, d.P.Text
 	case "del":
-		rowBg, barCol, prefixCol, baseTextCol = ct.DelBg, ct.DelBar, p.Danger, p.Text.Mix(p.Danger, 0.2)
-	default:
-		baseTextCol = tones.Secondary
+		ground, bar, sign, tone = d.ct.DelBg, d.ct.DelBar, d.P.Danger, d.P.Text.Mix(d.P.Danger, .2)
 	}
-
-	rowEl := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch)
-	if rowBg.A > 0 {
-		rowEl.Background(rowBg)
-	}
-	rowEl.Children(func() {
-		bar := ui.Box(c).Width(2).Shrink(0)
-		if barCol.A > 0 {
-			bar.Background(barCol)
-		}
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		inner := ui.Row(c).Padding(1, rPad, 1, 6).Gap(6).AlignItems(ui.Start).Grow(1).MinWidth(0)
-		inner.Children(func() {
-			if fc.hasHunks {
-				oldStr, newStr := "", ""
-				if r.OldLine > 0 {
-					oldStr = strconv.Itoa(r.OldLine)
-				}
-				if r.NewLine > 0 {
-					newStr = strconv.Itoa(r.NewLine)
-				}
-				ui.Row(c).Width(42).Gap(3).Shrink(0).Children(func() {
-					ui.Text(c, oldStr).Font(rc.monoFont).FontSize(rc.numFont).TextColor(tones.Tertiary).
-						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
-					ui.Text(c, newStr).Font(rc.monoFont).FontSize(rc.numFont).TextColor(tones.Tertiary).
-						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
-				})
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch), s.Background(ground)).Children(func() {
+		ui.Box().Style(s.Width(2), s.NoShrink(true), s.Background(bar))
+		ui.Row().Style(s.Padding(1, inset(full), 1, 6), s.Gap(6), s.Align(s.Start), s.Grow(1), s.MinWidth(0)).Children(func() {
+			if file.numbered {
+				d.numbers(row)
 			}
-
-			if len(r.Raw) > 0 && (r.Kind == "add" || r.Kind == "del" || r.Raw[0] == ' ') {
-				prefix := r.Raw[:1]
-				code := r.Raw[1:]
-				codeSpans, _ := kit.TokenizeLine(fc.lang, rc.edTheme, 0, code, baseTextCol)
-				if len(codeSpans) == 1 && code == "" {
-					codeSpans = nil
-				}
-				allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: kit.WeightStrong}}, codeSpans...)
-				rt := ui.RichText(c, allSpans...).Font(rc.monoFont).FontSize(rc.codeFont).MinWidth(0).Grow(1)
-				if !fullView {
-					rt.SingleLine().Ellipsis("…")
-				}
-			} else {
-				txt := ui.Text(c, r.Raw).Font(rc.monoFont).FontSize(rc.codeFont).TextColor(baseTextCol).MinWidth(0).Grow(1)
-				if !fullView {
-					txt.SingleLine().Ellipsis("…")
+			spans := []ui.Span{{Text: row.Raw, Style: s.TextColor(tone)}}
+			if row.Raw != "" && (row.Kind == "add" || row.Kind == "del" || row.Raw[0] == ' ') {
+				spans = []ui.Span{{Text: row.Raw[:1], Style: s.Of(s.TextColor(sign), s.FontWeight(kit.WeightStrong))}}
+				if code := row.Raw[1:]; code != "" {
+					colored, _ := kit.TokenizeLine(file.lang, d.theme, 0, code, tone)
+					spans = append(spans, colored...)
 				}
 			}
+			ui.Spans(spans).Style(d.code, s.MinWidth(0), s.Grow(1), s.SingleLine(!full))
 		})
 	})
 }
 
-func (ctrl *Controller) renderFileChangeBody(c *ui.Context, rc fileChangeRenderCtx, hasMore, fullView bool) {
-	const compactDiffBudget = 8
-	budget := FullDiffBudget
-	if !fullView && hasMore {
-		budget = compactDiffBudget
-	}
-	singleFile := len(rc.parsed) == 1
-	used := 0
-	if fullView && !singleFile && len(rc.navEntries) > 0 {
-		bodyRoot := ui.Column(c.Key("fc-full-root-" + rc.item.ID)).FillWidth().Gap(0).MinWidth(0)
-		secCols := make([]ui.Element, len(rc.parsed))
-		bodyRoot.Children(func() {
-			for idx, fc := range rc.parsed {
-				take := len(fc.rows)
-				if used+take > budget {
-					take = max(0, budget-used)
-				}
-				truncatedFile := take < len(fc.rows)
-				used += take
-
-				var copyRight func()
-				if idx == 0 && rc.joinedDiff != "" {
-					copyRight = func() {
-						renderToolCardCopyButton(c, rc.p, rc.tones, rc.sv, "diff-"+rc.item.ID, rc.tx.AgentCopyDiff(), rc.joinedDiff)
-					}
-				}
-				secCol := ui.Column(c.Key("fc-sec-" + rc.item.ID + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Shrink(0)
-				secCol.Children(func() {
-					ctrl.renderStickySectionHeader(c, stickySectionHeaderArgs{
-						t: rc.t, p: rc.p, tones: rc.tones, ct: rc.ct, tx: rc.tx,
-						blockID: rc.blockID, sv: rc.sv, projectRoot: rc.projectRoot,
-						itemID: rc.item.ID, secKeyPrefix: "fc-" + rc.item.ID,
-						secIdx: idx, navEntries: rc.navEntries, extraRight: copyRight,
-					})
-					if take > 0 || truncatedFile {
-						ui.Column(c.Key("fc-sec-rows-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(3, 0, 5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-							if fullView && take > toolVirtualMinRowCount && rc.sv != nil {
-								renderVirtualToolRows(c, toolChunkOpts{
-									sv: rc.sv, scroll: cardItemKey(rc.item), chunk: "fc-sec-" + rc.item.ID + "-" + strconv.Itoa(idx),
-									viewH: ScrollMaxHeight, gap: 0, total: take,
-									estRowH: func(i int) float32 {
-										return max(float32(16), rc.codeFont*1.45+2) * float32(1+len(fc.rows[i].Raw)/48)
-									},
-									render: func(i int) { renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView) },
-								})
-							} else {
-								for i := 0; i < take; i++ {
-									renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
-								}
-							}
-							if truncatedFile {
-								ctrl.renderToolCardEllipsisRow(c, rc.tones)
-							}
-						})
-					}
-				})
-				secCols[idx] = secCol
+// numbers are those of a line before and after the change.
+func (d changesCard) numbers(row kit.DiffRow) {
+	ui.Row().Style(s.Width(42), s.Gap(3), s.NoShrink(true), s.Align(s.Start)).Children(func() {
+		for _, n := range [2]int{row.OldLine, row.NewLine} {
+			text := ""
+			if n > 0 {
+				text = strconv.Itoa(n)
 			}
-		})
-		baseY := bodyRoot.LayoutBounds().Y
-		offsets := make([]float32, len(secCols))
-		for i, scEl := range secCols {
-			if off := scEl.LayoutBounds().Y - baseY; off > 0 {
-				offsets[i] = off
-			}
-		}
-		rc.sv.SetToolSectionOffsets(rc.item.ID, offsets)
-		return
-	}
-
-	ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
-		for idx, fc := range rc.parsed {
-			if !singleFile {
-				if idx > 0 {
-					ui.Box(c).Height(0.5).FillWidth().Background(rc.ct.Sep)
-				}
-				ctrl.renderFileChangeHeader(c, rc, idx, fc)
-				if len(fc.rows) == 0 {
-					continue
-				}
-				ui.Box(c).Height(0.5).FillWidth().Background(rc.ct.Sep)
-			}
-			take := len(fc.rows)
-			if used+take > budget {
-				take = max(0, budget-used)
-			}
-			truncatedFile := take < len(fc.rows)
-			used += take
-			ui.Column(c).Padding(4, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-				if fullView && take > toolVirtualMinRowCount && rc.sv != nil {
-					renderVirtualToolRows(c, toolChunkOpts{
-						sv: rc.sv, scroll: cardItemKey(rc.item), chunk: "fc-flat-" + rc.item.ID + "-" + strconv.Itoa(idx),
-						viewH: ScrollMaxHeight, gap: 0, total: take,
-						estRowH: func(i int) float32 {
-							return max(float32(16), rc.codeFont*1.45+2) * float32(1+len(fc.rows[i].Raw)/48)
-						},
-						render: func(i int) { renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView) },
-					})
-				} else {
-					for i := 0; i < take; i++ {
-						renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
-					}
-				}
-				if truncatedFile {
-					ctrl.renderToolCardEllipsisRow(c, rc.tones)
-				}
-			})
+			ui.Text(text).Unselectable().Style(d.tiny, s.TextColor(d.Tones.Tertiary), s.FontFeatures("tnum"), s.TextAlign(s.End), s.SingleLine(true), s.Grow(1))
 		}
 	})
 }
 
-func (ctrl *Controller) prepareFileChangeCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	t, p, tones, ct, tx, blockID, sv, projectRoot, item, showFullBody :=
-		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.showFullBody
-	fcModel := ctrl.parseFileChangesMemo(item, projectRoot)
-	parsed, totalRows, joinedDiff := fcModel.parsed, fcModel.totalRows, fcModel.joinedDiff
-
-	const compactDiffBudget = 8
-	hasMore := totalRows > 10
-	hiddenLines := 0
-	if hasMore {
-		hiddenLines = totalRows - compactDiffBudget
+// mcp is the card of a tool of an MCP server: what it was given, and what it gave
+// back.
+func (c card) mcp(item Item) CardPrep {
+	given := kit.SplitLines(item.Query)
+	result := kit.FirstNonEmptyString(item.Output, item.Text)
+	got := kit.SplitLines(result)
+	givenWin, gotWin := ComputeLineWindow(len(given), 4, 0, 1), ComputeLineWindow(len(got), 6, 0, 1)
+	hidden := givenWin.HiddenCount + gotWin.HiddenCount
+	prep := CardPrep{HasMore: hidden > 0, HiddenLines: hidden,
+		Actions: copies(nil, c.Tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.TrimRight(result, "\r\n"), strings.TrimRight(item.Query, "\r\n")))}
+	if len(given) == 0 && len(got) == 0 && len(item.Media) == 0 {
+		return prep
 	}
-	singleFile := len(parsed) == 1
-	var actions []CardAction
-	if singleFile {
-		fc := parsed[0]
-		if fc.canOpen {
-			actions = append(actions, CardAction{
-				Kind:    "open",
-				Key:     "fc-" + item.ID,
-				Label:   fc.rel,
-				Tooltip: tx.FilePreviewOpenSplit(),
-				OnOpen: func() {
-					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, fc.target)
-					c.Services().Invalidate()
-				},
-			})
+	failed, trimmed := item.failed(), strings.TrimSpace(result)
+	isJSON := !failed && (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["))
+	json := editor.LanguageNamed("json")
+	prep.RenderBody = func(full bool) {
+		given := codeBlock{c.Tx.AgentToolSectionParams(), given, window(givenWin, len(given), full), json, c.Tones.Secondary}
+		got := codeBlock{c.Tx.AgentToolSectionResult(), got, window(gotWin, len(got), full), nil, c.P.Text}
+		if isJSON {
+			got.lang = json
 		}
-		if copyAct, ok := ToolCopyAction("diff-"+item.ID, tx.AgentCopyDiff(), joinedDiff); ok {
-			actions = append(actions, copyAct)
+		if failed {
+			got.tone = c.P.Danger
 		}
-		if len(fc.rows) == 0 {
-			return CardPrep{Actions: actions}
-		}
-	}
-
-	stickyTop := showFullBody && !singleFile && len(parsed) > 1
-	var navEntries []sectionNavEntry
-	if stickyTop {
-		navEntries = buildFileChangeNav(parsed)
-	}
-	rc := fileChangeRenderCtx{
-		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
-		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
-		parsed: parsed, navEntries: navEntries, joinedDiff: joinedDiff,
-		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption),
-		smallFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption), numFont: ctrl.host.ScaledCardMonoFont(kit.FontMicro),
-	}
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: hiddenLines,
-		StickyTop:   stickyTop,
-		Actions:     actions,
-		RenderBody:  func(fullView bool) { ctrl.renderFileChangeBody(c, rc, hasMore, fullView) },
-	}
-}
-
-func (ctrl *Controller) prepareMcpCard(c *ui.Context, args cardPrepArgs) CardPrep {
-	t, p, tones, ct, tx, cardMdOpts, blockID, sv, projectRoot, item, failed :=
-		args.t, args.p, args.tones, args.ct, args.tx, args.cardMdOpts, args.blockID, args.sv, args.projectRoot, args.item, args.failed
-	itemKey := cardItemKey(item)
-	argLines := ctrl.splitLinesMemo("mcp-arg", itemKey, item.Query)
-	outRaw := kit.FirstNonEmptyString(item.Output, item.Text)
-	outLines := ctrl.splitLinesMemo("mcp-out", itemKey, outRaw)
-	hasMedia := len(item.Media) > 0
-
-	argWin := ComputeLineWindow(len(argLines), 4, 0, 1)
-	outWin := ComputeLineWindow(len(outLines), 6, 0, 1)
-	hidden := argWin.HiddenCount + outWin.HiddenCount
-	hasMore := hidden > 0
-
-	edTheme := kit.AppEditorTheme(t, p)
-	jsonLang := editor.LanguageNamed("json")
-
-	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(outRaw, "\r\n"), strings.TrimRight(item.Query, "\r\n"))
-	var actions []CardAction
-	if copyAct, ok := ToolCopyAction("mcp-"+itemKey, tx.AgentCopyOutput(), copyPayload); ok {
-		actions = append(actions, copyAct)
-	}
-
-	if len(argLines) == 0 && len(outLines) == 0 && !hasMedia {
-		return CardPrep{Actions: actions}
-	}
-
-	renderBody := func(fullView bool) {
-		aw, ow := argWin, outWin
-		if fullView {
-			aw = ComputeLineWindow(len(argLines), FullMaxHeadLines, FullMaxTailLines, 0)
-			ow = ComputeLineWindow(len(outLines), FullMaxHeadLines, FullMaxTailLines, 0)
-		}
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		trimmedOut := strings.TrimSpace(outRaw)
-		outJSON := !failed && (strings.HasPrefix(trimmedOut, "{") || strings.HasPrefix(trimmedOut, "["))
-		outMarkdown := !failed && !outJSON && LooksLikeMarkdown(outRaw)
-
-		renderJSONOrTextBlock := func(title string, allLines []string, w LineWindow, useJSON, isErr bool) {
-			monoFont := ctrl.host.MonoFontFamily()
-			codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
-			ui.Column(c).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
-				renderToolCardSectionTitle(c, tones, title)
-				baseCol := tones.Secondary
-				if isErr {
-					baseCol = p.Danger
-				} else if title == tx.AgentToolSectionResult() {
-					baseCol = p.Text
-				}
-				if fullView && (!useJSON || jsonLang == nil) && w.HeadEnd > toolVirtualMinRowCount && sv != nil {
-					renderVirtualToolRows(c, toolChunkOpts{
-						sv: sv, scroll: itemKey, chunk: "mcp-" + title + "-" + itemKey, viewH: ScrollMaxHeight, gap: 3, total: w.HeadEnd,
-						estRowH: func(i int) float32 {
-							return max(float32(15), codeFont*1.4) * float32(1+len(allLines[i])/52)
-						},
-						render: func(i int) {
-							ui.Text(c, allLines[i]).Font(monoFont).FontSize(codeFont).TextColor(baseCol).FillWidth().MinWidth(0)
-						},
-					})
-				} else {
-					var state uint64
-					for i := 0; i < w.HeadEnd; i++ {
-						line := allLines[i]
-						if useJSON && jsonLang != nil {
-							var spans []ui.Span
-							spans, state = kit.TokenizeLine(jsonLang, edTheme, state, line, baseCol)
-							rt := ui.RichText(c, spans...).Font(monoFont).FontSize(codeFont).FillWidth().MinWidth(0)
-							if !fullView {
-								rt.SingleLine().Ellipsis("…")
-							}
-						} else {
-							txt := ui.Text(c, line).Font(monoFont).FontSize(codeFont).TextColor(baseCol).FillWidth().MinWidth(0)
-							if !fullView {
-								txt.SingleLine().Ellipsis("…")
-							}
-						}
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			if len(given.lines) > 0 {
+				c.codeBlock(given, full)
+			}
+			if len(given.lines) > 0 && (len(got.lines) > 0 || len(item.Media) > 0) {
+				c.rule()
+			}
+			switch {
+			case len(got.lines) == 0:
+			case !failed && !isJSON && LooksLikeMarkdown(result):
+				part(full, 3, s.Of(), func() {
+					c.title(got.title)
+					RenderAgentMarkdownElement(AgentMarkdownElementOpts{Source: live.Just(MarkdownPreviewSlice(got.lines, got.win.HeadEnd)), Opts: c.markdown()})
+					if got.win.HiddenCount > 0 {
+						more(c.Tones, c.code)
 					}
-				}
-				if w.HiddenCount > 0 {
-					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
-				}
-			})
-		}
-
-		ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
-			if len(argLines) > 0 {
-				renderJSONOrTextBlock(tx.AgentToolSectionParams(), argLines, aw, jsonLang != nil, false)
-			}
-			if len(argLines) > 0 && (len(outLines) > 0 || hasMedia) {
-				ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-			}
-			if len(outLines) > 0 {
-				if outMarkdown {
-					ui.Column(c.Key("mcp-md-"+itemKey)).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
-						renderToolCardSectionTitle(c, tones, tx.AgentToolSectionResult())
-						RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
-							Source: MarkdownPreviewSlice(outLines, ow.HeadEnd),
-							Opts:   cardMdOpts,
-						})
-						if ow.HiddenCount > 0 {
-							ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(tones.Tertiary).SingleLine()
-						}
-					})
-				} else {
-					renderJSONOrTextBlock(tx.AgentToolSectionResult(), outLines, ow, outJSON, failed)
-				}
-			}
-			if hasMedia {
-				if len(outLines) > 0 {
-					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-				}
-				ctrl.renderMcpMediaRow(c, mcpMediaRowOpts{
-					p: p, tones: tones, ct: ct, tx: tx,
-					blockID: blockID, projectRoot: projectRoot,
-					itemKey: itemKey, rPad: rPad, mediaItems: item.Media,
 				})
+			default:
+				c.codeBlock(got, full)
+			}
+			if len(item.Media) > 0 {
+				if len(got.lines) > 0 {
+					c.rule()
+				}
+				c.mediaRow(item, full)
 			}
 		})
 	}
-
-	return CardPrep{
-		HasMore:     hasMore,
-		HiddenLines: hidden,
-		Actions:     actions,
-		RenderBody:  renderBody,
-	}
+	return prep
 }
 
-type mcpMediaRowOpts struct {
-	p           kit.Palette
-	tones       kit.AgentTones
-	ct          kit.CardPalette
-	tx          locales.Messages
-	blockID     string
-	projectRoot string
-	itemKey     string
-	rPad        float32
-	mediaItems  []agentproto.MediaInput
+// codeBlock is what a tool was given or gave back.
+type codeBlock struct {
+	title string
+	lines []string
+	win   LineWindow
+	lang  *editor.Language
+	tone  s.Color
 }
 
-func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
-	p, tones, ct, tx := o.p, o.tones, o.ct, o.tx
-	blockID, projectRoot, itemKey, rPad, mediaItems := o.blockID, o.projectRoot, o.itemKey, o.rPad, o.mediaItems
-	remote := ctrl.host.UsesGatewayFS(ctrl.host.FilesServerID(blockID))
-	ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
-		openRowImage := func(at int) {
-			var images []PreviewImage
-			index := 0
-			for idx, m := range mediaItems {
-				label := ctrl.host.MediaDisplayName(tx, m)
-				var image PreviewImage
-				switch media := ctrl.resolveToolFileMedia(m.Path, projectRoot, remote); {
-				case media.kind == mediaImage:
-					image = ctrl.fileImage(ctrl.host.FileServerID(blockID, media.path), projectRoot, media, label)
-				case media.kind == mediaNone && mediaIsImage(m):
-					src := kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
-					image = PreviewImage{Label: label, Load: func() *ThumbEntry {
-						return ctrl.LoadImageThumbForBlock(blockID, src)
-					}}
-				default:
-					continue
-				}
-				if idx == at {
-					index = len(images)
-				}
-				images = append(images, image)
-			}
-			ctrl.host.OpenImagePreviewSet(images, index)
-		}
-		for idx, mItem := range mediaItems {
-			m := mItem
-			src := kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
-			label := ctrl.host.MediaDisplayName(tx, m)
-			tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
-			if media := ctrl.resolveToolFileMedia(m.Path, projectRoot, remote); media.kind != mediaNone {
-				ctrl.renderToolFileMedia(c, toolMediaArgs{
-					p: p, tones: tones, tx: tx,
-					serverID: ctrl.host.FileServerID(blockID, media.path), blockID: blockID, baseDir: projectRoot,
-					key: tileKey, label: label, media: media,
-					openImage: func() { openRowImage(idx) },
-				})
-				continue
-			}
-			var thumb *ThumbEntry
-			if mediaIsImage(m) {
-				thumb = ctrl.LoadImageThumbForBlock(blockID, src)
-			}
-			hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
-			canOpen := m.Path != "" || mediaIsHTTPURL(m.URL) || hasThumb
-			tile := ui.ButtonBase(c.Key(tileKey)).
-				Size(120, 84).Radius(6).Clip().Center().
-				Background(tones.CardBg).Border(0.5, ct.Sep).Label(label)
-			tile.OnClick(func() {
-				if hasThumb && mediaIsImage(m) {
-					openRowImage(idx)
-				} else if canOpen {
-					ctrl.host.PreviewMedia(blockID, projectRoot, m, label)
-				} else {
-					ctrl.host.ActionBlockedToast(label, tx.AgentMediaPreviewBlocked())
-				}
-			})
-			tile.Children(func() {
-				if hasThumb {
-					ui.Image(c, thumb.Src).Fill().Fit(ui.Cover)
-				} else {
-					ui.Column(c).Fill().Center().Padding(6).Gap(3).Children(func() {
-						kit.AgentVisionIcon.StandardView(c, tones.Secondary)
-						ui.Text(c, label).FontSize(kit.FontMicro).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
-					})
-				}
-			})
+func (c card) codeBlock(b codeBlock, full bool) {
+	part(full, 3, s.Of(), func() {
+		c.title(b.title)
+		rows := LineWindow{HeadEnd: b.win.HeadEnd, TailStart: b.win.HeadEnd}.rows(b.win.HeadEnd)
+		spans := c.colored(b.lang, rows, func(i int) string { return b.lines[i] }, b.tone)
+		drawRows(rows, c.high-2, 3, func(i int) {
+			ui.Spans(spans[i]).Style(c.code, s.Width(s.Fill), s.MinWidth(0), s.SingleLine(!full))
+		})
+		if b.win.HiddenCount > 0 {
+			more(c.Tones, c.code)
 		}
 	})
-}
-
-func mediaIsImage(m agentproto.MediaInput) bool {
-	return m.Kind == agentproto.MediaKindLocalImage || m.Kind == agentproto.MediaKindImage
-}
-
-func mediaIsHTTPURL(raw string) bool {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }

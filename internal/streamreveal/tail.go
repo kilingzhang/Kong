@@ -1,23 +1,17 @@
 package streamreveal
 
 import (
-	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
-// Most effects change how the newest letters look, not where they stand. Those
-// letters are laid out a moment before they show, unseen, and painted over
-// their place as they come in: a frame that only paints costs a small part of
-// one that builds the whole window, and a reply streams for minutes. The window
-// is built when more text arrives, or when the front reaches the end of what is
-// laid out.
+// The effects change how the newest letters look, not where they stand. Those
+// letters are laid out a moment before they show, unseen, and painted as they
+// come in: a frame that only paints a paragraph costs a small part of one that
+// lays it out, and a reply streams for minutes. The text is laid out when more
+// of it arrives, or when the front reaches the end of what is laid out.
 
 const (
 	// tailRate is how many times a second the letters coming in are painted.
@@ -25,23 +19,15 @@ const (
 	// steps moves the next one, and the gaps went from one refresh to three. The
 	// shimmer of a working chat paints at the same rate, in the same frames.
 	tailRate = 60
-	// revealStep is how long after a frame the next step is due where a step
-	// builds the window: in code and tables, and for the effects that move
-	// letters. Short of a sixtieth of a second, for the frame to make the
-	// refresh at that mark, and past one of a 120 Hz display.
+	// revealStep is when text nothing painted yet goes on: in the next frame.
 	revealStep = 12 * time.Millisecond
 	// unpaintedStep is when a reply that nothing paints, as one scrolled out of
 	// view, goes on.
 	unpaintedStep = 250 * time.Millisecond
 	// aheadSec is how far ahead of the front text is laid out: a little more
-	// than the time between two builds that take in what arrived.
+	// than the time between two steps that take in what arrived.
 	aheadSec = 0.25
 )
-
-// paintsTail reports whether effect only changes how letters look.
-func paintsTail(effect string) bool {
-	return effect == EffectSoftEdge || effect == EffectBlurIn || effect == EffectDecode
-}
 
 // layAhead lays out what the front reaches next, up to the end of the line: a
 // new line may start a block of another kind. Code goes on until its closing
@@ -87,26 +73,14 @@ func (tr *Tracker) paintStep(now time.Time, cfg Config) bool {
 	}
 	tr.painted = true
 	tr.move(now, cfg, tr.laid)
-	return tr.settled || tr.visibleGroups >= tr.laid && tr.laid < len(tr.groups) ||
-		tr.nextLine > 0 && tr.visibleGroups >= tr.nextLine
+	return tr.needsMore()
 }
 
-// paintCode has the code at the end of the text painted as it comes in, from
-// where the front is as the window is built.
-func (tr *Tracker) paintCode(c *ui.Context, reveal *markdown.Reveal, cfg Config) bool {
-	if !paintsTail(cfg.Effect) {
-		return false
-	}
-	reveal.PaintCodeUpTo(tr.shownByteEnd(), func(pt *ui.Painter) int {
-		if tr.paintStep(pt.Now(), cfg) {
-			c.Invalidate()
-		}
-		if tr.Active() {
-			pt.AnimationFrameRate(tailRate)
-		}
-		return tr.shownByteEnd()
-	})
-	return true
+// needsMore reports whether the front came to the end of what is laid out, or
+// is done.
+func (tr *Tracker) needsMore() bool {
+	return tr.settled || tr.visibleGroups >= tr.laid && tr.laid < len(tr.groups) ||
+		tr.nextLine > 0 && tr.visibleGroups >= tr.nextLine
 }
 
 // nextBuild is when text whose end nothing paints is built again: at the next
@@ -127,64 +101,4 @@ func (tr *Tracker) nextBuild(held int) time.Duration {
 	}
 	d := time.Duration((tr.groups[row].RuneEnd - tr.shown) / max(tr.rate, 1) * float64(time.Second))
 	return min(max(d, revealStep), unpaintedStep)
-}
-
-// renderTailBlock lays out runs unseen and paints them over it as the front
-// comes to them.
-func renderTailBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config) ui.Element {
-	hidden := make([]ui.Span, 0, len(runs))
-	for _, r := range runs {
-		hidden = append(hidden, r.toSpan(safeSpanColor(r.Color, 0), ui.Color{}, ui.TextShadow{}))
-	}
-	font := ui.Font{Family: bs.Font, Size: bs.BodySize}
-	return ui.RichText(c, hidden...).DrawOver(func(pt *ui.Painter, box ui.Rect) {
-		now := pt.Now()
-		if tr.paintStep(now, cfg) {
-			c.Invalidate()
-		}
-		var spans []ui.Span
-		var slots []decodeSlot
-		switch cfg.Effect {
-		case EffectBlurIn:
-			spans = blurInSpans(runs, tr, cfg, now)
-		case EffectDecode:
-			spans, slots = decodeSpans(runs, tr, cfg, now)
-		default:
-			spans = softEdgeSpans(runs, tr, cfg, now)
-		}
-		if layout := shapeBlockLayout(spans, font, bs.LineHeight, box.W); layout != nil {
-			// Letters without a color, those still unseen, take none.
-			pt.TextLayout(layout, box.X, box.Y, ui.Color{})
-			paintObjects(pt, box, layout, runs, tr)
-			paintDecodeSlots(pt, box, layout, slots, cfg, now)
-		}
-		if tr.Active() {
-			pt.AnimationFrameRate(tailRate)
-		}
-	})
-}
-
-// paintObjects draws the icons and formulas of runs the front has come to.
-func paintObjects(pt *ui.Painter, box ui.Rect, layout *ui.TextLayout, runs []styledInlineRun, tr *Tracker) {
-	var objects []*markdown.InlineObject
-	for _, r := range runs {
-		if r.Object == nil {
-			continue
-		}
-		o := r.Object
-		if _, _, reached := tr.groupForByte(r.StartByte); math.IsInf(reached, -1) {
-			o = nil
-		}
-		for range utf8.RuneCountInString(r.Text) {
-			objects = append(objects, o)
-		}
-	}
-	if len(objects) == 0 {
-		return
-	}
-	for i, at := range layout.Objects() {
-		if i < len(objects) && objects[i] != nil && objects[i].Draw != nil {
-			objects[i].Draw(pt, ui.Rect{X: box.X + at.Rect.X, Y: box.Y + at.Rect.Y, W: at.Rect.W, H: at.Rect.H})
-		}
-	}
 }

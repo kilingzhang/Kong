@@ -4,10 +4,13 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
+
+	"kong/internal/client/agentchat"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -20,36 +23,35 @@ const botWordStays = 900 * time.Millisecond
 
 // chatColumnMaxWidth is the width a chat reads in. A bot's chat is narrow, as
 // its bubbles are.
-func (a *Controller) chatColumnMaxWidth(sess agentproto.Session, paneW float32) float32 {
+func (a *Controller) chatColumnMaxWidth(bot bool, paneW float32) float32 {
 	w := a.Host.AgentChatColumnMaxWidth(paneW)
-	if sess.IsBotChat() {
+	if bot {
 		w = min(w, kit.BotChatColumn)
 	}
 	return w
 }
 
-// renderBotChatEdges lets what is said fade out under the header and above the
-// input.
-func (a *Controller) renderBotChatEdges(c *ui.Context, rc *chatPaneRenderCtx) {
-	if a.botChatGlass(c) {
+// botChatEdges let what is said fade out into back, under the header and above
+// the input.
+func (cp chatPane) botChatEdges(back s.Color) {
+	if cp.botChatGlass() {
 		return // there is no one color to fade into
 	}
-	bg := rc.back
-	edge := func(key string, h, angle float32) ui.Element {
-		return ui.Box(c.Key(key)).Absolute().Left(0).Right(0).Height(h).ZIndex(6).PassThrough().AccessHidden(true).
-			Gradient(bg, bg.Alpha(0), angle)
+	edge := func(high, angle float32, at s.Attr) {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Height(high), s.ZIndex(6), at,
+			ui.GradientFill(ui.LinearGradient{From: back, To: back.Alpha(0), Angle: angle})).IgnoreInput(true).AccessHidden(true)
 	}
-	edge("bot-chat-top-"+rc.Blk.ID, 20, 180).Top(0)
-	edge("bot-chat-bottom-"+rc.Blk.ID, 12, 0).Bottom(0)
+	edge(20, 180, s.Top(0))
+	edge(12, 0, s.Bottom(0))
 }
 
-func (a *Controller) renderBotChatEnd(c *ui.Context, rc *chatPaneRenderCtx) {
-	if rc.Sv.Hydration.Hydrating && !rc.Sv.Hydration.Hydrated && len(rc.Sv.Items) == 0 {
-		return
-	}
-	a.renderBotAsks(c, rc)
-	a.renderBotPresence(c, rc)
-	a.renderBotSuggestions(c, rc)
+// botEnd is what stands under the last thing said.
+func (cp chatPane) botEnd() {
+	live.Show(func() bool { return !cp.Sv.Hydration.Hydrating || cp.Sv.Hydration.Hydrated || len(cp.Sv.Items) > 0 }, func() {
+		cp.botAsks()
+		cp.botPresence()
+		cp.botSuggestions()
+	})
 }
 
 // botWord is the word next to the bot, and what it acts out. It is empty while
@@ -70,73 +72,105 @@ func botWord(tx locales.Messages, doing kit.BotDoes, busy, waits bool) (string, 
 	return "", pixelart.BotAtRest
 }
 
-// renderBotPresence shows the bot at the end of the chat, acting out what it
-// does, with one word, and soon with what it mutters over its work. A pointer
-// over it reads the current step, and a click opens its profile with its
-// screen.
-func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
-	e, ok := a.Host.Bots().FindByChat(rc.Sess.ID)
+// botAtWork is what the bot does now and the word for it, which is empty while
+// it rests.
+type botAtWork struct {
+	bot  agentchat.BotEntry
+	word string
+	mood pixelart.BotMood
+	step string
+}
+
+// waits says that the bot has something for the user.
+func (w botAtWork) waits() bool { return w.mood == pixelart.BotNeedsYou }
+
+func (cp chatPane) botAtWork() botAtWork {
+	e, ok := cp.Host.Bots().FindByChat(cp.sid())
 	if !ok || e.Offline {
-		return
+		return botAtWork{}
 	}
-	doing, step := botPresence(rc.Tx, rc.Proj.RootPath, rc.Sv)
-	waits := e.NeedsUser() || len(rc.Sv.PendingRequests) > 0
-	word, mood := botWord(rc.Tx, doing, rc.Sess.HasActiveWork(), waits)
-	if word == "" {
-		return
-	}
-	gap := float32(11)
-	if mood == pixelart.BotNeedsYou {
-		gap = 15 // the mark stands beside the face
-	} else {
-		rc.Pv.botBusyAt = c.Now()
-	}
-	row := ui.ButtonBase(c.Key("bot-presence-"+rc.Blk.ID)).Padding(7, 10, 2, 0).Radius(12).Gap(gap).
-		AlignItems(ui.Center).AlignSelf(ui.Start).MinWidth(0).MaxWidthPercent(100).Shrink(0).Label(word).Tooltip(rc.Tx.BotsProfileOpen(e.Name))
-	type shown struct {
-		word    string
-		mood    pixelart.BotMood
-		since   time.Time
-		mutters murmurs
-	}
-	st := ui.Local(row, "word", func() shown { return shown{word: word, mood: mood, since: c.Now(), mutters: newMurmurs(c.Now())} })
-	if st.word != word {
-		if left := botWordStays - c.Now().Sub(st.since); left > 0 && !waits && st.mood != pixelart.BotNeedsYou && !c.Instant() {
-			c.After(left)
-		} else {
-			st.word, st.mood, st.since = word, mood, c.Now()
+	doing, step := botPresence(cp.Tx, cp.Root, cp.Sv)
+	word, mood := botWord(cp.Tx, doing, cp.Sess().HasActiveWork(), e.NeedsUser() || len(cp.Sv.PendingRequests) > 0)
+	return botAtWork{bot: e, word: word, mood: mood, step: step}
+}
+
+// followBot notes when the bot is at work, for what comes from that.
+func (cp chatPane) followBot() {
+	live.Sync(func() {
+		at := cp.botAtWork()
+		if at.word != "" && !at.waits() {
+			cp.Pv.botBusy = true
+		} else if cp.Pv.botBusy {
+			cp.Pv.botBusy, cp.Pv.botBusyAt = false, ui.Current().Now()
 		}
-	}
-	still := a.Host.AgentMotionDisabled(c)
-	kit.FadeIn(c, row, still)
-	face := a.Host.BotFace(c, e)
-	if !feelsNow(face.Mood) {
-		face.Mood, face.Since = st.mood, time.Time{}
-	}
-	hovered := kit.TouchHover(c, row)
-	row.Children(func() {
-		kit.RenderBotFace(c, face, kit.SpeakerSide)
-		text := st.word
-		// Without motion the word stays.
-		if st.mood == pixelart.BotThinking || st.mood == pixelart.BotWorking {
-			if line, next := st.mutters.at(rc.Tx, c.Now()); !still {
-				c.After(next)
-				text = kit.FirstNonEmptyString(line, text)
+	})
+}
+
+// botPresence shows the bot at the end of the chat, acting out what it does,
+// with one word, and soon with what it mutters over its work. A pointer over it
+// reads the current step, and a click opens its profile with its screen.
+func (cp chatPane) botPresence() {
+	now := live.Memo(cp.botAtWork)
+	live.Show(func() bool { return now().word != "" }, func() { cp.botAtEnd(now) })
+}
+
+func (cp chatPane) botAtEnd(now func() botAtWork) {
+	still := kit.MotionContextDisabled()
+	var shown botAtWork
+	var since time.Time
+	mutter, mutters := "", newMurmurs(ui.Untrack(ui.Current().Now))
+	live.Sync(func() {
+		at, next := ui.Current().Now(), now()
+		if next.word != "" && next.word != shown.word {
+			left := botWordStays - at.Sub(since)
+			if shown.word == "" || left <= 0 || next.waits() || shown.waits() {
+				shown, since = next, at
+			} else {
+				live.Again(left)
 			}
 		}
-		if hovered && step != "" && st.mood != pixelart.BotNeedsYou {
-			text = step
+		// Without motion the word stays.
+		mutter = ""
+		if !still && (shown.mood == pixelart.BotThinking || shown.mood == pixelart.BotWorking) {
+			line, wait := mutters.at(cp.Tx, at)
+			mutter = line
+			live.Again(wait)
 		}
+	})
+	gap := live.Of(func() float32 {
+		if now().waits() {
+			return 15 // the mark stands beside the face
+		}
+		return 11
+	})
+	row := ui.ButtonBase().Style(s.Padding(7, 10, 2, 0), s.Radius(12), s.Gap(gap), s.AlignSelf(s.Start), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.NoShrink(true)).
+		Label(live.Of(func() string { return now().word })).
+		Tooltip(live.Of(func() string { return cp.Tx.BotsProfileOpen(now().bot.Name) }))
+	kit.FadeIn(row, still)
+	over := kit.Over(row)
+	row.Children(func() {
+		cp.Host.ShowBotFace(func() agentchat.BotEntry { return now().bot }, func(face kit.BotFace) {
+			if !feelsNow(face.Mood) {
+				face.Mood, face.Since = live.Read(func() pixelart.BotMood { return shown.mood }), time.Time{}
+			}
+			kit.RenderBotFace(face, kit.SpeakerSide)
+		})
 		font := kit.FontBody
-		if kit.IsPhoneWorkspace(c) {
+		if kit.IsPhoneWorkspace() {
 			font = kit.FontReading
 		}
-		said := ui.Text(c.Key(text), text).FontSize(font).TextColor(rc.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-		kit.FadeIn(c, said, still)
+		live.From(func() string {
+			if step := now().step; over() && step != "" && !shown.waits() {
+				return step
+			}
+			return kit.FirstNonEmptyString(mutter, shown.word)
+		}, func(text string) {
+			kit.FadeIn(ui.Text(text).Style(s.FontSize(font), s.TextColor(cp.Tones.Secondary), s.SingleLine(true), s.MinWidth(0)), still)
+		})
 	})
-	kit.BindTouchClick(c, row, func() {
-		a.Host.TouchHapticSelection(c)
-		a.Host.ShowBotProfile()
+	kit.BindTouchClick(row, func() {
+		kit.PlayTouchHapticSelection()
+		cp.Host.ShowBotProfile()
 	})
 }
 
@@ -149,20 +183,24 @@ func feelsNow(m pixelart.BotMood) bool {
 	return m.IsFeeling()
 }
 
-// renderBotFirstWords begins the chat of a bot that does not say hello itself:
-// it asks for its job. Only the main bot starts with a message of its own.
-func (a *Controller) renderBotFirstWords(c *ui.Context, rc *chatPaneRenderCtx) {
-	e, ok := a.Host.Bots().FindByChat(rc.Sess.ID)
-	if !ok || e.Primary || !rc.Sv.Hydration.Hydrated {
-		return
-	}
-	if i := slices.IndexFunc(rc.Sv.Items, func(it *AgentRenderItem) bool { return it != nil }); i >= 0 && rc.Sv.Items[i].Kind != "user" {
-		return
-	}
-	a.renderBotSpeaker(c, rc, false, true, func() {
-		a.renderBotBubble(c, rc, &AgentRenderItem{
-			ID: "bot-first-words-" + rc.Sess.ID, Kind: "assistant", Text: rc.Tx.BotsMeetDoneHello(e.Name), Status: "completed", Completed: true,
-		}, false, false)
+// botFirstWords begins the chat of a bot that does not say hello itself: it asks
+// for its job. Only the main bot starts with a message of its own.
+func (cp chatPane) botFirstWords() {
+	live.From(func() string {
+		e, ok := cp.Host.Bots().FindByChat(cp.sid())
+		if !ok || e.Primary || !cp.Sv.Hydration.Hydrated {
+			return ""
+		}
+		if i := slices.IndexFunc(cp.Sv.Items, func(it *AgentRenderItem) bool { return it != nil }); i >= 0 && cp.Sv.Items[i].Kind != "user" {
+			return ""
+		}
+		return e.Name
+	}, func(name string) {
+		if name == "" {
+			return
+		}
+		hello := &AgentRenderItem{ID: "bot-first-words-" + cp.sid(), Kind: "assistant", Text: cp.Tx.BotsMeetDoneHello(name), Status: "completed", Completed: true}
+		cp.botSpeaker(false, live.Just(true), func() { cp.botSays(hello, live.Just(botLine{})) })
 	})
 }
 
@@ -185,24 +223,23 @@ func botChatPastFirstRun(sv *SessionView) bool {
 	return false
 }
 
-// renderBotSuggestions offers things to say under the main bot's hello until
-// the user first writes. They wait while it works, as a click would steer it.
-func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) {
-	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); !ok || !e.Primary {
-		return
-	}
-	if len(rc.Sv.PendingRequests) > 0 || rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
-		return
-	}
-	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Justify(ui.Center).Padding(4, 0, 0, 0)
-	kit.FadeIn(c, row, a.Host.AgentMotionDisabled(c))
-	row.Children(func() {
-		for i, text := range botChatSuggestions(rc.Tx) {
-			kit.ChatPill(c, i, text).OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				a.AgentSubmitOrSteer(rc.Blk.ID, text)
-				c.Services().Invalidate()
-			})
-		}
+// botSuggestions offers things to say under the main bot's hello until the user
+// first writes. They wait while it works, as a click would steer it.
+func (cp chatPane) botSuggestions() {
+	live.Show(func() bool {
+		e, ok := cp.Host.Bots().FindByChat(cp.sid())
+		return ok && e.Primary && len(cp.Sv.PendingRequests) == 0 && cp.Sv.ActiveTurnID == "" && !cp.Sess().HasActiveWork() &&
+			len(cp.Host.Outbox().EntriesForSession(cp.sid())) == 0 && !botChatPastFirstRun(cp.Sv) && sideChatComposerEmpty(cp.Pv)
+	}, func() {
+		row := ui.Row().Style(s.Wrap(true), s.Gap(7), s.Justify(s.Center), s.PaddingTop(4))
+		kit.FadeIn(row, kit.MotionContextDisabled())
+		row.Children(func() {
+			for i, text := range botChatSuggestions(cp.Tx) {
+				kit.ChatPill(i, text).OnClick(func() {
+					kit.PlayTouchHapticSelection()
+					cp.AgentSubmitOrSteer(cp.Blk.ID, text)
+				})
+			}
+		})
 	})
 }

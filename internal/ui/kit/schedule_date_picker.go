@@ -4,8 +4,10 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -30,47 +32,62 @@ func (d ScheduleDate) Numbers() (year int, month time.Month, day int) {
 const scheduleYears = 10
 
 // ScheduleDatePicker picks the day of a schedule of the type.
-func ScheduleDatePicker(c *ui.Context, key string, tx locales.Messages, d *ScheduleDate, scheduleType string, disabled bool) {
-	year, month, day := d.Numbers()
-	pick := func(part, label string, value *string, from, to int, name func(int) string) {
-		options := make([]SelectOption, 0, to-from+1)
-		for n := from; n <= to; n++ {
-			options = append(options, SelectOption{Value: strconv.Itoa(n), Label: name(n)})
-		}
-		SettingsSelect(c.Key(key+"-"+part), value, options).Label(label).MinWidth(84).Disabled(disabled)
+func ScheduleDatePicker(key string, tx locales.Messages, d func() *ScheduleDate, scheduleType string, disabled func() bool) {
+	pick := func(part, label string, value func(*ScheduleDate) *string, days func() (from, to int), name func(int) string) {
+		SettingsSelect(live.Field(func() *string { return value(d()) }), func() []SelectOption {
+			from, to := days()
+			options := make([]SelectOption, 0, to-from+1)
+			for n := from; n <= to; n++ {
+				options = append(options, SelectOption{Value: strconv.Itoa(n), Label: name(n)})
+			}
+			return options
+		}).Key(key + "-" + part).Label(label).Style(s.MinWidth(84)).Disabled(live.Of(disabled))
 	}
-	longest, dayName := 31, func(n int) string { return MonthDayName(tx, n) }
-	switch scheduleType {
-	case agentproto.ScheduleTypeOnce:
-		first := time.Now().Year()
-		if year > 0 {
-			first = min(first, year)
+	dayName := func(n int) string { return MonthDayName(tx, n) }
+	longest := live.Of(func() int {
+		year, month, _ := d().Numbers()
+		switch scheduleType {
+		case agentproto.ScheduleTypeOnce:
+			return agentproto.DaysInMonth(year, month)
+		case agentproto.ScheduleTypeYearly:
+			return agentproto.DaysInMonth(2024, month) // a leap year has every date
 		}
-		pick("year", tx.SchedTaskFieldYear(), &d.Year, first, max(time.Now().Year()+scheduleYears, year), func(n int) string { return YearName(tx, n) })
-		longest = agentproto.DaysInMonth(year, month)
-	case agentproto.ScheduleTypeYearly:
-		longest = agentproto.DaysInMonth(2024, month) // a leap year has every date
-	default:
+		return 31
+	})
+	if scheduleType == agentproto.ScheduleTypeOnce {
+		pick("year", tx.SchedTaskFieldYear(), func(d *ScheduleDate) *string { return &d.Year }, func() (int, int) {
+			now := time.Now().Year()
+			year, _, _ := d().Numbers()
+			if year <= 0 {
+				return now, now + scheduleYears
+			}
+			return min(now, year), max(now+scheduleYears, year)
+		}, func(n int) string { return YearName(tx, n) })
+	}
+	if scheduleType != agentproto.ScheduleTypeMonthly {
+		pick("month", tx.SchedTaskFieldMonth(), func(d *ScheduleDate) *string { return &d.Month }, func() (int, int) { return 1, 12 }, func(n int) string { return MonthName(tx, n) })
+	} else {
 		// A number alone, with no month before it, does not say that it is a day.
 		dayName = func(n int) string { return tx.SchedTaskMonthDayFmt(MonthDayName(tx, n)) }
 	}
-	if scheduleType != agentproto.ScheduleTypeMonthly {
-		pick("month", tx.SchedTaskFieldMonth(), &d.Month, 1, 12, func(n int) string { return MonthName(tx, n) })
-	}
-	if day > longest {
-		d.Day = strconv.Itoa(longest) // the month picked is shorter
-	}
-	pick("day", tx.SchedTaskFieldDay(), &d.Day, 1, longest, dayName)
+	ui.Watch(longest, func(longest, _ int) {
+		if _, _, day := d().Numbers(); day > longest {
+			d().Day = strconv.Itoa(longest) // the month picked is shorter
+			live.Changed()
+		}
+	})
+	pick("day", tx.SchedTaskFieldDay(), func(d *ScheduleDate) *string { return &d.Day }, func() (int, int) { return 1, longest() }, dayName)
 }
 
 // ScheduleRepeatPicker picks whether a schedule repeats by the week, the month,
 // or the year.
-func ScheduleRepeatPicker(c *ui.Context, key string, tx locales.Messages, repeat *string, disabled bool) ui.Element {
-	return SettingsSelect(c.Key(key), repeat, []SelectOption{
+func ScheduleRepeatPicker(key string, tx locales.Messages, repeat *ui.Signal[string], disabled func() bool) ui.Element {
+	options := []SelectOption{
 		{Value: agentproto.ScheduleTypeFixedTime, Label: tx.SchedTaskRepeatWeekly()},
 		{Value: agentproto.ScheduleTypeMonthly, Label: tx.SchedTaskRepeatMonthly()},
 		{Value: agentproto.ScheduleTypeYearly, Label: tx.SchedTaskRepeatYearly()},
-	}).Label(tx.SchedTaskFieldRepeat()).MinWidth(100).Disabled(disabled)
+	}
+	return SettingsSelect(repeat, func() []SelectOption { return options }).Key(key).Label(tx.SchedTaskFieldRepeat()).Style(s.MinWidth(100)).Disabled(live.Of(disabled))
 }
 
 // ScheduleDateHint says what happens in a month or a year without the day, ""

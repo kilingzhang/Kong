@@ -214,7 +214,7 @@ func (a *app) showBotNotice(n agentproto.BotNotice) {
 		}
 		return
 	}
-	tx := a.msg()
+	tx := a.tx()
 	ev := shellui.ActivityEvent{
 		ID: id, Message: true, Bot: true, Title: n.Title, Body: n.Text, Status: "done", KeepUntilCleared: true,
 		ActionLabel: tx.BotsOpenChat(), OnAction: func() { a.openBotChat(n.ChatSessionID) },

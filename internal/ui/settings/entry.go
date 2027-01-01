@@ -8,10 +8,9 @@ func (s *Controller) OpenInWindow() {
 		return
 	}
 	s.LeaveDevicePath()
-	s.Nav.WasStacked = false
 	viewport := s.host.Viewport()
 	s.Nav.ShowCategories = viewport.PhoneLayout || viewport.UsableW < 680
-	s.Nav.ListScroll.Y = 0
+	s.Nav.ListScroll.ScrollTo(s.Nav.ListScroll.X(), 0)
 	s.Window.InWindowOpen = true
 }
 

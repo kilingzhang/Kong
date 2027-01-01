@@ -23,6 +23,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/redact"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -84,11 +85,9 @@ type DiagnosticsRuntime struct {
 	asyncDone chan struct{}
 
 	// Main-thread UI state:
-	lastRenderSig    renderDiagSig
-	exporting        bool
-	LastExportPath   string
-	debugCopiedUntil time.Time
-	logsClearedUntil time.Time
+	lastRenderSig  renderDiagSig
+	exporting      bool
+	LastExportPath string
 
 	// Optional test hooks:
 	SaveDialog    func(mygo.SaveDialogOptions) (string, error)
@@ -599,17 +598,25 @@ func (d *DiagnosticsRuntime) pruneLocked(now time.Time) {
 	}
 }
 
-// ObserveRenderDiagnostics logs rendering/appearance configuration transitions
-// strictly on state change when Developer mode is enabled (0 cost when disabled,
-// 0 writes on steady frames).
-func (ctl *Controller) ObserveRenderDiagnostics(c *ui.Context, dark bool) {
+// ObserveRenderDiagnostics logs how the window that is made is drawn, each time
+// something of it changes while Developer mode is on.
+func (ctl *Controller) ObserveRenderDiagnostics() {
+	c, dark := ui.Current(), kit.IsDark()
+	size := c.Size()
+	look := func() {
+		at := ui.Untrack(size.Get)
+		ctl.logRenderState(dark, c.Preferences(), at.Width, at.Height)
+	}
+	live.Sync(look)
+	ui.Watch(size.Get, func(_, _ ui.Size) { look() })
+}
+
+func (ctl *Controller) logRenderState(dark bool, cPrefs ui.Preferences, winW, winH float32) {
 	if !ctl.Diag.enabled.Load() {
 		return
 	}
-	winW, winH := c.Size()
 	// Bucket window size to 4pt increments so live interactive drags don't spam every pixel.
 	bw, bh := int(winW)/4*4, int(winH)/4*4
-	cPrefs := c.Preferences()
 	appPrefs := ctl.host.Prefs()
 	mat := *ctl.host.MaterialPtr()
 	motion := *ctl.host.MotionPtr()
@@ -676,7 +683,7 @@ func (ctl *Controller) ObserveRenderDiagnostics(c *ui.Context, dark bool) {
 }
 
 func (ctl *Controller) DebugSummaryClipboardText() string {
-	m := ctl.host.Messages(nil)
+	m := ctl.host.Tx()
 	base := ctl.VersionClipboardText(m.ServerNotStarted())
 	env := ctl.host.LaunchEnv()
 	slot := env.Slot

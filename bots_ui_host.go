@@ -51,7 +51,7 @@ func (a *app) openBotApps() {
 func (a *app) openSignInBrowser(url string) {
 	go func() {
 		if err := (&gatewayHost{a: a}).OpenExternalURL(url); err != nil {
-			a.postHubUIUpdate(func() { a.shell().QueueToast("error", a.msg().BotsApps(), a.gwMgr().FormatAppError(err)) })
+			a.postHubUIUpdate(func() { a.shell().QueueToast("error", a.tx().BotsApps(), a.gwMgr().FormatAppError(err)) })
 		}
 	}()
 }
@@ -60,27 +60,13 @@ type botsUIHost struct {
 	a *app
 }
 
-func (h *botsUIHost) Tx(c *ui.Context) locales.Messages  { return h.a.tx(c) }
-func (h *botsUIHost) Bots() *agentchat.BotsController    { return h.a.bots() }
-func (h *botsUIHost) Motion() int                        { return h.a.motion }
-func (h *botsUIHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *botsUIHost) TouchControlSize(c *ui.Context, d float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, d)
+func (h *botsUIHost) Tx() locales.Messages            { return h.a.tx() }
+func (h *botsUIHost) Bots() *agentchat.BotsController { return h.a.bots() }
+func (h *botsUIHost) AttachAdaptiveMenuButtonLazy(p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(p, btn, key, title, build)
 }
-func (h *botsUIHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
-}
-func (h *botsUIHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
-}
-func (h *botsUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
-}
-func (h *botsUIHost) AttachAdaptiveMenuButtonLazy(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, build)
-}
-func (h *botsUIHost) AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
+func (h *botsUIHost) AttachAdaptiveContextMenuLazy(p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, build)
 }
 func (h *botsUIHost) DefaultEngine(serverID string) string {
 	return h.a.chatCtrl().DefaultEngineForServer(normalizeServerID(serverID))
@@ -88,8 +74,8 @@ func (h *botsUIHost) DefaultEngine(serverID string) string {
 func (h *botsUIHost) LoadAgents(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
 }
-func (h *botsUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
-	h.a.settingsCtrl().RenderAgentChoice(c, p, h.a.tx(c), o)
+func (h *botsUIHost) RenderAgentFields(p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderAgentChoice(p, h.a.tx(), o)
 }
 func (h *botsUIHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 func (h *botsUIHost) UILanguage() string     { return h.a.currentLocale() }
@@ -121,7 +107,7 @@ func (h *botsUIHost) ConnectedServerIDs() []string {
 func (h *botsUIHost) ServerLabel(serverID string) string {
 	label := h.a.gwMgr().ServerLabelOrEmpty(serverID)
 	if label == "" && kit.NormalizeServerID(serverID) == localServerID {
-		return h.a.msg().BotsYourComputer() // not connected yet, so its name is unknown
+		return h.a.tx().BotsYourComputer() // not connected yet, so its name is unknown
 	}
 	return kit.FirstNonEmptyString(label, h.a.gwMgr().ServerLabel(serverID))
 }
@@ -154,7 +140,7 @@ func (h *botsUIHost) workSession(sess agentproto.Session) botsui.WorkSession {
 	cc := h.a.chatCtrl()
 	projName := ""
 	if proj, ok := cc.AgentFindProject(sess.ProjectID); ok && !proj.IsBotWorkspace() {
-		projName = strings.TrimSpace(kit.ProjectDisplayName(h.a.msg(), proj))
+		projName = strings.TrimSpace(kit.ProjectDisplayName(h.a.tx(), proj))
 	}
 	running := sess.Status == "running" || sess.HasActiveWork()
 	at := max(sess.UpdatedAt, sess.CreatedAt)
@@ -186,22 +172,23 @@ func (h *botsUIHost) ArchivedBotWork(serverID, botID string, limit int) ([]botsu
 	return out, chats.ArchivedTotal
 }
 
-func (h *botsUIHost) workflowArgs(c *ui.Context, p kit.Palette) workflowsui.Args {
-	return workflowsui.Args{Theme: c.Theme(), Palette: p, Tx: h.a.tx(c)}
+func (h *botsUIHost) workflowArgs(p kit.Palette) workflowsui.Args {
+	return workflowsui.Args{Theme: kit.Theme(), Palette: p, Tx: h.a.tx()}
 }
 
-func (h *botsUIHost) RenderFlowField(c *ui.Context, p kit.Palette, f botsui.FlowField) {
-	h.a.workflowsUI().RenderRoutineField(c, workflowsui.RoutineArgs{
-		Args: h.workflowArgs(c, p), ServerID: normalizeServerID(f.ServerID), Flow: f.Flow, Disabled: f.Disabled, Set: f.Set,
+func (h *botsUIHost) RenderFlowField(p kit.Palette, f botsui.FlowField) {
+	h.a.workflowsUI().RenderRoutineField(workflowsui.RoutineArgs{
+		Args: h.workflowArgs(p), ServerID: normalizeServerID(f.ServerID),
+		Now: func() workflowsui.Routine { return workflowsui.Routine{Flow: f.Flow(), Disabled: f.Disabled()} }, Set: f.Set,
 	})
 }
 
-func (h *botsUIHost) RenderFlowTag(c *ui.Context, p kit.Palette, serverID string, f agentproto.BotRoutineFlow) {
-	h.a.workflowsUI().RenderScheduleTag(c, h.workflowArgs(c, p), normalizeServerID(serverID), f.Template, f.Name, func() {})
+func (h *botsUIHost) RenderFlowTag(p kit.Palette, serverID string, f agentproto.BotRoutineFlow) {
+	h.a.workflowsUI().RenderScheduleTag(h.workflowArgs(p), normalizeServerID(serverID), f.Template, f.Name, func() {})
 }
 
-func (h *botsUIHost) FlowRunAt(c *ui.Context, p kit.Palette, flowID string) string {
-	run, ok := h.a.workflowsUI().ScheduleRun(c, h.workflowArgs(c, p), flowID)
+func (h *botsUIHost) FlowRunAt(p kit.Palette, flowID string) string {
+	run, ok := h.a.workflowsUI().ScheduleRun(h.workflowArgs(p), flowID)
 	if !ok {
 		return ""
 	}
@@ -239,21 +226,15 @@ func (h *botsUIHost) SetWorkSessionShowInSessions(sessionID string, show bool) {
 	h.a.chatCtrl().AgentSetSessionShowInSessions(sessionID, show)
 }
 
-func (h *botsUIHost) RenderWorkSessionTranscript(c *ui.Context, p kit.Palette, sessionID string, width, height float32) bool {
+func (h *botsUIHost) RenderWorkSessionTranscript(p kit.Palette, sessionID string, width, height func() float32) {
 	cc := h.a.chatCtrl()
 	sess, ok := cc.AgentFindSessionAny(sessionID)
 	if !ok {
-		return false
+		return
 	}
-	cc.RenderWorkSessionTranscriptPreview(c, chat.SessionTranscriptPreviewArgs{
-		Theme:    c.Theme(),
-		Palette:  p,
-		Messages: h.a.tx(c),
-		Session:  sess,
-		Width:    width,
-		Height:   height,
+	cc.RenderWorkSessionTranscriptPreview(chat.SessionTranscriptPreviewArgs{
+		Theme: kit.Theme(), Palette: p, Messages: h.a.tx(), Session: sess, Width: width, Height: height,
 	})
-	return true
 }
 
 func (h *botsUIHost) SetWorkSessionPreview(sessionID string) {
@@ -264,12 +245,12 @@ func (h *botsUIHost) SendWorkSessionMessage(sessionID, text string) {
 	h.a.chatCtrl().AgentQuickSendTurn(sessionID, text, "", "")
 }
 
-func (h *botsUIHost) RenderMarkdown(c *ui.Context, source string) {
+func (h *botsUIHost) RenderMarkdown(source func() string) {
 	style := chat.AgentMarkdownCardStyle
-	if kit.IsPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace() {
 		style = chat.AgentMarkdownChatStyle
 	}
-	h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{Source: source, Style: style, Tx: h.a.tx(c)})
+	h.a.chatCtrl().RenderAgentMarkdown(chat.AgentMarkdownRenderOpts{Source: source, Style: style})
 }
 func (h *botsUIHost) PickPicture(onPick func(data []byte)) { h.a.pickBotPicture(onPick) }
 func (h *botsUIHost) QueueToast(kind, title, detail string) {
@@ -286,7 +267,12 @@ func (h *botsUIHost) FormatError(err error) string { return h.a.formatBotError(e
 // formatBotError says in the user's language what went wrong with a Bot.
 func (a *app) formatBotError(err error) string {
 	if errors.Is(err, agentchat.ErrBotHostOffline) {
-		return a.msg().BotsComputerOffline()
+		return a.tx().BotsComputerOffline()
 	}
 	return a.gwMgr().FormatAppError(err)
+}
+
+func (h *botsUIHost) HasWorkSession(sessionID string) bool {
+	_, ok := h.a.chatCtrl().AgentFindSessionAny(sessionID)
+	return ok
 }

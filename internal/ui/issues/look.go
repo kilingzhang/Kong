@@ -108,6 +108,23 @@ func (ctl *Controller) tasks(tx locales.Messages) []*task {
 	return l.all
 }
 
+// known is a task as it stands, nil for one that nobody here knows.
+func (ctl *Controller) known(tx locales.Messages, id string) *task {
+	ctl.tasks(tx)
+	return ctl.look.byID[id]
+}
+
+// find is a task as it stands, also one that the lists leave out.
+func (ctl *Controller) find(tx locales.Messages, id string) *task {
+	if t := ctl.known(tx, id); t != nil {
+		return t
+	}
+	if e, ok := ctl.issues().Get(id); ok {
+		return ctl.task(e)
+	}
+	return nil
+}
+
 // task works out what a task is doing.
 func (ctl *Controller) task(e *agentchat.IssueEntry) *task {
 	st := ctl.issues()

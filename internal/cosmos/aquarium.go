@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -114,20 +115,20 @@ type AquariumBubble struct {
 }
 
 type aquariumFishColors struct {
-	body  ui.Color
-	belly ui.Color
-	fin   ui.Color
-	eye   ui.Color
+	body  s.Color
+	belly s.Color
+	fin   s.Color
+	eye   s.Color
 }
 
 // AquariumPalette provides theme colors needed to paint the pixel aquarium.
 type AquariumPalette struct {
-	Primary   ui.Color
-	Secondary ui.Color
-	Tertiary  ui.Color
-	Warning   ui.Color
-	Text      ui.Color
-	Canvas    ui.Color
+	Primary   s.Color
+	Secondary s.Color
+	Tertiary  s.Color
+	Warning   s.Color
+	Text      s.Color
+	Canvas    s.Color
 }
 
 // Aquarium is the small pixel fish tank living inside the screensaver.
@@ -389,11 +390,11 @@ func (aq *Aquarium) spawnBubble(now time.Time, f *AquariumFish) {
 }
 
 func (aq *Aquarium) fishColors(dark bool, p AquariumPalette) [5]aquariumFishColors {
-	highlight := ui.RGB(255, 255, 255)
+	highlight := s.RGB(255, 255, 255)
 	if dark {
 		highlight = p.Text
 	}
-	build := func(body ui.Color) aquariumFishColors {
+	build := func(body s.Color) aquariumFishColors {
 		return aquariumFishColors{
 			body:  body,
 			belly: body.Mix(highlight, 0.52),
@@ -422,7 +423,7 @@ func (aq *Aquarium) Draw(pt *ui.Painter, box ui.Rect, cell float32, dark bool, p
 		return
 	}
 	colors := aq.fishColors(dark, p)
-	highlight := ui.RGB(255, 255, 255)
+	highlight := s.RGB(255, 255, 255)
 	if dark {
 		highlight = p.Text
 	}
@@ -460,7 +461,7 @@ func (aq *Aquarium) Draw(pt *ui.Painter, box ui.Rect, cell float32, dark bool, p
 			nibble = 1
 		}
 
-		drawCell := func(u, v float32, col ui.Color) {
+		drawCell := func(u, v float32, col s.Color) {
 			if f.facing < 0 {
 				u = -u
 			}

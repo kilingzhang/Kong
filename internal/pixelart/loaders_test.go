@@ -6,21 +6,22 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func testPixelPalette() Palette {
 	return Palette{
-		Primary:       ui.Hex("#e07a5f"),
-		Secondary:     ui.Hex("#a78bfa"),
-		Tertiary:      ui.Hex("#67e8f9"),
-		Warning:       ui.Hex("#f59e0b"),
-		Danger:        ui.Hex("#ef4444"),
-		Success:       ui.Hex("#22c55e"),
-		Text:          ui.Hex("#eef0f8"),
-		BorderStrong:  ui.Hex("#3b4252"),
-		Canvas:        ui.Hex("#10131e"),
-		SurfaceSubtle: ui.Hex("#161a28"),
+		Primary:       s.Hex("#e07a5f"),
+		Secondary:     s.Hex("#a78bfa"),
+		Tertiary:      s.Hex("#67e8f9"),
+		Warning:       s.Hex("#f59e0b"),
+		Danger:        s.Hex("#ef4444"),
+		Success:       s.Hex("#22c55e"),
+		Text:          s.Hex("#eef0f8"),
+		BorderStrong:  s.Hex("#3b4252"),
+		Canvas:        s.Hex("#10131e"),
+		SurfaceSubtle: s.Hex("#161a28"),
 	}
 }
 
@@ -181,10 +182,10 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 		t.Run(kind.String(), func(t *testing.T) {
 			// Motion enabled: repaint the animation without rebuilding the view.
 			builds := 0
-			tt := ui.NewTesterWith(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func() {
 				builds++
-				ui.Box(c).Fill().Background(p.Canvas).Center().Children(func() {
-					RenderLoader(c, kind, 28, true, p, false)
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					RenderLoader(kind, 28, true, p, false)
 				})
 			}, 64, 64, ui.TesterOptions{Now: time.Unix(0, 0)})
 			img1 := tt.Image()
@@ -201,7 +202,7 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 			// Window hidden: must not schedule new animation frames.
 			tt.SetWindowHidden(true)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("%v must schedule zero frames when window is hidden", kind)
 			}
 			tt.SetWindowHidden(false)
@@ -212,13 +213,13 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 			}
 
 			// Motion disabled: zero pending frames and identical static render.
-			ttOff := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(p.Canvas).Center().Children(func() {
-					RenderLoader(c, kind, 28, true, p, true)
+			ttOff := ui.NewTester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					RenderLoader(kind, 28, true, p, true)
 				})
 			}, 64, 64)
 			ttOff.Frame()
-			if ttOff.FramePending() {
+			if ttOff.FrameRequested() {
 				t.Fatalf("%v must schedule zero frames when disableMotion=true", kind)
 			}
 			off1 := ttOff.Image()

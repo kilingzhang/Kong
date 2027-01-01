@@ -4,9 +4,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 // Speaking instead of typing: the words show as they are said, and then go to
@@ -35,7 +37,8 @@ type rdTalkState struct {
 	problem DictationProblem
 	// soundWasOn brings the computer's sound back afterwards.
 	soundWasOn bool
-	at         ui.Handle
+	// h is how high the panel stands.
+	h float32
 }
 
 func (t *rdTalkState) end() {
@@ -46,8 +49,8 @@ func (t *rdTalkState) end() {
 	*t = rdTalkState{turn: turn, soundWasOn: soundWasOn}
 }
 
-func (r *Controller) startPhoneTalk(c *ui.Context, st *remoteDesktopState) {
-	r.closeMobileSoftKeyboard(c, st)
+func (r *Controller) startPhoneTalk(st *remoteDesktopState) {
+	r.closeMobileSoftKeyboard(st)
 	r.openPhonePanel(st, rdPhoneTalk)
 	r.askTextField(st, 0)
 	r.listenPhoneTalk(st)
@@ -141,95 +144,96 @@ func (r *Controller) restorePhoneSound(st *remoteDesktopState) {
 	}
 }
 
-func (r *Controller) renderPhoneTalk(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
+func (r *Controller) renderPhoneTalk(st *remoteDesktopState, a rdPhoneArgs) {
 	talk := &st.phone.talk
-	home := st.phone.homeLine
-	left, right := float32(0), float32(0)
-	if a.sideways {
-		left, right = max(rdPhoneEndW, a.left), rdPhoneSideBarW+max(8, a.right)
-	}
-	ui.Column(c.Key("rd-phone-talk")).Bind(&talk.at).Absolute().Left(left).Right(right).Bottom(0).
-		Padding(16, 16, home+14, 16).Gap(15).AlignItems(ui.Center).
-		Background(a.ch.barBg).BorderWidth(0.5, 0, 0, 0).BorderColor(a.ch.pillBorder).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(520).Gap(15).Children(func() {
-			r.renderPhoneTalkHead(c, st, a)
-			r.renderPhoneTalkWords(c, st, a)
-			r.renderPhoneTalkButtons(c, st, a)
+	panel := ui.Column().Key("rd-phone-talk").Style(s.Position(s.Absolute), s.Bottom(0), s.Gap(15), s.Align(s.Center), s.PaddingX(16), s.PaddingTop(16),
+		s.PaddingBottom(func() float32 { return a.room().home + 14 }), s.Background(a.ch.barBg), s.BorderColor(a.ch.pillBorder), s.BorderWidth(0.5, 0, 0, 0),
+		live.Style(func() s.Attr {
+			if m := a.room(); m.sideways {
+				return s.Of(s.Left(max(rdPhoneEndW, m.left)), s.Right(rdPhoneSideBarW+max(8, m.right)))
+			}
+			return s.Of(s.Left(0), s.Right(0))
+		}))
+	panel.Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(520), s.Gap(15)).Children(func() {
+			r.renderPhoneTalkHead(st, a)
+			r.renderPhoneTalkWords(st, a)
+			r.renderPhoneTalkButtons(st, a)
 		})
 	})
-	c.OnShortcut(0, ui.KeyEscape, func() { r.endPhoneTalk(st) })
+	ui.Watch(panel.Size().Get, func(at, _ ui.Size) {
+		if talk.h != at.Height {
+			talk.h = at.Height
+			live.Changed()
+		}
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() { r.endPhoneTalk(st) })
 }
 
-func (r *Controller) renderPhoneTalkHead(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
+func (r *Controller) renderPhoneTalkHead(st *remoteDesktopState, a rdPhoneArgs) {
 	talk := &st.phone.talk
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		if talk.problem == "" {
-			ui.Row(c).Height(20).Gap(3).AlignItems(ui.Center).Children(func() {
-				shape := [6]float32{0.5, 0.75, 1, 0.7, 0.9, 0.55}
-				for i, level := range talk.levels {
-					h := 4 + 16*min(1, float32(level))*shape[i]
-					ui.Box(c.Key("rd-phone-wave-"+itoa(uint64(i)))).Size(3, h).Radius(1.5).Background(a.ch.accent)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		live.Show(func() bool { return talk.problem == "" }, func() {
+			ui.Row().Style(s.Height(20), s.Gap(3), s.Align(s.Center)).Children(func() {
+				for i, shape := range [6]float32{0.5, 0.75, 1, 0.7, 0.9, 0.55} {
+					ui.Box().Style(s.Width(3), s.Radius(1.5), s.Background(a.ch.accent), s.Height(live.Of(func() float32 {
+						return 4 + 16*min(1, float32(talk.levels[i]))*shape
+					})))
 				}
 			})
-			ui.Text(c, a.tx.RemoteDesktopPhoneListening()).FontSize(kit.FontBody).TextColor(a.ch.fgMuted).SingleLine()
-		}
-		ui.Box(c).Grow(1)
-		x := ui.ButtonBase(c.Key("rd-phone-talk-cancel")).Size(30, 30).Radius(15).Center().Background(a.ch.pillBg).Label(a.tx.RemoteDesktopAppConfirmCancel())
-		x.Children(func() { kit.CloseIcon.StandardView(c, a.ch.fgMuted) })
-		x.OnClick(func() { r.endPhoneTalk(st) })
+			ui.Text(a.tx.RemoteDesktopPhoneListening()).Style(s.FontSize(kit.FontBody), s.TextColor(a.ch.fgMuted), s.SingleLine(true))
+		})
+		ui.Box().Style(s.Grow(1))
+		ui.ButtonBase().Key("rd-phone-talk-cancel").Label(a.tx.RemoteDesktopAppConfirmCancel()).Style(rdSize(30, 30), s.Radius(15), rdCenter(), s.Background(a.ch.pillBg)).
+			OnClick(func() { r.endPhoneTalk(st) }).Children(func() { kit.CloseIcon.StandardView(a.ch.fgMuted) })
 	})
 }
 
-func (r *Controller) renderPhoneTalkWords(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
+func (r *Controller) renderPhoneTalkWords(st *remoteDesktopState, a rdPhoneArgs) {
 	talk := &st.phone.talk
-	words, col := talk.words, a.ch.fgPrimary
-	switch {
-	case talk.problem == DictationNoMicrophone:
-		words = a.tx.RemoteDesktopPhoneNoMicrophone()
-	case talk.problem == DictationNoSpeech:
-		words = a.tx.RemoteDesktopPhoneNoSpeech()
-	case talk.problem != "":
-		words = a.tx.RemoteDesktopPhoneTalkFailed()
-	case words == "":
-		words, col = a.tx.RemoteDesktopPhoneSaySomething(), a.ch.fgFaint
-	}
-	ui.Scroll(c.Key("rd-phone-talk-words")).FillWidth().MaxHeight(190).Children(func() {
-		ui.Text(c, words).FontSize(kit.FontDisplay).FontWeight(kit.WeightMedium).LineHeight(1.4).TextColor(col)
-	})
-}
-
-func (r *Controller) renderPhoneTalkButtons(c *ui.Context, st *remoteDesktopState, a rdPhoneArgs) {
-	talk := &st.phone.talk
-	btn := func(key, label string, main, disabled bool, onClick func()) {
-		b := ui.ButtonBase(c.Key(key)).Grow(1).Basis(0).Height(48).Radius(14).Center().Label(label).Disabled(disabled)
-		fg := a.ch.fgPrimary
-		if main {
-			b.Background(a.ch.accent)
-			fg = ui.Hex("#FFFFFF")
-		} else {
-			b.Background(a.ch.pillHover)
-		}
-		if disabled {
-			b.Opacity(0.45)
-		}
-		b.Children(func() {
-			ui.Text(c, label).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
-		})
-		b.OnClick(func() {
-			kit.PlayTouchHapticLight(c)
-			onClick()
-		})
-	}
-	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		if talk.problem != "" {
-			btn("rd-phone-talk-again", a.tx.RemoteDesktopRetry(), false, false, func() { r.listenPhoneTalk(st) })
-			if talk.problem == DictationNoMicrophone || talk.problem == DictationNoSpeech {
-				btn("rd-phone-talk-settings", a.tx.AgentVoiceOpenSettings(), true, false, func() { r.host.OpenDictationSettings(talk.problem) })
+	ui.ScrollView().Key("rd-phone-talk-words").Style(s.Width(s.Fill), s.MaxHeight(190)).Children(func() {
+		ui.Text(live.Of(func() string {
+			switch {
+			case talk.problem == DictationNoMicrophone:
+				return a.tx.RemoteDesktopPhoneNoMicrophone()
+			case talk.problem == DictationNoSpeech:
+				return a.tx.RemoteDesktopPhoneNoSpeech()
+			case talk.problem != "":
+				return a.tx.RemoteDesktopPhoneTalkFailed()
+			case talk.words == "":
+				return a.tx.RemoteDesktopPhoneSaySomething()
 			}
-			return
+			return talk.words
+		})).Style(s.FontSize(kit.FontDisplay), s.FontWeight(kit.WeightMedium), s.LineHeight(1.4), s.TextColor(a.ch.fgPrimary),
+			s.When(live.Of(func() bool { return talk.problem == "" && talk.words == "" }), s.TextColor(a.ch.fgFaint)))
+	})
+}
+
+func (r *Controller) renderPhoneTalkButtons(st *remoteDesktopState, a rdPhoneArgs) {
+	talk := &st.phone.talk
+	btn := func(key, label string, main bool, disabled func() bool, press func()) {
+		look := s.Of(s.Background(a.ch.pillHover), rdInk(kit.FontHeading, kit.WeightStrong, a.ch.fgPrimary))
+		if main {
+			look = s.Of(s.Background(a.ch.accent), rdInk(kit.FontHeading, kit.WeightStrong, rdWhite))
 		}
-		wait := talk.words == "" || talk.send != rdTalkKeep
-		btn("rd-phone-talk-type", a.tx.RemoteDesktopPhoneTypeOnly(), false, wait, func() { r.finishPhoneTalk(st, rdTalkType) })
-		btn("rd-phone-talk-return", a.tx.RemoteDesktopPhoneTypeAndReturn(), true, wait, func() { r.finishPhoneTalk(st, rdTalkTypeAndReturn) })
+		ui.ButtonBase().Key(key).Label(label).Disabled(live.Of(disabled)).Style(s.Grow(1), s.Basis(0), s.Height(48), s.Radius(14), rdCenter(), look, s.Disabled(s.Opacity(0.225))).
+			OnClick(func() {
+				kit.PlayTouchHapticLight()
+				press()
+			}).Children(func() { rdLabel(label) })
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		live.From(func() DictationProblem { return talk.problem }, func(problem DictationProblem) {
+			if problem != "" {
+				btn("rd-phone-talk-again", a.tx.RemoteDesktopRetry(), false, live.Just(false), func() { r.listenPhoneTalk(st) })
+				if problem == DictationNoMicrophone || problem == DictationNoSpeech {
+					btn("rd-phone-talk-settings", a.tx.AgentVoiceOpenSettings(), true, live.Just(false), func() { r.host.OpenDictationSettings(problem) })
+				}
+				return
+			}
+			wait := func() bool { return talk.words == "" || talk.send != rdTalkKeep }
+			btn("rd-phone-talk-type", a.tx.RemoteDesktopPhoneTypeOnly(), false, wait, func() { r.finishPhoneTalk(st, rdTalkType) })
+			btn("rd-phone-talk-return", a.tx.RemoteDesktopPhoneTypeAndReturn(), true, wait, func() { r.finishPhoneTalk(st, rdTalkTypeAndReturn) })
+		})
 	})
 }

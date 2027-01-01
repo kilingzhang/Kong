@@ -2,11 +2,12 @@ package chat
 
 import (
 	"math"
-	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -121,7 +122,7 @@ func sampleTurnMinimapIndices(n, maxDots int, dst []int) []int {
 	return indices
 }
 
-func turnMinimapDotVisual(compact, railHovered, isActive, dotHovered bool, p kit.Palette) (float32, ui.Color) {
+func turnMinimapDotVisual(compact, railHovered, isActive, dotHovered bool, p kit.Palette) (float32, s.Color) {
 	switch {
 	case isActive && dotHovered:
 		return 5.0, p.Text.Alpha(0.95)
@@ -142,103 +143,118 @@ func turnMinimapDotVisual(compact, railHovered, isActive, dotHovered bool, p kit
 	}
 }
 
-func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
-	p, tones, tx, blockID, pv, colMaxW, lane :=
-		args.P, args.Tones, args.Tx, args.BlockID, args.Pv, args.ColMaxW, args.lane
-	if pv == nil || a.Host.UseTouchUI(c) {
-		return
-	}
-	n := len(pv.turnMinimapY)
-	if n < 2 {
-		return
-	}
-	if pv.Scroll.MaxY <= turnMinimapMinScrollMY && pv.Scroll.Y <= 2 {
-		return
-	}
-	viewW := pv.MdLayout.ChatViewportBounds.W
-	viewH := pv.MdLayout.ChatViewportBounds.H
-	layout, ok := resolveTurnMinimapLayout(viewW, viewH, colMaxW, lane)
-	if !ok {
-		return
-	}
-	effH := viewH
-	if effH <= 0 {
-		effH = 720
-	}
+// turnRail is a dot for each turn of a long chat, beside the messages, which leads
+// there. Dots stand for several turns where there are more than fit.
+type turnRail struct {
+	*messageList
+	at   turnMinimapLayout
+	rail ui.Element
+	// now is the turn that is read.
+	now func() int
+}
 
-	probeY := pv.Scroll.Y + effH*0.26
-	activeIdx := 0
-	for i, ty := range pv.turnMinimapY {
-		if ty <= probeY+8 {
-			activeIdx = i
-		} else {
-			break
-		}
-	}
-	if pv.Creating.PinnedBottom || (pv.Scroll.MaxY > 0 && pv.Scroll.Y >= pv.Scroll.MaxY-2) {
-		activeIdx = n - 1
-	}
+// turnRailNow is what the dots are made from.
+type turnRailNow struct {
+	Shows bool
+	At    turnMinimapLayout
+	Turns int
+}
 
-	var idxBuf [turnMinimapCapMaxDots]int
-	indices := sampleTurnMinimapIndices(n, layout.maxDots, idxBuf[:0])
+func (m *messageList) turnRailNow() turnRailNow {
+	now := turnRailNow{Turns: len(m.rows.Turns)}
+	if now.Turns < 2 {
+		return turnRailNow{}
+	}
+	now.At, now.Shows = resolveTurnMinimapLayout(m.PaneW(), m.list.Size().Get().Height, m.column().Most, m.column().Lane)
+	if !now.Shows {
+		return turnRailNow{}
+	}
+	return now
+}
 
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	glideAnim := a.Host.AgentScrollGlideAnim()
-	rail := ui.Column(c.Key("turn-minimap-"+blockID)).
-		Absolute().Left(layout.railLeft).TopPercent(48).TranslatePercent(0, -50).ZIndex(6).
-		Padding(turnMinimapRailPadY, turnMinimapRailPadX).
-		Radius(layout.railW / 2).
-		Gap(0).AlignItems(ui.Center)
-	railHovered := rail.Hovered()
-	if railHovered {
-		if c.Theme().Dark {
-			rail.Background(p.SurfaceRaised.Alpha(0.92)).
-				Border(0.5, p.BorderStrong.Alpha(0.75)).
-				Shadow(0, 3, 12, -2, ui.RGBA(0, 0, 0, 0.34))
-		} else {
-			rail.Background(ui.RGBA(255, 255, 255, 0.90)).
-				Border(0.5, tones.CardBorder.Alpha(0.80)).
-				Shadow(0, 2, 10, -2, ui.RGBA(15, 18, 30, 0.09))
-		}
+// turnsBeside draws the dots, for a mouse.
+func (m *messageList) turnsBeside() {
+	if m.Bot || kit.UsesTouchControls() {
+		return // a chat with a Bot is a plain conversation
 	}
-	if !disableMotion {
-		kit.ApplyHoverColorTransition(c, rail)
+	scrolls := ui.NewMemo(func() bool { return m.Pv.Scroll.MaxY() > turnMinimapMinScrollMY || m.Pv.Scroll.Y() > 2 }).Get
+	live.Show(scrolls, func() {
+		live.From(m.turnRailNow, func(now turnRailNow) {
+			if now.Shows {
+				turnRail{messageList: m, at: now.At, now: live.Of(m.turnRead)}.render(now.Turns)
+			}
+		})
+	})
+}
+
+// turnRead is the turn a little below the top of the view, or the last one at the
+// end of the chat.
+func (m *messageList) turnRead() int {
+	last := len(m.rows.Turns) - 1
+	if m.Pv.Scroll.Y() >= m.Pv.Scroll.MaxY()-2 {
+		return last
 	}
-	rail.Children(func() {
-		for slot, idx := range indices {
-			isActive := idx == activeIdx
-			if n > layout.maxDots && !isActive && slot < len(indices)-1 {
-				isActive = activeIdx >= idx && activeIdx < indices[slot+1]
+	i := m.list.RowAt(m.list.Size().Get().Height*.26 + 8)
+	if i < 0 || i >= len(m.rows.List) || m.rows.List[i].Kind == chatRowEnd {
+		return last
+	}
+	return max(0, min(last, m.rows.List[i].Turn))
+}
+
+func (r turnRail) render(turns int) {
+	p, width := r.P, r.at.railW
+	r.rail = ui.Column().Key("turn-minimap-"+r.Blk.ID).Style(s.Position(s.Absolute), s.Left(r.at.railLeft), s.Top(s.Percent(48)), s.TranslatePercent(0, -50), s.ZIndex(6),
+		s.Padding(turnMinimapRailPadY, turnMinimapRailPadX), s.Radius(width/2), s.Align(s.Center))
+	look := s.Of(s.Background(s.RGBA(255, 255, 255, .90)), s.BorderColor(r.Tones.CardBorder.Alpha(.80)), s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -2, Color: s.RGBA(15, 18, 30, .09)}))
+	if r.T.Dark {
+		look = s.Of(s.Background(p.SurfaceRaised.Alpha(.92)), s.BorderColor(p.BorderStrong.Alpha(.75)), s.Shadow(s.BoxShadow{Y: 3, Blur: 12, Spread: -2, Color: s.RGBA(0, 0, 0, .34)}))
+	}
+	r.rail.Style(s.Hover(s.BorderWidth(.5), look))
+	kit.ApplyHoverColorTransition(r.rail)
+	r.rail.Children(func() {
+		dots := sampleTurnMinimapIndices(turns, r.at.maxDots, nil)
+		for i, turn := range dots {
+			next := turns
+			if i+1 < len(dots) {
+				next = dots[i+1]
 			}
-			tip := ""
-			if idx < len(pv.turnMinimapLabels) {
-				tip = pv.turnMinimapLabels[idx]
-			}
-			if tip == "" {
-				tip = tx.AgentTurnJumpTooltip(idx + 1)
-			}
-			dotBtn := ui.ButtonBase(c.Key("turn-dot-"+blockID+"-"+strconv.Itoa(idx))).
-				Size(layout.slotW, turnMinimapSlotH).Center().Radius(layout.slotW / 2).
-				Label(tip).Tooltip(tip)
-			dotHovered := dotBtn.Hovered() || dotBtn.Pressed()
-			dotSize, dotCol := turnMinimapDotVisual(layout.compact, railHovered, isActive, dotHovered, p)
-			dotBtn.Children(func() {
-				dot := ui.Box(c).Size(dotSize, dotSize).Radius(dotSize / 2).Background(dotCol)
-				if !disableMotion {
-					kit.ApplyHoverColorTransition(c, dot)
-				}
-			})
-			targetY := max(float32(0), pv.turnMinimapY[idx]-18)
-			dotBtn.OnClick(func() {
-				pv.ScrollAnchor.PinnedTopFollow = false
-				pv.Creating.PinnedBottom = false
-				pv.ScrollAnchor.HoldScrollFrames = 0
-				if disableMotion {
-					pv.Scroll.Y = targetY
-				} else {
-					pv.Scroll.ScrollTo(0, targetY, glideAnim)
-				}
-			})
+			r.dot(turn, next)
 		}
 	})
+}
+
+// dot leads to a turn, and stands for those up to next too.
+func (r turnRail) dot(turn, next int) {
+	label := live.Of(func() string {
+		if turn < len(r.rows.Labels) && r.rows.Labels[turn] != "" {
+			return r.rows.Labels[turn]
+		}
+		return r.Tx.AgentTurnJumpTooltip(turn + 1)
+	})
+	btn := ui.ButtonBase().Style(s.Width(r.at.slotW), s.Height(turnMinimapSlotH), s.Align(s.Center), s.Justify(s.Center), s.Radius(r.at.slotW/2)).Label(label).Tooltip(label)
+	btn.Children(func() {
+		dot := ui.Box().Style(live.Style(func() s.Attr {
+			now := r.now()
+			size, color := turnMinimapDotVisual(r.at.compact, kit.Over(r.rail)(), now >= turn && now < next, kit.Over(btn)() || kit.Down(btn)(), r.P)
+			return s.Of(s.Width(size), s.Height(size), s.Radius(size/2), s.Background(color))
+		}))
+		kit.ApplyHoverColorTransition(dot)
+	})
+	btn.OnClick(func() { r.goTo(turn) })
+}
+
+// goTo shows a turn at the top.
+func (m *messageList) goTo(turn int) {
+	if turn >= len(m.rows.Turns) {
+		return
+	}
+	i := m.rows.Turns[turn]
+	if turn == 0 && m.beginsBare() {
+		i = 0
+	}
+	if kit.MotionContextDisabled() {
+		m.list.ScrollTo(i, s.Start)
+	} else {
+		m.list.ScrollTo(i, s.Start, kit.MotionScrollGlideAnimForMode(kit.MotionContextMode()))
+	}
 }

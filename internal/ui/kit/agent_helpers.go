@@ -8,9 +8,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/locales"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const AgentSidebarPreviewControlHeight = 26
@@ -27,13 +29,21 @@ type ProjectMonogramOpts struct {
 
 // SidebarSessionColors holds status badge colors for session rows and timelines.
 type SidebarSessionColors struct {
-	Completed         ui.Color
-	Failed            ui.Color
-	Running           ui.Color
-	Pending           ui.Color
-	PendingBackground ui.Color
-	PlanReady         ui.Color
+	Completed         s.Color
+	Failed            s.Color
+	Running           s.Color
+	Pending           s.Color
+	PendingBackground s.Color
+	PlanReady         s.Color
 }
+
+// What a picker of projects answers instead of the ID of one: PickNewProject
+// asks for a folder of this computer to open as a project, and
+// PickRemoteProject, followed by its ID, for one of another computer.
+const (
+	PickNewProject    = "__add_project__"
+	PickRemoteProject = "__add_remote_project__:"
+)
 
 // ProjectDisplayName returns the localized user-facing label for proj.
 func ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
@@ -84,19 +94,19 @@ func ProjectMonogram(name string) string {
 }
 
 // ProjectBadgeColors derives deterministic badge background and foreground colors from name.
-func ProjectBadgeColors(dark bool, p Palette, name string) (bg, fg ui.Color) {
+func ProjectBadgeColors(dark bool, p Palette, name string) (bg, fg s.Color) {
 	def := Colors(dark)
 	if p.Canvas.A == 0 {
 		p = def
 	}
-	pick := func(v, fb ui.Color) ui.Color {
+	pick := func(v, fb s.Color) s.Color {
 		if v.A == 0 {
 			return fb
 		}
 		return v
 	}
 	_, secondary, tertiary := PixelAccents(dark, p)
-	seeds := [6]ui.Color{
+	seeds := [6]s.Color{
 		pick(p.Success, def.Success),
 		pick(p.Info, def.Info),
 		secondary,
@@ -113,7 +123,7 @@ func ProjectBadgeColors(dark bool, p Palette, name string) (bg, fg ui.Color) {
 	seed := seeds[int(h%uint32(len(seeds)))]
 	if dark {
 		bg = p.Canvas.Mix(seed, 0.20)
-		fg = seed.Mix(ui.Hex("#ffffff"), 0.28)
+		fg = seed.Mix(s.Hex("#ffffff"), 0.28)
 	} else {
 		bg = p.Canvas.Mix(seed, 0.14)
 		fg = seed.Mix(pick(p.Text, def.Text), 0.14)
@@ -124,15 +134,15 @@ func ProjectBadgeColors(dark bool, p Palette, name string) (bg, fg ui.Color) {
 }
 
 // RenderProjectMonogram renders a project badge square with its deterministic monogram.
-func RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts) {
+func RenderProjectMonogram(opts ProjectMonogramOpts) {
 	dark, p, name, size, radius, errState := opts.Dark, opts.P, opts.Name, opts.Size, opts.Radius, opts.ErrState
 	bg, fg := ProjectBadgeColors(dark, p, name)
 	if errState {
 		bg = p.DangerContainer
 		fg = p.Danger
 	}
-	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
-		ui.Text(c, ProjectMonogram(name)).FontSize(monogramLetters(size)).FontWeight(WeightStrong).TextColor(fg).SingleLine()
+	ui.Box().Style(s.Width(size), s.Height(size), s.Radius(radius), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(bg)).Children(func() {
+		ui.Text(ProjectMonogram(name)).Style(s.FontSize(monogramLetters(size)), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 
@@ -140,11 +150,11 @@ func RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts) {
 func monogramLetters(badge float32) float32 { return 3.4 + badge*.3 }
 
 // RenderMutedProjectMonogram renders a subtle monochrome monogram badge for inactive compact rows.
-func RenderMutedProjectMonogram(c *ui.Context, p Palette, name string, size, radius float32) {
+func RenderMutedProjectMonogram(p Palette, name string, size, radius float32) {
 	bg := p.Text.Alpha(0.06)
 	fg := p.Text.Alpha(0.42)
-	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
-		ui.Text(c, ProjectMonogram(name)).FontSize(monogramLetters(size)).FontWeight(WeightStrong).TextColor(fg).SingleLine()
+	ui.Box().Style(s.Width(size), s.Height(size), s.Radius(radius), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(bg)).Children(func() {
+		ui.Text(ProjectMonogram(name)).Style(s.FontSize(monogramLetters(size)), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 
@@ -166,7 +176,7 @@ func FormatSidebarDuration(tx locales.Messages, elapsed time.Duration) string {
 }
 
 // SidebarChromeIconTone returns the icon foreground tint for chrome buttons.
-func SidebarChromeIconTone(material int, t *ui.Theme, p Palette, active bool) ui.Color {
+func SidebarChromeIconTone(material int, t *ui.Theme, p Palette, active bool) s.Color {
 	if active {
 		return p.Text
 	}
@@ -180,61 +190,48 @@ func SidebarChromeIconTone(material int, t *ui.Theme, p Palette, active bool) ui
 func SidebarSessionStatusColors(dark bool) SidebarSessionColors {
 	if dark {
 		return SidebarSessionColors{
-			Completed:         ui.Hex("#34d399"),
-			Failed:            ui.Hex("#f87171"),
-			Running:           ui.Hex("#60a5fa"),
-			Pending:           ui.Hex("#fbbf24"),
-			PendingBackground: ui.Hex("#35270f"),
-			PlanReady:         ui.Hex("#c4b5fd"),
+			Completed:         s.Hex("#34d399"),
+			Failed:            s.Hex("#f87171"),
+			Running:           s.Hex("#60a5fa"),
+			Pending:           s.Hex("#fbbf24"),
+			PendingBackground: s.Hex("#35270f"),
+			PlanReady:         s.Hex("#c4b5fd"),
 		}
 	}
 	return SidebarSessionColors{
-		Completed:         ui.Hex("#15803d"),
-		Failed:            ui.Hex("#b82835"),
-		Running:           ui.Hex("#1d5ebd"),
-		Pending:           ui.Hex("#8a560d"),
-		PendingBackground: ui.Hex("#fff1ce"),
-		PlanReady:         ui.Hex("#7c3aed"),
+		Completed:         s.Hex("#15803d"),
+		Failed:            s.Hex("#b82835"),
+		Running:           s.Hex("#1d5ebd"),
+		Pending:           s.Hex("#8a560d"),
+		PendingBackground: s.Hex("#fff1ce"),
+		PlanReady:         s.Hex("#7c3aed"),
 	}
 }
 
 // SidebarStatusSpritePalette wraps a status color as a pixel-sprite palette.
-func SidebarStatusSpritePalette(color ui.Color) Palette {
+func SidebarStatusSpritePalette(color s.Color) Palette {
 	return Palette{Accent: color, PixelSecondary: color, PixelTertiary: color}
 }
 
-// RenderAgentTraceChevron renders the small disclosure chevron used on trace headers.
-func RenderAgentTraceChevron(c *ui.Context, degrees float32, color ui.Color) {
-	box := ui.Box(c).Size(11, UIIconSize).Center().Shrink(0).Scale(0.70, 0.70)
-	if degrees != 0 {
-		box.Rotate(degrees)
-	}
-	box.Children(func() {
-		AgentTraceChevronRight.StandardView(c, color)
-	})
+// RenderAgentTraceChevron draws the small chevron of a trace's header: it points
+// right, and turns down while open, unless nil, holds.
+func RenderAgentTraceChevron[V s.ColorValue](open func() bool, color V) {
+	turning(chevron(AgentTraceChevronRight, 11, UIIconSize, 0.70, color), open)
 }
 
-// RenderAgentTraceCompactChevron renders a vertically compact disclosure chevron
-// for step chips and dense timeline headers without bloating row height.
-func RenderAgentTraceCompactChevron(c *ui.Context, degrees float32, color ui.Color) {
-	box := ui.Box(c).Size(10, 12).Center().Shrink(0).Scale(0.68, 0.68)
-	if degrees != 0 {
-		box.Rotate(degrees)
-	}
-	box.Children(func() {
-		AgentTraceChevronRight.StandardView(c, color)
-	})
+// RenderAgentTraceCompactChevron is RenderAgentTraceChevron for the chip of a
+// step and the headers of a dense timeline, whose rows it makes no higher.
+func RenderAgentTraceCompactChevron[V s.ColorValue](open func() bool, color V) {
+	turning(chevron(AgentTraceChevronRight, 10, 12, 0.68, color), open)
 }
 
 // RenderAgentTraceExternalArrow renders the subtle diagonal arrow used on rows that open a child session.
-func RenderAgentTraceExternalArrow(c *ui.Context, color ui.Color) {
-	ui.Box(c).Size(10, 13).Center().Shrink(0).Scale(0.76, 0.76).Children(func() {
-		AgentTraceExternalIcon.StandardView(c, color)
-	})
+func RenderAgentTraceExternalArrow[V s.ColorValue](color V) {
+	chevron(AgentTraceExternalIcon, 10, 13, 0.76, color)
 }
 
 // AgentTraceLabelColor returns the primary label color for trace headers.
-func AgentTraceLabelColor(dark bool, p Palette, active bool) ui.Color {
+func AgentTraceLabelColor(dark bool, p Palette, active bool) s.Color {
 	if active {
 		return p.Text.Alpha(0.84)
 	}
@@ -245,7 +242,7 @@ func AgentTraceLabelColor(dark bool, p Palette, active bool) ui.Color {
 }
 
 // AgentTraceMetaColor returns the secondary metadata color for trace headers.
-func AgentTraceMetaColor(dark bool, p Palette, active bool) ui.Color {
+func AgentTraceMetaColor(dark bool, p Palette, active bool) s.Color {
 	if active {
 		return p.Text.Alpha(0.68)
 	}
@@ -257,9 +254,12 @@ func AgentTraceMetaColor(dark bool, p Palette, active bool) ui.Color {
 
 // KeepPreviewControlInView hides off-screen controls inside sidebar hover previews from input and accessibility.
 func KeepPreviewControlInView(el ui.Element, sidebarPreview bool) {
-	if sidebarPreview && !el.InView() {
-		el.IgnoreInput(true).AccessHidden(true)
+	if !sidebarPreview {
+		return
 	}
+	in := el.InView(ui.InViewOptions{})
+	out := func() bool { return !in.Get() }
+	el.IgnoreInput(out).AccessHidden(out)
 }
 
 // SessionHasActiveWork reports whether sess is actively executing or waiting on background work.
@@ -296,11 +296,6 @@ func SessionHasActiveTurnStall(sess agentproto.Session) bool {
 func SessionHasPendingApproval(sess agentproto.Session, effectivePending, effectiveApprovals int) bool {
 	return effectiveApprovals > 0 || sess.PendingApprovalCount > 0 ||
 		(effectivePending > 0 && (sess.TopPending == nil || !agentproto.PendingSummaryIsUserInput(sess.TopPending)))
-}
-
-// SessionHasPendingUserInput reports whether sess has open pending requests and all of them wait on user input.
-func SessionHasPendingUserInput(sess agentproto.Session, effectivePending, effectiveApprovals int) bool {
-	return effectivePending > 0 && !SessionHasPendingApproval(sess, effectivePending, effectiveApprovals)
 }
 
 // SessionHasPlanReady reports whether an idle unread session finished its latest turn with a proposed plan ready.
@@ -415,8 +410,8 @@ type SessionCheckoutTagOpts struct {
 	FontSize       float32
 	IconSize       float32
 	PillHeight     float32
-	LabelColor     ui.Color
-	IconColor      ui.Color
+	LabelColor     s.Color
+	IconColor      s.Color
 	Shrink         float32
 	TextTranslateY float32
 	IconTranslateY float32
@@ -424,7 +419,7 @@ type SessionCheckoutTagOpts struct {
 }
 
 // RenderSessionCheckoutTag renders a compact branch indicator or worktree ("wt") badge + label.
-func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
+func RenderSessionCheckoutTag(opts SessionCheckoutTagOpts) {
 	disp := opts.Display
 	if !disp.IsWorktree && disp.Label == "" {
 		return
@@ -453,7 +448,7 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 	if disp.IsWorktree {
 		rowGap = 4
 	}
-	row := ui.Row(c).Gap(rowGap).AlignItems(ui.Center).Shrink(shrink).MinWidth(0)
+	row := ui.Row().Style(s.Gap(rowGap), s.Align(s.Center), s.Shrink(shrink), s.MinWidth(0))
 	if strings.TrimSpace(opts.Tooltip) != "" {
 		row.Tooltip(opts.Tooltip)
 	}
@@ -467,32 +462,30 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 			if opts.Dark {
 				pillBg = opts.Palette.Accent.Alpha(0.18)
 			}
-			pill := ui.Box(c).Height(pillH).Padding(0, 4.5).Radius(4).Center().Shrink(0).Background(pillBg)
+			pill := ui.Box().Style(s.Height(pillH), s.Padding(0, 4.5), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(pillBg))
 			if opts.TextTranslateY != 0 {
-				pill.Translate(0, opts.TextTranslateY*0.5)
+				pill.Style(s.Y(opts.TextTranslateY * 0.5))
 			}
 			pill.Children(func() {
-				ui.Text(c, "wt").FontSize(FontMicro).FontWeight(WeightStrong).TextColor(opts.Palette.Accent).SingleLine()
+				ui.Text("wt").Style(s.FontSize(FontMicro), s.FontWeight(s.Weight(WeightStrong)), s.TextColor(opts.Palette.Accent), s.SingleLine(true))
 			})
 			if disp.Label != "" {
-				txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(WeightMedium).TextColor(labelColor).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				txt := ui.Text(disp.Label).Style(s.FontSize(fontSize), s.FontWeight(s.Weight(WeightMedium)), s.TextColor(labelColor), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 				if opts.TextTranslateY != 0 {
-					txt.Translate(0, opts.TextTranslateY)
+					txt.Style(s.Y(opts.TextTranslateY))
 				}
 			}
 			return
 		}
-		ic := GitIcon.DrawView(c, iconSize, iconColor, 0, true).Shrink(0)
+		ic := GitIcon.DrawView(iconSize, iconColor, 0, true).Style(s.NoShrink(true))
 		if opts.IconTranslateY != 0 {
-			ic.Translate(0, opts.IconTranslateY)
+			ic.Style(s.Y(opts.IconTranslateY))
 		} else if opts.TextTranslateY != 0 {
-			ic.Translate(0, opts.TextTranslateY*0.25)
+			ic.Style(s.Y(opts.TextTranslateY * 0.25))
 		}
-		txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(WeightRegular).TextColor(labelColor).
-			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		txt := ui.Text(disp.Label).Style(s.FontSize(fontSize), s.FontWeight(s.Weight(WeightRegular)), s.TextColor(labelColor), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 		if opts.TextTranslateY != 0 {
-			txt.Translate(0, opts.TextTranslateY)
+			txt.Style(s.Y(opts.TextTranslateY))
 		}
 	})
 }

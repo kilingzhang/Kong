@@ -17,7 +17,7 @@ func TestModelPickerRefreshEngineScope(t *testing.T) {
 		agentproto.EngineCursor,
 		agentproto.EngineKimi,
 	} {
-		if _, ok := modelPickerRefreshEngine(scope); !ok {
+		if _, ok := modelPickerCanRefresh(scope, ""); !ok {
 			t.Fatalf("expected %q to support model refresh", scope)
 		}
 	}
@@ -26,7 +26,7 @@ func TestModelPickerRefreshEngineScope(t *testing.T) {
 		"",
 		"unknown",
 	} {
-		if _, ok := modelPickerRefreshEngine(scope); ok {
+		if _, ok := modelPickerCanRefresh(scope, ""); ok {
 			t.Fatalf("expected %q not to support model refresh", scope)
 		}
 	}

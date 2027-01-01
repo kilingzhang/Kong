@@ -2,9 +2,12 @@ package kit
 
 import (
 	"math"
+	"sort"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 const (
@@ -18,62 +21,93 @@ const (
 // VoiceNote is a voice message in a chat: a button, how loud it is along the
 // way, and how long it takes.
 type VoiceNote struct {
-	Key      string
-	Levels   []int // 0 to 100; none draws an even one
-	Length   time.Duration
-	At       time.Duration // how far it has played
-	Active   bool          // it was started and not yet put away
-	Playing  bool
-	Loading  bool
-	Problem  string // why it cannot play, in place of the length
-	Tone     ui.Color
+	Key    string
+	Levels []int // 0 to 100; none draws an even one
+	// Now is what it does, which the view follows.
+	Now      func() VoiceNotePlay
+	Tone     s.Color
 	Play     string // the button's label
 	Stop     string
 	OnToggle func()
 }
 
+// VoiceNotePlay is what a voice message does.
+type VoiceNotePlay struct {
+	Length  time.Duration
+	At      time.Duration // how far it has played
+	Active  bool          // it was started and not yet put away
+	Playing bool
+	Loading bool
+	Problem string // why it cannot play, in place of the length
+}
+
+// played is how much of the message has been heard, from 0 to 1. One played to
+// its end is ready to play again.
+func (n VoiceNotePlay) played() float64 {
+	if !n.Active || n.Length <= 0 || !n.Playing && n.Length-n.At <= 200*time.Millisecond {
+		return 0
+	}
+	return min(1, n.At.Seconds()/n.Length.Seconds())
+}
+
+// says is what stands after the message: its length, how far it has played, or
+// why it cannot.
+func (n VoiceNotePlay) says() string {
+	switch {
+	case n.Problem != "":
+		return n.Problem
+	case n.Active && n.At > 0 && n.At < n.Length:
+		return FormatAudioClock(n.At)
+	}
+	return FormatAudioClock(n.Length)
+}
+
 // RenderVoiceNote draws a voice message.
-func RenderVoiceNote(c *ui.Context, n VoiceNote) {
-	ui.Row(c.Key("voice-note-" + n.Key)).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		icon, label := PlayIcon, n.Play
-		switch {
-		case n.Loading:
-			icon = StatusWorkingIcon
-		case n.Playing:
-			icon, label = PauseIcon, n.Stop
+func RenderVoiceNote(n VoiceNote) {
+	now := live.Of(n.Now)
+	ui.Row().Key("voice-note-"+n.Key).Style(s.Gap(10), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+		label := func() string {
+			if v := now(); v.Playing && !v.Loading {
+				return n.Stop
+			}
+			return n.Play
 		}
-		play := ui.ButtonBase(c.Key("play")).Size(voiceNoteButton, voiceNoteButton).Radius(voiceNoteButton / 2).Center().Shrink(0).
-			Background(n.Tone.Alpha(.12)).Label(label).Tooltip(label).Disabled(n.Loading)
-		if play.Pressed() || TouchHover(c, play) {
-			play.Background(n.Tone.Alpha(.2))
-		}
-		ApplyHoverColorTransition(c, play)
-		BindTouchClick(c, play, n.OnToggle)
-		play.Children(func() { icon.DrawView(c, 15, n.Tone, 0, true) })
+		play := ui.ButtonBase().Key("play").Style(s.Width(voiceNoteButton), s.Height(voiceNoteButton), s.Radius(voiceNoteButton/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+			Label(label).Tooltip(label).Disabled(func() bool { return now().Loading })
+		fills(play, n.Tone.Alpha(.12), n.Tone.Alpha(.2), n.Tone.Alpha(.2))
+		ApplyHoverColorTransition(play)
+		BindTouchClick(play, n.OnToggle)
+		play.Children(func() {
+			ui.DynamicOn(func() IconRef {
+				switch v := now(); {
+				case v.Loading:
+					return StatusWorkingIcon
+				case v.Playing:
+					return PauseIcon
+				}
+				return PlayIcon
+			}, func(icon IconRef) { icon.DrawView(15, n.Tone, 0, true) })
+		})
 
 		levels := voiceNoteLevels(n.Levels)
-		played := 0.0
-		if n.Active && n.Length > 0 && (n.Playing || n.Length-n.At > 200*time.Millisecond) { // one played to its end is ready to play again
-			played = min(1, n.At.Seconds()/n.Length.Seconds())
+		heard := func() int { // bars
+			played := now().played()
+			return sort.Search(len(levels), func(i int) bool { return (float64(i)+.5)/float64(len(levels)) > played })
 		}
-		ui.Box(c).Size(float32(len(levels))*(voiceNoteBar+voiceNoteGap)-voiceNoteGap, voiceNoteHeight).Shrink(1).ClipX().Draw(func(pt *ui.Painter, r ui.Rect) {
+		wave := ui.Box().Key("wave").Style(s.Width(float32(len(levels))*(voiceNoteBar+voiceNoteGap)-voiceNoteGap), s.Height(voiceNoteHeight), s.NoShrink(true)).IgnoreInput(true)
+		repaintOn(wave, heard)
+		wave.Draw(func(pt *ui.Painter, r ui.Rect) {
+			heard := ui.Untrack(heard)
 			for i, l := range levels {
 				h := max(voiceNoteBar, float32(l)/100*r.H)
 				tone := n.Tone.Alpha(.32)
-				if (float64(i)+.5)/float64(len(levels)) <= played {
+				if i < heard {
 					tone = n.Tone
 				}
 				pt.Fill(ui.Rect{X: r.X + float32(i)*(voiceNoteBar+voiceNoteGap), Y: r.Y + (r.H-h)/2, W: voiceNoteBar, H: h}, tone, voiceNoteBar/2)
 			}
 		})
-		text := FormatAudioClock(n.Length)
-		if n.Active && n.At > 0 && n.At < n.Length {
-			text = FormatAudioClock(n.At)
-		}
-		if n.Problem != "" {
-			text = n.Problem
-		}
-		ui.Text(c, text).FontSize(FontLabel).FontFeatures("tnum").TextColor(n.Tone.Alpha(.65)).SingleLine().Shrink(0)
+		ui.Text(func() string { return now().says() }).Style(s.FontSize(FontLabel), s.FontFeatures("tnum"), s.TextColor(n.Tone.Alpha(.65)), s.SingleLine(true), s.NoShrink(true))
 	})
 }
 

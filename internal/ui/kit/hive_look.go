@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
@@ -43,7 +44,7 @@ func HiveLooks(seed string, names []string) []agentproto.BotAvatar {
 }
 
 // HiveInk is a member's color as text on the chat's page.
-func HiveInk(look agentproto.BotAvatar, dark bool) ui.Color {
+func HiveInk(look agentproto.BotAvatar, dark bool) s.Color {
 	ink := pixelart.BotInk(look.Color, dark)
 	if dark {
 		return ink
@@ -54,9 +55,9 @@ func HiveInk(look agentproto.BotAvatar, dark bool) ui.Color {
 
 // RenderHiveFace draws a member of a hive: its character on a tile of its
 // color, or the character by itself where a tile has no room.
-func RenderHiveFace(c *ui.Context, f BotFace, size float32) ui.Element {
+func RenderHiveFace(f BotFace, size float32) ui.Element {
 	if size >= 26 {
-		return RenderBotPicture(c, f, size)
+		return RenderBotPicture(f, size)
 	}
 	// A character has nine dots a side: it stays sharp at one and a half or
 	// two points a dot.
@@ -64,8 +65,8 @@ func RenderHiveFace(c *ui.Context, f BotFace, size float32) ui.Element {
 	if size >= 18 {
 		side = 18
 	}
-	box := ui.Box(c).Size(size, size).Center().Shrink(0)
-	box.Children(func() { RenderBotFace(c, f, side) })
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	box.Children(func() { RenderBotFace(f, side) })
 	return box
 }
 
@@ -74,9 +75,8 @@ type hiveFace struct{ room, name string }
 
 // HiveFaceFlight takes a member's character from the message box that starts
 // the hive into the hive's picture, and back when it could not start.
-func HiveFaceFlight(c *ui.Context, room, name string) ui.ElementTransition {
-	anim := MotionSelectionGlideAnim(MotionContextMode(c))
-	return ui.ElementTransition{Position: true, Match: hiveFace{room, name}, Fly: true, ScaleContent: true, Animation: &anim}
+func HiveFaceFlight(room, name string) *ui.Transition {
+	return &ui.Transition{Position: true, Match: hiveFace{room, name}, Fly: true, ScaleContent: true, Animation: MotionSelectionGlideAnim(MotionContextMode())}
 }
 
 // hiveBox is the message box of a block, as a chat's and as a hive's.
@@ -84,30 +84,28 @@ type hiveBox struct{ block string }
 
 // HiveBoxFlight takes the message box from where a chat has it to where the
 // hive that starts in it does.
-func HiveBoxFlight(c *ui.Context, block string) ui.ElementTransition {
-	anim := MotionDisclosureAnimForMode(MotionContextMode(c))
-	return ui.ElementTransition{Position: true, Size: true, Colors: true, Match: hiveBox{block}, Animation: &anim}
+func HiveBoxFlight(block string) *ui.Transition {
+	return &ui.Transition{Position: true, Size: true, Colors: true, Match: hiveBox{block}, Animation: MotionDisclosureAnimForMode(MotionContextMode())}
 }
 
 // HiveBoxSource marks a chat's message box as where HiveBoxFlight starts. The
 // box itself follows its text as it is typed.
-func HiveBoxSource(c *ui.Context, block string) ui.ElementTransition {
-	anim := MotionDisclosureAnimForMode(MotionContextMode(c))
-	return ui.ElementTransition{Colors: true, Match: hiveBox{block}, Animation: &anim}
+func HiveBoxSource(block string) *ui.Transition {
+	return &ui.Transition{Colors: true, Match: hiveBox{block}, Animation: MotionDisclosureAnimForMode(MotionContextMode())}
 }
 
 // RenderHivePicture draws a hive as a group chat's picture: its first four
 // members on one tile. The members of a hive that just started fly into it.
-func RenderHivePicture(c *ui.Context, looks []agentproto.BotAvatar, side float32, flights ...ui.ElementTransition) ui.Element {
-	p := Colors(c.Theme().Dark)
+func RenderHivePicture(looks []agentproto.BotAvatar, side float32, flights ...*ui.Transition) ui.Element {
+	p := Colors(IsDark())
 	looks = looks[:min(len(looks), 4)]
-	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Shrink(0).Background(p.Text.Alpha(.07))
+	tile := ui.Box().Style(s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)), s.NoShrink(true), s.Background(p.Text.Alpha(.07)))
 	face, gap := float32(9), float32(2)
 	if side >= 34 {
 		face, gap = 13.5, 1.5
 	}
 	if len(looks) == 0 {
-		tile.Center().Children(func() { AgentCollabIcon.View(c, side*.55, p.Muted) })
+		tile.Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() { AgentCollabIcon.View(side*.55, p.Muted) })
 		return tile
 	}
 	left, near := (side-2*face-gap)/2, (side-face)/2
@@ -123,12 +121,12 @@ func RenderHivePicture(c *ui.Context, looks []agentproto.BotAvatar, side float32
 	}
 	tile.Children(func() {
 		for i, look := range looks {
-			box := ui.Box(c.Key(i)).Absolute().Left(at[i][0]).Top(at[i][1]).Size(face, face)
+			box := ui.Box().Key(i).Style(s.Position(s.Absolute), s.Left(at[i][0]), s.Top(at[i][1]), s.Width(face), s.Height(face))
 			if i < len(flights) {
-				box.Transition(flights[i])
+				box.Style(ui.Animate(flights[i]))
 			}
 			box.Children(func() {
-				RenderBotFace(c, BotFace{BotAvatar: look, Still: true}, face)
+				RenderBotFace(BotFace{BotAvatar: look, Still: true}, face)
 			})
 		}
 	})

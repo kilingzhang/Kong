@@ -175,7 +175,7 @@ func TestMobileBotsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("Scout")
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	for range 6 {
 		tt.Frame()
 	}
@@ -255,7 +255,7 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 	wl := a.wsCtrl().EnsureLayout()
 	a.openBotChat("chat-b1")
 	settle()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	settle()
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabBots || !wl.InBots() {
 		t.Fatalf("coming back from a Bot shows the Bots tab: tab=%v", a.wsCtrl().PhoneShell.Tab)
@@ -293,7 +293,7 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 
 	// The other tabs open what they open among the sessions.
 	a.openBotChat("chat-b1")
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList()
 	settle()
 	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
 	settle()
@@ -307,7 +307,7 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 // not stand in for it.
 func TestOfflineBotsChat(t *testing.T) {
 	s := newBotsScene(t, 1180, 760, nil)
-	a, tx := s.a, s.a.msg()
+	a, tx := s.a, s.a.tx()
 	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{{
 		ID: "studio", HostID: "studio", Label: "Studio", Card: &kongproto.NodeCard{HostID: "studio", Label: "Studio"},
 	}}})

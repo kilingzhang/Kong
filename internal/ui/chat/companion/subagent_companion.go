@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -61,231 +63,251 @@ func (ctrl *Controller) CloseCompanionTab(blockID, targetSessionID string) {
 }
 
 // RenderCompanionTabStrip draws the multi-tab strip across shared sidechat/subagent splits.
-func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTabStripArgs) {
+func (ctrl *Controller) RenderCompanionTabStrip(args CompanionTabStripArgs) {
 	if ctrl == nil || args.BlockID == "" {
 		return
 	}
-	blk, ok := ctrl.host.BlockByID(args.BlockID)
-	if !ok || len(blk.SideChatTabs) <= 1 {
-		return
-	}
-	t, p, tones, tx, currentSess := args.Theme, args.Palette, args.Tones, args.Tx, args.Session
-	surf := ctrl.host.AgentSurfaces(t, p)
-	sep := surf.HeaderHairline
-	if sep.A == 0 {
-		sep = tones.CardBorder
-	}
-	strip := ui.Row(c.Key("companion-tabs-"+blk.ID)).FillWidth().Height(28).Shrink(0).
-		Padding(0, 10).Gap(4).AlignItems(ui.Center).
-		BorderWidth(0, 0, 0.5, 0).BorderColor(sep)
-	strip.Children(func() {
-		winID, _, hasWin := ctrl.host.WindowContainingBlock(blk.ID)
-		for _, tabID := range blk.SideChatTabs {
-			tabID := tabID
-			tabSess, ok := ctrl.host.FindSession(tabID)
-			if !ok {
-				continue
-			}
-			selected := currentSess.ID == tabID
-			label := strings.TrimSpace(citation.PromptDisplayText(tabSess.Title))
-			if tabSess.IsSubagent() {
-				label = FormatSubagentSessionTitle(tabSess)
-			} else if label == "" && tabSess.IsSideChat() {
-				label = tx.AgentSideChatFleeting()
-			} else if label == "" {
-				label = tx.AgentUntitledSession()
-			}
-			labelPlain := cleanAgentLabel(label)
-			tabRow := ui.Row(c.Key("companion-tab-"+blk.ID+"-"+tabID)).Height(22).Padding(0, 4, 0, 7).
-				Radius(6).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
-			if selected {
-				tabRow.Background(p.Accent.Alpha(0.12)).Border(0.75, p.Accent.Alpha(0.35))
-			} else {
-				tabRow.Background(tones.CardBg.Alpha(0.65)).Border(0.5, tones.CardBorder)
-			}
-			tabRow.Children(func() {
-				btn := ui.ButtonBase(c.Key("companion-tab-btn-"+blk.ID+"-"+tabID)).Height(20).
-					Padding(0, 2).Radius(4).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Label(labelPlain)
-				if btn.Hovered() && !selected {
-					btn.Background(p.Hover)
-				}
-				btn.Children(func() {
-					if !tabSess.IsSideChat() {
-						renderHelperMark(c, p, tones, helperSeedOf(&tabSess), agentproto.HelperStatus(&tabSess), 18)
-					} else if need := ctrl.SideChatAttentionKind(tabSess); need != "" {
-						dotColor := p.Info
-						if need == "approval" {
-							dotColor = p.Warning
-						}
-						kit.RenderStatusDot(c, 6, dotColor)
-					}
-					textCol := tones.Secondary
-					if selected {
-						textCol = p.Text
-					}
-					if md, ok := ctrl.renderAgentLine(c, blk.ID, label, textCol); ok {
-						md.Grow(1).Shrink(1).MinWidth(0)
-					} else {
-						ui.Text(c, cleanAgentLabel(label)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					}
-				})
-				btn.OnClick(func() {
-					if hasWin {
-						ctrl.ActivateSideChatTab(winID, blk.ID, tabID)
-					}
-				})
-
-				xBtn := ui.ButtonBase(c.Key("companion-tab-close-"+blk.ID+"-"+tabID)).Size(16, 16).
-					Radius(8).Center().Shrink(0).Label(tx.MenuClosePane())
-				if xBtn.Hovered() {
-					xBtn.Background(p.Hover)
-				}
-				xBtn.Children(func() {
-					kit.CloseIcon.DrawView(c, 9, p.Muted, 0, false).AccessHidden(true)
-				})
-				xBtn.OnClick(func() {
-					ctrl.CloseCompanionTab(blk.ID, tabID)
-				})
-			})
+	blk, ok := live.Two(func() (BlockRef, bool) { return ctrl.host.BlockByID(args.BlockID) })
+	live.Show(func() bool { return ok() && len(blk().SideChatTabs) > 1 }, func() {
+		t, p, tones, tx := args.Theme, args.Palette, args.Tones, args.Tx
+		surf := ctrl.host.AgentSurfaces(t, p)
+		sep := surf.HeaderHairline
+		if sep.A == 0 {
+			sep = tones.CardBorder
 		}
+		strip := ui.Row().Key("companion-tabs-"+blk().ID).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(4), s.Align(s.Center), s.BorderColor(sep), s.BorderWidth(0, 0, 0.5, 0))
+		strip.Children(func() {
+			winID, _, hasWin := live.Triple(func() (string, []string, bool) { return ctrl.host.WindowContainingBlock(blk().ID) })
+			for _, tabID := range live.Read(func() []string { return blk().SideChatTabs }) {
+				tabID := tabID
+				tabSess, ok := live.Pair(func() (agentproto.Session, bool) { return ctrl.host.FindSession(tabID) })
+				if live.Read(func() bool { return !ok }) {
+					return
+				}
+				selected := args.SessionID == tabID
+				label := live.Of(func() string {
+					label := strings.TrimSpace(citation.PromptDisplayText(tabSess.Title))
+					if tabSess.IsSubagent() {
+						label = FormatSubagentSessionTitle(tabSess)
+					} else if label == "" && tabSess.IsSideChat() {
+						label = tx.AgentSideChatFleeting()
+					} else if label == "" {
+						label = tx.AgentUntitledSession()
+					}
+					return label
+				})
+				labelPlain := live.Of(func() string { return cleanAgentLabel(label()) })
+				tabRow := ui.Row().Key("companion-tab-"+blk().ID+"-"+tabID).Style(s.Height(22), s.Padding(0, 4, 0, 7), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Shrink(1), s.MinWidth(0))
+				if selected {
+					tabRow.Style(s.Background(p.Accent.Alpha(0.12)), s.BorderWidth(0.75), s.BorderColor(p.Accent.Alpha(0.35)))
+				} else {
+					tabRow.Style(s.Background(tones.CardBg.Alpha(0.65)), s.BorderWidth(0.5), s.BorderColor(tones.CardBorder))
+				}
+				tabRow.Children(func() {
+					btn := ui.ButtonBase().Key("companion-tab-btn-"+blk().ID+"-"+tabID).Style(s.Height(20), s.Padding(0, 2), s.Radius(4), s.Gap(4), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Label(labelPlain)
+					btn.Style(s.When(live.Of(func() bool { return !selected }), s.Hover(s.Background(p.Hover))))
+					btn.Children(func() {
+						live.View(func() {
+							if live.Read(func() bool { return !tabSess.IsSideChat() }) {
+								renderHelperMark(p, tones, func() string { return helperSeedOf(&tabSess) }, func() string { return agentproto.HelperStatus(&tabSess) }, 18)
+							} else if need := live.Read(func() string { return ctrl.SideChatAttentionKind(tabSess) }); need != "" {
+								dotColor := p.Info
+								if need == "approval" {
+									dotColor = p.Warning
+								}
+								kit.RenderStatusDot(6, dotColor)
+							}
+						})
+						textCol := tones.Secondary
+						if selected {
+							textCol = p.Text
+						}
+						ctrl.agentLine(live.Read(func() string { return blk().ID }), label, live.Just(textCol))
+					})
+					btn.OnClick(func() {
+						if hasWin {
+							ctrl.ActivateSideChatTab(winID, blk().ID, tabID)
+						}
+					})
+
+					xBtn := ui.ButtonBase().Key("companion-tab-close-"+blk().ID+"-"+tabID).Style(s.Width(16), s.Height(16), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(tx.MenuClosePane())
+					xBtn.Style(s.Hover(s.Background(p.Hover)))
+					xBtn.Children(func() {
+						kit.CloseIcon.DrawView(9, p.Muted, 0, false).AccessHidden(true)
+					})
+					xBtn.OnClick(func() {
+						ctrl.CloseCompanionTab(blk().ID, tabID)
+					})
+				})
+			}
+		})
 	})
 }
 
 // RenderHelperHeader draws the header of what works for a chat, in the split
-// beside it: a badge, its character, the title, the model, and actions. That is
+// beside it: a badge, how its character, the title, the model, and actions. That is
 // an engine's subagent, a workflow of an engine, or a helper with a chat.
-func (ctrl *Controller) RenderHelperHeader(c *ui.Context, args HeaderArgs) {
+func (ctrl *Controller) RenderHelperHeader(args HeaderArgs) {
 	if ctrl == nil {
 		return
 	}
-	p, tones, tx, blockID, sess, leafW, headerActionTone, showUnzoom, showClose :=
-		args.Palette, args.Tones, args.Tx, args.BlockID, args.Session, args.LeafW, args.HeaderActionTone, args.ShowUnzoom, args.ShowClose
-	parentID := sess.Lineage.ParentSessionID
-	if !sess.IsSubagent() {
-		parentID, _, _, _ = ctrl.host.BlockOwnerSlot(blockID)
+	p := args.Palette
+	tones := args.Tones
+	tx := args.Tx
+	blockID := args.BlockID
+	sess := args.Session
+	leafW := args.LeafW
+	// under reports whether the pane is narrower than w.
+	under := func(w float32) bool {
+		return live.Read(func() bool { leaf := leafW(); return leaf > 0 && leaf < w })
 	}
-	parent, hasParent := ctrl.host.FindSession(parentID)
-	parentTitle := tx.AgentSideChatParentMissing()
-	if hasParent {
-		parentTitle = tx.AgentUntitledSession()
-		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = citation.PromptDisplayText(parent.Title)
+	headerActionTone := args.HeaderActionTone
+	showUnzoom := live.Of(args.ShowUnzoom)
+	showClose := args.ShowClose
+	parentID := live.Of(func() string {
+		parentID := sess.Lineage.ParentSessionID
+		if !sess.IsSubagent() {
+			parentID, _, _, _ = ctrl.host.BlockOwnerSlot(blockID)
 		}
-	}
-	subStatus := agentproto.HelperStatus(&sess)
-	if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
-		subStatus = agentproto.SubagentStatusRunning
-	}
-	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
+		return parentID
+	})
+	parent, hasParent := live.Two(func() (agentproto.Session, bool) { return ctrl.host.FindSession(parentID()) })
+	parentTitle := live.Of(func() string {
+		parentTitle := tx.AgentSideChatParentMissing()
+		if hasParent() {
+			parentTitle = tx.AgentUntitledSession()
+			if strings.TrimSpace(parent().Title) != "" {
+				parentTitle = citation.PromptDisplayText(parent().Title)
+			}
+		}
+		return parentTitle
+	})
+	subStatus := live.Of(func() string {
+		subStatus := agentproto.HelperStatus(&sess)
+		if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
+			subStatus = agentproto.SubagentStatusRunning
+		}
+		return subStatus
+	})
+	active := live.Of(func() bool { return agentproto.IsSubagentActiveStatus(subStatus()) || sess.Status == "running" })
 
-	narrow := leafW > 0 && leafW < 340
+	narrow := under(340)
 	btnSize := float32(24)
-	if kit.UsesTouchControls(c) {
+	if kit.UsesTouchControls() {
 		btnSize = 36
 	}
 	actionGap := float32(4)
-	if leafW > 0 && leafW < 280 {
+	if under(280) {
 		actionGap = 2
 	}
-	modelText := strings.TrimSpace(sess.EffectiveUserSelection().Model)
-	showModel := modelText != "" && (leafW <= 0 || (!active && leafW >= 360) || (active && leafW >= 420))
+	modelText := live.Of(func() string { return strings.TrimSpace(sess.EffectiveUserSelection().Model) })
+	showModel := live.Of(func() bool {
+		least := float32(360)
+		if active() {
+			least = 420
+		}
+		return modelText() != "" && (leafW() <= 0 || leafW() >= least)
+	})
 
-	title := FormatSubagentSessionTitle(sess)
-	badgeLabel := tx.AgentSubagentLabel()
-	stopHint := tx.AgentSubagentStopHint()
-	switch {
-	case IsWorkflowSession(sess):
-		badgeLabel = tx.AgentWorkflowLabel()
-		stopHint = tx.AgentWorkflowStopHint()
-	case !sess.IsSubagent():
-		title = firstNonEmptyString(citation.PromptDisplayText(sess.Title), tx.AgentUntitledSession())
-		badgeLabel = tx.HelperLabel()
-		stopHint = tx.HelperStopHint()
-	}
+	title := live.Of(func() string {
+		switch {
+		case IsWorkflowSession(sess):
+			return FormatSubagentSessionTitle(sess)
+		case !sess.IsSubagent():
+			return firstNonEmptyString(citation.PromptDisplayText(sess.Title), tx.AgentUntitledSession())
+		}
+		return FormatSubagentSessionTitle(sess)
+	})
+	badgeLabel := live.Of(func() string {
+		switch {
+		case IsWorkflowSession(sess):
+			return tx.AgentWorkflowLabel()
+		case !sess.IsSubagent():
+			return tx.HelperLabel()
+		}
+		return tx.AgentSubagentLabel()
+	})
+	stopHint := live.Of(func() string {
+		switch {
+		case IsWorkflowSession(sess):
+			return tx.AgentWorkflowStopHint()
+		case !sess.IsSubagent():
+			return tx.HelperStopHint()
+		}
+		return tx.AgentSubagentStopHint()
+	})
 
 	// It is as tall as the header, so that it cuts off a long title and not what
 	// a character has over its head.
-	ui.Row(c.Key("subagent-hdr-title-" + blockID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
-		badge := ui.Box(c.Key("subagent-badge-"+blockID)).Padding(2, 7).Radius(99).
-			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
+	ui.Row().Key("subagent-hdr-title-"+blockID).Style(s.Height(s.Fill), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+		badge := ui.Box().Key("subagent-badge-"+blockID).Style(s.Padding(2, 7), s.Radius(99), s.Background(p.Accent.Alpha(0.12)), s.BorderWidth(0.5), s.BorderColor(p.Accent.Alpha(0.28)), s.NoShrink(true))
 		badge.Children(func() {
-			ui.Text(c, badgeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
+			ui.Text(badgeLabel).Style(s.FontSize(kit.FontCaption), s.FontWeight(kit.WeightStrong), s.TextColor(p.Accent), s.SingleLine(true))
 		})
 
-		renderHelperMark(c, p, tones, helperSeedOf(&sess), subStatus, 18)
+		renderHelperMark(p, tones, func() string { return helperSeedOf(&sess) }, subStatus, 18)
 
-		if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
-			md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
-		} else {
-			ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
-				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
-		}
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Tooltip(live.Of(func() string { return cleanAgentLabel(title()) })).Children(func() {
+			ctrl.agentLine(blockID, title, live.Just(p.Text))
+		})
 
-		if showModel {
-			modelMaxW := float32(130)
-			if leafW > 0 {
-				modelMaxW = min(float32(130), max(float32(60), leafW*0.26))
-			}
-			ui.Text(c, modelText).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
-				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(modelMaxW).Tooltip(modelText)
-		}
+		live.Show(showModel, func() {
+			modelMaxW := live.Of(func() float32 {
+				if w := leafW(); w > 0 {
+					return min(130, max(60, w*0.26))
+				}
+				return 130
+			})
+			ui.Text(modelText).Style(s.FontSize(kit.FontCaption), s.TextColor(tones.Tertiary), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0), s.MaxWidth(modelMaxW)).Tooltip(modelText)
+		})
 	})
 
-	ui.Row(c.Key("subagent-hdr-actions-" + blockID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-		if active {
-			stopBtn := ui.ButtonBase(c.Key("subagent-bar-stop-"+blockID)).Height(24).Padding(0, 8).Radius(6).
-				Gap(4).AlignItems(ui.Center).Shrink(0).Label(tx.AgentSubagentStopAction()).Tooltip(stopHint)
-			if stopBtn.Hovered() {
-				stopBtn.Background(p.Danger.Alpha(0.12))
-			}
+	ui.Row().Key("subagent-hdr-actions-"+blockID).Style(s.NoShrink(true), s.Gap(actionGap), s.Align(s.Center)).Children(func() {
+		live.Show(active, func() {
+			stopBtn := ui.ButtonBase().Key("subagent-bar-stop-"+blockID).Style(s.Height(24), s.Padding(0, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Label(tx.AgentSubagentStopAction()).Tooltip(stopHint)
+			stopBtn.Style(s.Hover(s.Background(p.Danger.Alpha(0.12))))
 			stopBtn.Children(func() {
-				kit.AgentStopIcon.StandardView(c, p.Danger).Shrink(0)
+				kit.AgentStopIcon.StandardView(p.Danger).Style(s.NoShrink(true))
 				if !narrow {
-					ui.Text(c, tx.AgentSubagentStopAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
+					ui.Text(tx.AgentSubagentStopAction()).Style(s.FontSize(kit.FontLabel), s.FontWeight(kit.WeightMedium), s.TextColor(p.Danger), s.SingleLine(true))
 				}
 			})
 			stopBtn.OnClick(func() {
 				ctrl.host.InterruptTurn(sess.ID)
-				c.Services().Invalidate()
 			})
-		}
+		})
 
 		if args.OnList != nil {
 			label, icon := tx.HelperShowInList(), kit.AgentListPlusIcon
 			if args.InList {
 				label, icon = tx.HelperTakeOutOfList(), kit.AgentListMinusIcon
 			}
-			kit.LeafAction(c, p, headerActionTone, "helper-bar-list-"+blockID, icon, label, func() {
+			kit.LeafAction(p, headerActionTone, "helper-bar-list-"+blockID, icon, label, func() {
 				args.OnList()
-				c.Services().Invalidate()
 			})
 		}
 
-		if hasParent && !narrow {
-			parentBtn := ui.ButtonBase(c.Key("subagent-bar-parent-"+blockID)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-				Label(tx.AgentSubagentOpenParent()).Tooltip(tx.AgentSubagentOpenParent() + " · " + cleanAgentLabel(parentTitle))
-			if parentBtn.Pressed() {
-				parentBtn.Background(p.Pressed)
-			} else if parentBtn.Hovered() {
-				parentBtn.Background(p.Hover)
-			}
+		live.Show(func() bool { return hasParent() && !narrow }, func() {
+			parentBtn := ui.ButtonBase().Key("subagent-bar-parent-"+blockID).Style(s.Width(btnSize), s.Height(btnSize), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+				Label(tx.AgentSubagentOpenParent()).Tooltip(live.Of(func() string { return tx.AgentSubagentOpenParent() + " · " + cleanAgentLabel(parentTitle()) }))
+			parentBtn.Style(s.Hover(s.Background(p.Hover)))
+			parentBtn.Style(s.Pressed(s.Background(p.Pressed)))
 			parentBtn.Children(func() {
-				kit.ExternalOpenIcon.ActionView(c, headerActionTone)
+				kit.ExternalOpenIcon.ActionView(headerActionTone)
 			})
 			parentBtn.OnClick(func() {
-				ctrl.SubagentParentNavigate(parent, blockID)
-				c.Services().Invalidate()
+				ctrl.SubagentParentNavigate(parent(), blockID)
 			})
-		}
+		})
 
-		if showUnzoom {
-			kit.LeafAction(c, p, headerActionTone, "zoom-"+blockID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
+		live.Show(showUnzoom, func() {
+			kit.LeafAction(p, headerActionTone, "zoom-"+blockID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
 				ctrl.host.ToggleZoomBlock(blockID)
 			})
-		}
+		})
 
 		if showClose {
-			kit.LeafAction(c, p, headerActionTone, "subagent-bar-close-"+blockID, kit.CloseIcon, tx.MenuClosePane(), func() {
+			kit.LeafAction(p, headerActionTone, "subagent-bar-close-"+blockID, kit.CloseIcon, tx.MenuClosePane(), func() {
 				if ctrl.CloseSideChatPaneBlock(blockID) {
 					ctrl.host.RecordWorkspaceNav()
 				}
@@ -296,163 +318,163 @@ func (ctrl *Controller) RenderHelperHeader(c *ui.Context, args HeaderArgs) {
 
 // RenderSubagentContextBanner draws the centered "Spawned by <parent>" pill above a subagent timeline.
 func (ctrl *Controller) RenderSubagentContextBanner(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	blockID string, sess agentproto.Session,
+	p kit.Palette, tones kit.AgentTones, tx locales.Messages,
+	blockID string, sess func() agentproto.Session,
 ) {
-	if ctrl == nil || !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
-		return
-	}
-	parent, hasParent := ctrl.host.FindSession(sess.Lineage.ParentSessionID)
-	parentTitle := tx.AgentSideChatParentMissing()
-	if hasParent {
-		parentTitle = tx.AgentUntitledSession()
-		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = citation.PromptDisplayText(parent.Title)
-		}
-	}
-	row := ui.Row(c.Key("subagent-spawned-by-"+blockID)).FillWidth().Padding(4, 0, 2, 0).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
-	row.Children(func() {
-		SubagentProviderIcon(sess.EffectiveUserSelection().Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
-		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-		if hasParent {
-			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blockID)).
-				Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
-				Label(cleanAgentLabel(parentTitle)).Tooltip(tx.AgentSubagentOpenParent())
-			if parentBtn.Hovered() {
-				parentBtn.Background(p.Hover)
-			}
-			parentBtn.Children(func() {
-				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+	live.Show(func() bool {
+		return ctrl != nil && sess().IsSubagent() && strings.TrimSpace(sess().Lineage.ParentSessionID) != ""
+	}, func() {
+		parent, hasParent := live.Two(func() (agentproto.Session, bool) { return ctrl.host.FindSession(sess().Lineage.ParentSessionID) })
+		parentTitle := live.Of(func() string {
+			parentTitle := tx.AgentSideChatParentMissing()
+			if hasParent() {
+				parentTitle = tx.AgentUntitledSession()
+				if strings.TrimSpace(parent().Title) != "" {
+					parentTitle = citation.PromptDisplayText(parent().Title)
 				}
-			})
-			parentBtn.OnClick(func() {
-				ctrl.SubagentParentNavigate(parent, blockID)
-				c.Services().Invalidate()
-			})
-		} else {
-			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 			}
-		}
+			return parentTitle
+		})
+		row := ui.Row().Key("subagent-spawned-by-"+blockID).Style(s.Width(s.Fill), s.Padding(4, 0, 2, 0), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0))
+		row.Children(func() {
+			live.View(func() {
+				live.Read(func() kit.IconRef {
+					return SubagentProviderIcon(sess().EffectiveUserSelection().Model, sess().EffectiveEngine())
+				}).DrawView(13, tones.Tertiary, 0, false).Style(s.NoShrink(true))
+			})
+			ui.Text(tx.AgentSubagentSpawnedBy()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Tertiary), s.SingleLine(true), s.NoShrink(true))
+			live.Show(hasParent, func() {
+				parentBtn := ui.ButtonBase().Key("subagent-context-open-"+blockID).
+					Style(s.Height(22), s.Padding(0, 6), s.Radius(6), s.MinWidth(0), s.Shrink(1)).
+					Label(live.Of(func() string { return cleanAgentLabel(parentTitle()) })).Tooltip(tx.AgentSubagentOpenParent())
+				parentBtn.Style(s.Hover(s.Background(p.Hover)))
+				parentBtn.Children(func() {
+					ctrl.agentLine(blockID, parentTitle, live.Just(tones.Secondary))
+				})
+				parentBtn.OnClick(func() {
+					ctrl.SubagentParentNavigate(parent(), blockID)
+				})
+			}, func() {
+				ctrl.agentLine(blockID, parentTitle, live.Just(tones.Tertiary))
+			})
+		})
 	})
 }
 
 // RenderProviderSubagentBar draws the autonomous-execution dock bar inside provider-native subagent panes.
 func (ctrl *Controller) RenderProviderSubagentBar(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	blockID string, sess agentproto.Session, paneW float32,
+	p kit.Palette, tones kit.AgentTones, tx locales.Messages,
+	blockID string, sess func() agentproto.Session, paneW func() float32,
 ) {
 	if ctrl == nil {
 		return
 	}
-	rawSt := ""
-	if sess.ProviderSubagent != nil {
-		rawSt = sess.ProviderSubagent.Status
-	}
-	subStatus := firstNonEmptyString(rawSt, agentproto.SubagentStatusCompleted)
-	if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
-		subStatus = agentproto.SubagentStatusRunning
-	}
-	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
+	rawSt := live.Of(func() string {
+		if sub := sess().ProviderSubagent; sub != nil {
+			return sub.Status
+		}
+		return ""
+	})
+	subStatus := live.Of(func() string {
+		subStatus := firstNonEmptyString(rawSt(), agentproto.SubagentStatusCompleted)
+		if sess().Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
+			subStatus = agentproto.SubagentStatusRunning
+		}
+		return subStatus
+	})
+	active := live.Of(func() bool { return agentproto.IsSubagentActiveStatus(subStatus()) || sess().Status == "running" })
 	sidePad := float32(16)
-	colMaxW := ctrl.host.ChatColumnMaxWidth(paneW)
-	insetStart, insetEnd := ctrl.host.ResolveChatLaneInsets(c, blockID, paneW, sidePad, colMaxW)
-	rootID := ctrl.RootCompanionParentID(sess.ID)
-	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
+	colMaxW := live.Of(func() float32 { return ctrl.host.ChatColumnMaxWidth(paneW()) })
+	insetStart, insetEnd := live.Two(func() (float32, float32) {
+		return ctrl.host.ResolveChatLaneInsets(blockID, paneW(), sidePad, colMaxW())
+	})
+	rootID := live.Of(func() string { return ctrl.RootCompanionParentID(sess().ID) })
+	openTargetID := live.Of(func() string { return firstNonEmptyString(rootID(), sess().Lineage.ParentSessionID) })
 
-	t := c.Theme()
+	t := kit.Theme()
 	surf := ctrl.host.AgentSurfaces(t, p)
-	disableMotion := ctrl.host.MotionDisabled(c)
-	hasActions := openTargetID != "" || active
-	stacked := hasActions && kit.NoticeCompactStack(c, paneW)
-	rowH := kit.NoticeRowHeight(c)
-	radius := rowH / 2
-	if stacked {
-		radius = 16
-	}
+	hasActions := live.Of(func() bool { return openTargetID() != "" || active() })
+	stacked := live.Of(func() bool { return hasActions() && kit.NoticeCompactStack(paneW()) })
+	rowH := kit.NoticeRowHeight()
+	radius := live.Of(func() float32 {
+		if stacked() {
+			return 16
+		}
+		return rowH / 2
+	})
 
 	renderAvatarAndText := func(singleLine bool) {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.RenderHelperFace(c, kit.HelperSeed(&sess), subStatus, 26)
-			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(kit.FontLabel).TextColor(tones.Secondary).
-				Grow(1).Shrink(1).MinWidth(0)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+			live.From(func() string { now := sess(); return kit.HelperSeed(&now) }, func(seed string) { kit.RenderHelperFace(seed, subStatus, 26) })
+			txt := ui.Text(tx.AgentSubagentRunsOnItsOwn()).Style(s.FontSize(kit.FontLabel), s.TextColor(tones.Secondary), s.Grow(1), s.Shrink(1), s.MinWidth(0))
 			if singleLine {
-				txt.SingleLine().Ellipsis("…")
+				txt.Style(s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
 	}
 	renderActions := func() {
-		if openTargetID != "" {
-			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-				Palette:       p,
-				CardBorder:    tones.CardBorder,
-				Key:           "provider-subagent-parent-" + blockID,
-				Label:         tx.AgentSubagentOpenParent(),
-				Variant:       kit.NoticeActionNeutral,
-				LeadingIcon:   &kit.ExternalOpenIcon,
-				DisableMotion: disableMotion,
+		live.Show(func() bool { return openTargetID() != "" }, func() {
+			kit.NoticeActionButton(kit.NoticeActionButtonOpts{
+				Palette:     p,
+				CardBorder:  tones.CardBorder,
+				Key:         "provider-subagent-parent-" + blockID,
+				Label:       tx.AgentSubagentOpenParent(),
+				Variant:     kit.NoticeActionNeutral,
+				LeadingIcon: &kit.ExternalOpenIcon,
 				OnClick: func() {
-					ctrl.FocusSessionBlock(openTargetID)
-					c.Services().Invalidate()
+					ctrl.FocusSessionBlock(openTargetID())
 				},
 			})
-		}
-		if active {
-			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-				Palette:       p,
-				CardBorder:    tones.CardBorder,
-				Key:           "provider-subagent-stop-" + blockID,
-				Label:         tx.AgentSubagentStopAction(),
-				Variant:       kit.NoticeActionDangerTint,
-				LeadingIcon:   &kit.AgentStopIcon,
-				DisableMotion: disableMotion,
+		})
+		live.Show(active, func() {
+			kit.NoticeActionButton(kit.NoticeActionButtonOpts{
+				Palette:     p,
+				CardBorder:  tones.CardBorder,
+				Key:         "provider-subagent-stop-" + blockID,
+				Label:       tx.AgentSubagentStopAction(),
+				Variant:     kit.NoticeActionDangerTint,
+				LeadingIcon: &kit.AgentStopIcon,
 				OnClick: func() {
-					ctrl.host.InterruptTurn(sess.ID)
-					c.Services().Invalidate()
+					ctrl.host.InterruptTurn(sess().ID)
 				},
 			})
-		}
+		})
 	}
 
-	dock := ui.Row(c.Key("provider-subagent-dock-"+blockID)).FillWidth().Shrink(0).
-		Padding(6, sidePad+insetEnd, 12, sidePad+insetStart).Justify(ui.Center)
+	dock := ui.Row().Key("provider-subagent-dock-"+blockID).Style(s.Width(s.Fill), s.NoShrink(true), live.Style(func() s.Attr { return s.Padding(6, sidePad+insetEnd(), 12, sidePad+insetStart()) }), s.Justify(s.Center))
 	dock.Children(func() {
-		if !stacked {
-			card := ui.Row(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).
-				MinHeight(rowH).Padding(6, 8, 6, 12).Gap(8).AlignItems(ui.Center)
-			kit.ApplyNoticeSurface(card, c, kit.NoticeSurfaceOpts{
-				Palette:    p,
-				CardBorder: tones.CardBorder,
-				BaseBg:     surf.PopoverBg,
-				Tone:       kit.NoticeToneNeutral,
-				Radius:     radius,
-			})
+		live.Show(func() bool { return !stacked() }, func() {
+			card := ui.Row().Key("provider-subagent-bar-"+blockID).Style(s.Grow(1), s.MaxWidth(colMaxW), s.MinWidth(0), s.MinHeight(rowH), s.Padding(6, 8, 6, 12), s.Gap(8), s.Align(s.Center))
+			kit.ApplyNoticeSurface(card, live.Read(func() kit.NoticeSurfaceOpts {
+				return kit.NoticeSurfaceOpts{
+					Palette:    p,
+					CardBorder: tones.CardBorder,
+					BaseBg:     surf.PopoverBg,
+					Tone:       kit.NoticeToneNeutral,
+					Radius:     radius(),
+				}
+			}))
 			card.Children(func() {
 				renderAvatarAndText(true)
-				if hasActions {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderActions)
-				}
+				live.Show(hasActions, func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(renderActions)
+				})
 			})
-			return
-		}
-		card := ui.Column(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).
-			Padding(8, 10, 8, 12).Gap(7)
-		kit.ApplyNoticeSurface(card, c, kit.NoticeSurfaceOpts{
-			Palette:    p,
-			CardBorder: tones.CardBorder,
-			BaseBg:     surf.PopoverBg,
-			Tone:       kit.NoticeToneNeutral,
-			Radius:     radius,
-		})
-		card.Children(func() {
-			renderAvatarAndText(false)
-			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
+		}, func() {
+			card := ui.Column().Key("provider-subagent-bar-"+blockID).Style(s.Grow(1), s.MaxWidth(colMaxW), s.MinWidth(0), s.Padding(8, 10, 8, 12), s.Gap(7))
+			kit.ApplyNoticeSurface(card, live.Read(func() kit.NoticeSurfaceOpts {
+				return kit.NoticeSurfaceOpts{
+					Palette:    p,
+					CardBorder: tones.CardBorder,
+					BaseBg:     surf.PopoverBg,
+					Tone:       kit.NoticeToneNeutral,
+					Radius:     radius(),
+				}
+			}))
+			card.Children(func() {
+				renderAvatarAndText(false)
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Justify(s.End), s.Wrap(true)).Children(renderActions)
+			})
 		})
 	})
 }

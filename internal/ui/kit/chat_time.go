@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
 )
@@ -82,17 +83,17 @@ func ChatTimeShows(prev, at int64) bool {
 
 // RenderChatTime tells the time in the middle of a chat, above what was said
 // after a pause.
-func RenderChatTime(c *ui.Context, tx locales.Messages, ms int64, now time.Time, tone ui.Color) {
-	RenderChatNote(c, ChatTime(tx, time.UnixMilli(ms), now), tone)
+func RenderChatTime(tx locales.Messages, ms int64, now time.Time, tone s.Color) {
+	RenderChatNote(ChatTime(tx, time.UnixMilli(ms), now), tone)
 }
 
 // RenderChatNote is a small line in the middle of a chat.
-func RenderChatNote(c *ui.Context, text string, tone ui.Color) {
+func RenderChatNote(text string, tone s.Color) {
 	font := FontLabel
-	if IsPhoneWorkspace(c) {
+	if IsPhoneWorkspace() {
 		font = FontBody
 	}
-	ui.Row(c).FillWidth().Justify(ui.Center).Padding(16, 0, 6, 0).Children(func() {
-		ui.Text(c, text).FontSize(font).FontFeatures("tnum").TextColor(tone).SingleLine()
+	ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(16, 0, 6, 0)).Children(func() {
+		ui.Text(text).Style(s.FontSize(font), s.FontFeatures("tnum"), s.TextColor(tone), s.SingleLine(true))
 	})
 }

@@ -41,7 +41,7 @@ func TestTheTextOfATaskIsWrittenFormatted(t *testing.T) {
 		if !ok {
 			t.Fatalf("no line to press among %q", tt.Texts())
 		}
-		tt.ClickAt(at.X+at.W-1, at.Y+at.H/2)
+		tt.ClickAt(ui.Point{X: at.X + at.W - 1, Y: at.Y + at.H/2})
 		settleTasks(tt)
 		shotTasks(tt, name+"-press")
 		tt.Type(" **now**")
@@ -49,13 +49,15 @@ func TestTheTextOfATaskIsWrittenFormatted(t *testing.T) {
 		shotTasks(tt, name+"-typed")
 		clickNamed(t, tt, ui.RoleButton, tx.IssueSave())
 		want := strings.Replace(text, "screen.", "screen. **now**", 1)
-		waitTasks(t, tt, "the kept text", func() bool { return home.view("i1").Description == want })
+		waitTasks(t, tt, "the kept text", func() bool {
+			return home.view("i1").Description == want
+		})
 
 		field, ok := tt.AccessByRole(ui.RoleTextField, tx.IssueCommentHint())
 		if !ok {
 			t.Fatal("no box for a comment")
 		}
-		tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: field.Bounds.X + 20, Y: field.Bounds.Y + field.Bounds.H/2})
 		settleTasks(tt)
 		tt.Type("On a phone")
 		tt.Key(0, ui.KeyEnter)

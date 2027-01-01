@@ -55,8 +55,8 @@ func newSendScene(t *testing.T) *sendScene {
 	s.h.wakeable = map[string]bool{"attic": true}
 	s.h.client = s.computer()
 	s.d = New(s.h)
-	s.tt = ui.NewTesterWith(func(c *ui.Context) {
-		s.d.RenderSendFilesSheet(c, kit.Colors(false))
+	s.tt = ui.NewTesterWith(func() {
+		s.d.RenderSendFilesSheet(kit.Colors(false))
 	}, 402, 700, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	return s
 }

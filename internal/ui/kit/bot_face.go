@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
@@ -63,12 +64,20 @@ func decodedPicture(hash string, data []byte) ui.ImageSource {
 	return src
 }
 
-func (f BotFace) character(c *ui.Context, size float32) pixelart.BotCharacter {
-	t := c.Theme()
+// shown is a picture for ui.Image.
+func shown(src ui.ImageSource) func() ui.ImageSource {
+	return func() ui.ImageSource { return src }
+}
+
+func (f BotFace) character(size float32) pixelart.BotCharacter {
+	c := ui.Current()
+	t := Theme()
 	// A bot at rest moves only in the window the user looks at, so an idle
 	// Kong draws nothing.
-	still := f.Still || MotionContextDisabled(c) || c.WindowHidden() ||
-		(f.Mood == pixelart.BotAtRest || !f.RestAt.IsZero()) && !c.WindowActive()
+	resting := f.Still || MotionContextDisabled()
+	still := func() bool {
+		return resting || c.WindowHidden().Get() || (f.Mood == pixelart.BotAtRest || !f.RestAt.IsZero()) && !c.WindowActive().Get()
+	}
 	return pixelart.BotCharacter{
 		Shape: f.Shape, Color: f.Color, Picture: f.picture(), Size: size, Mood: f.Mood, Since: f.Since,
 		Seed: f.ID, Signal: WaitingColor(t.Dark), Dark: t.Dark, Still: still, RestAt: f.RestAt,
@@ -76,32 +85,32 @@ func (f BotFace) character(c *ui.Context, size float32) pixelart.BotCharacter {
 }
 
 // RenderBotFace draws a bot's character by itself in a size x size box.
-func RenderBotFace(c *ui.Context, f BotFace, size float32) ui.Element {
-	return pixelart.RenderBotCharacter(c, f.character(c, size))
+func RenderBotFace(f BotFace, size float32) ui.Element {
+	return pixelart.RenderBotCharacter(f.character(size))
 }
 
 // RenderBotPicture draws a bot's picture: its character on a tile of its
 // color, or the uploaded picture over the whole tile.
-func RenderBotPicture(c *ui.Context, f BotFace, side float32) ui.Element {
-	dark := c.Theme().Dark
+func RenderBotPicture(f BotFace, side float32) ui.Element {
+	dark := IsDark()
 	tint := float32(.12)
 	if dark {
 		tint = .15
 	}
-	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Center().Shrink(0)
-	ch := f.character(c, float32(math.Round(float64(side)*.64/9))*9)
+	tile := ui.Box().Style(s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	ch := f.character(float32(math.Round(float64(side)*.64/9)) * 9)
 	if ch.Picture == nil {
-		tile.Background(pixelart.BotInk(f.Color, dark).Alpha(tint))
+		tile.Style(s.Background(pixelart.BotInk(f.Color, dark).Alpha(tint)))
 	}
 	tile.Children(func() {
 		if ch.Picture != nil {
-			img := ui.Image(c, ch.Picture).Absolute().Left(0).Top(0).Size(side, side).Radius(BotPictureRadius(side)).Fit(ui.Cover)
+			img := ui.Image(shown(ch.Picture)).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)))
 			if f.Mood == pixelart.BotAsleep {
-				img.Opacity(.42)
+				img.Style(s.Opacity(.42))
 			}
 			ch.MarksOnly = true
 		}
-		pixelart.RenderBotCharacter(c, ch)
+		pixelart.RenderBotCharacter(ch)
 	})
 	return tile
 }
@@ -116,16 +125,16 @@ type UserPicture struct {
 
 // RenderUserPicture draws the user's picture on a tile like a bot's, or a
 // person when their account has none.
-func RenderUserPicture(c *ui.Context, u UserPicture, side float32) ui.Element {
-	p := Colors(c.Theme().Dark)
-	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Center().Shrink(0).Background(p.Text.Alpha(.08))
+func RenderUserPicture(u UserPicture, side float32) ui.Element {
+	p := Colors(IsDark())
+	tile := ui.Box().Style(s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(p.Text.Alpha(.08)))
 	tile.Children(func() {
 		if img := decodedPicture(u.Hash, u.Data); img != nil {
-			ui.Image(c, img).Absolute().Left(0).Top(0).Size(side, side).Radius(BotPictureRadius(side)).Fit(ui.Cover)
+			ui.Image(shown(img)).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(side), s.Height(side), s.Radius(BotPictureRadius(side)))
 			// A pale picture keeps its edge on a pale page.
-			tile.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Stroke(r, p.Text.Alpha(.1), BotPictureRadius(side), .75) })
+			tile.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Border(r, p.Text.Alpha(.1), .75, BotPictureRadius(side)) })
 		} else if !u.Loading {
-			PersonIcon.DrawView(c, side*.56, p.Muted, 0, true)
+			PersonIcon.DrawView(side*.56, p.Muted, 0, true)
 		}
 	})
 	return tile

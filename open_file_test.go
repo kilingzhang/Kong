@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -29,10 +30,10 @@ func TestSharedFileAsksWhichComputerItGoesTo(t *testing.T) {
 	a.winLifecycle.runtimeReady = true
 	a.drainPendingOpenFiles()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) { a.renderGlobalRemoteModals(c, kit.Colors(false), false) }, 402, 700,
-		ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() { a.renderGlobalRemoteModals(kit.Colors(false), false) }, 402, 700,
+		ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tt.Frame()
-	tx := a.msg()
+	tx := a.tx()
 	if want := "My notes 50%.txt · 5 B"; !tt.HasText(tx.SendFilesTitle()) || !tt.HasText(want) {
 		t.Fatalf("the phone shows %v, want %q", tt.Texts(), want)
 	}

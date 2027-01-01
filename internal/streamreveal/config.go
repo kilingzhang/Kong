@@ -3,7 +3,9 @@ package streamreveal
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/live"
 )
 
 // Effect identifiers for streaming text reveal animations.
@@ -31,75 +33,46 @@ type Config struct {
 	MotionScale     float32
 	DisableMotion   bool
 	Dark            bool
-	AccentPrimary   ui.Color
-	AccentSecondary ui.Color
-	AccentTertiary  ui.Color
+	AccentPrimary   s.Color
+	AccentSecondary s.Color
+	AccentTertiary  s.Color
 }
 
-type contextKey struct{}
+// chosen tells the configuration of the app's settings.
+var chosen = func() Config { return Config{} }
 
-type contextBox struct {
-	cfg Config
-}
+// Use has every text that is given no configuration of its own come in as cfg
+// says.
+func Use(cfg func() Config) { chosen = live.Of(cfg) }
 
-// SetContext attaches the active streaming reveal configuration to the root UI context.
-func SetContext(c *ui.Context, cfg Config) {
-	if c == nil || !c.Root().Valid() {
-		return
-	}
-	st := ui.Local(c.Root(), contextKey{}, func() contextBox { return contextBox{} })
-	st.cfg = normalizeConfig(cfg, c)
-}
-
-// FromContext returns the streaming reveal configuration published on c's root.
-func FromContext(c *ui.Context) Config {
-	var cfg Config
-	if c != nil && c.Root().Valid() {
-		st := ui.Local(c.Root(), contextKey{}, func() contextBox { return contextBox{} })
-		cfg = st.cfg
-	}
-	return normalizeConfig(cfg, c)
-}
-
-func normalizeConfig(cfg Config, c *ui.Context) Config {
+// normalizeConfig fills in what cfg leaves out, in the window it shows in.
+func normalizeConfig(c *ui.Context, cfg Config) Config {
 	cfg.Effect = NormalizeEffect(cfg.Effect)
 	cfg.Unit = NormalizeUnit(cfg.Unit)
 	if cfg.MotionScale <= 0 {
 		cfg.MotionScale = 1
 	}
-	if c != nil {
-		th := c.Theme()
-		if th != nil {
-			cfg.Dark = th.Dark
-			if cfg.AccentPrimary.A == 0 {
-				cfg.AccentPrimary = th.Accent
-			}
-		}
-		if c.Preferences().ReduceMotion || c.Instant() {
-			cfg.DisableMotion = true
+	th := c.Theme()
+	cfg.Dark = th.Dark
+	if c.Preferences().ReduceMotion || c.Instant() {
+		cfg.DisableMotion = true
+	}
+	pick := func(col *s.Color, dark, light s.Color) {
+		switch {
+		case col.IsSet():
+			*col = th.Resolve(*col)
+		case cfg.Dark:
+			*col = dark
+		default:
+			*col = light
 		}
 	}
-	if cfg.AccentPrimary.A == 0 {
-		if cfg.Dark {
-			cfg.AccentPrimary = ui.RGB(94, 156, 255)
-		} else {
-			cfg.AccentPrimary = ui.RGB(48, 108, 224)
-		}
+	if !cfg.AccentPrimary.IsSet() {
+		cfg.AccentPrimary = s.Palette.Accent
 	}
-	if cfg.AccentSecondary.A == 0 {
-		if cfg.Dark {
-			cfg.AccentSecondary = ui.RGB(184, 128, 255)
-		} else {
-			cfg.AccentSecondary = ui.RGB(142, 74, 212)
-		}
-	}
-	if cfg.AccentTertiary.A == 0 {
-		if cfg.Dark {
-			cfg.AccentTertiary = ui.RGB(255, 132, 92)
-		} else {
-			cfg.AccentTertiary = ui.RGB(235, 104, 75)
-		}
-	}
+	pick(&cfg.AccentPrimary, s.Color{}, s.Color{})
+	pick(&cfg.AccentSecondary, s.RGB(184, 128, 255), s.RGB(142, 74, 212))
+	pick(&cfg.AccentTertiary, s.RGB(255, 132, 92), s.RGB(235, 104, 75))
 	return cfg
 }
 
@@ -116,11 +89,8 @@ func NormalizeEffect(v string) string {
 		return EffectRise
 	case EffectOff, "none":
 		return EffectOff
-	case EffectSoftEdge, "sweep", "soft-edge", "":
-		return EffectSoftEdge
-	default:
-		return EffectSoftEdge
 	}
+	return EffectSoftEdge
 }
 
 // NormalizeUnit canonicalizes a unit string to one of the supported Unit* values.
@@ -132,11 +102,8 @@ func NormalizeUnit(v string) string {
 		return UnitWord
 	case UnitPhrase:
 		return UnitPhrase
-	case UnitAuto, "":
-		return UnitAuto
-	default:
-		return UnitAuto
 	}
+	return UnitAuto
 }
 
 // EffectiveUnit resolves UnitAuto into the effect's curated default unit.

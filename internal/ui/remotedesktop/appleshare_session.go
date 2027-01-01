@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,12 @@ func (st *remoteDesktopState) appleShareSupportsAudio() bool {
 
 func (st *remoteDesktopState) usesNativeVideoSurface() bool {
 	return st != nil && (st.codec.IsVideo() || st.isAppleShare())
+}
+
+// nativeHands reports whether the pointer and the keys go to the view that shows
+// the video, and not to Kong's own canvas under it.
+func (st *remoteDesktopState) nativeHands() bool {
+	return st.svc != nil && st.surface != nil && st.usesNativeVideoSurface() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
 }
 
 func (st *remoteDesktopState) hasActiveStreamOrApple() bool {
@@ -417,11 +424,11 @@ func (r *Controller) startAppleShareConnectWithOpts(
 		if allowPrompt {
 			r.openAppleShareAuthStage(st, "")
 		} else if viaKong {
-			as.authErr = r.host.Msg().RemoteDesktopAppleShareMissingLogin()
+			as.authErr = r.host.Tx().RemoteDesktopAppleShareMissingLogin()
 			st.phase = remoteDesktopAppleShareAuth
 			r.host.InvalidateAllWindows()
 		} else {
-			as.authErr = r.host.Msg().RemoteDesktopAppleShareMissingCreds()
+			as.authErr = r.host.Tx().RemoteDesktopAppleShareMissingCreds()
 			st.phase = remoteDesktopAppleShareAuth
 			r.host.InvalidateAllWindows()
 		}
@@ -504,7 +511,7 @@ func (r *Controller) fallbackAutoToKong(gen uint64, rec kongproto.HostRecord, re
 		cur.detail = ""
 		cur.phase = remoteDesktopConnecting
 		r.syncRemoteDesktopNativeInteraction()
-		r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastAutoFallbackKong())
+		r.remoteDesktopShowToastSession(cur, r.host.Tx().RemoteDesktopToastAutoFallbackKong())
 		go r.connectSession(r.planConnect(cur, "", rec))
 	})
 }
@@ -598,7 +605,7 @@ func (r *Controller) dialAndRunAppleShare(gen uint64, runCtx context.Context, op
 	}
 	if opts.fallbackToKongOnErr {
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-			r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastAutoPickedApple())
+			r.remoteDesktopShowToastSession(cur, r.host.Tx().RemoteDesktopToastAutoPickedApple())
 		})
 	}
 
@@ -677,7 +684,7 @@ func (r *Controller) handleAppleShareDialError(gen uint64, err error, opts apple
 			as.connecting = false
 			as.loadedFromKeychain = false
 			as.password = ""
-			msg := r.host.Msg().RemoteDesktopAppleShareAuthFailed()
+			msg := r.host.Tx().RemoteDesktopAppleShareAuthFailed()
 			// macOS sometimes says why.
 			if reason, ok := strings.CutPrefix(err.Error(), appleshare.ErrAuthFailed.Error()+": "); ok {
 				msg += "\n" + reason
@@ -696,7 +703,7 @@ func (r *Controller) handleAppleShareDialError(gen uint64, err error, opts apple
 			if opts.dialOpts.Relay != nil {
 				where = remoteDesktopRecordDisplayLabel(opts.rec)
 			}
-			msg = r.host.Msg().RemoteDesktopAppleShareNoAnswer(where)
+			msg = r.host.Tx().RemoteDesktopAppleShareNoAnswer(where)
 		}
 		cur.phase = remoteDesktopError
 		cur.errText = msg
@@ -715,12 +722,12 @@ func (r *Controller) handleAppleShareRunEnded(gen uint64, sess *appleshare.Sessi
 		if errors.Is(err, appleshare.ErrNoHighPerformance) {
 			cur.apple.highPerfDisabled = true
 			r.startAppleShareConnect(cur, false)
-			r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastAppleShareStandard())
+			r.remoteDesktopShowToastSession(cur, r.host.Tx().RemoteDesktopToastAppleShareStandard())
 			return
 		}
 		msg := err.Error()
 		if errors.Is(err, appleshare.ErrEndedByHost) {
-			msg = r.host.Msg().RemoteDesktopAppleShareEnded()
+			msg = r.host.Tx().RemoteDesktopAppleShareEnded()
 		}
 		cur.phase = remoteDesktopError
 		cur.errText = msg

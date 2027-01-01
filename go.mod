@@ -94,7 +94,7 @@ require (
 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
 	github.com/tailscale/wireguard-go v0.0.0-20261106233718-9e0ab45c16ca // indirect
 	github.com/tphakala/go-aac v0.7.1 // indirect
-	github.com/tphakala/simd v1.11.0 // indirect
+	github.com/tphakala/simd v1.16.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
@@ -114,7 +114,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261230202327-d9c65e6313c3
+replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20270101202902-2045046232b8
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
 

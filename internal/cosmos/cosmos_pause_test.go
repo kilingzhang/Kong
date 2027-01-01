@@ -4,22 +4,28 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// sky shows st over the whole window, and counts how often it is drawn: each
+// time, it asks for its options.
+func sky(st *DirectorState, draws *int, opts func() DrawOpts) {
+	Show(ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)), Palette{}, st, func() DrawOpts {
+		*draws++
+		return opts()
+	})
+}
 
 // TestPausedSkyHoldsStillWithoutFrames checks that a paused sky, as in a
 // window the user is not working in, draws no frames of its own and resumes
 // where it stopped instead of jumping ahead by the time it was paused.
 func TestPausedSkyHoldsStillWithoutFrames(t *testing.T) {
 	var st DirectorState
-	paused := false
+	paused := ui.NewSignal(false)
 	draws := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := paused
-		ui.Box(c).Fill().Draw(func(pt *ui.Painter, box ui.Rect) {
-			draws++
-			Draw(pt, box, Palette{}, &st, DrawOpts{SeedOverride: 7, Speed: 1, Paused: p})
-		})
+	tt := ui.NewTester(func() {
+		sky(&st, &draws, func() DrawOpts { return DrawOpts{SeedOverride: 7, Speed: 1, Paused: paused.Get()} })
 	}, 640, 480)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -27,8 +33,8 @@ func TestPausedSkyHoldsStillWithoutFrames(t *testing.T) {
 		t.Fatalf("a live sky drew %d times in a second, want it animating", draws)
 	}
 
-	paused = true
-	tt.Frame()
+	paused.Set(true)
+	tt.Advance(100 * time.Millisecond) // the frame that was asked for before
 	elapsed := st.Elapsed()
 	draws = 0
 	tt.Advance(10 * time.Second)
@@ -39,7 +45,7 @@ func TestPausedSkyHoldsStillWithoutFrames(t *testing.T) {
 		t.Fatalf("a paused sky advanced from %.3fs to %.3fs", elapsed, st.Elapsed())
 	}
 
-	paused = false
+	paused.Set(false)
 	tt.Frame()
 	if got := st.Elapsed(); got-elapsed > 0.1 {
 		t.Fatalf("resuming jumped the sky ahead by %.2fs, want it to continue where it paused", got-elapsed)
@@ -58,17 +64,14 @@ func TestSkyComesToRestWhenLeftAlone(t *testing.T) {
 	for name, mobile := range map[string]bool{"desktop": false, "phone": true} {
 		t.Run(name, func(t *testing.T) {
 			var st DirectorState
-			var now time.Time
+			var c *ui.Context
 			draws := 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				now = c.Now()
-				ui.Box(c).Fill().Draw(func(pt *ui.Painter, box ui.Rect) {
-					draws++
-					Draw(pt, box, Palette{}, &st, DrawOpts{SeedOverride: 7, Speed: 1, Mobile: mobile})
-				})
+			tt := ui.NewTester(func() {
+				c = ui.Current()
+				sky(&st, &draws, func() DrawOpts { return DrawOpts{SeedOverride: 7, Speed: 1, Mobile: mobile} })
 			}, 640, 480)
 			tt.Frame()
-			st.ObserveDraft(now, 0, false)
+			st.ObserveDraft(c.Now(), 0, false)
 			for range 60 {
 				tt.Advance(time.Second)
 			}
@@ -80,9 +83,9 @@ func TestSkyComesToRestWhenLeftAlone(t *testing.T) {
 			}
 
 			for what, touch := range map[string]func(){
-				"the pointer moves": func() { st.RecordPointer(now, float32(20+st.RippleHead()), 30, true) },
-				"a word is typed":   func() { st.ObserveDraft(now, st.lastDraftLen+1, mobile) },
-				"the sky is hit":    func() { st.SummonStarfuryClick(now, 7, 60, 60) },
+				"the pointer moves": func() { st.RecordPointer(c.Now(), float32(20+st.RippleHead()), 30, true) },
+				"a word is typed":   func() { st.ObserveDraft(c.Now(), st.lastDraftLen+1, mobile) },
+				"the sky is hit":    func() { st.SummonStarfuryClick(c.Now(), 7, 60, 60) },
 			} {
 				st.pace, st.resting = 0, true
 				tt.Frame()

@@ -194,7 +194,7 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 	}
 	if o.Err != nil {
 		if agentGoalCommandErrorIsTooLong(o.Err) {
-			a.finishAgentGoalCommandNotice(sessionID, a.Host.Msg().AgentGoalTooLong(), sv)
+			a.finishAgentGoalCommandNotice(sessionID, a.Host.Tx().AgentGoalTooLong(), sv)
 			a.Host.InvalidateAllWindows()
 			return
 		}
@@ -304,7 +304,7 @@ type createSessionTurnPlan struct {
 	cleanMedia        []agentproto.MediaInput
 	cleanSkills       []agentproto.SkillInput
 	cleanMentions     []agentproto.MentionInput
-	clearCreatingPane func() *AgentRenderItem
+	clearCreatingPane func() (began *SessionView, sent *AgentRenderItem)
 	restoreOnError    func()
 	about             paneAbout // what the chat is started for
 }
@@ -417,11 +417,11 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		a.armChatPanePinTop(blockID, "", agentchat.ItemKey(prebuiltOpt))
 		a.Host.InvalidateAllWindows()
 	}
-	clearCreatingPane := func() *AgentRenderItem {
+	clearCreatingPane := func() (*SessionView, *AgentRenderItem) {
 		if pv == nil {
-			return prebuiltOpt
+			return nil, prebuiltOpt
 		}
-		handed := pv.Creating.CreatingOptItem
+		began, handed := pv.Creating.CreatingSessionView, pv.Creating.CreatingOptItem
 		pv.Creating.CreatingSession = false
 		pv.Creating.CreatingProjectID = ""
 		pv.Creating.CreatingModel = ""
@@ -429,7 +429,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.Creating.CreatingSandbox = ""
 		pv.Creating.CreatingOptItem = nil
 		pv.Creating.CreatingSessionView = nil
-		return handed
+		return began, handed
 	}
 	var launchStrategy *agentproto.WorkspaceStrategy
 	// A run says itself where it works, and a chat about one changes no code.
@@ -559,7 +559,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		plan.createConnEpoch = connEpoch
 	}
 	a.AgentRunMain(func() {
-		handedOpt := plan.clearCreatingPane()
+		began, handedOpt := plan.clearCreatingPane()
 		if err != nil {
 			plan.restoreOnError()
 			var apiErr *kongproto.APIError
@@ -591,6 +591,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		alreadyAttached := out.Attached &&
 			a.gwMgr.IngressConnEpoch() == plan.createConnEpoch &&
 			(plan.sid == gateway.LocalServerID || a.gwMgr.ServerGenFor(plan.sid) == gen)
+		a.State.adoptSessionView(out.Session.ID, began)
 		bind := AgentCreatedSessionBind{
 			Session: out.Session, Index: out.Index, AlreadyAttached: alreadyAttached,
 			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID, Message: out.Message,
@@ -601,7 +602,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			a.BindCreatedAgentSession(bindReq, bind)
 		}
 		if plan.deviceRequirements != nil {
-			a.Host.QueueToast("success", a.Host.Msg().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(plan.sid))
+			a.Host.QueueToast("success", a.Host.Tx().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(plan.sid))
 		}
 		if pane := a.State.Panes[req.BlockID]; pane != nil {
 			pane.DevicePlacement = kit.DevicePlacementState{}

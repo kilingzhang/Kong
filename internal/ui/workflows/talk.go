@@ -2,9 +2,11 @@ package workflows
 
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -98,17 +100,16 @@ func (ctl *Controller) takeTalkAlong() {
 }
 
 // talkButton opens the chat, while it is not in sight.
-func (d *pen) talkButton(c *ui.Context, tight bool) {
+func (d *pen) talkButton(tight bool) {
 	ctl := d.ctl
-	if !d.phone && ctl.host.TalkBeside() {
-		return
-	}
-	word := d.tx.FlowTalk()
-	if tight || d.phone {
-		d.iconButton(c, "talk", kit.MessageIcon, 28, 14, word, d.tones.Secondary).OnClick(func() { ctl.talkAbout() })
-		return
-	}
-	d.ghost(c, "talk", kit.MessageIcon, word, d.tones.Secondary).OnClick(func() { ctl.talkAbout() })
+	live.Show(func() bool { return d.phone || !ctl.host.TalkBeside() }, func() {
+		word := d.tx.FlowTalk()
+		if tight || d.phone {
+			d.iconButton("talk", kit.MessageIcon, 28, 14, word, d.tones.Secondary).OnClick(ctl.talkAbout)
+			return
+		}
+		d.ghost("talk", kit.MessageIcon, word, d.tones.Secondary).OnClick(ctl.talkAbout)
+	})
 }
 
 // NewWorkflow begins a Workflow of the user's own with what they say: the page
@@ -145,52 +146,52 @@ func (ctl *Controller) drawn() (at shown, ok bool) {
 
 // makeSketch is the empty canvas of a Workflow that is about to be said: what to
 // do, a few sentences to begin with, and the way to draw it by hand.
-func (d *pen) makeSketch(c *ui.Context) {
+func (d *pen) makeSketch() {
 	ctl, tx := d.ctl, d.tx
-	_, _, busy := ctl.host.Talked()
-	ui.Column(c.Key("make")).Fill().Center().Gap(6).Padding(0, 24).Children(func() {
-		kit.RenderEmptyMark(c, d.p)
-		if busy {
-			ui.Row(c.Key("busy")).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-				kit.RenderPixelStateDot(c, 7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
-				d.line(c, tx.FlowMakeBusy(), kit.FontHeading, kit.WeightMedium, d.p.Text)
+	busy := live.Of(func() bool {
+		_, _, busy := ctl.host.Talked()
+		return busy
+	})
+	ui.Column().Style(wide, s.Height(s.Fill), centre, s.Gap(6), s.Padding(0, 24)).Children(func() {
+		kit.RenderEmptyMark(d.p)
+		ui.Show(busy, func() {
+			ui.Row().Style(s.Gap(8), middle, s.Margin(4, 0, 0, 0)).Children(func() {
+				kit.RenderPixelStateDot(7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)
+				d.line(tx.FlowMakeBusy(), kit.FontHeading, kit.WeightMedium, d.p.Text)
 			})
-			return
-		}
-		d.text(c, tx.FlowMakeTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).TextAlign(ui.Center).Margin(4, 0, 0, 0)
-		d.text(c, tx.FlowMakeText(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).MaxWidth(400).TextAlign(ui.Center).LineHeight(1.5)
-		d.tries(c, func(words string) {
-			ctl.talkAbout()
-			ctl.host.TalkWrite(words)
 		}, func() {
-			at := place{server: ctl.at.server}
-			if in := ctl.list.in; in.server == at.server {
-				at.project = in.project
-			}
-			ctl.drawByHand(tx, at)
+			d.text(tx.FlowMakeTitle(), kit.FontHeading, kit.WeightStrong, d.p.Text).Style(s.TextAlign(s.Center), s.Margin(4, 0, 0, 0))
+			d.text(tx.FlowMakeText(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).Style(s.MaxWidth(400), s.TextAlign(s.Center), s.LineHeight(1.5))
+			d.tries(func(words string) {
+				ctl.talkAbout()
+				ctl.host.TalkWrite(words)
+			}, func() {
+				at := place{server: ctl.at.server}
+				if in := ctl.list.in; in.server == at.server {
+					at.project = in.project
+				}
+				ctl.drawByHand(tx, at)
+			})
 		})
 	})
 }
 
 // tries are a few sentences to begin a Workflow with, and the way to draw it by
 // hand.
-func (d *pen) tries(c *ui.Context, write func(words string), byHand func()) {
+func (d *pen) tries(write func(words string), byHand func()) {
 	tx := d.tx
-	ui.Column(c.Key("tries")).FillWidth().MaxWidth(440).Gap(6).Margin(10, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
+	ui.Column().Style(wide, s.MaxWidth(440), s.Gap(6), s.Margin(10, 0, 0, 0), s.Align(s.Stretch)).Children(func() {
 		for i, words := range []string{tx.FlowMakeMail(), tx.FlowMakeNotes(), tx.FlowMakeTests()} {
-			row := ui.ButtonBase(c.Key(i)).FillWidth().MinHeight(kit.TouchReach(c, 36)).Padding(8, 12).Radius(9).Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(words).
-				Background(d.p.SurfaceRaised).Border(.5, d.p.Text.Alpha(.10))
-			if row.Pressed() || kit.TouchHover(c, row) {
-				row.Border(.5, d.p.Text.Alpha(.22))
-			}
+			row := ui.ButtonBase().Key(i).Style(wide, s.MinHeight(kit.TouchReach(36)), s.Padding(8, 12), s.Radius(9), s.Justify(s.Start), middle, s.Background(d.p.SurfaceRaised), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.10))).KeepFocus().Label(words)
+			row.Style(lit(s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.22))))
 			row.OnClick(func() { write(words) }).Children(func() {
-				d.text(c, words, kit.FontBody, kit.WeightRegular, d.p.Text).LineHeight(1.4).Grow(1).Basis(0).MinWidth(0)
+				d.text(words, kit.FontBody, kit.WeightRegular, d.p.Text).Style(s.LineHeight(1.4), takesRest)
 			})
 		}
 	})
-	ui.Box(c.Key("hand")).Margin(8, 0, 0, 0).Children(func() {
-		kit.PageGhostButton(c, "by-hand", d.p, tx.FlowMakeByHand(), func() {
-			d.line(c, tx.FlowMakeByHand(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
+	ui.Box().Style(s.Margin(8, 0, 0, 0)).Children(func() {
+		kit.PageGhostButton("by-hand", d.p, tx.FlowMakeByHand(), func() {
+			d.line(tx.FlowMakeByHand(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
 		}).OnClick(byHand)
 	})
 }
@@ -204,9 +205,9 @@ type TriesArgs struct {
 }
 
 // RenderTries draws the sentences and the way to draw by hand there.
-func (ctl *Controller) RenderTries(c *ui.Context, a TriesArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	d.tries(c, a.Write, func() { ctl.drawByHand(a.Tx, place{server: a.ServerID, project: a.Project}) })
+func (ctl *Controller) RenderTries(a TriesArgs) {
+	d := ctl.pen(a.Theme, a.Palette, a.Tx)
+	d.tries(a.Write, func() { ctl.drawByHand(a.Tx, place{server: a.ServerID, project: a.Project}) })
 }
 
 // TalkArgs describe the line over the message box of a chat about a Workflow or
@@ -236,40 +237,45 @@ func (ctl *Controller) TalkName(tx locales.Messages, serverID string, about agen
 
 // RenderTalk draws that line: what the chat is about, what changed in it last,
 // and the way to it.
-func (ctl *Controller) RenderTalk(c *ui.Context, a TalkArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	at, name, words := shown{}, ctl.TalkName(a.Tx, a.ServerID, a.About), ""
-	switch a.About.About {
-	case agentproto.FlowTalkWorkflow:
-		t, ok := ctl.flows().Template(a.ServerID, a.About.ID)
-		if !ok {
+func (ctl *Controller) RenderTalk(a TalkArgs) {
+	d := ctl.pen(a.Theme, a.Palette, a.Tx)
+	live.From(func() talkLine { return d.talkLine(a.ServerID, a.About) }, func(now talkLine) {
+		if now.at == (shown{}) {
 			return
 		}
-		at = shown{server: t.ServerID, template: t.ID}
-		if words = say(d.tx, t.About); t.By != nil && t.Version > 1 {
-			words = changedSay(d.tx, t.Changed)
+		ui.ButtonBase().Key("flow-talk").Style(wide, s.Height(kit.TouchReach(36)), s.Padding(0, 10, 0, 12), s.Radius(12), s.Gap(8), middle, s.Justify(s.Start), stays, s.Background(d.p.Text.Alpha(.04)), s.BorderWidth(.5), s.BorderColor(d.p.Text.Alpha(.08)), lit(s.Background(d.p.Text.Alpha(.07)))).KeepFocus().FocusRing(false).
+			Label(d.tx.FlowTitle() + " " + now.name + " " + d.tx.FlowTalkOpen()).OnClick(func() { ctl.lead(now.at, "") }).Children(func() {
+			kit.WorkflowIcon.DrawView(14, d.tones.Secondary, sfsymbols.Medium, true).Style(stays)
+			d.line(now.name, kit.FontLabel, kit.WeightStrong, d.p.Text).Style(s.Shrink(1), s.MinWidth(40))
+			d.line(now.words, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Style(takesRest)
+			d.line(d.tx.FlowTalkOpen(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Style(stays)
+			goIcon.DrawView(9, d.tones.Tertiary, sfsymbols.Medium, true).Style(stays)
+		})
+	})
+}
+
+// talkLine is what the line over the message box of a chat says, and where a
+// press on it leads.
+type talkLine struct {
+	at          shown
+	name, words string
+}
+
+func (d *pen) talkLine(serverID string, about agentproto.FlowTalk) talkLine {
+	out, flows := talkLine{name: d.ctl.TalkName(d.tx, serverID, about)}, d.ctl.flows()
+	switch about.About {
+	case agentproto.FlowTalkWorkflow:
+		if t, ok := flows.Template(serverID, about.ID); ok {
+			out.at = shown{server: t.ServerID, template: t.ID}
+			if out.words = say(d.tx, t.About); t.By != nil && t.Version > 1 {
+				out.words = changedSay(d.tx, t.Changed)
+			}
 		}
 	case agentproto.FlowTalkRun:
-		e, ok := ctl.flows().Get(a.About.ID)
-		if !ok {
-			return
+		if e, ok := flows.Get(about.ID); ok {
+			out.at = shown{run: e.ID}
+			out.words, _ = d.runWords(e)
 		}
-		at = shown{run: e.ID}
-		words, _ = d.runWords(e)
-	default:
-		return
 	}
-	label := d.tx.FlowTitle() + " " + name
-	row := ui.ButtonBase(c.Key("flow-talk")).FillWidth().Height(kit.TouchReach(c, 36)).Padding(0, 10, 0, 12).Radius(12).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Shrink(0).KeepFocus().FocusRing(false).
-		Label(label+" "+d.tx.FlowTalkOpen()).Background(d.p.Text.Alpha(.04)).Border(.5, d.p.Text.Alpha(.08))
-	if row.Pressed() || kit.TouchHover(c, row) {
-		row.Background(d.p.Text.Alpha(.07))
-	}
-	row.OnClick(func() { ctl.lead(at, "") }).Children(func() {
-		kit.WorkflowIcon.DrawView(c, 14, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, name, kit.FontLabel, kit.WeightStrong, d.p.Text).Shrink(1).MinWidth(40)
-		d.line(c, words, kit.FontLabel, kit.WeightRegular, d.tones.Tertiary).Grow(1).Basis(0).MinWidth(0)
-		d.line(c, d.tx.FlowTalkOpen(), kit.FontLabel, kit.WeightMedium, d.tones.Secondary).Shrink(0)
-		goIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-	})
+	return out
 }

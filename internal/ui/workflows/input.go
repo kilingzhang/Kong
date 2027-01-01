@@ -19,7 +19,6 @@ type backCard struct {
 	// session does it.
 	over bool
 	why  string
-	born float32
 	busy bool
 }
 
@@ -137,32 +136,7 @@ func (b *board) toolsOf(id string) []tool {
 	return nil
 }
 
-// input takes what the pointer does on the canvas.
-func (d *pen) input(b *board, ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputScroll, ui.InputZoom:
-		b.mini.to = nil
-		return b.view.Input(ev)
-	case ui.InputPointerMove:
-		b.dragTo(ev.X, ev.Y)
-		b.ptr.x, b.ptr.y = ev.X, ev.Y
-		return true
-	case ui.InputPointerDown:
-		if ev.Button != 0 {
-			return false
-		}
-		b.ptr.x, b.ptr.y, b.ptr.over = ev.X, ev.Y, true
-		d.press(b, ev)
-		return true
-	case ui.InputPointerUp:
-		b.ptr.x, b.ptr.y = ev.X, ev.Y
-		d.release(b)
-		return true
-	}
-	return false
-}
-
-func (d *pen) press(b *board, ev ui.InputEvent) {
+func (d *pen) press(b *board, ev ui.PointerEvent) {
 	if b.menu != nil {
 		b.menu = nil // a press beside the menu puts it away
 		return

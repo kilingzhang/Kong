@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -239,17 +241,17 @@ func (h *botChatHost) QueueToast(kind, title, detail string) {
 }
 
 // drawBotRows draws rows of the projection as the chat does.
-func drawBotRows(c *ui.Context, ctrl *Controller, tx locales.Messages, sv *SessionView, items []*AgentRenderItem) {
-	th := c.Theme()
-	p := kit.Colors(th.Dark)
-	turn := make([]AgentTurnSegment, len(items))
-	for i, it := range items {
-		turn[i].NotificationItem = it
-	}
-	ui.Column(c).Fill().Padding(20).Background(p.Canvas).Children(func() {
-		ctrl.renderBotTurn(c, &chatPaneRenderCtx{
-			T: th, P: p, Tones: ctrl.Host.AgentChatTones(th, p), Tx: tx, Sv: sv, Pv: &PaneView{}, Blk: &kit.UIBlock{ID: "blk"}, Sess: agentproto.Session{ID: "chat-b1"},
-		}, turn, &chatTurnSegState{segIdx: new(int)})
+func drawBotRows(ctrl *Controller, tx locales.Messages, sv *SessionView, items func() []*AgentRenderItem) {
+	cp := testPane(ctrl, &kit.UIBlock{ID: "blk", SessionID: "chat-b1"}, 560)
+	cp.Tx, cp.Sv, cp.Bot = tx, sv, true
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Background(cp.P.Canvas)).Children(func() {
+		live.Each(func() []botLine {
+			turn := make([]AgentTurnSegment, len(items()))
+			for i, it := range items() {
+				turn[i].NotificationItem = it
+			}
+			return cp.botLines(botTurnAt{Key: "t", Turn: turn, Latest: true, Seen: map[string]bool{}})
+		}, func(line botLine) botLineKey { return line.Key }, cp.botLine)
 	})
 }
 
@@ -295,7 +297,7 @@ func TestBotChatRowsAndOfferAnswers(t *testing.T) {
 		botOfferEvent("t1", past), botOfferEvent("t1", work), botOfferEvent("t1", routine), routineTurn("t2", "")[0],
 	}, "t2")
 	sv := &SessionView{}
-	tt := ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, tx, sv, items) }, 600, 560)
+	tt := ui.NewTester(func() { drawBotRows(ctrl, tx, sv, live.Just(items)) }, 600, 560)
 	shot := func(name string) {
 		dir := os.Getenv("KONG_RENDER_DIR")
 		if dir == "" {
@@ -366,7 +368,7 @@ func TestBotCardRows(t *testing.T) {
 		ctrl.Host = host
 		items := projectBotTurns(events, "")
 		sv := &SessionView{}
-		tt := ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, tx, sv, items) }, 560, 560)
+		tt := ui.NewTester(func() { drawBotRows(ctrl, tx, sv, live.Just(items)) }, 560, 560)
 		shot := func(name string) {
 			dir := os.Getenv("KONG_RENDER_DIR")
 			if dir == "" {
@@ -474,9 +476,9 @@ func TestRoutineChangeCard(t *testing.T) {
 		sv := &SessionView{}
 		for _, size := range []struct {
 			name string
-			w, h int
+			w, h float32
 		}{{"wide", 600, 480}, {"phone", 393, 620}} {
-			tt := ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, tx, sv, items) }, size.w, size.h)
+			tt := ui.NewTester(func() { drawBotRows(ctrl, tx, sv, live.Just(items)) }, size.w, size.h)
 			for _, dark := range []bool{false, true} {
 				tt.SetDark(dark)
 				tt.Frame()

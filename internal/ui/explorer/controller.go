@@ -1,13 +1,11 @@
 package explorer
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 // Controller owns per-pane Explorer and FilePreview state behind Host.
@@ -105,12 +103,11 @@ func (ex *Controller) SyncExplorersAfterFileChange(sessionID string, changes []a
 	ex.syncExplorersAfterFileChange(sessionID, changes, completed)
 }
 
-func (ex *Controller) RenderExplorerBlock(c *ui.Context, opts RenderExplorerOpts) {
-	blk, ok := ex.host.Block(opts.BlockID)
-	if !ok {
-		return
+// RenderExplorerBlock draws a Files tab, which follows the block as it changes.
+func (ex *Controller) RenderExplorerBlock(opts PaneOpts) {
+	if _, ok := ex.host.Block(opts.BlockID); ok {
+		ex.renderTree(opts)
 	}
-	ex.renderExplorerBlock(c, opts.Theme, opts.Palette, &blk, opts.FadeContent, opts.PaneW)
 }
 
 func (ex *Controller) DestroyFilePreviewPane(blockID string) {
@@ -147,16 +144,15 @@ func (ex *Controller) SyncFilePreviewAfterFileChange(sessionID string, changes [
 	ex.syncFilePreviewAfterFileChange(sessionID, changes, completed)
 }
 
-func (ex *Controller) RenderFilePreviewBlock(c *ui.Context, opts RenderPreviewOpts) {
-	blk, ok := ex.host.Block(opts.BlockID)
-	if !ok {
-		return
+// RenderFilePreviewBlock draws a file in a tab of its own.
+func (ex *Controller) RenderFilePreviewBlock(opts PaneOpts) {
+	if _, ok := ex.host.Block(opts.BlockID); ok {
+		ex.renderPreviewTab(opts)
 	}
-	ex.renderFilePreviewBlock(c, opts.Theme, opts.Palette, &blk, opts.FadeContent, opts.PaneW)
 }
 
-func (ex *Controller) RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView) {
-	ex.renderMermaidBlock(c, p, b)
+func (ex *Controller) RenderMermaidBlock(p kit.Palette, b *markdown.CodeBlockView) {
+	ex.renderMermaidBlock(p, b)
 }
 
 func (ex *Controller) HandlePreviewFindShortcut(blockID, op string) bool {
@@ -256,12 +252,4 @@ func fileKindSnapshotName(k fileContentKind) string {
 	default:
 		return "unknown"
 	}
-}
-
-func (ex *Controller) renderEmptyCard(c *ui.Context, p kit.Palette, _ locales.Messages, icon kit.IconRef, title, body string, actions func()) {
-	kit.RenderFilePreviewEmptyCard(c, p, icon, title, body, actions)
-}
-
-func (ex *Controller) renderShellBtn(c *ui.Context, p kit.Palette, key string, icon kit.IconRef, label string, onClick func()) {
-	kit.RenderPreviewShellButton(c, p, key, icon, label, onClick)
 }

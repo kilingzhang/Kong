@@ -13,10 +13,22 @@ import (
 	"kong/internal/ui/kit"
 )
 
+// dividerMoves is the view of a's window, and whether a divider in it moves.
+func dividerMoves(a *app) (view func(), moves func() bool) {
+	var c *ui.Context
+	return func() { c = ui.Current(); a.view() }, func() (on bool) {
+		c.Do(func() { on = kit.WorkspaceResizeMoving() })
+		return on
+	}
+}
+
 func TestSplitResizeOvershootPauseSettleAndZeroIdleFrames(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	tt := newTester(t, a)
+	view, moving := dividerMoves(a)
+	tt := testpreview.NewTester(t, view, 1280, 800)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
@@ -35,13 +47,13 @@ func TestSplitResizeOvershootPauseSettleAndZeroIdleFrames(t *testing.T) {
 	divX := leftBefore.X + leftBefore.W
 	divY := leftBefore.Y + leftBefore.H/2
 
-	tt.Press(divX, divY)
-	if !a.wsCtrl().SplitResize.Active || a.wsCtrl().SplitResize.Moving {
-		t.Fatalf("expected Active=true Moving=false on press, got %+v", a.wsCtrl().SplitResize)
+	tt.Press(ui.Point{X: divX, Y: divY}, 0)
+	if moving() {
+		t.Fatal("a press alone moves nothing")
 	}
 
-	tt.Move(divX+100, divY)
-	if !a.wsCtrl().SplitResize.Moving {
+	tt.MoveTo(ui.Point{X: divX + 100, Y: divY})
+	if !moving() {
 		t.Fatal("expected Moving=true while dragging divider")
 	}
 	leftMoved, _ := splitPaneBounds(t, tt, "Content Pane")
@@ -51,15 +63,15 @@ func TestSplitResizeOvershootPauseSettleAndZeroIdleFrames(t *testing.T) {
 	}
 
 	// Overshoot past 85% and check clamping + 1:1 recovery on return.
-	tt.Move(divX+500, divY)
+	tt.MoveTo(ui.Point{X: divX + 500, Y: divY})
 	if root.Percent != 85 {
 		t.Fatalf("expected split percent clamped at 85 on overshoot, got %v", root.Percent)
 	}
-	tt.Move(divX+460, divY)
+	tt.MoveTo(ui.Point{X: divX + 460, Y: divY})
 	if root.Percent != 85 {
 		t.Fatalf("expected split percent to hold at 85 until cursor returns inside limit, got %v", root.Percent)
 	}
-	tt.Move(divX+60, divY)
+	tt.MoveTo(ui.Point{X: divX + 60, Y: divY})
 	if root.Percent >= 85 || root.Percent <= 50 {
 		t.Fatalf("expected 1:1 return from overshoot inside (50, 85), got %v", root.Percent)
 	}
@@ -67,19 +79,19 @@ func TestSplitResizeOvershootPauseSettleAndZeroIdleFrames(t *testing.T) {
 	// Pause past ResizePauseSettleDelay while still held: Moving must settle to false.
 	tt.Advance(kit.ResizePauseSettleDelay + 20*time.Millisecond)
 	tt.Frame()
-	if !a.wsCtrl().SplitResize.Active || a.wsCtrl().SplitResize.Moving {
-		t.Fatalf("expected Active=true Moving=false after pause settle, got %+v", a.wsCtrl().SplitResize)
+	if moving() {
+		t.Fatal("a pause should let the panes settle")
 	}
 
-	tt.Release(divX+60, divY)
-	if a.wsCtrl().SplitResize.Active || a.wsCtrl().SplitResize.Moving {
-		t.Fatalf("expected SplitResize cleared on release, got %+v", a.wsCtrl().SplitResize)
+	tt.Release(ui.Point{X: divX + 60, Y: divY})
+	if moving() {
+		t.Fatalf("a released divider still moves")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected zero idle pending frames after split drag release")
 	}
-	tt.Move(divX+10, divY)
-	if a.wsCtrl().SplitResize.Active || tt.FramePending() {
+	tt.MoveTo(ui.Point{X: divX + 10, Y: divY})
+	if moving() || tt.FrameRequested() {
 		t.Fatalf("expected zero active drag or pending frames on idle pointer move after release")
 	}
 }
@@ -98,9 +110,9 @@ func TestSplitResizeDoubleClickAndKeyboard(t *testing.T) {
 	leftBefore, _ := splitPaneBounds(t, tt, "Content Pane")
 	divX := leftBefore.X + leftBefore.W
 	divY := leftBefore.Y + leftBefore.H/2
-	tt.Press(divX, divY)
-	tt.Move(divX+90, divY)
-	tt.Release(divX+90, divY)
+	tt.Press(ui.Point{X: divX, Y: divY}, 0)
+	tt.MoveTo(ui.Point{X: divX + 90, Y: divY})
+	tt.Release(ui.Point{X: divX + 90, Y: divY})
 	movedPct := root.Percent
 	if movedPct <= 55 {
 		t.Fatalf("expected moved split percent > 55, got %v", movedPct)
@@ -119,14 +131,14 @@ func TestSplitResizeDoubleClickAndKeyboard(t *testing.T) {
 	// Double-click resets to 50% (or golden split when enabled).
 	leftMoved, _ := splitPaneBounds(t, tt, "Content Pane")
 	curDivX := leftMoved.X + leftMoved.W
-	tt.ClickAt(curDivX, divY)
-	tt.ClickAt(curDivX, divY)
+	tt.ClickAt(ui.Point{X: curDivX, Y: divY})
+	tt.ClickCount(ui.Point{X: curDivX, Y: divY}, 2)
 	if root.Percent != 50 {
 		t.Fatalf("expected double-click reset to 50, got %v", root.Percent)
 	}
 }
 
-func TestSplitResizeFreezesChineseChatTranscript(t *testing.T) {
+func TestSplitResizeChatFollowsTheDivider(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
@@ -164,13 +176,9 @@ func TestSplitResizeFreezesChineseChatTranscript(t *testing.T) {
 
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	chatBlkID := win.FocusedBlockID
-	var observedColW float32
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		a.view(c)
-		if pv := a.chatCtrl().State.EnsurePaneView(chatBlkID); pv != nil {
-			observedColW = pv.MdLayout.ChatColHandle.Bounds(c).W
-		}
-	}, 1280, 780)
+	colW := func() float32 { return chatColumn(a.chatCtrl().State.EnsurePaneView(chatBlkID)).W }
+	view, moving := dividerMoves(a)
+	tt := testpreview.NewTester(t, view, 1280, 780)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
@@ -182,44 +190,44 @@ func TestSplitResizeFreezesChineseChatTranscript(t *testing.T) {
 	panesSettle(tt)
 
 	leftPane, _ := splitPaneBounds(t, tt, "Content Pane")
-	initialColW := observedColW
+	initialColW := colW()
 	if initialColW <= 100 {
 		t.Fatalf("expected valid initial chat-col width, got %v", initialColW)
 	}
 
 	divX := leftPane.X + leftPane.W
 	divY := leftPane.Y + leftPane.H/2
-	tt.Press(divX, divY)
+	tt.Press(ui.Point{X: divX, Y: divY}, 0)
 
-	// Narrow the left Chinese chat pane across several continuous drag moves:
-	// chat-col must hold its pre-drag width during active motion so CoreText does
-	// zero re-shaping until pointer motion pauses or releases.
+	// The text of the chat follows the divider at every step, and stands where the
+	// drag left it once that is over.
+	before := initialColW
 	for step := 1; step <= 4; step++ {
-		tt.Move(divX-float32(step*35), divY)
-		if !a.wsCtrl().SplitResize.Moving {
-			t.Fatalf("step %d: expected Moving=true during drag", step)
+		tt.MoveTo(ui.Point{X: divX - float32(step*35), Y: divY})
+		tt.Frame()
+		if !moving() {
+			t.Fatalf("step %d: the divider does not move", step)
 		}
-		if math.Abs(float64(observedColW-initialColW)) > 1 {
-			t.Fatalf("step %d: expected frozen chat-col width %.1f during drag, got %.1f", step, initialColW, observedColW)
+		if now := colW(); now >= before-20 {
+			t.Fatalf("step %d: the chat is still %.1f wide, it was %.1f", step, now, before)
+		} else {
+			before = now
 		}
 	}
-
-	// Pause mid-drag past ResizePauseSettleDelay -> chat transcript reflows narrower.
 	tt.Advance(kit.ResizePauseSettleDelay + 20*time.Millisecond)
-	tt.Frame()
-	if observedColW >= initialColW-80 {
-		t.Fatalf("expected chat-col width to reflow narrower after pause settle (initial=%.1f now=%.1f)", initialColW, observedColW)
+	if now := colW(); now != before {
+		t.Fatalf("a pause changed the width of the chat from %.1f to %.1f", before, now)
 	}
 
-	tt.Release(divX-140, divY)
-	if a.wsCtrl().SplitResize.Active || a.wsCtrl().SplitResize.Moving {
-		t.Fatalf("expected SplitResize cleared after release, got %+v", a.wsCtrl().SplitResize)
+	tt.Release(ui.Point{X: divX - 140, Y: divY})
+	if moving() {
+		t.Fatal("a released divider still moves")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected zero idle pending frames after release")
 	}
-	tt.Move(divX-100, divY)
-	if a.wsCtrl().SplitResize.Active || tt.FramePending() {
+	tt.MoveTo(ui.Point{X: divX - 100, Y: divY})
+	if moving() || tt.FrameRequested() {
 		t.Fatalf("expected zero active drag or pending frames on idle pointer move after release")
 	}
 }

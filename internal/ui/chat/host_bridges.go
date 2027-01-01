@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -18,7 +19,7 @@ type TDResidentOverlayOpts struct {
 	Palette kit.Palette
 	Tx      locales.Messages
 	Block   *kit.UIBlock
-	PaneW   float32
+	PaneW   func() float32
 }
 
 // RoomMemberLineOpts place the line naming a session's room above its chat.
@@ -35,13 +36,12 @@ type RoomWakeRowOpts struct {
 	Palette   kit.Palette
 	Tones     kit.AgentTones
 	Tx        locales.Messages
-	Dark      bool
 	SessionID string
 	Key       string
 	Detail    string
-	Time      string
-	// AtMs is when the wake came.
-	AtMs  int64
+	// Time is what the row says of when it came, AtMs when that was.
+	Time  func() string
+	AtMs  func() int64
 	Plain bool
 }
 
@@ -78,7 +78,7 @@ type RoomPaneOpts struct {
 	Palette kit.Palette
 	Tx      locales.Messages
 	Block   *kit.UIBlock
-	PaneW   float32
+	PaneW   func() float32
 }
 
 // BotRoomCardOpts place a room a bot opened in the bot's chat.
@@ -97,16 +97,16 @@ type BotRoomCardOpts struct {
 type ChatHostOfflineStripOpts struct {
 	Palette       kit.Palette
 	Tx            locales.Messages
-	CardBorder    ui.Color
-	TextSecondary ui.Color
+	CardBorder    s.Color
+	TextSecondary s.Color
 	BlockID       string
-	ServerID      string // the computer the chat lives on
-	FilesServerID string // the one with its files
-	FilesWait     bool   // a message waits for that one
-	SidePad       float32
-	InsetStart    float32
-	InsetEnd      float32
-	ColMaxW       float32
+	// ServerID is the computer the chat lives on, and FilesServerID the one
+	// with its files.
+	ServerID, FilesServerID func() string
+	// FilesWait says that a message waits for the one with the files.
+	FilesWait func() bool
+	// Width is the room the strip has.
+	Width func() float32
 }
 
 // PreviewSnapshotRef holds file-preview restoration metadata for workspace navigation.
@@ -119,21 +119,20 @@ type PreviewSnapshotRef struct {
 
 // ThreadDetailsPort bridges chat to the sibling internal/ui/threaddetails package.
 type ThreadDetailsPort interface {
-	SetTDChatPaneBounds(blockID string, r ui.Rect)
-	TDChatPaneWidth(blockID string) float32
+	// ChatPaneRoom tells how much room the pane of a chat has.
+	ChatPaneRoom(blockID string, room ui.Size)
 	TDBlockingOrMenuOpen(blockID string) bool
 	TDPopoverOpen(blockID string) bool
 	ResetTDTransientState(blockID string)
-	ResolveTDChatLane(c *ui.Context, blk *kit.UIBlock, paneW, sidePad, colMaxW float32) kit.ChatCanvasLane
-	RenderTDResidentOverlay(c *ui.Context, opts TDResidentOverlayOpts)
+	ResolveTDChatLane(blk *kit.UIBlock, paneW, sidePad, colMaxW float32) kit.ChatCanvasLane
+	RenderTDResidentOverlay(opts TDResidentOverlayOpts)
 }
 
 // BrowserTranslationPort bridges chat to the sibling internal/ui/browser and translation hooks.
 type BrowserTranslationPort interface {
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
-	// HeldKeys are the modifier keys held, and WebLinkWorksOutside reports
-	// whether an address named on serverID opens in this computer's browser.
-	HeldKeys() ui.Modifiers
+	// WebLinkWorksOutside reports whether an address named on serverID opens in
+	// this computer's browser.
 	WebLinkWorksOutside(serverID, rawURL string) bool
 	RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string)
 	SelectionTranslationTargetNode(blk *kit.UIBlock, pv *PaneView, sessionID string) string
@@ -145,13 +144,15 @@ type ExplorerPort interface {
 	SyncTurnDiffPreviewPanes(sessionID, diff string)
 	SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool)
 	InvalidatePreviewGitCacheForRepo(serverID, repoRoot string)
-	RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView)
+	RenderMermaidBlock(p kit.Palette, b *markdown.CodeBlockView)
 	PreviewSnapshot(blockID string) (PreviewSnapshotRef, bool)
 }
 
 // DevicesPort bridges chat to the sibling internal/ui/devices remote host and picker flows.
 type DevicesPort interface {
-	RenderChatHostOfflineStrip(c *ui.Context, opts ChatHostOfflineStripOpts) bool
+	// RenderChatHostOfflineStrip says that a computer the chat needs is offline,
+	// and returns whether it does.
+	RenderChatHostOfflineStrip(opts ChatHostOfflineStripOpts) (told func() bool)
 	OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string))
 	JoinWithLink(raw string)
 	AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string)

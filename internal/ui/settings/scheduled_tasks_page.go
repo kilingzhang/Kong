@@ -2,27 +2,29 @@ package settings
 
 import (
 	"slices"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
 // The scheduled tasks are a side of the app with a page of their own. A phone,
 // which has no column of sides, keeps them as a page of Settings.
 
-// ScheduledTasksPageArgs describe the strip at the top of the page. The window's
-// buttons take Left and Right of it, and HeaderH is 0 where the window has a
-// bar of its own for the title; Lead opens the drawer of a narrow window,
-// and Tail brings back the Right Panel, each if the page has it.
+// ScheduledTasksPageArgs describe the page. HeaderH is the height of the strip at
+// its top, 0 where the window has a bar of its own for the title, and the
+// window's buttons take Left and Right of it. Lead opens the drawer of a narrow
+// window, and Tail brings back the Right Panel, each if the page has it.
 type ScheduledTasksPageArgs struct {
-	HeaderH, Left, Right float32
+	HeaderH, Left, Right func() float32
 	Lead, Tail           func()
 	// Drag lets the strip move the window.
 	Drag bool
 	// W is the width of the page.
-	W float32
+	W func() float32
 }
 
 func (s *Controller) schedulesInSettings() bool {
@@ -79,112 +81,96 @@ func (s *Controller) newScheduledTask() {
 }
 
 // RenderScheduledTasksPage draws the page in the main window.
-func (s *Controller) RenderScheduledTasksPage(c *ui.Context, p kit.Palette, a ScheduledTasksPageArgs) {
-	tx, now := s.host.Tx(c), time.Now()
-	l := s.readScheduleList(tx, now)
-	s.openAwaitedScheduledTask()
-	d := s.schedulePen(c, p, l, now)
-	d.scheduleColumns = scheduleColumnsFor(a.W)
-	rule := func(key string) {
-		ui.Box(c.Key(key)).FillWidth().Height(0.5).Shrink(0).Background(p.Text.Alpha(.08))
+func (s *Controller) RenderScheduledTasksPage(p kit.Palette, a ScheduledTasksPageArgs) {
+	for _, size := range []*func() float32{&a.HeaderH, &a.Left, &a.Right, &a.W} {
+		live.Else(size, 0)
 	}
-	ui.Column(c.Key("schedules-page")).Fill().MinWidth(0).MinHeight(0).Label(tx.CatScheduledTasks()).Children(func() {
-		if a.HeaderH > 0 {
-			s.renderScheduledTasksHeader(c, p, tx, a)
-		}
-		d.toolbar(c, l).Padding(0, d.inset+4, 0, d.inset-4)
-		rule("schedules-toolbar-line")
-		if l.empty {
-			d.emptyPage(c)
-			return
-		}
-		d.columnNames(c)
-		ui.Scroll(c.Key("schedules-scroll")).TrackScroll(&s.SchedTasks.pageScroll).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Padding(0, 0, 40, 0).Children(func() {
-				d.notes(c, l.notes)
-				for g, tasks := range l.groups {
-					if len(tasks) == 0 {
-						continue
-					}
-					ui.Column(c.Key(g)).FillWidth().Children(func() {
-						d.band(c, scheduleGroup(g), len(tasks))
-						for i, t := range tasks {
-							if i > 0 {
-								ui.Box(c.Key("line-"+t.key())).Height(0.5).Shrink(0).Margin(0, 0, 0, d.inset+scheduleMark+scheduleGap).Background(p.Text.Alpha(.07))
-							}
-							d.row(c, t, scheduleGroup(g))
-						}
+	d := s.listPen(p)
+	ui.Column().Key("schedules-page").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0)).Label(d.tx.CatScheduledTasks()).Children(func() {
+		live.Show(func() bool { return a.HeaderH() > 0 }, func() { s.scheduledTasksHeader(p, d.tx, a) })
+		d.toolbar().Style(style.Padding(0, d.inset+4, 0, d.inset-4))
+		d.line(.08)
+		live.Show(func() bool { return d.list().empty }, d.emptyPage, func() {
+			live.From(func() scheduleColumns { return scheduleColumnsFor(a.W()) }, func(columns scheduleColumns) {
+				d := *d
+				d.scheduleColumns = columns
+				d.table()
+			})
+		})
+	})
+	s.scheduledTasksOverlays(p)
+}
+
+// table is the page with its tasks.
+func (d *schedulePen) table() {
+	d.columnNames()
+	ui.ScrollView().Key("schedules-scroll").TrackScroll(&d.s.SchedTasks.pageScroll).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.PaddingBottom(40)).Children(func() {
+			d.notes()
+			for g := range scheduleGroups {
+				live.Show(func() bool { return len(d.list().groups[g]) > 0 }, func() {
+					d.band(g)
+					d.rows(g, func() {
+						ui.Box().Style(style.Height(.5), style.NoShrink(true), style.MarginLeft(d.inset+scheduleMark+scheduleGap), style.Background(d.p.Text.Alpha(.07)))
 					})
-				}
-				if away := d.away(); away != "" {
-					d.notes(c, []scheduleNote{{key: "away", text: away}})
+				})
+			}
+			live.From(d.away, func(away string) {
+				if away != "" {
+					d.note(scheduleNote{key: "away", text: away})
 				}
 			})
 		})
-		d.keepTime(c, l)
 	})
-	s.scheduledTasksOverlays(c, p)
 }
 
 // emptyPage is the page before the first task.
-func (d *schedulePen) emptyPage(c *ui.Context) {
-	ui.Column(c.Key("schedules-empty")).FillWidth().Grow(1).Padding(0, 24, 80, 24).Center().Gap(12).Children(func() {
-		kit.RenderEmptyMark(c, d.p)
-		d.emptyText(c, kit.FontTitle, kit.FontBody)
-		d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(4, 0, 0, 0)
-		if away := d.away(); away != "" {
-			ui.Text(c.Key("sched-tasks-away"), away).FontSize(kit.FontLabel).TextColor(d.tertiary).TextAlign(ui.Center).MaxWidth(400)
+func (d *schedulePen) emptyPage() {
+	ui.Column().Key("schedules-empty").Style(style.Width(style.Fill), style.Grow(1), style.Padding(0, 24, 80, 24), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+		kit.RenderEmptyMark(d.p)
+		d.emptyText(kit.FontTitle, kit.FontBody)
+		d.newButton("sched-tasks-empty-new", 30, kit.FontBody).Style(style.MarginTop(4))
+		kit.SomeText(live.Of(d.away), style.FontSize(kit.FontLabel), style.TextColor(d.tertiary), style.TextAlign(style.Center), style.MaxWidth(400))
+	})
+}
+
+func (d *schedulePen) emptyText(title, hint float32) {
+	ui.Text(d.tx.SchedTaskEmptyTitle()).Style(style.FontSize(title), style.FontWeight(kit.WeightStrong), style.TextColor(d.p.Text))
+	ui.Text(d.tx.SchedTaskEmptyHint()).Style(style.FontSize(hint), style.TextColor(d.secondary), style.TextAlign(style.Center), style.MaxWidth(400), style.LineHeight(1.6))
+}
+
+// scheduledTasksSettings lists the tasks of one computer in Settings.
+func (s *page) scheduledTasksSettings(p kit.Palette, card style.Color) {
+	d := s.listPen(p)
+	live.Show(func() bool { return d.list().empty }, func() {
+		kit.SettingsCard(card, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(22, 8), style.Gap(8), style.Align(style.Center)).Children(func() {
+				kit.RenderEmptyMark(p)
+				d.emptyText(kit.FontReading, kit.FontLabel)
+				d.newButton("sched-tasks-empty-new", 30, kit.FontBody).Style(style.MarginTop(6))
+			})
+		})
+	}, func() {
+		d.toolbar().Style(style.MarginBottom(10))
+		d.notes()
+		for g := range scheduleGroups {
+			live.Show(func() bool { return len(d.list().groups[g]) > 0 }, func() {
+				first := func() bool {
+					groups := d.list().groups
+					return !slices.ContainsFunc(groups[:g], func(tasks []listedTask) bool { return len(tasks) > 0 })
+				}
+				live.From(first, func(first bool) { kit.SettingsHeading(p, d.groupName(g), first) })
+				kit.SettingsBleedCard(card, func() {
+					d.rows(g, func() { kit.SettingsRule(p) })
+				})
+			})
 		}
 	})
 }
 
-func (d *schedulePen) emptyText(c *ui.Context, title, hint float32) {
-	ui.Text(c, d.tx.SchedTaskEmptyTitle()).FontSize(title).FontWeight(kit.WeightStrong).TextColor(d.p.Text)
-	ui.Text(c, d.tx.SchedTaskEmptyHint()).FontSize(hint).TextColor(d.secondary).TextAlign(ui.Center).MaxWidth(400).LineHeight(1.6)
-}
-
-// scheduledTasksSettings lists the tasks of one computer in Settings.
-func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx, now := s.host.Tx(c), time.Now()
-	l := s.readScheduleList(tx, now)
-	s.openAwaitedScheduledTask()
-	d := s.schedulePen(c, p, l, now)
-	if l.empty {
-		kit.SettingsCard(c, card, func() {
-			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.RenderEmptyMark(c, p)
-				d.emptyText(c, kit.FontReading, kit.FontLabel)
-				d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(6, 0, 0, 0)
-			})
-		})
-		return
-	}
-	d.toolbar(c, l).Margin(0, 0, 10, 0)
-	d.notes(c, l.notes)
-	first := true
-	for g, tasks := range l.groups {
-		if len(tasks) == 0 {
-			continue
-		}
-		ui.Column(c.Key(g)).FillWidth().Children(func() {
-			kit.SettingsHeading(c, p, d.groupName(scheduleGroup(g)), first)
-			kit.SettingsBleedCard(c, card, func() {
-				for i, t := range tasks {
-					if i > 0 {
-						kit.SettingsRule(c, p)
-					}
-					d.row(c, t, scheduleGroup(g))
-				}
-			})
-		})
-		first = false
-	}
-	d.keepTime(c, l)
-}
-
-// renderScheduledTasksHeader is the strip with the page's name.
-func (s *Controller) renderScheduledTasksHeader(c *ui.Context, p kit.Palette, tx locales.Messages, a ScheduledTasksPageArgs) {
-	header := ui.Row(c.Key("schedules-header")).FillWidth().Height(a.HeaderH).Padding(0, a.Right+10, 0, a.Left+14).Gap(7).AlignItems(ui.Center).Shrink(0)
+// scheduledTasksHeader is the strip with the page's name.
+func (s *Controller) scheduledTasksHeader(p kit.Palette, tx locales.Messages, a ScheduledTasksPageArgs) {
+	header := ui.Row().Key("schedules-header").Style(style.Width(style.Fill), style.Height(a.HeaderH), style.PaddingRight(func() float32 { return a.Right() + 10 }), style.PaddingLeft(func() float32 { return a.Left() + 14 }), style.Gap(7), style.NoShrink(true))
 	if a.Drag {
 		header.DragWindow()
 	}
@@ -192,36 +178,36 @@ func (s *Controller) renderScheduledTasksHeader(c *ui.Context, p kit.Palette, tx
 		if a.Lead != nil {
 			a.Lead()
 		}
-		kit.TdAutomateIcon.StandardView(c, p.Muted).Shrink(0)
-		ui.Text(c, tx.CatScheduledTasks()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-		ui.Spacer(c)
+		kit.TdAutomateIcon.StandardView(p.Muted).Style(style.NoShrink(true))
+		ui.Text(tx.CatScheduledTasks()).Style(style.FontSize(kit.FontReading), style.FontWeight(kit.WeightMedium), style.TextColor(p.Text), style.SingleLine(true))
+		ui.Spacer()
 		if a.Tail != nil {
 			a.Tail()
 		}
 	})
-	ui.Box(c.Key("schedules-header-line")).FillWidth().Height(1).Shrink(0).Background(p.Text.Alpha(.08))
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(p.Text.Alpha(.08)))
 }
 
-// renderScheduledTasksComputer picks the computer whose tasks the page shows.
-// Settings on a phone has the computer in its path.
-func (s *Controller) renderScheduledTasksComputer(c *ui.Context, d *schedulePen) {
-	if s.schedulesInSettings() {
-		return
+// computerFilter picks the computer whose tasks the page shows. Settings on a
+// phone has the computer in its path.
+func (d *schedulePen) computerFilter() {
+	s := d.s
+	options := func() []kit.SelectOption {
+		at := s.SchedTasks.Computer
+		all, known := []kit.SelectOption{{Label: d.tx.SchedTaskAllComputers()}}, at == ""
+		for _, sid := range s.host.ScheduledTasksServerIDs() {
+			all = append(all, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(d.tx, sid)})
+			known = known || sid == at
+		}
+		if !known {
+			all = append(all, kit.SelectOption{Value: at, Label: s.SettingsTargetLabel(d.tx, at)})
+		}
+		return all
 	}
-	target := s.SchedTasks.Computer
-	options, known := []kit.SelectOption{{Label: d.tx.SchedTaskAllComputers()}}, target == ""
-	for _, sid := range s.host.ScheduledTasksServerIDs() {
-		options = append(options, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(d.tx, sid)})
-		known = known || sid == target
-	}
-	if !known {
-		options = append(options, kit.SelectOption{Value: target, Label: s.SettingsTargetLabel(d.tx, target)})
-	}
-	if len(options) < 3 {
-		return // one computer
-	}
-	d.filter(c, "sched-tasks-computer", kit.WSDeviceIcon, d.tx.SchedTaskComputer(), options, target, func(sid string) {
-		s.PickScheduledTasksComputer(sid)
-		s.rereadScheduledTasks()
+	live.Show(func() bool { return !s.schedulesInSettings() && len(options()) > 2 }, func() {
+		d.filter("sched-tasks-computer", kit.WSDeviceIcon, d.tx.SchedTaskComputer(), options, func() string { return s.SchedTasks.Computer }, func(sid string) {
+			s.PickScheduledTasksComputer(sid)
+			s.rereadScheduledTasks()
+		})
 	})
 }

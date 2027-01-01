@@ -32,9 +32,9 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	sv.ActiveTurnID = "turn-1"
 
 	tt := newTester(t, a)
-	tt.SetSize(1080, 760)
+	tt.Resize(1080, 760)
 	a.setLanguage("zh-Hans")
-	tx := a.msg()
+	tx := a.tx()
 
 	// 1. Pre-compaction context size arrives (242,300 tokens -> 242K).
 	win := int64(258400)
@@ -205,7 +205,7 @@ func TestAgentCompactionDismissesStalePrompt(t *testing.T) {
 	updateTokens(204_000, 203_000)
 
 	tt := newTester(t, a)
-	tx := a.msg()
+	tx := a.tx()
 	assertPrompt := func(stage string, visible bool) {
 		t.Helper()
 		tt.Frame()
@@ -298,9 +298,9 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	sv.Hydration.Hydrated = true
 
 	tt := newTester(t, a)
-	tt.SetSize(1080, 760)
+	tt.Resize(1080, 760)
 	a.setLanguage("zh-Hans")
-	tx := a.msg()
+	tx := a.tx()
 
 	win := int64(258400)
 	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{

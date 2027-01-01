@@ -24,7 +24,7 @@ func (rt *roomUITest) settle() {
 // composed is what the room's composer holds.
 func (rt *roomUITest) composed() string {
 	rt.t.Helper()
-	info, ok := rt.tt.Access(rt.a.msg().RoomComposerLabel())
+	info, ok := rt.tt.AccessNamed(rt.a.tx().RoomComposerLabel())
 	if !ok {
 		rt.t.Fatal("no composer on screen")
 	}
@@ -34,7 +34,7 @@ func (rt *roomUITest) composed() string {
 // composer is where the room's composer stands.
 func (rt *roomUITest) composer() ui.Rect {
 	rt.t.Helper()
-	info, ok := rt.tt.Access(rt.a.msg().RoomComposerLabel())
+	info, ok := rt.tt.AccessNamed(rt.a.tx().RoomComposerLabel())
 	if !ok {
 		rt.t.Fatal("no composer on screen")
 	}
@@ -65,22 +65,22 @@ func TestRoomOffersTheWayBackToItsEnd(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	jump := rt.a.msg().AgentJumpToLatest()
+	jump := rt.a.tx().AgentJumpToLatest()
 	if rt.inView(jump) {
 		t.Fatal("the way back shows while the end does")
 	}
-	rt.tt.Wheel(550, 300, 0, -900)
+	rt.tt.Wheel(ui.Point{X: 550, Y: 300}, 0, -900, false, 0)
 	rt.settle()
 	if !rt.inView(jump) {
 		t.Fatal("scrolled up, the room offers no way back")
 	}
-	if rt.tt.HasText(rt.a.msg().RoomNewMessagesFmt(1)) {
+	if rt.tt.HasText(rt.a.tx().RoomNewMessagesFmt(1)) {
 		t.Error("nothing new came, and the button counts a message")
 	}
 	recs = append(recs, agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "The sums are in."}})
 	rt.put(r, recs)
 	rt.settle()
-	rt.see(rt.a.msg().RoomNewMessagesFmt(1))
+	rt.see(rt.a.tx().RoomNewMessagesFmt(1))
 	rt.snapshot("jump-light")
 	rt.click(ui.RoleButton, jump)
 	rt.settle()
@@ -106,7 +106,7 @@ func TestTheWayBackLandsAtTheEnd(t *testing.T) {
 	first := int64(0)
 	rt.a.roomUI().ShowRecord(r.ID, func(e *agentchat.RoomEntry) int64 { first = e.Records[2].Seq; return first })
 	rt.settle()
-	jump := rt.a.msg().AgentJumpToLatest()
+	jump := rt.a.tx().AgentJumpToLatest()
 	if first == 0 || !rt.inView(jump) {
 		t.Fatal("the conversation did not go to its start")
 	}
@@ -129,7 +129,7 @@ func TestRoomAtCardPicksWhoToWriteTo(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	if !rt.hints(tx.RoomComposerPlaceholder()) {
 		t.Fatal("the message box does not say that an @ names somebody")
 	}
@@ -213,7 +213,7 @@ func TestTheAtCardOpensWhereverAnAtIsTyped(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	if err := rt.tt.Click(tx.RoomComposerLabel()); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestAPlainMessageAnswersWhoAsked(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	replying := tx.RoomReplyingFmt("Orin")
 	if !rt.hints(replying) {
 		t.Fatal("the message box does not say that a message answers Orin")
@@ -320,7 +320,7 @@ func TestAPlainMessageAnswersWhoAsked(t *testing.T) {
 // typeAt types an @ in the message box.
 func (rt *roomUITest) typeAt() {
 	rt.t.Helper()
-	if err := rt.tt.Click(rt.a.msg().RoomComposerLabel()); err != nil {
+	if err := rt.tt.Click(rt.a.tx().RoomComposerLabel()); err != nil {
 		rt.t.Fatal(err)
 	}
 	rt.tt.Frame()
@@ -331,11 +331,11 @@ func (rt *roomUITest) typeAt() {
 // openMemberMenu clicks a member's character or name.
 func (rt *roomUITest) openMemberMenu(name string) {
 	rt.t.Helper()
-	info, ok := rt.tt.Access(rt.a.msg().RoomMemberOptionsFmt(name))
+	info, ok := rt.tt.AccessNamed(rt.a.tx().RoomMemberOptionsFmt(name))
 	if !ok {
 		rt.t.Fatalf("no menu for %s on screen", name)
 	}
-	rt.tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	rt.tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	rt.tt.Frame()
 }
 
@@ -345,7 +345,7 @@ func TestRoomMemberOffersWhatToDoWithIt(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.openMemberMenu("Jade")
 	rt.settle()
 	rt.snapshot("member-menu-light")
@@ -408,7 +408,7 @@ func TestRoomTaskOpensToAllItSays(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomTasksTitle())
 	rt.settle()
 	rt.click(ui.RoleButton, "Parse the CSV")
@@ -438,7 +438,7 @@ func TestATaskThatNeedsOthersSaysSo(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomTasksTitle())
 	rt.settle()
 	rt.see(tx.RoomTaskNeedsFmt(tx.RoomTaskQuoteFmt("Sum by category")))
@@ -471,7 +471,7 @@ func TestAHiveRaisesNoWorkingNotice(t *testing.T) {
 // (docs/specs/hive.md 7.2).
 func TestOnlyWhoeverIsAtWorkTypes(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	types := func(name string) bool {
 		info, ok := rt.tt.AccessByRole(ui.RoleButton, tx.RoomOpenSessionOfFmt(name))
 		return ok && info.Bounds.H > 0
@@ -509,7 +509,7 @@ func TestRoomTimelineGoesToItsMoment(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomDetails())
 	rt.settle()
 	joined := "Lyra and Orin joined"
@@ -518,7 +518,7 @@ func TestRoomTimelineGoesToItsMoment(t *testing.T) {
 		t.Fatal("the timeline line is not a button")
 	}
 	// The details may need scrolling to their end.
-	rt.tt.Wheel(info.Bounds.X+10, 400, 0, 4000)
+	rt.tt.Wheel(ui.Point{X: info.Bounds.X + 10, Y: 400}, 0, 4000, false, 0)
 	rt.settle()
 	rt.snapshot("timeline-light")
 	rt.click(ui.RoleButton, joined)
@@ -533,7 +533,7 @@ func TestMemberChatLeadsBackToTheRoom(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
 	r, recs := rt.longRoom()
 	rt.put(r, recs)
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	now := time.Now().UnixMilli()
 	note := agentproto.RoomWakeNote{From: "Jade", Text: "I'll parse rows into a `Txn` struct first. You can build the sums on top of it."}
 	sess, ok := rt.a.chatCtrl().AgentFindSession(rt.ids[1])
@@ -566,7 +566,7 @@ func TestMemberChatLeadsBackToTheRoom(t *testing.T) {
 	if !ok {
 		t.Fatal("no wake row in Lyra's chat")
 	}
-	rt.tt.ClickAt(row.Bounds.X+40, row.Bounds.Y+row.Bounds.H/2)
+	rt.tt.ClickAt(ui.Point{X: row.Bounds.X + 40, Y: row.Bounds.Y + row.Bounds.H/2})
 	rt.settle()
 	rt.snapshot("member-wake-open-light")
 	rt.click(ui.RoleButton, tx.RoomViewInRoom())
@@ -591,7 +591,7 @@ func TestRoomEndSaysWhatStands(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
 	rt.a.prefs.Interface.Language = "zh-Hans"
 	r, recs := rt.workingRoom()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	r.Members[2].Trouble = "OpenCode 登录过期"
 	r.Tasks[3].State, r.Tasks[3].Question, r.Tasks[3].Options, r.Tasks[3].Holder = agentproto.RoomTaskOpen, "", nil, ""
 	r.Tasks[2].Waiting, r.Tasks[2].Reason = true, "没有成员能打开这个项目"
@@ -654,7 +654,7 @@ func TestALongHiveDrawsWhatIsInView(t *testing.T) {
 		t.Fatalf("%d of 600 messages are drawn", drawn)
 	}
 
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.typeAt()
 	rt.click(ui.RoleButton, tx.RoomCardQuestionFmt("Orin"))
 	rt.settle()
@@ -696,7 +696,7 @@ func TestComingBackToAHiveShowsItsEnd(t *testing.T) {
 	}
 	rt.put(r, recs)
 	rt.put(other, theirs)
-	pill := rt.a.msg().AgentJumpToLatest()
+	pill := rt.a.tx().AgentJumpToLatest()
 	for i, more := range []int{0, 2, 12, 60} {
 		for j := range more {
 			recs = append(recs, agentproto.RoomRecord{Author: []string{"m1", "m2"}[j%2], Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{
@@ -727,7 +727,7 @@ func TestTheHiveKeepsItsPlaceBesideAPanel(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	pill := rt.a.msg().AgentJumpToLatest()
+	pill := rt.a.tx().AgentJumpToLatest()
 	block := rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	title := "Everything the hive changed so far"
 	panel := func(open bool) {
@@ -745,8 +745,8 @@ func TestTheHiveKeepsItsPlaceBesideAPanel(t *testing.T) {
 		t.Fatal("a panel beside the hive took the conversation away from its end")
 	}
 	// The tab's long title gives way to the buttons beside it.
-	closeTab, _ := rt.tt.AccessByRole(ui.RoleButton, rt.a.msg().RpTabClose()+" "+title)
-	grow, _ := rt.tt.AccessByRole(ui.RoleButton, rt.a.msg().RpMaximizeTooltip())
+	closeTab, _ := rt.tt.AccessByRole(ui.RoleButton, rt.a.tx().RpTabClose()+" "+title)
+	grow, _ := rt.tt.AccessByRole(ui.RoleButton, rt.a.tx().RpMaximizeTooltip())
 	if closeTab.Bounds.W == 0 || grow.Bounds.W == 0 || closeTab.Bounds.X+closeTab.Bounds.W > grow.Bounds.X {
 		t.Errorf("the tab lies under the panel's buttons: %+v %+v", closeTab.Bounds, grow.Bounds)
 	}
@@ -781,7 +781,7 @@ func TestKongsReasonsAreInThePersonsLanguage(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.see(
 		tx.RoomPausedWhyFmt(tx.RoomWhyRoundsFmt("60")),
 		tx.RoomActivityTroubleFmt(tx.RoomWhyTurnFailed()),
@@ -803,7 +803,7 @@ func TestTheTaskListKeepsAChoiceWhileTasksFinish(t *testing.T) {
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
-	tx := rt.a.msg()
+	tx := rt.a.tx()
 	rt.click(ui.RoleButton, tx.RoomTasksTitle())
 	if err := rt.tt.Click(tx.RoomAddTask()); err != nil {
 		t.Fatal(err)
@@ -829,7 +829,7 @@ func TestTheTaskListKeepsAChoiceWhileTasksFinish(t *testing.T) {
 	rt.settle()
 	rt.tt.Type(" too")
 	rt.settle()
-	if info, _ := rt.tt.Access(tx.RoomAddTask()); !strings.Contains(info.Value, "Docs") || !strings.Contains(info.Value, "too") {
+	if info, _ := rt.tt.AccessNamed(tx.RoomAddTask()); !strings.Contains(info.Value, "Docs") || !strings.Contains(info.Value, "too") {
 		t.Fatalf("the title being typed was lost: %q", info.Value)
 	}
 }

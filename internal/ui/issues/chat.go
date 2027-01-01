@@ -6,9 +6,11 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -18,19 +20,37 @@ type ChatArgs struct {
 	Args
 	// Place tells the surfaces that show the same chat apart.
 	Place string
-	// Session is the chat. A new one has no ID yet; Block is its pane then, and
-	// Draft the task it will work on.
-	Session agentproto.Session
-	Block   string
-	Draft   *agentproto.IssueRef
-	// Project is where the chat works, nil for nowhere.
-	Project *agentproto.IssueProject
+	// Block is the pane of a chat that has not begun.
+	Block string
 	// Head is over the tasks in the details of a hive, which has tasks of its
 	// own, "" for the usual word.
 	Head string
+	// Now tells the chat.
+	Now func() Chat
 }
 
-func (a *ChatArgs) begun() bool { return a.Session.ID != "" }
+// Chat is a chat as its tasks need it.
+type Chat struct {
+	// Session is empty while the chat has not begun, and Draft the task it will
+	// work on then.
+	Session agentproto.Session
+	Draft   *agentproto.IssueRef
+	// Project is where the chat works, nil for nowhere.
+	Project *agentproto.IssueProject
+}
+
+func (a *Chat) begun() bool { return a.Session.ID != "" }
+
+// task is the one the chat works on, or will, nil for none.
+func (a *Chat) task() *agentproto.IssueRef {
+	switch {
+	case !a.begun():
+		return a.Draft
+	case a.Session.Issue != nil:
+		return &a.Session.Issue.IssueRef
+	}
+	return nil
+}
 
 // chatTask is a task that a chat has to do with.
 type chatTask struct {
@@ -59,15 +79,10 @@ func (ct chatTask) rank() int {
 
 // chatTasks lists the tasks of a chat: the one it works on, then those it worked
 // on before, the last first, and then the ones that only mention it.
-func (d *pen) chatTasks(a *ChatArgs) []chatTask {
+func (d *pen) chatTasks(a Chat) []chatTask {
 	ctl := d.ctl
 	ctl.tasks(d.tx)
-	now := a.Draft
-	if a.begun() {
-		if now = nil; a.Session.Issue != nil {
-			now = &a.Session.Issue.IssueRef
-		}
-	}
+	now := a.task()
 	var out []chatTask
 	if now != nil {
 		out = append(out, chatTask{ref: *now, t: ctl.look.byID[now.ID], now: true})
@@ -148,83 +163,110 @@ const (
 	chipNone = float32(440)
 )
 
+// chip is what stands next to a chat's title.
+type chip struct {
+	// task is the one the chat works on, chat its session once it has begun, and
+	// loose says that it changed files for no task.
+	task, chat string
+	loose      bool
+	label, tip string
+	// others are the tasks it worked on before.
+	others int
+}
+
+// taskChip tells it, and whether a pane has the room.
+func (d *pen) taskChip(a ChatArgs) (chip, bool) {
+	chat, w := a.Now(), a.W()
+	all := d.chatTasks(chat)
+	has := len(all) > 0 && all[0].now
+	if w > 0 && (w < chipHas || !has && w < chipNone) {
+		return chip{}, false
+	}
+	at := chip{chat: chat.Session.ID, label: d.tx.IssueNone(), tip: d.tx.IssueNoneHint()}
+	if !has {
+		if at.loose = chat.begun() && d.ctl.loose(chat.Session); at.loose {
+			at.tip = d.tx.IssueLooseHint()
+		}
+		return at, true
+	}
+	at.task, at.label, at.tip = all[0].ref.ID, d.refName(all[0]), d.refTitle(all[0])
+	if w <= 0 || w >= chipMore {
+		for _, ct := range all {
+			if !ct.now && ct.worksOn() {
+				at.others++
+			}
+		}
+	}
+	return at, true
+}
+
 // RenderChip draws the chip next to a chat's title: the task it works on, or
 // that it has none.
-func (ctl *Controller) RenderChip(c *ui.Context, a ChatArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	all := d.chatTasks(&a)
-	has := len(all) > 0 && all[0].now
-	if a.W > 0 && (a.W < chipHas || !has && a.W < chipNone) {
-		return
+func (ctl *Controller) RenderChip(a ChatArgs) {
+	d := ctl.pen(a.Args)
+	live.Else(&a.W, 0)
+	type shown struct {
+		chip
+		on bool
 	}
-	loose := !has && a.begun() && ctl.loose(a.Session)
+	live.From(func() shown { at, on := d.taskChip(a); return shown{at, on} }, func(at shown) {
+		if at.on {
+			d.chatChip(a, at.chip)
+		}
+	})
+}
+
+func (d *pen) chatChip(a ChatArgs, at chip) {
+	ctl, p := d.ctl, d.p
 	pick, menu := "chip:"+a.Place, "chip-menu:"+a.Place
-	label := d.tx.IssueNone()
-	if has {
-		label = d.refName(all[0])
+	hot := func() bool { return ctl.menuOpen(pick) || ctl.menuOpen(menu) }
+	b := ui.ButtonBase().Key("issue-chip-"+a.Place).Style(s.Height(a.H), s.MaxWidth(220), s.Padding(0, 7), s.Radius(6), s.Gap(5), middle, stays).Label(at.label).Tooltip(at.tip).FocusRing(false)
+	if at.task != "" {
+		b.Style(s.TextColor(d.tones.Secondary), s.Background(p.Text.Alpha(.055)), lit(s.Background(p.Text.Alpha(.09))), kit.Holds(hot, s.Background(p.Text.Alpha(.09))))
+	} else {
+		b.Style(s.TextColor(d.tones.Tertiary), s.BorderWidth(1), s.BorderColor(p.Text.Alpha(.11)), lit(s.Background(p.Text.Alpha(.05)), s.TextColor(d.tones.Secondary)),
+			kit.Holds(hot, s.Background(p.Text.Alpha(.05)), s.TextColor(d.tones.Secondary)))
 	}
-	chip := ui.ButtonBase(c.Key("issue-chip-"+a.Place)).Height(a.H).MaxWidth(220).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
-		Label(label).FocusRing(false)
-	hot := chip.Pressed() || kit.TouchHover(c, chip) || ctl.menu(pick).open || ctl.menu(menu).open
-	tone := d.tones.Secondary
-	switch {
-	case has:
-		chip.Background(d.p.Text.Alpha(.055)).Tooltip(d.refTitle(all[0]))
-		if hot {
-			chip.Background(d.p.Text.Alpha(.09))
+	kit.ApplyTouchPressScale(b, .97, d.still)
+	b.Children(func() {
+		kit.TaskIcon.DrawView(12, s.Color{}, sfsymbols.Medium, true).Style(stays)
+		d.line(at.label, kit.FontLabel, kit.WeightMedium, s.Color{}).Style(digits, gives)
+		if at.loose {
+			kit.RenderStatusDot(6, p.Warning).Key("loose")
 		}
-	default:
-		tone = d.tones.Tertiary
-		hint := d.tx.IssueNoneHint()
-		if loose {
-			hint = d.tx.IssueLooseHint()
-		}
-		chip.Border(1, d.p.Text.Alpha(.11)).Tooltip(hint)
-		if hot {
-			chip.Background(d.p.Text.Alpha(.05))
-			tone = d.tones.Secondary
-		}
-	}
-	kit.ApplyTouchPressScale(c, chip, .97, d.still)
-	others := 0
-	for _, ct := range all {
-		if !ct.now && ct.worksOn() {
-			others++
-		}
-	}
-	chip.Children(func() {
-		kit.TaskIcon.DrawView(c, 12, tone, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, label, kit.FontLabel, kit.WeightMedium, tone).FontFeatures("tnum").Shrink(1).MinWidth(0)
-		if loose {
-			kit.RenderStatusDot(c.Key("loose"), 6, d.p.Warning)
-		}
-		if has && others > 0 && (a.W <= 0 || a.W >= chipMore) {
-			ui.Box(c.Key("more")).Height(15).MinWidth(15).Padding(0, 5).Radius(7.5).Center().Shrink(0).Background(d.p.Text.Alpha(.08)).Children(func() {
-				d.line(c, "+"+itoa(int64(others)), kit.FontMicro, kit.WeightMedium, tone).FontFeatures("tnum")
+		if at.others > 0 {
+			ui.Box().Style(s.Height(15), s.MinWidth(15), s.Padding(0, 5), s.Radius(7.5), centre, stays, s.Background(p.Text.Alpha(.08))).Children(func() {
+				d.line("+"+itoa(int64(at.others)), kit.FontMicro, kit.WeightMedium, s.Color{}).Style(digits)
 			})
 		}
 	})
-	if has && a.begun() {
-		chip.OnClick(func() { ctl.host.OpenBeside(a.Session.ID, all[0].ref.ID) })
-		d.hangMenu(c, chip, menu, label, 236, func() []item { return d.chatTaskMenu(&a, all[0], pick) })
+	if at.task != "" && at.chat != "" {
+		b.OnClick(func() { ctl.host.OpenBeside(at.chat, at.task) })
+		d.hangMenu(b, menu, at.label, 236, func() []item { return d.chatTaskMenu(a, at.task, pick) })
 	} else {
-		chip.Role(ui.RolePopUpButton).OnClick(func() { ctl.openMenu(pick) })
+		b.Role(ui.RolePopUpButton).OnClick(func() { ctl.openMenu(pick) })
 	}
-	d.picker(c, chip, d.chatTaskPicker(c, pick, a))
+	d.picker(b, d.chatTaskPicker(pick, a))
 }
 
 // chatTaskMenu is what can be done about a task of a chat. pick names the picker
 // of the chat's task.
-func (d *pen) chatTaskMenu(a *ChatArgs, ct chatTask, pick string) []item {
-	ctl, tx := d.ctl, d.tx
-	out := []item{{label: tx.IssueOpen(), do: func() { ctl.host.OpenBeside(a.Session.ID, ct.ref.ID) }}}
+func (d *pen) chatTaskMenu(a ChatArgs, id, pick string) []item {
+	ctl, tx, chat := d.ctl, d.tx, a.Now()
+	all, session := d.chatTasks(chat), chat.Session.ID
+	i := slices.IndexFunc(all, func(ct chatTask) bool { return ct.ref.ID == id })
+	if i < 0 {
+		return nil
+	}
+	ct := all[i]
+	out := []item{{label: tx.IssueOpen(), do: func() { ctl.host.OpenBeside(session, id) }}}
 	if ct.now {
 		out = append(out,
 			item{label: tx.IssueTakeOther(), do: func() { ctl.openMenu(pick) }},
-			item{label: tx.IssueLinkAutomatically(), do: func() { ctl.linkAutomatically(a.Session.ID) }},
+			item{label: tx.IssueLinkAutomatically(), do: func() { ctl.linkAutomatically(session) }},
 			item{line: true},
 			item{label: tx.IssueTakeOff(), do: func() {
-				ctl.issues().Unbind(a.Session.ID, false, func(err error) { ctl.fail(tx, err) })
+				ctl.issues().Unbind(session, false, func(err error) { ctl.fail(tx, err) })
 			}},
 		)
 	} else {
@@ -232,9 +274,9 @@ func (d *pen) chatTaskMenu(a *ChatArgs, ct chatTask, pick string) []item {
 	}
 	return append(out, item{label: tx.IssueUnlink(), danger: true, do: func() {
 		if ct.now {
-			ctl.issues().Unbind(a.Session.ID, true, func(err error) { ctl.fail(tx, err) })
+			ctl.issues().Unbind(session, true, func(err error) { ctl.fail(tx, err) })
 		} else {
-			ctl.unlink(tx, ct.ref.ID, *ct.link)
+			ctl.unlink(tx, id, *ct.link)
 		}
 	}})
 }
@@ -256,28 +298,26 @@ func (ctl *Controller) sameProject(tx locales.Messages, p *agentproto.IssueProje
 
 // chatTaskPicker chooses the task of a chat: one there is, a new one, or what
 // Kong finds.
-func (d *pen) chatTaskPicker(c *ui.Context, key string, a ChatArgs) picker {
+func (d *pen) chatTaskPicker(key string, a ChatArgs) picker {
 	ctl, tx := d.ctl, d.tx
-	now := a.Draft
-	if a.Session.Issue != nil {
-		now = &a.Session.Issue.IssueRef
-	}
-	write := func(title string) { ctl.newForChat(&a, title) }
+	write := func(title string) { ctl.newForChat(a, title) }
 	return picker{
 		key: key, title: tx.IssueTakeUp(), width: 372, field: tx.IssueTakeUpHint(), enter: write,
 		items: func(find string) []item {
+			chat := a.Now()
+			now := chat.task()
 			mine := func(t *task) bool { return now != nil && now.ID == t.ID }
-			take := func(t *task) { ctl.takeUp(tx, &a, t.Ref()) }
+			take := func(t *task) { ctl.takeUp(tx, a, t.Ref()) }
 			var out, found []item
 			if find == "" {
-				in := ctl.sameProject(tx, a.Project)
-				if found = d.taskItems(c, "", 7, func(t *task) bool { return mine(t) || !in(t) }, take); len(found) > 0 {
-					out = append(out, item{head: tx.IssuesOfProject(a.Project.Name)})
-				} else if found = d.taskItems(c, "", 7, mine, take); len(found) > 0 {
+				in := ctl.sameProject(tx, chat.Project)
+				if found = d.taskItems("", 7, func(t *task) bool { return mine(t) || !in(t) }, take); len(found) > 0 {
+					out = append(out, item{head: tx.IssuesOfProject(chat.Project.Name)})
+				} else if found = d.taskItems("", 7, mine, take); len(found) > 0 {
 					out = append(out, item{head: tx.IssuesRecent()})
 				}
 			} else {
-				found = d.taskItems(c, find, 7, mine, take)
+				found = d.taskItems(find, 7, mine, take)
 			}
 			if out = append(out, found...); len(out) > 0 {
 				out = append(out, item{line: true})
@@ -286,15 +326,15 @@ func (d *pen) chatTaskPicker(c *ui.Context, key string, a ChatArgs) picker {
 			if find != "" {
 				label = tx.IssueNewNamed(find)
 			}
-			out = append(out, item{mark: func() { kit.NewTabIcon.StandardView(c, d.tones.Secondary) }, label: label, do: func() { write(find) }})
-			if a.begun() && a.Session.MessageCount > 0 {
+			out = append(out, item{mark: func() { kit.NewTabIcon.StandardView(d.tones.Secondary) }, label: label, do: func() { write(find) }})
+			if chat.begun() && chat.Session.MessageCount > 0 {
 				out = append(out, item{
-					mark:  func() { kit.AgentSparkIcon.DrawView(c, 13, d.p.Accent, sfsymbols.Medium, true) },
-					label: tx.IssueLinkAutomatically(), hint: tx.IssueAutomaticHint(), do: func() { ctl.linkAutomatically(a.Session.ID) },
+					mark:  func() { kit.AgentSparkIcon.DrawView(13, d.p.Accent, sfsymbols.Medium, true) },
+					label: tx.IssueLinkAutomatically(), hint: tx.IssueAutomaticHint(), do: func() { ctl.linkAutomatically(chat.Session.ID) },
 				})
 			}
-			if !a.begun() && now != nil {
-				out = append(out, item{mark: func() { crossIcon.StandardView(c, d.tones.Secondary) }, label: tx.IssueNone(), do: func() {
+			if !chat.begun() && now != nil {
+				out = append(out, item{mark: func() { crossIcon.StandardView(d.tones.Secondary) }, label: tx.IssueNone(), do: func() {
 					ctl.host.SetDraftTask(a.Block, nil)
 				}})
 			}
@@ -418,9 +458,9 @@ func (ctl *Controller) Known(tx locales.Messages, issueID string) (Offer, bool) 
 }
 
 // takeUp has a chat work on a task from now on.
-func (ctl *Controller) takeUp(tx locales.Messages, a *ChatArgs, ref agentproto.IssueRef) {
-	if a.begun() {
-		ctl.workOn(tx, a.Session.ID, ref)
+func (ctl *Controller) takeUp(tx locales.Messages, a ChatArgs, ref agentproto.IssueRef) {
+	if chat := a.Now(); chat.begun() {
+		ctl.workOn(tx, chat.Session.ID, ref)
 		return
 	}
 	ctl.host.SetDraftTask(a.Block, &ref)
@@ -428,13 +468,14 @@ func (ctl *Controller) takeUp(tx locales.Messages, a *ChatArgs, ref agentproto.I
 
 // newForChat writes down a task that a chat will work on. The computer of the
 // chat keeps it at first.
-func (ctl *Controller) newForChat(a *ChatArgs, title string) {
-	open := agentproto.IssueOpen{Title: title, Project: a.Project}
+func (ctl *Controller) newForChat(a ChatArgs, title string) {
+	chat := a.Now()
+	open := agentproto.IssueOpen{Title: title, Project: chat.Project}
 	switch {
-	case a.begun():
-		ctl.writeDown(open, ctl.host.ChatLink(a.Session).Device, a.Session.ID, "")
-	case a.Project != nil:
-		ctl.writeDown(open, a.Project.Device, "", a.Block)
+	case chat.begun():
+		ctl.writeDown(open, ctl.host.ChatLink(chat.Session).Device, chat.Session.ID, "")
+	case chat.Project != nil:
+		ctl.writeDown(open, chat.Project.Device, "", a.Block)
 	default:
 		ctl.writeDown(open, "", "", a.Block)
 	}
@@ -442,87 +483,103 @@ func (ctl *Controller) newForChat(a *ChatArgs, title string) {
 
 // RenderDialogs draws the dialogs about tasks over the app: they open from the
 // Tasks page and from a chat.
-func (ctl *Controller) RenderDialogs(c *ui.Context, a Args) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	d.makeDialog(c)
-	d.moveDialog(c)
-	d.alongDialog(c)
-	d.stagesDialog(c)
+func (ctl *Controller) RenderDialogs(a Args) {
+	d := ctl.pen(a)
+	d.makeDialog()
+	d.moveDialog()
+	d.alongDialog()
+	d.stagesDialog()
 }
 
 // RenderChatTasks draws the part of a chat's details about its tasks.
-func (ctl *Controller) RenderChatTasks(c *ui.Context, a ChatArgs) {
-	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
-	tx, all := d.tx, d.chatTasks(&a)
+func (ctl *Controller) RenderChatTasks(a ChatArgs) {
+	d := ctl.pen(a.Args)
 	pick := "details:" + a.Place
-	ui.Row(c.Key("issue-details-head")).FillWidth().Padding(2, 6, 2, 8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("issue-details-head").Style(wide, s.Padding(2, 6, 2, 8), middle).Children(func() {
 		if a.Head != "" {
-			d.line(c, a.Head, kit.FontLabel, kit.WeightStrong, d.p.Muted).Grow(1)
+			d.line(a.Head, kit.FontLabel, kit.WeightStrong, d.p.Muted).Style(s.Grow(1))
 		} else {
-			d.line(c, tx.IssuesTitle(), kit.FontCaption, kit.WeightStrong, d.tones.Tertiary).Grow(1)
+			d.line(d.tx.IssuesTitle(), kit.FontCaption, kit.WeightStrong, d.tones.Tertiary).Style(s.Grow(1))
 		}
-		add := d.iconButton(c, "add", kit.NewTabIcon, 22, 0, tx.IssueTakeUp(), d.tones.Secondary)
-		add.OnClick(func() { ctl.openMenu(pick) })
-		o := d.chatTaskPicker(c, pick, a)
+		o := d.chatTaskPicker(pick, a)
 		o.end = true
-		d.picker(c, add, o)
+		d.opener(d.iconButton("add", kit.NewTabIcon, 22, 0, d.tx.IssueTakeUp(), d.tones.Secondary), o)
 	})
-	for _, ct := range all {
-		d.chatTaskRow(c, &a, ct, len(all) == 1, pick)
-	}
+	live.Each(func() []chatRow { return d.chatRows(a.Now()) }, func(r chatRow) string { return r.id }, func(id string, now func() chatRow) {
+		d.chatTaskRow(a, id, live.Read(now), pick)
+	})
 }
 
-func (d *pen) chatTaskRow(c *ui.Context, a *ChatArgs, ct chatTask, alone bool, pick string) {
-	p, tx := d.p, d.tx
-	title := d.refTitle(ct)
-	menu := "details-menu:" + a.Place + ":" + ct.ref.ID
-	row := ui.ButtonBase(c.Key("issue-details-"+ct.ref.ID)).FillWidth().MinHeight(d.reach(42)).Padding(4, 8).Radius(8).Gap(9).
-		Justify(ui.Start).AlignItems(ui.Center).Label(title).FocusRing(false)
-	if row.Pressed() || kit.TouchHover(c, row) || d.ctl.menu(menu).open {
-		row.Background(d.surf.RowHover)
-	}
-	row.Children(func() {
-		if ct.t != nil {
-			d.ring(c, "ring", ct.t, 16)
-		} else {
-			kit.TaskIcon.StandardView(c, d.tones.Secondary).Shrink(0)
+// chatRow is a task in the details of a chat.
+type chatRow struct {
+	id, title, name string
+	// known says that ring is how it stands.
+	known bool
+	ring  ring
+	// stage is told of the only one, and now that the chat works on it among
+	// others. leftMs is when it stopped working on it, and relation how it is
+	// linked when it never did.
+	stage    string
+	now      bool
+	leftMs   int64
+	relation string
+}
+
+func (d *pen) chatRows(chat Chat) []chatRow {
+	all := d.chatTasks(chat)
+	out := make([]chatRow, len(all))
+	for i, ct := range all {
+		r := chatRow{id: ct.ref.ID, title: d.refTitle(ct), name: d.refName(ct), known: ct.t != nil}
+		if r.known {
+			r.ring = d.ctl.ringOf(ct.t)
 		}
-		ui.Column(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			d.line(c, title, kit.FontBody, kit.WeightMedium, p.Text)
-			if name := d.refName(ct); name != title {
-				d.line(c, name, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).FontFeatures("tnum")
+		switch alone := len(all) == 1; {
+		case alone && ct.now:
+			if r.known {
+				r.stage = ct.t.Stage
+			}
+		case ct.now:
+			r.now = true
+		case ct.worksOn():
+			r.leftMs = leftMs(ct.link)
+		default:
+			r.relation = ct.link.Relation
+		}
+		out[i] = r
+	}
+	return out
+}
+
+func (d *pen) chatTaskRow(a ChatArgs, id string, r chatRow, pick string) {
+	tx, menu := d.tx, "details-menu:"+a.Place+":"+id
+	row := ui.ButtonBase().Key("issue-details-"+id).Style(wide, s.MinHeight(kit.TouchReach(42)), s.Padding(4, 8), s.Radius(8), s.Gap(9), s.Justify(s.Start), middle,
+		lit(s.Background(d.surf.RowHover)), kit.Holds(func() bool { return d.ctl.menuOpen(menu) }, s.Background(d.surf.RowHover))).Label(r.title).FocusRing(false)
+	row.Children(func() {
+		if r.known {
+			d.ring(r.ring, 16)
+		} else {
+			kit.TaskIcon.StandardView(d.tones.Secondary).Style(stays)
+		}
+		ui.Column().Style(s.Grow(1), gives, s.Gap(1)).Children(func() {
+			d.line(r.title, kit.FontBody, kit.WeightMedium, d.p.Text)
+			if r.name != r.title {
+				d.line(r.name, kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(digits)
 			}
 		})
 		switch {
-		case alone && ct.now && ct.t != nil && ct.t.Stage != "":
-			d.tag(c, "stage", stageLabel(tx, ct.t.Stage))
-		case alone && ct.now:
-		case ct.now:
-			d.line(c, tx.IssueWorksNow(), kit.FontCaption, kit.WeightMedium, p.Accent).Shrink(0)
-		case ct.worksOn() && leftMs(ct.link) > 0:
-			at := kit.ChatListTime(tx, leftMs(ct.link), d.now)
-			d.line(c, closeUp(tx.IssueUntil(at), at), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
-		case !ct.worksOn():
-			d.line(c, relationLabel(tx, ct.link.Relation), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Shrink(0)
+		case r.stage != "":
+			d.tag(stageLabel(tx, r.stage))
+		case r.now:
+			d.line(tx.IssueWorksNow(), kit.FontCaption, kit.WeightMedium, d.p.Accent).Style(stays)
+		case r.leftMs > 0:
+			d.line(live.Of(func() string {
+				at := kit.ChatListTime(tx, r.leftMs, d.ctl.now())
+				return closeUp(tx.IssueUntil(at), at)
+			}), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(stays)
+		case r.relation != "":
+			d.line(relationLabel(tx, r.relation), kit.FontCaption, kit.WeightRegular, d.tones.Tertiary).Style(stays)
 		}
 	})
-	row.OnClick(func() { d.ctl.host.OpenBeside(a.Session.ID, ct.ref.ID) })
-	d.hangMenu(c, row, menu, title, 236, func() []item { return d.chatTaskMenu(a, ct, pick) })
-}
-
-// hangMenu hangs a menu on an element: at a right click, or a long press on a
-// touch screen.
-func (d *pen) hangMenu(c *ui.Context, el ui.Element, key, title string, width float32, items func() []item) {
-	if d.touch {
-		if el.LongPressed() {
-			d.ctl.openMenu(key)
-		}
-		d.picker(c, el, picker{key: key, title: title, width: width, items: func(string) []item { return items() }})
-		return
-	}
-	m := ui.ContextMenuBase(c, el, &d.ctl.menu(key).open)
-	m.Popup(func(panel ui.Element) {
-		d.menuPanel(panel, width)
-		d.menuItems(c, m, items())
-	})
+	row.OnClick(func() { d.ctl.host.OpenBeside(a.Now().Session.ID, id) })
+	d.hangMenu(row, menu, r.title, 236, func() []item { return d.chatTaskMenu(a, id, pick) })
 }

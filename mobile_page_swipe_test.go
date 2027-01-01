@@ -5,11 +5,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -30,31 +30,12 @@ import (
 type phoneFinger struct{ tt *ui.Tester }
 
 // newPhoneFinger shows a on a phone with motion on.
-func newPhoneFinger(a *app, height int) phoneFinger {
+func newPhoneFinger(a *app, height float32) phoneFinger {
 	a.motion = 0
 	a.prefs.Interface.Motion = 0
 	desktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
-	// What a computer answers waits for the next frame, as in the app: a Bot's
-	// screen sends pictures all along, which must not land while one is drawn.
-	var mu sync.Mutex
-	var answers []func()
-	a.shell().Dispatch.RunOnMainHook = func(fn func()) {
-		mu.Lock()
-		defer mu.Unlock()
-		answers = append(answers, fn)
-	}
-	view := func(c *ui.Context) {
-		mu.Lock()
-		now := answers
-		answers = nil
-		mu.Unlock()
-		for _, fn := range now {
-			fn()
-		}
-		a.view(c)
-	}
-	tt := ui.NewTesterWith(view, 390, height, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+	tt := ui.NewTesterWith(a.inWindow(), 390, height, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 	tt.SetInsets(59, 0, 34, 0)
 	f := phoneFinger{tt}
 	f.frames(4)
@@ -70,19 +51,19 @@ func (f phoneFinger) frames(n int) {
 
 // drag moves a finger from x, y by dx, dy and holds it there.
 func (f phoneFinger) drag(x, y, dx, dy float32) {
-	f.tt.FingerDown(x, y)
+	f.tt.FingerDown(ui.Point{X: x, Y: y})
 	f.frames(3)
 	const steps = 10
 	for i := 1; i <= steps; i++ {
 		f.tt.Advance(16 * time.Millisecond)
-		f.tt.FingerMove(x+dx*float32(i)/steps, y+dy*float32(i)/steps)
+		f.tt.FingerMove(ui.Point{X: x + dx*float32(i)/steps, Y: y + dy*float32(i)/steps})
 		f.tt.Frame()
 	}
 }
 
 func (f phoneFinger) swipe(x, y, dx, dy float32) {
 	f.drag(x, y, dx, dy)
-	f.tt.FingerUp(x+dx, y+dy)
+	f.tt.FingerUp(ui.Point{X: x + dx, Y: y + dy})
 	f.frames(28)
 }
 
@@ -94,9 +75,9 @@ func (f phoneFinger) tap(t *testing.T, name string) {
 		t.Fatalf("no button %q; texts=%v", name, f.tt.Texts())
 	}
 	x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
-	f.tt.FingerDown(x, y)
+	f.tt.FingerDown(ui.Point{X: x, Y: y})
 	f.frames(2)
-	f.tt.FingerUp(x, y)
+	f.tt.FingerUp(ui.Point{X: x, Y: y})
 	f.frames(28)
 }
 
@@ -116,7 +97,7 @@ func TestPhoneGroupDetailsSwipeGoesBackOneStep(t *testing.T) {
 	rt.a.openRoom(r.ID)
 	rt.a.wsCtrl().EnterPhoneThreadView()
 	f.frames(30)
-	tx, blk := rt.a.msg(), rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	tx, blk := rt.a.tx(), rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	at := func() string {
 		_, member := f.tt.AccessByRole(ui.RoleButton, tx.RoomDetails())
 		_, details := f.tt.AccessByRole(ui.RoleButton, tx.RoomDetailsClose())
@@ -150,7 +131,7 @@ func TestPhoneGroupDetailsSwipeGoesBackOneStep(t *testing.T) {
 		want("after opening a member", "member")
 		f.drag(from.x, from.y, from.dx*.6, 4)
 		savePhoneSnapshotPNG(t, dir, "swipe-group-member", f.tt)
-		f.tt.FingerUp(from.x+from.dx*.6, from.y+4)
+		f.tt.FingerUp(ui.Point{X: from.x + from.dx*.6, Y: from.y + 4})
 		f.frames(28)
 		if at() == "member" {
 			f.swipe(from.x, from.y, from.dx, 4)
@@ -190,7 +171,7 @@ func newBotFinger(t *testing.T, page *agentproto.BotScreen) (*botsScene, phoneFi
 // profile to the one its Back button leads to, and from the Bot to its chat.
 func TestPhoneBotProfileSwipeGoesBackOneStep(t *testing.T) {
 	s, f := newBotFinger(t, nil)
-	tx, bots, dir := s.a.msg(), s.a.botsUI(), os.Getenv("KONG_RENDER_DIR")
+	tx, bots, dir := s.a.tx(), s.a.botsUI(), os.Getenv("KONG_RENDER_DIR")
 	button := func(name string) bool {
 		in, ok := f.tt.AccessByRole(ui.RoleButton, name)
 		return ok && in.Bounds.Y >= 0 && in.Bounds.Y < 844
@@ -230,7 +211,7 @@ func TestPhoneBotProfileSwipeGoesBackOneStep(t *testing.T) {
 			want("after opening "+name, "inside")
 			f.drag(from.x, from.y, 150, 4)
 			savePhoneSnapshotPNG(t, dir, "swipe-bot-"+name, f.tt)
-			f.tt.FingerUp(from.x+150, from.y+4)
+			f.tt.FingerUp(ui.Point{X: from.x + 150, Y: from.y + 4})
 			f.frames(28)
 			if at() == "inside" {
 				f.swipe(from.x, from.y, from.dx, 4)
@@ -267,9 +248,9 @@ func TestPhoneBotScreenSwipeGoesBack(t *testing.T) {
 			events = append(events, in.Events...)
 			return agentproto.BotScreenInputResult{}, nil
 		})
-		tx := s.a.msg()
+		tx := s.a.tx()
 		open := func() bool {
-			_, ok := f.tt.Access(tx.BotsComputerStage())
+			_, ok := f.tt.AccessNamed(tx.BotsComputerStage())
 			return ok
 		}
 		for _, from := range swipeStarts {
@@ -281,7 +262,7 @@ func TestPhoneBotScreenSwipeGoesBack(t *testing.T) {
 			}
 			f.drag(from.x, from.y, 150, 4)
 			savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "swipe-bot-screen", f.tt)
-			f.tt.FingerUp(from.x+150, from.y+4)
+			f.tt.FingerUp(ui.Point{X: from.x + 150, Y: from.y + 4})
 			f.frames(28)
 			if open() {
 				f.swipe(from.x, from.y, from.dx, 4)
@@ -295,9 +276,9 @@ func TestPhoneBotScreenSwipeGoesBack(t *testing.T) {
 			continue
 		}
 		// The quickest drag: two places, and up.
-		f.tt.FingerDown(200, 400)
-		f.tt.FingerMove(200, 340)
-		f.tt.FingerUp(200, 300)
+		f.tt.FingerDown(ui.Point{X: 200, Y: 400})
+		f.tt.FingerMove(ui.Point{X: 200, Y: 340})
+		f.tt.FingerUp(ui.Point{X: 200, Y: 300})
 		f.frames(30)
 		s.settle()
 		taps := func() (n int) {
@@ -311,9 +292,9 @@ func TestPhoneBotScreenSwipeGoesBack(t *testing.T) {
 		if n := taps(); n != 0 {
 			t.Fatalf("a drag tapped the page %d times: %+v", n, events)
 		}
-		f.tt.FingerDown(200, 400)
+		f.tt.FingerDown(ui.Point{X: 200, Y: 400})
 		f.frames(3)
-		f.tt.FingerUp(201, 401)
+		f.tt.FingerUp(ui.Point{X: 201, Y: 401})
 		s.settle()
 		if n := taps(); n != 1 {
 			t.Fatalf("a tap reached the page %d times", n)
@@ -411,7 +392,7 @@ func TestPhoneTaskSwipeGoesBackOneStep(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q; texts=%v", text, f.tt.Texts())
 		}
-		f.tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+		f.tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 		settle()
 	}
 	const about = "It happens now and then."
@@ -441,7 +422,7 @@ func TestPhoneTaskSwipeGoesBackOneStep(t *testing.T) {
 // that shows another computer's screen keeps the finger but at the edge.
 func TestPhoneWorkspaceSwipeGoesBack(t *testing.T) {
 	a, f, _ := newChatFinger(t)
-	ws, tx := a.wsCtrl(), a.msg()
+	ws, tx := a.wsCtrl(), a.tx()
 	win := ws.EnsureLayout().ActiveWindow()
 	chatID := win.FocusedBlockID
 	rpID := ws.EnsureWorkspaceRightPanelOpen(chatID)
@@ -466,6 +447,29 @@ func TestPhoneWorkspaceSwipeGoesBack(t *testing.T) {
 				t.Errorf("%s: a swipe from %s goes back to the chat: %v, want %v", tab.kind, from.name, back, want)
 			}
 		}
+	}
+}
+
+// TestASimulatorPanelAsksOnceAfterAFailure: a computer that cannot tell its
+// simulators is asked again by the user, and not over and over.
+func TestASimulatorPanelAsksOnceAfterAFailure(t *testing.T) {
+	a, f, _ := newChatFinger(t)
+	gw := a.gwMgr().Gateway().(*FakeGateway)
+	gw.Handle("device.state", func(context.Context, string, json.RawMessage) (any, error) {
+		return nil, errors.New("no simulators here")
+	})
+	ws := a.wsCtrl()
+	win := ws.EnsureLayout().ActiveWindow()
+	chatID := win.FocusedBlockID
+	rpID := ws.EnsureWorkspaceRightPanelOpen(chatID)
+	ws.OpenRightPanelSurfaceInPane(rpID, chatID, workspace.RPKindDevice, "", nil)
+	win.FocusedBlockID = rpID
+	f.frames(40)
+	if !f.tt.HasText("no simulators here") {
+		t.Fatalf("the panel does not say what went wrong; texts=%v", f.tt.Texts())
+	}
+	if n := gw.CallCount("device.state"); n != 1 {
+		t.Fatalf("the computer was asked %d times", n)
 	}
 }
 
@@ -612,14 +616,14 @@ func (f phoneFinger) pullDown(t *testing.T, title, shot string) {
 	}
 	f.drag(195, box.Y+4, 1, 24)
 	f.frames(12) // held still, for the sheet not to be thrown
-	f.tt.FingerUp(196, box.Y+28)
+	f.tt.FingerUp(ui.Point{X: 196, Y: box.Y + 28})
 	f.frames(30)
 	if _, ok := f.tt.Find(title); !ok {
 		t.Fatalf("a short pull closed %q", title)
 	}
 	f.drag(195, box.Y+4, 2, 90)
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), shot, f.tt)
-	f.tt.FingerUp(197, box.Y+94)
+	f.tt.FingerUp(ui.Point{X: 197, Y: box.Y + 94})
 	f.frames(30)
 	if _, ok := f.tt.Find(title); !ok {
 		return
@@ -631,7 +635,7 @@ func (f phoneFinger) pullDown(t *testing.T, title, shot string) {
 // phone by pulling them down.
 func TestPhoneSheetsPullDown(t *testing.T) {
 	a, f, _ := newChatFinger(t)
-	tx := a.msg()
+	tx := a.tx()
 	confirm := &a.chatCtrl().State.MediaModals.OrphanWTConfirm
 	*confirm = worktreeui.OrphanConfirm{Open: true, Action: "delete", SessionID: "none", WorktreePath: "/tmp/none"}
 	f.frames(30)

@@ -3,9 +3,11 @@ package room
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -36,44 +38,36 @@ func (ctrl *Controller) ShowDetails(blockID, roomKey string) {
 // phoneDetails is the details as a page over the whole room. A swipe to the
 // right goes back one step: from a member's work to the details, and from the
 // details to the room.
-func (v *view) phoneDetails(c *ui.Context) {
+func (v *view) phoneDetails() {
 	st := v.st
-	member := st.shown.member
-	if _, ok := v.e.Member(member); !ok {
-		member = ""
-	}
-	layer := ui.Box(c.Key("room-details-layer-" + v.args.BlockID)).Absolute().Fill().ZIndex(8).Clip()
-	layer.Children(func() {
-		// Each page is an element of its own (kit.BackSwipe).
-		page := ui.Box(c.Key("room-details-over-"+v.args.BlockID+"-"+member)).Fill().ZIndex(1).
-			Background(v.p.Canvas).Shadow(-6, 0, 24, 0, ui.RGBA(10, 12, 24, .16))
-		swipe := kit.BackSwipe{Offset: &st.swipe, Width: v.args.PaneW}
-		x, back := swipe.Follow(c, page)
-		page.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() { st.shown.details = false })
-			v.details(c)
-		})
-		var under func()
-		if member != "" {
-			under = func() {
-				ui.Box(c).Fill().Background(v.p.Canvas).Children(func() {
+	ui.Box().Key("room-details-layer-"+v.args.BlockID).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(8), s.Overflow(s.Clip)).Children(func() {
+		live.From(v.member, func(member string) {
+			// Each page is an element of its own (kit.BackSwipe).
+			page := ui.Box().Key("room-details-over-"+v.args.BlockID+"-"+member).Style(s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Background(v.p.Canvas), s.Shadow(s.BoxShadow{X: -6, Y: 0, Blur: 24, Spread: 0, Color: s.RGBA(10, 12, 24, .16)}))
+			swiped := kit.BackSwipe{Back: func() {
+				kit.PlayTouchHapticLight()
+				if member == "" {
+					st.shown.details = false
+				} else {
 					st.shown.member = ""
-					v.details(c)
-					st.shown.member = member
-				})
+				}
+			}}.Follow(page)
+			page.Children(func() {
+				ui.Shortcut(0, ui.KeyEscape, func() { st.shown.details = false })
+				if member == "" {
+					v.overall()
+				} else {
+					v.memberWork(member)
+				}
+			})
+			if member == "" {
+				swiped.Beneath(nil)
+				return
 			}
-		}
-		swipe.Beneath(c, "room-details-"+v.args.BlockID, x, under)
-		if !back {
-			return
-		}
-		kit.PlayTouchHapticLight(c)
-		if member == "" {
-			st.shown.details = false
-		} else {
-			st.shown.member = ""
-		}
-		c.Invalidate()
+			swiped.Beneath(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(v.p.Canvas)).Children(v.overall)
+			})
+		})
 	})
 }
 

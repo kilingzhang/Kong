@@ -184,9 +184,9 @@ func TestMiniMonitorControlsHideUntilThePointerComes(t *testing.T) {
 	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	r.enterRDMiniMonitor(st)
 
-	tt := ui.NewTester(func(c *ui.Context) { r.remoteDesktopWindowView(c) }, 400, 225)
+	tt := ui.NewTesterWith(func() { r.WindowView() }, 400, 225, ui.TesterOptions{Now: time.Now()})
 	tt.Frame()
-	exit := h.Msg().RemoteDesktopMiniMonitorExit()
+	exit := h.Tx().RemoteDesktopMiniMonitorExit()
 	if !tt.HasText(exit) || h.windowControlsHidden {
 		t.Fatalf("controls should greet a new mini monitor; texts=%v", tt.Texts())
 	}
@@ -222,10 +222,10 @@ func TestMiniMonitorControlsSitAboveTheVideo(t *testing.T) {
 	st.svc = &fakeRemoteViewService{surf: st.surface}
 	r.enterRDMiniMonitor(st)
 
-	tt := ui.NewTester(func(c *ui.Context) { r.remoteDesktopWindowView(c) }, 400, 225)
-	tt.Frame()
-	video := func(x, y float32) bool { return tt.WebViewAt(x, y) != nil }
-	exit := h.Msg().RemoteDesktopMiniMonitorExit()
+	tt := ui.NewTesterWith(func() { r.WindowView() }, 400, 225, ui.TesterOptions{Now: time.Now()})
+	tt.EmbedNativeViews()
+	video := func(x, y float32) bool { return tt.WebViewAt(ui.Point{X: x, Y: y}) != nil }
+	exit := h.Tx().RemoteDesktopMiniMonitorExit()
 	button, ok := tt.Find(exit)
 	if !ok || video(button.X+button.W/2, button.Y+button.H/2) {
 		t.Fatalf("the restore button must take the pointer; found=%v at %+v", ok, button)
@@ -245,12 +245,12 @@ func TestMiniMonitorControlsSitAboveTheVideo(t *testing.T) {
 	if video(378, 22) || !video(340, 22) {
 		t.Fatalf("expected only the corner dot above the video; texts=%v", tt.Texts())
 	}
-	tt.Move(378, 22)
+	tt.MoveTo(ui.Point{X: 378, Y: 22})
 	tt.Advance(time.Second)
 	if !tt.HasText(exit) {
 		t.Fatalf("the dot should open the controls; texts=%v", tt.Texts())
 	}
-	for _, label := range []string{exit, h.Msg().RemoteDesktopDisconnect()} {
+	for _, label := range []string{exit, h.Tx().RemoteDesktopDisconnect()} {
 		if b, ok := tt.Find(label); !ok || (b.X <= 378 && 378 < b.X+b.W) {
 			t.Fatalf("%q must not open under the pointer on the dot: found=%v at %+v", label, ok, b)
 		}

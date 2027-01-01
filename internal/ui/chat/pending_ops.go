@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/locales"
 )
 
@@ -28,9 +26,7 @@ const (
 	// Each client wait is longer than the server's own budget for the call:
 	// fork, rewind, review, and a check may have to start an agent first, and
 	// a history sync has 20s for the scan of the thread list.
-	agentStartOpTimeout    = kongproto.AgentStartBudget + 10*time.Second
-	agentSyncOpTimeout     = 25 * time.Second
-	agentSideChatOpTimeout = 30 * time.Second
+	agentStartOpTimeout = kongproto.AgentStartBudget + 10*time.Second
 )
 
 // codexPendingOp is one in-flight slow RPC. until is the RPC's own client
@@ -57,7 +53,7 @@ func (a *Controller) BeginAgentPendingOp(key string, timeout time.Duration, deta
 	if key == "" {
 		return false
 	}
-	if a.AgentPendingOpActive(nil, key) {
+	if a.AgentPendingOpActive(key) {
 		return false
 	}
 	if timeout <= 0 {
@@ -73,6 +69,8 @@ func (a *Controller) BeginAgentPendingOp(key string, timeout time.Duration, deta
 	}
 	a.State.PendingOps[key] = agentPendingOp{Until: time.Now().Add(timeout), Detail: detail}
 	a.Host.InvalidateAllWindows()
+	// The spinner goes even when the action never reports back.
+	time.AfterFunc(timeout, a.Host.InvalidateAllWindows)
 	return true
 }
 
@@ -96,9 +94,8 @@ func (a *Controller) clearAgentPendingOps() {
 }
 
 // codexPendingOpActive reports whether op is still running and drops an expired
-// record. With a live context it also schedules the redraw that retires a
-// spinner whose completion callback never ran, with no extra timer at rest.
-func (a *Controller) AgentPendingOpActive(c *ui.Context, key string) bool {
+// record.
+func (a *Controller) AgentPendingOpActive(key string) bool {
 	if key == "" || a.State.PendingOps == nil {
 		return false
 	}
@@ -106,13 +103,9 @@ func (a *Controller) AgentPendingOpActive(c *ui.Context, key string) bool {
 	if !ok {
 		return false
 	}
-	remain := time.Until(op.Until)
-	if remain <= 0 {
+	if time.Until(op.Until) <= 0 {
 		delete(a.State.PendingOps, key)
 		return false
-	}
-	if c != nil {
-		c.After(remain)
 	}
 	return true
 }
@@ -129,20 +122,20 @@ func (a *Controller) AgentPendingOpDetail(key string) string {
 // codexPendingOverlayLabel names the floating chip for a slow session action.
 // Dialogs and popovers that already show their own progress keep that in-place
 // state instead of duplicating it with a second surface.
-func (a *Controller) agentPendingOverlayLabel(c *ui.Context, tx locales.Messages, pv *PaneView, sessionID string) string {
+func (a *Controller) agentPendingOverlayLabel(tx locales.Messages, pv *PaneView, sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	if a.AgentPendingOpActive(c, AgentPendingOpKey(AgentPendingFork, sessionID)) {
+	if a.AgentPendingOpActive(AgentPendingOpKey(AgentPendingFork, sessionID)) {
 		return tx.AgentForkingAction()
 	}
-	if a.AgentPendingOpActive(c, AgentPendingOpKey(AgentPendingSideChat, sessionID)) {
+	if a.AgentPendingOpActive(AgentPendingOpKey(AgentPendingSideChat, sessionID)) {
 		return tx.AgentSideChatStarting()
 	}
-	if !a.State.MediaModals.RollbackConfirm.Open && a.AgentPendingOpActive(c, AgentPendingOpKey(AgentPendingRewind, sessionID)) {
+	if !a.State.MediaModals.RollbackConfirm.Open && a.AgentPendingOpActive(AgentPendingOpKey(AgentPendingRewind, sessionID)) {
 		return tx.AgentRollingBackAction()
 	}
-	if (pv == nil || !pv.ReqDeck.ReviewPopoverOpen) && a.AgentPendingOpActive(c, AgentPendingOpKey(AgentPendingReview, sessionID)) {
+	if (pv == nil || !pv.ReqDeck.ReviewPopoverOpen) && a.AgentPendingOpActive(AgentPendingOpKey(AgentPendingReview, sessionID)) {
 		return tx.AgentReviewStartingAction()
 	}
 	sv := a.State.EnsureSessionView(sessionID)
@@ -176,7 +169,7 @@ func (a *Controller) ShowAgentActionFailure(sessionID, raw string) {
 	}
 	// Prefer the localized gateway summary the transcript banner also uses;
 	// fall back to the first line of the raw error.
-	text := agentActionNoticeText(agentchat.SummarizeTurnError(a.Host.Msg(), raw))
+	text := agentActionNoticeText(agentchat.SummarizeTurnError(a.Host.Tx(), raw))
 	if text == "" {
 		text = agentActionNoticeText(raw)
 	}
@@ -188,11 +181,12 @@ func (a *Controller) ShowAgentActionFailure(sessionID, raw string) {
 	}
 	a.State.ActionNotices[sessionID] = AgentActionNotice{Text: text, Until: time.Now().Add(agentActionNoticeTTL)}
 	a.Host.InvalidateAllWindows()
+	time.AfterFunc(agentActionNoticeTTL, a.Host.InvalidateAllWindows)
 }
 
 // codexActionNoticeActive returns the failure text while it is still fresh and
 // schedules the redraw that retires it, with no timer at rest.
-func (a *Controller) AgentActionNoticeActive(c *ui.Context, sessionID string) string {
+func (a *Controller) AgentActionNoticeActive(sessionID string) string {
 	if sessionID == "" || a.State.ActionNotices == nil {
 		return ""
 	}
@@ -200,13 +194,9 @@ func (a *Controller) AgentActionNoticeActive(c *ui.Context, sessionID string) st
 	if !ok {
 		return ""
 	}
-	remain := time.Until(notice.Until)
-	if remain <= 0 {
+	if time.Until(notice.Until) <= 0 {
 		delete(a.State.ActionNotices, sessionID)
 		return ""
-	}
-	if c != nil {
-		c.After(remain)
 	}
 	return notice.Text
 }

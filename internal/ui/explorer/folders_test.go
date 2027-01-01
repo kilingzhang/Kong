@@ -15,8 +15,8 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/live"
 	"kong/locales"
 )
 
@@ -87,7 +87,7 @@ func (s *folderServer) questions(method string) []string {
 	return dirs
 }
 
-func newFolderTest(t *testing.T) (*folderServer, *fakeHost, *Controller, func(id string) *testpreview.Tester) {
+func newFolderTest(t *testing.T) (*folderServer, *fakeHost, *Controller, func(id string) *window) {
 	t.Helper()
 	server := &folderServer{holds: map[string][]string{
 		"/p":              {"docs/", "src/", ".git/", "main.go", "readme.md"},
@@ -99,28 +99,15 @@ func newFolderTest(t *testing.T) (*folderServer, *fakeHost, *Controller, func(id
 	h, ex, blk := newExplorerTestHarness("/p")
 	h.usesGateway = true // another computer
 	h.callServerFn = server.call
-	open := func(id string) *testpreview.Tester {
+	open := func(id string) *window {
 		if _, ok := h.blocks[id]; !ok {
 			other := blk
 			other.ID, other.ExplorerExpanded = id, map[string]bool{}
 			h.blocks[id] = other
 		}
-		tt := testpreview.NewTester(t, func(c *ui.Context) {
-			ex.RenderExplorerBlock(c, RenderExplorerOpts{Theme: c.Theme(), Palette: kit.Colors(false), BlockID: id, PaneW: 380})
-		}, 380, 620)
-		tt.Frame()
-		return tt
+		return h.tab(t, id, 380, 620)
 	}
 	return server, h, ex, open
-}
-
-func wantTexts(t *testing.T, tt *testpreview.Tester, want ...string) {
-	t.Helper()
-	for _, text := range want {
-		if !tt.HasText(text) {
-			t.Fatalf("%q is not on screen: %v", text, tt.Texts())
-		}
-	}
 }
 
 func wantQuestions(t *testing.T, server *folderServer, method string, want ...string) {
@@ -135,9 +122,8 @@ func wantQuestions(t *testing.T, server *folderServer, method string, want ...st
 func TestTreeStaysWhileItRefreshes(t *testing.T) {
 	server, h, ex, open := newFolderTest(t)
 	tt := open("exp-1")
-	testClick(t, tt, "src")
-	tt.Frame()
-	wantTexts(t, tt, "main.go", "app.go", "ui")
+	tt.click("src")
+	tt.wants("main.go", "app.go", "ui")
 
 	ep := ex.ensureExplorerPane("exp-1")
 	blk := h.blocks["exp-1"]
@@ -157,8 +143,8 @@ func TestTreeStaysWhileItRefreshes(t *testing.T) {
 		t.Fatalf("while it asked, the tree showed %v", shown)
 	}
 	wantQuestions(t, server, "fs.list", "/p", "/p/src")
-	tt.Frame()
-	wantTexts(t, tt, "main.go", "app.go", "new.go")
+	tt.again()
+	tt.wants("main.go", "app.go", "new.go")
 }
 
 // A computer that cannot be asked takes nothing off the screen. The tab says
@@ -171,50 +157,46 @@ func TestUnreachableComputerKeepsTheTree(t *testing.T) {
 	server.failure = kongproto.ErrDeadlineExceeded("no answer")
 	server.holds["/p"] = append(server.holds["/p"], "new.go")
 	ex.RefreshExplorerPane("exp-1")
-	tt.Frame()
-	wantTexts(t, tt, "main.go", "src", notice)
-	saveUpgradeSnapshot(t, "explorer-out-of-date", tt)
+	tt.again()
+	tt.wants("main.go", "src", notice)
 	server.asked = nil
-	tt.Frame()
+	tt.again()
 	wantQuestions(t, server, "fs.list") // not in every frame
 
 	server.failure = nil
 	ex.RetryDisconnectedExplorers(kit.LocalServerID)
-	tt.Frame()
-	wantTexts(t, tt, "main.go", "new.go")
-	if tt.HasText(notice) {
-		t.Fatal("the tab still says that it could not ask")
-	}
+	tt.again()
+	tt.wants("main.go", "new.go")
+	tt.lacks(notice)
 
 	// Another tab shows what this one knows. Where nothing is known, the error
 	// stands in the middle until the computer is back.
 	server.failure = errors.New("no road")
-	wantTexts(t, open("exp-2"), "new.go")
+	open("exp-2").wants("new.go")
 	ex.known = newSeen[knownFolder](knownEntries)
 	third := open("exp-3")
-	wantTexts(t, third, locales.In("en").ExplorerError())
+	third.wants(locales.In("en").ExplorerError())
 	server.failure = nil
 	ex.RetryAllDisconnectedExplorers()
-	third.Frame()
-	wantTexts(t, third, "new.go")
+	third.again()
+	third.wants("new.go")
 }
 
 // A folder that is gone leaves with the listing of the one that had it.
 func TestFolderThatIsGone(t *testing.T) {
 	server, _, ex, open := newFolderTest(t)
 	tt := open("exp-1")
-	testClick(t, tt, "docs")
-	tt.Frame()
-	wantTexts(t, tt, "guide.md")
+	tt.click("docs")
+	tt.wants("guide.md")
 
 	delete(server.holds, "/p/docs")
 	server.holds["/p"] = []string{"src/", "main.go"}
 	// An agent took the file away, and the folder with it.
 	ex.SyncExplorersAfterFileChange("s1", []agentproto.FileChangeMeta{{Path: "/p/docs/guide.md", Kind: "delete"}}, true)
-	tt.Frame()
-	tt.Frame()
+	tt.again()
+	tt.again()
 	var names []string
-	for _, row := range ex.ensureExplorerPane("exp-1").cachedRows {
+	for _, row := range ex.explorers["exp-1"].cachedRows {
 		names = append(names, row.Name)
 	}
 	if !slices.Equal(names, []string{"src", "main.go"}) {
@@ -225,47 +207,40 @@ func TestFolderThatIsGone(t *testing.T) {
 // What an agent changes asks about the folders that differ by it, not about
 // the whole way down to them.
 func TestAgentChangeAsksForItsFolder(t *testing.T) {
-	server, h, ex, open := newFolderTest(t)
+	server, _, ex, open := newFolderTest(t)
 	tt := open("exp-1")
-	testClick(t, tt, "src")
-	tt.Frame()
-	testClick(t, tt, "ui")
-	tt.Frame()
+	tt.click("src")
+	tt.click("ui")
 	server.asked = nil
 
 	changed := func(p string) {
 		ex.SyncExplorersAfterFileChange("s1", []agentproto.FileChangeMeta{{Path: p, Kind: "add"}}, true)
-		tt.Frame()
+		tt.again()
 	}
 	server.holds["/p/src/ui"] = []string{"icons/", "view.go", "button.go"}
 	changed("/p/src/ui/button.go")
 	wantQuestions(t, server, "fs.list", "/p/src/ui")
-	wantTexts(t, tt, "button.go")
+	tt.wants("button.go")
 
 	// The way to this file is new.
 	server.holds["/p/src"] = []string{"ui/", "net/", "app.go"}
 	server.holds["/p/src/net"] = []string{"link.go"}
 	changed("/p/src/net/link.go")
 	wantQuestions(t, server, "fs.list", "/p/src")
-	wantTexts(t, tt, "net")
+	tt.wants("net")
 
 	changed("/elsewhere/x.go")
 	wantQuestions(t, server, "fs.list")
 
 	// A closed folder is asked about when it opens again.
-	ep, blk := ex.ensureExplorerPane("exp-1"), h.blocks["exp-1"]
-	toggleSrc := func() {
-		rows := ep.cachedRows
-		ex.activateExplorerRow(nil, explorerActivateArgs{blk: &blk, ep: ep, root: "/p", rows: rows, index: explorerFindRowIndex(rows, "/p/src")})
-		tt.Frame()
-	}
+	toggleSrc := func() { tt.click("src") }
 	toggleSrc()
 	server.asked = nil
 	server.holds["/p/src/ui"] = append(server.holds["/p/src/ui"], "late.go")
 	changed("/p/src/ui/late.go")
 	wantQuestions(t, server, "fs.list")
 	toggleSrc()
-	wantTexts(t, tt, "late.go")
+	tt.wants("late.go")
 }
 
 // A change while a folder is being listed may have come too late for the
@@ -283,8 +258,8 @@ func TestChangeWhileAFolderIsListed(t *testing.T) {
 		}
 	}
 	ep.outdateAround("/p/first.go")
-	tt.Frame()
-	tt.Frame()
+	tt.again()
+	tt.again()
 	wantQuestions(t, server, "fs.list", "/p", "/p")
 }
 
@@ -294,16 +269,15 @@ func TestFoldersOpenAtOnce(t *testing.T) {
 	server, h, ex, open := newFolderTest(t)
 	tt := open("exp-1")
 	wantQuestions(t, server, "fs.list_ahead", "/p/docs /p/src") // .git stays out
-	tt.Frame()
+	tt.again()
 	wantQuestions(t, server, "fs.list_ahead")
 
 	// No answer comes from now on, and still:
 	server.failure = kongproto.ErrDeadlineExceeded("no answer")
-	testClick(t, tt, "src")
-	testClick(t, tt, "docs")
-	tt.Frame()
-	wantTexts(t, tt, "app.go", "guide.md")
-	wantTexts(t, open("exp-2"), "main.go", "src")
+	tt.click("src")
+	tt.click("docs")
+	tt.wants("app.go", "guide.md")
+	open("exp-2").wants("main.go", "src")
 
 	// This computer's folders need no fetching ahead.
 	server.failure = nil
@@ -334,23 +308,22 @@ func TestFoldersOpenAtOnce(t *testing.T) {
 // A tab that comes back on screen asks again behind what it shows: commands
 // of agents change files without a word.
 func TestTreeThatShowsAgain(t *testing.T) {
-	server, _, ex, _ := newFolderTest(t)
+	server, h, ex, _ := newFolderTest(t)
 	hidden := false
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		if !hidden {
-			ex.RenderExplorerBlock(c, RenderExplorerOpts{Theme: c.Theme(), Palette: kit.Colors(false), BlockID: "exp-1", PaneW: 380})
-		}
-	}, 380, 620)
-	tt.Frame()
+	tt := h.open(t, 380, 620, func(theme *ui.Theme, p kit.Palette) {
+		live.Show(func() bool { return !hidden }, func() {
+			ex.RenderExplorerBlock(PaneOpts{Theme: theme, Palette: p, BlockID: "exp-1", PaneW: func() float32 { return 380 }})
+		})
+	})
 	server.asked = nil
 	comeBack := func(after time.Duration) {
 		hidden = true
-		tt.Frame()
+		tt.again()
 		for _, f := range ex.ensureExplorerPane("exp-1").folders {
 			f.asked = time.Now().Add(-after)
 		}
 		hidden = false
-		tt.Frame()
+		tt.again()
 	}
 	comeBack(time.Second)
 	wantQuestions(t, server, "fs.list")
@@ -363,15 +336,14 @@ func TestSelectionStaysOnItsFile(t *testing.T) {
 	server, _, ex, open := newFolderTest(t)
 	tt := open("exp-1")
 	ep := ex.ensureExplorerPane("exp-1")
-	testClick(t, tt, "readme.md")
-	tt.Frame()
+	tt.click("readme.md")
 	selected := func() string {
 		row, _ := selectedExplorerEntry(ep, ep.cachedRows)
 		return row.Name
 	}
 	server.holds["/p"] = []string{"docs/", "src/", "added.go", "main.go", "readme.md"}
 	ex.RefreshExplorerPane("exp-1")
-	tt.Frame()
+	tt.again()
 	if got := selected(); got != "readme.md" || ep.previewSelPath != "/p/readme.md" {
 		t.Fatalf("after a file came above it, %q is selected", got)
 	}
@@ -379,7 +351,7 @@ func TestSelectionStaysOnItsFile(t *testing.T) {
 	server.holds["/p"] = []string{"docs/", "src/", "added.go", "main.go", "notes.md", "readme.md"}
 	ex.RefreshExplorerPane("exp-1")
 	ep.pendingRevealPath = "/p/notes.md"
-	tt.Frame()
+	tt.again()
 	if got := selected(); got != "notes.md" {
 		t.Fatalf("the new file is not selected but %q", got)
 	}
@@ -392,16 +364,16 @@ func TestGitMarksStay(t *testing.T) {
 	tt := open("exp-1")
 	ep := ex.ensureExplorerPane("exp-1")
 	ep.git.onlyChanged = true
-	tt.Frame()
+	tt.again()
 
 	server.failure = kongproto.ErrDeadlineExceeded("no answer")
 	ex.SyncExplorersAfterFileChange("s1", []agentproto.FileChangeMeta{{Path: "/p/main.go", Kind: "update"}}, true)
-	tt.Frame()
+	tt.again()
 	if ep.git.files["main.go"] != "M" || !ep.git.onlyChanged || ep.git.branch != "main" {
 		t.Fatalf("after a look that failed: %+v", ep.git)
 	}
 	server.asked = nil
-	tt.Frame()
+	tt.again()
 	wantQuestions(t, server, "fs.git_info")
 	open("exp-2")
 	if ex.ensureExplorerPane("exp-2").git.files["main.go"] != "M" {
@@ -411,7 +383,7 @@ func TestGitMarksStay(t *testing.T) {
 	server.asked = nil
 	h.blocks["exp-2"] = BlockRef{}
 	ex.RetryDisconnectedExplorers(kit.LocalServerID)
-	tt.Frame()
+	tt.again()
 	if got := server.questions("fs.git_info"); len(got) != 1 {
 		t.Fatalf("Git was asked %d times once the computer was back", len(got))
 	}

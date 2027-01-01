@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -53,7 +54,6 @@ func toExplorerBlockRef(blk *UIBlock) explorer.BlockRef {
 		ExplorerSelectedPath: blk.ExplorerSelectedPath,
 		ExplorerExpanded:     blk.ExplorerExpanded,
 		ExplorerShowHidden:   blk.ExplorerShowHidden,
-		LastBoundsH:          blk.LastBounds.H,
 	}
 }
 
@@ -154,8 +154,8 @@ func (h *explorerHost) FileSaveItems(serverID, path string) []kit.ActionSheetIte
 	return h.a.otherFileSaveItems(serverID, path)
 }
 
-func (h *explorerHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, items)
+func (h *explorerHost) AttachContextMenu(p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(p, el, key, title, items)
 }
 
 // WorkspacePort
@@ -207,7 +207,6 @@ func (h *explorerHost) ShowOpenFileTab(blockID, projectRoot string, target kit.F
 	return ws.ShowOpenFileTab(ws.RightPanelOwningSubBlock(blockID), projectRoot, target)
 }
 
-func (h *explorerHost) HeldKeys() ui.Modifiers { return h.a.heldKeys }
 func (h *explorerHost) WebLinkWorksOutside(serverID, rawURL string) bool {
 	return h.a.subsystems.browser.WorksOutside(serverID, rawURL)
 }
@@ -541,16 +540,12 @@ func (h *explorerHost) StopAudioPlayback() {
 	h.a.voice().StopAudioPlayback()
 }
 
-func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {
-	h.a.chatCtrl().AgentScheduleAudioPlaybackRefresh(c, disableMotion)
-}
-
-func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
+func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(context.Context, string) (ui.ImageSource, error) {
 	return h.a.newMarkdownImageLoader([]string{serverID}, baseDir, remoteFS, false)
 }
 
-func (h *explorerHost) ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette) {
-	h.a.markdown().ConfigureRichTokens(opts, getServices, getTx, dark, p)
+func (h *explorerHost) ConfigureMarkdownRichTokens(opts *markdown.Options) {
+	h.a.markdown().ConfigureRichTokens(opts)
 }
 
 func (h *explorerHost) ConfigureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string) {
@@ -559,7 +554,7 @@ func (h *explorerHost) ConfigureMarkdownCodeBlock(opts *markdown.Options, source
 
 func (h *explorerHost) ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
 	h.a.markdown().ConfigureMediaBlock(opts, markdownui.MediaBlockArgs{
-		ServerID: serverID, BlockID: sourceBlockID, BaseDir: baseDir, RemoteFS: remoteFS, Whole: whole,
+		ServerID: serverID, BlockID: sourceBlockID, BaseDir: baseDir, RemoteFS: func() bool { return remoteFS }, Whole: whole,
 	})
 }
 
@@ -571,54 +566,18 @@ func (h *explorerHost) AgentChatColumnMaxWidth(canvasW float32) float32 {
 	return h.a.agentChatColumnMaxWidth(canvasW)
 }
 
-func (h *explorerHost) EstimatedCanvasWidth(c *ui.Context) float32 {
-	return h.a.wsCtrl().EstimatedCanvasWidth(c)
-}
-
 // ShellChromePort
 
 func (h *explorerHost) IsDesktopPlatform() bool {
 	return h.a.wsCtrl().IsDesktopPlatform()
 }
 
-func (h *explorerHost) IsCompactViewport() bool {
-	return h.a.viewport.IsCompact()
-}
-
-func (h *explorerHost) IsPhoneWorkspace() bool {
-	return h.a.wsCtrl().NavA.PhoneWorkspace
-}
-
-func (h *explorerHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.wsCtrl().UseTouchUI(c)
-}
-
-func (h *explorerHost) TouchControlSize(c *ui.Context, standard float32) float32 {
-	return h.a.wsCtrl().TouchControlSize(c, standard)
-}
-
-func (h *explorerHost) TouchHapticSelection(c *ui.Context) {
-	h.a.wsCtrl().TouchHapticSelection(c)
-}
-
-func (h *explorerHost) MotionDisabled(c *ui.Context) bool {
-	return h.a.agentMotionDisabled(c)
-}
-
-func (h *explorerHost) PillMotionDisabled(c *ui.Context) bool {
-	return h.a.agentMotionDisabled(c)
-}
-
 func (h *explorerHost) Language() string {
 	return h.a.prefs.Interface.Language
 }
 
-func (h *explorerHost) Tx(c *ui.Context) locales.Messages {
-	return h.a.tx(c)
-}
-
-func (h *explorerHost) Msg() locales.Messages {
-	return h.a.msg()
+func (h *explorerHost) Tx() locales.Messages {
+	return h.a.tx()
 }
 
 func (h *explorerHost) ThemePalette(dark bool, p kit.Palette) kit.Palette {
@@ -637,7 +596,7 @@ func (h *explorerHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfac
 	return h.a.agentSurfaces(t, p)
 }
 
-func (h *explorerHost) InactivePaneSurface(t *ui.Theme, p kit.Palette) ui.Color {
+func (h *explorerHost) InactivePaneSurface(t *ui.Theme, p kit.Palette) style.Color {
 	_, _, inactive, _ := h.a.mainSurfaces(t, p)
 	return inactive
 }
@@ -674,12 +633,12 @@ func (h *explorerHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }
 
-func (h *explorerHost) AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element) {
-	h.a.chatCtrl().AttachPanelSelectable(c, blockID, source, el)
+func (h *explorerHost) AttachPanelSelectable(blockID string, source kit.TextSelectionSource, el ui.Element) {
+	h.a.chatCtrl().AttachPanelSelectable(blockID, source, el)
 }
 
-func (h *explorerHost) SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element) {
-	h.a.chatCtrl().SyncPanelEditorSelection(c, blockID, source, ed, edEl)
+func (h *explorerHost) SyncPanelEditorSelection(blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element) {
+	h.a.chatCtrl().SyncPanelEditorSelection(blockID, source, ed, edEl)
 }
 
 func (h *explorerHost) CanAddToChat(blockID string) bool {
@@ -691,18 +650,17 @@ func (h *explorerHost) PanelSelection(blockID string) (kit.TextSelectionSource, 
 	return h.a.chatCtrl().PanelSelection(blockID)
 }
 
-func (h *explorerHost) AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string) {
+func (h *explorerHost) AddToChat(blockID string, source kit.TextSelectionSource, text string) {
 	chats := h.a.chatCtrl()
 	target := chats.FileChatTarget(blockID)
 	if target == nil {
 		target = chats.Host.SummonWorkbenchChatForBlock(blockID)
 	}
-	if target == nil {
-		return
+	if target != nil {
+		// Adding a file reference and annotating it are one action: the comment
+		// editor opens on the citation that was just inserted.
+		chats.AddFileToChatAndComment(target, source, text, ui.Rect{})
 	}
-	// Adding a file reference and annotating it are one action: the comment
-	// editor opens on the citation that was just inserted.
-	chats.AddFileToChatAndComment(c, target, source, text, ui.Rect{})
 }
 
 var _ explorer.Host = (*explorerHost)(nil)
@@ -838,19 +796,8 @@ func findWorkspaceWindowByID(wl *workspaceLayout, windowID string) *WorkspaceWin
 	return nil
 }
 
-func (h *companionHost) WindowZoomedBlockID(windowID string) string {
-	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil {
-		return win.ZoomedBlockID
-	}
-	return ""
-}
 func (h *companionHost) ClearWindowZoom(windowID string) {
 	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil {
-		win.ZoomedBlockID = ""
-	}
-}
-func (h *companionHost) UnzoomWindowExcept(windowID, keepBlockID string) {
-	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil && win.ZoomedBlockID != "" && win.ZoomedBlockID != keepBlockID {
 		win.ZoomedBlockID = ""
 	}
 }
@@ -941,7 +888,7 @@ func (h *companionHost) ActivateRightPanelSideChat(winID, rpBlockID, surfID, sub
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlockID {
 		win.ZoomedBlockID = ""
 	}
-	h.a.chatCtrl().State.EnsurePaneView(subBlockID).CompFocus.ComposerHandle.Focus()
+	h.a.chatCtrl().State.EnsurePaneView(subBlockID).FocusComposer()
 	h.a.chatCtrl().RecordWorkspaceNav()
 	h.a.chatCtrl().SyncAgentAttachments()
 	h.a.invalidateAllWindows()
@@ -963,7 +910,7 @@ func (h *companionHost) RightPanelOwningSubBlock(subBlockID string) string {
 	return h.a.wsCtrl().RightPanelOwningSubBlock(subBlockID)
 }
 func (h *companionHost) FocusPaneComposer(blockID string) {
-	h.a.chatCtrl().State.EnsurePaneView(blockID).CompFocus.ComposerHandle.Focus()
+	h.a.chatCtrl().State.EnsurePaneView(blockID).FocusComposer()
 }
 func (h *companionHost) RecordWorkspaceNav()   { h.a.chatCtrl().RecordWorkspaceNav() }
 func (h *companionHost) SyncAgentAttachments() { h.a.chatCtrl().SyncAgentAttachments() }
@@ -972,3 +919,7 @@ func (h *companionHost) SideChatDeleteConfirm() *companionui.SideChatDeleteConfi
 }
 
 var _ companionui.Host = (*companionHost)(nil)
+
+func (h *explorerHost) ShowsOnePage() bool {
+	return (h.a.viewport.IsCompact() || h.a.wsCtrl().UsesPhoneSessionRoot())
+}

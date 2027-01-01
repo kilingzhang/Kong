@@ -79,7 +79,7 @@ func (w *Controller) syncBrowserTitle(s *RightPanelSurface) {
 }
 
 func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *RightPanelPane, ownerChat *kit.UIBlock, args rightPanelOpenArgs) (string, bool) {
-	tx := w.host.Msg()
+	tx := w.host.Tx()
 	reuse := func(s *RightPanelSurface) (string, bool) {
 		rp.ActiveSurfaceID, rp.RevealSurfaceID = s.ID, s.ID
 		w.host.InvalidateAllWindows()
@@ -208,7 +208,7 @@ func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *Righ
 }
 
 func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit.UIBlock, surf *RightPanelSurface, args rightPanelOpenArgs) {
-	tx := w.host.Msg()
+	tx := w.host.Tx()
 	switch args.kind {
 	case RPKindBrowser:
 		if args.page != nil {

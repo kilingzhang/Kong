@@ -657,11 +657,12 @@ func (r *Controller) applyRDSlowPathFrame(
 		if st == nil || !st.open || st.gen != h.gen || st.stream != h.stream {
 			return
 		}
+		before := st.pictureLook()
 		if tr := h.stream.Transport(); tr != "" {
 			st.decoder.transportName = tr
 		}
 		res.configured, res.decoded = r.applyRemoteDesktopFrame(st, h.client, h.stream, out)
-		if r.isActiveSession(st) {
+		if st.pictureLook() != before && r.isActiveSession(st) {
 			r.invalidateRemoteDesktopWindow()
 		}
 	})
